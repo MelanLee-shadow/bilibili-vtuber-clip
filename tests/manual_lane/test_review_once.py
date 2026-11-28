@@ -165,6 +165,25 @@ def test_a_title_fix_rebuilds_only_the_tags_and_the_package(tmp_path, monkeypatc
     assert (ctx.clip_dir / "title/title.txt").read_text(encoding="utf-8").strip() == "【李豆沙】她半分钟后真的破防了"
 
 
+def test_a_review_title_written_without_the_prefix_takes_the_clips_prefix(tmp_path, monkeypatch):
+    """(920110): the review answered with the title's body alone and the publish gate threw it out as
+    `talk_title_prefix_missing` before any judge read it.  Who is in the clip is the clip's: the body gets the current
+    title's prefix and goes to the same judges."""
+    cpa = ScriptedCpa({"boundary": BOUNDARY, "title": [TITLE], "review": [_review({"title": "她半分钟后真的破防了"})]})
+    ctx, _, report = _run(tmp_path, monkeypatch, cpa)
+    assert report.stopped_at is None and report.rewinds == TITLE_REWIND
+    assert (ctx.clip_dir / "title/title.txt").read_text(encoding="utf-8").strip() == "【李豆沙】她半分钟后真的破防了"
+    assert "talk_title_prefix_missing" not in (ctx.clip_dir / "PROCESS.md").read_text(encoding="utf-8")
+
+
+def test_a_review_title_with_a_malformed_prefix_is_not_given_a_second_one(tmp_path, monkeypatch):
+    cpa = ScriptedCpa({"boundary": BOUNDARY, "title": [TITLE], "review": [_review({"title": "[李豆沙]她半分钟后真的破防了"})]})
+    ctx, _, report = _run(tmp_path, monkeypatch, cpa)
+    assert report.stopped_at is None and report.rewinds == []
+    assert "[李豆沙]" not in (ctx.clip_dir / "title/title.txt").read_text(encoding="utf-8")
+    assert "talk_title_prefix_missing" in (ctx.clip_dir / "PROCESS.md").read_text(encoding="utf-8")
+
+
 def test_a_review_title_the_writing_judge_fails_is_not_adopted(tmp_path, monkeypatch):
     """Skill 八.4: the review's rewrite goes through the same two judges as step 6's pick (owner, U471); the
     old code asked the fact judge only.  The step-6 title and its receipt stay."""

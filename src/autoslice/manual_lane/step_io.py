@@ -151,8 +151,11 @@ def _write_atomic(path: Path, text: str) -> None:
     two calls producing the same key cannot interleave half of one answer with half of another."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _cache_cpa_answer(path: Path, answer: CpaEvent, *, keep_http_log: bool = False) -> None:
@@ -528,6 +531,9 @@ def fallback_judged_purposes(state: Any) -> list[str]:
     steps = state.data.get("steps") or {}
     events = [call for step in steps.values() if isinstance(step, Mapping) for call in (step.get("cpa") or [])]
     events.extend(((state.data.get("review") or {}).get("cpa")) or [])
+    for attempt in state.data.get("retitle_attempts") or []:
+        events.extend(attempt.get("cpa") or [])
+        events.extend(attempt.get("archived_cpa") or [])
     seen: list[str] = []
     for call in events:
         if not isinstance(call, Mapping):

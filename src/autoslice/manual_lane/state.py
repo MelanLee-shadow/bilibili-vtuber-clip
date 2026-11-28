@@ -20,7 +20,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict, cast
 
 if TYPE_CHECKING:
     from src.autoslice.cpa_gemini_client import JsonValue
@@ -192,6 +192,7 @@ class ClipData(TypedDict, total=False):
     revisions: JsonValue
     manual_import: JsonValue
     recut_pending: bool | RecutPending
+    retitle_attempts: list[dict[str, Any]]
 
 
 class StateError(RuntimeError):
@@ -493,4 +494,6 @@ class ClipState:
         return {item["reason"] for item in self.data.get("released", []) if item.get("reason")}
 
     def cpa_call_count(self) -> int:
-        return sum(len(rec.get("cpa") or []) for rec in self.data["steps"].values())
+        return (sum(len(rec.get("cpa") or []) for rec in self.data["steps"].values())
+                + sum(len(attempt.get("cpa") or []) + len(attempt.get("archived_cpa") or [])
+                      for attempt in self.data.get("retitle_attempts", [])))

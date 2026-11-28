@@ -25,6 +25,8 @@ class FrameCall(TypedDict, total=False):
     fallback_from: str
     fallback_reason: str
     fallback_note: str
+    far: bool
+    face_covered: bool | None
 
 
 class FrameAction(TypedDict, total=False):
@@ -50,6 +52,8 @@ class BaseAvoid(TypedDict):
 class FrameDocument(TypedDict, total=False):
     action: FrameAction
     times: list[float]
+    far_times: list[float]
+    far_search: dict[str, int | float | None]
     question: str
     model: str | None
     chosen: float | None

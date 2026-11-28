@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 RECEIPT = "title/accepted.json"
-BY = ("step6", "online", "online_kept", "review", "owner")
+BY = ("step6", "online", "online_kept", "review", "reviewer", "owner")
 UNJUDGED = ("owner", "online_kept")      # no judge's verdict decides these: not judged again, not refused for one
 NOT_ACCEPTED = "TITLE_NOT_ACCEPTED"
 FRESH_TITLE_KEY = "fresh_title"
@@ -82,7 +82,8 @@ def _judge_shape_error(judge: dict[str, object]) -> str:
 
 def write(clip_dir: Path, title: str, by: str, judge: Mapping[str, object] | None, *,
           objections: Sequence[str] = (), cover_lines: Sequence[str] | None = None,
-          involved: Sequence[str] | None = None, retitle_evidence: str | None = None) -> None:
+          involved: Sequence[str] | None = None, retitle_evidence: str | None = None,
+          reviewer: str | None = None, review_reason: str | None = None, atomic: bool = False) -> None:
     """Record that `title` goes out, who chose it and the judges' verdict (None for the owner's own title, and for a
     kept published title the recheck stopped before a judge), with what was found against a kept one, plus the
     candidate metadata (`involved`, `cover_lines`, `retitle_evidence`) needed if the title re-enters step 6."""
@@ -90,6 +91,8 @@ def write(clip_dir: Path, title: str, by: str, judge: Mapping[str, object] | Non
         raise ValueError(f"unknown title source {by!r}")
     if (by == "online_kept") != bool(objections):
         raise ValueError("objections go with online_kept and only with it")
+    if by == "reviewer" and not (reviewer and reviewer.strip() and review_reason and review_reason.strip()):
+        raise ValueError("reviewer title requires reviewer and review_reason")
     payload: dict[str, object] = {"title": title.strip(), "by": by, "judge": dict(judge) if judge else None}
     if objections:
         payload["objections"] = list(objections)
@@ -103,9 +106,17 @@ def write(clip_dir: Path, title: str, by: str, judge: Mapping[str, object] | Non
             payload["involved"] = cleaned_involved
     if retitle_evidence:
         payload["retitle_evidence"] = retitle_evidence
+    if by == "reviewer":
+        payload.update(reviewer=(reviewer or "").strip(), review_reason=(review_reason or "").strip())
     path = clip_dir / RECEIPT
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    if atomic:
+        from .step_io import _write_atomic
+
+        _write_atomic(path, text)
+    else:
+        path.write_text(text, encoding="utf-8")
 
 
 def load_receipt(clip_dir: Path) -> ReceiptLoad:
@@ -126,6 +137,9 @@ def load_receipt(clip_dir: Path) -> ReceiptLoad:
     by = raw.get("by")
     if not isinstance(by, str) or by not in BY:
         return ReceiptLoad(None, "corrupt", f"{RECEIPT} 的 by 字段无效（{by!r}）")
+    if by == "reviewer" and any(not isinstance(raw.get(k), str) or not raw[k].strip()
+                                for k in ("reviewer", "review_reason")):
+        return ReceiptLoad(None, "corrupt", f"{RECEIPT} 的 reviewer 和 review_reason 必须非空")
     title = raw.get("title")
     if not isinstance(title, str) or not title.strip():
         return ReceiptLoad(None, "corrupt", f"{RECEIPT} 的 title 必须是非空字符串，实际为 {type(title).__name__}")
@@ -206,13 +220,16 @@ def _files(records: Sequence[object]) -> set[tuple[str, str]]:
     return {(str(r.get("path")), str(r.get("sha256"))) for r in records if isinstance(r, Mapping)}
 
 
-def problem(clip_dir: Path) -> str:
-    """Why title/title.txt may not go out, or "" when its receipt shows it accepted."""
+def problem(clip_dir: Path, *, title: str | None = None) -> str:
+    """Why the supplied title (or title/title.txt) may not go out, or "" when its receipt shows it accepted."""
     path = clip_dir / RECEIPT
-    title_file = clip_dir / "title/title.txt"
-    if not title_file.is_file():
-        return "没有标题（title/title.txt）：从第 6 步重做"
-    title = title_file.read_text(encoding="utf-8").strip()
+    if title is None:
+        title_file = clip_dir / "title/title.txt"
+        if not title_file.is_file():
+            return "没有标题（title/title.txt）：从第 6 步重做"
+        title = title_file.read_text(encoding="utf-8").strip()
+    else:
+        title = title.strip()
     if not path.is_file():
         return f"标题没有过判记录（{RECEIPT}）：第 6 步在两位判官都过之前不交标题；从第 6 步重做"
     try:
@@ -221,6 +238,9 @@ def problem(clip_dir: Path) -> str:
         return f"{RECEIPT} 不是 JSON"
     if not isinstance(receipt, dict) or receipt.get("by") not in BY:
         return f"{RECEIPT} 没写标题是谁定的"
+    if receipt["by"] == "reviewer" and any(not isinstance(receipt.get(k), str) or not receipt[k].strip()
+                                           for k in ("reviewer", "review_reason")):
+        return f"{RECEIPT} 的 reviewer 和 review_reason 必须非空"
     rec_title = receipt.get("title")
     if not isinstance(rec_title, str) or not rec_title.strip():
         return f"{RECEIPT} 的 title 必须是非空字符串"
