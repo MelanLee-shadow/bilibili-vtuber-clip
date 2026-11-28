@@ -387,7 +387,8 @@ def _frame_choice(doc: FrameDocument, t0: float, times: Sequence[float], *, reus
             + ("（沿用上次同一批候选帧的判读，未再调用）" if reused else ""))
     if search := doc.get("far_search"):
         found = search.get("found")
-        tail += f"；远帧查看 {search['looked']} 张，" + (f"取 {found:.2f}s" if found is not None else "未找到不遮脸的远帧，保留原帧")
+        tail += f"；远帧查看 {search['looked']} 张，" + (f"取 {found:.2f}s" + ("（脸与近期封面相近，没有别的不遮脸帧）" if search.get("repeat_forced") else "")
+                                                       if found is not None else "未找到不遮脸的远帧，保留原帧")
     raw_boxes = doc.get("boxes")
     if isinstance(raw_boxes, Mapping) and raw_boxes:
         fs = _doc_frame_size(doc)
