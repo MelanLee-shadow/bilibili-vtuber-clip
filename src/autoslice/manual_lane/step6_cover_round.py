@@ -55,11 +55,12 @@ if TYPE_CHECKING:
     from .step6_cover_fallback import FallbackResult
 
 
-def _checked_frames(ctx: Ctx) -> list[FrameCall]:
+def _checked_frames(ctx: Ctx) -> tuple[list[FrameCall], Mapping[str, object] | None]:
     try:
-        return list(json.loads((ctx.clip_dir / "cover/frames.json").read_text(encoding="utf-8")).get("checked") or [])
+        doc = json.loads((ctx.clip_dir / "cover/frames.json").read_text(encoding="utf-8"))
+        return list(doc.get("checked") or []), doc.get("far_search")
     except (OSError, ValueError):
-        return []
+        return [], None
 
 
 @dataclass
@@ -152,7 +153,12 @@ class Cover:
         while self.budget.left() > 0 and (todo := cover_redo.redo_routes(log.current(), log.rows, self.routes)):
             number = len(log.rounds) + 1
             frame_t, moved = self.new_frame(number, todo)
-            if not moved and not any(r in cover_redo.DRAWN for r in todo):
+            if not moved:
+                far_search = _checked_frames(ctx)[1]
+                if far_search is not None and far_search.get("found") is None:
+                    # her face is covered on the frame and no free frame was found: drawing again on it buys nothing
+                    todo = {route: row for route, row in todo.items() if not cover_redo.faceless(row)}
+            if not todo or (not moved and not any(r in cover_redo.DRAWN for r in todo)):
                 break
             self.budget.spend()
             routes = list(todo)
@@ -183,8 +189,10 @@ class Cover:
         frames the frame step looked at), or (None, {}) when no route lacked a face or no other frame is left or the frame
         could not be cut."""
         ctx, rd = self.ctx, self.ctx.remote_dir
-        t = (cover_redo.alternate_frame(self.times, self.log.frames, _checked_frames(ctx))
-             if any(cover_redo.faceless(row) for row in todo.values()) else None)
+        t = None
+        if any(cover_redo.faceless(row) for row in todo.values()):
+            checked, far_search = _checked_frames(ctx)
+            t = cover_redo.alternate_frame(self.times, self.log.frames, checked, far_search)
         if t is None:
             return None, {}
         frame = f"{rd}/cover/frame-r{number}.png"

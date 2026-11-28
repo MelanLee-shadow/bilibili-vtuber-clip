@@ -17,9 +17,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from functools import partial
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
 from src.autoslice.title_editorial_method import AuthorityError
+from src.autoslice.channel_envelope import parse_talk_title
 
 from . import cover_import, normalize, owner_edits, subtitle_track, title_verdicts
 from .runner import Ctx
@@ -42,6 +43,7 @@ class Dissent(TypedDict):
     proposed: str        # what the review wanted, for people: the new text, "old → new" speaker, the hold reason, the decision, the title, the cover lines
     value: str           # the same as a value `resolve-dissent --apply` can use: the new text, the new speaker label
     reason: str          # why the review wanted it
+    authority: NotRequired[str]     # reviewer when a named reviewer chose the title
 
 
 def cue_number(raw: Any, count: int) -> int | None:
@@ -187,7 +189,13 @@ def split(ctx: Ctx, review: ReviewAnswer, skipped: list[str]) -> tuple[ReviewAns
     answer.  Lines the owner labelled by name (guest_identity.state_owner_rows): a speaker fix that names someone else
     is an objection, whether or not he decided the subtitles.  A picked title: the title fix is dropped.  An imported cover: the cover
     fix is dropped.  Everything else is kept."""
-    subtitles, title, cover = owner_decided(ctx), _title_picked(ctx, skipped), cover_import.imported_cover(ctx)
+    from . import title_acceptance
+
+    receipt = title_acceptance.load_receipt(ctx.clip_dir).receipt or {}
+    reviewer_title = receipt.get("by") == "reviewer"
+    subtitles = owner_decided(ctx)
+    title = reviewer_title or receipt.get("by") == "owner" or _title_picked(ctx, skipped)
+    cover = cover_import.imported_cover(ctx)
     from .guest_identity import names_by_overlap, speaker_names, state_owner_rows
 
     labels = state_owner_rows(ctx.state)       # the lines he labelled by name lock who says them
@@ -205,9 +213,15 @@ def split(ctx: Ctx, review: ReviewAnswer, skipped: list[str]) -> tuple[ReviewAns
     if title:
         proposed = normalize.canon_text(str(fixes.pop("title", None) or "").strip())[0]
         current = (ctx.clip_dir / "title/title.txt").read_text(encoding="utf-8").strip() if proposed else ""
-        if proposed and proposed != current:
+        canonical_current = normalize.canon_text(current)[0]
+        envelope = parse_talk_title(canonical_current)
+        same_title = proposed == canonical_current or (envelope is not None and proposed == envelope.body)
+        if proposed and not same_title:
             dissent.append({"kind": "title", "cue": None, "text": current, "proposed": proposed, "value": proposed,
                             "reason": NO_REASON})
+            if reviewer_title:
+                dissent[-1]["authority"] = "reviewer"
+                skipped.append("review title not applied: the named reviewer chose this title")
     answer = cast("ReviewAnswer", dict(review, fixes=fixes))
     if not (subtitles or labels):
         return answer, dissent
@@ -263,13 +277,15 @@ def carry(record: ReviewRecord, applied: ReviewApplied) -> None:
 
 def skipped_lines(applied: ReviewApplied) -> list[str]:
     """The same objections as `未采用` lines, for the wide rounds' report."""
-    return [f"{KINDS[d['kind']]}（频道主已定下）" + tail(d) for d in applied.get("dissent") or []]
+    return [f"{KINDS[d['kind']]}（{'审稿人已定下' if d.get('authority') == 'reviewer' else '频道主已定下'}）" + tail(d)
+            for d in applied.get("dissent") or []]
 
 
 def process_lines(dissent: Sequence[Dissent] | None) -> list[str]:
     if dissent is None:
         return []
-    return [f"复审的异议（频道主已定下的内容，按频道主定稿规则保留）{len(dissent)} 条", *(f"  {KINDS[d['kind']]}" + tail(d) for d in dissent)]
+    label = "审稿人或频道主已定下的内容，按定稿规则保留" if any(d.get("authority") == "reviewer" for d in dissent) else "频道主已定下的内容，按频道主定稿规则保留"
+    return [f"复审的异议（{label}）{len(dissent)} 条", *(f"  {KINDS[d['kind']]}" + tail(d) for d in dissent)]
 
 
 def tail(d: Dissent) -> str:

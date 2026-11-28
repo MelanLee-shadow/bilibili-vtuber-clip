@@ -43,7 +43,7 @@ import sys
 import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from .adapters import Adapters, DanmakuSource, LocalRemote, Remote, SshCpaJudge, SshRemote
 from .chat_archive import ArchiveChat
@@ -71,6 +71,7 @@ from .stages import DEPENDS, GATES, STEPS
 from .state import (
     DEFAULT_BCUT_SOURCE_ZERO_MS,
     ClipRunBusyError,
+    ClipRunLockError,
     ClipRunTakeover,
     ClipState,
     StateError,
@@ -398,6 +399,8 @@ def cmd_status(args: argparse.Namespace) -> int:
     fb_single = fallback_judged_purposes(state)
     if fb_single:
         print("fallback_judged=" + ",".join(fb_single))
+    for attempt in state.data.get("retitle_attempts", []):
+        print(f"retitle {attempt['by']} {attempt['outcome']} cpa={len(attempt.get('cpa') or [])}")
     print(f"cpa_calls_total={state.cpa_call_count()}")
     for why in title_acceptance.objections(Path(args.task_dir) / "clips" / args.cid):     # 60-title: kept, his to decide
         print(f"沿用的线上标题有异议（不换题，换不换由频道主定）：{why}")
@@ -577,6 +580,127 @@ def cmd_redo(args: argparse.Namespace) -> int:
         print(json.dumps(redo_clip(task=task, cid=args.cid, start=args.start, adapters_for=_adapters_for(args.on_media_host),
                                    fresh_title=args.fresh_title),
                          ensure_ascii=False))
+    return 0
+
+
+def _retitle_audit(ctx: Ctx, attempt: dict[str, Any], *, passed: bool) -> None:
+    """Merge this attempt and its rewind into the latest state, then append its PROCESS entry."""
+    from . import stage_package
+    from .runner import write_process
+
+    fresh = ClipState.load(ctx.state.path)
+    if passed:
+        attempt["archived_cpa"] = [call for key in stage_package.REWIND_TITLE
+                                   for call in fresh.step(key).get("cpa", [])]
+        for key in stage_package.REVIEW_STATE_KEYS:
+            cast("dict[str, Any]", fresh.data).pop(key, None)
+        for key in stage_package.REWIND_TITLE:
+            fresh.data["steps"].pop(key, None)
+    fresh.data.setdefault("retitle_attempts", []).append(attempt)
+    fresh.save()
+    note = (f"记录 {attempt['id']}；{attempt['by']}：{attempt['reason']}；旧标题「{attempt['old']}」；"
+            f"提议标题「{attempt['proposed']}」；新标题「{attempt['new']}」；{attempt['outcome']}")
+    write_process(ctx, Step(6, "retitle", "人工改题", lambda _ctx: StepOutcome(True)),
+                  StepOutcome(passed, note=note, cpa=attempt["cpa"], process=attempt["verdicts"]))
+
+
+def _retitle_verdicts(judgments: list[dict[str, Any]]) -> list[str]:
+    verdicts: list[str] = []
+    for judge in judgments:
+        for label, rows in (("事实", judge.get("runs") or []), ("写法", judge.get("quality") or []),
+                            ("封面", [judge.get("cover") or {}])):
+            verdicts.extend(f"{label} {row.get('overall', '未判')}：{'；'.join(row.get('fail_reasons') or [])}"
+                            for row in rows)
+    return verdicts
+
+
+def cmd_retitle(args: argparse.Namespace) -> int:
+    """Admit a reviewer's title after the normal gates, or record a refusal.
+
+    Invalid arguments and a busy clip lock are not attempts and do not write attempt state;
+    a busy lock still adds a PROCESS line.
+    A kill between the receipt and title renames leaves a mismatch that step 8 rejects.
+    After either rename, repeating the same title, reviewer and reason finishes the change and rewind.
+    """
+    import uuid
+
+    from . import cover_import, stage_package, title_history, title_verdicts
+    from .publication_id import publication_cid
+    from .step6_title import cover_lines_on_cover
+
+    task, cid = Path(args.task_dir), args.cid
+    if not cid or cid in {".", ".."} or Path(cid).name != cid:
+        raise StateError("retitle needs a plain clip id")
+    if not args.title.strip() or not args.by.strip() or not args.reason.strip():
+        raise StateError("retitle needs a non-empty title, reviewer and reason")
+    entered = False
+    try:
+        with clip_run_lock(task / "state" / f"{cid}.json"):
+            entered = True
+            ctx = _ctx(task, cid, on_media_host=args.on_media_host)
+            token = uuid.uuid4().hex
+            title_path = ctx.clip_dir / "title/title.txt"
+            old = title_path.read_text(encoding="utf-8").strip() if title_path.is_file() else ""
+            attempt = {"id": token, "by": args.by.strip(), "reason": args.reason.strip(), "old": old,
+                       "proposed": args.title.strip(), "new": args.title.strip(), "outcome": "", "verdicts": [],
+                       "cpa": [], "archived_cpa": []}
+            calls = attempt["cpa"]
+            judgments: list[dict[str, Any]] = []
+            try:
+                if ctx.state.data["clip"].get("status") == SUPERSEDED:
+                    raise StateError(f"{cid} is SUPERSEDED; retitle the replacement")
+                loaded = title_acceptance.load_receipt(ctx.clip_dir)
+                if loaded.status in {"corrupt", "unaccepted"}:
+                    raise StateError(loaded.error)
+                receipt = loaded.receipt or {}
+                if receipt.get("by") == "owner" or title_verdicts.load_verdicts().approved(cid):
+                    raise StateError("频道主已定标题；审稿人不能替换")
+                if (receipt.get("by") in {"online", "online_kept"} or ctx.state.step("upload").get("status") == "DONE"
+                        or (ctx.clip_dir / "upload/online.json").exists() or ctx.state.data.get("revised_from")):
+                    raise StateError("已发布稿件改题请走只改标题的工具")
+                imported = cover_import.imported_cover(ctx)
+                cover = imported.get("lines") if imported is not None else cover_lines_on_cover(ctx)
+                if (ctx.state.step("title_cover").get("status") != "DONE"
+                        or not (ctx.clip_dir / "cover/cover.png").is_file()
+                        or not isinstance(cover, list) or not cover
+                        or any(not isinstance(line, str) or not line.strip() for line in cover)):
+                    raise StateError("第 6 步或封面不完整，请先运行本片（run）")
+                try:
+                    published = title_history.published_status(ctx, publication_cid(cid))
+                except (OSError, ValueError, RuntimeError) as exc:
+                    raise StateError(f"无法核实发布状态，不能改题：{exc}") from exc
+                if published:
+                    raise StateError("已发布稿件改题请走只改标题的工具")
+                skipped: list[str] = []
+                changed = stage_package._title_fix(ctx, args.title, skipped, calls,
+                                                   by="reviewer", reviewer=args.by.strip(), review_reason=args.reason.strip(),
+                                                   call_id=f"retitle-{token}-title-judge", judgments=judgments)
+                if not changed:
+                    raise StateError("；".join(skipped) or "标题与现有标题相同")
+                attempt["new"] = title_path.read_text(encoding="utf-8").strip()
+                stage_package.forget_review(ctx.state, ctx.clip_dir)
+            except Exception as exc:
+                attempt["outcome"] = f"{'拒绝' if isinstance(exc, StateError) else '错误'}：{exc}"
+                attempt["verdicts"] = _retitle_verdicts(judgments)
+                _retitle_audit(ctx, attempt, passed=False)
+                raise
+            attempt["outcome"] = "通过"
+            attempt["verdicts"] = _retitle_verdicts(judgments)
+            _retitle_audit(ctx, attempt, passed=True)
+            print(json.dumps({"cid": cid, "title": attempt["new"], "rewind": list(stage_package.REWIND_TITLE),
+                              "reviewer": args.by.strip()}, ensure_ascii=False))
+    except ClipRunLockError as exc:
+        if not entered and (clip := task / "clips" / cid).is_dir():
+            from .runner import process_text
+
+            title_path = clip / "title/title.txt"
+            old = title_path.read_text(encoding="utf-8").strip() if title_path.is_file() else ""
+            note = f"{args.by.strip()}：{args.reason.strip()}；旧标题「{old}」；新标题「{args.title.strip()}」；拒绝：{exc}"
+            section = process_text(Step(6, "retitle", "人工改题", lambda _ctx: StepOutcome(True)),
+                                   StepOutcome(False, reason="CLIP_RUN_LOCK", note=note))
+            with (clip / "PROCESS.md").open("a", encoding="utf-8") as fh:
+                fh.write(section)
+        raise
     return 0
 
 
@@ -799,6 +923,15 @@ def build_parser() -> argparse.ArgumentParser:
                    help="clear the accepted title receipt and title cache so step 6 generates a new title instead of keeping the accepted one")
     p.add_argument("--on-media-host", action="store_true", help="run controller and media work on the media host")
     p.set_defaults(func=cmd_redo)
+
+    p = sub.add_parser("retitle", help="admit a reviewer's title for an unpublished clip through the review title gates")
+    p.add_argument("--task-dir", required=True)
+    p.add_argument("--cid", required=True)
+    p.add_argument("--title", required=True, help="the whole title or its body")
+    p.add_argument("--by", required=True, help="the reviewer's name")
+    p.add_argument("--reason", required=True, help="why the reviewer proposes this title")
+    p.add_argument("--on-media-host", action="store_true", help="run controller and media work on the media host")
+    p.set_defaults(func=cmd_retitle)
 
     p = sub.add_parser("record-title-receipt", help="register the title-only edit receipt of a published manuscript for its successors")
     p.add_argument("--task-dir", required=True)

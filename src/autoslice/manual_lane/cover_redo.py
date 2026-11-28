@@ -95,11 +95,15 @@ def retry_brief(brief: Mapping[str, object], rejected: str) -> dict[str, object]
     return dict(brief, action=f"{brief.get('action') or ''}. {FEEDBACK}{rejected}")
 
 
-def alternate_frame(times: Sequence[float], used: Sequence[float], checked: Sequence[Mapping[str, object]]) -> float | None:
+def alternate_frame(times: Sequence[float], used: Sequence[float], checked: Sequence[Mapping[str, object]],
+                    far_search: Mapping[str, object] | None = None) -> float | None:
     """The first of the frames the frame step looked at (nearest the cover moment first) not used yet and not already judged
     to hold an unrelated page, or None."""
-    bad = [float(cast(float, c["t"])) for c in checked if c.get("verdict") in ("NOT_CLEAN", "ERROR") and c.get("t") is not None]
-    return next((t for t in times if not any(abs(t - u) < 0.01 for u in [*used, *bad])), None)
+    bad = [float(cast(float, c["t"])) for c in checked if c.get("t") is not None
+           and (c.get("verdict") in ("NOT_CLEAN", "ERROR") or c.get("face_covered") is True)]
+    clear = [float(cast(float, c["t"])) for c in checked if c.get("t") is not None and c.get("face_covered") is False]
+    return next((t for t in times if not any(abs(t - u) < 0.01 for u in [*used, *bad])
+                 and (far_search is None or any(abs(t - u) < 0.01 for u in clear))), None)
 
 
 def redo_routes(current: Sequence[CoverCandidate], everything: Sequence[CoverCandidate], routes: Sequence[str]
