@@ -10,18 +10,21 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import threading
 import time
+import unicodedata
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
 from src.autoslice.channel_envelope import EnvelopeError, HOST_NAMES, parse_talk_title, render_talk_title
+from src.autoslice.title_editorial_method import AuthorityError
 
 from .. import cover_layout_rotation
 from . import channel, collab_guests, cover_guests, cover_scope
 from .publication_id import publication_cid
-from . import (circle_context, cover_import, gates, graph_context, normalize, parallel, text_overlap,
+from . import (circle_context, cover_import, gates, graph_context, name_match, normalize, parallel, text_overlap,
                title_acceptance, title_authority, title_history, title_names, title_pick,
                title_understanding, title_verdicts, writing_canon)
 from .cover_redo import RetryBudget
@@ -72,7 +75,8 @@ COVER_TEXT_NOT_ACCEPTED = "COVER_TEXT_NOT_ACCEPTED"
 # person and 44 on a batch opener (1621740: both candidates on the line the owner then asked for opened with a guest's
 # name, as another clip's title did).
 TITLE_RULES = ("banned", "prefix", "on_stage_known", "named", "involved_named", "prefix_names", "quotes",
-               "canonical_names", "publish_gate", "published_duplicate", "batch_opener", "label_as_name")
+               "canonical_names", "publish_gate", "published_duplicate", "batch_opener", "label_as_name",
+               "name_quote_frame")
 OPENER = 3      # a title's first characters after the prefix; two clips of one batch do not open alike (11-23: 8 of 10 「游戏里…」)
 
 
@@ -240,10 +244,72 @@ def _opens_with_name(title: str, names: Sequence[str]) -> bool:
     return body.startswith((*names, *short, *HOST_NAMES))
 
 
+NAME_QUOTE_SPEECH_VERBS = frozenset("说问答回喊讲骂吼嚷")     # the lead-in's last character, when it is one of these
+NAME_QUOTE_SPEECH_WORDS = ("回复", "表示", "吐槽", "直言", "说道")   # or its ending, when it is one of these
+NAME_QUOTE_NOUNS = ("小说", "传说", "学说", "解说", "来回")          # words that end like a speech verb and are not one
+NAME_QUOTE_DISTANCE = 4
+NAME_QUOTE_EMPHASIS_MAX = 4
+NAME_QUOTE_REASON = ("不用「名字加引号」署名框；把名字写进她自己的话里：称呼对方，或用她的口吻转述；"
+                     "别人那句非原样不可时加引号、不署名")
+
+
+def _name_quote_frame(body: str, names: Sequence[str], subtitles: str, aliases: Sequence[str]) -> bool:
+    """A name followed by a long quote, directly or after a short speech-verb lead-in."""
+    openings: dict[int, int | None] = {}
+    stack: list[tuple[str, int]] = []
+    pairs = {"“": "”", '"': '"', "「": "」", "『": "』"}
+    for index, char in enumerate(body):
+        if stack and char == stack[-1][0]:
+            _, opening = stack.pop()
+            openings[opening] = index
+        elif char in pairs:
+            openings[index] = None
+            stack.append((pairs[char], index))
+    profile = channel.profile()
+    spoken = re.findall(r"\[([^\[\]\n]{1,24})\]", subtitles)      # the speakers the subtitles name, session-listed or not
+    forms = {str(n).strip() for n in (*names, *aliases, *spoken, *HOST_NAMES, *profile.self_reference_aliases,
+                                      *profile.speaker_identity_aliases, *SPEAKER_LABELS, "队友") if str(n).strip()}
+    forms.update(m.group() for n in tuple(forms) if (m := re.match(r"[\u4e00-\u9fff]{2,}", n)))
+    anchors = {n.casefold() for n in forms}
+    for row in name_match.table_rows():
+        spellings = (row["name"], *row["aliases"])
+        if any(s.casefold() in anchors for s in spellings):
+            forms.update(spellings)
+    anchors = {n.casefold() for n in forms}
+    entries = title_names.canonical_names(subtitles, forms).entries
+    for entry in entries:
+        spellings = (entry.canonical, *entry.others)
+        if any(s.casefold() in anchors for s in spellings):
+            forms.update(spellings)
+    forms.update(m.group() for n in tuple(forms) if (m := re.match(r"[\u4e00-\u9fff]{2,}", n)))
+    for name in forms:
+        before, after = title_names._ascii_edges(name)
+        for match in re.finditer(before + re.escape(name) + after, body, re.IGNORECASE):
+            found = next((i for i in sorted(openings) if i >= match.end()), None)
+            if found is None:
+                continue
+            lead = "".join(char for char in body[match.end():found] if not char.isspace())
+            if (not lead or (len(lead) <= NAME_QUOTE_DISTANCE
+                             and (lead[-1] in NAME_QUOTE_SPEECH_VERBS or lead.endswith(NAME_QUOTE_SPEECH_WORDS))
+                             and not lead.endswith(NAME_QUOTE_NOUNS)
+                             and not any(unicodedata.category(char)[0] in {"P", "S"} for char in lead))):
+                closing = openings[found]
+                if (closing is not None
+                        and sum(not char.isspace() for char in body[found + 1:closing]) <= NAME_QUOTE_EMPHASIS_MAX):
+                    continue
+                return True
+    return False
+
+
+def _participant_aliases(ctx: Ctx) -> list[str]:
+    return [str(alias).strip() for group in ctx.session.get("participants") or []
+            for alias in group if str(alias).strip()]
+
+
 def title_checks(cand: TitleCandidate, names: Sequence[str], subtitles: str, *,
                  envelope_error: str = "", published: tuple[str, ...] = (), batch: Sequence[str] = (),
                  non_formal: Sequence[title_names.NonFormal] = (), formal: Sequence[str] = (),
-                 self_report: bool = True) -> TitleChecks:
+                 self_report: bool = True, name_aliases: Sequence[str] = ()) -> TitleChecks:
     """The deterministic checks on one candidate (TITLE_RULES).  Each rule it breaks is named once in `reasons`;
     `score` counts the rules the candidate passes (len(TITLE_RULES) is perfect).  `subtitles` is the final SRT with
     the speaker labels where there are any: quoted words are checked against it by the repo's checker
@@ -267,6 +333,8 @@ def title_checks(cand: TitleCandidate, names: Sequence[str], subtitles: str, *,
     if banned:
         failed["banned"] = "禁词：" + ",".join(banned)
     envelope = parse_talk_title(title)
+    if _name_quote_frame(envelope.body if envelope is not None else title, names, subtitles, name_aliases):
+        failed["name_quote_frame"] = NAME_QUOTE_REASON
     if envelope is None:
         failed["prefix"] = f"前缀不是【{channel.HOST}】或【{channel.HOST}×出场者】"
     on_stage = [str(x).strip() for x in (cand.get("on_stage") or []) if str(x).strip()]
@@ -315,7 +383,7 @@ def title_checks(cand: TitleCandidate, names: Sequence[str], subtitles: str, *,
             "score": len(TITLE_RULES) - len(failed_keys)}
 
 
-ONLINE_RECHECK = ("quotes", "label_as_name")   # what a revision's subtitles decide; who 我 is, is the writing judge's
+ONLINE_RECHECK = ("quotes", "label_as_name", "name_quote_frame")  # objections recorded; the online title stays
 TITLE_RECEIPT_HINT = ("lane_publish.py metadata-plan / metadata-run / metadata-verify-live（第 90 步；改后登记表改绑这条稿件），"
                       "再 manual_lane redo --from 8 重建修订依据")
 
@@ -333,7 +401,7 @@ def online_title_breaks(ctx: Ctx, names: Sequence[str], online: str, cpa_calls: 
     gives a published manuscript another title (title_owner_verdicts approved / retitle)."""
     _track, lines, srt_text = title_inputs(ctx, names)
     checks = title_checks(cast(TitleCandidate, {"title": online, "on_stage": list(names)}), names, srt_text,
-                          self_report=False)
+                          self_report=False, name_aliases=_participant_aliases(ctx))
     why, at = {}, 0
     for key in (k for k in TITLE_RULES if k in checks["failed"]):     # reasons are in rule order; the gate gives several
         width = len(publish_gate_violations(online)) if key == "publish_gate" else 1
@@ -366,7 +434,8 @@ def checks_on(ctx: Ctx, title: str) -> TitleChecks:
     formal = title_names.canonical_names(title_authority.subtitle_text(track), names)
     return title_checks(cand, names, srt_text, published=history.published_titles, batch=history.batch,
                         non_formal=formal.non_formal(envelope.body if envelope is not None else title),
-                        formal=[e.canonical for e in formal.entries], self_report=False)
+                        formal=[e.canonical for e in formal.entries], self_report=False,
+                        name_aliases=_participant_aliases(ctx))
 
 
 def _feedback_text(candidates: Sequence[TitleCandidate], coverage: LandingCoverage | None = None) -> str:
@@ -418,13 +487,30 @@ def title_judge(ctx: Ctx, call_id: str, track_lines: str, title: str, cover_line
         (f"{call_id}-{run}", prompt, run, title_authority.judge_verdict) for run in range(1, title_authority.JUDGE_RUNS + 1) if facts]
     asks += [(f"{call_id}-q{run}", q_prompt, run, title_authority.quality_verdict)
              for run in range(1, title_authority.QUALITY_RUNS + 1) if writing]
-    records = parallel.run(asks, lambda a: _ask_cpa(ctx, a[0], a[1], run=a[2], purpose="title-judge"), provider="cpa")
+    observed: dict[str, CpaEvent] = {}
+    observed_lock = threading.Lock()
+
+    def dispatch(a: tuple[str, str, int, Callable[[object], title_authority.JudgeVerdict]]) -> CpaEvent:
+        try:
+            record = _ask_cpa(ctx, a[0], a[1], run=a[2], purpose="title-judge")
+        except Exception as exc:
+            with observed_lock:
+                observed[a[0]] = {"call_id": a[0], "rc": 1, "purpose": "title-judge",
+                                  "stderr_tail": f"{type(exc).__name__}: {exc}"[:800]}
+            raise
+        with observed_lock:
+            observed[a[0]] = record
+        return record
+
+    try:
+        records = parallel.run(asks, dispatch, provider="cpa")
+    finally:
+        cpa_calls.extend(_log(observed[a[0]]) for a in asks if a[0] in observed)
     runs: list[JudgeRun] = []
     quality: list[JudgeRun] = []
     fallback_models: list[str] = []
 
     def read(cid: str, record: CpaEvent, verdict: Callable[[object], title_authority.JudgeVerdict]) -> StepOutcome | None:
-        cpa_calls.append(_log(record))
         if not _cpa_ok(record):
             return _fail("CPA_CALL_FAILED", record.get("stderr_tail", ""), cpa=cpa_calls)
         try:
@@ -441,8 +527,12 @@ def title_judge(ctx: Ctx, call_id: str, track_lines: str, title: str, cover_line
     if len({r["overall"] for r in quality}) == 2:      # the two writing runs differ: a third decides
         run = title_authority.QUALITY_RUNS + 1
         cid = f"{call_id}-q{run}"
-        if failed_call := read(cid, _ask_cpa(ctx, cid, q_prompt, run=run, purpose="title-judge"),
-                               title_authority.quality_verdict):
+        try:
+            record = dispatch((cid, q_prompt, run, title_authority.quality_verdict))
+        finally:
+            if cid in observed:
+                cpa_calls.append(_log(observed[cid]))
+        if failed_call := read(cid, record, title_authority.quality_verdict):
             return failed_call
     failed = [r for r in runs if r["overall"] != "PASS"]
     q_failed = [] if not writing or title_acceptance.writing_passed(quality) else [r for r in quality if r["overall"] != "PASS"]
@@ -498,7 +588,7 @@ def title_inputs(ctx: Ctx, names: Sequence[str]) -> tuple[list[TrackCue], str, s
     return track, title_authority.numbered_lines(labelled, rename), title_authority.speaker_srt(labelled, rename)
 
 
-def title_current(ctx: Ctx, cpa_calls: list[CpaEvent]) -> StepOutcome | str:
+def title_current(ctx: Ctx, cpa_calls: list[CpaEvent], *, frame_only: bool = False) -> StepOutcome | str:
     """The title that goes out, judged by the skill as it is now: when its receipt's judges read another version
     (title_acceptance.stale), both judges are asked again on the same title, the subtitles and the cover lines (the
     writing judge alone for a published title a revision keeps, as when it was kept).  Passing rewrites the receipt
@@ -506,11 +596,53 @@ def title_current(ctx: Ctx, cpa_calls: list[CpaEvent]) -> StepOutcome | str:
     title failing on itself: it stays, the receipt becomes `online_kept` with the reasons (step 6 would only keep it
     again).  Returns that failure, or
     the PROCESS line ("" when the receipt was already the current skill's).  Step 8 and step 10 call it before a
-    package is built and before anything is sent."""
-    current = title_authority.judge_authorities()
-    receipt = title_acceptance.stale(ctx.clip_dir, current)
+    package is built and before anything is sent.  A made upload plan permits only the mechanical frame recheck."""
+    kept = title_acceptance.accepted(ctx.clip_dir)
+    frame_objection: list[str] = []
+    verdict_note = ""
+    owner_frame_note = ""
+    if kept and kept.get("by") in {"step6", "review", "reviewer", "owner", "online", "online_kept"}:
+        names = participant_names(ctx.session)
+        try:
+            _track, _lines, srt_text = title_inputs(ctx, names)
+        except OSError:        # the subtitles only add the speakers they name to the frame check's names
+            srt_text = ""
+        title = str(kept["title"])
+        checks = title_checks(cast(TitleCandidate, {"title": title, "on_stage": names}), names, srt_text,
+                              self_report=False, name_aliases=_participant_aliases(ctx))
+        if "name_quote_frame" in checks["failed"]:
+            frame_objection = [NAME_QUOTE_REASON]
+            owner = kept["by"] == "owner"
+            try:
+                approved = title_verdicts.load_verdicts().approved(str(ctx.state.data["clip"].get("cid") or ""))
+                envelope = parse_talk_title(title)
+                owner = owner or bool(approved and envelope and normalize.canon_text(envelope.body.strip())[0]
+                                      == normalize.canon_text(approved["title_body"].strip())[0])   # step 6 canons the owner's body
+            except (AuthorityError, OSError, UnicodeError) as exc:
+                verdict_note = f"；频道主裁定读不到，按回执 by 判断：{exc}"
+            if owner:
+                owner_frame_note = f"频道主定题触发写法检查，照样保留：{NAME_QUOTE_REASON}{verdict_note}"
+                frame_objection = []
+                if kept["by"] == "owner":
+                    return owner_frame_note
+            elif kept["by"] in {"step6", "review", "reviewer"}:
+                return _fail(title_acceptance.NOT_ACCEPTED, f"标题「{title}」未通过写法检查：{NAME_QUOTE_REASON}；从第 6 步重做{verdict_note}",
+                             cpa=cpa_calls)
+    if frame_only:
+        receipt = None
+    else:
+        current = title_authority.judge_authorities()
+        receipt = title_acceptance.stale(ctx.clip_dir, current)
     if receipt is None:
-        return ""
+        if frame_objection and kept and NAME_QUOTE_REASON not in cast("Sequence[str]", kept.get("objections") or ()):
+            objections = [*cast("Sequence[str]", kept.get("objections") or ()), *frame_objection]
+            title_acceptance.write(ctx.clip_dir, title, "online_kept", cast("Mapping[str, object] | None", kept.get("judge")),
+                                   objections=objections,
+                                   cover_lines=cast("Sequence[str] | None", kept.get("cover_lines")),
+                                   involved=cast("Sequence[str] | None", kept.get("involved")),
+                                   retitle_evidence=cast("str | None", kept.get("retitle_evidence")))
+            return f"沿用的线上标题触发写法检查，照样沿用；异议记进 {title_acceptance.RECEIPT}：{NAME_QUOTE_REASON}{verdict_note}"
+        return owner_frame_note or verdict_note.lstrip("；")
     title, by = str(receipt.get("title") or "").strip(), str(receipt["by"])
     judge = receipt.get("judge")
     old = judge.get("authorities") if isinstance(judge, dict) else None
@@ -520,6 +652,7 @@ def title_current(ctx: Ctx, cpa_calls: list[CpaEvent]) -> StepOutcome | str:
     cover = cover_lines_on_cover(ctx)
     judged = title_judge(ctx, "current-title-judge", lines, title, cover or [], cpa_calls, facts=by != "online")
     if isinstance(judged, StepOutcome):
+        judged.note += verdict_note + (f"；{owner_frame_note}" if owner_frame_note else "")
         return judged
     judged = with_cover_of(judged, cover)
     kept_cover = (cover if (by != "online" and cover and isinstance(judged.get("cover"), dict)
@@ -529,17 +662,26 @@ def title_current(ctx: Ctx, cpa_calls: list[CpaEvent]) -> StepOutcome | str:
     if (why := judged_whole(judged)) and by == "online" and judged["overall"] != "PASS" and why == judged["fail_reasons"]:
         # only the published title is against: it stays, as at step 6 (60-title: a revision changes its title only by
         # the owner's word); the cover text failing still sends the clip back to step 6, which rewrites it
-        title_acceptance.write(ctx.clip_dir, title, "online_kept", judged, objections=why, cover_lines=kept_cover,
+        title_acceptance.write(ctx.clip_dir, title, "online_kept", judged, objections=[*why, *frame_objection], cover_lines=kept_cover,
                                involved=involved, retitle_evidence=retitle_evidence)
         return (f"沿用的线上标题「{title}」是按另一版标题技能判过的（{versions}），按现行技能重判写法不过，照样沿用、不换题，"
-                f"异议记进 {title_acceptance.RECEIPT} 交频道主：" + "；".join(why)[:300])
+                f"异议记进 {title_acceptance.RECEIPT} 交频道主：" + "；".join(why)[:300] + verdict_note
+                + (f"；{owner_frame_note}" if owner_frame_note else ""))
     if why:
         return _fail(title_acceptance.NOT_ACCEPTED,
                      f"标题「{title}」是按另一版标题技能判过的（{versions}），按现行技能重判不过："
-                     + "；".join(why)[:300] + "；从第 6 步重做", cpa=cpa_calls)
+                     + "；".join(why)[:300] + "；从第 6 步重做" + verdict_note
+                     + (f"；{owner_frame_note}" if owner_frame_note else ""), cpa=cpa_calls)
+    if frame_objection:
+        title_acceptance.write(ctx.clip_dir, title, "online_kept", judged, objections=frame_objection,
+                               cover_lines=kept_cover, involved=involved, retitle_evidence=retitle_evidence)
+        return f"沿用的线上标题触发写法检查，照样沿用；异议记进 {title_acceptance.RECEIPT}：{NAME_QUOTE_REASON}{verdict_note}"
     title_acceptance.write(ctx.clip_dir, title, by, judged, cover_lines=kept_cover, involved=involved,
-                           retitle_evidence=retitle_evidence)
-    return f"标题是按另一版标题技能判过的（{versions}），按现行技能重判，两位判官都过：{title}"
+                           retitle_evidence=retitle_evidence,
+                           reviewer=cast("str | None", receipt.get("reviewer")),
+                           review_reason=cast("str | None", receipt.get("review_reason")))
+    return (f"标题是按另一版标题技能判过的（{versions}），按现行技能重判，两位判官都过：{title}"
+            + (f"；{owner_frame_note}" if owner_frame_note else ""))
 
 
 UNNAMED = "未具名嘉宾"
@@ -789,7 +931,8 @@ def _title_rounds(ctx: Ctx, names: Sequence[str], cpa_calls: list[CpaEvent], *,
             cand["prefix_repeat"] = envelope is not None and title_names.prefix_repeat(envelope.partners, body)
             cand["checks"] = title_checks(cand, names, srt_text, envelope_error=envelope_error,
                                           published=history.published_titles, batch=history.batch,
-                                          non_formal=formal.non_formal(body), formal=[e.canonical for e in formal.entries])
+                                          non_formal=formal.non_formal(body), formal=[e.canonical for e in formal.entries],
+                                          name_aliases=_participant_aliases(ctx))
             if cand.get("prior_accepted"):
                 if dup_fail := _check_post_canon_duplicate(ctx, cand, round_no, cand_idx, history.published_titles,
                                                            known_canon, cpa_calls, notes):
@@ -1028,7 +1171,9 @@ def _short_for_many(ctx: Ctx, title: str, cover_lines: list[str], names: Sequenc
                                    objections=cast("Sequence[str]", receipt.get("objections") or ()),
                                    cover_lines=shorter,
                                    involved=cast("Sequence[str] | None", receipt.get("involved")),
-                                   retitle_evidence=cast("str | None", receipt.get("retitle_evidence")))
+                                   retitle_evidence=cast("str | None", receipt.get("retitle_evidence")),
+                                   reviewer=cast("str | None", receipt.get("reviewer")),
+                                   review_reason=cast("str | None", receipt.get("review_reason")))
     process.append(f"{people} 人封面：笑点行写短到 {limit} 字以内（原字 {' / '.join(cover_lines)} → {' / '.join(shorter)}），"
                    "过了封面字的原话核对")
     return shorter, False
@@ -1148,6 +1293,7 @@ def _title_goes_out(ctx: Ctx, names: Sequence[str], title: str, cover_lines: lis
     if isinstance(settled, StepOutcome):
         return settled
     cover_lines, judge = settled
+    prior_receipt = title_acceptance.load_receipt(ctx.clip_dir).receipt or {}
     _local(ctx, "title/title.txt").write_text(title + "\n", encoding="utf-8")
     involved = [str(x).strip() for x in (chosen.get("involved") or []) if isinstance(x, str) and x.strip()]
     saved_cover = (list(cover_lines)
@@ -1163,6 +1309,10 @@ def _title_goes_out(ctx: Ctx, names: Sequence[str], title: str, cover_lines: lis
     elif forced:
         title_acceptance.write(ctx.clip_dir, title, "owner" if chosen.get("owner_approved") else "step6", None,
                                involved=involved)
+    elif chosen.get("prior_accepted") and prior_receipt.get("by") == "reviewer" and prior_receipt.get("title") == title:
+        title_acceptance.write(ctx.clip_dir, title, "reviewer", judge, cover_lines=saved_cover, involved=involved,
+                               retitle_evidence=retitle_evidence, reviewer=cast("str", prior_receipt.get("reviewer")),
+                               review_reason=cast("str", prior_receipt.get("review_reason")))
     else:
         title_acceptance.write(ctx.clip_dir, title, "step6", judge,
                                cover_lines=saved_cover, involved=involved, retitle_evidence=retitle_evidence)
@@ -1362,6 +1512,10 @@ def _pick_title(ctx: Ctx) -> tuple[str, list[str], list[str], list[CpaEvent], Pa
         track, _lines, _srt = title_inputs(ctx, names)
         formal = title_names.canonical_names(title_authority.subtitle_text(track), names)
         post_reasons: list[str] = []
+        post_checks = title_checks(cast(TitleCandidate, {**chosen, "title": title}), names, _srt,
+                                   self_report=False, name_aliases=_participant_aliases(ctx))
+        if "name_quote_frame" in post_checks["failed"]:
+            post_reasons.append(NAME_QUOTE_REASON)
         if chosen.get("prior_accepted") and title_history.duplicate_title(title, history.published_titles):
             post_reasons.append(f"标题经规范写法（{chosen['title']} → {title}）后与已发标题重复")
         if chosen.get("prior_accepted") and _owner_rejected(verdicts, cid, title, formal):

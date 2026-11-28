@@ -92,14 +92,20 @@ class _Run:
         self.cpa: list[CpaEvent] = []
         self.notes: list[str] = []
 
-    def _title_current(self) -> None:
-        """Before anything is sent (no upload started, no formal plan made): the title judged by the skill as it is now
-        (step6_title.title_current), so a skill changed after step 8 does not let an older verdict through."""
-        if self.state.get("upload_started_at") or "plan" in self.state["done"]:
+    def _title_current(self, title: str | None = None) -> None:
+        """Before upload, recheck the title; after a plan exists, recheck only the mechanical frame rule."""
+        if (self.state.get("upload_started_at") or "run" in self.state["done"]
+                or any(row["command"].startswith("run#") and row["rc"] in (0, 6) for row in self.state["commands"])):
             return
         from .step6_title import title_current
 
-        said = title_current(self.ctx, self.cpa)
+        receipt = title_acceptance.accepted(self.ctx.clip_dir)
+        named = str((receipt or {}).get("title") or "").strip()
+        if title is not None and named and named != title.strip():     # e.g. a retitle cut off between its two writes
+            stop(title_acceptance.NOT_ACCEPTED, f"要上传的标题「{title.strip()}」不是过判记录里的那条（{named}）："
+                 "包里还是旧标题；重跑改题或从第 6 步重做后再发")
+        said = (title_current(self.ctx, self.cpa, frame_only=True) if "plan" in self.state["done"]
+                else title_current(self.ctx, self.cpa))
         if isinstance(said, StepOutcome):
             stop(said.reason or "TITLE_NOT_ACCEPTED", said.note)
         if said:
@@ -359,8 +365,8 @@ class _Run:
             return StepOutcome(True, products={"online": str(path)}, note=f"无需上线：{route.why}", process=self.process())
         guests_current(self.ctx)
         cover_material(self.ctx)
-        self._title_current()
         self.job = self._job(route)
+        self._title_current(self.job.title)
         if "audit" not in self.state["done"]:
             self._audit()
             self._mark("audit")

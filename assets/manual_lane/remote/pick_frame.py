@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pick_frame.py CUT.mp4 FRAME_DIR OUT.json T1,T2,... [AVOID.json]
+"""pick_frame.py CUT.mp4 FRAME_DIR OUT.json T1,T2,... [AVOID.json [FAR1,FAR2,...]]
 
 Cover frame choice (skill 7, and the 692 review).  For each candidate time, extract one full-resolution frame (the cut
 is 1920x1080, so boxes read from it are in that space) and ask the CPA vision route whether the picture shows an
@@ -143,6 +143,8 @@ FACE_QUESTION = ("这是直播切片的一帧（1920x1080）。画面里能不�
 # 8x8 dHash at 16 (the plan's starting point) marked 11 of 30 alike and 17 of 54 unlike.  Weak: it only orders frames.
 SAME_FACE_BITS = 13
 SAME_TIME_S = 15      # the same recording within 15 s: the same moment (the plan's starting point; 2 of 3 such pairs alike)
+FACE_COVERED_FRAC = 0.1
+FAR_FRAMES_MAX = 6
 READING_KEY = (BOX_QUESTION + "\n" + ACTION_QUESTION + "\n" + ACTION_PICK + "\n" + FACE_QUESTION)   # a reading made
 #                                                                     with other questions is not reused
 
@@ -453,6 +455,23 @@ def read_boxes(text, frame_size=(BOX_VIEW_W, BOX_VIEW_H)):
     return out
 
 
+def face_covered(boxes):
+    """Whether any other person's source-pixel box covers at least a tenth of the host's face; None means unknown."""
+    if boxes is None or boxes.get("guest") is None:
+        return None
+    faces = [b for b in boxes.get("face") or [] if isinstance(b, (list, tuple)) and len(b) == 4
+             and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in b)
+             and b[0] < b[2] and b[1] < b[3]]
+    if len(faces) != 1:
+        return None
+    x0, y0, x1, y1 = faces[0]
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    others = [*boxes["guest"], *(b for b in boxes.get("person") or [] if not (b[0] <= cx <= b[2] and b[1] <= cy <= b[3]))]
+    area = (x1 - x0) * (y1 - y0)
+    return any(max(0, min(x1, b[2]) - max(x0, b[0])) * max(0, min(y1, b[3]) - max(y0, b[1]))
+               >= FACE_COVERED_FRAC * area for b in others)
+
+
 def look_at_face(row, path, image, t, base_url, key, avoid):
     """(her face box, its hash) when the frame at `t` shows her face, else None; the row records the answer and whether
     the frame repeats a cover of this stream."""
@@ -517,6 +536,7 @@ def main(argv):
     if len(argv) > 5:
         with open(argv[5], encoding="utf-8") as fh:
             avoid = json.load(fh)
+    far_times = [float(x) for x in argv[6].split(",") if x] if len(argv) > 6 else None
     asked = list(times)          # the caller's frames: the key a later run reuses this reading by
     base_url = os.environ.get("CPA_BASE_URL", "").rstrip("/")
     key = os.environ.get("CPA_API_KEY", "")
@@ -529,7 +549,7 @@ def main(argv):
         action = {"t": None, "why": f"找动作失败：{type(exc).__name__}"}
     if action.get("t") is not None:     # the move's own frame first, then the frames around the cover line
         times = [action["t"], *[t for t in times if abs(t - action["t"]) >= 0.01]]
-    checked, chosen, boxes = [], None, None
+    checked, chosen, boxes, image = [], None, None, None     # image: none yet when every frame fails to extract
     first_clean = None           # (t, image) of the first clean frame: taken when no clean frame shows her face
     first_repeat = None          # (t, image, face, dhash) of the first frame showing her face that repeats a cover
     base = {}                    # the chosen frame's face and its hash (the next covers of the stream avoid it)
@@ -567,11 +587,49 @@ def main(argv):
                                frame_size=frame_size)
         except (urllib.error.URLError, OSError, ValueError):
             boxes = None
+    extra = {}
+    if far_times is not None:
+        extra["far_times"] = far_times
+        if chosen is not None:
+            covered = face_covered(boxes)
+            for row in checked:
+                if abs(row["t"] - chosen) < 0.01:
+                    row["face_covered"] = covered
+            if covered is True:
+                search = {"looked": 0, "found": None}
+                extra["far_search"] = search
+                for index, t in enumerate(far_times[:FAR_FRAMES_MAX]):
+                    search["looked"] += 1
+                    path = os.path.join(frame_dir, f"far-{index}.jpg")
+                    try:
+                        far_image = extract(cut, t, path)
+                        text = ask(base_url, key, far_image, QUESTION, kind="clean", t=t)
+                    except (subprocess.CalledProcessError, urllib.error.URLError, OSError, ValueError) as exc:
+                        checked.append({"t": t, "verdict": "ERROR", "text": type(exc).__name__, "far": True, "face_covered": None})
+                        continue
+                    verdict = "CLEAN" if "CLEAN" in text.upper() and "DIRTY" not in text.upper() else "NOT_CLEAN"
+                    row = {"t": t, "verdict": verdict, "text": text[:40], "far": True, "face_covered": None}
+                    checked.append(row)
+                    if verdict != "CLEAN":
+                        continue
+                    seen = look_at_face(row, path, far_image, t, base_url, key, avoid)
+                    if not seen or row["repeat"]:
+                        continue
+                    try:
+                        far_boxes = read_boxes(ask(base_url, key, far_image, BOX_QUESTION, max_tokens=400, kind="boxes", t=t),
+                                               frame_size=frame_size)
+                    except (urllib.error.URLError, OSError, ValueError):
+                        far_boxes = None
+                    row["face_covered"] = face_covered(far_boxes)
+                    if row["face_covered"] is False:
+                        chosen, base, boxes = t, {"t": t, "face": seen[0], "dhash": seen[1]}, far_boxes
+                        search["found"] = t
+                        break
     with open(out_json, "w", encoding="utf-8") as fh:
         json.dump({"chosen": chosen, "checked": checked, "boxes": boxes, "frame_size": list(frame_size),
                    "calls": CALLS, "times": asked, "question": READING_KEY,
                    "model": CALLS[-1]["model"] if CALLS else MODEL,
-                   "action": action, "looked_at": times, "avoid": avoid, "base": base},
+                   "action": action, "looked_at": times, "avoid": avoid, "base": base, **extra},
                   fh, ensure_ascii=False, indent=1)
     print(f"{out_json}: chosen={chosen} action={action.get('t')} checked={len(checked)} boxes={'yes' if boxes else 'no'}")
     return 0
