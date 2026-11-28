@@ -25,6 +25,8 @@ if TYPE_CHECKING:
 HOW = {"keep": "保留频道主写法", "apply": "改用复审写法"}
 DEFAULT_BY = "频道主定稿规则"
 DEFAULT_REASON = "频道主明确决定的内容优先于一切门，复审的异议只记录、不拦打包与封存"
+REVIEWER_BY = "审稿人定题规则"
+REVIEWER_REASON = "审稿人定题保留；复审的改题建议作为异议记录"
 
 
 class Resolution(TypedDict):
@@ -53,17 +55,23 @@ def add(state: ClipState, found: Sequence[Dissent] | None) -> None:
         for d in found or ():
             if not any((h["kind"], h["cue"], h["text"], h["proposed"]) == (d["kind"], d["cue"], d["text"], d["proposed"])
                        for h in have):
-                have.append({"kind": d["kind"], "cue": d["cue"], "text": d["text"], "proposed": d["proposed"],
-                             "value": d["value"], "reason": d["reason"], "n": len(have) + 1,
-                             "resolution": {"how": "keep", "by": DEFAULT_BY, "reason": DEFAULT_REASON, "at": utc_now(),
-                                            "default": True}})
+                reviewer = d.get("authority") == "reviewer"
+                item: DissentItem = {"kind": d["kind"], "cue": d["cue"], "text": d["text"], "proposed": d["proposed"],
+                                     "value": d["value"], "reason": d["reason"], "n": len(have) + 1,
+                                     "resolution": {"how": "keep", "by": REVIEWER_BY if reviewer else DEFAULT_BY,
+                                                    "reason": REVIEWER_REASON if reviewer else DEFAULT_REASON,
+                                                    "at": utc_now(), "default": True}}
+                if reviewer:
+                    item["authority"] = "reviewer"
+                have.append(item)
 
 
 def line(item: DissentItem) -> str:
     """One objection in full, with its disposition."""
     done = item["resolution"]
+    how = "保留审稿人写法" if item.get("authority") == "reviewer" and done["how"] == "keep" else HOW[done["how"]]
     return (f"[{item['n']}] {KINDS[item['kind']]}{tail(item)}；"
-            f"处置：{HOW[done['how']]}（{done['by']}：{done['reason']}，{done['at']}）")
+            f"处置：{how}（{done['by']}：{done['reason']}，{done['at']}）")
 
 
 def lines(state: ClipState) -> list[str]:
@@ -79,7 +87,10 @@ def process_lines(state: ClipState) -> list[str]:
     """What PROCESS.md and the `run` output say: how many objections stand on the owner-final rule, then every objection in
     full (none: nothing)."""
     kept = defaulted(state)
-    return ([f"有 {len(kept)} 条异议已按{DEFAULT_BY}保留"] if kept else []) + lines(state)
+    owner = [i for i in kept if i.get("authority") != "reviewer"]
+    reviewer = [i for i in kept if i.get("authority") == "reviewer"]
+    return ([f"有 {len(owner)} 条异议已按{DEFAULT_BY}保留"] if owner else []) + (
+        [f"有 {len(reviewer)} 条异议已按{REVIEWER_BY}保留"] if reviewer else []) + lines(state)
 
 
 def write_section(state: ClipState, path: Path) -> None:
@@ -89,8 +100,10 @@ def write_section(state: ClipState, path: Path) -> None:
     if not found and (review is None or review.get("dissent") is None):
         return
     body = [f"- {text}" for text in lines(state)] or ["无"]
-    head = path.read_text(encoding="utf-8").split("\n" + SECTION)[0].rstrip()
-    path.write_text("\n".join([head, "", SECTION, *body]) + "\n", encoding="utf-8")
+    reviewer_section = "## 复审的异议（审稿人定题，按定稿规则保留）"
+    section = reviewer_section if found and all(i.get("authority") == "reviewer" for i in found) else SECTION
+    head = path.read_text(encoding="utf-8").split("\n" + SECTION)[0].split("\n" + reviewer_section)[0].rstrip()
+    path.write_text("\n".join([head, "", section, *body]) + "\n", encoding="utf-8")
 
 
 def resolve(state: ClipState, n: int, how: str, by: str, reason: str) -> DissentItem:

@@ -21,8 +21,9 @@ from collections.abc import MutableMapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, NotRequired, TypedDict, cast
 
-from src.autoslice.channel_envelope import EnvelopeError
+from src.autoslice.channel_envelope import ENVELOPE_OPENER, EnvelopeError, parse_talk_title
 from src.autoslice.finished_media_review.common import AUTO_CHECKS_NAME, EVIDENCE_DIR
+from src.autoslice.title_editorial_method import AuthorityError
 from src.autoslice.upload_description import description_for_title
 
 from . import (channel, compilation, cover_import, dissent_register, doubt_policy, focused_retry, gates, guest_identity, normalize,
@@ -723,10 +724,20 @@ def _write_edits(ctx: Ctx, track: Sequence[subtitle_track.TrackCue], edited: dic
     return len(texts)
 
 
-def _title_fix(ctx: Ctx, title: str, skipped: list[str], cpa_calls: list[CpaEvent]) -> bool:
+# what a review may have meant as a prefix (the envelope's opener or another bracket): such a title is not given a second one
+_PREFIX_LIKE = (ENVELOPE_OPENER, "[", "［", "〔", "(", "（")
+
+
+def _title_fix(ctx: Ctx, title: str, skipped: list[str], cpa_calls: list[CpaEvent], *,
+               by: str = "review", reviewer: str | None = None, review_reason: str | None = None,
+               call_id: str = "review-title-judge", judgments: list[dict[str, Any]] | None = None) -> bool:
     """The review's title, canoned, when it differs from the current one and passes what step 6's title passed (TASK-25:
     the review's title no longer skips them): 维护者's banned words, the publish gate, the quote check against the
-    final subtitles with speakers, and the skill's judge on the title with the package's cover lines."""
+    final subtitles with speakers, and the skill's judge on the title with the package's cover lines.  A review title
+    written without a prefix takes the current title's prefix (920110: the review's body alone was thrown
+    out as `talk_title_prefix_missing` before any judge read it); one that opens with any bracket is left as written, so
+    a malformed prefix still fails the publish gate instead of getting a second prefix."""
+    from . import title_acceptance, title_verdicts
     from .revise_run import keeps_title
     from .step6_title import (checks_on, cover_lines_on_cover, judged_whole, publish_gate_violations, title_inputs,
                               title_judge, with_cover_of)
@@ -734,15 +745,33 @@ def _title_fix(ctx: Ctx, title: str, skipped: list[str], cpa_calls: list[CpaEven
     current_title = (ctx.clip_dir / "title/title.txt").read_text(encoding="utf-8").strip()
     if not title:
         return False
+    receipt = title_acceptance.load_receipt(ctx.clip_dir).receipt or {}
+    if receipt.get("by") == "reviewer" and by != "reviewer":
+        skipped.append("review title not applied: the named reviewer chose this title")
+        return False
+    cid = str(ctx.state.data["clip"].get("cid") or "")
+    try:
+        approved = title_verdicts.load_verdicts().approved(cid) if receipt.get("by") != "owner" else None
+    except (AuthorityError, OSError) as exc:
+        skipped.append(f"选定标题资产读不到，按没有选定标题处理：{exc}"[:200])
+        approved = None
+    if receipt.get("by") == "owner" or approved:
+        skipped.append("review title not applied: the channel owner chose this title")
+        return False
     if keeps_title(ctx.state):     # a revision of a published manuscript: its title changes by the title edit, not here
         skipped.append("review title not applied: a revision keeps the published title (改题走只改标题的工具)")
         return False
+    current_envelope = parse_talk_title(current_title)
+    if current_envelope is not None and not title.lstrip().startswith(_PREFIX_LIKE):
+        title = current_envelope.prefix + title.strip()    # a body alone: who is in the clip is the clip's, not the review's
     canon_title = normalize.canon_text(title)[0]
     broken = gates.title_banned(canon_title)
     if broken:
         skipped.append(f"title breaks 维护者's title rules {broken}")
         return False
-    if canon_title == current_title:
+    retry_reviewer = (by == "reviewer" and receipt.get("by") == "reviewer"
+                      and receipt.get("reviewer") == reviewer and receipt.get("review_reason") == review_reason)
+    if canon_title == current_title and not retry_reviewer:
         return False
     gate = publish_gate_violations(canon_title) + (["placeholder_identity"] if placeholder_as_person(ctx.session, canon_title) else [])
     if gate:
@@ -756,22 +785,39 @@ def _title_fix(ctx: Ctx, title: str, skipped: list[str], cpa_calls: list[CpaEven
                        + "；".join(checks["reasons"])[:300])
         return False
     cover = cover_lines_on_cover(ctx)
-    judged = title_judge(ctx, "review-title-judge", lines, canon_title, cover or [], cpa_calls)
+    imported = cover_import.imported_cover(ctx)
+    shown_lines = imported["lines"] if imported is not None else (cover or [])
+    judged = title_judge(ctx, call_id, lines, canon_title, shown_lines, cpa_calls)
     if isinstance(judged, StepOutcome):
         skipped.append(f"review title not judged (CPA call failed): {judged.note}"[:200])
         return False
-    judged = with_cover_of(judged, cover)
+    if judgments is not None:
+        judgments.append(dict(judged))
     if why := judged_whole(judged):      # the cover is already rendered: the title goes out only if both hold
         skipped.append("review title fails the skill judge: " + "；".join(why)[:300])
         return False
-    from . import title_acceptance
-
+    judged = with_cover_of(judged, cover)
     prior_receipt = title_acceptance.load_receipt(ctx.clip_dir).receipt
     saved_cover = cover if (cover and isinstance(judged.get("cover"), dict) and judged["cover"].get("overall") == "PASS") else None
     raw_involved = prior_receipt.get("involved") if prior_receipt else None
     involved = [x for x in raw_involved if isinstance(x, str)] if isinstance(raw_involved, list) else None
-    (ctx.clip_dir / "title/title.txt").write_text(canon_title + "\n", encoding="utf-8")
-    title_acceptance.write(ctx.clip_dir, canon_title, "review", judged, cover_lines=saved_cover, involved=involved)
+    retitle_evidence = prior_receipt.get("retitle_evidence") if prior_receipt else None
+    title_path = ctx.clip_dir / "title/title.txt"
+    if by == "reviewer":
+        from .reselect import SUPERSEDED
+        from .state import ClipState, StateError
+
+        if ClipState.load(ctx.state.path).data["clip"].get("status") == SUPERSEDED:
+            raise StateError(f"{cid} is SUPERSEDED; retitle the replacement")
+    if by != "reviewer":
+        title_path.write_text(canon_title + "\n", encoding="utf-8")
+    title_acceptance.write(ctx.clip_dir, canon_title, by, judged, cover_lines=saved_cover, involved=involved,
+                           retitle_evidence=retitle_evidence if isinstance(retitle_evidence, str) else None,
+                           reviewer=reviewer, review_reason=review_reason, atomic=by == "reviewer")
+    if by == "reviewer":
+        from .step_io import _write_atomic
+
+        _write_atomic(title_path, canon_title + "\n")
     return True
 
 

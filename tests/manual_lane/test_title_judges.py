@@ -5,6 +5,9 @@ cover text it refuses is rewritten and the title kept.  Fakes only: no model, no
 from __future__ import annotations
 
 import json
+import threading
+
+import pytest
 
 from fakes import (JUDGE_PASS, QUALITY_PASS, FakeCpa, FakeRemote, accept_title, cover_fail, judge_fail, make_ctx,
                    quality_fail, srt)
@@ -12,6 +15,48 @@ from fakes import (JUDGE_PASS, QUALITY_PASS, FakeCpa, FakeRemote, accept_title, 
 from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane import step6_title, title_acceptance
 from src.autoslice.manual_lane.runner import StepOutcome
+
+
+@pytest.mark.parametrize("failure,facts,writing", [("-1", True, True), ("-q1", True, True),
+                                                   ("-1", True, False), ("-q1", False, True)])
+def test_failed_judge_still_records_every_dispatched_call(tmp_path, monkeypatch, failure, facts, writing):
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=FakeCpa([]))
+    observed = []
+
+    def ask(_ctx, call_id, _prompt, **_kwargs):
+        observed.append(call_id)
+        bad = call_id.endswith(failure)
+        return {"call_id": call_id, "rc": 1 if bad else 0, "stderr_tail": "offline failure" if bad else "",
+                "response_text": "" if bad else QUALITY_PASS if "-q" in call_id else JUDGE_PASS}
+
+    monkeypatch.setattr(step6_title, "_ask_cpa", ask)
+    calls = []
+    result = step6_title.title_judge(ctx, "example-title-judge", "一句", "【李豆沙】她笑了", ["封面"], calls,
+                                     facts=facts, writing=writing)
+    assert isinstance(result, StepOutcome) and result.reason == "CPA_CALL_FAILED"
+    assert len(calls) == len(observed) == 2 * (facts + writing)
+    assert {c["call_id"] for c in calls} == set(observed)
+    assert {c["call_id"] for c in result.cpa} == set(observed)
+
+
+def test_judge_exception_preserves_all_dispatched_call_records(tmp_path, monkeypatch):
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=FakeCpa([]))
+    barrier = threading.Barrier(4, timeout=5)
+
+    def ask(_ctx, call_id, _prompt, **_kwargs):
+        barrier.wait()
+        if call_id.endswith("-1"):
+            raise OSError("offline transport failed")
+        return {"call_id": call_id, "rc": 0, "response_text": QUALITY_PASS if "-q" in call_id else JUDGE_PASS}
+
+    monkeypatch.setattr(step6_title.parallel, "limit", lambda _provider: 4)
+    monkeypatch.setattr(step6_title, "_ask_cpa", ask)
+    calls = []
+    with pytest.raises(OSError, match="offline transport failed"):
+        step6_title.title_judge(ctx, "example-title-judge", "一句", "【李豆沙】她笑了", ["封面"], calls)
+    assert [c["call_id"] for c in calls] == ["example-title-judge-1", "example-title-judge-2",
+                                             "example-title-judge-q1", "example-title-judge-q2"]
+    assert "offline transport failed" in calls[0]["stderr_tail"]
 
 
 def _answer(body="她半分钟后真的破防了"):
@@ -230,15 +275,17 @@ def test_a_revision_does_not_keep_a_published_title_its_subtitles_show_wrong(mon
                 "cover": {"overall": "PASS", "fail_reasons": []}, "authorities": []}
 
     monkeypatch.setattr(step6_title, "title_judge", judge)
+    from types import SimpleNamespace
+    ctx = SimpleNamespace(session={"participants": [[name] for name in TRIO]})
     online = "【李豆沙×安晚awa×礼墨Sumi】队友嫌游戏石头没什么好抢的，却喊帮忙勾，“你要勾哪？哦，勾到了。我要笑。”"
-    breaks, verdict = step6_title.online_title_breaks(object(), TRIO, online, [])
+    breaks, verdict = step6_title.online_title_breaks(ctx, TRIO, online, [])
     assert any("引号核对未过" in b for b in breaks)
     assert verdict is None and asked == []                  # wrong on the subtitles already: no judge is asked
     guessed = "【李豆沙×安晚awa×礼墨Sumi】礼墨喊“快点帮我勾一下”，勾到了又说“我要笑”"
-    breaks, verdict = step6_title.online_title_breaks(object(), TRIO, guessed, [])   # one name on a 连线 line: a guess
+    breaks, verdict = step6_title.online_title_breaks(ctx, TRIO, guessed, [])   # one name on a 连线 line: a guess
     assert any("TITLE_QUOTE_SPEAKER_UNVERIFIED" in b for b in breaks) and asked == []
-    kept = "【李豆沙×安晚awa×礼墨Sumi】队友喊“快点帮我勾一下”，勾到了又说“我要笑”"
-    breaks, verdict = step6_title.online_title_breaks(object(), TRIO, kept, [])
+    kept = "【李豆沙×安晚awa×礼墨Sumi】队友喊：“快点帮我勾一下”，勾到了又说“我要笑”"
+    breaks, verdict = step6_title.online_title_breaks(ctx, TRIO, kept, [])
     assert breaks == [] and verdict["overall"] == "PASS"
     assert asked == [("title-judge-online", kept, False)]   # the writing judge alone (skill 八.4)
 
@@ -251,8 +298,10 @@ def test_a_revision_does_not_keep_a_published_title_the_writing_judge_fails(monk
     monkeypatch.setattr(step6_title, "title_judge", lambda *a, **k: {
         "overall": "FAIL", "fail_reasons": [why], "runs": [], "quality": [{"overall": "FAIL", "fail_reasons": [why]}],
         "cover": {"overall": "PASS", "fail_reasons": []}, "authorities": []})
-    kept = "【李豆沙×安晚awa×礼墨Sumi】队友喊“快点帮我勾一下”，勾到了又说“我要笑”"
-    breaks, verdict = step6_title.online_title_breaks(object(), TRIO, kept, [])
+    from types import SimpleNamespace
+    ctx = SimpleNamespace(session={"participants": [[name] for name in TRIO]})
+    kept = "【李豆沙×安晚awa×礼墨Sumi】队友喊：“快点帮我勾一下”，勾到了又说“我要笑”"
+    breaks, verdict = step6_title.online_title_breaks(ctx, TRIO, kept, [])
     assert breaks == ["线上标题不合 skill 第四节：" + why] and verdict["overall"] == "FAIL"
 
 

@@ -26,9 +26,9 @@
 4. 把标题里的修辞逐处列出，按三问判 OK / MISLEADING，写出它对应字幕里的哪一幕。
 5. 逐项填写真造假九条是否命中（true 表示命中）。
 6. 封面字的每一行同样判定（是否逐字、说话人、原意、有没有带进字幕里没有的事实）。
-7. 把标题和封面字放在一起，一个只看这两样、没看过视频的读者，会不会读出字幕里没有的因果或结论，或读出两者互相矛盾？不会就写「不会」。
+7. 把标题和封面字放在一起，一个只看这两样、没看过视频的读者，会不会读出字幕里没有的因果或结论，或读出两者互相矛盾？先单看标题读出什么，再看加上封面字以后多读出了什么：标题单独读就已经有的意思（包括标题自己的夸张和修辞）在第 2–5 条判，这里不重复算；这一条只写加上封面字以后才多出来的因果、结论，或两者之间的矛盾。没有就写「不会」。
 8. 分开给两个判定，理由也分开写：
    - title_overall（只看标题）：事实核有 NOT_SUPPORTED、任何修辞 MISLEADING、或真造假任意一条命中，判 FAIL；否则 PASS。title_fail_reasons 里只写标题的毛病，不写封面字的。
-   - cover_overall（封面字）：有一行说话人不对、原意被改、带进了字幕里没有的事实，或第 7 条会读出字幕里没有的因果或矛盾，判 FAIL；否则 PASS。没有封面字时写 PASS。
+   - cover_overall（封面字）：有一行说话人不对、原意被改、带进了字幕里没有的事实，或第 7 条里加上封面字以后才多读出、或被封面字说实了字幕里没有的因果、结论或矛盾，判 FAIL——即使标题自己另有毛病、封面各行单独看都属实；否则 PASS。没有封面字时写 PASS。逐项比较具体的误读：标题单独读就已经有的那一项记在标题那边，不重复记在这里；cover_fail_reasons 里只写换一版封面字就能消掉的毛病。
 只输出 JSON，不要任何别的文字：
 {"fact_core":"...","claims":[{"claim":"...","verdict":"SUPPORTED|PARTIAL|NOT_SUPPORTED|NEEDS_OUTSIDE_INFO","evidence":"m:ss [说话人] 原句...","note":"..."}],"quotes":[{"quote":"...","said":true,"speaker_ok":true,"same_sense":true,"used_as_final_stance":false,"note":"..."}],"rhetoric":[{"phrase":"...","kind":"metaphor|degree|nickname|compression|suspense|fan_voice|question|emoji|other","maps_to":"对应字幕里的哪一幕","adds_new_fact":false,"viewer_feels_cheated":false,"verdict":"OK|MISLEADING","note":"..."}],"fabrication":{"wrong_speaker":false,"invented_choice_number_or_quote":false,"order_reversed":false,"retracted_stance_as_final":false,"invented_event":false,"quote_meaning_changed":false,"context_shifted":false,"missing_key_info_misleads":false,"group_individual_mixup":false},"cover":[{"line":"...","verbatim":true,"speaker":"...","original_meaning":"...","note":"..."}],"combined_reading":"...","title_overall":"PASS|FAIL","title_fail_reasons":["..."],"cover_overall":"PASS|FAIL","cover_fail_reasons":["..."]}

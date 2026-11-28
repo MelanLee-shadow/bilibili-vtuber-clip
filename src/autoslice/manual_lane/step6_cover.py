@@ -221,6 +221,8 @@ COVER_PERSON_FALLBACK = [[1200, 0, 1700, 1080]]
 COVER_DANMAKU_PAD_X, COVER_DANMAKU_PAD_Y = 12, 48
 HEAD_SHARE = 0.4                 # the head of a person box, when CPA gave no face box: the part the blur keeps off
 FRAME_OFFSETS_S = (0, -4, 4, -8, 8, -12, 12)   # candidate cover frames around the default moment
+FAR_FRAMES_MAX = 6          # as pick_frame.FAR_FRAMES_MAX: the far frames it reads at most
+FRAME_READ_TIMEOUT_S = 240  # pick_frame's timeout of one vision request
 
 
 def _rect_overlap(a: Sequence[int], b: Sequence[int]) -> bool:
@@ -322,8 +324,14 @@ def _pick_cover_frame(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[st
     """Among frames near the cover moment, the first one CPA vision judges free of unrelated pages (CLEAN) that does not
     repeat the base frame of a cover this stream already has (base_avoid; when all do, the first of them, recorded),
     and the danmaku and person boxes read from that frame.  Falls back to the default moment and says so."""
+    from .config import participant_names
+
     t0 = _cover_frame_time(cues, cover_lines, cut_len, clip_peaks(ctx, cut_len))
     times = _frame_times(t0, cut_len)
+    far_times = None
+    if len(participant_names(ctx.session, visual=True)) > 1:
+        mids = [round(cut_len * (i + 0.5) / 6, 3) for i in range(6)]
+        far_times = sorted((t for t in mids if all(abs(t - near) > 2 for near in times)), key=lambda t: abs(t - t0))
     avoid = base_avoid(ctx)
     rd = ctx.remote_dir
     local = _local(ctx, "cover/frames.json")
@@ -332,6 +340,7 @@ def _pick_cover_frame(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[st
         earlier = json.loads(local.read_text(encoding="utf-8"))
         reuse = (earlier.get("times") == times and earlier.get("question") == _reading_key() and "chosen" in earlier
                  and earlier.get("avoid") == avoid and earlier.get("model") in (None, vision_model)
+                 and ("far_times" not in earlier or earlier["far_times"] == far_times)   # a record of before the far search stays usable
                  and not any(isinstance(c, Mapping) and c.get("fallback_from") for c in (earlier.get("calls") or [])))
     except (OSError, ValueError):
         earlier, reuse = None, False
@@ -342,11 +351,13 @@ def _pick_cover_frame(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[st
     local_avoid = _local(ctx, "cover/avoid.json")
     local_avoid.write_text(json.dumps(avoid, ensure_ascii=False, indent=1), encoding="utf-8")
     ctx.adapters.remote.put(local_avoid, f"{rd}/cover/avoid.json")
+    far_arg = "" if far_times is None else " " + (",".join(str(t) for t in far_times) or '""')
     body = (f"mkdir -p {rd}/cover/frames\n"
             + root_script(remote_python(f"{rd}/cover/pick_frame.py {rd}/cut/cut.mp4 {rd}/cover/frames "
-                                        f"{rd}/cover/frames.json {','.join(str(t) for t in times)} {rd}/cover/avoid.json"),
+                                        f"{rd}/cover/frames.json {','.join(str(t) for t in times)} {rd}/cover/avoid.json{far_arg}"),
                           env=["cpa"], owned=f"{rd}/cover", recursive=True))
-    res = _run_remote(ctx, "s6-frame", body, timeout=1200)
+    # a far frame gets up to three readings (page, face, boxes) of at most FRAME_READ_TIMEOUT_S each
+    res = _run_remote(ctx, "s6-frame", body, timeout=1200 + 3 * FRAME_READ_TIMEOUT_S * min(FAR_FRAMES_MAX, len(far_times or [])))
     raise_if_vision_unavailable(res.stdout + "\n" + res.stderr)
     try:
         ctx.adapters.remote.get(f"{rd}/cover/frames.json", local)
@@ -374,6 +385,10 @@ def _frame_choice(doc: FrameDocument, t0: float, times: Sequence[float], *, reus
                   ) -> tuple[float, str, dict[str, list[list[int]] | None] | None]:
     tail = (_action_note(doc) + _repeat_note(doc)
             + ("（沿用上次同一批候选帧的判读，未再调用）" if reused else ""))
+    if search := doc.get("far_search"):
+        found = search.get("found")
+        tail += f"；远帧查看 {search['looked']} 张，" + (f"取 {found:.2f}s" + ("（脸与近期封面相近，没有别的不遮脸帧）" if search.get("repeat_forced") else "")
+                                                       if found is not None else "未找到不遮脸的远帧，保留原帧")
     raw_boxes = doc.get("boxes")
     if isinstance(raw_boxes, Mapping) and raw_boxes:
         fs = _doc_frame_size(doc)
@@ -407,6 +422,10 @@ def _action_note(doc: FrameDocument) -> str:
     if action.get("t") is None:
         return f"；标志性动作：{action.get('why') or '未找'}"
     taken = doc.get("chosen") is not None and abs(float(cast(float, doc["chosen"])) - float(action["t"])) < 0.01
+    if not taken and (doc.get("far_search") or {}).get("found") is not None and any(
+        c.get("t") == action["t"] and c.get("face_covered") is True for c in doc.get("checked") or []
+    ):
+        return f"；标志性动作 {float(cast(float, action['t'])):.1f}s「{action.get('what')}」，脸被遮挡，没用"
     return f"；标志性动作 {float(action['t']):.1f}s「{action.get('what')}」" + ("，截图就截在这里" if taken else "，这一帧不干净，没用")
 
 
