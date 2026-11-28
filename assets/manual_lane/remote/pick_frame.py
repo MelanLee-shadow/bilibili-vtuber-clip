@@ -598,6 +598,7 @@ def main(argv):
             if covered is True:
                 search = {"looked": 0, "found": None}
                 extra["far_search"] = search
+                far_repeat = None    # the first free far frame whose face repeats a recent cover: taken when no other is free
                 for index, t in enumerate(far_times[:FAR_FRAMES_MAX]):
                     search["looked"] += 1
                     path = os.path.join(frame_dir, f"far-{index}.jpg")
@@ -613,7 +614,7 @@ def main(argv):
                     if verdict != "CLEAN":
                         continue
                     seen = look_at_face(row, path, far_image, t, base_url, key, avoid)
-                    if not seen or row["repeat"]:
+                    if not seen or (row["repeat"] and far_repeat is not None):
                         continue
                     try:
                         far_boxes = read_boxes(ask(base_url, key, far_image, BOX_QUESTION, max_tokens=400, kind="boxes", t=t),
@@ -621,10 +622,16 @@ def main(argv):
                     except (urllib.error.URLError, OSError, ValueError):
                         far_boxes = None
                     row["face_covered"] = face_covered(far_boxes)
-                    if row["face_covered"] is False:
+                    if row["face_covered"] is False and row["repeat"]:
+                        far_repeat = (t, seen, far_boxes)     # as the near frames' repeat_forced: better than a covered face
+                    elif row["face_covered"] is False:
                         chosen, base, boxes = t, {"t": t, "face": seen[0], "dhash": seen[1]}, far_boxes
                         search["found"] = t
                         break
+                if search["found"] is None and far_repeat is not None:
+                    t, seen, boxes = far_repeat
+                    chosen, base = t, {"t": t, "face": seen[0], "dhash": seen[1], "repeat_forced": True}
+                    search["found"], search["repeat_forced"] = t, True
     with open(out_json, "w", encoding="utf-8") as fh:
         json.dump({"chosen": chosen, "checked": checked, "boxes": boxes, "frame_size": list(frame_size),
                    "calls": CALLS, "times": asked, "question": READING_KEY,
