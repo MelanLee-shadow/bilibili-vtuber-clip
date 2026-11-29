@@ -731,8 +731,8 @@
     "edge_tolerance_s": 0.1
   },
   "upload": {
-    "_doc": "第 10 步（上传）读的数：授权人与授权原话、等线上的间隔与次数、首发配额不足时的重试间隔。授权文字不是每条片手填：首发读 authorization.first_publication，同稿件换视频/换封面读 authorization.revision；任何一项（授权人、原话、规则日期）为空，第 10 步在发出任何命令前以 UPLOAD_RULES_UNSET 失败。等线上：执行命令（repair-run / cover-repair-run）返回 6（仍在推进）时，按 wait.poll_interval_s 隔开重跑同一条命令，最多 wait.max_polls 次；用完仍未完成，步骤停在 UPLOAD_WAITING_LIVE，下次 run 只继续轮询。配额不足（上传命令返回 8）时，步骤停在 UPLOAD_WAITING_QUOTA，可重试的最早时间取工具报出的时刻，工具没报时取现在加 quota.retry_after_s。tools：第 10 步把命令发给哪个上传工具、哪个包审计（scripts 下的脚本名加前置参数）；本部署上传用 lane_publish.py（2026-11-15 起；同一套子命令，见 src/autoslice/lane_publish，与 authorized_upload.py 共用一份出版登记），包审计仍用更严的 audit_lidousha_review_package.py；公开版两样都用 lane_publish.py。publish：lane_publish 投新稿的分区（tid 27）、投稿类型（copyright 3＝未声明：不标转载，也不声称自制；source 是转载来源，未声明时留空，上传命令不带 --source）。清单按这里的值做，lane_publish 按清单投；还没投出的清单与这里不一致就不投，第 10 步重做清单。投出后公开页读回的 copyright 必须等于清单里投出的值、rights.no_reprint 必须是 0，不符不登记。已发布的稿件不改类型：同稿件修订保留原稿的类型和来源。以及等公开（public_wait_s，每 public_poll_s 看一次）、等追加的分 P 出现（new_part_wait_s）的秒数。",
-    "source": "wait：2026-11-11 九条片上线实跑，换视频用了 7-10 分钟、只换封面 25 秒-2 分钟（reports/publication-evidence-20261111/README.md），间隔 180 秒、最多 12 次与当时人工脚本一致；quota.retry_after_s 是实现选择（工具的 24 小时滚动估算只给“已满”，不给解除时刻）。authorization：频道默认发布的授权文字（2026-10-15）与修好的稿件编辑上线的原话（2026-07-18）。publish 的投稿类型：频道主 2026-11-24 定为未声明（需求总文件 PUB-03）。",
+    "_doc": "第 10 步（上传）读的数：授权人与授权原话、等线上的间隔与次数、首发配额的窗口、上限与封锁时长。授权文字不是每条片手填：首发读 authorization.first_publication，同稿件换视频/换封面读 authorization.revision；任何一项（授权人、原话、规则日期）为空，第 10 步在发出任何命令前以 UPLOAD_RULES_UNSET 失败。等线上：执行命令（repair-run / cover-repair-run）返回 6（仍在推进）时，按 wait.poll_interval_s 隔开重跑同一条命令，最多 wait.max_polls 次；用完仍未完成，步骤停在 UPLOAD_WAITING_LIVE，下次 run 只继续轮询。首发前 lane_publish 按账本检查滚动窗口和 21566 账号封锁，第 10 步在查重前查询；返回 8 时停在 UPLOAD_WAITING_QUOTA，记下工具报出的最早可重试时刻。quota.block_s 只控制 lane_publish 的账号级 21566 封锁；其他上传工具若返回 8 且没报时刻，取现在加 quota.retry_after_s。recheck_max_age_s 是上传前查重结果的最长有效秒数；21600 是实现选择，长于一次正常运行加等公开，短于一次配额等待。已投 BV 续接和同稿件修订不占首发配额。tools：第 10 步把命令发给哪个上传工具、哪个包审计（scripts 下的脚本名加前置参数）；本部署上传用 lane_publish.py（2026-11-15 起；同一套子命令，见 src/autoslice/lane_publish，与 authorized_upload.py 共用一份出版登记），包审计仍用更严的 audit_lidousha_review_package.py；公开版两样都用 lane_publish.py。publish：lane_publish 投新稿的分区（tid 27）、投稿类型（copyright 3＝未声明：不标转载，也不声称自制；source 是转载来源，未声明时留空，上传命令不带 --source）。清单按这里的值做，lane_publish 按清单投；还没投出的清单与这里不一致就不投，第 10 步重做清单。投出后公开页读回的 copyright 必须等于清单里投出的值、rights.no_reprint 必须是 0，不符不登记。已发布的稿件不改类型：同稿件修订保留原稿的类型和来源。以及等公开（public_wait_s，每 public_poll_s 看一次）、等追加的分 P 出现（new_part_wait_s）的秒数。",
+    "source": "wait：2026-11-11 九条片上线实跑，换视频用了 7-10 分钟、只换封面 25 秒-2 分钟（reports/publication-evidence-20261111/README.md），间隔 180 秒、最多 12 次与当时人工脚本一致；quota 的滚动窗口、上限和 21566 封锁时长是账号级首发保护。authorization：频道默认发布的授权文字（2026-10-15）与修好的稿件编辑上线的原话（2026-07-18）。publish 的投稿类型：频道主 2026-11-24 定为未声明（需求总文件 PUB-03）。",
     "authorization": {
       "authorized_by": "维护者",
       "first_publication": {
@@ -749,8 +749,12 @@
       "max_polls": 12
     },
     "quota": {
+      "max_posts": 10,
+      "window_s": 86400,
+      "block_s": 86400,
       "retry_after_s": 3600
     },
+    "recheck_max_age_s": 21600,
     "tools": {
       "upload": [
         "lane_publish.py"

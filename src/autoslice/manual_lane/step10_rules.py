@@ -32,7 +32,8 @@ class UploadRules:
     revision: Authorization
     poll_interval_s: float
     max_polls: int
-    quota_retry_s: float
+    quota_retry_after_s: float
+    recheck_max_age_s: float
     upload_tool: tuple[str, ...]        # scripts/<first> and its leading arguments: the upload tool step 10 sends commands to
     audit_tool: tuple[str, ...]         # the same for the package audit (it is given `<package> --json` after these)
 
@@ -78,4 +79,5 @@ def load() -> UploadRules:
         raise UploadRulesUnset("lane_rules.json upload.wait.max_polls 至少为 1")
     return UploadRules(first_publication=authorization("first_publication"), revision=authorization("revision"),
                        poll_interval_s=_number(doc, "wait", "poll_interval_s"), max_polls=polls,
-                       quota_retry_s=_number(doc, "quota", "retry_after_s"), upload_tool=tool("upload"), audit_tool=tool("audit"))
+                       quota_retry_after_s=_number(doc, "quota", "retry_after_s"),
+                       recheck_max_age_s=_number(doc, "recheck_max_age_s"), upload_tool=tool("upload"), audit_tool=tool("audit"))

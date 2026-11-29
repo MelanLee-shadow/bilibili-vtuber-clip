@@ -77,11 +77,11 @@ def _q(value: object) -> str:
     return shlex.quote(str(value))
 
 
-def _tool(job: Job, tool: Sequence[str], args: Sequence[object], redirect: str) -> str:
+def _tool(job: Job, tool: Sequence[str], args: Sequence[object], redirect: str, *, read_only: bool = False) -> str:
     script, *lead = tool
     cmd = (f"cd {_q(REMOTE_REPO)} && env {PROFILE_ENV} "
            f"{shlex.join([REMOTE_PY, '-B', f'scripts/{script}', *lead, *map(str, args)])} {redirect}")
-    return root_script(cmd.replace("'", "'\\''"), env=(), owned=str(job.out), recursive=True)
+    return root_script(cmd.replace("'", "'\\''"), env=(), owned=None if read_only else str(job.out), recursive=not read_only)
 
 
 def _log(job: Job, name: str) -> str:
@@ -117,8 +117,11 @@ def make_manifest(job: Job) -> str:
                  _log(job, "make-manifest.log"))
 
 
-def verify_manifest(job: Job) -> str:
-    return _tool(job, job.upload_tool, ["verify", "--manifest", job.manifest], _log(job, "verify.log"))
+def verify_manifest(job: Job, *, expect_sha256: str | None = None) -> str:
+    args: list[object] = ["verify", "--manifest", job.manifest]
+    if expect_sha256 is not None:
+        args += ["--expect-sha256", expect_sha256]
+    return _tool(job, job.upload_tool, args, _log(job, "verify.log"))
 
 
 def plan(job: Job, *, dry_run: bool) -> str:
@@ -146,8 +149,15 @@ def verify_live(job: Job) -> str:
                  _log(job, "verify-live.log"))
 
 
-def upload(job: Job) -> str:
-    return _tool(job, job.upload_tool, ["upload", "--manifest", job.manifest], _log(job, "upload.log"))
+def upload(job: Job, *, expect_sha256: str | None = None) -> str:
+    args: list[object] = ["upload", "--manifest", job.manifest]
+    if expect_sha256 is not None:
+        args += ["--expect-sha256", expect_sha256]
+    return _tool(job, job.upload_tool, args, _log(job, "upload.log"))
+
+
+def quota(job: Job) -> str:
+    return _tool(job, job.upload_tool, ["quota", "--manifest", job.manifest], "", read_only=True)
 
 
 def duration(path: Path) -> str:

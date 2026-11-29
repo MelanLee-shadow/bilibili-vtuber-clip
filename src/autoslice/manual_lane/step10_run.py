@@ -10,7 +10,9 @@ Waiting is part of the step.  `run` answers 6 (still in progress): the same comm
 polls on (the plan is never made again).  An upload refused for quota (8) stops at UPLOAD_WAITING_QUOTA with the earliest time to
 retry; one refused because another upload holds the tool's lock is run again after the interval (UPLOAD_WAITING_LOCK when the polls
 are used up).  A manifest the tool refuses as made under an earlier archive policy (its type is no longer the rule's, nothing
-sent) stops at UPLOAD_MANIFEST_STALE and the next `run` makes and verifies the manifest again.  Any other unexpected return code fails the step with the tool's own words.  Progress is kept in upload/upload_state.json:
+sent) stops at UPLOAD_MANIFEST_STALE and the next `run` makes and verifies the manifest again.  A human first-publication run
+records a release bound to the verified manifest; a paused automatic continuation whose manifest or seal has changed stops at
+UPLOAD_RELEASE_STALE for renewed human review and release.  Any other unexpected return code fails the step with the tool's own words.  Progress is kept in upload/upload_state.json:
 the phases done, the commands run with their return codes and times, the road, and the package seal it was started for.
 
 Before anything is sent: lane_rules `upload` filled in (UPLOAD_RULES_UNSET), no hold on the clip (UPLOAD_HELD: `<clip>/upload/HOLD`,
@@ -33,6 +35,7 @@ from . import step10_readback as readback
 from . import step10_route, title_acceptance
 from .adapters import RemoteResult
 from .runner import Ctx, StepOutcome
+from .state import ClipState
 from .step10_check import (
     PLAN_MISMATCH,
     Stop,
@@ -70,7 +73,9 @@ NOT_ON_HOST = "UPLOAD_PACKAGE_NOT_ON_MEDIA_HOST"
 DUPLICATE = "UPLOAD_EXTERNAL_FULL_DUPLICATE"
 RECHECK_UNREADY = "UPLOAD_RECHECK_UNREADY"
 MANIFEST_STALE = "UPLOAD_MANIFEST_STALE"
+RELEASE_STALE = "UPLOAD_RELEASE_STALE"
 STALE_POLICY = "清单的投稿类型不是现行规则"    # lane_publish.first.STALE_POLICY: refused before anything was sent
+STALE_DIGEST = "清单已不是放行/核验时的那份"
 
 _sleep = time.sleep         # a test replaces these two
 _epoch = time.time
@@ -78,6 +83,21 @@ _epoch = time.time
 
 def _at(epoch: float) -> str:
     return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def human_release(state: dict[str, Any]) -> dict[str, str] | None:
+    """A usable release is a human's timestamped binding to one manifest, never inferred from older states."""
+    release = state.get("human_release")
+    if (isinstance(release, dict) and release.get("initiator") == "human"
+            and isinstance(release.get("at"), str) and release["at"]
+            and isinstance(release.get("manifest_sha256"), str)
+            and re.fullmatch(r"[0-9a-f]{64}", release["manifest_sha256"])):
+        return release
+    return None
+
+
+def _stale_release() -> None:
+    stop(RELEASE_STALE, "上传包已不是人放行时的那个，或放行记录不可用：不投，等人再看过后重新运行 run --upload 放行")
 
 
 class _Run:
@@ -91,6 +111,9 @@ class _Run:
         self.last = RemoteResult(0, "", "")
         self.cpa: list[CpaEvent] = []
         self.notes: list[str] = []
+        self.quiet_wait = False
+        self.posted_bvid: str | None = None
+        self.manifest_sha256: str | None = None
 
     def _title_current(self, title: str | None = None) -> None:
         """Before upload, recheck the title; after a plan exists, recheck only the mechanical frame rule."""
@@ -149,6 +172,9 @@ class _Run:
             state = read_json(self.out / STATE_FILE)
         except (OSError, ValueError):
             state = {}
+        if self.ctx.continue_released and (state.get("schema") != SCHEMA or state.get("seal_sha256") != seal):
+            _stale_release()
+        previous_release = state.get("human_release") if self.ctx.unattended else None
         if state.get("schema") == SCHEMA and state.get("seal_sha256") != seal:
             if "plan" in state["done"] or state.get("upload_started_at"):
                 stop(PACKAGE_CHANGED, f"{self.out} 里的上线进度是为另一个封存包建的（计划或上传已发出）：包已变，不能沿用，也不重建计划")
@@ -163,6 +189,8 @@ class _Run:
                 stop(exc.reason, exc.note)
             state = {"schema": SCHEMA, "seal_sha256": seal, "route": dataclasses.asdict(route), "done": [], "commands": [],
                      "polls": 0, "upload_started_at": None, "quota_retry_epoch": None}
+            if previous_release is not None:
+                state["human_release"] = previous_release
         self.route, self.state = route, state
         if route.kind != NONE:
             self._save()
@@ -239,9 +267,20 @@ class _Run:
         run again after the interval, and when the polls are used up the step stops at WAITING_LOCK for the next `run`."""
         state = self.state
         for attempt in range(1, self.rules.max_polls + 1):
+            if not self._posted_waiting():
+                self._recheck(job)
+            if self.ctx.continue_released:
+                self._check_release()
+            with self.ctx.state.lock:       # before the hold: a stop writes the state back, and must not write over the mark
+                current = ClipState.load(self.ctx.state.path)
+                if current.data["clip"].get("status") == "SUPERSEDED":
+                    self.ctx.state.data = current.data
+                    stop("UPLOAD_SUPERSEDED", "这条片已被替代，没有发出上传命令")
+            held(self.ctx)
             state["upload_started_at"] = stamp()
             self._save()
-            rc = self._cmd("upload", commands.upload(job), "upload.log", accept=None)
+            expected = self.manifest_sha256 if job.upload_tool[:1] == (RESUMING_TOOL,) else None
+            rc = self._cmd("upload", commands.upload(job, expect_sha256=expected), "upload.log", accept=None)
             words = tail(self.out / "upload.log") or (self.last.stdout + self.last.stderr)[-700:].strip()
             busy = rc == 4 and LOCK_BUSY in words
             if rc in (2, 3, 8) or busy:                                # refused before any attempt: nothing was started
@@ -254,12 +293,59 @@ class _Run:
         stop(WAITING_LOCK, f"上传工具的共用锁一直被别的上传或修复占着：已等 {self.rules.max_polls} 次、间隔 {self.rules.poll_interval_s:g} 秒；"
              "没有发出任何上传，下次 run 再试")
 
+    def _check_release(self) -> None:
+        release = human_release(self.state)
+        try:
+            digest = sha(self.job.manifest)
+        except FileNotFoundError:
+            _stale_release()
+        if release is None or digest != release["manifest_sha256"]:
+            _stale_release()
+
+    def _first_manifest(self) -> None:
+        """Prepare the first-publication manifest and bind a human run to its verified bytes."""
+        if self.ctx.continue_released:
+            self._check_release()
+        if not self.job.manifest.is_file() and "mk" in self.state["done"]:
+            self.state["done"] = [phase for phase in self.state["done"] if phase not in ("mk", "verify")]
+            self._save()
+        self._once("mk", commands.make_manifest(self.job), "make-manifest.log")
+        verified_now = "verify" not in self.state["done"]
+        resumes = self.job.upload_tool[:1] == (RESUMING_TOOL,)
+        digest = sha(self.job.manifest)
+        previous = human_release(self.state)
+        must_verify = (verified_now or (not self.ctx.continue_released and (resumes or not self.ctx.unattended)
+                                       and (previous is None or previous["manifest_sha256"] != digest)))
+        if must_verify:
+            rc = self._cmd("verify", commands.verify_manifest(self.job, expect_sha256=digest if resumes else None),
+                           "verify.log", accept=(0, 3))
+            if rc == 3:
+                words = tail(self.out / "verify.log") or (self.last.stdout + self.last.stderr)[-700:].strip()
+                if self.ctx.continue_released and resumes and STALE_DIGEST in words:
+                    _stale_release()
+                stop(COMMAND_FAILED, f"verify 返回码 3（预期 0），不重试、不换路线：{words}")
+            if verified_now:
+                self._mark("verify")
+        if self.ctx.continue_released:
+            self._check_release()
+        elif not self.ctx.unattended:
+            if not resumes:
+                digest = sha(self.job.manifest)
+            self.state["human_release"] = {"initiator": "human", "at": stamp(), "manifest_sha256": digest}
+            self._save()
+        self.manifest_sha256 = previous["manifest_sha256"] if self.ctx.continue_released and previous else digest
+
     def _recheck(self, job: commands.Job) -> None:
         """Before a first publication: the clip's step-0 duplicate package again, now with the final subtitles (other people's
         clips keep coming after step 0: 花礼 11-18's 千舰嗦面 had seven within an hour).  Only a complete duplicate stops the
         upload (H62); what was found is kept in the upload state for the record."""
-        if "recheck" in self.state["done"]:
+        completed = (self.state.get("recheck") or {}).get("completed_epoch")
+        if ("recheck" in self.state["done"] and isinstance(completed, (int, float)) and not isinstance(completed, bool)
+                and 0 <= _epoch() - completed <= self.rules.recheck_max_age_s):
             return
+        if "recheck" in self.state["done"]:
+            self.state["done"].remove("recheck")
+            self._save()
         from .gates import covering_clip
         from .srt_text import parse_srt
 
@@ -282,36 +368,78 @@ class _Run:
         self.state["recheck"] = {"decision": result.get("decision"), "block_upload": result.get("block_upload"),
                                  "videos": [{k: v.get(k) for k in ("bvid", "title", "decision")} for v in result.get("videos", [])
                                             if not v.get("excluded")],
-                                 "covering": covering_clip(result), "overlap": result.get("overlap")}
+                                 "covering": covering_clip(result), "overlap": result.get("overlap"), "completed_epoch": _epoch()}
         self._save()
         if result.get("block_upload"):
             full = [v for v in result.get("videos", []) if v.get("decision") == "FULL_DUPLICATE"]
             stop(DUPLICATE, "上传前复查：他人切片完整包含本片（H62 拦）：" + "；".join(f"{v.get('bvid')}「{v.get('title')}」" for v in full))
-        self._mark("recheck")
+        if "recheck" not in self.state["done"]:
+            self._mark("recheck")
+
+    def _posted_waiting(self) -> bool:
+        if self.job.upload_tool[:1] == (RESUMING_TOOL,):
+            return self.posted_bvid is not None
+        uploads = [row for row in self.state["commands"] if row["command"] == "upload"]
+        return bool(uploads and uploads[-1]["rc"] == 7 and self.job.upload_tool[:1] == (RESUMING_TOOL,))
+
+    def _wait_for_recorded_quota(self) -> None:
+        retry = self.state.get("quota_retry_epoch")
+        uploads = [row for row in self.state["commands"] if row["command"] == "upload"]
+        may_be_posted = (self.job.upload_tool[:1] == (RESUMING_TOOL,) and uploads and uploads[-1]["rc"] == 7)
+        if ("upload" not in self.state["done"] and not self.job.uploaded.is_file() and not self._posted_waiting()
+                and not may_be_posted and retry and _epoch() < retry):
+            self.quiet_wait = True
+            stop(WAITING_QUOTA, f"首发配额不足，可重试的最早时间 {_at(retry)}：到时间下次 run 再试")
+
+    def _stale_manifest(self, words: str) -> None:
+        self.state["done"] = [p for p in self.state["done"] if p not in ("mk", "verify")]
+        self._save()
+        if self.ctx.continue_released:
+            _stale_release()
+        stop(MANIFEST_STALE, f"上传清单是按旧的投稿类型做的，没有投出：{words}；下次 run 按现行规则重做清单再投")
 
     def _upload(self) -> None:
         job, state = self.job, self.state
         if "upload" not in state["done"]:
-            retry = state.get("quota_retry_epoch")
-            if retry and _epoch() < retry:
-                stop(WAITING_QUOTA, f"首发配额不足，可重试的最早时间 {_at(retry)}：到时间下次 run 再试")
+            resumes = job.upload_tool[:1] == (RESUMING_TOOL,)
+            self._wait_for_recorded_quota()
             if not job.uploaded.is_file():            # a receipt that is there: the upload went through, the step stopped before noting it
                 # lane_publish resumes a posted BV from its ledger and itself refuses a dispatch that got none: sent again (11-15)
-                resumes = job.upload_tool[:1] == (RESUMING_TOOL,)
                 if state.get("upload_started_at") and not resumes and LOCK_BUSY not in (tail(self.out / "upload.log") or ""):
                     stop(ATTEMPT_UNRESOLVED, f"上一次 run 在 {state['upload_started_at']} 发出了上传命令，没有留下完成回执：不重发，"
                          "以上传工具的 ledger 为准查清后处理")
-                self._recheck(job)
+                if resumes:
+                    rc = self._cmd("quota", commands.quota(job), None, accept=None)
+                    words = (self.last.stdout + self.last.stderr).strip()
+                    if rc == 8:
+                        until = re.search(r"until (\d+(?:\.\d+)?)", words)
+                        if not until:
+                            stop(COMMAND_FAILED, f"quota 返回 8 但没有 until 时刻：{words}")
+                        state["quota_retry_epoch"] = float(until.group(1))
+                        self._save()
+                        stop(WAITING_QUOTA, f"账号首发配额不足：{words[-300:]}；可重试的最早时间 {_at(state['quota_retry_epoch'])}")
+                    if rc == 3 and STALE_POLICY in words:
+                        self._stale_manifest(words)
+                    if rc != 0:
+                        stop(COMMAND_FAILED, f"quota 返回码 {rc}（预期 0 或 8）：{words}")
+                    answer = (self.last.stdout.strip().splitlines() or [""])[-1].strip()      # stderr may carry warnings
+                    if answer == "available":
+                        self.posted_bvid = None
+                    elif match := re.fullmatch(r"posted (BV[0-9A-Za-z]{10})", answer):
+                        self.posted_bvid = match.group(1)
+                    else:
+                        stop(COMMAND_FAILED, f"quota 返回内容无法确认：{words}")
+                    state["quota_retry_epoch"] = None
                 rc, words = self._send(job)
+                if rc == 3 and self.ctx.continue_released and STALE_DIGEST in words:
+                    _stale_release()
                 if rc == 3 and STALE_POLICY in words:
-                    state["done"] = [p for p in state["done"] if p not in ("mk", "verify")]
-                    self._save()
-                    stop(MANIFEST_STALE, f"上传清单是按旧的投稿类型做的，没有投出：{words[-300:]}；下次 run 按现行规则重做清单再投")
+                    self._stale_manifest(words)
                 if rc == 7 and resumes:
                     stop(WAITING_LIVE, f"已投出、还没公开（多半在审核）：{words[-300:]}；下次 run 再发同一条 upload，从账本里的 BV 接着核对")
                 if rc == 8:
                     until = re.search(r"until (\d+(?:\.\d+)?)", words)
-                    state["quota_retry_epoch"] = float(until.group(1)) if until else _epoch() + self.rules.quota_retry_s
+                    state["quota_retry_epoch"] = float(until.group(1)) if until else _epoch() + self.rules.quota_retry_after_s
                     self._save()
                     stop(WAITING_QUOTA, f"上传工具报配额不足（返回 8）：{words[-300:]}；可重试的最早时间 {_at(state['quota_retry_epoch'])}")
                 if rc != 0:
@@ -359,6 +487,8 @@ class _Run:
             stop(RULES_UNSET, str(exc))
         held(self.ctx)
         route = self._prepare(sealed(self.ctx, self.package))
+        if self.ctx.continue_released and route.kind != FIRST:
+            _stale_release()
         if route.kind == NONE:
             self.job = commands.Job(NONE, route.bvid, self.package, self.out, "", "", None, "", "", (), ())
             path = self._online(route, record=None, problems=[])
@@ -366,13 +496,16 @@ class _Run:
         guests_current(self.ctx)
         cover_material(self.ctx)
         self.job = self._job(route)
+        if self.ctx.continue_released:
+            self._check_release()
+        if route.kind == FIRST and self.ctx.unattended:
+            self._wait_for_recorded_quota()
         self._title_current(self.job.title)
         if "audit" not in self.state["done"]:
             self._audit()
             self._mark("audit")
         if route.kind == FIRST:
-            self._once("mk", commands.make_manifest(self.job), "make-manifest.log")
-            self._once("verify", commands.verify_manifest(self.job), "verify.log")
+            self._first_manifest()
             self._upload()
         else:
             self._revision()
@@ -403,4 +536,6 @@ def run(ctx: Ctx, package: Path) -> StepOutcome:
     try:
         return job.execute()
     except Stop as stop_:
-        return _fail(stop_.reason, stop_.note, cpa=job.cpa, process=job.process())
+        result = _fail(stop_.reason, stop_.note, cpa=job.cpa, process=[] if job.quiet_wait else job.process())
+        result.skip_process_record = job.quiet_wait
+        return result
