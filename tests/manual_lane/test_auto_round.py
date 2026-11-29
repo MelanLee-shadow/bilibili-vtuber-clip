@@ -532,3 +532,60 @@ def test_a_reviewed_clip_not_online_whose_days_guests_grew_is_run_again_by_a_rou
     result = ar.auto_round(tmp_path, discover_days=lambda: {"days": []}, run_clips=lambda cids: 0, upload=False, lagging=lagging)
     assert asked == [["named", "named_ok"]] and result["ran"] == ["named"]
     assert ar.pending(tmp_path, ar._load(tmp_path), upload=False)[0] == []        # without the check: as before
+
+
+def test_paused_released_incomplete_is_resumed_four_times_then_stuck(tmp_path, monkeypatch, capsys):
+    import argparse
+    from src.autoslice.manual_lane import cli
+
+    reason = "UPLOAD_RECHECK_INCOMPLETE"
+    clip(tmp_path, "candidate", {"review": {"status": "DONE"}, "upload": {"status": "STOPPED", "reason": reason}})
+    _released(tmp_path, "candidate")
+    calls = _auto_cli(monkeypatch, paused=True, on_run=lambda task, cid: stop(task, cid, "upload", reason))
+    args = argparse.Namespace(task_dir=str(tmp_path), on_media_host=True, upload=True)
+    reports = []
+    for _ in range(5):
+        assert cli.cmd_auto(args) == 0
+        reports.append(json.loads(capsys.readouterr().out.splitlines()[-1]))
+    assert len(calls) == 4
+    assert all(report["continued_released"] == ["candidate"] for report in reports[:4])
+    assert reports[3]["stuck"][0]["reason"] == reason and reports[3]["stuck"][0]["times"] == 4
+    assert reports[4]["continued_released"] == [] and reports[4]["stuck"][0]["times"] == 4
+
+
+def _stuck_rounds(tmp_path, monkeypatch, capsys, completed_counts):
+    """Rounds of a released clip stopping at UPLOAD_RECHECK_INCOMPLETE; `completed_counts` is what each round has compared by its end."""
+    import argparse
+    from src.autoslice.manual_lane import cli
+
+    reason = "UPLOAD_RECHECK_INCOMPLETE"
+    clip(tmp_path, "candidate", {"review": {"status": "DONE"}, "upload": {"status": "STOPPED", "reason": reason}})
+    _released(tmp_path, "candidate")
+    counts = iter(completed_counts)
+
+    def on_run(task, cid):
+        stop(task, cid, "upload", reason)
+        path = task / "clips" / cid / "upload" / "upload_state.json"
+        data = json.loads(path.read_text())
+        data["recheck"] = {"decision": "INCOMPLETE", "completed_count": next(counts), "completed_parts": 0}
+        path.write_text(json.dumps(data))
+
+    calls = _auto_cli(monkeypatch, paused=True, on_run=on_run)
+    args = argparse.Namespace(task_dir=str(tmp_path), on_media_host=True, upload=True)
+    reports = []
+    for _ in range(len(completed_counts) + 1):
+        assert cli.cmd_auto(args) == 0
+        reports.append(json.loads(capsys.readouterr().out.splitlines()[-1]))
+    return calls, reports
+
+
+def test_the_stuck_count_of_an_unfinished_recheck_starts_again_when_it_compared_more(tmp_path, monkeypatch, capsys):
+    calls, reports = _stuck_rounds(tmp_path, monkeypatch, capsys, [1, 2, 3, 3, 3, 3, 3, 3])
+    assert len(calls) == 6                                   # three rounds of progress, then four without: stuck after the sixth
+    assert reports[5]["stuck"][0]["times"] == 4 and reports[4]["stuck"] == []
+    assert reports[6]["continued_released"] == [] and reports[6]["stuck"][0]["times"] == 4
+
+
+def test_the_stuck_count_of_an_unfinished_recheck_goes_on_while_it_compares_nothing_more(tmp_path, monkeypatch, capsys):
+    calls, reports = _stuck_rounds(tmp_path, monkeypatch, capsys, [2, 2, 2, 2, 2])
+    assert len(calls) == 4 and reports[3]["stuck"][0]["times"] == 4 and reports[4]["continued_released"] == []

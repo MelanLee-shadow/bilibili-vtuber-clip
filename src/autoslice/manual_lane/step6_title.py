@@ -102,6 +102,7 @@ class TitleJudge(TypedDict):
     cover: NotRequired[title_authority.JudgeVerdict]
     authorities: list[title_authority.SourceRecord]
     fallback_models: NotRequired[list[str]]
+    owner_reading_error: NotRequired[str]
 
 
 class TitleCandidate(TypedDict, total=False):
@@ -482,6 +483,15 @@ def title_judge(ctx: Ctx, call_id: str, track_lines: str, title: str, cover_line
     judge alone (a published title a revision would keep, whose facts ONLINE_RECHECK reads); `writing=False` the fact
     judge alone (a rewritten cover text under a title already accepted)."""
     prompt, sources = title_authority.judge_prompt(track_lines, title, cover_lines)
+    owner_reading_error = ""
+    if facts:  # the owner's own words on this manuscript: the fact judge takes the reading he states as given
+        try:
+            cid = publication_cid(str(ctx.state.data["clip"]["cid"]))
+            owner_words = next((clip["owner_comment"].strip() for clip in title_verdicts.load_verdicts().clips if clip["cid"] == cid), "")
+        except (AuthorityError, OSError, UnicodeError) as exc:  # judged without it, and the record says so (as the review does)
+            owner_words, owner_reading_error = "", f"频道主裁定读取失败：{type(exc).__name__}: {exc}"
+        if owner_words:
+            prompt += "\n\n=== 本片频道主原话（仅供明确表达的意图读法）===\n" + owner_words
     q_prompt, q_sources = title_authority.quality_prompt(track_lines, title)
     asks: list[tuple[str, str, int, Callable[[object], title_authority.JudgeVerdict]]] = [
         (f"{call_id}-{run}", prompt, run, title_authority.judge_verdict) for run in range(1, title_authority.JUDGE_RUNS + 1) if facts]
@@ -544,6 +554,8 @@ def title_judge(ctx: Ctx, call_id: str, track_lines: str, title: str, cover_line
                        "runs": runs, "quality": quality,
                        "cover": {"overall": "FAIL" if cover_reasons else "PASS", "fail_reasons": cover_reasons},
                        "authorities": [s.as_dict() for s in dict.fromkeys([*sources, *q_sources])]}
+    if owner_reading_error:
+        out["owner_reading_error"] = owner_reading_error
     if fallback_models:
         out["fallback_models"] = fallback_models
     return out

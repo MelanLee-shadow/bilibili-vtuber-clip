@@ -249,6 +249,28 @@ def _voice_files(ctx: Ctx) -> tuple[list[dict[str, Any]], dict[str, Any]] | None
     return cast("list[dict[str, Any]]", units), cast("dict[str, Any]", pred)
 
 
+def _inclip_guest_spans(ctx: Ctx) -> list[tuple[int, int]]:
+    """The spans (ms) of the lines the in-clip layer of step 4 changed to the guest label (speaker/decision.json
+    `inclip.changes`); [] when the layer is off or changed none."""
+    from .lane_rules import speaker_inclip_rules
+
+    decision = ctx.clip_dir / "speaker/decision.json"
+    if speaker_inclip_rules() is None or not decision.is_file():
+        return []
+    record = json.loads(decision.read_text(encoding="utf-8"))
+    return [(int(r["start_ms"]), int(r["end_ms"])) for r in (record.get("inclip") or {}).get("changes") or []
+            if r.get("new") == GUEST_LABEL]
+
+
+def _is_part_of(a: float, b: float, start: int, end: int) -> bool:
+    """Whether the track cue a..b (ms) is the changed line start..end.  The track is built from the same cues, but not
+    cue for cue: step 4 shapes a long cue into pieces (each lies inside the line) and joins a lone character into its
+    same-speaker neighbour (the cue then holds the whole line), so the key is that the overlap is most of the shorter
+    of the two.  A neighbouring cue that merely touches the line (some tens of ms) is not it."""
+    overlap = min(b, end) - max(a, start)
+    return overlap * 2 > min(b - a, end - start)
+
+
 def voiceprint_lines(ctx: Ctx, track: Sequence[TrackCue], guests: Sequence[str],
                      among: Mapping[int, Sequence[str]] | None = None) -> dict[int, str]:
     """{line: guest} for the guest lines the voiceprint's own guest classes name with confidence (see the module
@@ -268,12 +290,15 @@ def voiceprint_lines(ctx: Ctx, track: Sequence[TrackCue], guests: Sequence[str],
     cfg = cast("Mapping[str, float]", rules("guest_voiceprint"))
     host_max, share_min = float(cfg["host_max"]), float(cfg["share_min"])
     min_ms, min_heard = float(cfg["min_duration_s"]) * 1000, float(cfg["min_heard"])
+    changed_to_guest = _inclip_guest_spans(ctx)
     probs = {str(r["id"]): r["probs"] for r in pred.get("predictions") or [] if r.get("ok") and r.get("probs")}
     out: dict[int, str] = {}
     for i, cue in enumerate(track, 1):
         a, b = float(cue["start_s"]) * 1000, float(cue["end_s"]) * 1000
         if cue.get("speaker") != GUEST_LABEL or b - a < min_ms:
             continue
+        if any(_is_part_of(a, b, start, end) for start, end in changed_to_guest):
+            continue  # In-clip identification is binary; use the ordinary route without a voiceprint name.
         heard, mass = 0.0, dict.fromkeys(classes, 0.0)
         for unit in units:
             p = probs.get(str(unit["id"]))

@@ -17,6 +17,44 @@ from src.autoslice.manual_lane import step6_title, title_acceptance
 from src.autoslice.manual_lane.runner import StepOutcome
 
 
+def test_fact_judges_receive_only_this_manuscripts_owner_words(tmp_path, monkeypatch):
+    from src.autoslice.manual_lane import title_verdicts
+
+    comment = "频道主认为这里是先被指责，再辩解；不要把甲的话说成乙说的"
+    clips = [{"no": 1, "cid": "clip", "main_line": "概括不是频道主原话", "punchline": "概括笑点",
+              "owner_comment": comment, "candidates": [{"letter": "A", "title_body": "候选", "grade": 1, "label": "好"}]},
+             {"no": 2, "cid": "other", "main_line": "另一片", "punchline": "另一笑点",
+              "owner_comment": "另一片的频道主原话", "candidates": [{"letter": "A", "title_body": "另一个", "grade": 1, "label": "好"}]}]
+    path = tmp_path / "verdicts.json"
+    path.write_text(json.dumps({"schema_version": title_verdicts.SCHEMA, "clips": clips}, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(title_verdicts, "VERDICTS", path)
+
+    for cid, expected, forbidden in [("clip", comment, "另一片的频道主原话"),
+                                     ("clip_r2", comment, "另一片的频道主原话"),
+                                     ("other", "另一片的频道主原话", comment),
+                                     ("unrelated", "", comment)]:
+        cpa = FakeCpa([], judge=[judge_fail("说话人写错")])
+        ctx = make_ctx(tmp_path / cid, remote=FakeRemote(), cpa=cpa)
+        ctx.state.data["clip"]["cid"] = cid
+        judged = step6_title.title_judge(ctx, "title-judge-owner", "字幕里的话", "【李豆沙】标题", ["封面"], [])
+        assert not isinstance(judged, StepOutcome)
+        pairs = dict(zip(cpa.calls, cpa.prompts, strict=True))
+        facts = [v for k, v in pairs.items() if "-q" not in k]
+        writing = [v for k, v in pairs.items() if "-q" in k]
+        assert len(facts) == len(writing) == 2
+        assert all(expected in prompt and forbidden not in prompt for prompt in facts)
+        assert all(comment not in prompt and "另一片的频道主原话" not in prompt for prompt in writing)
+        assert judged["overall"] == "FAIL" and "说话人写错" in judged["fail_reasons"]
+
+    monkeypatch.setattr(title_verdicts, "load_verdicts", lambda: (_ for _ in ()).throw(OSError("verdict unreadable")))
+    cpa = FakeCpa([])
+    ctx = make_ctx(tmp_path / "unreadable", remote=FakeRemote(), cpa=cpa)
+    judged = step6_title.title_judge(ctx, "title-judge-owner", "字幕里的话", "【李豆沙】标题", ["封面"], [])
+    assert not isinstance(judged, StepOutcome)
+    assert "verdict unreadable" in judged["owner_reading_error"]
+    assert all("频道主原话" not in prompt for prompt in cpa.prompts)
+
+
 @pytest.mark.parametrize("failure,facts,writing", [("-1", True, True), ("-q1", True, True),
                                                    ("-1", True, False), ("-q1", False, True)])
 def test_failed_judge_still_records_every_dispatched_call(tmp_path, monkeypatch, failure, facts, writing):

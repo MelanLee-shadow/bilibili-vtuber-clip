@@ -77,25 +77,31 @@ def _q(value: object) -> str:
     return shlex.quote(str(value))
 
 
-def _tool(job: Job, tool: Sequence[str], args: Sequence[object], redirect: str, *, read_only: bool = False) -> str:
+def _tool_at(out: Path, tool: Sequence[str], args: Sequence[object], redirect: str, *, read_only: bool = False) -> str:
     script, *lead = tool
     cmd = (f"cd {_q(REMOTE_REPO)} && env {PROFILE_ENV} "
            f"{shlex.join([REMOTE_PY, '-B', f'scripts/{script}', *lead, *map(str, args)])} {redirect}")
-    return root_script(cmd.replace("'", "'\\''"), env=(), owned=None if read_only else str(job.out), recursive=not read_only)
+    return root_script(cmd.replace("'", "'\\''"), env=(), owned=None if read_only else str(out), recursive=not read_only)
+
+
+def _tool(job: Job, tool: Sequence[str], args: Sequence[object], redirect: str, *, read_only: bool = False) -> str:
+    return _tool_at(job.out, tool, args, redirect, read_only=read_only)
 
 
 def _log(job: Job, name: str) -> str:
     return f"> {_q(job.out / name)} 2>&1"
 
 
-def recheck(job: Job, package: Path, result: Path) -> str:
+def recheck(job: Job, package: Path, result: Path, *, manifest_sha256: str, max_seconds: float, max_age_seconds: float) -> str:
     """90-publish 发布准入: the external duplicate check once more right before a first publication, on the final subtitles, with
     this host's upload account as our own uploader; its exit 3 is a complete duplicate (blocked)."""
     work = package.parent
     return (f"mkdir -p {_q(work / 'evidence')} {_q(work / 'audio')}\n"
             + _tool(job, ("check_external_duplicate_clips.py",),
                     ["--package", package, "--output", result, "--evidence-dir", work / "evidence", "--audio-work-dir",
-                     work / "audio", "--upload-account", "required"], _log(job, "dedup-final.log")))
+                     work / "audio", "--upload-account", "required", "--progress", work / "progress.json",
+                     "--manifest-sha256", manifest_sha256, "--max-seconds", f"{max_seconds:g}",
+                     "--max-age-seconds", f"{max_age_seconds:g}"], _log(job, "dedup-final.log")))
 
 
 def audit(job: Job) -> str:
@@ -163,3 +169,36 @@ def quota(job: Job) -> str:
 def duration(path: Path) -> str:
     """Seconds of the finished video, as the media host's ffprobe reads it (not root: the package is the lane user's)."""
     return f"ffprobe -v error -show_entries format=duration -of csv=p=0 {_q(path)}\n"
+
+
+# A reviewer's retitle of a published manuscript (published_retitle.py): the metadata commands of lane_publish.py, run as root
+# like every other command here.  Their return codes and last stdout line are in lane_publish/__init__.py.
+RETITLE_TOOL = ("lane_publish.py",)
+
+
+def retitle_plan(out: Path, *, cid: str, title: str, authorized_by: str, quote: str, plan: Path, journal: Path,
+                 dry_run: bool) -> str:
+    """The same-manuscript plan of the new title (declared type to read back unchanged); the dry run only prints it."""
+    args: list[object] = ["metadata-plan", "--cid", cid, "--title", title, "--authorized-by", authorized_by, "--quote", quote,
+                          "--out", plan, "--journal", journal, "--preserve-type"]
+    if dry_run:
+        return _tool_at(out, RETITLE_TOOL, [*args, "--dry-run"], "", read_only=True)
+    return _tool_at(out, RETITLE_TOOL, args, "")
+
+
+def retitle_run(out: Path, *, plan: Path, journal: Path, intent: Path, plan_sha256: str) -> str:
+    """Sends the edit; the tool appends the RETITLE_SENT_UNVERIFIED ledger row itself, just before."""
+    return _tool_at(out, RETITLE_TOOL, ["metadata-run", "--plan", plan, "--journal", journal, "--retitle-intent", intent,
+                                        "--expect-plan-sha256", plan_sha256], "")
+
+
+def retitle_verify(out: Path, *, plan: Path, journal: Path, completed: Path, plan_id: str, plan_sha256: str) -> str:
+    return _tool_at(out, RETITLE_TOOL, ["metadata-verify-live", "--plan", plan, "--journal", journal, "--out", completed,
+                                        "--retitle-plan-id", plan_id, "--expect-plan-sha256", plan_sha256], "")
+
+
+def retitle_pending(out: Path, *, cid: str, plan_id: str | None = None) -> str:
+    """Read-only: the last stdout line is `none` or `pending <plan_id>`; with `plan_id` and nothing pending, how the ledger holds
+    that plan (`verified|not-applied|unknown <id>`)."""
+    return _tool_at(out, RETITLE_TOOL, ["retitle-pending", "--cid", cid, *(["--plan-id", plan_id] if plan_id else [])], "",
+                    read_only=True)

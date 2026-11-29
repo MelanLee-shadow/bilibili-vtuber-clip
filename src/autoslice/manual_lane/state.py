@@ -193,6 +193,8 @@ class ClipData(TypedDict, total=False):
     manual_import: JsonValue
     recut_pending: bool | RecutPending
     retitle_attempts: list[dict[str, Any]]
+    retitle_sent_unverified: dict[str, Any]
+    cover_text_recheck_pending: dict[str, str]
 
 
 class StateError(RuntimeError):
