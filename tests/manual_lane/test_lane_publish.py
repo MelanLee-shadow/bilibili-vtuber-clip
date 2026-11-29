@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import shlex
+import datetime as dt
 from pathlib import Path
 
 import pytest
@@ -61,7 +62,8 @@ class FakeBili:
                                "no_reprint": int(kind == 1), "tid": int(flags["--tid"]),
                                "videos": [{"cid": cid, "filename": "n1", "title": flags["--title"]}]}
         self._publish(bvid)
-        Path(log).write_text(f'ResponseData {{ data: {{ "bvid": String("{bvid}") }} }}\n', encoding="utf-8")
+        with Path(log).open("a", encoding="utf-8") as output:
+            output.write(f'ResponseData {{ data: {{ "bvid": String("{bvid}") }} }}\n')
         return 0
 
     def _publish(self, bvid: str) -> None:
@@ -575,7 +577,7 @@ def test_a_dispatch_without_a_bv_quota_and_a_held_lock_are_refused_with_step_10s
                   tags="虚拟主播,切片", final_human_review=None, authorized_by="x", quote="y", out=man)
 
     def quota(argv, *, cwd, log, timeout):
-        Path(log).write_text("code: 21566 投稿过于频繁")
+        Path(log).write_text("ResponseData { code: 21566, message: 投稿过于频繁 }")
         return 1
 
     monkeypatch.setattr(bili, "RUN", quota)
@@ -584,6 +586,112 @@ def test_a_dispatch_without_a_bv_quota_and_a_held_lock_are_refused_with_step_10s
         assert main(["upload", "--manifest", str(man)]) == 4 and LOCK_BUSY in capsys.readouterr().err
     registry.ledger_add("dispatched", manifest_sha256=_sha(man))
     assert main(["upload", "--manifest", str(man)]) == 3 and "没有 BV" in capsys.readouterr().err
+
+
+def _quota_stamp(epoch: float) -> str:
+    return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _quota_clock(monkeypatch, epoch: int = 2_000_000_000) -> list[int]:
+    clock = [epoch]
+    monkeypatch.setattr(first.time, "time", lambda: clock[0])
+    monkeypatch.setattr(first, "now", lambda: _quota_stamp(clock[0]))
+    monkeypatch.setattr(registry, "now", lambda: _quota_stamp(clock[0]))
+    return clock
+
+
+def test_quota_guard_counts_first_posts_and_allows_after_the_oldest_expires(host, tmp_path, capsys, monkeypatch):
+    clock = _quota_clock(monkeypatch)
+    man = _made(host, tmp_path)
+    for n in range(10):
+        registry.ledger_add("posted", at=_quota_stamp(clock[0] - 86400 + 100 + n),
+                            manifest_sha256=f"other-{n}", bvid=f"BVother{n}")
+    monkeypatch.setattr(cover_rotation, "check", lambda *_args: None)
+    assert main(["upload", "--manifest", str(man)]) == 8
+    assert f"until {clock[0] + 101}" in capsys.readouterr().err
+    assert host.runs == []
+    clock[0] += 101
+    assert main(["upload", "--manifest", str(man)]) == 0
+    assert len(host.runs) == 1
+
+
+def test_quota_guard_rejection_in_another_clip_blocks_for_24_hours(host, tmp_path, capsys, monkeypatch):
+    clock = _quota_clock(monkeypatch)
+    man = _made(host, tmp_path)
+    rejection = clock[0] - 23 * 3600
+    registry.ledger_add("not_posted", at=_quota_stamp(rejection), manifest_sha256="another-clip", rc=1, quota=True)
+    assert main(["upload", "--manifest", str(man)]) == 8
+    assert f"until {rejection + 86401}" in capsys.readouterr().err
+    assert host.runs == []
+    clock[0] += 2 * 3600
+    assert main(["upload", "--manifest", str(man)]) == 0
+    assert len(host.runs) == 1
+
+
+def test_quota_guard_persists_21566_and_suppresses_all_followup_posts(host, tmp_path, capsys, monkeypatch):
+    clock = _quota_clock(monkeypatch)
+    first_man = _made(host, tmp_path, name="first-clip")
+    other_man = _made(host, tmp_path, name="other-clip")
+    calls = []
+
+    def reject(argv, *, cwd, log, timeout):
+        calls.append(argv)
+        Path(log).write_text("ResponseData { code: 21566, message: 投稿过于频繁 }", encoding="utf-8")
+        return 1
+
+    monkeypatch.setattr(bili, "RUN", reject)
+    assert main(["upload", "--manifest", str(first_man)]) == 8
+    words = capsys.readouterr().err
+    assert f"until {clock[0] + 86401}" in words and "21566" in words
+    assert "滚动 24 小时投稿数已满" not in words
+    row = registry.ledger_rows()[-1]
+    assert row["event"] == "not_posted" and row["quota"] is True and row["at"] == _quota_stamp(clock[0])
+    for man in (first_man, other_man):
+        assert main(["upload", "--manifest", str(man)]) == 8
+        assert f"until {clock[0] + 86401}" in capsys.readouterr().err
+    assert len(calls) == 1
+
+
+def test_quota_guard_allows_a_posted_bv_to_resume_during_account_block(host, tmp_path, capsys, monkeypatch):
+    clock = _quota_clock(monkeypatch)
+    _pkg, receipt = _first(host, tmp_path, capsys)
+    man = tmp_path / "upload1/authorized-upload-manifest.json"
+    first.receipt_path(man).unlink()
+    registry.path().write_text(json.dumps({"schema_version": registry.SCHEMA, "entries": []}), encoding="utf-8")
+    registry.ledger_add("not_posted", manifest_sha256="another-clip", quota=True, rc=1)
+    assert main(["quota", "--manifest", str(man)]) == 0
+    assert main(["upload", "--manifest", str(man)]) == 0
+    assert len(host.runs) == 1 and json.loads(first.receipt_path(man).read_text())["bvid"] == receipt["bvid"]
+    assert clock[0] == 2_000_000_000
+
+
+@pytest.mark.parametrize("event,fields", [("posted", {"bvid": "BVother"}), ("not_posted", {"quota": True})])
+def test_quota_guard_refuses_when_a_relevant_ledger_time_cannot_be_read(host, tmp_path, capsys, monkeypatch, event, fields):
+    _quota_clock(monkeypatch)
+    man = _made(host, tmp_path)
+    registry.ledger_add(event, at="not-a-time", manifest_sha256="another-clip", **fields)
+    assert main(["upload", "--manifest", str(man)]) in (3, 8)
+    assert "时间" in capsys.readouterr().err
+    assert host.runs == []
+
+
+def test_quota_guard_honors_config_overflow_and_the_later_of_both_limits(host, tmp_path, capsys, monkeypatch):
+    from fakes import rules_with
+
+    clock = _quota_clock(monkeypatch)
+    rules_with(tmp_path, monkeypatch, upload={"quota": {"max_posts": 2, "window_s": 10, "block_s": 20}})
+    man = _made(host, tmp_path)
+    for n, age in enumerate((9, 7, 1)):
+        registry.ledger_add("posted", at=_quota_stamp(clock[0] - age), manifest_sha256=f"other-{n}", bvid=f"BVother{n}")
+    monkeypatch.setattr(cover_rotation, "check", lambda *_args: None)
+    assert main(["quota", "--manifest", str(man)]) == 8
+    assert f"until {clock[0] + 4}" in capsys.readouterr().err
+    registry.ledger_add("not_posted", at=_quota_stamp(clock[0] - 2), manifest_sha256="different", quota=True)
+    assert main(["upload", "--manifest", str(man)]) == 8
+    assert f"until {clock[0] + 19}" in capsys.readouterr().err
+    assert host.runs == []
+    clock[0] += 19
+    assert main(["upload", "--manifest", str(man)]) == 0 and len(host.runs) == 1
 
 
 def test_a_public_read_carries_the_upload_accounts_login_cookie(host, tmp_path, monkeypatch):

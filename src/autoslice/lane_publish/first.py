@@ -14,18 +14,86 @@ registry row that binds it."""
 
 from __future__ import annotations
 
+import datetime as dt
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from . import bili, cover_rotation, manifest, registry
-from .common import (FAILED, GATE, NOT_PUBLIC, QUOTA, REFUSED, Config, Publish, Refused, archive_policy_problem, bind, now,
+from .common import (FAILED, GATE, NOT_PUBLIC, QUOTA, REFUSED, Config, Publish, Refused, archive_policy_problem, base, bind, now,
                      read_json, sha256, write_json)
 from .authority import FIRST_SCHEMA
+from src.autoslice.bilibili_member_api import QUOTA_FREQUENCY_CODE
 from src.autoslice.upload_description import without_source_line
 
 SLEEP = time.sleep
 CLOCK = time.monotonic          # a test replaces these two
+
+
+@dataclass(frozen=True)
+class Quota:
+    max_posts: int
+    window_s: int
+    block_s: int
+
+    @classmethod
+    def load(cls) -> Quota:
+        from src.autoslice.manual_lane.lane_rules import rules
+
+        try:
+            doc = rules("upload")["quota"]
+            values = [doc[key] for key in ("max_posts", "window_s", "block_s")]
+        except (KeyError, TypeError) as exc:
+            raise Refused(REFUSED, f"lane_rules.json upload.quota 不完整：{exc}") from exc
+        if any(type(value) is not int or value <= 0 for value in values):
+            raise Refused(REFUSED, f"lane_rules.json upload.quota 的上限和秒数须为正整数：{values!r}")
+        return cls(*values)
+
+
+def _row_epoch(value: Any) -> int:
+    """Parse common.now()'s UTC format; an unreadable relevant row cannot establish permission to post."""
+    try:
+        return int(dt.datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp())
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise Refused(GATE, f"投稿账本的时间无法确认：{value!r}；查清前不投新稿") from exc
+
+
+def _require_quota(rows: list[dict[str, Any]], limits: Quota, epoch: float) -> None:
+    """Refuse until both the post-count window and the 21566 block have expired."""
+    posts, rejections = [], []
+    for row in rows:
+        if row.get("event") == "posted":
+            at = _row_epoch(row.get("at"))
+            if at + limits.window_s + 1 > epoch:
+                posts.append(at)
+        elif row.get("event") == "not_posted" and row.get("quota"):
+            at = _row_epoch(row.get("at"))
+            if at + limits.block_s + 1 > epoch:
+                rejections.append(at)
+    # Use the older entry's actual ledger path, parser and 21566 row format.
+    legacy_path = base() / registry.LEGACY_LEDGER
+    old_rows, problems = registry.read_ledger(legacy_path)
+    if problems:
+        raise Refused(GATE, f"旧投稿账本无法确认：{'；'.join(problems)}")
+    for row in old_rows:
+        if row.get("event") != "UPLOAD_ATTEMPT_FINISHED" or row.get("quota_frequency_code") != 21566:
+            continue
+        at = registry.parse_ledger_time(row.get("at"))
+        if at is None:
+            raise Refused(GATE, "旧投稿账本的 21566 时间无法确认：查清前不投新稿")
+        if at + limits.block_s + 1 > epoch:
+            rejections.append(int(at))
+    stops = []
+    if len(posts) >= limits.max_posts:
+        # If already over the limit, wait for enough posts to leave, not just the first one.
+        until = sorted(posts)[len(posts) - limits.max_posts] + limits.window_s + 1
+        stops.append((until, f"本地账本的滚动窗口内已有 {len(posts)} 条首发，上限 {limits.max_posts}"))
+    if rejections:
+        stops.append((max(rejections) + limits.block_s + 1, "B 站以 21566 投稿过于频繁拒绝过首发"))
+    if stops:
+        until = max(stop[0] for stop in stops)
+        raise Refused(QUOTA, f"REFUSE: {'；'.join(stop[1] for stop in stops)}；until {until}")
 
 
 def receipt_path(manifest_path: Path) -> Path:
@@ -88,52 +156,121 @@ def _mismatch(event: str, bvid: str, digest: str, view: dict[str, Any], problems
     return Refused(FAILED, f"{bvid} 已公开，但与清单不符（{'；'.join(problems)}）：没有登记，查清后再处理")
 
 
-def _post(config: Config, doc: dict[str, Any], policy: dict[str, Any], manifest_path: Path, digest: str) -> str:
+def _post(config: Config, doc: dict[str, Any], policy: dict[str, Any], manifest_path: Path, digest: str,
+          limits: Quota) -> str:
     registry.ledger_add("dispatched", manifest=str(manifest_path), manifest_sha256=digest, candidate_id=doc["candidate_id"],
                         publish_policy=policy)
     log = manifest_path.parent / "biliup-upload.log"
-    rc, bvid, quota = bili.upload(config, video=Path(doc["video"]["path"]), cover=Path(doc["cover"]["path"]), title=doc["title"],
-                                  tags=list(doc["tags"]), desc=without_source_line(doc["description"]), policy=policy, log=log)
+    rc, bvid, rejection = bili.upload(config, video=Path(doc["video"]["path"]), cover=Path(doc["cover"]["path"]), title=doc["title"],
+                                      tags=list(doc["tags"]), desc=without_source_line(doc["description"]), policy=policy, log=log)
     if bvid is None:
-        registry.ledger_add("not_posted", manifest_sha256=digest, rc=rc, quota=quota)
-        if quota:
-            raise Refused(QUOTA, f"REFUSE: account quota code 21566 (滚动 24 小时投稿数已满)；biliup 返回 {rc}，没有投出：{log}")
-        tail = log.read_text(encoding="utf-8", errors="replace")[-600:] if log.is_file() else ""
-        raise Refused(FAILED, f"biliup 返回 {rc}，没有拿到 BV（没有投出）：{tail}")
+        if rejection is None:
+            raise Refused(FAILED, f"biliup 返回 {rc}，没有拿到 BV，投稿结果不明：先到创作中心查清是否已有稿件；{log}")
+        is_quota = rejection == QUOTA_FREQUENCY_CODE
+        at = now()
+        registry.ledger_add("not_posted", at=at, manifest_sha256=digest, rc=rc, quota=is_quota)
+        if is_quota:
+            until = _row_epoch(at) + limits.block_s + 1
+            raise Refused(QUOTA, f"REFUSE: B 站以 21566 投稿过于频繁拒绝；biliup 返回 {rc}，没有投出：{log}；until {until}")
+        raise Refused(FAILED, f"biliup 返回 {rc}，B 站以 {rejection} 拒绝投稿（没有投出）：{log}")
     registry.ledger_add("posted", manifest_sha256=digest, bvid=bvid, rc=rc)
     return bvid
 
 
-def upload(manifest_path: Path) -> dict[str, Any]:
-    manifest_path = manifest_path.absolute()
+@dataclass(frozen=True)
+class Preflight:
+    config: Config
+    timing: Publish
+    doc: dict[str, Any]
+    policy: dict[str, Any]
+    digest: str
+    bvid: str | None = None
+    limits: Quota | None = None
+    receipt: dict[str, Any] | None = None
+
+
+def _preflight(manifest_path: Path, *, expect_sha256: str | None = None) -> Preflight:
+    """All gates before a first request, in upload order; this function only reads."""
+    config, timing = Config.load(), Publish.load()
     done = receipt_path(manifest_path)
-    if done.is_file() and read_json(done, "首发回执").get("status") == "VERIFIED_PUBLIC":
-        return read_json(done, "首发回执")
-    doc = manifest.load_checked(manifest_path)
+    if done.is_file():
+        receipt = read_json(done, "首发回执")
+        if receipt.get("status") == "VERIFIED_PUBLIC":
+            return Preflight(config, timing, {}, {}, "", receipt=receipt)
+    doc = manifest.load_checked(manifest_path, expect_sha256=expect_sha256)
     if "recovery_publication_authority" in doc:
         raise Refused(REFUSED, "这是修订包的清单：已发布稿件的修订走 repair-plan / cover-repair-plan，不投新稿")
-    config, timing, digest = Config.load(), Publish.load(), sha256(manifest_path)
-    policy = manifest_policy(doc)
+    digest, policy = expect_sha256 if expect_sha256 is not None else sha256(manifest_path), manifest_policy(doc)
+    entries, rows = registry.load()["entries"], registry.ledger_rows()
+    if registry.rows_for(entries, candidate_id=doc["candidate_id"]):
+        raise Refused(GATE, f"出版登记里 {doc['candidate_id']} 已经发布过：不投第二个 BV（要改就做后继片走同稿件修订）")
+
+    # A candidate remains the same clip even when a newly made manifest has a different hash.
+    candidate_hashes = {r.get("manifest_sha256") for r in rows
+                        if r.get("event") == "dispatched" and r.get("candidate_id") == doc["candidate_id"]}
+    posted = [r for r in rows if r.get("event") == "posted" and r.get("manifest_sha256") in candidate_hashes
+              and r.get("manifest_sha256") != digest and r.get("bvid")]
+    if posted:
+        raise Refused(GATE, f"这条片已投出 {posted[-1]['bvid']}：不要再投新稿，修改请走同稿件修订")
+    pending: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        key, event = row.get("manifest_sha256"), row.get("event")
+        if not isinstance(key, str) or (key != digest and key not in candidate_hashes):
+            continue
+        if event == "dispatched":
+            pending[key] = row
+        elif event == "not_posted" or (event == "posted" and row.get("bvid")):
+            pending.pop(key, None)
+    if pending:
+        last = next(reversed(pending.values()))
+        raise Refused(GATE, f"上一次上传在 {last.get('at')} 发出、账本里没有 BV：先查清创作中心是否已有这条稿件；"
+                      "确认没有投出，在账本里记一行 not_posted 再重试；已有稿件请走同稿件修订")
+    mine = [r for r in rows if r.get("manifest_sha256") == digest and r.get("event") == "posted" and r.get("bvid")]
+    if mine:
+        return Preflight(config, timing, doc, policy, digest, bvid=str(mine[-1]["bvid"]))
+    if held := _type_stop():
+        raise Refused(GATE, f"{held.get('bvid')} 在 {held.get('at')} 投出后，线上的投稿类型不是规则值"
+                      f"（{'；'.join(held.get('problems') or [])}）：查清之前不再投新稿。处理完那条稿件，"
+                      f"在账本里记一行 {TYPE_CLEARED} 再投")
+    if policy != timing.archive_policy():
+        raise Refused(GATE, f"{STALE_POLICY}：清单写的是 {policy}，现行规则 lane_rules.json upload.publish 是 "
+                      f"{timing.archive_policy()}；没有投出。按现行规则重做清单（make-manifest）再投")
+    cover_rotation.check(manifest_path, doc, rows, entries)
+    limits = Quota.load()
+    _require_quota(rows, limits, time.time())
+    return Preflight(config, timing, doc, policy, digest, limits=limits)
+
+
+def check_quota(manifest_path: Path) -> str | None:
+    """Read-only replay of the same gates as upload, including the account quota last."""
+    ready = _preflight(manifest_path.absolute())
+    if ready.receipt is not None:
+        bvid = ready.receipt.get("bvid")
+        if not isinstance(bvid, str) or not bvid:
+            raise Refused(GATE, "首发成功回执缺少 BV，不能判断是否可首发")
+        return bvid
+    return ready.bvid
+
+
+def upload(manifest_path: Path, *, expect_sha256: str | None = None) -> dict[str, Any]:
+    manifest_path = manifest_path.absolute()
+    done = receipt_path(manifest_path)
+    if done.is_file():
+        receipt = read_json(done, "首发回执")
+        if receipt.get("status") == "VERIFIED_PUBLIC":
+            return receipt
+    # Check the runtime before opening the upload lock, which would otherwise create a missing root.
+    Config.load()
     with registry.first_upload_locked():
-        if registry.rows_for(registry.load()["entries"], candidate_id=doc["candidate_id"]):
-            raise Refused(GATE, f"出版登记里 {doc['candidate_id']} 已经发布过：不投第二个 BV（要改就做后继片走同稿件修订）")
-        mine = [r for r in registry.ledger_rows() if r.get("manifest_sha256") == digest]
-        posted = [r for r in mine if r["event"] == "posted"]
-        if posted:
-            bvid = str(posted[-1]["bvid"])                 # an earlier run posted it: only the waiting is left
-        elif mine and mine[-1]["event"] == "dispatched":
-            raise Refused(GATE, f"上一次上传在 {mine[-1]['at']} 发出、账本里没有 BV：先查 {manifest_path.parent / 'biliup-upload.log'} "
-                          "和创作中心是否已有这条稿件；确认没有投出，在账本里记一行 not_posted 再重试")
+        ready = _preflight(manifest_path, expect_sha256=expect_sha256)
+        if ready.receipt is not None:
+            return ready.receipt
+        config, timing, doc, policy, digest = ready.config, ready.timing, ready.doc, ready.policy, ready.digest
+        if ready.bvid is not None:
+            bvid = ready.bvid
         else:
-            if held := _type_stop():
-                raise Refused(GATE, f"{held.get('bvid')} 在 {held.get('at')} 投出后，线上的投稿类型不是规则值"
-                              f"（{'；'.join(held.get('problems') or [])}）：查清之前不再投新稿。处理完那条稿件，"
-                              f"在账本里记一行 {TYPE_CLEARED} 再投")
-            if policy != timing.archive_policy():
-                raise Refused(GATE, f"{STALE_POLICY}：清单写的是 {policy}，现行规则 lane_rules.json upload.publish 是 "
-                              f"{timing.archive_policy()}；没有投出。按现行规则重做清单（make-manifest）再投")
-            cover_rotation.check(manifest_path, doc, registry.ledger_rows(), registry.load()["entries"])
-            bvid = _post(config, doc, policy, manifest_path, digest)
+            assert ready.limits is not None
+            bvid = _post(config, doc, policy, manifest_path, digest, ready.limits)
         view = wait_public(bvid, wait_s=timing.public_wait_s, poll_s=timing.public_poll_s)
         if view is None:
             raise Refused(NOT_PUBLIC, f"{bvid} 已投出，{timing.public_wait_s:g} 秒内还没有公开（多半在审核）：稍后再跑同一条 upload，"
