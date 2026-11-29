@@ -71,6 +71,7 @@ class SpeakerDecision(MillisecondSpan, AcousticRow, total=False):
     speaker_cpa_refused: str
     split: list[SpeakerPart]
     split_refused: str
+    inclip_previous: dict[str, str | None]      # what the in-clip layer replaced (speaker, label_from, speaker_confidence)
     screen_subtitles: list[str]
     screen_match: float
     video_subtitled: bool        # the watched video carries its own subtitles (step4_speaker._already_on_screen)

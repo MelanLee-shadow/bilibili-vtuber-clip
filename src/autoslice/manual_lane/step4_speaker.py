@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
+import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,8 +22,10 @@ from . import (
     channel_facts,
     collab_guests,
     gates,
+    lane_rules,
     normalize,
     session_voices,
+    speaker_inclip,
     speaker_v8,
     step4_other_voices as ov,
 )
@@ -219,6 +223,142 @@ def _v8_predictions(ctx: Ctx) -> tuple[Sequence[speaker_v8.SpeakerChunk], Mappin
     return units, {str(r["id"]): r for r in pred_rows}, "每句一个单元"
 
 
+INCLIP_LABEL_FROM = "inclip"     # `label_from` of a row the in-clip layer changed (its old values: `inclip_previous`)
+
+
+def _inclip_audio_sha(ctx: Ctx) -> str | None:
+    """Hash the same MP3 extraction as the whole-clip witness, from the current cut on the media host."""
+    cut = shlex.quote(f"{ctx.remote_dir}/cut/cut.mp4")
+    pattern = shlex.quote(f"{ctx.remote_dir}/witness/inclip-check-XXXXXX.mp3")
+    body = (f"audio=$(mktemp {pattern}) || exit 1\n"
+            "trap 'rm -f \"$audio\"' EXIT\n"
+            f"ffmpeg -hide_banner -loglevel error -y -i {cut} -vn -ac 1 -ar 16000 -b:a 64k \"$audio\" || exit $?\n"
+            "sha256sum \"$audio\"\n")
+    try:
+        res = _run_remote(ctx, "s4-inclip-audio-check", body, timeout=180)
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        return None
+    match = re.match(r"^([0-9a-f]{64})\s", res.stdout.strip()) if res.rc == 0 else None
+    return match.group(1) if match else None
+
+
+def _inclip_witness(ctx: Ctx) -> tuple[speaker_inclip.AnonymousTrack | None, str | None]:
+    """Read only the whole-clip MOSS witness and bind it to this cut's audio and clock."""
+    path = ctx.clip_dir / "witness/moss.json"
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, None
+    if not isinstance(doc, dict) or doc.get("status") != "OK":
+        return None, None
+    expected = doc.get("input_sha256")
+    if not isinstance(expected, str) or re.fullmatch(r"[0-9a-f]{64}", expected) is None:
+        return None, "MOSS witness has no valid input audio hash"
+    actual = _inclip_audio_sha(ctx)
+    if actual is None:
+        return None, "current cut audio could not be checked"
+    if actual != expected:
+        return None, "MOSS witness audio does not match current cut"
+    try:
+        raw_segments = doc["segments"]
+        if not isinstance(raw_segments, list) or any(not isinstance(s, dict) for s in raw_segments):
+            return None, "invalid MOSS witness intervals"
+        spans = [(int(s["start_ms"]), int(s["end_ms"]), str(s["speaker"]))
+                 for s in raw_segments if s.get("speaker") is not None and str(s["speaker"]) != ""]
+        clip = ctx.state.data["clip"]
+        duration = int(clip["end_ms"]) - int(clip["start_ms"])
+    except (KeyError, TypeError, ValueError):
+        return None, "invalid MOSS witness intervals or clip clock"
+    return {"duration_ms": duration, "spans": spans}, None
+
+
+def _inclip_after_fused(ctx: Ctx, final_cues: Sequence[SrtCue], cues: Sequence[speaker_v8.MillisecondSpan],
+                        fused: list[speaker_v8.SpeakerDecision], host_min: float,
+                        config: lane_rules.SpeakerInclipRules,
+                        ) -> tuple[list[speaker_v8.SpeakerDecision], dict[str, object], str]:
+    """Apply same-clip binary labels after the old decisions, keeping their higher-priority evidence."""
+    from . import guest_identity
+
+    anonymous, clock_issue = _inclip_witness(ctx)
+    if anonymous is None:
+        prediction = speaker_inclip.predict([], [], None, config=config, protected={}, clock_issue=clock_issue)
+        record: dict[str, object] = {"enabled": True, "fallback": prediction["fallback"],
+                                     "clock_issue": prediction["clock_issue"], "anchor_count": 0, "anchors": [],
+                                     "votes": {}, "names": {}, "clusters": {}, "insufficient_anchors": [], "changes": [],
+                                     "word_timing_note": ""}
+        return fused, record, f"片内 MOSS：回退 {prediction['fallback']}（{clock_issue or '无可用轨道'}）"
+    lines: list[arrival.TextSpan] = [{**cue, "text": plain_text_of(final["text"])}
+                                     for cue, final in zip(cues, final_cues, strict=True)]
+    words: list[list[tuple[int, int] | None]] = [[] for _ in lines]
+    word_note = ""
+    if anonymous is not None and clock_issue is None:
+        try:
+            letters, why = arrival.clip_letters(ctx)
+            words = arrival.letter_times(lines, letters)
+            word_note = "；".join(why)
+        except Exception as exc:  # noqa: BLE001 - word timing is optional here: without it lines go by duration majority
+            words = [[] for _ in lines]
+            word_note = f"逐字时间不可用，按时长多数：{type(exc).__name__}: {str(exc)[:120]}"
+
+    owner_rows = guest_identity.state_owner_rows(ctx.state)
+    owner = guest_identity.names_by_overlap(final_cues, owner_rows)
+    protected: dict[int, str] = {}
+    rows: list[speaker_inclip.EvidenceRow] = []
+    baseline: list[speaker_inclip.BaselineSpan] = []
+    for i, (cue, final, decision, timing, named) in enumerate(zip(cues, final_cues, fused, words, owner, strict=True), 1):
+        if decision.get("source") == "维护者" or decision.get("reviewer_truth_key") or named is not None:
+            protected[i] = "owner"
+        elif decision.get("split"):
+            protected[i] = "existing_split"
+        elif decision.get("video_subtitled"):
+            protected[i] = "screen_subtitles"
+        rows.append({"i": i, "a": cue["start_ms"], "b": cue["end_ms"], "text": plain_text_of(final["text"]),
+                     "p": decision.get("host_prob"), "threshold": host_min, "words": timing})
+        if decision.get("split"):
+            baseline.extend((part["start_ms"], part["end_ms"], part["speaker"] == speaker_v8.HOST)
+                            for part in decision["split"])
+        else:
+            baseline.append((decision["start_ms"], decision["end_ms"], decision["speaker"] == speaker_v8.HOST))
+    prediction = speaker_inclip.predict(rows, [baseline], anonymous, config=config,
+                                        protected=protected, clock_issue=clock_issue)
+    changes: list[dict[str, object]] = []
+    for result in prediction["rows"]:
+        side = result["override"]
+        if side is None:
+            continue
+        row = fused[result["i"] - 1]
+        label = speaker_v8.HOST if side else speaker_v8.GUEST_LABEL
+        if row["speaker"] == label:
+            continue
+        # The line's own span (what the track is built on, after the arrival moved some boundaries), not the cue's.
+        change: dict[str, object] = {"line": result["i"], "start_ms": row["start_ms"], "end_ms": row["end_ms"],
+                                     "old": row["speaker"], "new": label,
+                                     "basis": {"method": result["method"], "cross": result["cross"],
+                                               "cluster_ms": result["cluster_ms"]}}
+        row["inclip_previous"] = {"speaker": row["speaker"], "label_from": row.get("label_from"),
+                                  "speaker_confidence": row.get("speaker_confidence")}
+        row["speaker"], row["label_from"] = label, INCLIP_LABEL_FROM
+        # The interjection reading of this line (whose sentence it was said into, by whom) was made for the old label;
+        # a dropped phrase would leave the new label's line without words.  The records go and the words stay, as in
+        # _adopt_interjections, which never drops from inside a line whose label is no longer the main speaker's.
+        if row.pop("interjections", None):
+            change["interjections_dropped"] = True
+        changes.append(change)
+    record = {"enabled": True, "fallback": prediction["fallback"],
+              "clock_issue": prediction["clock_issue"], "anchor_count": len(prediction["anchors"]),
+              "anchors": prediction["anchors"], "votes": prediction["votes"],
+              "names": prediction["names"],
+              "clusters": {key: {"name": ("host" if prediction["names"].get(key) is True else
+                                            "other" if prediction["names"].get(key) is False else "unknown"), **votes}
+                           for key, votes in prediction["votes"].items()},
+              "insufficient_anchors": prediction["insufficient_anchors"],
+              "changes": changes, "word_timing_note": word_note}
+    summary = (f"片内 MOSS：回退 {prediction['fallback']}（{prediction['clock_issue'] or '证据不足或无轨道'}）"
+               if prediction["fallback"] else
+               f"片内 MOSS：锚点 {len(prediction['anchors'])} 个，定名 {len(prediction['names'])} 簇，改动 {len(changes)} 句")
+    return fused, record, summary
+
+
 def _speaker_from_preds(ctx: Ctx, units: Sequence[speaker_v8.SpeakerChunk],
                         preds: Mapping[str, speaker_v8.RawPrediction], *,
                         unit_kind: str, video: ov.VideoEvidence | None = None,
@@ -249,6 +389,23 @@ def _speaker_from_preds(ctx: Ctx, units: Sequence[speaker_v8.SpeakerChunk],
     if fused is None:   # CPA did not answer the review of the undecided cues: a tool failure stops the step
         return _fail("CPA_CALL_FAILED", "speaker-review: " + str(cluster_cpa[-1].get("stderr_tail", ""))[:200],
                      cpa=[_log(c) for c in cluster_cpa], process=cluster_process)
+    inclip: dict[str, object] | None = None
+    inclip_config = lane_rules.speaker_inclip_rules()
+    if inclip_config is not None and video is not None:
+        # Measured on linked clips only: a watched video's lines carry screen-subtitle and content decisions that a
+        # voice cluster must not overturn.
+        inclip = {"enabled": True, "fallback": "not_applicable_video"}
+        cluster_process.append("片内 MOSS：不适用（看视频的片，由画面字幕与内容证据定）")
+    elif inclip_config is not None:
+        try:
+            # Work on copies so even a failed optional layer cannot leave a partially changed old decision.
+            candidate = [cast(speaker_v8.SpeakerDecision, dict(row)) for row in fused]
+            fused, inclip, inclip_line = _inclip_after_fused(ctx, final_cues, cues, candidate, host_min, inclip_config)
+        except Exception as exc:  # noqa: BLE001 - this optional layer must never stop the existing step
+            inclip = {"enabled": True, "fallback": "layer_error", "error": f"{type(exc).__name__}: {str(exc)[:200]}",
+                      "anchor_count": 0, "anchors": [], "votes": {}, "names": {}, "clusters": {}, "changes": []}
+            inclip_line = f"片内 MOSS：回退 layer_error（{type(exc).__name__}: {str(exc)[:120]}）"
+        cluster_process.append(inclip_line)
     decided = fused
     labels = [d["speaker"] for d in decided]
     speaker = _local(ctx, "speaker/speaker.srt")
@@ -307,6 +464,7 @@ def _speaker_from_preds(ctx: Ctx, units: Sequence[speaker_v8.SpeakerChunk],
                                     "rule": OTHER_VOICES_RULE if video is not None else f"v8: host iff top={channel.HOST} and p>={host_min} ({n_people} people, lane_rules speaker); uncertain or no unit = guest; mid band -> CPA review; "
                                             "8c1: MOSS clusters named by the host voiceprint give the label (v8 without them); MAI only flags; flagged cues read by CPA, which changes a label only on an acoustic tie or with explicit content evidence (speaker_v8.adopt_review); a cut only at the label engine switch, parts labelled by it",
                                     "cues": decided, "lone_chars": lone,
+                                    **({"inclip": inclip} if inclip is not None else {}),
                                     "video_subtitled": any(d.get("video_subtitled") for d in decided)},
                                    ensure_ascii=False, indent=2), encoding="utf-8")
     kind = "other_voices" if video is not None else GUESTS_HEARD_MODE if heard is not None else "linked_v8"
