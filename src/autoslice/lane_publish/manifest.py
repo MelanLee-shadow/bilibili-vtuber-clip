@@ -7,6 +7,8 @@ that collection stops here, before anything is sent."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -127,8 +129,22 @@ def problems(doc: dict[str, Any]) -> list[str]:
     return found
 
 
-def load_checked(path: Path) -> dict[str, Any]:
-    doc = read_json(path, "上传清单")
+def load_checked(path: Path, *, expect_sha256: str | None = None) -> dict[str, Any]:
+    if expect_sha256 is None:
+        doc = read_json(path, "上传清单")
+    else:
+        try:
+            contents = path.read_bytes()
+        except OSError as exc:
+            raise Refused(REFUSED, f"读不到上传清单 {path}：{type(exc).__name__}: {exc}") from exc
+        if hashlib.sha256(contents).hexdigest() != expect_sha256:
+            raise Refused(GATE, "清单已不是放行/核验时的那份，没有投出")
+        try:
+            doc = json.loads(contents.decode("utf-8"))
+        except (UnicodeError, ValueError) as exc:
+            raise Refused(REFUSED, f"读不到上传清单 {path}：{type(exc).__name__}: {exc}") from exc
+        if not isinstance(doc, dict):
+            raise Refused(REFUSED, f"上传清单 {path} 不是 JSON 对象")
     if found := problems(doc):
         raise Refused(GATE, "上传清单与它绑定的文件对不上：" + "；".join(found))
     return doc

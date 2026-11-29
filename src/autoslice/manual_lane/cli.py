@@ -205,6 +205,8 @@ def _run_with_trim(args: argparse.Namespace, task: Path, ctx: Ctx, progress: Pro
             if takeover is not None and (on_takeover := getattr(args, "_on_takeover", None)) is not None:
                 on_takeover(successor, takeover)
             ctx = _ctx(task, successor, on_media_host=args.on_media_host)
+            ctx.unattended = getattr(args, "unattended", False)
+            ctx.continue_released = getattr(args, "continue_released", False)
             report = _steps(ctx, progress, until=args.until, upload=args.upload, quote=args.quote)
         return _finish_run(successor, ctx, report, trim={"status": status, "replaces": args.cid, "removed_cues": removed})
     if status in ("FAILED", "NOT_READY"):
@@ -255,12 +257,23 @@ def _run_clip_cid(args: argparse.Namespace, task: Path, cid: str, progress: Prog
     with clip_run_lock(task / "state" / f"{cid}.json") as takeover:
         if takeover is not None and (on_takeover := getattr(args, "_on_takeover", None)) is not None:
             on_takeover(cid, takeover)
-        head = ClipState.load(task / "state" / f"{cid}.json").data["clip"]
+        clip_state = ClipState.load(task / "state" / f"{cid}.json")
+        head = clip_state.data["clip"]
+        if getattr(args, "continue_released", False):
+            from .auto_run import released_for_continuation
+
+            if not released_for_continuation(task, clip_state):
+                if (on_skip := getattr(args, "_on_release_skipped", None)) is not None:
+                    on_skip(cid)
+                say(f"[{cid}] 放行续投条件已变化，本轮不跑")
+                return 0
         if head.get("status") == "SUPERSEDED":
             raise StateError(f"{cid} is SUPERSEDED by {head.get('superseded_by')}; run the replacement instead")
         if args.refresh_guests:
             _refresh_guests(args, task, cid)
         ctx = _ctx(task, cid, on_media_host=args.on_media_host, source_dir=args.source_dir)
+        ctx.unattended = getattr(args, "unattended", False)
+        ctx.continue_released = getattr(args, "continue_released", False)
         if args.trim or owner_marks(ctx):   # the owner's 删 marks (import/cut.srt) are cut at the same place and the same way
             return _run_with_trim(one, task, ctx, progress)
         return _finish_run(cid, ctx, _steps(ctx, progress, until=args.until, upload=args.upload, quote=args.quote))
@@ -325,9 +338,10 @@ def cmd_auto(args: argparse.Namespace) -> int:
         report = discover(task=task, adapters=_adapters_for(args.on_media_host)(f"{layout().work_root}/discover"))
         return {"days": report.days, "deferred": report.deferred, "failures": report.failures}
 
-    def run_clips(cids: list[str]) -> ClipRunBatch:
+    def run_clips(cids: list[str], *, continue_released: bool = False) -> ClipRunBatch:
         skipped_busy: list[SkippedBusyClip] = []
         took_over: list[TookOverLock] = []
+        skipped_released: list[str] = []
         guard = threading.Lock()
 
         def on_busy(cid: str, exc: ClipRunBusyError) -> None:
@@ -338,11 +352,19 @@ def cmd_auto(args: argparse.Namespace) -> int:
             with guard:
                 took_over.append(TookOverLock(cid=cid, previous_pid=info.previous_pid))
 
-        one = argparse.Namespace(task_dir=str(task), on_media_host=args.on_media_host, upload=upload, quote=quote,
-                                 until=None, trim=True, source_dir=None, refresh_guests=True, _on_takeover=on_takeover)
+        def on_release_skipped(cid: str) -> None:
+            with guard:
+                skipped_released.append(cid)
+
+        run_quote = load_upload_rules().first_publication.quote if continue_released else quote
+        one = argparse.Namespace(task_dir=str(task), on_media_host=args.on_media_host, upload=upload or continue_released,
+                                 quote=run_quote, until=None, trim=True, source_dir=None, refresh_guests=True,
+                                 unattended=True, continue_released=continue_released, _on_takeover=on_takeover,
+                                 _on_release_skipped=on_release_skipped)
         code = run_many(cids, lambda cid, progress: _run_clip_cid(one, task, cid, progress),
                         log_dir=task / "run-logs", errors=RUN_ERRORS, on_busy=on_busy)
-        return ClipRunBatch(exit_code=code, skipped_busy=tuple(skipped_busy), took_over=tuple(took_over))
+        return ClipRunBatch(exit_code=code, skipped_busy=tuple(skipped_busy), took_over=tuple(took_over),
+                            skipped_released=tuple(skipped_released))
 
     from . import song_day
     from .discover import load_ledger
@@ -353,9 +375,13 @@ def cmd_auto(args: argparse.Namespace) -> int:
         remote = _adapters_for(args.on_media_host)(f"{layout().work_root}/songs").remote
         return song_day.song_round(task, days=load_ledger(task)["days"], attempt=song_day.remote_attempt(task, remote))
 
+    def run_released(cids: list[str]) -> ClipRunBatch:
+        return run_clips(cids, continue_released=True)
+
     result = auto_round(task, discover_days=discover_days, run_clips=run_clips, upload=upload,
                         remote=_adapters_for(args.on_media_host)(f"{layout().work_root}/discover").remote, run_songs=run_songs,
-                        lagging=lambda cids: _guests_lagging(task, cids, on_media_host=args.on_media_host))
+                        lagging=lambda cids: _guests_lagging(task, cids, on_media_host=args.on_media_host),
+                        run_released=run_released if publication == "PAUSED_BY_HOST_SWITCH" else None)
     from .cover_guests import wanted
 
     print(json.dumps({**result, "publication": publication, "person_assets_wanted": wanted(task)}, ensure_ascii=False))
@@ -769,7 +795,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--task-dir", required=True)
     p.add_argument("--on-media-host", action="store_true", help="run controller and media work on the media host")
     p.add_argument("--upload", action="store_true", help="also run step 10 under the owner's standing rule (lane_rules upload.authorization) "
-                   "- unless the host's PUBLISH_PAUSED marker is set: then the round makes sealed packages and sends nothing")
+                   "- while PUBLISH_PAUSED is set, only continue human-released first publications waiting for the platform")
     p.set_defaults(func=cmd_auto)
 
     p = sub.add_parser("compile", help="same-session theme compilation: select, cut, join, then init")

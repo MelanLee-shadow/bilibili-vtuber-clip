@@ -19,6 +19,7 @@ A registry that cannot be found is not an empty one: when this machine has no ru
 from __future__ import annotations
 
 import fcntl
+import datetime as dt
 import json
 import os
 from collections.abc import Iterator, Mapping
@@ -39,6 +40,7 @@ from .common import GATE, LOCK, LOCK_BUSY, Refused, base, now, write_json
 SCHEMA = RUNTIME_REGISTRY_SCHEMA
 REGISTRY = "state/publication_registry.runtime.v1.json"
 LEDGER = "state/lane_publish_ledger.jsonl"
+LEGACY_LEDGER = "reports/upload_ledger.jsonl"
 LOCK_FILE = "state/lane_publish.lock"
 
 
@@ -106,11 +108,51 @@ def rebind(bvid: str, *, status: str, receipt: dict[str, Any], aid: int, cid: in
                            authority=receipt))
 
 
-def ledger_rows() -> list[dict[str, Any]]:
-    file = base() / LEDGER
-    if not file.is_file():
-        return []
-    return [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines() if line.strip()]
+def read_ledger(ledger: Path) -> tuple[list[dict], list[str]]:
+    """Read an append-only upload ledger strictly enough for side-effect safety."""
+    if not ledger.exists():
+        return [], []
+    try:
+        raw = ledger.read_bytes()
+    except OSError as exc:
+        return [], [f"upload ledger unreadable: {exc}"]
+    if raw and not raw.endswith(b"\n"):
+        return [], ["upload ledger has a partial final row"]
+    try:
+        lines = raw.decode("utf-8").splitlines()
+    except UnicodeDecodeError as exc:
+        return [], [f"upload ledger is not UTF-8: {exc}"]
+    entries: list[dict] = []
+    problems: list[str] = []
+    for line_no, line in enumerate(lines, start=1):
+        if not line:
+            problems.append(f"upload ledger row {line_no} is empty")
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            problems.append(f"upload ledger row {line_no} is invalid JSON")
+            continue
+        if not isinstance(entry, dict):
+            problems.append(f"upload ledger row {line_no} is not an object")
+            continue
+        entries.append(entry)
+    return entries, problems
+
+
+def parse_ledger_time(value: object) -> float | None:
+    try:
+        return dt.datetime.fromisoformat(str(value)).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def ledger_rows(root: Path | None = None) -> list[dict[str, Any]]:
+    file = (root or base()) / LEDGER
+    rows, problems = read_ledger(file)
+    if problems:
+        raise Refused(GATE, f"投稿账本无法确认：{'；'.join(problems)}")
+    return rows
 
 
 def ledger_add(event: str, **fields: Any) -> None:

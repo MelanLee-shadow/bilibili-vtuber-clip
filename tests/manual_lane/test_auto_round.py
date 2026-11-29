@@ -1,6 +1,7 @@
 """`auto`: one unattended round - discover, run every unfinished clip, leave a clip that keeps stopping at one place."""
 import json
 
+import pytest
 from fakes import SESSION
 from src.autoslice.manual_lane import auto_run as ar
 from src.autoslice.manual_lane.state import ClipState
@@ -172,6 +173,151 @@ def test_unattended_publishing_obeys_the_hosts_switch_and_never_publishes_on_a_g
     remote = host("PUBLISH_OPEN\n")
     ar.publication_paused(remote, "/opt/bilive/autoslice")
     assert "/opt/bilive/autoslice/PUBLISH_PAUSED" in remote.scripts[0][1]
+
+
+def _released(task, cid, *, kind="first_publication", release=True):
+    path = task / "clips" / cid / "upload" / "upload_state.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"schema": "manual-lane.upload-state.v1", "route": {"kind": kind}}
+    if release:
+        data["human_release"] = {"initiator": "human", "at": "2026-11-28T00:00:00Z", "manifest_sha256": "a" * 64}
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def _auto_cli(monkeypatch, *, paused, on_run=None):
+    import argparse
+    from src.autoslice.manual_lane import cli, cover_guests, discover, song_day, step10_rules
+
+    calls = []
+    monkeypatch.setattr(ar, "publication_paused", lambda remote, base: paused)
+    monkeypatch.setattr(cli, "_adapters_for", lambda on_host: lambda path: argparse.Namespace(remote=None))
+    monkeypatch.setattr(discover, "discover", lambda **kw: argparse.Namespace(days=[], deferred=[], failures=[]))
+    monkeypatch.setattr(song_day, "enabled", lambda: False)
+    monkeypatch.setattr(cover_guests, "wanted", lambda task: [])
+    monkeypatch.setattr(step10_rules, "load", lambda: argparse.Namespace(first_publication=argparse.Namespace(quote="standing")))
+    monkeypatch.setattr(cli, "_guests_lagging", lambda task, cids, on_media_host: list(cids))
+
+    def run_one(args, task, cid, progress):
+        calls.append((cid, args.upload, getattr(args, "unattended", False), getattr(args, "continue_released", False)))
+        if on_run:
+            on_run(task, cid)
+        return 0
+
+    def run_many(cids, run_one_clip, **kwargs):
+        for cid in cids:
+            run_one_clip(cid, None)
+        return 0
+
+    monkeypatch.setattr(cli, "_run_clip_cid", run_one)
+    monkeypatch.setattr(cli, "run_many", run_many)
+    return calls
+
+
+def test_paused_auto_continues_only_released_first_publications_waiting_for_platform(tmp_path, monkeypatch, capsys):
+    import argparse
+    from src.autoslice.manual_lane import cli
+
+    for cid, reason in (("quota", ar.WAITING_QUOTA), ("live", ar.WAITING_LIVE), ("lock", ar.WAITING_LOCK),
+                        ("unreleased", ar.WAITING_QUOTA), ("held", ar.WAITING_LOCK), ("replaced", ar.WAITING_LIVE),
+                        ("revision", ar.WAITING_LIVE)):
+        state = clip(tmp_path, cid, {"review": {"status": "DONE"}, "upload": {"status": "STOPPED", "reason": reason}},
+                     status="SUPERSEDED" if cid == "replaced" else None)
+        if cid == "quota":
+            state.data["session"]["guest_evidence"] = {"test": True}
+            state.save()
+        _released(tmp_path, cid, release=cid != "unreleased", kind="replace_video" if cid == "revision" else "first_publication")
+    hold = tmp_path / "clips/held/upload/HOLD"
+    hold.write_text("held", encoding="utf-8")
+    clip(tmp_path, "fresh")
+    calls = _auto_cli(monkeypatch, paused=True)
+    assert cli.cmd_auto(argparse.Namespace(task_dir=str(tmp_path), on_media_host=True, upload=True)) == 0
+    report = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert sorted(calls) == [("fresh", False, True, False), ("live", True, True, True),
+                             ("lock", True, True, True), ("quota", True, True, True)]
+    assert report["continued_released"] == ["live", "lock", "quota"]
+    assert report["publication"] == "PAUSED_BY_HOST_SWITCH"
+    assert report["release_stale"] == []
+
+
+def test_paused_auto_reports_stale_release_and_does_not_select_it_again(tmp_path, monkeypatch, capsys):
+    import argparse
+    from src.autoslice.manual_lane import cli
+
+    state = clip(tmp_path, "changed", {"review": {"status": "DONE"},
+                                       "upload": {"status": "STOPPED", "reason": ar.WAITING_QUOTA}})
+    state.data["session"]["guest_evidence"] = {"test": True}
+    state.save()
+    _released(tmp_path, "changed")
+    calls = _auto_cli(monkeypatch, paused=True, on_run=lambda task, cid: stop(task, cid, "upload", "UPLOAD_RELEASE_STALE"))
+    args = argparse.Namespace(task_dir=str(tmp_path), on_media_host=True, upload=True)
+    assert cli.cmd_auto(args) == 0
+    first = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert first["continued_released"] == ["changed"] and first["release_stale"] == ["changed"]
+    ledger = json.loads(ar.ledger_path(tmp_path).read_text(encoding="utf-8"))
+    assert ledger["clips"]["changed"]["stopped"]["reason"] == "UPLOAD_RELEASE_STALE"
+    assert cli.cmd_auto(args) == 0
+    second = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert calls == [("changed", True, True, True)]
+    assert second["continued_released"] == [] and second["release_stale"] == ["changed"]
+    assert any(row["cid"] == "changed" and row["reason"] == "UPLOAD_RELEASE_STALE" for row in second["stuck"])
+
+
+def test_open_auto_uses_normal_upload_path_without_released_continuation(tmp_path, monkeypatch, capsys):
+    import argparse
+    from src.autoslice.manual_lane import cli
+
+    for cid in ("released", "unreleased"):
+        clip(tmp_path, cid, {"review": {"status": "DONE"}, "upload": {"status": "STOPPED", "reason": ar.WAITING_QUOTA}})
+        _released(tmp_path, cid, release=cid == "released")
+    calls = _auto_cli(monkeypatch, paused=False)
+    assert cli.cmd_auto(argparse.Namespace(task_dir=str(tmp_path), on_media_host=True, upload=True)) == 0
+    report = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert report["continued_released"] == []
+    assert sorted(calls) == [("released", True, True, False), ("unreleased", True, True, False)]
+
+
+def test_auto_without_upload_request_does_not_continue_released(tmp_path, monkeypatch, capsys):
+    import argparse
+    from src.autoslice.manual_lane import cli
+
+    clip(tmp_path, "released", {"review": {"status": "DONE"}, "upload": {"status": "STOPPED", "reason": ar.WAITING_QUOTA}})
+    _released(tmp_path, "released")
+    calls = _auto_cli(monkeypatch, paused=True)
+    assert cli.cmd_auto(argparse.Namespace(task_dir=str(tmp_path), on_media_host=True, upload=False)) == 0
+    report = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert report["continued_released"] == [] and calls == []
+
+
+@pytest.mark.parametrize("change", ["hold", "supersede", "reason"])
+def test_released_candidate_that_changes_before_clip_lock_is_skipped_without_counting_a_run(tmp_path, monkeypatch, capsys, change):
+    import argparse
+    from src.autoslice.manual_lane import cli
+
+    clip(tmp_path, "candidate", {"review": {"status": "DONE"},
+                                 "upload": {"status": "STOPPED", "reason": ar.WAITING_QUOTA}})
+    _released(tmp_path, "candidate")
+    actual_run = cli._run_clip_cid
+    _auto_cli(monkeypatch, paused=True)
+    monkeypatch.setattr(cli, "_run_clip_cid", actual_run)
+
+    def run_after_change(cids, run_one, **kwargs):
+        if change == "hold":
+            (tmp_path / "clips/candidate/upload/HOLD").write_text("held", encoding="utf-8")
+        elif change == "supersede":
+            state = ClipState.load(tmp_path / "state/candidate.json")
+            state.data["clip"]["status"] = "SUPERSEDED"
+            state.save()
+        else:
+            stop(tmp_path, "candidate", "upload", "UPLOAD_OTHER_STOP")
+        return max((run_one(cid, None) for cid in cids), default=0)
+
+    monkeypatch.setattr(cli, "run_many", run_after_change)
+    assert cli.cmd_auto(argparse.Namespace(task_dir=str(tmp_path), on_media_host=True, upload=True)) == 0
+    report = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert report["skipped_released"] == ["candidate"]
+    assert report["continued_released"] == [] and report["ran"] == []
+    ledger = json.loads(ar.ledger_path(tmp_path).read_text(encoding="utf-8"))
+    assert "candidate" not in ledger["clips"]
 
 
 def test_the_media_of_a_clip_that_is_online_is_reclaimed_and_nothing_else_is(tmp_path):

@@ -8,6 +8,7 @@ receipt chain (manual_lane/receipt_chain) and the publication registry readers (
     make-manifest ... --out M             what is to go online, every file bound by sha256 (manifest.py)
     verify --manifest M                   the files are still those bytes
     upload --manifest M                   new BV: biliup, collection, public check, registry row (first.py)
+    quota --manifest M                    read-only account preflight; already-posted BVs can resume
     repair-plan / cover-repair-plan       same BV: what replaces what, against what is live now (repair.py)
     repair-status / cover-repair-status   0 done, 6 not yet
     repair-run / cover-repair-run         the replacement on Bilibili; again after a stop resumes, never repeats
@@ -18,7 +19,7 @@ receipt chain (manual_lane/receipt_chain) and the publication registry readers (
 Return codes are step 10's: 0 done; 2 refused before anything (input, configuration); 3 refused by a gate (registry, ledger,
 manifest); 4 the shared lock is held by another upload or repair (`LOCK_BUSY` in the words); 5 Bilibili or biliup failed;
 6 not done yet; 7 posted but not public within the wait (run `upload` again later: it resumes, it does not post twice);
-8 quota (the account's rolling 24-hour submission window is full).
+8 quota (the local submission window or an account-wide 21566 block); the words give `until <epoch>`.
 
 Where things are (`common.Config`): the runtime base is AUTOSLICE_BASE (step 10 sets it) or the profile layout's
 `autoslice_base`; under it `state/publication_registry.runtime.v1.json` (the channel's one registry overlay, see registry.py),
