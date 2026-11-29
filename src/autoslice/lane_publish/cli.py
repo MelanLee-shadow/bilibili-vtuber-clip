@@ -26,8 +26,11 @@ def _parser() -> argparse.ArgumentParser:
     kind = m.add_mutually_exclusive_group(required=True)
     kind.add_argument("--tags")
     kind.add_argument("--final-human-review", type=Path)
-    for name in ("verify", "upload"):
-        sub.add_parser(name).add_argument("--manifest", type=Path, required=True)
+    for name in ("verify", "upload", "quota"):
+        p = sub.add_parser(name)
+        p.add_argument("--manifest", type=Path, required=True)
+        if name in ("verify", "upload"):
+            p.add_argument("--expect-sha256")
     for prefix in ("", "cover-"):
         p = sub.add_parser(f"{prefix}repair-plan")
         for name in ("--manifest", "--out", "--journal"):
@@ -85,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
                                 authorized_by=args.authorized_by, quote=args.quote, out=args.out)
             print(f"manifest {args.out}: {doc['candidate_id']} -> {doc['season']['season_title']}")
         elif command == "verify":
-            manifest.load_checked(args.manifest)
+            manifest.load_checked(args.manifest, expect_sha256=args.expect_sha256)
             print(f"verified {args.manifest}")
         elif command == "metadata-plan":
             _print(metadata.plan(bvid=args.bvid, cid=args.cid, title=args.title, tags=args.tags, desc_file=args.desc_file,
@@ -102,7 +105,10 @@ def main(argv: list[str] | None = None) -> int:
         elif command == "metadata-verify-live":
             _print(metadata.verify_live(plan_path=args.plan, journal=args.journal, out=args.out))
         elif command == "upload":
-            _print(first.upload(args.manifest))
+            _print(first.upload(args.manifest, expect_sha256=args.expect_sha256))
+        elif command == "quota":
+            bvid = first.check_quota(args.manifest)
+            print(f"posted {bvid}" if bvid else "available")
         elif name == "repair-plan":
             _print(repair.plan(kind, manifest_path=args.manifest, bvid=args.bvid, out=args.out, journal=args.journal,
                                preserve_tags=args.preserve_existing_tags, predecessor=args.predecessor_completed,

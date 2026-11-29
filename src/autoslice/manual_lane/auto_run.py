@@ -17,8 +17,12 @@
 
 Publishing unattended has one switch on the media host, the one the old publication queue obeys (90-publish.md):
 `<autoslice base>/PUBLISH_PAUSED`.  While it is there - or when the host cannot be asked - a round that was started with
-the upload makes clips up to the sealed package and sends nothing; the round after the marker is removed uploads them.
-A person running `run --upload` on a clip they looked at is not this switch's business.
+the upload makes unreleased clips up to the sealed package.  A person's first-publication `run --upload` records a human
+release and the verified manifest's SHA-256 in `upload_state.json`; an unattended run never writes or changes that release.
+While paused, a released first publication waiting for quota, live verification or the upload lock is continued each round,
+unless held or superseded.  Before sending, its manifest must still match the release; otherwise it stops at
+`UPLOAD_RELEASE_STALE` until a person reviews it and runs `run --upload` again.  This stop is not a platform wait.
+With the switch open the normal automatic upload path is unchanged; a person's run does not consult the switch.
 
 4. At most one song attempt (song_day.py): the day's song is made up to a prepared package for review, never uploaded here.
 
@@ -48,7 +52,16 @@ from .layout import TOPOLOGY_FILE, layout
 from .stages import STEPS
 from .state import CLIP_RUN_LOCK_BUSY, ClipState, StateError, inspect_clip_run_lock, utc_now
 from .step10_check import HOLD_FILE
-from .step10_run import WAITING_LIVE, WAITING_LOCK, WAITING_QUOTA
+from .step10_route import FIRST
+from .step10_run import (
+    RELEASE_STALE,
+    SCHEMA as UPLOAD_SCHEMA,
+    STATE_FILE as UPLOAD_STATE_FILE,
+    WAITING_LIVE,
+    WAITING_LOCK,
+    WAITING_QUOTA,
+    human_release,
+)
 
 LEDGER_SCHEMA = "manual-lane.auto-ledger.v1"
 STUCK_AFTER = 3
@@ -126,7 +139,8 @@ def pending(task: Path, ledger: dict[str, Any], *, upload: bool, version: str | 
         if stopped_at(state) == ("boundary", BOUNDARY_SHORT_QUEUED):
             continue                                  # a short must-cut clip waits in the compilation queue (short_queue), not stuck
         if finished(state, upload=upload):
-            if state.step("upload").get("status") != "DONE" and state.data["session"].get("guest_evidence") is not None:
+            if (stopped_at(state) != ("upload", RELEASE_STALE) and state.step("upload").get("status") != "DONE"
+                    and state.data["session"].get("guest_evidence") is not None):
                 reviewed.append(cid)
             continue
         seen = ledger["clips"].get(cid, {}).get("stopped")
@@ -138,6 +152,29 @@ def pending(task: Path, ledger: dict[str, Any], *, upload: bool, version: str | 
     return run + (lagging(reviewed) if lagging is not None and reviewed else []), stuck
 
 
+def released_for_continuation(task: Path, state: ClipState, *, unreadable: list[str] | None = None) -> bool:
+    """A paused round may continue only a human-released first publication waiting for the platform."""
+    cid = state.data["clip"]["cid"]
+    if (state.data["clip"].get("status") == "SUPERSEDED" or (task / "clips" / cid / HOLD_FILE).is_file()
+            or stopped_at(state) not in (("upload", reason) for reason in WAITING)):
+        return False
+    path = task / "clips" / cid / "upload" / UPLOAD_STATE_FILE
+    try:
+        upload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        if unreadable is not None:
+            unreadable.append(cid)
+        return False
+    return (isinstance(upload, dict) and upload.get("schema") == UPLOAD_SCHEMA
+            and isinstance(upload.get("route"), dict) and upload["route"].get("kind") == FIRST
+            and human_release(upload) is not None)
+
+
+def released_pending(task: Path, *, unreadable: list[str] | None = None) -> list[str]:
+    return [state.data["clip"]["cid"] for state in _states(task).values()
+            if released_for_continuation(task, state, unreadable=unreadable)]
+
+
 def _record(task: Path, ledger: dict[str, Any], cids: Sequence[str]) -> list[str]:
     """Note where each clip of the round stopped; returns the clips that wait for the model provider."""
     waiting = []
@@ -147,7 +184,7 @@ def _record(task: Path, ledger: dict[str, Any], cids: Sequence[str]) -> list[str
         entry["runs"] += 1
         entry["last_run"] = utc_now()
         stop = stopped_at(state)
-        if stop is not None and stop[1] not in WAITING and provider_failed(state, stop[0]):
+        if stop is not None and stop[1] not in (*WAITING, RELEASE_STALE) and provider_failed(state, stop[0]):
             waiting.append(cid)
         if stop is None or stop[1] in WAITING or cid in waiting:
             entry.pop("stopped", None)
@@ -331,13 +368,15 @@ class ClipRunBatch:
     exit_code: int
     skipped_busy: tuple[SkippedBusyClip, ...] = ()
     took_over: tuple[TookOverLock, ...] = ()
+    skipped_released: tuple[str, ...] = ()
 
 
 def auto_round(task: Path, *, discover_days: Callable[[], dict[str, Any]],
                run_clips: Callable[[list[str]], int | ClipRunBatch],
                upload: bool, remote: Remote | None = None, now: float | None = None,
                run_songs: Callable[[], list[dict[str, Any]]] | None = None,
-               lagging: Callable[[list[str]], list[str]] | None = None) -> dict[str, Any]:
+               lagging: Callable[[list[str]], list[str]] | None = None,
+               run_released: Callable[[list[str]], int | ClipRunBatch] | None = None) -> dict[str, Any]:
     """One round; returns what it did ({discover, ran, skipped_busy, took_over, stuck, finished, songs} or {status: BUSY}); `lagging` as `pending`."""
     (task / "auto").mkdir(parents=True, exist_ok=True)
     with (task / "auto" / ".lock").open("w") as lock:
@@ -348,9 +387,14 @@ def auto_round(task: Path, *, discover_days: Callable[[], dict[str, Any]],
         found = discover_days()
         ledger = _load(task)
         run, stuck = pending(task, ledger, upload=upload, lagging=lagging) if (task / "state").is_dir() else ([], [])
+        unreadable: list[str] = []
+        released = released_pending(task, unreadable=unreadable) if run_released is not None else []
+        ordinary = [cid for cid in run if cid not in released]
+        run = ordinary + released
         to_run: list[str] = []
         busy_by_cid: dict[str, SkippedBusyClip] = {}
         took_over_by_cid: dict[str, TookOverLock] = {}
+        skipped_released: set[str] = set()
         for cid in run:
             lock_status = inspect_clip_run_lock(task / "state" / f"{cid}.json")
             if lock_status.code == CLIP_RUN_LOCK_BUSY:
@@ -359,28 +403,48 @@ def auto_round(task: Path, *, discover_days: Callable[[], dict[str, Any]],
                 if lock_status.leftover:
                     took_over_by_cid[cid] = TookOverLock(cid=cid, previous_pid=lock_status.owner_pid)
                 to_run.append(cid)
-        if to_run:
-            batch = run_clips(to_run)
+        code = 0
+        for batch_cids, callback in (([cid for cid in to_run if cid in ordinary], run_clips),
+                                     ([cid for cid in to_run if cid in released], run_released)):
+            if not batch_cids or callback is None:
+                continue
+            batch = callback(batch_cids)
             if isinstance(batch, ClipRunBatch):
-                code = batch.exit_code
+                code = max(code, batch.exit_code)
                 for item in batch.skipped_busy:
                     busy_by_cid.setdefault(item.cid, item)
                 for taken in batch.took_over:
                     took_over_by_cid[taken.cid] = taken
+                skipped_released.update(batch.skipped_released)
             else:
-                code = batch
-        else:
-            code = 0
+                code = max(code, batch)
         skipped_busy = [busy_by_cid[cid].to_dict() for cid in run if cid in busy_by_cid]
         ordered_took_over = [cid for cid in run if cid in took_over_by_cid and cid not in busy_by_cid]
         ordered_took_over += [cid for cid in took_over_by_cid if cid not in run and cid not in busy_by_cid]
         took_over = [took_over_by_cid[cid].to_dict() for cid in ordered_took_over]
-        ran = [cid for cid in run if cid not in busy_by_cid]
+        ran = [cid for cid in run if cid not in busy_by_cid and cid not in skipped_released]
         waiting = _record(task, ledger, ran)
-        done = [cid for cid in ran if finished(ClipState.load(task / "state" / f"{cid}.json"), upload=upload)]
+        done = [cid for cid in ran if finished(ClipState.load(task / "state" / f"{cid}.json"), upload=upload or cid in released)]
+        stale = [cid for cid, state in _states(task).items() if state.data["clip"].get("status") != "SUPERSEDED"
+                 and stopped_at(state) == ("upload", RELEASE_STALE)]
+        added_stale = False
+        for cid in stale:
+            entry = ledger["clips"].setdefault(cid, {"runs": 0})
+            seen = entry.get("stopped")
+            if not seen or seen.get("step") != "upload" or seen.get("reason") != RELEASE_STALE:
+                seen = entry["stopped"] = {"step": "upload", "reason": RELEASE_STALE, "times": 1,
+                                           "version": deployed_version()}
+                added_stale = True
+            if not any(row["cid"] == cid for row in stuck):
+                stuck.append({"cid": cid, **seen})
+        if added_stale:
+            write_json(ledger_path(task), ledger)
         songs = run_songs() if run_songs is not None else []
         reclaimed = reclaim(task, ledger, remote, now=time.time() if now is None else now) if remote is not None else []
         reclaimed += reclaim_recordings(task, ledger, remote) if remote is not None else []
         return {"status": "ROUND_DONE", "discover": found, "ran": ran, "skipped_busy": skipped_busy,
                 "took_over": took_over, "finished": done, "stuck": stuck, "run_exit_code": code,
-                "reclaimed": reclaimed, "waiting_provider": waiting, "songs": songs}
+                "reclaimed": reclaimed, "waiting_provider": waiting, "songs": songs,
+                "continued_released": [cid for cid in released if cid in ran], "release_stale": stale,
+                "release_unreadable": unreadable,
+                "skipped_released": [cid for cid in released if cid in skipped_released]}

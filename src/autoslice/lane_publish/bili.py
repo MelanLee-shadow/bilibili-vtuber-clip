@@ -14,7 +14,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from src.autoslice.bilibili_member_api import QUOTA_FREQUENCY_CODE, BiliSession
+from src.autoslice.authorized_upload_recovery_cli import _complete_response_payload
+from src.autoslice.bilibili_member_api import BiliSession
 
 from .common import Config, Refused, REFUSED, archive_policy_problem
 
@@ -22,6 +23,14 @@ VIEW = "https://api.bilibili.com/x/web-interface/view?bvid={bvid}"
 TAGS = "https://api.bilibili.com/x/tag/archive/tags?bvid={bvid}"
 USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 BVID = re.compile(r'"?bvid"?: String\("(BV[0-9A-Za-z]{10})"\)')     # biliup's debug print of the submit answer
+_FRAME = r"(ResponseData[ \t]*\{[ \t]*code:[ \t]*(-?\d+)(?=[ \t,}])[^\r\n]*\})"
+_PREFIX = (r"(?:\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?[ \t]+)?"
+           r"(?:(?:TRACE|DEBUG|INFO|WARN|ERROR)[ \t]+)?biliup::uploader::bilibili:[ \t]*"
+           r"(?:crates/[\w./-]+\.rs:\d+:[ \t]*)?")
+RESPONSE = re.compile(r"^[ \t]*(?:" + _PREFIX + r")?" + _FRAME + r"[ \t]*$", re.MULTILINE)
+RESPONSE_ECHO = re.compile(r"^[ \t]*Error:[ \t]*" + _FRAME + r"[ \t]*$", re.MULTILINE)
+# a line that sets out to be a response, complete or not; the word inside a file name or title on another line is not one
+RESPONSE_LINE = re.compile(r"^[ \t]*(?:(?:" + _PREFIX + r")?|Error:[ \t]*)ResponseData\b", re.MULTILINE)
 
 
 def _fetch(url: str) -> dict[str, Any]:
@@ -82,8 +91,8 @@ def _part_name_problem(title: str) -> str | None:
 
 
 def upload(config: Config, *, video: Path, cover: Path, title: str, tags: list[str], desc: str, policy: Mapping[str, Any],
-           log: Path, timeout: float = 1700) -> tuple[int, str | None, bool]:
-    """(biliup's return code, the BV it was given, whether the account's submission quota refused it), posted with `policy`
+           log: Path, timeout: float = 1700) -> tuple[int | None, str | None, int | None]:
+    """(biliup's return code, its BV, an explicit nonzero rejection code), posted with `policy`
     (the manifest's `publish_policy`: tid, copyright, source).  The part is a hard link `<title>.mp4` to the sealed video
     beside it (never a copy), removed afterwards."""
     if problem := _part_name_problem(title):
@@ -99,9 +108,31 @@ def upload(config: Config, *, video: Path, cover: Path, title: str, tags: list[s
         argv = [str(config.biliup_bin), "-u", config.cookies.name, "upload", str(part), "--cover", str(cover),
                 "--copyright", str(policy["copyright"]), *(["--source", policy["source"]] if policy["source"] else []),
                 "--tid", str(policy["tid"]), "--title", title, "--tag", ",".join(tags), "--desc", desc, "--submit", "app"]
-        rc = RUN(argv, cwd=config.cookies.parent, log=log, timeout=timeout)
+        try:
+            offset = log.stat().st_size
+        except FileNotFoundError:
+            offset = 0
+        except OSError:
+            return None, None, None
+        try:
+            rc = RUN(argv, cwd=config.cookies.parent, log=log, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired):
+            return None, None, None
     finally:
         shutil.rmtree(holder, ignore_errors=True)
-    words = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else ""
+    try:
+        with log.open("rb") as handle:
+            handle.seek(offset)
+            words = handle.read().decode("utf-8", errors="replace")
+    except OSError:
+        words = ""
     found = BVID.search(words)
-    return rc, found.group(1) if found else None, str(QUOTA_FREQUENCY_CODE) in words
+    output = re.sub(r"\x1b\[[0-9;]*m", "", words)
+    responses = list(RESPONSE.finditer(output))
+    echoes = list(RESPONSE_ECHO.finditer(output))
+    rejection = None
+    if (responses and len(responses) + len(echoes) == len(RESPONSE_LINE.findall(output))
+            and _complete_response_payload(responses[0].group(1))
+            and all(item.group(1) == responses[0].group(1) for item in responses + echoes)):
+        rejection = int(responses[0].group(2)) or None
+    return rc, found.group(1) if found else None, rejection

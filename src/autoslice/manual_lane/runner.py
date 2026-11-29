@@ -47,6 +47,7 @@ class StepOutcome:
     note: str = ""
     process: list[str] = field(default_factory=list)      # what CPA said and what was adopted (PROCESS.md)
     rewind: tuple[str, ...] = ()                          # step keys to forget; the run continues from the earliest
+    skip_process_record: bool = False                     # an unchanged wait has nothing new to append
 
 
 @dataclass
@@ -57,6 +58,8 @@ class Ctx:
     remote_dir: str         # OCI3 working directory for this clip
     adapters: Adapters
     source_dir: str | None = None   # this run's --source-dir: looked in after the clip's recorded directory (source_read)
+    unattended: bool = False        # explicitly set by auto; a human run may record a first-publication release
+    continue_released: bool = False # paused auto round: only the manifest released by the human may be sent
 
 
 @dataclass(frozen=True)
@@ -223,8 +226,9 @@ class _Schedule:
                 self.progress(step, "end", outcome)
             pending = state.data.get("rewind") or {}
             asked = step.key in pending.get("steps", ())
-            self.held[i] = process_text(step, outcome, next((s for s in self.order if s.key == pending.get("by")),
-                                                            None) if asked else None)
+            if not outcome.skip_process_record:
+                self.held[i] = process_text(step, outcome, next((s for s in self.order if s.key == pending.get("by")),
+                                                                None) if asked else None)
             self.ended.add(i)
             if not outcome.ok:
                 self.failures.append((step.number, outcome.reason))
