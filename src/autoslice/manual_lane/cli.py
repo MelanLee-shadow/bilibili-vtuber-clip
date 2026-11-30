@@ -153,6 +153,14 @@ def _ctx(task: Path, cid: str, *, on_media_host: bool = False, source_dir: str |
                remote_dir=state.data["clip"]["remote_dir"], adapters=adapters, source_dir=source_dir)
 
 
+def _require_no_pending_retitle(state: ClipState | None) -> None:
+    """A published retitle sent and not read back (the clip's own state says so) stops the clip's other commands."""
+    from .published_retitle import pending_error
+
+    if state is not None and (why := pending_error(state)):
+        raise StateError(why)
+
+
 def _finish_run(cid: str, ctx: Ctx, report: RunReport, **extra: object) -> int:
     """Print the run's one JSON line (`extra` keys last) and give its exit code.  The review's objections to the owner's
     edits (kept by default, dissent_register) are first printed, each in full."""
@@ -258,6 +266,7 @@ def _run_clip_cid(args: argparse.Namespace, task: Path, cid: str, progress: Prog
         if takeover is not None and (on_takeover := getattr(args, "_on_takeover", None)) is not None:
             on_takeover(cid, takeover)
         clip_state = ClipState.load(task / "state" / f"{cid}.json")
+        _require_no_pending_retitle(clip_state)
         head = clip_state.data["clip"]
         if getattr(args, "continue_released", False):
             from .auto_run import released_for_continuation
@@ -389,6 +398,8 @@ def cmd_auto(args: argparse.Namespace) -> int:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
+    from .published_retitle import status_lines
+
     if args.cid is None:         # no clip named: the discovery ledger
         from .discover import ledger_lines
 
@@ -413,11 +424,13 @@ def cmd_status(args: argparse.Namespace) -> int:
                 fallback_clips.append(f"{path.stem}（{'、'.join(fb)}）")
             suffix = f"  [由回退模型判定：{'、'.join(fb)}，待抽查]" if fb else ""
             objection = f"；沿用的线上标题有 {len(against)} 条异议，交频道主（status --cid 看）" if against else ""
-            print(f"片 {path.stem}  {where}{objection}{suffix}")
+            print(f"片 {path.stem}  {where}{objection}{suffix}" + "".join(f"；{line}" for line in status_lines(state)))
         if fallback_clips:
             print("由回退模型判定的片（待人工抽查）：" + "、".join(fallback_clips))
         return 0
     state = ClipState.load(Path(args.task_dir) / "state" / f"{args.cid}.json")
+    for line in status_lines(state):
+        print(line)
     for step in STEPS:
         rec = state.step(step.key)
         print(f"{step.number:>2} {step.key:<12} {rec.get('status', 'PENDING'):<8} {rec.get('reason', '') or ''} "
@@ -593,6 +606,7 @@ def cmd_revise(args: argparse.Namespace) -> int:
 
     task = Path(args.task_dir)
     with clip_run_lock(task / "state" / f"{args.cid}.json"):      # the original is superseded: a running process must not hold it
+        _require_no_pending_retitle(ClipState.load(task / "state" / f"{args.cid}.json"))
         print(revise_clip(task=task, cid=args.cid, reason=args.reason, adapters_for=_adapters_for(args.on_media_host),
                           fresh_speakers=args.fresh_speakers, fresh_cover=args.fresh_cover))
     return 0
@@ -603,6 +617,7 @@ def cmd_redo(args: argparse.Namespace) -> int:
 
     task = Path(args.task_dir)
     with clip_run_lock(task / "state" / f"{args.cid}.json"):      # the same lock as `run`: a running process holds the clip's state
+        _require_no_pending_retitle(ClipState.load(task / "state" / f"{args.cid}.json"))
         print(json.dumps(redo_clip(task=task, cid=args.cid, start=args.start, adapters_for=_adapters_for(args.on_media_host),
                                    fresh_title=args.fresh_title),
                          ensure_ascii=False))
@@ -659,11 +674,23 @@ def cmd_retitle(args: argparse.Namespace) -> int:
         raise StateError("retitle needs a plain clip id")
     if not args.title.strip() or not args.by.strip() or not args.reason.strip():
         raise StateError("retitle needs a non-empty title, reviewer and reason")
+    if args.published:
+        if not args.on_media_host:
+            raise StateError("已发布稿件改题须在发布主机使用 --on-media-host")
+        from .published_retitle import run as published_retitle
+
+        hold = task / "clips" / cid / "upload/HOLD"
+        if hold.exists() or hold.is_symlink():
+            raise StateError("UPLOAD_HELD：upload/HOLD 存在，不改已发布稿件")
+        with clip_run_lock(task / "state" / f"{cid}.json"):
+            return published_retitle(_ctx(task, cid, on_media_host=True), cid=cid, proposal=args.title,
+                                     reviewer=args.by, reason=args.reason)
     entered = False
     try:
         with clip_run_lock(task / "state" / f"{cid}.json"):
             entered = True
             ctx = _ctx(task, cid, on_media_host=args.on_media_host)
+            _require_no_pending_retitle(ctx.state)
             token = uuid.uuid4().hex
             title_path = ctx.clip_dir / "title/title.txt"
             old = title_path.read_text(encoding="utf-8").strip() if title_path.is_file() else ""
@@ -732,6 +759,9 @@ def cmd_retitle(args: argparse.Namespace) -> int:
 
 def cmd_record_title_receipt(args: argparse.Namespace) -> int:
     from .title_receipt import register
+
+    state_path = Path(args.task_dir) / "state" / f"{args.cid}.json"
+    _require_no_pending_retitle(ClipState.load(state_path) if state_path.is_file() else None)
 
     doc = register(task=Path(args.task_dir), cid=args.cid, receipt=Path(args.receipt), adapters_for=_adapters_for(args.on_media_host))
     print(json.dumps(doc, ensure_ascii=False))
@@ -950,12 +980,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--on-media-host", action="store_true", help="run controller and media work on the media host")
     p.set_defaults(func=cmd_redo)
 
-    p = sub.add_parser("retitle", help="admit a reviewer's title for an unpublished clip through the review title gates")
+    p = sub.add_parser("retitle", help="admit a reviewer's title through the normal title gates")
     p.add_argument("--task-dir", required=True)
     p.add_argument("--cid", required=True)
     p.add_argument("--title", required=True, help="the whole title or its body")
     p.add_argument("--by", required=True, help="the reviewer's name")
     p.add_argument("--reason", required=True, help="why the reviewer proposes this title")
+    p.add_argument("--published", action="store_true", help="edit a published manuscript and verify the live title")
     p.add_argument("--on-media-host", action="store_true", help="run controller and media work on the media host")
     p.set_defaults(func=cmd_retitle)
 

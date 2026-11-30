@@ -16,6 +16,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
+from src.autoslice.manual_lane.title_authority import quality_shape
 from src.autoslice.title_editorial_method import (
     TITLE_EDITORIAL_METHOD,
     extract_title_editorial_method,
@@ -53,6 +54,7 @@ def main() -> int:
     pin = args.pin or (PIN if not own and args.output.resolve() == TITLE_EDITORIAL_METHOD.resolve() else None)
     commit = committed_skill(args.skill_root) if pin else None
     method = extract_title_editorial_method(args.skill_root)
+    quality_shape(method.quality_template)
     args.output.write_text(json.dumps(projection_data(method), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if pin and commit:
         data = json.loads(pin.read_text(encoding="utf-8"))

@@ -8,6 +8,7 @@ ambiguous repeated dialogue, speed changes and uncertain timing stay UNKNOWN.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 import datetime as dt
 from difflib import SequenceMatcher
@@ -15,13 +16,16 @@ import hashlib
 import html
 import json
 import math
+import os
 import importlib
 import statistics
 from pathlib import Path
 import re
+import signal
 import subprocess
+import time
 import tempfile
-from typing import Literal, TypeAlias, cast
+from typing import Iterator, Literal, TypeAlias, cast
 import unicodedata
 import urllib.parse
 from zoneinfo import ZoneInfo
@@ -812,22 +816,262 @@ def overlap_summary(package: Package, videos: list[Json], *, search_complete: bo
     return {'verdict': verdict, 'largest': largest, 'undetermined': cast(list[Json], undetermined)}
 
 
+class _RecheckDeadline(BaseException):
+    """A budget expiration is not an audio/ASR failure and must bypass provider failover."""
+
+
+@contextmanager
+def _within_budget(deadline: float | None) -> Iterator[None]:
+    if deadline is None:
+        yield
+        return
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise _RecheckDeadline
+    if signal.getitimer(signal.ITIMER_REAL)[0]:
+        raise RuntimeError('recheck cannot replace an existing alarm')
+    previous = signal.getsignal(signal.SIGALRM)
+
+    def expired(_signum: int, _frame: object) -> None:
+        raise _RecheckDeadline
+
+    signal.signal(signal.SIGALRM, expired)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, remaining)
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+PROGRESS_SCHEMA = 'external-recheck-progress.v2'
+
+
+@dataclass
+class _Progress:
+    """What an interrupted comparison keeps for the next run on the same manifest: one row per compared candidate, and the
+    transcript text (no audio) of the parts of a candidate not finished yet.  `retry` names the candidates compared in an
+    earlier run whose row is compared again in this one (verdict UNKNOWN, or older than the allowed age)."""
+    path: Path | None
+    manifest_sha256: str | None
+    videos: dict[str, JsonMap]
+    parts: dict[str, JsonMap]
+    retry: frozenset[str]
+    reset_reason: str | None = None     # set when the progress file could not be read and the comparison starts over
+
+    def record(self, bvid: str, item: JsonMap) -> None:
+        """Save a finished candidate (its parts' transcripts are no longer needed), then count it."""
+        videos = {**self.videos, bvid: item}
+        parts = {k: v for k, v in self.parts.items() if not k.startswith(bvid + ':')}
+        if self.path is not None:
+            assert self.manifest_sha256 is not None
+            _save_progress(self.path, self.manifest_sha256, videos, parts)
+        self.videos, self.parts = videos, parts
+
+    def keep_part(self, key: str, entry: JsonMap) -> None:
+        parts = {**self.parts, key: entry}
+        if self.path is not None:
+            assert self.manifest_sha256 is not None
+            _save_progress(self.path, self.manifest_sha256, self.videos, parts)
+        self.parts = parts
+
+    @property
+    def completed_parts(self) -> int:
+        return sum(len(cast(list[Json], row.get('parts') or [])) for row in self.videos.values()) + len(self.parts)
+
+    @property
+    def oldest_compared_epoch(self) -> float | None:
+        epochs = [number(row['compared_epoch']) for row in self.videos.values() if 'compared_epoch' in row]
+        return min(epochs) if epochs else None
+
+
+def _progress(path: Path | None, manifest_sha256: str | None, max_age_seconds: float | None) -> _Progress:
+    if path is None:
+        if manifest_sha256 is not None or max_age_seconds is not None:
+            raise ValueError('manifest sha256 and maximum age require a progress path')
+        return _Progress(None, None, {}, {}, frozenset())
+    if not isinstance(manifest_sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', manifest_sha256):
+        raise ValueError('progress requires a manifest sha256')
+    if max_age_seconds is None or not math.isfinite(max_age_seconds) or max_age_seconds <= 0:
+        raise ValueError('progress requires a positive maximum age')
+    notes: list[str] = []
+    if path.exists():
+        try:
+            saved = json.loads(path.read_text(encoding='utf-8'))
+            if not isinstance(saved, dict) or not str(saved.get('schema', '')).startswith('external-recheck-progress.'):
+                raise ValueError('not a recheck progress file')
+        except ValueError as exc:
+            # Not progress at all: kept beside the old name for a look, and the comparison starts over (the same candidate
+            # would otherwise fail on every later run).
+            notes.append(f'进度文件不可读，已重来；原文件留在 {_set_aside(path)}：{exc}')
+        else:
+            kept = _read_progress(saved, manifest_sha256, max_age_seconds, notes)
+            if kept is not None:
+                return _Progress(path, manifest_sha256, *kept, reset_reason='；'.join(notes) or None)
+    _save_progress(path, manifest_sha256, {}, {})
+    return _Progress(path, manifest_sha256, {}, {}, frozenset(), '；'.join(notes) or None)
+
+
+def _set_aside(path: Path) -> Path:
+    """Rename `path` to a name of its own in the same directory (a timestamp, a counter if that name exists)."""
+    stamp = dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    aside = path.with_name(f'{path.name}.unreadable-{stamp}')
+    counter = 1
+    while aside.exists():
+        counter += 1
+        aside = path.with_name(f'{path.name}.unreadable-{stamp}-{counter}')
+    path.rename(aside)
+    return aside
+
+
+def _row_error(bvid: str, row: Json) -> str | None:
+    """Why a saved row cannot be used, or None.  A row is judged by itself."""
+    if not isinstance(row, dict) or row.get('bvid') != bvid:
+        return 'row is not an object of this candidate'
+    if not isinstance(row.get('decision'), str):
+        return 'no decision'
+    if not (row.get('parts') is None or isinstance(row.get('parts'), list)):
+        return 'parts is not a list'
+    stamp = row.get('compared_epoch')
+    if stamp is not None and (isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or not math.isfinite(stamp)):
+        return 'invalid compared_epoch'
+    return None
+
+
+def _part_error(entry: Json) -> str | None:
+    cues = entry.get('cues') if isinstance(entry, dict) else None
+    if not isinstance(cues, list):
+        return 'no cues'
+    try:
+        for cue in cues:
+            _kept_cue(cue)
+    except ValueError as exc:
+        return f'invalid cue ({exc})'
+    return None
+
+
+def _read_progress(saved: JsonMap, manifest_sha256: str, max_age_seconds: float,
+                   notes: list[str]) -> tuple[dict[str, JsonMap], dict[str, JsonMap], frozenset[str]] | None:
+    """The saved rows still good, the kept transcripts, and the rows to compare again, of a file that parsed.  Progress of
+    another manifest or schema is nothing to keep (None).  Row by row: a row (or kept part) that cannot be used is dropped and named in
+    `notes`; a valid row stays, so a proven full duplicate is never lost to damage elsewhere in the file."""
+    if saved.get('schema') != PROGRESS_SCHEMA or saved.get('manifest_sha256') != manifest_sha256:
+        return None
+    rows, parts = saved.get('videos'), saved.get('parts')
+    if not isinstance(rows, dict):
+        notes.append('进度文件的 videos 不可读，已丢弃')
+        rows = {}
+    if not isinstance(parts, dict):
+        notes.append('进度文件的 parts 不可读，已丢弃')
+        parts = {}
+    now = time.time()
+    keep: dict[str, JsonMap] = {}
+    retry: set[str] = set()
+    for bvid, row in rows.items():
+        error = _row_error(bvid, row)
+        if error is not None:
+            notes.append(f'进度行 {bvid} 不可读已丢弃：{error}')
+            continue
+        row = cast(JsonMap, row)
+        # A proven full duplicate is never compared away again: a clip published later cannot make it less so.
+        proven = row.get('decision') == 'FULL_DUPLICATE'
+        stamp = row.get('compared_epoch')
+        fresh = stamp is not None and 0 <= now - cast(float, stamp) <= max_age_seconds
+        unknown = row.get('decision') == 'UNKNOWN' and not row.get('excluded')
+        if proven or (fresh and not unknown):
+            keep[bvid] = row
+        else:
+            retry.add(bvid)
+    kept_parts: dict[str, JsonMap] = {}
+    for key, entry in parts.items():
+        error = _part_error(entry)
+        if error is not None:
+            notes.append(f'已存的字幕片段 {key} 不可读已丢弃：{error}')
+        else:
+            kept_parts[key] = cast(JsonMap, entry)
+    return keep, kept_parts, frozenset(retry)
+
+
+def _save_progress(path: Path, manifest_sha256: str, videos: dict[str, JsonMap], parts: dict[str, JsonMap]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps({'schema': PROGRESS_SCHEMA, 'manifest_sha256': manifest_sha256,
+                       'videos': videos, 'parts': parts}, ensure_ascii=False, indent=2) + '\n'
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as out:
+        temporary = Path(out.name)
+        try:
+            out.write(text)
+            out.flush()
+            os.fsync(out.fileno())
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+    try:
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _kept_cue(value: Json) -> Cue:
+    row = obj(value, 'cue')
+    return Cue(start=number(row.get('start')), end=number(row.get('end')), text=string(row.get('text')))
+
+
+def _unfinished(package: Package, progress: _Progress, *, search_status: str, completed: int, remaining: int | None,
+                stalled: JsonMap | None = None) -> JsonMap:
+    """The comparison ran out of time.  Never `complete`; but a full duplicate already proven for this manifest is not lost:
+    the result then says so and blocks the upload as a duplicate, not as a comparison still to finish."""
+    videos = list(progress.videos.values())
+    proven = [v for v in videos if v.get('decision') == 'FULL_DUPLICATE']
+    result: JsonMap = {
+        'candidate_id': package.candidate_id, 'search_status': search_status, 'complete': False,
+        'completed_count': completed, 'remaining_count': remaining, 'completed_parts': progress.completed_parts,
+        'videos': cast(list[Json], videos)}
+    if proven:
+        result.update({'decision': 'FULL_DUPLICATE', 'block_upload': package.subtitle_stage == 'final',
+                       'reason': 'FULL_DUPLICATE_PROVEN_BEFORE_THE_TIME_LIMIT'})
+    else:
+        result.update({'decision': 'INCOMPLETE', 'block_upload': True})
+    if progress.reset_reason is not None:
+        result['progress_reset'] = progress.reset_reason
+    if stalled is not None:
+        result['stalled_part'] = cast(Json, stalled)
+        result['summary'] = (f"{stalled['bvid']} part {stalled['part']} (cid {stalled['cid']}) alone used the whole time limit "
+                             'and cannot be finished by repeating the run')
+    return result
+
+
 def check(package: Package, api: PublicBilibili, *, max_videos: int = 20,
-          audio_asr: PublicAudioASR | None = None) -> JsonMap:
+          audio_asr: PublicAudioASR | None = None, progress_path: Path | None = None,
+          manifest_sha256: str | None = None, budget_seconds: float | None = None,
+          max_age_seconds: float | None = None) -> JsonMap:
     if not 1 <= max_videos <= 50:
         raise ValueError('max_videos must be 1..50')
+    if budget_seconds is not None and (not math.isfinite(budget_seconds) or budget_seconds <= 0):
+        raise ValueError('budget_seconds must be positive and finite')
+    deadline = time.monotonic() + budget_seconds if budget_seconds is not None else None
+    try:
+        with _within_budget(deadline):
+            progress = _progress(progress_path, manifest_sha256, max_age_seconds)
+    except _RecheckDeadline:
+        return {'candidate_id': package.candidate_id, 'search_status': 'INCOMPLETE', 'decision': 'INCOMPLETE',
+                'complete': False, 'block_upload': True, 'completed_count': 0, 'remaining_count': None, 'videos': []}
     earliest = broadcast_day_start(package.recording_date)
     discovered: dict[str, JsonMap] = {}
     searches: list[Json] = []
     host_keys = [key(alias) for alias in package.participants[0] if key(alias)]
     off_topic = 0
     name_query_exhausted = False
+    search_incomplete = False
     for query in queries(package):
         pages = NAME_QUERY_PAGES if query == package.participants[0][0] else 1
         for page in range(1, pages + 1):
             try:
-                rows = api.search(query, page)
+                with _within_budget(deadline):
+                    rows = api.search(query, page)
                 searches.append({'query': query, 'page': page, 'count': len(rows), 'attempts': api.search_attempts})
+            except _RecheckDeadline:
+                search_incomplete = True
+                break
             except (OSError, ValueError, CrawlError) as exc:
                 searches.append({'query': query, 'page': page, 'error': str(exc), 'attempts': api.search_attempts})
                 break
@@ -844,6 +1088,11 @@ def check(package: Package, api: PublicBilibili, *, max_videos: int = 20,
             if len(rows) < 20 or not rows or number(rows[-1].get('pubdate')) < earliest:
                 name_query_exhausted = name_query_exhausted or query == package.participants[0][0]
                 break
+        if search_incomplete:
+            break
+    if search_incomplete:
+        return _unfinished(package, progress, search_status='INCOMPLETE',
+                           completed=sum(bvid in progress.videos for bvid in discovered), remaining=None)
     moment = source_moment(package)
     videos: list[Json] = []
     decisions: list[str] = []
@@ -860,17 +1109,14 @@ def check(package: Package, api: PublicBilibili, *, max_videos: int = 20,
     # the broadcast-day filter above trusts), before max_videos, so earlier clips of the day never take the places of the
     # clips that came after the moment (N8 review: 443680's 21st result was another stream's clip from the day before).
     candidates: list[tuple[str, JsonMap]] = []
+    earlier: list[tuple[str, JsonMap]] = []
     for bvid, row in discovered.items():
-        if moment is None or number(row.get('pubdate')) >= moment:
-            candidates.append((bvid, row))
-        elif row.get('mid') in package.own_uploader_mids:
-            videos.append({**listed(bvid, row), 'reason': 'EXCLUDED_OLD_OR_OWN_UPLOAD', 'excluded': True})
-        else:
-            videos.append({**listed(bvid, row), 'decision': 'HAS_EXTRA', 'reason': 'PUBLISHED_BEFORE_SOURCE_MOMENT',
-                           'overlap': 'NONE', 'published_at_source': 'public_search'})
-            decisions.append('HAS_EXTRA')
-    # Oldest first among the rest: clips of the moment come soonest after it, so a cut at max_videos drops the latest uploads.
-    for bvid, row in sorted(candidates, key=lambda kv: number(kv[1].get('pubdate')))[:max_videos]:
+        (candidates if moment is None or number(row.get('pubdate')) >= moment else earlier).append((bvid, row))
+
+    working: list[Json] = []        # [bvid, cid, part number, first fetch of this run] of the part being fetched
+    fetched: list[int] = []
+
+    def inspect(bvid: str, row: JsonMap) -> JsonMap:
         item = listed(bvid, row)
         # A duration proof of extra (H62) decides HAS_EXTRA, but the clip is still compared: whether it already has our
         # moment (overlap, 20-selection §2b) is only seen in its speech.
@@ -912,8 +1158,7 @@ def check(package: Package, api: PublicBilibili, *, max_videos: int = 20,
             if number(metadata.get('pubdate')) < earliest or owner.get('mid') in package.own_uploader_mids:
                 item['reason'] = 'EXCLUDED_OLD_OR_OWN_UPLOAD'
                 item['excluded'] = True
-                videos.append(item)
-                continue
+                return item
             confirmed = same_session(package, metadata)
             item['same_session_confirmed'] = confirmed
             view_bound = duration_evidence(package.duration_seconds, number(item.get('duration_seconds')))
@@ -923,34 +1168,45 @@ def check(package: Package, api: PublicBilibili, *, max_videos: int = 20,
             if number(item.get('duration_seconds')) > LONGEST_CLIP_SECONDS:
                 # 90-publish: a recording is not compared and is not someone's clip of the moment.
                 item.update({'reason': 'LONG_VIDEO_NOT_A_CLIP', 'excluded': True})
-                videos.append(item)
-                continue
+                return item
             if moment is not None and number(metadata.get('pubdate')) < moment:
                 item.update({'decision': 'HAS_EXTRA', 'reason': 'PUBLISHED_BEFORE_SOURCE_MOMENT', 'overlap': 'NONE'})
-                decisions.append('HAS_EXTRA')
-                videos.append(item)
-                continue
+                return item
             pages = metadata.get('pages')
             if not isinstance(pages, list) or not pages:
                 raise ValueError('video pages unavailable')
             comparisons: list[Json] = []
-            for page_value in pages[:4]:
+            for number_of_part, page_value in enumerate(pages[:4], 1):
                 page = obj(page_value, 'page')
                 part: JsonMap = {'cid': page.get('cid'), 'duration_seconds': page.get('duration'), 'decision': 'UNKNOWN'}
                 try:
                     cid = int(number(page.get('cid')))
-                    try:
-                        cues = api.subtitles(bvid, cid)
-                        part['transcript_source'] = 'public_subtitle'
-                    except (OSError, ValueError, CrawlError) as exc:
-                        part['public_subtitle_error'] = str(exc)
-                        if audio_asr is None:
-                            raise
-                        cues, receipt = audio_asr.transcribe(api, bvid, cid)
-                        part['audio_receipt'] = receipt
-                        part['transcript_source'] = 'free_audio_asr'
-                        if not cues:
-                            raise CrawlError(str(receipt.get('reason', 'AUDIO_ASR_EMPTY')))
+                    kept = progress.parts.get(f'{bvid}:{cid}')
+                    if kept is not None:
+                        # The transcript of this part was fetched in an earlier run that ran out of time inside the candidate.
+                        kept_cues = kept['cues']
+                        if not isinstance(kept_cues, list):
+                            raise ValueError('invalid recheck progress cues')
+                        cues = [_kept_cue(c) for c in kept_cues]
+                        part.update({k: kept[k] for k in ('transcript_source', 'public_subtitle_error', 'audio_receipt') if k in kept})
+                    else:
+                        working[:] = [bvid, cid, number_of_part, not fetched]
+                        fetched.append(cid)
+                        try:
+                            cues = api.subtitles(bvid, cid)
+                            part['transcript_source'] = 'public_subtitle'
+                        except (OSError, ValueError, CrawlError) as exc:
+                            part['public_subtitle_error'] = str(exc)
+                            if audio_asr is None:
+                                raise
+                            cues, receipt = audio_asr.transcribe(api, bvid, cid)
+                            part['audio_receipt'] = receipt
+                            part['transcript_source'] = 'free_audio_asr'
+                            if not cues:
+                                raise CrawlError(str(receipt.get('reason', 'AUDIO_ASR_EMPTY')))
+                        progress.keep_part(f'{bvid}:{cid}', {
+                            'cues': cast(list[Json], [asdict(cue) for cue in cues]),
+                            **{k: part[k] for k in ('transcript_source', 'public_subtitle_error', 'audio_receipt') if k in part}})
                     comparison = compare(package.cues, package.duration_seconds, cues, number(page.get('duration')))
                     part.update(cast(JsonMap, asdict(comparison)))
                     part['subtitle_cues'] = cast(list[Json], [asdict(cue) for cue in cues])
@@ -972,8 +1228,43 @@ def check(package: Package, api: PublicBilibili, *, max_videos: int = 20,
         if bound is not None and item['decision'] != 'FULL_DUPLICATE':
             item.update({'decision': 'HAS_EXTRA', 'reason': 'DURATION_LOWER_BOUND', 'duration_evidence': bound[0],
                          'duration_source': bound[1]})
-        decisions.append(str(item['decision']))
+        return item
+
+    # Older clips are decided from search metadata; the remaining clips are examined oldest first.
+    selected = sorted(candidates, key=lambda kv: number(kv[1].get('pubdate')))[:max_videos]
+    pending = [(bvid, row, True) for bvid, row in earlier] + [(bvid, row, False) for bvid, row in selected]
+    # Candidates compared before and due again (UNKNOWN, or older than the allowed age) come after the ones not yet compared.
+    pending.sort(key=lambda entry: entry[0] in progress.retry)
+    for bvid, row, is_earlier in pending:
+        if bvid not in progress.videos:
+            try:
+                with _within_budget(deadline):
+                    if is_earlier and row.get('mid') in package.own_uploader_mids:
+                        item = {**listed(bvid, row), 'reason': 'EXCLUDED_OLD_OR_OWN_UPLOAD', 'excluded': True}
+                    elif is_earlier:
+                        item = {**listed(bvid, row), 'decision': 'HAS_EXTRA', 'reason': 'PUBLISHED_BEFORE_SOURCE_MOMENT',
+                                'overlap': 'NONE', 'published_at_source': 'public_search'}
+                    else:
+                        item = inspect(bvid, row)
+                    item['compared_epoch'] = time.time()
+                    progress.record(bvid, item)
+            except _RecheckDeadline:
+                completed = sum(key in progress.videos for key, _, _ in pending)
+                stalled: JsonMap | None = None
+                if working and working[3] and working[0] == bvid:
+                    stalled = {'bvid': bvid, 'cid': working[1], 'part': working[2]}
+                return _unfinished(package, progress, search_status='SUCCESS', completed=completed,
+                                   remaining=len(pending) - completed, stalled=stalled)
+        item = progress.videos[bvid]
         videos.append(item)
+        if not item.get('excluded'):
+            decisions.append(str(item['decision']))
+    # A full duplicate proven in an earlier run counts whether or not this run's search found the clip again.
+    listed_now = {bvid for bvid, _, _ in pending}
+    for bvid, item in progress.videos.items():
+        if bvid not in listed_now and item.get('decision') == 'FULL_DUPLICATE':
+            videos.append({**item, 'carried_from_progress': True})
+            decisions.append('FULL_DUPLICATE')
     search_failed = any('error' in obj(s, 'search') for s in searches)
     truncated = len(candidates) > max_videos
     if 'FULL_DUPLICATE' in decisions:
@@ -995,7 +1286,9 @@ def check(package: Package, api: PublicBilibili, *, max_videos: int = 20,
         unknown_reasons.extend(f"{obj(v, 'video')['bvid']}: {obj(v, 'video').get('reason')}" for v in videos
                                if obj(v, 'video').get('decision') == 'UNKNOWN' and not obj(v, 'video').get('excluded'))
     return {
-        'schema_version': SCHEMA_VERSION, 'candidate_id': package.candidate_id,
+        'schema_version': SCHEMA_VERSION, 'candidate_id': package.candidate_id, 'complete': True,
+        'completed_parts': progress.completed_parts,
+        'oldest_compared_epoch': progress.oldest_compared_epoch if progress.oldest_compared_epoch is not None else time.time(),
         'duration_policy': {'max_external_speed': MAX_EXTERNAL_SPEED, 'margin_seconds': DURATION_MARGIN_SECONDS},
         'checked_at': api.now.isoformat(), 'recording_date': package.recording_date.isoformat(),
         'subtitle_stage': package.subtitle_stage, 'subtitle_sha256': package.subtitle_sha256,
@@ -1011,4 +1304,5 @@ def check(package: Package, api: PublicBilibili, *, max_videos: int = 20,
         'searches': searches, 'videos': videos, 'discovered_videos': len(discovered), 'off_topic_results': off_topic,
         'videos_truncated': truncated,
         'scope': 'bounded public search; not an exhaustive inventory or upload authorization',
+        **({'progress_reset': progress.reset_reason} if progress.reset_reason is not None else {}),
     }

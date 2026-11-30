@@ -51,7 +51,7 @@ from .step10_check import (
     tail,
 )
 from .step10_route import FIRST, NONE, Route, RouteRefused
-from .step10_rules import RULES_UNSET, UploadRules, UploadRulesUnset
+from .step10_rules import COMMAND_TIMEOUT_S, RULES_UNSET, UploadRules, UploadRulesUnset
 from .step10_rules import load as load_rules
 from .step_io import _fail, _run_remote
 
@@ -72,6 +72,7 @@ READBACK_MISMATCH = "UPLOAD_READBACK_MISMATCH"
 NOT_ON_HOST = "UPLOAD_PACKAGE_NOT_ON_MEDIA_HOST"
 DUPLICATE = "UPLOAD_EXTERNAL_FULL_DUPLICATE"
 RECHECK_UNREADY = "UPLOAD_RECHECK_UNREADY"
+RECHECK_INCOMPLETE = "UPLOAD_RECHECK_INCOMPLETE"
 MANIFEST_STALE = "UPLOAD_MANIFEST_STALE"
 RELEASE_STALE = "UPLOAD_RELEASE_STALE"
 STALE_POLICY = "清单的投稿类型不是现行规则"    # lane_publish.first.STALE_POLICY: refused before anything was sent
@@ -150,7 +151,7 @@ class _Run:
         self.state["done"].append(phase)
         self._save()
 
-    def _cmd(self, phase: str, body: str, log: str | None, *, accept: tuple[int, ...] | None = (0,), timeout: int = 1800) -> int:
+    def _cmd(self, phase: str, body: str, log: str | None, *, accept: tuple[int, ...] | None = (0,), timeout: int = COMMAND_TIMEOUT_S) -> int:
         """Send one script and record it (return code, start, end).  A return code outside `accept` stops the step with the tool's
         words; `accept=None` returns whatever came back for the caller to judge."""
         started = stamp()
@@ -339,10 +340,16 @@ class _Run:
         """Before a first publication: the clip's step-0 duplicate package again, now with the final subtitles (other people's
         clips keep coming after step 0: 花礼 11-18's 千舰嗦面 had seven within an hour).  Only a complete duplicate stops the
         upload (H62); what was found is kept in the upload state for the record."""
-        completed = (self.state.get("recheck") or {}).get("completed_epoch")
-        if ("recheck" in self.state["done"] and isinstance(completed, (int, float)) and not isinstance(completed, bool)
+        prior_recheck = self.state.get("recheck") or {}
+        completed = prior_recheck.get("completed_epoch")
+        if ("recheck" in self.state["done"] and prior_recheck.get("manifest_sha256") == self.manifest_sha256
+                and isinstance(completed, (int, float)) and not isinstance(completed, bool)
                 and 0 <= _epoch() - completed <= self.rules.recheck_max_age_s):
             return
+        if isinstance(completed, (int, float)) and not isinstance(completed, bool):
+            (self.out / "dedup-final" / "progress.json").unlink(missing_ok=True)
+            self.state.pop("recheck", None)
+            self._save()
         if "recheck" in self.state["done"]:
             self.state["done"].remove("recheck")
             self._save()
@@ -363,12 +370,44 @@ class _Run:
         duration = main_ms / 1000 if isinstance(main_ms, (int, float)) else max(float(base["duration_seconds"]), last)
         doc = {**base, "srt": "final.srt", "subtitle_stage": "final", "duration_seconds": round(max(duration, last), 3)}
         (work / "package.json").write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        self._cmd("recheck", commands.recheck(job, work / "package.json", work / "result.json"), "dedup-final.log", accept=(0, 3))
+        assert self.manifest_sha256 is not None
+        rc = self._cmd("recheck", commands.recheck(job, work / "package.json", work / "result.json",
+                                                   manifest_sha256=self.manifest_sha256,
+                                                   max_seconds=self.rules.recheck_max_seconds,
+                                                   max_age_seconds=self.rules.recheck_max_age_s),
+                       "dedup-final.log", accept=(0, 3, 9))
         result = read_json(work / "result.json")
+        proven_unfinished = (rc == 9 and result.get("complete") is False and result.get("decision") == "FULL_DUPLICATE"
+                             and result.get("block_upload") is True)
+        if (rc == 9 or result.get("complete") is False) and not proven_unfinished:
+            completed_count, remaining = result.get("completed_count"), result.get("remaining_count")
+            parts = result.get("completed_parts", 0)
+            if (rc != 9 or result.get("complete") is not False or type(completed_count) is not int or completed_count < 0
+                    or type(parts) is not int or parts < 0
+                    or (remaining is not None and (type(remaining) is not int or remaining < 0))):
+                stop(RECHECK_UNREADY, "上传前查重的未完成回执不完整，不能上传")
+            self.state["recheck"] = {"decision": "INCOMPLETE", "completed_count": completed_count,
+                                     "completed_parts": parts, "remaining_count": remaining,
+                                     "manifest_sha256": self.manifest_sha256}
+            self._save()
+            left = "未知（搜索未完成）" if remaining is None else str(remaining)
+            stalled = result.get("stalled_part")
+            why = (f"；{stalled['bvid']} 的第 {stalled['part']} 段单独用完了整个时限，重跑也比不完"
+                   if isinstance(stalled, dict) and {"bvid", "part"} <= set(stalled) else "")
+            stop(RECHECK_INCOMPLETE, f"上传前查重未完成：比完 {completed_count} 个，剩 {left} 个{why}；下次续比，不上传")
+        if not proven_unfinished and result.get("complete") is not True:
+            stop(RECHECK_UNREADY, "上传前查重缺少全部候选已比完的回执，不上传")
+        compared = result.get("oldest_compared_epoch")
+        if not proven_unfinished and (type(compared) not in (int, float) or compared > _epoch() + 1):
+            stop(RECHECK_UNREADY, "上传前查重的回执没有各候选的比对时刻，不上传")
         self.state["recheck"] = {"decision": result.get("decision"), "block_upload": result.get("block_upload"),
+                                 "manifest_sha256": self.manifest_sha256,
                                  "videos": [{k: v.get(k) for k in ("bvid", "title", "decision")} for v in result.get("videos", [])
                                             if not v.get("excluded")],
-                                 "covering": covering_clip(result), "overlap": result.get("overlap"), "completed_epoch": _epoch()}
+                                 "covering": covering_clip(result), "overlap": result.get("overlap")}
+        if not proven_unfinished:
+            # Fresh enough means every candidate was compared within the allowed age: the oldest comparison dates the result.
+            self.state["recheck"]["completed_epoch"] = compared
         self._save()
         if result.get("block_upload"):
             full = [v for v in result.get("videos", []) if v.get("decision") == "FULL_DUPLICATE"]

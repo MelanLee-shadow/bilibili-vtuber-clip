@@ -117,11 +117,11 @@ class InFlight:
 
 
 def root_commands(body: str) -> list[str]:
-    """The command of each `sudo -n bash -c '...'` line of a script (adapters.root_script), without the wrapper's own
-    prelude: what the media host runs as root."""
-    prelude = "set -a; set +a; export PYTHONDONTWRITEBYTECODE=1; "
-    return [line[len("sudo -n bash -c '"):-1].removeprefix(prelude).replace("'\\''", "'")
-            for line in body.splitlines() if line.startswith("sudo -n bash -c '")]
+    """Commands inside the root watchdog, without its shell setup."""
+    marker = " bash -c '"
+    prelude = 'set -a; set +a; export PYTHONDONTWRITEBYTECODE=1; '
+    return [line.split(marker, 1)[1][:-1].removeprefix(prelude).replace("'\\''", "'")
+            for line in body.splitlines() if line.startswith("sudo -n /usr/bin/python3 ") and marker in line]
 
 
 class FakeRemote:
@@ -785,7 +785,7 @@ class RootOnlyRegistry:
         if name not in ROOT_ONLY_CALLS:
             return None
         assert "sudo -n" in body and "history_reader.py" in body            # run through the root wrapper, as the titles are
-        request = json.loads(read_file(shlex.split(body.strip().splitlines()[-1])[-2]))
+        request = json.loads(read_file(shlex.split(root_commands(body)[0])[-2]))
         self.calls.append((name, request))
         if self.root_fails:
             return RemoteResult(1, "", self.root_fails)

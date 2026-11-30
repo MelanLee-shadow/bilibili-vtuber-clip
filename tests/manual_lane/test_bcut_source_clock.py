@@ -65,8 +65,8 @@ def test_the_duplicate_check_runs_as_root_and_hands_its_files_back(tmp_path):
     assert step0_dedupe(_dedupe_ctx(tmp_path, remote)).ok
     [body] = [b for n, b in remote.scripts if n == "s0-dedupe"]
     [as_root] = [line for line in body.splitlines() if "check_external_duplicate_clips.py" in line]
-    assert as_root.startswith("sudo -n bash -c '") and "--upload-account if-configured" in as_root
-    assert "sudo -n chown -R" in body and "/r/clip/dedup" in body and body.rstrip().endswith("exit $rc")
+    assert as_root.startswith("sudo -n /usr/bin/python3 ") and " bash -c '" in as_root and "--upload-account if-configured" in as_root
+    assert "sudo -n /usr/bin/python3 " in body and "sudo -n chown -R" in body and "/r/clip/dedup" in body and body.rstrip().endswith("exit $rc")
 
 
 def test_a_checker_that_fails_is_reported_with_its_own_log(tmp_path):

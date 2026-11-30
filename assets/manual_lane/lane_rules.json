@@ -107,6 +107,28 @@
     ],
     "review_mid": true
   },
+  "speaker_inclip": {
+    "_doc": "2026-11-29 三场回放的 MOSS 严格档（11-23、10-24、11-24，实验错句从 32/61/22 到 30/55/13；生产仍须保护人工锁与原有拆分，实际结果可能不同）。到达时间已定的句不另设保护：到达时间在短句和一句里有两个人处最弱，这层只在这些句上起作用，且上述验证本来就没有这条保护，带保护的变体在两场上更差，故选无保护；到达时间已定的句和别的句一样按下面的句长、旧声纹强度判据决定可否改标，改动清单照记。锚点须有至少 min_anchor_chars 个字母或数字（含汉字）；旧路过 baseline_min_coverage 且各次严格多数才给一票。声纹离 score_midpoint 至少 margin，旧路门槛恰为 host_margin_v8_threshold 时主播锚点改看该门槛再加 host_margin_v8。相反旧标签达到 opposite_split_max_ms 与句长乘 opposite_split_fraction 的较小值、邻句重叠、主簇覆盖不足 anchor_min_cluster_coverage 或第二簇超过 anchor_max_competing_coverage，均不作锚点。每簇至少 min_anchors 票，单向达到 purity 才定名。两个簇各达到 cross_cluster_max_ms 与句长乘 cross_cluster_min_fraction 的较小值即为跨簇，至少 min_word_coverage 的逐字位置有结论时取严格多数，否则按时长；有名一方须达到 min_named_coverage 且分别超过另一方的总时长和无名簇的总时长。不超过 max_short_chars 个字的短句或旧声纹未达强分的句才可改标。缺轨、错钟或证据不足时整片保留旧路；时间点超出本片时长超过 clock_tolerance_ms（识别音频比名义时长长几十毫秒）视为错钟。",
+    "enabled": true,
+    "min_anchor_chars": 6,
+    "max_short_chars": 5,
+    "score_midpoint": 0.5,
+    "margin": 0.3,
+    "host_margin_v8_threshold": 0.8,
+    "host_margin_v8": 0.1,
+    "baseline_min_coverage": 0.5,
+    "opposite_split_max_ms": 150,
+    "opposite_split_fraction": 0.1,
+    "anchor_min_cluster_coverage": 0.5,
+    "anchor_max_competing_coverage": 0.15,
+    "min_anchors": 2,
+    "purity": 0.85,
+    "cross_cluster_max_ms": 160,
+    "cross_cluster_min_fraction": 0.2,
+    "min_named_coverage": 0.2,
+    "min_word_coverage": 0.7,
+    "clock_tolerance_ms": 100
+  },
   "guest_voiceprint": {
     "_doc": "第 6 步 guest_identity.voiceprint_lines：声纹分类器自己的嘉宾类给 [连线] 句定名。只在场次每位参与者都是分类器的类时用（speaker_v8.known_participants，类表取 speaker/chunks-pred.json 的 classes）。每句取时间上与它重叠的约 1.2 秒分段（只取 ok 的），按重叠毫秒加权：主播概率 <= host_max、嘉宾质量里最多那位的占比 >= share_min、句长 >= min_duration_s、分段盖住句长的比例 >= min_heard，才定成那位嘉宾；其余不定，照旧交频道主标注与 CPA 证据句。频道主的标注永远盖过它。片目录里没有分段文件（修订出的 _r* 片）就不用声纹。",
     "source": "公开规则",
@@ -731,7 +753,7 @@
     "edge_tolerance_s": 0.1
   },
   "upload": {
-    "_doc": "第 10 步（上传）读的数：授权人与授权原话、等线上的间隔与次数、首发配额的窗口、上限与封锁时长。授权文字不是每条片手填：首发读 authorization.first_publication，同稿件换视频/换封面读 authorization.revision；任何一项（授权人、原话、规则日期）为空，第 10 步在发出任何命令前以 UPLOAD_RULES_UNSET 失败。等线上：执行命令（repair-run / cover-repair-run）返回 6（仍在推进）时，按 wait.poll_interval_s 隔开重跑同一条命令，最多 wait.max_polls 次；用完仍未完成，步骤停在 UPLOAD_WAITING_LIVE，下次 run 只继续轮询。首发前 lane_publish 按账本检查滚动窗口和 21566 账号封锁，第 10 步在查重前查询；返回 8 时停在 UPLOAD_WAITING_QUOTA，记下工具报出的最早可重试时刻。quota.block_s 只控制 lane_publish 的账号级 21566 封锁；其他上传工具若返回 8 且没报时刻，取现在加 quota.retry_after_s。recheck_max_age_s 是上传前查重结果的最长有效秒数；21600 是实现选择，长于一次正常运行加等公开，短于一次配额等待。已投 BV 续接和同稿件修订不占首发配额。tools：第 10 步把命令发给哪个上传工具、哪个包审计（scripts 下的脚本名加前置参数）；本部署上传用 lane_publish.py（2026-11-15 起；同一套子命令，见 src/autoslice/lane_publish，与 authorized_upload.py 共用一份出版登记），包审计仍用更严的 audit_lidousha_review_package.py；公开版两样都用 lane_publish.py。publish：lane_publish 投新稿的分区（tid 27）、投稿类型（copyright 3＝未声明：不标转载，也不声称自制；source 是转载来源，未声明时留空，上传命令不带 --source）。清单按这里的值做，lane_publish 按清单投；还没投出的清单与这里不一致就不投，第 10 步重做清单。投出后公开页读回的 copyright 必须等于清单里投出的值、rights.no_reprint 必须是 0，不符不登记。已发布的稿件不改类型：同稿件修订保留原稿的类型和来源。以及等公开（public_wait_s，每 public_poll_s 看一次）、等追加的分 P 出现（new_part_wait_s）的秒数。",
+    "_doc": "第 10 步（上传）读的数：授权人与授权原话、等线上的间隔与次数、首发配额的窗口、上限与封锁时长。授权文字不是每条片手填：首发读 authorization.first_publication，同稿件换视频/换封面读 authorization.revision；任何一项（授权人、原话、规则日期）为空，第 10 步在发出任何命令前以 UPLOAD_RULES_UNSET 失败。等线上：执行命令（repair-run / cover-repair-run）返回 6（仍在推进）时，按 wait.poll_interval_s 隔开重跑同一条命令，最多 wait.max_polls 次；用完仍未完成，步骤停在 UPLOAD_WAITING_LIVE，下次 run 只继续轮询。首发前 lane_publish 按账本检查滚动窗口和 21566 账号封锁，第 10 步在查重前查询；返回 8 时停在 UPLOAD_WAITING_QUOTA，记下工具报出的最早可重试时刻。quota.block_s 只控制 lane_publish 的账号级 21566 封锁；其他上传工具若返回 8 且没报时刻，取现在加 quota.retry_after_s。recheck_max_seconds 是一次上传前查重的总秒数上限；900 是实现选择，使四条片各查一次仍在 30 分钟轮距的两倍内；该数须为第 10 步命令超时和写回执留出余量。recheck_max_age_s 是上传前查重结果的最长有效秒数；21600 是实现选择，长于一次正常运行加等公开，短于一次配额等待。同一个数也是续比时保存的单个候选结论的最长有效秒数：更旧的重比，已证明的完整重复除外。已投 BV 续接和同稿件修订不占首发配额。tools：第 10 步把命令发给哪个上传工具、哪个包审计（scripts 下的脚本名加前置参数）；本部署上传用 lane_publish.py（2026-11-15 起；同一套子命令，见 src/autoslice/lane_publish，与 authorized_upload.py 共用一份出版登记），包审计仍用更严的 audit_lidousha_review_package.py；公开版两样都用 lane_publish.py。publish：lane_publish 投新稿的分区（tid 27）、投稿类型（copyright 3＝未声明：不标转载，也不声称自制；source 是转载来源，未声明时留空，上传命令不带 --source）。清单按这里的值做，lane_publish 按清单投；还没投出的清单与这里不一致就不投，第 10 步重做清单。投出后公开页读回的 copyright 必须等于清单里投出的值、rights.no_reprint 必须是 0，不符不登记。已发布的稿件不改类型：同稿件修订保留原稿的类型和来源。以及等公开（public_wait_s，每 public_poll_s 看一次）、等追加的分 P 出现（new_part_wait_s）的秒数。",
     "source": "wait：2026-11-11 九条片上线实跑，换视频用了 7-10 分钟、只换封面 25 秒-2 分钟（reports/publication-evidence-20261111/README.md），间隔 180 秒、最多 12 次与当时人工脚本一致；quota 的滚动窗口、上限和 21566 封锁时长是账号级首发保护。authorization：频道默认发布的授权文字（2026-10-15）与修好的稿件编辑上线的原话（2026-07-18）。publish 的投稿类型：频道主 2026-11-24 定为未声明（需求总文件 PUB-03）。",
     "authorization": {
       "authorized_by": "维护者",
@@ -755,6 +777,7 @@
       "retry_after_s": 3600
     },
     "recheck_max_age_s": 21600,
+    "recheck_max_seconds": 900,
     "tools": {
       "upload": [
         "lane_publish.py"

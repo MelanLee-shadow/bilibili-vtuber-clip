@@ -10,7 +10,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import shlex
+import signal
 import shutil
 import subprocess
 import time
@@ -19,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, NotRequired, Protocol, TypedDict, cast
 
-from . import channel
+from . import channel, host_watchdog
 from .layout import layout
 from .state import sha256_file
 
@@ -41,6 +43,14 @@ CPA_JUDGE_EFFORT = "medium"
 CPA_TEXT_TRIES = 10
 CPA_TEXT_SCRIPT = Path(__file__).resolve().parents[3] / "assets" / "manual_lane" / "remote" / "cpa_text.py"
 REMOTE_SYSTEM_PY = "/usr/bin/python3"
+# The program that bounds every script and every root command on the host (host_watchdog.py: its own process group, TERM, KILL
+# after the grace, whatever `timeout` the host has).  Its text travels with the script; nothing is installed on the host.  It is
+# imported (not only read as a file) so that whatever follows this module's imports carries it too.
+WATCHDOG_SOURCE = Path(host_watchdog.__file__).read_text(encoding="utf-8")
+# The LC_CTYPE the caller had, as the watchdog's argument: "=value", or the empty string when it was unset; as the host shell
+# expands it (the `+` form tells unset from empty).
+LC_CTYPE_SHELL_ARG = '"${LC_CTYPE+=$LC_CTYPE}"'
+
 
 
 class AdapterNotConfigured(RuntimeError):
@@ -144,6 +154,21 @@ def remote_python(args: str, *, python: str = REMOTE_PY) -> str:
     return f"{PROFILE_ENV} MANUAL_LANE_REMOTE_REPO={REMOTE_REPO} {python} -B {args}"
 
 
+STOP_WAIT_MARGIN_S = 1.0    # a controller that stops a script waits the grace period plus this for the watchdog to finish
+DEFAULT_GRACE_S = 1.0       # the grace period of a call without limit (and of a root command outside `_script`)
+
+
+def root_watchdog_prefix() -> str:
+    """Root watchdog (the same program as the host's, started by `sudo -n`) bounded by the current script's remaining caller
+    time; zero means no limit.  The deadline is wall-clock seconds: a monotonic clock is not comparable between two processes
+    on every platform (it is not on macOS).  The program text comes from the script's own header (`_script_timeout`)."""
+    remaining = ("$(/usr/bin/python3 -c 'import os,time; d=os.environ.get(\"MANUAL_LANE_ROOT_DEADLINE\"); "
+                 "print(max(.001,float(d)-time.time()) if d else 0)')")
+    # An unset program text would run nothing and report success: outside an `_script` header the command stops loudly instead.
+    return (f"sudo -n {REMOTE_SYSTEM_PY} -I -c \"${{MANUAL_LANE_WATCHDOG:?root command outside an adapters script}}\" \"{remaining}\" "
+            f"\"${{MANUAL_LANE_ROOT_GRACE:-{DEFAULT_GRACE_S:g}}}\" {LC_CTYPE_SHELL_ARG}")
+
+
 def root_script(cmd: str, *, env: Sequence[str], optional: bool = False, owned: str | None = None,
                 recursive: bool = False) -> str:
     """The one way a lane body runs a command as root with provider credentials (TASK-13: the wrapper was spelled
@@ -152,10 +177,15 @@ def root_script(cmd: str, *, env: Sequence[str], optional: bool = False, owned: 
     the command's exit code is kept and the files it wrote are handed back to the lane's user (`recursive` for a
     directory)."""
     loads = "".join(f"[ -f {f} ] && . {f}; " if optional else f". {f}; " for f in map(_LAYOUT.env_file, env))
-    body = f"sudo -n bash -c 'set -a; {loads}set +a; export PYTHONDONTWRITEBYTECODE=1; {cmd}'\n"
+    # The root watchdog is started by sudo and puts the command in a process group of its own: a user-owned watchdog cannot
+    # signal root children.  A deadline (not a fixed duration) leaves time for commands earlier in the same script and for KILL.
+    body = (f"{root_watchdog_prefix()} bash -c 'set -a; {loads}set +a; "
+            f"export PYTHONDONTWRITEBYTECODE=1; {cmd}'\n")
     if owned is None:
         return body
     user = _LAYOUT.remote_user
+    # The hand-back is a plain `sudo -n chown`, not bounded by the root deadline: after the root watchdog has ended the
+    # command the deadline is spent, and a chown under it would be killed before it ran (root-owned results).
     return (body + "rc=$?\n"
             f"sudo -n chown {'-R ' if recursive else ''}{user}:{user} {owned} 2>/dev/null || true\n"
             "exit $rc\n")
@@ -169,7 +199,7 @@ SSH_RETRY_WAIT_S = 30
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=6"]
 
 
-def _ssh(host: str, command: str, *, timeout: int | None, input_bytes: bytes | None = None) -> RemoteResult:
+def _ssh(host: str, command: str, *, timeout: float | None, input_bytes: bytes | None = None) -> RemoteResult:
     """One ssh call.  A connection-level failure (exit 255, before the remote command ran) is retried a few times;
     any other exit code is the remote command's own result and is returned as is."""
     for attempt in range(1, SSH_CONNECT_ATTEMPTS + 1):
@@ -184,6 +214,125 @@ def _ssh(host: str, command: str, *, timeout: int | None, input_bytes: bytes | N
     raise AssertionError("unreachable")
 
 
+def _timeout_limits(timeout: int) -> tuple[float, float, float]:
+    """(margin, grace, root limit) of a call allowed `timeout` seconds.  The command keeps the whole `timeout` it always had:
+    the root limit is `timeout`, the host's limit on the whole script is `timeout` + two graces, and the local wait is
+    `timeout` + margin (SSH may take up to 15 s to connect before the host's clock starts).  A timeout is therefore
+    reported up to `margin` seconds later than a plain local wait would."""
+    if timeout <= 0:
+        raise ValueError("timeout must be positive")
+    margin = min(25.0, timeout * 0.3)
+    return margin, margin / 4, float(timeout)
+
+
+def _local_wait(timeout: int | None) -> float | None:
+    return None if timeout is None else timeout + _timeout_limits(timeout)[0]
+
+
+def _script_timeout(timeout: int | None) -> tuple[str, list[str]]:
+    """The script's header lines that set up the root commands inside it (the watchdog program they start, the absolute
+    deadline of any root command), and the host watchdog's own command line, to which the script's command is appended."""
+    # a shell variable, not exported: the root commands are expanded by this same shell, and no child needs the text
+    header = f"MANUAL_LANE_WATCHDOG={shlex.quote(WATCHDOG_SOURCE)}\n"
+    if timeout is None:
+        return header + "unset MANUAL_LANE_ROOT_DEADLINE MANUAL_LANE_ROOT_GRACE\n", _watchdog_argv(0, DEFAULT_GRACE_S)
+    _, grace, root_limit = _timeout_limits(timeout)
+    setup = (f"export MANUAL_LANE_ROOT_GRACE={grace:g}\n"
+             f"MANUAL_LANE_ROOT_DEADLINE=$(/usr/bin/python3 -c 'import time; print(time.time()+{root_limit:g})') "
+             "|| { echo ROOT_DEADLINE_FAILED >&2; exit 125; }\n"
+             "[ -n \"$MANUAL_LANE_ROOT_DEADLINE\" ] || { echo ROOT_DEADLINE_FAILED >&2; exit 125; }\n"
+             "export MANUAL_LANE_ROOT_DEADLINE\n")
+    return header + setup, _watchdog_argv(timeout + 2 * grace, grace)
+
+
+def _watchdog_argv(limit: float, grace: float) -> list[str]:
+    """The watchdog's command line up to the command; the LC_CTYPE state is added by whoever starts it (`_local_ctype_state`
+    here, or the host shell for the ssh command)."""
+    return [REMOTE_SYSTEM_PY, "-I", "-c", WATCHDOG_SOURCE, f"{limit:g}", f"{grace:g}"]
+
+
+def _local_ctype_state() -> str:
+    return "=" + os.environ["LC_CTYPE"] if "LC_CTYPE" in os.environ else ""
+
+
+def _watchdog_expired(rc: int, started: float, timeout: int | None) -> bool:
+    """Whether the watchdog ended the script: its 124 (TERM was enough) or 137 / -9 (KILL), after the time it was given.  A
+    script's own 124 earlier than that is its result.  The caller still sees a TimeoutExpired, as before the host timed scripts."""
+    if timeout is None or rc not in (124, 137, -signal.SIGKILL):
+        return False
+    _, _, root_limit = _timeout_limits(timeout)       # the earliest a watchdog can end it: the root deadline inside the script
+    return time.monotonic() - started >= root_limit - 0.5
+
+
+def _script(body: str, timeout: int | None) -> tuple[str, list[str]]:
+    setup, watchdog = _script_timeout(timeout)
+    return "#!/bin/bash\nset -uo pipefail\n" + setup + body, watchdog
+
+
+def _grace(timeout: int | None) -> float:
+    return DEFAULT_GRACE_S if timeout is None else _timeout_limits(timeout)[1]
+
+
+def _run_in_own_group(argv: list[str], timeout: int | None, name: str) -> subprocess.CompletedProcess[bytes]:
+    """subprocess.run whose end by the local wait (the host watchdog's own limit is shorter) or by any exception that leaves the
+    wait (a person's Ctrl-C, SystemExit) also stops the script: the watchdog is asked to end its tree, then propagates.  The
+    controller started the watchdog in a session of its own, so a signal that reaches only the controller would otherwise
+    leave the script, possibly a root upload, running.  The local wait is reported as the caller's own timeout."""
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as proc:
+        try:
+            out, err = proc.communicate(timeout=_local_wait(timeout))
+        except subprocess.TimeoutExpired as exc:
+            _stop_group(proc, timeout)
+            raise subprocess.TimeoutExpired(name, cast(float, timeout), output=exc.output, stderr=exc.stderr) from None
+        except BaseException:
+            _stop_group(proc, timeout)
+            raise
+        return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
+def _stop_group(proc: subprocess.Popen[bytes], timeout: int | None) -> None:
+    """Ask the watchdog to end the script (TERM to it: it TERMs the script's group, waits the grace period, KILLs what is left,
+    reaps, and exits) and wait for it for the grace period plus margin.  The TERM is never skipped and the wait is only ever
+    cut short, never turned into a KILL first: a further interrupt (a second Ctrl-C) arriving during either is held back until
+    the TERM has been sent and then only ends the wait; the watchdog is then told to KILL at once (SIGQUIT), and only a
+    watchdog that does not end after that is killed itself, last.  (An interrupt that arrives before the TERM is out only
+    makes the SIGQUIT come first, which the watchdog answers with TERM and then KILL.)"""
+    try:
+        previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+        try:
+            _signal_group(proc.pid, signal.SIGTERM)
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, previous)        # a pending interrupt is raised here, after the TERM
+        interrupted = _wait_for(proc, _grace(timeout) + STOP_WAIT_MARGIN_S)
+    except BaseException:
+        interrupted = True
+    try:
+        if interrupted or proc.poll() is None:
+            _signal_group(proc.pid, signal.SIGQUIT)
+            _wait_for(proc, 2 * STOP_WAIT_MARGIN_S)
+    finally:
+        _signal_group(proc.pid, signal.SIGKILL)
+        proc.wait()
+
+
+def _wait_for(proc: subprocess.Popen[bytes], seconds: float) -> bool:
+    """Wait for the end of `proc`; whether an interrupt cut the wait (the end of the time is not one)."""
+    try:
+        proc.wait(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        return False
+    except BaseException:
+        return True
+    return False
+
+
+def _signal_group(pgid: int, sig: int) -> None:
+    try:
+        os.killpg(pgid, sig)
+    except (ProcessLookupError, PermissionError):
+        pass        # nothing of the group is left; or only root members are (the `sudo` and what it started): the root watchdog's
+
+
 class SshRemote:
     """Runs scripts on OCI3 over ssh.  Bodies are written to a file first and executed as a file,
     never as a nested `bash -c` string (see memory: inline quoting stalled a worker for 7 h)."""
@@ -194,12 +343,19 @@ class SshRemote:
 
     def run_script(self, *, name: str, body: str, timeout: int | None) -> RemoteResult:
         path = f"{self.scripts_dir}/{name}.sh"
-        script = "#!/bin/bash\nset -uo pipefail\n" + body
+        script, watchdog = _script(body, timeout)
         put = _ssh(self.host, f"mkdir -p {shlex.quote(self.scripts_dir)} && cat > {shlex.quote(path)}",
                    timeout=60, input_bytes=script.encode("utf-8"))
         if put.rc != 0:
             return put
-        return _ssh(self.host, f"bash {shlex.quote(path)}", timeout=timeout)
+        started = time.monotonic()
+        # Only the local ssh is ours to stop on an exception (subprocess.run kills it); the remote script is bounded by its own
+        # watchdog and does not end sooner, so an interrupted controller leaves it to run to that limit.
+        command = " ".join([*(shlex.quote(part) for part in watchdog), LC_CTYPE_SHELL_ARG, "bash", shlex.quote(path)])
+        result = _ssh(self.host, command, timeout=_local_wait(timeout))
+        if timeout is not None and _watchdog_expired(result.rc, started, timeout):
+            raise subprocess.TimeoutExpired(name, timeout, output=result.stdout.encode(), stderr=result.stderr.encode())
+        return result
 
     def sha256(self, remote_path: str) -> str | None:
         res = _ssh(self.host, f"sha256sum {shlex.quote(remote_path)}", timeout=600)
@@ -237,8 +393,12 @@ class LocalRemote:
         directory = Path(self.scripts_dir)
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / f"{name}.sh"
-        path.write_text("#!/bin/bash\nset -uo pipefail\n" + body, encoding="utf-8")
-        proc = subprocess.run(["bash", str(path)], capture_output=True, timeout=timeout, check=False)
+        script, watchdog = _script(body, timeout)
+        path.write_text(script, encoding="utf-8")
+        started = time.monotonic()
+        proc = _run_in_own_group([*watchdog, _local_ctype_state(), "bash", str(path)], timeout, name)
+        if timeout is not None and _watchdog_expired(proc.returncode, started, timeout):
+            raise subprocess.TimeoutExpired(name, timeout, output=proc.stdout, stderr=proc.stderr)
         return RemoteResult(proc.returncode, proc.stdout.decode("utf-8", "replace"),
                             proc.stderr.decode("utf-8", "replace"))
 

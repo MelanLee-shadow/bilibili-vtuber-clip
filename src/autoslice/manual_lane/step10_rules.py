@@ -8,11 +8,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+import math
 from typing import Any
 
+from .adapters import _timeout_limits
 from .lane_rules import rules
 
 RULES_UNSET = "UPLOAD_RULES_UNSET"
+COMMAND_TIMEOUT_S = 1800
 
 
 class UploadRulesUnset(RuntimeError):
@@ -34,6 +37,7 @@ class UploadRules:
     max_polls: int
     quota_retry_after_s: float
     recheck_max_age_s: float
+    recheck_max_seconds: float
     upload_tool: tuple[str, ...]        # scripts/<first> and its leading arguments: the upload tool step 10 sends commands to
     audit_tool: tuple[str, ...]         # the same for the package audit (it is given `<package> --json` after these)
 
@@ -77,7 +81,11 @@ def load() -> UploadRules:
     polls = int(_number(doc, "wait", "max_polls"))
     if polls < 1:
         raise UploadRulesUnset("lane_rules.json upload.wait.max_polls 至少为 1")
+    max_seconds = _number(doc, "recheck_max_seconds")
+    _, grace, root_budget = _timeout_limits(COMMAND_TIMEOUT_S)
+    if not math.isfinite(max_seconds) or max_seconds <= 0 or max_seconds > root_budget - 2 * grace:
+        raise UploadRulesUnset("lane_rules.json upload.recheck_max_seconds 必须大于 0，并为命令超时和回执留出余量")
     return UploadRules(first_publication=authorization("first_publication"), revision=authorization("revision"),
                        poll_interval_s=_number(doc, "wait", "poll_interval_s"), max_polls=polls,
                        quota_retry_after_s=_number(doc, "quota", "retry_after_s"),
-                       recheck_max_age_s=_number(doc, "recheck_max_age_s"), upload_tool=tool("upload"), audit_tool=tool("audit"))
+                       recheck_max_age_s=_number(doc, "recheck_max_age_s"), recheck_max_seconds=max_seconds, upload_tool=tool("upload"), audit_tool=tool("audit"))

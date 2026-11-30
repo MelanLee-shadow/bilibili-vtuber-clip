@@ -55,6 +55,7 @@ from .step10_check import HOLD_FILE
 from .step10_route import FIRST
 from .step10_run import (
     RELEASE_STALE,
+    RECHECK_INCOMPLETE,
     SCHEMA as UPLOAD_SCHEMA,
     STATE_FILE as UPLOAD_STATE_FILE,
     WAITING_LIVE,
@@ -66,8 +67,13 @@ from .step10_run import (
 LEDGER_SCHEMA = "manual-lane.auto-ledger.v1"
 STUCK_AFTER = 3
 WAITING = (WAITING_LIVE, WAITING_QUOTA, WAITING_LOCK)
+CONTINUABLE = (*WAITING, RECHECK_INCOMPLETE)
 BUSY = "ANOTHER_ROUND_RUNNING"
 PAUSE_MARKER = "PUBLISH_PAUSED"
+
+
+def _stuck_after(reason: str) -> int:
+    return 4 if reason == RECHECK_INCOMPLETE else STUCK_AFTER
 
 
 def publication_paused(remote: Remote, base: str) -> bool:
@@ -144,7 +150,7 @@ def pending(task: Path, ledger: dict[str, Any], *, upload: bool, version: str | 
                 reviewed.append(cid)
             continue
         seen = ledger["clips"].get(cid, {}).get("stopped")
-        if (seen and seen["times"] >= STUCK_AFTER and stopped_at(state) == (seen["step"], seen["reason"])
+        if (seen and seen["times"] >= _stuck_after(seen["reason"]) and stopped_at(state) == (seen["step"], seen["reason"])
                 and seen.get("version", "") == version):
             stuck.append({"cid": cid, **seen})
         else:
@@ -153,10 +159,10 @@ def pending(task: Path, ledger: dict[str, Any], *, upload: bool, version: str | 
 
 
 def released_for_continuation(task: Path, state: ClipState, *, unreadable: list[str] | None = None) -> bool:
-    """A paused round may continue only a human-released first publication waiting for the platform."""
+    """A paused round may continue a human-released first publication at a continuable stop."""
     cid = state.data["clip"]["cid"]
     if (state.data["clip"].get("status") == "SUPERSEDED" or (task / "clips" / cid / HOLD_FILE).is_file()
-            or stopped_at(state) not in (("upload", reason) for reason in WAITING)):
+            or stopped_at(state) not in (("upload", reason) for reason in CONTINUABLE)):
         return False
     path = task / "clips" / cid / "upload" / UPLOAD_STATE_FILE
     try:
@@ -175,6 +181,15 @@ def released_pending(task: Path, *, unreadable: list[str] | None = None) -> list
             if released_for_continuation(task, state, unreadable=unreadable)]
 
 
+def _recheck_progress(task: Path, cid: str) -> tuple[int, int]:
+    """(candidates, parts) the clip's pre-upload comparison has finished so far, as its upload state records them."""
+    try:
+        recheck = json.loads((task / "clips" / cid / "upload" / UPLOAD_STATE_FILE).read_text(encoding="utf-8")).get("recheck") or {}
+        return int(recheck.get("completed_count", 0)), int(recheck.get("completed_parts", 0))
+    except (OSError, ValueError, AttributeError) as exc:
+        raise RuntimeError(f"{cid}: upload state unreadable while counting recheck progress") from exc
+
+
 def _record(task: Path, ledger: dict[str, Any], cids: Sequence[str]) -> list[str]:
     """Note where each clip of the round stopped; returns the clips that wait for the model provider."""
     waiting = []
@@ -184,7 +199,7 @@ def _record(task: Path, ledger: dict[str, Any], cids: Sequence[str]) -> list[str
         entry["runs"] += 1
         entry["last_run"] = utc_now()
         stop = stopped_at(state)
-        if stop is not None and stop[1] not in (*WAITING, RELEASE_STALE) and provider_failed(state, stop[0]):
+        if stop is not None and stop[1] not in (*WAITING, RELEASE_STALE, RECHECK_INCOMPLETE) and provider_failed(state, stop[0]):
             waiting.append(cid)
         if stop is None or stop[1] in WAITING or cid in waiting:
             entry.pop("stopped", None)
@@ -194,6 +209,12 @@ def _record(task: Path, ledger: dict[str, Any], cids: Sequence[str]) -> list[str
             same = same and seen.get("version", "") == deployed_version()
             entry["stopped"] = {"step": stop[0], "reason": stop[1], "times": seen["times"] + 1 if same else 1,
                                 "version": deployed_version()}
+            if stop[1] == RECHECK_INCOMPLETE:
+                # Rounds count only while the comparison does not advance: more candidates or parts compared starts the count again.
+                progress = _recheck_progress(task, cid)
+                entry["stopped"]["progress"] = progress
+                if same and progress > tuple(seen.get("progress") or (0, 0)):
+                    entry["stopped"]["times"] = 1
     write_json(ledger_path(task), ledger)
     return waiting
 
@@ -389,7 +410,19 @@ def auto_round(task: Path, *, discover_days: Callable[[], dict[str, Any]],
         run, stuck = pending(task, ledger, upload=upload, lagging=lagging) if (task / "state").is_dir() else ([], [])
         unreadable: list[str] = []
         released = released_pending(task, unreadable=unreadable) if run_released is not None else []
-        ordinary = [cid for cid in run if cid not in released]
+        eligible = []
+        for cid in released:
+            seen = ledger["clips"].get(cid, {}).get("stopped")
+            state = ClipState.load(task / "state" / f"{cid}.json")
+            if (seen and seen["reason"] == RECHECK_INCOMPLETE and seen["times"] >= _stuck_after(seen["reason"])
+                    and stopped_at(state) == (seen["step"], seen["reason"])
+                    and seen.get("version", "") == deployed_version()):
+                if not any(row["cid"] == cid for row in stuck):
+                    stuck.append({"cid": cid, **seen})
+            else:
+                eligible.append(cid)
+        released = eligible
+        ordinary = [cid for cid in run if cid not in released and not any(row["cid"] == cid for row in stuck)]
         run = ordinary + released
         to_run: list[str] = []
         busy_by_cid: dict[str, SkippedBusyClip] = {}
@@ -424,6 +457,11 @@ def auto_round(task: Path, *, discover_days: Callable[[], dict[str, Any]],
         took_over = [took_over_by_cid[cid].to_dict() for cid in ordered_took_over]
         ran = [cid for cid in run if cid not in busy_by_cid and cid not in skipped_released]
         waiting = _record(task, ledger, ran)
+        for cid in ran:
+            seen = ledger["clips"][cid].get("stopped")
+            if (seen and seen["reason"] == RECHECK_INCOMPLETE and seen["times"] >= _stuck_after(seen["reason"])
+                    and not any(row["cid"] == cid for row in stuck)):
+                stuck.append({"cid": cid, **seen})
         done = [cid for cid in ran if finished(ClipState.load(task / "state" / f"{cid}.json"), upload=upload or cid in released)]
         stale = [cid for cid, state in _states(task).items() if state.data["clip"].get("status") != "SUPERSEDED"
                  and stopped_at(state) == ("upload", RELEASE_STALE)]

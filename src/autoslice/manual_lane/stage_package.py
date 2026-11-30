@@ -730,7 +730,8 @@ _PREFIX_LIKE = (ENVELOPE_OPENER, "[", "［", "〔", "(", "（")
 
 def _title_fix(ctx: Ctx, title: str, skipped: list[str], cpa_calls: list[CpaEvent], *,
                by: str = "review", reviewer: str | None = None, review_reason: str | None = None,
-               call_id: str = "review-title-judge", judgments: list[dict[str, Any]] | None = None) -> bool:
+               call_id: str = "review-title-judge", judgments: list[dict[str, Any]] | None = None,
+               prepared: dict[str, Any] | None = None, allow_published: bool = False) -> bool:
     """The review's title, canoned, when it differs from the current one and passes what step 6's title passed (TASK-25:
     the review's title no longer skips them): 维护者's banned words, the publish gate, the quote check against the
     final subtitles with speakers, and the skill's judge on the title with the package's cover lines.  A review title
@@ -758,7 +759,7 @@ def _title_fix(ctx: Ctx, title: str, skipped: list[str], cpa_calls: list[CpaEven
     if receipt.get("by") == "owner" or approved:
         skipped.append("review title not applied: the channel owner chose this title")
         return False
-    if keeps_title(ctx.state):     # a revision of a published manuscript: its title changes by the title edit, not here
+    if keeps_title(ctx.state) and not allow_published:     # a revision changes title only through the published edit
         skipped.append("review title not applied: a revision keeps the published title (改题走只改标题的工具)")
         return False
     current_envelope = parse_talk_title(current_title)
@@ -802,6 +803,10 @@ def _title_fix(ctx: Ctx, title: str, skipped: list[str], cpa_calls: list[CpaEven
     raw_involved = prior_receipt.get("involved") if prior_receipt else None
     involved = [x for x in raw_involved if isinstance(x, str)] if isinstance(raw_involved, list) else None
     retitle_evidence = prior_receipt.get("retitle_evidence") if prior_receipt else None
+    if prepared is not None:
+        prepared.update(title=canon_title, judge=judged, cover_lines=saved_cover, involved=involved,
+                        retitle_evidence=retitle_evidence if isinstance(retitle_evidence, str) else None)
+        return True
     title_path = ctx.clip_dir / "title/title.txt"
     if by == "reviewer":
         from .reselect import SUPERSEDED

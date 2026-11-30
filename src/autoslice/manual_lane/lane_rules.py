@@ -71,6 +71,28 @@ class SpeakerRules(_RuleMetadata, total=False):
     review_mid: bool
 
 
+class SpeakerInclipRules(_RuleMetadata):
+    enabled: bool
+    min_anchor_chars: int
+    max_short_chars: int
+    score_midpoint: float
+    margin: float
+    host_margin_v8_threshold: float
+    host_margin_v8: float
+    baseline_min_coverage: float
+    opposite_split_max_ms: int
+    opposite_split_fraction: float
+    anchor_min_cluster_coverage: float
+    anchor_max_competing_coverage: float
+    min_anchors: int
+    purity: float
+    cross_cluster_max_ms: int
+    cross_cluster_min_fraction: float
+    min_named_coverage: float
+    min_word_coverage: float
+    clock_tolerance_ms: int
+
+
 class OtherVoicesRules(_RuleMetadata, total=False):
     screen_frames: int
     screen_min_hits: int
@@ -213,7 +235,8 @@ class DiscoverRules(_RuleMetadata, total=False):
 
 if TYPE_CHECKING:
     RuleSection: TypeAlias = (DetectionRules | ListeningRules | CandidateRules | OrphanRules | SplitRules
-                              | SpeakerRules | OtherVoicesRules | CpaRules | EffortRules | NameConsistencyRules | ConcurrencyRules
+                              | SpeakerRules | SpeakerInclipRules | OtherVoicesRules | CpaRules
+                              | EffortRules | NameConsistencyRules | ConcurrencyRules
                               | TrimThanksWordsRules | ScreenWorkRules | SubtitleAgentRules | GraphContextRules | CoverRules | AudioUnderSubtitleRules | DiscoverRules | AutoRules | dict[str, JsonValue])
 
 
@@ -237,6 +260,8 @@ def rules(section: Literal["orphans"]) -> OrphanRules: ...
 def rules(section: Literal["split"]) -> SplitRules: ...
 @overload
 def rules(section: Literal["speaker"]) -> SpeakerRules: ...
+@overload
+def rules(section: Literal["speaker_inclip"]) -> SpeakerInclipRules: ...
 @overload
 def rules(section: Literal["other_voices"]) -> OtherVoicesRules: ...
 @overload
@@ -268,3 +293,13 @@ def rules(section: str) -> RuleSection: ...
 def rules(section: str) -> RuleSection:
     raw = _load(os.environ.get("MANUAL_LANE_RULES") or str(RULES_FILE))[section]
     return cast("RuleSection", dict(cast("Mapping[str, JsonValue]", raw)))
+
+
+def speaker_inclip_rules() -> SpeakerInclipRules | None:
+    """The in-clip speaker layer's rules, or None when the layer is off.  It is an optional layer: the switch off, or a
+    rules file (MANUAL_LANE_RULES) without the section, means off, never an error.  The one definition of "is it on"."""
+    try:
+        config = rules("speaker_inclip")
+    except KeyError:
+        return None
+    return config if config["enabled"] else None

@@ -217,6 +217,8 @@ def host_checks(report: Report, remote: Remote, *, intro: bool) -> None:
     voice = [v for v in lay.speaker_v8.values() if v]
     rows = [
         ("sudo", "sudo -n true", "免密 sudo（需要密钥的命令在 root 子 shell 里跑）", True),
+        ("python3", "test -x /usr/bin/python3", "/usr/bin/python3（脚本与 root 命令的超时看门狗、root 命令的截止时刻靠它）", True),
+        ("sudo_python3", "sudo -n /usr/bin/python3 -I -c pass", "免密 sudo 能起 /usr/bin/python3（root 命令的看门狗）", True),
         ("ffmpeg", "command -v ffmpeg && command -v ffprobe", "ffmpeg、ffprobe（第 2、5 步）", True),
         ("repo", f"test -f {q(lay.remote_repo)}/scripts/manual_lane.py", f"仓库副本 {lay.remote_repo}", True),
         ("python", f"cd {q(lay.remote_repo)} && {q(lay.remote_py)} -c 'import src.autoslice'",
