@@ -82,6 +82,7 @@ _DANGLING_CONNECTIVES = (
 )
 _DANGLING_BACK_REFERENCES = ("刚刚", "刚才", "前面", "之前说", "你说的", "他说的", "她说的", "你们说的")
 _BURST_ID_RE = re.compile(r"^(B\d+) ", re.MULTILINE)
+_BEAT_ID_RE = re.compile(r"^(K\d+) ", re.MULTILINE)
 # Same-event windows stay one continuous candidate.  Gap-removal plans are a
 # legacy compatibility input for the filler lane, not something recall may
 # generate or subtract to make a candidate fit the duration gate.
@@ -611,6 +612,7 @@ def build_semantic_recall_prompt(
     *,
     max_candidates: int,
     danmaku_hints: str | None = None,
+    beat_hints: str | None = None,
     semantic_chat_evidence_block: str | None = None,
     scope_note: str | None = None,
     _census_clue_block: str | None = None,
@@ -638,6 +640,14 @@ def build_semantic_recall_prompt(
         danmaku_block = f"""
 观众弹幕突发区(弹幕密度显著高于全场基线的时段,观众反应最强,大概率有值得切的内容;优先检查这些时段,但窗口边界仍要按字幕内容判断):
 {danmaku_hints}
+"""
+    beat_ids = _BEAT_ID_RE.findall(beat_hints or "")
+    beat_block = ""
+    if beat_ids:
+        beat_block = f"""
+看点线索：另一次逐句读转写时认出的、粉丝会单独转述的那一下。每行为编号、录像时间、类别、原话及转述。整段其他地方照常找。
+{beat_hints}
+每条都必须在输出的 beats 里交代一次。入选时 selected 填 true，写进了哪条候选。谈话候选必须包住这一下和看懂它所需的前因，有效内容仍须超过一分钟。不成片时 selected 填 false 并给具体理由：前因不在这段录像里、只有一句撑不起一条片、是歌、已经在别的候选里等。
 """
     aids_block = f"\n{reading_aids}\n" if reading_aids else ""
     semantic_chat_block = ""
@@ -670,7 +680,11 @@ def build_semantic_recall_prompt(
         if burst_ids
         else ""
     )
-    return f"""你是{CHANNEL_PROFILE.display_name}(B站虚拟主播)切片频道的选题编辑。下面是一场直播的完整字幕时间轴,每行格式是 #编号 [开始-结束] 文本。{danmaku_block}{semantic_chat_block}{aids_block}{metric_block}{clue_block}{scope_block}{important_ip_block}
+    beats_schema = (
+        ', "beats": [{"id": "看点线索编号", "selected": true或false, "reason": "进了哪条候选，或为什么不成片"}]'
+        if beat_ids else ""
+    )
+    return f"""你是{CHANNEL_PROFILE.display_name}(B站虚拟主播)切片频道的选题编辑。下面是一场直播的完整字幕时间轴,每行格式是 #编号 [开始-结束] 文本。{danmaku_block}{beat_block}{semantic_chat_block}{aids_block}{metric_block}{clue_block}{scope_block}{important_ip_block}
 
 你的任务:站在一个没看这场直播、但认识这些主播和圈内梗的观众的位置,从整场里选出最值得做成切片的片段(最多 {max_candidates} 个)。
 “最多”是上限，不是必须凑满的数量。**同一场连续事件只能占一个候选**：话题中间即使有短暂停顿、
@@ -711,7 +725,7 @@ event_key（简短中文，如“妈感姐妹分类”）；不同事件的 even
 - hook 用一句中文概括这个片段的看点。
 
 只输出一个 JSON 对象,不要任何其他文字:
-{{"candidates": [{{"start_cue": 整数, "end_cue": 整数, "kind": "talk"或"song", "event_key": "同一事件稳定键", "hook": "一句话看点", "context_trigger_cue": 整数或null, "context_inferable": true或false, "confidence": 0到1小数, "selection_scorecard": {{"tier": 1或2或3, "tier_basis": "上述枚举", "tier_reason": "准入理由", "tier_evidence_cues": [整数], "dimensions": {{"lidousha_centrality": 0到4整数, "stance_intensity": 0到4整数, "audience_salience": 0到4整数, "relationship_interaction": 0到4整数, "persona_reversal": 0到4整数, "comedic_payoff": 0到4整数, "self_contained": 0到4整数}}, "uncertainty_penalty": 0到15, "fatigue_penalty": 0到10, "candidate_quality": {{"watchability": "STRONG"或"ORDINARY"或"THIN", "differentiation": "DISTINCTIVE"或"ORDINARY"或"THIN", "production_disposition": "PRODUCTION"或"RESERVE"或"HOLD", "reason": "片内具体看点和不足", "evidence_cues": [整数]}}}}, "filler_removals": [{{"mode": "remove_cues", "start_cue": 整数, "end_cue": 整数, "reason": "gift_thanks"或"unrelated_sc"或"housekeeping", "topic_relation": "incidental"或"unrelated", "bridge_coherent": true或false, "bridge": "左右可直连的理由", "contains_setup": false, "contains_cause": false, "contains_answer": false, "contains_punchline": false, "contains_referent_intro": false, "contains_correction": false, "contains_resolution": false, "later_dependency": false, "interaction_relevant": false, "meaning_or_stance_changed": false, "confidence": 0到1小数}}]}}]{bursts_schema}}}
+{{"candidates": [{{"start_cue": 整数, "end_cue": 整数, "kind": "talk"或"song", "event_key": "同一事件稳定键", "hook": "一句话看点", "context_trigger_cue": 整数或null, "context_inferable": true或false, "confidence": 0到1小数, "selection_scorecard": {{"tier": 1或2或3, "tier_basis": "上述枚举", "tier_reason": "准入理由", "tier_evidence_cues": [整数], "dimensions": {{"lidousha_centrality": 0到4整数, "stance_intensity": 0到4整数, "audience_salience": 0到4整数, "relationship_interaction": 0到4整数, "persona_reversal": 0到4整数, "comedic_payoff": 0到4整数, "self_contained": 0到4整数}}, "uncertainty_penalty": 0到15, "fatigue_penalty": 0到10, "candidate_quality": {{"watchability": "STRONG"或"ORDINARY"或"THIN", "differentiation": "DISTINCTIVE"或"ORDINARY"或"THIN", "production_disposition": "PRODUCTION"或"RESERVE"或"HOLD", "reason": "片内具体看点和不足", "evidence_cues": [整数]}}}}, "filler_removals": [{{"mode": "remove_cues", "start_cue": 整数, "end_cue": 整数, "reason": "gift_thanks"或"unrelated_sc"或"housekeeping", "topic_relation": "incidental"或"unrelated", "bridge_coherent": true或false, "bridge": "左右可直连的理由", "contains_setup": false, "contains_cause": false, "contains_answer": false, "contains_punchline": false, "contains_referent_intro": false, "contains_correction": false, "contains_resolution": false, "later_dependency": false, "interaction_relevant": false, "meaning_or_stance_changed": false, "confidence": 0到1小数}}]}}]{bursts_schema}{beats_schema}}}
 
 字幕时间轴:
 {transcript}
@@ -770,6 +784,7 @@ def select_semantic_session_candidates(
     min_talk_window_ms: int = DEFAULT_MIN_TALK_WINDOW_MS,
     max_talk_window_ms: int = DEFAULT_MAX_TALK_WINDOW_MS,
     danmaku_hints: str | None = None,
+    beat_hints: str | None = None,
     semantic_chat_evidence_block: str | None = None,
     semantic_chat_evidence_receipt: Mapping[str, object] | None = None,
     scope_note: str | None = None,
@@ -793,6 +808,7 @@ def select_semantic_session_candidates(
         ordered,
         max_candidates=max_candidates,
         danmaku_hints=danmaku_hints,
+        beat_hints=beat_hints,
         semantic_chat_evidence_block=semantic_chat_evidence_block,
         scope_note=scope_note,
         _census_clue_block=clue_block,
@@ -804,7 +820,8 @@ def select_semantic_session_candidates(
     raw_candidates = payload.get("candidates")
     if not isinstance(raw_candidates, list):
         raise LlmCallError("semantic recall completion has no candidates array")
-    burst_answers = _burst_answers(payload.get("bursts"), _BURST_ID_RE.findall(danmaku_hints or ""))
+    burst_answers = _clue_answers(payload.get("bursts"), _BURST_ID_RE.findall(danmaku_hints or ""))
+    beat_ids = _BEAT_ID_RE.findall(beat_hints or "")
 
     skipped: list[dict[str, object]] = []
     parsed: list[tuple[float, dict[str, object]]] = []
@@ -1034,6 +1051,7 @@ def select_semantic_session_candidates(
         "merge_gaps": merge_gap_plans,
         "skipped": skipped,
         "burst_answers": burst_answers,
+        **({"beat_answers": _clue_answers(payload.get("beats"), beat_ids)} if beat_ids else {}),
         "dangling_openings": dangling_openings,
         **_census_recall_diagnostics(clue_provenance),
     }
@@ -1042,18 +1060,17 @@ def select_semantic_session_candidates(
     return selected, diagnostics
 
 
-def _burst_answers(raw: object, burst_ids: Sequence[str]) -> dict[str, dict[str, object]]:
-    """What the completion says of each numbered danmaku burst of the prompt: {id: {selected, reason}}.  A burst the
-    completion does not answer is simply absent; the caller, which knows the bursts and the final pool, reports it."""
+def _clue_answers(raw: object, clue_ids: Sequence[str]) -> dict[str, dict[str, object]]:
+    """Read dispositions for the numbered clues in the prompt."""
 
     answers: dict[str, dict[str, object]] = {}
     for row in raw if isinstance(raw, list) else []:
         if not isinstance(row, dict):
             continue
-        burst_id = str(row.get("id") or "").strip()
+        clue_id = str(row.get("id") or "").strip()
         reason = " ".join(str(row.get("reason") or "").split())[:300]
-        if burst_id in burst_ids and burst_id not in answers and isinstance(row.get("selected"), bool) and reason:
-            answers[burst_id] = {"selected": row["selected"], "reason": reason}
+        if clue_id in clue_ids and clue_id not in answers and isinstance(row.get("selected"), bool) and reason:
+            answers[clue_id] = {"selected": row["selected"], "reason": reason}
     return answers
 
 
@@ -1221,6 +1238,7 @@ def select_semantic_session_candidates_covered(
     min_talk_window_ms: int = DEFAULT_MIN_TALK_WINDOW_MS,
     max_talk_window_ms: int = DEFAULT_MAX_TALK_WINDOW_MS,
     danmaku_hints: str | None = None,
+    beat_hints: str | None = None,
     danmaku_xml: Path | str | None = None,
     selection_focus: str | None = None,
     reading_aids: str | None = None,
@@ -1275,6 +1293,7 @@ def select_semantic_session_candidates_covered(
             min_talk_window_ms=min_talk_window_ms,
             max_talk_window_ms=max_talk_window_ms,
             danmaku_hints=danmaku_hints,
+            beat_hints=beat_hints,
             semantic_chat_evidence_block=semantic_chat_block,
             semantic_chat_evidence_receipt=semantic_chat_receipt,
             _census_input=census_input,
@@ -1318,7 +1337,7 @@ def select_semantic_session_candidates_covered(
     shard_diagnostics: list[dict[str, object]] = []
     semantic_chat_receipts: list[dict[str, object]] = []
     skipped: list[dict[str, object]] = []
-    burst_answers: dict[str, dict[str, object]] = {}
+    clue_answers: dict[str, dict[str, dict[str, object]]] = {"burst_answers": {}, "beat_answers": {}}
     dangling_openings: list[dict[str, object]] = []
     for shard in shards:
         core_start_ms = int(shard["core_start_ms"])
@@ -1351,6 +1370,7 @@ def select_semantic_session_candidates_covered(
             min_talk_window_ms=min_talk_window_ms,
             max_talk_window_ms=max_talk_window_ms,
             danmaku_hints=danmaku_hints,
+            beat_hints=beat_hints,
             semantic_chat_evidence_block=semantic_chat_block,
             semantic_chat_evidence_receipt=semantic_chat_receipt,
             scope_note=scope_note,
@@ -1359,9 +1379,10 @@ def select_semantic_session_candidates_covered(
             reading_aids=reading_aids,
         )
         recalled.extend(shard_selected)
-        for burst_id, answer in (diagnostics.get("burst_answers") or {}).items():
-            if burst_id not in burst_answers or answer["selected"]:      # a shard that took it in speaks for the burst
-                burst_answers[burst_id] = answer
+        for key, answers in clue_answers.items():
+            for clue_id, answer in (diagnostics.get(key) or {}).items():
+                if clue_id not in answers or answer["selected"]:
+                    answers[clue_id] = answer
         dangling_openings.extend(diagnostics.get("dangling_openings") or [])
         hooks.update({str(key): str(value) for key, value in (diagnostics.get("hooks") or {}).items()})
         scorecards.update(
@@ -1436,7 +1457,8 @@ def select_semantic_session_candidates_covered(
         "filler_proposals": {key: value for key, value in filler_proposals.items() if key in selected_ids},
         "merge_gaps": {key: value for key, value in merge_gaps.items() if key in selected_ids},
         "skipped": skipped,
-        "burst_answers": burst_answers,
+        "burst_answers": clue_answers["burst_answers"],
+        **({"beat_answers": clue_answers["beat_answers"]} if beat_hints else {}),
         "dangling_openings": dangling_openings,
         **_census_recall_diagnostics(census_input[1]),
     }

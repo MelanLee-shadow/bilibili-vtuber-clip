@@ -182,7 +182,8 @@ def _record_cpa_files(ctx: Ctx, call_id: str, prompt_text: str, record: CpaEvent
     return record
 
 
-def _answer_problem(text: str, accepts: Callable[[Any], str] | None) -> str:
+def _answer_problem(text: str, accepts: Callable[[Any], str] | None,
+                    answer_parser: Callable[[str], Any] | None = None) -> str:
     """Why a whole-looking answer is not usable, or "" when it is.
 
     TASK-35: a cut answer raises JSONTruncated — it is asked again.  A first value that closes but does not parse
@@ -190,6 +191,12 @@ def _answer_problem(text: str, accepts: Callable[[Any], str] | None) -> str:
     the caller's own read, as before: re-sending the same prompt does not turn broken JSON or prose into JSON, and
     the caller already names those (CPA_RESPONSE_UNPARSEABLE).  `accepts` is the caller's own contract on the parsed
     value (the adjudication's batch ids)."""
+    if answer_parser is not None:
+        try:
+            value = answer_parser(text)
+        except ValueError as exc:
+            return f"CPA_ANSWER_UNPARSEABLE ({exc})"
+        return accepts(value) if accepts else ""
     try:
         value = _json_from_text(text)
     except JSONTruncated as exc:
@@ -202,7 +209,7 @@ def _answer_problem(text: str, accepts: Callable[[Any], str] | None) -> str:
 def _ask_cpa_model(
     ctx: Ctx, call_id: str, prompt_text: str, *, active_model: str, active_effort: str, run: int,
     max_output_tokens: int | None, accepts: Callable[[Any], str] | None, max_attempts: int,
-    transport_tries: int | None, suffix: str = "",
+    transport_tries: int | None, answer_parser: Callable[[str], Any] | None, suffix: str = "",
 ) -> tuple[CpaEvent, Path, float, int]:
     active_cache = _cpa_cache_path(ctx, prompt_text, run, active_effort, active_model, max_output_tokens)
     active_rel = f"cpa/{call_id}{suffix}"
@@ -234,7 +241,7 @@ def _ask_cpa_model(
         if not _cpa_ok(answer):
             chosen = answer          # the call itself failed: the provider's own retry already ran
             break
-        problem = _answer_problem(answer.get("response_text", ""), accepts)
+        problem = _answer_problem(answer.get("response_text", ""), accepts, answer_parser)
         if not problem:
             chosen = answer
             if not cached:
@@ -261,7 +268,7 @@ def _ask_cpa_model(
 
 def _ask_cpa(ctx: Ctx, call_id: str, prompt_text: str, *, run: int = 0, purpose: str | None = None,
              accepts: Callable[[Any], str] | None = None, max_attempts: int = CPA_TEXT_TRIES,
-             transport_tries: int | None = None) -> CpaEvent:
+             transport_tries: int | None = None, answer_parser: Callable[[str], Any] | None = None) -> CpaEvent:
     """Full record (with response_text) for parsing; _log() strips it before it reaches the state file.
     The prompt and the completion are kept under clip_dir/cpa/ as the record of what CPA was asked and said.
     A successful answer to an identical prompt is read from the cache: no CPA call.
@@ -282,7 +289,8 @@ def _ask_cpa(ctx: Ctx, call_id: str, prompt_text: str, *, run: int = 0, purpose:
     cpa_text.py itself retries with).  When the tries run out the record is a failed call (rc != 0, no text, the
     reason leading stderr_tail), so every caller stops on it as on any other tool failure instead of reading half an
     answer as a smaller answer.  `accepts` is the caller's contract on a whole answer (the adjudication requires
-    every doubt id of its batch); an answer that breaks it is asked again exactly like a cut one.
+    every doubt id of its batch); an answer that breaks it is asked again exactly like a cut one. A caller with
+    its own `answer_parser` also treats a ValueError from that parser as a rejected answer.
 
     A call that failed at the provider (rc != 0) is not asked again here: the adapter's own tries already ran.
     """
@@ -290,7 +298,7 @@ def _ask_cpa(ctx: Ctx, call_id: str, prompt_text: str, *, run: int = 0, purpose:
     record, cache, spent, requests = _ask_cpa_model(
         ctx, call_id, prompt_text, active_model=model, active_effort=effort, run=run,
         max_output_tokens=max_output_tokens, accepts=accepts, max_attempts=max_attempts,
-        transport_tries=transport_tries,
+        transport_tries=transport_tries, answer_parser=answer_parser,
     )
     fallback = _cpa_fallback_of(model, effort) if _is_quota_refused(record) else None
     if fallback is not None:
@@ -301,7 +309,7 @@ def _ask_cpa(ctx: Ctx, call_id: str, prompt_text: str, *, run: int = 0, purpose:
         fb_record, fb_cache, fb_spent, fb_requests = _ask_cpa_model(
             ctx, call_id, prompt_text, active_model=fb_model, active_effort=fb_effort, run=run,
             max_output_tokens=fb_max_tokens, accepts=accepts, max_attempts=max_attempts,
-            transport_tries=transport_tries, suffix="--fallback",
+            transport_tries=transport_tries, answer_parser=answer_parser, suffix="--fallback",
         )
         spent += fb_spent
         requests += fb_requests

@@ -278,7 +278,7 @@ def reclaim_recordings(task: Path, ledger: dict[str, Any], remote: Remote) -> li
     done = []
     days = discover_ledger(task)["days"]
     for date in recordings_released(task, days, _states(task)):
-        if date in reclaimed:
+        if date in reclaimed and days[date].get("recordings_reclaimed"):
             continue
         try:
             mark_recordings_reclaimed(task, date)
