@@ -150,6 +150,11 @@ class Host:
             rows = "".join((f"F\t{ARCHIVE}/{seg}.flv\t{size}\t{self.written}\n" if seg in self.arrived else "")
                            + f"F\t{ARCHIVE}/{seg}.xml\t10\t{self.written}\n" for seg, size in SEGMENTS.items())
             return RemoteResult(0, f"NOW {self.now}\nDIR\t{DATE}\n{rows}{self.extra}", "")
+        if name == "disc-stream-windows":
+            return RemoteResult(0, "" if self.listing == "NO_ROOM_DIR" else self.events("21-00-52", "23-59-02"), "")
+        if name == f"disc-gap-audio-{DATE}":
+            durations = {"21-00-52": 1748, "21-30-00": 8942, "23-59-05": 1, "00-00-03": 1200}
+            return RemoteResult(0, "\n".join(f"{seg}\t{durations[seg[-8:]]}" for seg in SEGMENTS if seg[-8:] in durations), "")
         segment = name.split("-", 2)[2]
         rd = f"{dm.layout().session_root(DATE)}/discover/{segment}"
         if name.startswith("disc-audio-"):
@@ -167,6 +172,12 @@ class Host:
             return RemoteResult(0, "", "")
         raise AssertionError(name)
 
+    @staticmethod
+    def events(start, end):
+        return "\n".join(json.dumps({
+            "EventType": kind, "EventTimestamp": f"{DATE}T{clock.replace('-', ':')}+08:00",
+            "EventData": {"RoomId": 22966160},
+        }) for kind, clock in (("StreamStarted", start), ("StreamEnded", end)))
 
 def selector(cues, *, llm_call, max_candidates, danmaku_hints, danmaku_xml):
     """Two talk candidates per recording (cues 2-4 and 5-6), the first the better one."""
@@ -183,6 +194,159 @@ def selector(cues, *, llm_call, max_candidates, danmaku_hints, danmaku_xml):
 def run(tmp_path, host, **kwargs):
     adapters = Adapters(remote=FakeRemote(on_script=host), cpa=None, danmaku=FakeDanmaku())
     return dv.discover(task=tmp_path / "task", adapters=adapters, selector=selector, **kwargs)
+
+
+class CoverageHost(Host):
+    def __init__(self, recordings, *, windows=(("21-00-52", "21-15-52"),), has_dir=True, event_rc=0):
+        super().__init__()
+        self.recordings, self.windows, self.has_dir, self.event_rc = recordings, windows, has_dir, event_rc
+        self.write_offsets = {}
+
+    def __call__(self, name, body, remote):
+        if name == "disc-stream-windows":
+            return RemoteResult(self.event_rc, "\n".join(self.events(*w) for w in self.windows), "")
+        if name.startswith("disc-dates") and not self.has_dir:
+            return RemoteResult(0, f"NOW {self.now}\nNO_ROOM_DIR\n", "")
+        if name == f"disc-inv-{DATE}":
+            self.bodies[name] = body
+            rows = ""
+            for clock, (size, audio) in self.recordings.items():
+                stem = f"22966160_20261109-{clock}"
+                written = dm.started_at(stem) + self.write_offsets.get(clock, audio or 0)
+                rows += f"F\t{ARCHIVE}/{stem}.flv\t{size}\t{written}\n"
+            directory = f"DIR\t{DATE}\n" if self.has_dir else ""
+            return RemoteResult(0, f"NOW {self.now}\n{directory}{rows}", "")
+        if name.startswith("disc-inv-"):
+            return RemoteResult(0, f"NOW {self.now}\n", "")
+        if name == f"disc-gap-audio-{DATE}":
+            self.bodies[name] = body
+            rows = "".join(f"22966160_20261109-{clock}\t{audio}\n"
+                           for clock, (_, audio) in self.recordings.items() if audio is not None)
+            return RemoteResult(0, rows, "")
+        return super().__call__(name, body, remote)
+
+
+FULL = (700_000_000, 300)
+
+
+@pytest.mark.parametrize(("recordings", "gap", "file_time"), [
+    ({"21-00-52": FULL, "21-05-52": (377632, 2), "21-10-52": FULL}, ("21:05:54", "21:10:52", 298), "21-05-52"),
+    ({"21-00-52": FULL, "21-10-52": FULL}, ("21:05:52", "21:10:52", 300), "21-00-52"),
+    ({"21-05-52": FULL, "21-10-52": FULL}, ("21:00:52", "21:05:52", 300), "21-05-52"),
+    ({"21-00-52": FULL, "21-05-52": FULL, "21-10-52": (20_000_000, 100)}, ("21:12:32", "21:15:52", 200), "21-10-52"),
+    ({"21-00-52": FULL, "21-05-52": (700_000_000, 40), "21-10-52": FULL}, ("21:06:32", "21:10:52", 260), "21-05-52"),
+    ({"21-00-52": FULL, "21-05-52": (110_000, None), "21-10-52": FULL}, ("21:05:52", "21:10:52", 300), "21-05-52"),
+    ({}, ("21:00:52", "21:15:52", 900), None),
+], ids=["short-file", "missing-file", "missing-start", "truncated-tail", "short-audio", "interior-stub", "no-files"])
+def test_a_live_window_with_missing_media_reports_but_allows_discover_and_reclaim(tmp_path, recordings, gap, file_time):
+    from src.autoslice.manual_lane import auto_run
+
+    task = tmp_path / "task"
+    host = CoverageHost(recordings)
+    report = run(tmp_path, host, dates=[DATE])
+    days = dv.load_ledger(task)["days"]
+    assert days[DATE]["status"] == (dv.COMPLETE if recordings else dv.NO_CONTENT)
+    assert not report.failures and report.exit_code == 0
+    row, = days[DATE]["recording_coverage"]["gaps"]
+    start, end, seconds = gap
+    assert (row["start"], row["end"], row["seconds"]) == (f"{DATE}T{start}.000+08:00", f"{DATE}T{end}.000+08:00", seconds)
+    assert row["status"] == "OPEN"
+    if file_time:
+        assert f"22966160_20261109-{file_time}.flv" in " ".join(row["files"])
+    for _ in range(2):
+        assert any("录像缺口" in line and start in line and end in line for line in dv.ledger_lines(task))
+    assert auto_run.recordings_released(task, days, {}) == [DATE]
+    assert bool(days[DATE]["built"]) == bool(host.asr_calls) == bool(recordings)
+    assert not any("show_packets" in body for body in host.bodies.values())
+
+
+def test_live_window_ignores_edge_shells_and_separates_two_broadcasts(tmp_path):
+    host = CoverageHost({
+        "21-00-49": (90_000, None), "21-00-52": FULL,
+        "23-59-00": FULL, "23-59-05": (1_282_220, 2),
+    }, windows=(("21-00-52", "21-05-52"), ("23-59-00", "23-59-05")))
+    report = run(tmp_path, host, dates=[DATE])
+    day = dv.load_ledger(tmp_path / "task")["days"][DATE]
+    assert day["status"] == dv.COMPLETE and not report.failures
+    assert day["recording_coverage"]["gaps"] == []
+    assert [s["status"] for s in day["segments"]] == ["STUB_SKIPPED", "SELECTED", "SELECTED", "NO_SPEECH"]
+
+
+def test_waiver_must_match_exact_interval_and_only_changes_gap_status(tmp_path):
+    task = tmp_path / "task"
+    host = CoverageHost({"21-00-52": FULL})
+    run(tmp_path, host)
+    waiver = dv.root_of(task) / DATE / "recording-gap-waivers.json"
+    row, = dv.load_ledger(task)["days"][DATE]["recording_coverage"]["gaps"]
+    waiver.write_text(json.dumps([{**row, "start": row["end"], "reason": "checked the alternate recorder"}]))
+    run(tmp_path, host)
+    assert "录像缺口" in "\n".join(dv.ledger_lines(task))
+    waiver.write_text(json.dumps([{**row, "reason": "checked the alternate recorder"}]))
+    assert not run(tmp_path, host).days
+    day = dv.load_ledger(task)["days"][DATE]
+    assert day["status"] == dv.COMPLETE
+    assert day["recording_coverage"]["gaps"][0]["status"] == "WAIVED"
+    assert "录像缺口" not in "\n".join(dv.ledger_lines(task))
+
+
+@pytest.mark.parametrize("event_rc", [0, 1], ids=["empty", "unreadable"])
+def test_missing_events_skip_only_edges_and_do_not_fail(tmp_path, event_rc):
+    host = CoverageHost({"21-03-52": FULL, "21-10-52": (700_000_000, 100)}, windows=(), event_rc=event_rc)
+    report = run(tmp_path, host)
+    task = tmp_path / "task"
+    assert report.days[0]["status"] == dv.COMPLETE and not report.failures
+    row, = dv.load_ledger(task)["days"][DATE]["recording_coverage"]["gaps"]
+    assert row["seconds"] == 120
+    lines = "\n".join(dv.ledger_lines(task))
+    assert "21:08:52" in lines and "开下播时间读不到，开头和尾段没查" in lines
+
+
+def test_short_reconnect_or_offline_interval_is_not_reported(tmp_path):
+    host = CoverageHost({"21-00-52": FULL, "21-07-51": FULL, "23-17-00": FULL}, windows=())
+    run(tmp_path, host)
+    assert dv.load_ledger(tmp_path / "task")["days"][DATE]["recording_coverage"]["gaps"] == []
+
+
+def test_measured_audio_confirms_a_continuation_when_the_reconnect_files_write_clock_is_short(tmp_path):
+    host = CoverageHost({"21-05-51": (700_000, 5), "21-05-52": (377632, 0.144), "21-35-55": FULL}, windows=())
+    host.write_offsets = {"21-05-51": 0, "21-05-52": 0.28}
+    run(tmp_path, host)
+    row, = dv.load_ledger(tmp_path / "task")["days"][DATE]["recording_coverage"]["gaps"]
+    assert row["seconds"] == 1802.856
+
+
+def test_missing_audio_duration_cannot_turn_into_an_assumed_gap_or_hold_selection(tmp_path):
+    host = CoverageHost({"21-00-52": (700_000_000, None), "21-10-52": FULL})
+    report = run(tmp_path, host)
+    task = tmp_path / "task"
+    assert report.days[0]["status"] == dv.COMPLETE and not report.failures
+    assert dv.load_ledger(task)["days"][DATE]["recording_coverage"]["gaps"] == []
+    assert "未读到转写音频时长" in "\n".join(dv.ledger_lines(task))
+
+
+def test_a_broadcast_with_no_media_directory_is_reported_from_the_stream_events(tmp_path):
+    host = CoverageHost({}, has_dir=False)
+    report = run(tmp_path, host)
+    assert report.days[0]["status"] == dv.NO_CONTENT and report.exit_code == 0
+    assert "900 秒" in "\n".join(dv.ledger_lines(tmp_path / "task"))
+
+
+def test_a_late_recording_is_recalled_and_fills_a_gap_after_the_completed_day_was_reclaimed(tmp_path):
+    task = tmp_path / "task"
+    host = CoverageHost({"21-00-52": FULL, "21-10-52": FULL})
+    assert run(tmp_path, host).days[0]["status"] == dv.COMPLETE
+    dv.mark_recordings_reclaimed(task, DATE)
+    host.recordings = {"21-05-52": FULL}                       # only the late file is visible now
+    host.listing = "D\t2026-11-10\nD\t2026-11-11\nD\t2026-11-12"  # beyond the usual automatic window
+    assert run(tmp_path, host).days[0]["status"] == dv.COMPLETE
+    day = dv.load_ledger(task)["days"][DATE]
+    assert day["segments"][0]["status"] == "SELECTED"
+    row, = day["recording_coverage"]["gaps"]
+    assert row["status"] == "FILLED" and row["seconds"] == 300
+    assert host.asr_calls.count("22966160_20261109-21-05-52") == 1
+    assert "录像缺口" not in "\n".join(dv.ledger_lines(task))
+    assert not run(tmp_path, host, dates=[DATE]).failures
+    assert dv.load_ledger(task)["days"][DATE]["recording_coverage"]["gaps"][0]["status"] == "FILLED"
 
 
 def test_a_day_of_recordings_becomes_clip_states_and_a_ledger(tmp_path):
@@ -348,8 +512,10 @@ def test_without_a_date_a_day_that_may_still_be_recording_is_left_alone(tmp_path
 def test_a_named_day_takes_its_finished_recordings_and_leaves_the_one_still_being_written(tmp_path):
     # goldfish 4: with --date, discover read the recorder's growing last file; it now waits for it
     last = sorted(SEGMENTS)[-1]
-    seg = lambda name, mtime: dm.Segment(date=DATE, path=f"{ARCHIVE}/{name}.flv", size=10**9, mtime=str(mtime),
-                                         xml_size=10, xml_mtime=str(mtime), stub=False)
+    def seg(name, mtime):
+        return dm.Segment(date=DATE, path=f"{ARCHIVE}/{name}.flv", size=10**9, mtime=str(mtime),
+                          xml_size=10, xml_mtime=str(mtime), stub=False)
+
     inv = dm.DayInventory(date=DATE, now=1000.0, exists=True, segments=(seg("a", 100), seg(last, 990)))
     kept, held = inv.finished(5)
     assert [s.name for s in kept.segments] == ["a"] and [s.name for s in held] == [last]
@@ -374,12 +540,14 @@ def test_a_named_day_takes_its_finished_recordings_and_leaves_the_one_still_bein
 def test_a_day_whose_danmaku_came_before_its_recordings_waits_for_them_and_a_late_recording_reopens_it(tmp_path):
     shell = [next(iter(SEGMENTS))]                                       # only the empty shell has arrived; the danmaku of all four has
     hours = 3600.0
-    report = run(tmp_path, Host(now=1_000_000_000.0 + 5 * hours, arrived=shell))
+    written = dm.started_at("22966160_20261109-23-59-05")
+    report = run(tmp_path, Host(now=written + 5 * hours, written=written, arrived=shell))
     assert report.deferred == [{"date": DATE, "reason": "RECORDING_MAY_BE_IN_PROGRESS"}] and not report.days
-    report = run(tmp_path, Host(now=1_000_000_000.0 + 30 * hours, arrived=shell))      # a day later they are not coming
+    report = run(tmp_path, Host(now=written + 30 * hours, written=written, arrived=shell))
     assert [d["status"] for d in report.days] == [dv.NO_CONTENT]
-    assert not run(tmp_path, Host(now=1_000_000_000.0 + 31 * hours, arrived=shell)).days
-    report = run(tmp_path, Host(now=1_000_000_000.0 + 32 * hours))                     # they came after all
+    assert not report.failures and "录像缺口" in "\n".join(dv.ledger_lines(tmp_path / "task"))
+    assert not run(tmp_path, Host(now=written + 31 * hours, written=written, arrived=shell)).days
+    report = run(tmp_path, Host(now=written + 32 * hours, written=written))            # they came after all
     assert [d["status"] for d in report.days] == [dv.COMPLETE] and len(list((tmp_path / "task/state").iterdir())) == 4
 
 
@@ -395,7 +563,7 @@ def test_a_finished_day_whose_recordings_were_reclaimed_is_not_rediscovered(tmp_
     assert dv.load_ledger(tmp_path / "task")["days"][DATE]["status"] == dv.COMPLETE
 
 
-def test_without_a_recorder_host_nothing_is_fetched_and_old_copies_are_still_pruned(tmp_path):
+def test_without_a_recorder_host_nothing_is_fetched_and_copy_keeps_the_main_retention(tmp_path):
     # the channel's request
     assert not dm.layout().recordings_direct_host and "N100" not in dm.layout().danmaku_host
     topology = json.loads(layout_module.TOPOLOGY_FILE.read_text(encoding="utf-8"))
@@ -403,7 +571,7 @@ def test_without_a_recorder_host_nothing_is_fetched_and_old_copies_are_still_pru
     host = Host()
     run(tmp_path, host)
     copy = host.bodies["disc-direct-copy"]
-    assert "rsync" not in copy and "head -n -" in copy and "DIRECT_COPY_OK" in copy
+    assert "rsync" not in copy and "rm -rf" in copy and "head -n -3" in copy and "DIRECT_COPY_OK" in copy
 
 
 def test_the_recorders_own_copy_is_fetched_first_and_read_before_the_archive(tmp_path, monkeypatch):
@@ -415,7 +583,12 @@ def test_the_recorders_own_copy_is_fetched_first_and_read_before_the_archive(tmp
     copy, listing, days = host.bodies["disc-direct-copy"], host.bodies[f"disc-inv-{DATE}"], host.bodies["disc-dates"]
     assert "rsync -a --partial" in copy and f"{dm.layout().recordings_direct_host}:{dm.layout().room_id}/" in copy
     assert copy.index('!= host ]; then continue') < copy.index("rsync -a --partial") < copy.index('echo host > "$mark"')   # one source a day
-    assert listing.index(f"{direct}/{DATE}") < listing.index(f"{ARCHIVE}") and "elif [ -d" in listing      # the copy, else the archive
+    assert listing.index(f"{direct}/{DATE}") < listing.index(f"{ARCHIVE}")
+    common, late = list(SEGMENTS)[1:3]
+    host.extra = (f"F\t{direct}/{DATE}/{common}.flv\t700000001\t{host.written}\n"
+                  f"F\t{direct}/{DATE}/{common}.xml\t10\t{host.written}\n")
+    segments = {s.name: s for s in dm.inventory(FakeRemote(on_script=host), DATE).segments}
+    assert segments[common].path.startswith(direct) and segments[late].path.startswith(ARCHIVE)
     assert direct in days and dm.archive_room() in days                                             # days of either place count
     assert DATE not in copy.split("for skip in", 1)[1].split(";", 1)[0]       # the first round: the day is not completed yet
     again = Host()

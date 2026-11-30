@@ -86,7 +86,25 @@ def load() -> dict[str, Any] | None:
                 if not isinstance(when, dict) or not set(when) <= set(known) or not all(
                         isinstance(v, list) and v and set(v) <= known[k] for k, v in when.items()):
                     raise DrawsError(f"{path}: {draw['key']}.{name} names story/role keys of this asset")
+    if "beats" in doc:
+        beats = doc["beats"]
+        categories = beats.get("categories") if isinstance(beats, dict) else None
+        if (not isinstance(categories, list) or not categories
+                or not all(isinstance(beats.get(k), str) and beats[k].strip() for k in ("version", "host"))
+                or not all(isinstance(row, dict)
+                           and all(isinstance(row.get(k), str) and row[k].strip() for k in ("name", "definition"))
+                           and isinstance(row.get("core"), bool)
+                           and type(row.get("max_strength", 3)) is int and 1 <= row.get("max_strength", 3) <= 3
+                           for row in categories)
+                or len({row["name"] for row in categories}) != len(categories)):
+            raise DrawsError(f"{path}: beats requires version, host and distinct categories with names and definitions")
     return doc
+
+
+def beat_asset() -> dict[str, Any] | None:
+    """The channel's optional short-exchange detection rules."""
+    asset = load()
+    return asset.get("beats") if asset is not None else None
 
 
 def has_stories(asset: Mapping[str, Any] | None = None) -> bool:
@@ -123,7 +141,7 @@ def content(entry: Mapping[str, Any], asset: Mapping[str, Any] | None = None) ->
 
 
 def burst_points(entry: Mapping[str, Any], asset: Mapping[str, Any] | None = None) -> float:
-    """What a candidate holding a danmaku burst of its broadcast (discover_select._settle_bursts marks `bursts`) gains in
+    """What a candidate holding a danmaku burst of its broadcast (discover_select._settle_clues marks `bursts`) gains in
     the order of the seats (the channel's request): the asset's `burst_points`, fitted on the views like the draws.  Order only: it is not content,
     so it neither lifts a candidate over the floor (`floor`) nor takes anything from one without a burst.  0 when the
     channel's asset has none or the candidate holds no burst."""
