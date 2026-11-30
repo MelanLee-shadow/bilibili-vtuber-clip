@@ -22,9 +22,10 @@ supposed to carry.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from src.autoslice.title_editorial_method import (
     EXAMPLES_FILE as EXAMPLES_FILE,
@@ -54,6 +55,7 @@ STYLE_SECTIONS = ("## 标题", "## 封面文案")
 class JudgeVerdict(TypedDict):
     overall: str
     fail_reasons: list[str]
+    advice: NotRequired[list[str]]     # the writing judge: items its template only advises on that failed (never FAIL)
 
 
 class FactVerdict(JudgeVerdict):
@@ -255,6 +257,7 @@ def judge_prompt(track_lines: str, title: str, cover_lines: Sequence[str]) -> tu
 # ----- the writing judge (skill section 八 item 4, references/quality-judge-prompt.md) -------------------------------
 QUALITY_RUNS = 2   # 八.4: 每条标题跑两次；两次结论不一样时加判第三次取多数（step6_title.title_judge）
 QUALITY_OK = ("named", "mishap", "setup", "open")          # items answered {"ok": true|false}
+QUALITY_ADVISORY_LINE = "建议项："   # template line naming the QUALITY_OK items that only advise; none: all four veto
 QUALITY_NOT_LANDING = ("others", "editor")   # last_clause.whose that never ends a title; the template's other values may
 QUALITY_ITEM = {"named": "认不出这句话是谁对谁说的", "mishap": "没有第四节要的那一下", "setup": "会被读错，或那句话字面读不懂",
                 "open": "没有停在落点上（后面还有解释、结果，或把经过讲完了）"}
@@ -272,6 +275,7 @@ class QualityShape:
     of the clip's material), and its template is written from it."""
     landing: tuple[str, ...]
     banned: tuple[str, ...]
+    advisory: tuple[str, ...] = ()   # QUALITY_OK items whose failure is advice, not a veto (its 建议项： line)
 
 
 def quality_shape(template: str) -> QualityShape:
@@ -285,18 +289,33 @@ def quality_shape(template: str) -> QualityShape:
     landing = tuple(w for w in whose if w not in QUALITY_NOT_LANDING)
     if not landing or not banned:
         raise AuthorityError("writing-judge template: its JSON line offers no ending or bans nothing")
-    return QualityShape(landing, banned)
+    if any(re.match(r"建议项\s*:", line.strip()) for line in template.splitlines()):
+        raise AuthorityError("writing-judge template: 建议项须使用全角冒号（：）")
+    declared = [line.strip()[len(QUALITY_ADVISORY_LINE):] for line in template.splitlines()
+                if line.strip().startswith(QUALITY_ADVISORY_LINE)]
+    if len(declared) > 1:
+        raise AuthorityError(f"writing-judge template: more than one {QUALITY_ADVISORY_LINE} line")
+    advisory = tuple(x for x in re.split(r"[、,，\s]+", declared[0]) if x) if declared else ()
+    if not set(advisory) <= set(QUALITY_OK) or (declared and not advisory):
+        raise AuthorityError(f"writing-judge template: {QUALITY_ADVISORY_LINE} names {advisory}, not items of {QUALITY_OK}")
+    return QualityShape(landing, banned, advisory)
+
+
+def quality_model_text(template: str) -> str:
+    """The template as the model reads it: without its 建议项： line, which only the caller reads (quality_shape), so the
+    judge is sent the same bytes as from a template that has no such line."""
+    return "\n".join(line for line in template.split("\n") if not line.strip().startswith(QUALITY_ADVISORY_LINE))
 
 
 def quality_prompt(track_lines: str, title: str) -> tuple[str, tuple[Source, ...]]:
-    """quality-judge-prompt.md's template (after its first `---`) with @@RULES@@ = section 四 verbatim, @@SUBTITLE@@ =
+    """quality-judge-prompt.md's template (after its first `---`, less its 建议项： line) with @@RULES@@ = section 四 verbatim, @@SUBTITLE@@ =
     the final subtitles with speakers, and the title's prefix and body."""
     from src.autoslice.channel_envelope import parse_talk_title
 
     editorial = load_title_editorial_method()
     env = parse_talk_title(title)
     prefix, body = (env.prefix, env.body) if env is not None else ("", title)
-    text = editorial.quality_template
+    text = quality_model_text(editorial.quality_template)
     for key, value in (("@@PREFIX@@", prefix), ("@@TITLE@@", body), ("@@SUBTITLE@@", track_lines),
                        ("@@RULES@@", title_rules(editorial))):
         text = text.replace(key, value)
@@ -307,18 +326,38 @@ def _mapping(value: object) -> Mapping[str, object]:
     return value if isinstance(value, Mapping) else {}
 
 
+class UnreadableVerdict(ValueError):
+    """A judge's answer that cannot be read as its verdict.  It is no conclusion (neither PASS nor FAIL): the caller
+    (step6_title.title_judge) stops on it as on a judge call that gave no answer."""
+
+
+def check_quality_template() -> None:
+    """Raise AuthorityError when the deployed writing-judge template is not one quality_verdict can read."""
+    quality_shape(load_title_editorial_method().quality_template)
+
+
 def quality_verdict(parsed: Any) -> JudgeVerdict:
-    """The writing judge's verdict recomputed from its items (八.4: whatever `overall` says, a failed item fails): any of
-    QUALITY_OK not ok, a last clause the channel's template does not allow to end a title (quality_shape), a banned
-    style hit or one left unanswered, a 我/她/自己 nobody can place, or a title that holds with another host.  The judge's own fail_reasons come first; a malformed answer FAILs."""
+    """Recompute the writing judge's verdict from its items: a failed or unjudged veto item fails the title.  An
+    answer that is not an object, or has none of the writing-judge item keys, is no verdict: UnreadableVerdict.
+    The template's advisory items never veto; their reasons go to `advice` on PASS and FAIL, with missing keys marked
+    as unjudged.  The judge's own FAIL is overridden when only advisory items failed or were unjudged; if no item
+    failed or was unjudged, an unexplained FAIL still vetoes.  The judge's own fail_reasons come first on a FAIL."""
     if not isinstance(parsed, Mapping):
-        return {"overall": "FAIL", "fail_reasons": ["写法判官回包不是规定的 JSON"]}
+        raise UnreadableVerdict("写法判官回包不是规定的 JSON 对象")
+    if not any(key in parsed for key in (*QUALITY_OK, "last_clause", "banned", "pronouns", "swap")):
+        raise UnreadableVerdict("写法判官回包缺少所有规定判项")
+    shape = quality_shape(load_title_editorial_method().quality_template)
     why: list[str] = []
+    advice: list[str] = []
     for key in QUALITY_OK:
         item = parsed.get(key)
         if not (isinstance(item, Mapping) and item.get("ok") is True):
-            why.append(QUALITY_ITEM[key] + (f"（{item.get('why')}）" if isinstance(item, Mapping) and item.get("why") else ""))
-    shape = quality_shape(load_title_editorial_method().quality_template)
+            reason = QUALITY_ITEM[key]
+            if key in shape.advisory and key not in parsed:
+                reason += "（写法判官没有判这一项）"
+            elif isinstance(item, Mapping) and item.get("why"):
+                reason += f"（{item.get('why')}）"
+            (advice if key in shape.advisory else why).append(reason)
     last = _mapping(parsed.get("last_clause"))
     if last.get("whose") not in shape.landing:
         why.append(f"最后一个分句「{last.get('text', '')}」不是这个频道第四节允许的收尾（{last.get('whose')}）")
@@ -336,10 +375,13 @@ def quality_verdict(parsed: Any) -> JudgeVerdict:
     if swap.get("holds_with_other_host") is not False:
         why.append("换成别的主播照样成立（只剩一个换谁都一样的话题）")
     own = [str(r) for r in (parsed.get("fail_reasons") or []) if str(r).strip()]
-    if str(parsed.get("overall") or "").upper() != "PASS" and not why:
+    if str(parsed.get("overall") or "").upper() != "PASS" and not why and not advice:
         why.append("写法判官判 FAIL")
-    return {"overall": "FAIL", "fail_reasons": list(dict.fromkeys([*own, *why]))} if why else \
+    verdict: JudgeVerdict = {"overall": "FAIL", "fail_reasons": list(dict.fromkeys([*own, *why]))} if why else \
         {"overall": "PASS", "fail_reasons": []}
+    if advice:
+        verdict["advice"] = advice
+    return verdict
 
 
 def _half(parsed: Mapping[str, Any], side: str) -> JudgeVerdict:
@@ -352,9 +394,12 @@ def _half(parsed: Mapping[str, Any], side: str) -> JudgeVerdict:
 
 def judge_verdict(parsed: Any) -> FactVerdict:
     """The fact judge's two verdicts, as its JSON gives them: the title's (`title_overall`) and the cover lines'
-    (`cover_overall`, with the title and cover read together).  An answer without both fails both, with that reason."""
-    if not isinstance(parsed, Mapping) or any(str(parsed.get(f"{side}_overall") or "").upper() not in {"PASS", "FAIL"}
-                                              for side in ("title", "cover")):
-        missing: JudgeVerdict = {"overall": "FAIL", "fail_reasons": ["判官回包不是规定的 JSON（缺 title_overall 或 cover_overall）"]}
-        return {**missing, "cover": missing}
+    (`cover_overall`, with the title and cover read together).  An answer that is not an object, or lacks a PASS/FAIL
+    for either, is no verdict: UnreadableVerdict, never a FAIL."""
+    if not isinstance(parsed, Mapping):
+        raise UnreadableVerdict("判官回包不是规定的 JSON 对象")
+    absent = [f"{side}_overall" for side in ("title", "cover")
+              if str(parsed.get(f"{side}_overall") or "").upper() not in {"PASS", "FAIL"}]
+    if absent:
+        raise UnreadableVerdict(f"判官回包缺 {' 和 '.join(absent)}")
     return {**_half(parsed, "title"), "cover": _half(parsed, "cover")}

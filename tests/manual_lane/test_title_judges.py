@@ -52,7 +52,7 @@ def test_fact_judges_receive_only_this_manuscripts_owner_words(tmp_path, monkeyp
     judged = step6_title.title_judge(ctx, "title-judge-owner", "字幕里的话", "【李豆沙】标题", ["封面"], [])
     assert not isinstance(judged, StepOutcome)
     assert "verdict unreadable" in judged["owner_reading_error"]
-    assert all("频道主原话" not in prompt for prompt in cpa.prompts)
+    assert all("=== 本片频道主原话" not in prompt for prompt in cpa.prompts)   # the template names the block; only the block is absent
 
 
 @pytest.mark.parametrize("failure,facts,writing", [("-1", True, True), ("-q1", True, True),
@@ -216,11 +216,17 @@ def test_a_caller_that_cannot_rewrite_the_cover_needs_both_verdicts(tmp_path):
     assert "封面字没过事实判官" in title_acceptance.problem(ctx.clip_dir)
 
 
-def test_a_fact_answer_without_both_verdicts_fails_both():
+def test_a_fact_answer_without_both_verdicts_is_no_verdict():
+    """An answer without a PASS/FAIL for the title and one for the cover lines gives no conclusion: `judge_verdict`
+    does not turn it into a FAIL (step6_title.title_judge stops on it as on a judge call that gave no answer;
+    tests/manual_lane/test_unparsable_answer.py holds that)."""
     from src.autoslice.manual_lane import title_authority
 
-    old_shape = title_authority.judge_verdict({"overall": "PASS", "fail_reasons": []})
-    assert old_shape["overall"] == "FAIL" and old_shape["cover"]["overall"] == "FAIL"
+    for bad in ({"overall": "PASS", "fail_reasons": []}, ["x"], None):
+        with pytest.raises(title_authority.UnreadableVerdict):
+            title_authority.judge_verdict(bad)
+    with pytest.raises(title_authority.UnreadableVerdict, match="title_overall"):
+        title_authority.judge_verdict({"cover_overall": "PASS"})
     both = title_authority.judge_verdict(json.loads(cover_fail("x")))
     assert both == {"overall": "PASS", "fail_reasons": [], "cover": {"overall": "FAIL", "fail_reasons": ["x"]}}
 

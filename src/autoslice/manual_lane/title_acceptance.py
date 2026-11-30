@@ -77,6 +77,9 @@ def _judge_shape_error(judge: dict[str, object]) -> str:
     fallback_models = judge.get("fallback_models")
     if fallback_models is not None and not _str_list(fallback_models):
         return f"{RECEIPT} 的 judge.fallback_models 必须是字符串列表"
+    advice = judge.get("advice")
+    if advice is not None and not _str_list(advice):
+        return f"{RECEIPT} 的 judge.advice 必须是字符串列表"
     return ""
 
 
