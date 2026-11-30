@@ -225,8 +225,13 @@ class DiscoverRules(_RuleMetadata, total=False):
     broadcast_day_start_hour: int
     stream_gap_minutes: int
     direct_keep_days: int
+    recording_gap_min_seconds: float
     auto_not_before: str
     auto_recent_dates: int
+    beat_window_ms: int
+    beat_overlap_ms: int
+    beat_merge_gap_ms: int
+    beat_recall_limit: int
     recall_max_candidates: int
     min_confidence: float
     per_segment_soft_cap: int
