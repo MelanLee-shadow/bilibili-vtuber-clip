@@ -59,12 +59,27 @@ def _parser() -> argparse.ArgumentParser:
     for name in ("--out", "--journal"):
         e.add_argument(name, type=Path, required=True)
     e.add_argument("--dry-run", action="store_true")
+    e.add_argument("--preserve-type", action="store_true", help="a retitle: the declared type must read back unchanged")
     for name, extra in (("metadata-status", ()), ("metadata-run", ("--dry-run",)), ("metadata-verify-live", ("--out",))):
         q = sub.add_parser(name)
         q.add_argument("--plan", type=Path, required=True)
         q.add_argument("--journal", type=Path, required=True)
         for flag in extra:
             q.add_argument(flag, action="store_true") if flag == "--dry-run" else q.add_argument(flag, type=Path, required=True)
+        if name == "metadata-run":
+            q.add_argument("--retitle-intent", type=Path, help="a retitle: the ledger row to append before the edit is sent")
+            q.add_argument("--expect-plan-sha256", help="refuse when the plan file is not these bytes (metadata-plan prints it)")
+        if name == "metadata-verify-live":
+            q.add_argument("--retitle-plan-id", help="a retitle: read back, close its ledger row on success")
+            q.add_argument("--expect-plan-sha256", help="refuse when the plan file is not these bytes (metadata-plan prints it)")
+    pending = sub.add_parser("retitle-pending", help="read-only: last line `none` or `pending <plan_id>`")
+    which = pending.add_mutually_exclusive_group(required=True)
+    which.add_argument("--bvid")
+    which.add_argument("--cid")
+    pending.add_argument("--plan-id", help="also say how the ledger holds this plan: verified / not-applied / unknown <id>")
+    done = sub.add_parser("retitle-not-applied", help="a person's conclusion that a retitle edit did not take effect")
+    for name in ("--plan-id", "--by", "--reason"):
+        done.add_argument(name, required=True)
     return top
 
 
@@ -93,17 +108,25 @@ def main(argv: list[str] | None = None) -> int:
         elif command == "metadata-plan":
             _print(metadata.plan(bvid=args.bvid, cid=args.cid, title=args.title, tags=args.tags, desc_file=args.desc_file,
                                  fix_source_line=args.fix_source_line, authorized_by=args.authorized_by, quote=args.quote,
-                                 out=args.out, journal=args.journal, dry_run=args.dry_run))
+                                 out=args.out, journal=args.journal, dry_run=args.dry_run, preserve_type=args.preserve_type))
         elif command == "metadata-status":
             rc = metadata.status(plan_path=args.plan, journal=args.journal)
             print("live" if rc == OK else "not live yet")
             return rc
         elif command == "metadata-run":
-            rc = metadata.run(plan_path=args.plan, journal=args.journal, dry_run=args.dry_run)
+            rc = metadata.run(plan_path=args.plan, journal=args.journal, dry_run=args.dry_run, retitle_intent=args.retitle_intent,
+                              expect_plan_sha256=args.expect_plan_sha256)
             print(("would " if args.dry_run else "") + ("live" if rc == OK else "in progress"))
             return rc
         elif command == "metadata-verify-live":
-            _print(metadata.verify_live(plan_path=args.plan, journal=args.journal, out=args.out))
+            _print(metadata.verify_live(plan_path=args.plan, journal=args.journal, out=args.out,
+                                        retitle_plan_id=args.retitle_plan_id,
+                                        expect_plan_sha256=args.expect_plan_sha256))
+        elif command == "retitle-pending":
+            print(metadata.retitle_pending(bvid=args.bvid, cid=args.cid, plan_id=args.plan_id))
+        elif command == "retitle-not-applied":
+            metadata.retitle_not_applied(plan_id=args.plan_id, by=args.by, reason=args.reason)
+            print(f"not-applied {args.plan_id}")
         elif command == "upload":
             _print(first.upload(args.manifest, expect_sha256=args.expect_sha256))
         elif command == "quota":
@@ -124,6 +147,10 @@ def main(argv: list[str] | None = None) -> int:
         elif name == "repair-verify-live":
             _print(repair.verify_live(plan_path=args.plan, journal=args.journal, out=args.out))
         return OK
+    except metadata.Signal as signal:
+        print(signal.words, file=sys.stderr)
+        print(signal.line)
+        return signal.rc
     except Refused as refusal:
         print(refusal.words, file=sys.stderr)
         return refusal.rc

@@ -5,7 +5,16 @@
 本版第 10 步的上传工具是 `scripts/lane_publish.py`（lane_rules 的 `upload.tools` 指向它），
 子命令与下文早先私有工具 `authorized_upload.py` 同名同参；
 返回码、出版登记与账本见 `src/autoslice/lane_publish/__init__.py`。
-只改标题的修订不在本版里。
+已发布稿的审稿人改题使用 `manual_lane retitle --published --on-media-host`，沿用相同的标题机械检查和两位判官。
+分工：lane 用户侧做入口门（频道主定题、稿件 HOLD、第 6 步与封面）和判官，再以 root 运行 `scripts/lane_publish.py` 的
+`retitle-pending`、`metadata-plan --preserve-type`、`metadata-run --retitle-intent --expect-plan-sha256`、
+`metadata-verify-live --retitle-plan-id --expect-plan-sha256`，只读返回码和最后一行；发布锁、网络和账本的每一行由 root 一侧写。
+发送意图记入账本后若未能读回，状态为 `RETITLE_SENT_UNVERIFIED`，同一命令只续读回，其他改题和同稿件修订须等待；
+线上已是目标标题时不发、返回 10（`already-live`）；读回不符返回 9，最后一行为 `mismatch <kind>`。超过规则里的等待时长仍为旧题时由人决定，
+人工结论用 `retitle-not-applied --plan-id --by --reason` 追加 `RETITLE_NOT_APPLIED`（`retitle-pending` 是只读查询）。
+读回须确认标题、标签、简介、CID 和投稿类型，成功后无条件写标题回执、更新登记历史，并标记封面字待按新标题重判；
+写过发送行的计划目录是凭据，不删除。
+该状态只由本机发布通道自己的入口检查；旧的主机外编辑工具不读这本账，未结案期间不要对该稿件使用它们。
 
 # 90 授权上传、同 BV 修复与公开验收
 
@@ -267,6 +276,7 @@ target源于fresh登录canary/public/Creator/section、精确绑定原BVID/AID/C
 21566 拒绝（本入口记为 `not_posted`）；任一条件达到限制就停止新投稿并给出重试时刻。两个入口
 互认默认账本的 21566，旧入口自定义 `--ledger` 的记录不可见；各自的成功数不合并，旧入口恢复首发前需先合并成功投稿数。旧入口按自己的账本与 Creator 近期稿件估算取较大值。
 预检与上传按相同顺序检查首发条件，配额排在最后；上传前查重超过规则有效期或没有完成时间时重做。
+上传前查重每比完一个候选原子保存，候选内部按段保存字幕文本，按同一清单哈希续比；已证明的完整重复不会丢；总时限到而未比完时停止上传，保存的结论超过有效期或为 `UNKNOWN` 的重比，全部比完才记录完成时间（取最早的比对时刻）。
 封锁截止按账本的秒级时间再留一秒；等待到期前不发配额或查重命令，人工运行仍记录核验后的放行。
 lane 核验与上传持锁读取的清单须匹配同一 SHA-256，发命令前重查 HOLD 和替代状态；已有 BV 由预检报告并跳过查重。
 本次日志段只有完整、无冲突的非零 `ResponseData { code: N` 拒绝才记 `not_posted`；没有 BV 且结果不明时保留

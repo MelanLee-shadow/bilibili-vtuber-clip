@@ -40,6 +40,7 @@
   这个房间还没有录像目录时会明说（`NO_RECORDINGS_YET`）；录像根目录本身不存在是配置错，报 `ARCHIVE_ROOT_MISSING`。
 - `status --task-dir T [--cid C]`：一条片的步骤表；不给片号时是这个任务的发现账本和各条片的片号、做到哪一步。
 - `run --task-dir T --cid C [--until N]`：跑一条片；`--cid` 可重复，几条片并排跑，各有自己的日志。
+- `retitle --task-dir T --cid C --title TITLE --by WHO --reason WHY`：审稿人改未发布片标题；已发布稿加 `--published --on-media-host`，按 [90-publish](90-publish.md)：本命令做入口门和判官，编辑与读回由 root 的 `lane_publish.py` 完成（`retitle-pending`、`retitle-not-applied` 是其只读与人工确认子命令）。频道主已定题不能由审稿人覆盖。
 - `auto --task-dir T`：无人值守的一轮——发现新的录像日，把没做完的片接着做；同一处连停三轮的片留给人看。
 - `redo --task-dir T --cid C --from <步骤名或编号>`：忘掉这一步和依赖它的步骤，下次 `run` 重做。
 - `import-subtitles --task-dir T --cid C --source-dir D --source 名字 --authority <依据>`：人工定好的字幕和说话人成为第 3 步的输入，从第 3 步起重跑。
@@ -50,7 +51,7 @@
 - `score --task-dir T --truth J`：按人工定稿打分（只评估，不改任何产物）。
 - 加 `--on-media-host`：控制端就在媒体主机上运行时用；默认经 ssh。
 
-`revise`、`record-title-receipt` 和 `run --upload` 处理已发布的视频，依赖频道自己的出版登记和上传工具，公开版里没有这部分。
+已发布稿的改题依赖频道自己的出版登记和上传配置；未核实的编辑须以原命令续读回，`status` 显示待核实和封面字待重判状态。
 
 ## 配置在哪
 

@@ -63,6 +63,7 @@ def stored_description(description: str, archive: dict[str, Any]) -> str:
 
 def plan(kind: str, *, manifest_path: Path, bvid: str, out: Path, journal: Path, preserve_tags: bool,
          predecessor: Path | None, dry_run: bool) -> dict[str, Any]:
+    registry.require_no_pending_retitle(bvid=bvid)
     manifest_path = manifest_path.absolute()
     doc = manifest.load_checked(manifest_path)
     auth = doc.get("recovery_publication_authority")
@@ -158,6 +159,7 @@ def run(*, plan_path: Path, journal: Path, dry_run: bool) -> int:
         return OK if _last(_journal(journal, plan_id), "live") else NOT_YET
     config, timing = Config.load(), Publish.load()
     with registry.locked():
+        registry.require_no_pending_retitle(bvid=str(value["bvid"]))
         rows = _journal(journal, plan_id)
         if _last(rows, "live"):
             return OK
@@ -218,6 +220,7 @@ def _edit(kind: str, value: dict[str, Any], config: Config, timing: Publish, jou
 
 def verify_live(*, plan_path: Path, journal: Path, out: Path) -> dict[str, Any]:
     kind, value = _load_plan(plan_path)
+    registry.require_no_pending_retitle(bvid=str(value["bvid"]))
     rows = _journal(journal, value["plan_id"])
     edited = _last(rows, "edited")
     if edited is None or not _last(rows, "live"):
@@ -237,6 +240,7 @@ def verify_live(*, plan_path: Path, journal: Path, out: Path) -> dict[str, Any]:
     else:
         receipt.update(unchanged_cid=value["unchanged_cid"], new_cover=value["replacement_cover"])
     with registry.locked():
+        registry.require_no_pending_retitle(bvid=str(value["bvid"]))
         write_json(out, receipt)
         registry.rebind(value["bvid"], status=ROW_STATUS[kind], receipt=bind(out), aid=int(view["aid"]),
                         cid=int(receipt["new_cid"] if kind == VIDEO else receipt["unchanged_cid"]), title=str(view.get("title")))
