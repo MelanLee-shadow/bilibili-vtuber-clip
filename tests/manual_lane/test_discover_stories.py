@@ -18,6 +18,14 @@ from test_compilation import ROOT, _adapters, _cues, _srt
 from test_core_draws import _drawn, row
 
 SEGMENT = "22966160_20261124-22-30-04"
+
+
+@pytest.fixture(autouse=True)
+def _stories_without_beat_detection(monkeypatch):
+    """Keep these scripted asks scoped to story labels and burst recall."""
+    monkeypatch.setattr(cd, "beat_asset", lambda: None)
+
+
 SRT = "".join(f"{n}\n00:00:{n:02d},000 --> 00:00:{n + 1:02d},000\n{text}\n\n" for n, text in enumerate(
     ["开场", "为什么他们在说难听难听", "这里面哪个是难听难听啊", "他们在说那个绿色", "原来是这样", "下一局"], start=1))
 

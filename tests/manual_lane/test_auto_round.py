@@ -443,9 +443,35 @@ def test_a_days_recordings_are_released_once_its_clips_are_online_or_kept_back(t
     (tmp_path / "clips/on/upload/online.json").write_text("{}")
     (tmp_path / "clips/held/upload/HOLD").parent.mkdir(parents=True)
     (tmp_path / "clips/held/upload/HOLD").write_text("kept")
-    days = {"2026-11-15": {"status": "COMPLETE"}, "2026-11-16": {"status": "COMPLETE"},
-            "2026-11-17": {"status": "NO_CONTENT"}, "2026-11-18": {"status": "PARTIAL"}}
-    assert ar.recordings_released(tmp_path, days, ar._states(tmp_path)) == ["2026-11-15", "2026-11-17"]
+    gap = {"recording_coverage": {"gaps": [{"status": "OPEN"}]}}
+    days = {"2026-11-15": {"status": "COMPLETE", **gap}, "2026-11-16": {"status": "COMPLETE", **gap},
+            "2026-11-17": {"status": "NO_CONTENT"}, "2026-11-18": {"status": "PARTIAL"},
+            "2026-11-19": {"status": "COMPLETE"}}
+    assert ar.recordings_released(tmp_path, days, ar._states(tmp_path)) == ["2026-11-15", "2026-11-17", "2026-11-19"]
+
+
+def test_recordings_of_a_reopened_day_can_be_reclaimed_again(tmp_path):
+    from fakes import FakeRemote
+    from src.autoslice.manual_lane import discover
+    from src.autoslice.manual_lane.adapters import RemoteResult
+    from src.autoslice.manual_lane.discover_media import direct_room
+
+    date = "2026-11-15"
+    _days(tmp_path, {date: "COMPLETE"})
+    doc = discover.load_ledger(tmp_path)
+    doc["days"][date]["segments"] = [{"path": f"{direct_room()}/{date}/late.flv"}]
+    discover.ledger_path(tmp_path).write_text(json.dumps(doc))
+    ledger = {"clips": {}, "recordings_reclaimed": {date: {"deleted": ["old.flv"]}}}
+
+    def host(name, body, remote):
+        assert name == f"auto-reclaim-recordings-{date}"
+        assert "late.flv" in body and "old.flv" not in body
+        assert ' "$as" = "$s" ' in body and 'fuser -s "$f"' in body and '! -e "$h"' in body
+        return RemoteResult(0, "DELETED late.flv 2000000\nRECLAIM_DONE\n", "")
+
+    remote = FakeRemote(on_script=host)
+    assert ar.reclaim_recordings(tmp_path, ledger, remote)[0]["deleted"] == ["late.flv"]
+    assert ar.reclaim_recordings(tmp_path, ledger, remote) == []
 
 
 def test_a_released_days_videos_go_only_once_115_has_them_and_the_spool_let_go(tmp_path, monkeypatch):
@@ -482,6 +508,7 @@ def test_a_released_days_videos_go_only_once_115_has_them_and_the_spool_let_go(t
     _days(tmp_path, {date: "COMPLETE"})
     from src.autoslice.manual_lane import discover
     doc = json.loads(discover.ledger_path(tmp_path).read_text())
+    doc["days"][date]["recording_coverage"] = {"gaps": [{"status": "OPEN"}]}
     doc["days"][date]["segments"] = [{"path": str(direct / day / f"{n}.flv")} for day, n in
                                      ((date, "done"), (date, "short"), (date, "held"), (date, "stub"), (after, "late"))]
     discover.ledger_path(tmp_path).write_text(json.dumps(doc))

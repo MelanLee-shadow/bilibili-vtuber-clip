@@ -28,8 +28,9 @@ import re
 import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from .adapters import Remote, root_script
 from .lane_rules import rules
@@ -43,7 +44,7 @@ if TYPE_CHECKING:
 
 PREPARED_SCHEMA = "manual-lane.discover-prepared.v1"
 AUDIO_TIMEOUT_S = 2400            # a 30-minute segment takes minutes; the manual run's own bound
-NO_SPEECH = "NO_SPEECH"            # a recording nobody speaks in (the few seconds before or after a stream): done, not failed
+NO_SPEECH = "NO_SPEECH"            # successful recognition with no subtitles, independent of recording gaps
 BEIJING = dt.timezone(dt.timedelta(hours=8))     # the recorder names its files and day directories in Beijing time
 _STARTED = re.compile(r"_(\d{4})(\d{2})(\d{2})-(\d{2})-(\d{2})-(\d{2})$")
 
@@ -74,6 +75,8 @@ class Prepared(TypedDict):
     xml: XmlFacts
     xml_fp: str | None
     srt_sha256: str
+    bcut_sha256: NotRequired[str]
+    beat_duration_ms: NotRequired[int]
 
 
 @dataclass(frozen=True)
@@ -159,26 +162,36 @@ def started_at(name: str) -> float:
     return dt.datetime(y, mo, d, h, mi, s, tzinfo=BEIJING).timestamp()
 
 
-def broadcast_days(recordings: Mapping[str, tuple[float, float]]) -> dict[str, str]:
-    """The broadcast day of each recording (stem -> (started, last written), epoch seconds).  维护者 (U429): a
-    stream started before 04:00 Beijing belongs to the day before, one started at or after 04:00 to that day.  A
-    recording that starts within `stream_gap_minutes` of the previous one's last write continues its stream (the recorder
-    cuts a stream into 30-minute files): a stream running past 04:00 stays whole on the day it started."""
+def stream_starts(recordings: Mapping[str, tuple[float, float]]) -> dict[str, float]:
+    """Stream start for each (filename start, latest write) pair."""
     cfg = rules("discover")
-    gap, shift = float(cfg["stream_gap_minutes"]) * 60, dt.timedelta(hours=int(cfg["broadcast_day_start_hour"]))
-    days: dict[str, str] = {}
+    gap = float(cfg["stream_gap_minutes"]) * 60
+    streams: dict[str, float] = {}
     stream = last = None
     for name in sorted(recordings, key=lambda n: (recordings[n][0], n)):
         started, written = recordings[name]
         if stream is None or last is None or started - last > gap:
             stream = started
-        days[name] = (dt.datetime.fromtimestamp(stream, BEIJING) - shift).date().isoformat()
+        streams[name] = stream
         last = written if last is None else max(last, written)
-    return days
+    return streams
 
 
 def neighbour(date: str, days: int) -> str:
     return (dt.date.fromisoformat(date) + dt.timedelta(days=days)).isoformat()
+
+
+def broadcast_date(start: float) -> str:
+    shift = dt.timedelta(hours=int(rules("discover")["broadcast_day_start_hour"]))
+    return (dt.datetime.fromtimestamp(start, BEIJING) - shift).date().isoformat()
+
+
+def broadcast_days(recordings: Mapping[str, tuple[float, float]]) -> dict[str, str]:
+    """The broadcast day of each recording (stem -> (started, last written), epoch seconds).  维护者 (U429): a
+    stream started before 04:00 Beijing belongs to the day before, one started at or after 04:00 to that day.  A
+    recording that starts within `stream_gap_minutes` of the previous one's last write continues its stream (the recorder
+    cuts a stream into 30-minute files): a stream running past 04:00 stays whole on the day it started."""
+    return {name: broadcast_date(start) for name, start in stream_starts(recordings).items()}
 
 
 def _fingerprint(*parts: object) -> str:
@@ -208,7 +221,7 @@ def direct_room() -> str | None:
 def copy_direct(remote: Remote, done: Sequence[str] = ()) -> dict[str, str] | None:
     """Copy the recorder's newest days straight to the media host (layout `recordings_direct_host` / `_root`): of the
     newest `discover.auto_recent_dates` days, those not earlier than `auto_not_before` and not in `done` (the days
-    discover has completed: nothing reads them again).  A day directory whose `.source` names another supplier is left
+    discovery is skipping this round).  A day directory whose `.source` names another supplier is left
     to that supplier.  `direct_keep_days` copies are kept, also without a host (the media host's own recorder supplies
     the days, ops/recording/oci3_lane_spool_copy.sh).  None when there is no direct root; a failure is said and stops
     nothing: the days that are here, and the archive, are still read."""
@@ -293,7 +306,8 @@ def list_dates(remote: Remote) -> tuple[list[str], float, bool]:
 def inventory(remote: Remote, date: str) -> DayInventory:
     """Every recording of the broadcast day `date` (`broadcast_days`): path, size, modification time, and its danmaku XML
     when there is one, read from the recorder's directories of the day before, the day and the day after (the day
-    before only to see whether its stream ran on into this day's directory).  `.copy_pending` (touched while the copy
+    before only to see whether its stream ran on into this day's directory). Direct copies take precedence by filename;
+    archive-only recordings can arrive later. `.copy_pending` (touched while the copy
     from the recorder's spool is behind, oci3_lane_spool_copy.sh) in the day's own two directories only counts as a write."""
     def listing(directory: str, day: str) -> str:
         find = shlex.join(["find", directory, "-maxdepth", "1", "-type", "f", "(", "-name", "*.flv", "-o", "-name", "*.xml",
@@ -304,8 +318,8 @@ def inventory(remote: Remote, date: str) -> DayInventory:
     for day in (neighbour(date, -1), date, neighbour(date, 1)):
         directory = archive_dir(day)
         part = f"if [ -d {shlex.quote(directory)} ]; then {listing(directory, day)}; fi"
-        if direct:       # the day as the recorder itself has it, when it was copied here: read it from there
-            part = f"if [ -d {shlex.quote(direct + '/' + day)} ]; then {listing(direct + '/' + day, day)}; el{part}"
+        if direct:
+            part = f"if [ -d {shlex.quote(direct + '/' + day)} ]; then {listing(direct + '/' + day, day)}; fi; {part}"
         parts.append(part)
     out = _need_ok(_as_root(remote, f"disc-inv-{date}", "echo NOW $(date +%s); " + "; ".join(parts), timeout=600),
                    "ARCHIVE_LISTING_FAILED").stdout
@@ -314,6 +328,12 @@ def inventory(remote: Remote, date: str) -> DayInventory:
         if line.startswith("F\t"):
             _tag, path, size, mtime = line.split("\t")
             files[path] = (int(size), mtime)
+    if direct:
+        # Keep each recording and its sidecar from the same supplier. Direct copies win ties.
+        source_order = sorted(files, key=lambda p: p.startswith(direct + "/"))
+        chosen = {PurePosixPath(p).stem: p for p in source_order if p.endswith(".flv")}
+        files = {p: row for p, row in files.items()
+                 if (flv_path := str(PurePosixPath(p).with_suffix(".flv"))) == chosen.get(PurePosixPath(p).stem, flv_path)}
     flv = {p for p in files if p.endswith(".flv")}
     lone = {p for p in files if p.endswith(".xml") and str(PurePosixPath(p).with_suffix(".flv")) not in files}
     written = {PurePosixPath(p).stem: max(float(m) for q, (_s, m) in files.items()
@@ -394,13 +414,34 @@ def _fetch_xml(remote: Remote, segment: Segment, directory: Path) -> None:
     remote.get(f"{rd}/source.xml", directory / "source.xml")
 
 
+def _beat_audio_duration(remote: Remote, segment: Segment) -> int:
+    audio = f"{remote_dir_of(segment)}/audio.mp3"
+    body = shlex.join(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", audio])
+    result = remote.run_script(name=f"disc-beat-duration-{segment.name}", body=body, timeout=30)
+    _need_ok(result, "BEAT_AUDIO_PROBE_FAILED")
+    try:
+        seconds = Decimal(result.stdout.strip())
+        if seconds.is_finite() and seconds > 0:
+            return int((seconds * 1000).to_integral_value(rounding=ROUND_HALF_UP))
+    except InvalidOperation:
+        pass
+    raise DiscoverError("BEAT_AUDIO_PROBE_FAILED", f"invalid audio duration: {result.stdout[-100:]!r}")
+
+
 def prepare(remote: Remote, segment: Segment, directory: Path, prior: Prepared | None) -> Prepared:
     """`segment` made ready under `directory` (the session directory of the recording); `prior` is what an earlier run
-    recorded there.  The audio and the subtitles are made again only when the recording's fingerprint changed (or the
-    subtitles file is gone); the XML only when its fingerprint changed.  A missing XML is recorded, not an error."""
+    recorded there. Reuse matching subtitles and XML. Beat detection also needs the raw utterances and the probed
+    audio duration, which older prepared receipts do not carry. A missing XML is recorded, not an error."""
+    from .core_draws import beat_asset
+
     directory.mkdir(parents=True, exist_ok=True)
-    if not _subtitles_current(prior, segment, directory):
+    beats_enabled = beat_asset() is not None
+    raw = directory / "bcut.json"
+    subtitles_current = _subtitles_current(prior, segment, directory)
+    beat_duration = prior.get("beat_duration_ms") if prior and subtitles_current else None
+    if not subtitles_current or (beats_enabled and (beat_duration is None or not raw.exists())):
         _fetch_subtitles(remote, segment, directory)
+        beat_duration = None
     xml = directory / "source.xml"
     if segment.xml_fp is None:
         xml.unlink(missing_ok=True)
@@ -410,5 +451,8 @@ def prepare(remote: Remote, segment: Segment, directory: Path, prior: Prepared |
                    mtime=segment.mtime, source_fp=segment.source_fp, directory=str(directory), remote_dir=remote_dir_of(segment),
                    xml=XmlFacts(exists=xml.exists(), sha256=sha256_file(xml) if xml.exists() else None),
                    xml_fp=segment.xml_fp, srt_sha256=sha256_file(directory / "bcut.srt"))
+    if beats_enabled:
+        doc["bcut_sha256"] = sha256_file(raw)
+        doc["beat_duration_ms"] = beat_duration if beat_duration is not None else _beat_audio_duration(remote, segment)
     write_json(directory / "prepared.json", doc)
     return doc

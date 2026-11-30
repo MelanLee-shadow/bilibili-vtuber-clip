@@ -13,7 +13,7 @@ A candidate that is not seated keeps the reason.  Every import of the old pipeli
 A channel whose draws asset names stories and roles (core_draws.has_stories;) is selected for what happens
 between the host and a particular person, not for the game being played: the recall is told the channel's gates and
 kinds of story (`core_draws.focus`) and given what helps to read the raw recognition (`discover_aids`); every danmaku
-burst is numbered and accounted for (`_account_bursts`: in a candidate, or why not); two gates pass or fail (about the
+burst is numbered and accounted for (`_settle_clues`: in a candidate, or why not); two gates pass or fail (about the
 host; a viewer of the circle can follow it); the content points still order the seats, the story and role only saying
 where a draw is must-cut or counts (core_draws `must_cut_when`, `points_when`); candidates of one evening on the same
 matter take one seat together (`topic`, set by discover_topics, joined into one clip by discover).
@@ -27,7 +27,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from src.autoslice.danmaku_evidence import (
     BURST_HINT_AFTER_MS,
@@ -48,7 +48,7 @@ from src.autoslice.selection_scorecard import (
 )
 from src.autoslice.talk_quota_authority import resolve_quota_grant
 
-from . import core_draws, discover_aids, discover_voices
+from . import core_draws, discover_aids, discover_beats, discover_voices
 from .discover_media import DiscoverError, Prepared, is_date, write_json
 from .gates import CLIP_MAX_SECONDS
 from .lane_rules import rules
@@ -79,7 +79,11 @@ SAME_TOPIC = "SAME_TOPIC"                        # the evening's other candidate
 BURST_IN_CANDIDATE, BURST_NOT_SELECTED, BURST_UNANSWERED = "IN_CANDIDATE", "NOT_SELECTED", "UNANSWERED"
 BURSTS_UNACCOUNTED = "BURSTS_UNACCOUNTED"         # a recording's failure: a burst neither in a candidate nor explained, asked twice
 BURST_REASK_FAILED = "BURST_REASK_FAILED"         # a recording's failure: the second question about a burst was not answered
-BURST_REASK_BEFORE_MS = 180_000                  # the lines before a burst the second question gives (its cause is before it)
+BEAT_REASK_FAILED = "BEAT_REASK_FAILED"
+BEATS_UNACCOUNTED = "BEATS_UNACCOUNTED"
+CLUE_KINDS = ("bursts", "beats")
+BEAT_COUNTS = ("beats_found", "beats_held", "beats_beyond_limit")   # recall.json / ledger: detected, held by the pool, past the limit
+CLUE_REASK_BEFORE_MS = 180_000                  # the lines before a burst the second question gives (its cause is before it)
 # what became of a burst on the day (the funnel, `burst_funnel`): not nominated (the model's word, or none), then how far the
 # candidate holding it got
 BURST_GATED = "GATED"                             # its candidate failed a gate (the reason is the candidate's rejection)
@@ -100,7 +104,17 @@ class Recall(TypedDict):
     inputs: dict[str, str | None]
     source: dict[str, str | int]
     input_pool: list[dict[str, Any]]
+    base_candidate_ids: list[str]
+    beats_fp: NotRequired[str]
     diagnostics: dict[str, Any]
+    bursts: NotRequired[list[dict[str, Any]]]
+    beats: NotRequired[list[dict[str, Any]]]
+    beats_found: NotRequired[int]
+    beats_held: NotRequired[int]
+    beats_beyond_limit: NotRequired[int]
+    beats_covered: NotRequired[list[dict[str, Any]]]
+    burst_reask: NotRequired[dict[str, Any]]
+    beat_reask: NotRequired[dict[str, Any]]
 
 
 def default_selector() -> Selector:
@@ -127,6 +141,8 @@ def fits_slug(cid: str) -> str:
 
 
 def _inputs(prepared: Prepared) -> dict[str, str | None]:
+    """What the original recall is made from.  Nothing about beats is in it: the beat leads are added to a recall and never
+    decide whether it is read back."""
     return {"source_fp": prepared["source_fp"], "xml_sha256": prepared["xml"]["sha256"], "srt_sha256": prepared["srt_sha256"]}
 
 
@@ -297,45 +313,48 @@ def shadow_bursts(directory: Path, densities: Mapping[str, SessionDensity | None
             {"start_ms": b.start_ms, "end_ms": b.end_ms, "count": b.count, "threshold": density.threshold,
              "main": any(b.start_ms < int(m["end_ms"]) and int(m["start_ms"]) < b.end_ms for m in bursts),
              "candidate_id": next((e["candidate_id"] for e in entries
-                                   if _holds(e, {"start_ms": b.start_ms, "end_ms": b.end_ms})), None)}
+                                   if _holds(e, {"start_ms": b.start_ms, "end_ms": b.end_ms}, "bursts")), None)}
             for b in find_session_bursts(items, threshold=density.threshold, counted=_shadow_counted(kind),
                                          per_user=kind == "users")]
     return found
 
 
 def recall_segment(prepared: Prepared, directory: Path, *, ask: core_draws.Ask, density: SessionDensity | None,
-                   selector: Selector | None = None, hear: discover_voices.Hear | None = None) -> Recall:
-    """The candidates of one prepared recording (`ask` is the model call: prompt in, answer text out; it raises when the call
-    fails).  A recall made from the same inputs is read back, not made again; the answer is written next to them.
-    `density` is the session's danmaku density (`session_danmaku_density`, None when no recording of the day has
-    danmaku): every half minute of this recording at its threshold is a burst the recall must account for
-    (`_settle_bursts`); one it leaves unaccounted is asked about again (`_reask_bursts`).  The owner's marks
-    are tied to candidates on top of either (`_attach_owner_marks`).  `hear` reads which of the candidates' lines sound
-    like the host for the labelling call of a channel with stories (discover_voices)."""
+                   selector: Selector | None = None, hear: discover_voices.Hear | None = None,
+                   following: Prepared | None = None, ask_beats: core_draws.Ask | None = None) -> Recall:
+    """Recall one recording with its numbered clues, then label the resulting candidates."""
     xml = directory / "source.xml"
-    if (kept := load_recall(directory, prepared)) is not None:
-        doc = _reask_bursts(_settle_bursts(kept, directory), None, directory, ask=ask, selector=selector)
-        return _with_draws(_settle_bursts(_attach_owner_marks(doc, None, xml, directory, ask=ask, selector=selector), directory),
-                           prepared, directory, ask, hear)
-    cues = _cues(directory)
-    hints: str | None = None
-    numbered: list[tuple[str, Any, str]] = []
-    items = _danmaku(directory)
-    if items is not None and density is not None:
-        numbered = burst_hint_lines(items, find_session_bursts(items, threshold=density.threshold, counted=counted),
-                                    baseline=density.baseline)
-        hints = "\n".join(line for _, _, line in numbered) or None
-    candidates, diagnostics = (selector or default_selector())(
-        cues, llm_call=ask, max_candidates=int(rules("discover")["recall_max_candidates"]),
-        danmaku_hints=hints, danmaku_xml=xml if xml.exists() else None, **_focus(cues, items))
-    source = _source_facts(prepared)
-    pool = [_entry(c, source, diagnostics) for c in candidates]
-    doc = Recall(schema=RECALL_SCHEMA, inputs=_inputs(prepared), source=source, input_pool=pool, diagnostics=diagnostics)
-    doc["bursts"] = [{"id": burst_id, "start_ms": burst.start_ms, "end_ms": burst.end_ms, "count": burst.count,  # type: ignore[typeddict-unknown-key]
-                      "baseline": density.baseline, "threshold": density.threshold, "hint": line}  # type: ignore[union-attr]
-                     for burst_id, burst, line in numbered]
-    doc = _reask_bursts(_settle_bursts(doc, directory), cues, directory, ask=ask, selector=selector)
-    return _with_draws(_settle_bursts(_attach_owner_marks(doc, cues, xml, directory, ask=ask, selector=selector), directory),
+    scan = discover_beats.scan_for(prepared, following)
+    doc = load_recall(directory, prepared)
+    cues = None
+    # a recall (read back or new) that has no beats yet is the one the beat leads are added to, once
+    beats = (discover_beats.detect(prepared, directory, scan, ask_beats or ask, following)
+             if scan is not None and (doc is None or "beats" not in doc) else None)
+    if doc is None:
+        cues = _cues(directory)
+        items = _danmaku(directory)
+        bursts: list[dict[str, Any]] = []
+        if items is not None and density is not None:
+            numbered = burst_hint_lines(items, find_session_bursts(items, threshold=density.threshold, counted=counted),
+                                        baseline=density.baseline)
+            bursts = [{"id": clue_id, "start_ms": burst.start_ms, "end_ms": burst.end_ms, "count": burst.count,
+                       "baseline": density.baseline, "threshold": density.threshold, "hint": line}
+                      for clue_id, burst, line in numbered]
+        candidates, diagnostics = (selector or default_selector())(
+            cues, llm_call=ask, max_candidates=int(rules("discover")["recall_max_candidates"]),
+            danmaku_xml=xml if xml.exists() else None, **_clue_hints(bursts, []), **_focus(cues, items))
+        source = _source_facts(prepared)
+        pool = [_entry(c, source, diagnostics) for c in candidates]
+        doc = Recall(schema=RECALL_SCHEMA, inputs=_inputs(prepared), source=source, input_pool=pool,
+                     base_candidate_ids=[entry["candidate_id"] for entry in pool], diagnostics=diagnostics, bursts=bursts)
+    if "base_candidate_ids" not in doc:        # a recall made before beat leads existed: its pool is the original one
+        doc["base_candidate_ids"] = [entry["candidate_id"] for entry in doc["input_pool"]]
+    doc = _reask_clues(_settle_clues(doc, directory), cues, directory, ask=ask, selector=selector, kinds=("bursts",))
+    if scan is not None and beats is not None:
+        doc["beats_fp"] = scan.fingerprint
+        doc = _settle_clues(_offer_beats(doc, beats, scan.recall_limit), directory)
+    doc = _reask_clues(doc, cues, directory, ask=ask, selector=selector, kinds=("beats",))
+    return _with_draws(_settle_clues(_attach_owner_marks(doc, cues, xml, directory, ask=ask, selector=selector), directory),
                        prepared, directory, ask, hear)
 
 
@@ -348,60 +367,83 @@ def _focus(cues: Sequence[SourceCue], items: Sequence[DanmakuItem] | None) -> di
             "reading_aids": discover_aids.reading_aids("\n".join(c.text for c in cues), [i.text for i in items or []])}
 
 
-def _holds(entry: Mapping[str, Any], burst: Mapping[str, Any]) -> bool:
-    """Whether a candidate holds a burst: it overlaps the burst, or ends at most `BURST_LEAD_MS` before it -- the danmaku
-    that explain a joke or laugh at it come 5 to 60 seconds after the line (the task brief of)."""
-    return int(entry["start_ms"]) < int(burst["end_ms"]) and int(burst["start_ms"]) - BURST_LEAD_MS < int(entry["end_ms"])
+def _hint_text(clues: Sequence[Mapping[str, Any]]) -> str | None:
+    return "\n".join(str(clue["hint"]) for clue in clues) or None
 
 
-def _answers(doc: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
-    """The model's word on each burst: the recall's, then the second question's (`burst_reask`)."""
-    return {**(doc["diagnostics"].get("burst_answers") or {}), **(doc.get("burst_reask", {}).get("answers") or {})}
+def _clue_hints(bursts: Sequence[Mapping[str, Any]], beats: Sequence[Mapping[str, Any]]) -> dict[str, str | None]:
+    hints = {"danmaku_hints": _hint_text(bursts)}
+    if beats:
+        hints["beat_hints"] = _hint_text(beats)
+    return hints
 
 
-def _settle_bursts(doc: Recall, directory: Path) -> Recall:
-    """What became of every danmaku burst of the recording (the hand-made candidate table's rule 「每个爆发窗口要么入选、
-    要么写明不选理由」, now the automatic selection's too).  The model's word decides, the time checks it: a burst it says is in
-    none of its candidates (`selected` false) is `NOT_SELECTED` with its reason, whatever candidate is near it in time; one
-    it says is in a candidate, or does not answer about, is `IN_CANDIDATE` when a candidate of the pool holds it
-    (`_holds`), else `UNANSWERED` -- a claimed candidate that is not there is no reason for leaving the burst.  Every
-    candidate holding an `IN_CANDIDATE` burst is marked with it (`bursts`: the seating gives it the asset's
-    `burst_points`).  `reask` says what became of its second question (`_reask_bursts`).  Written back next to the recall."""
-    bursts = doc.get("bursts") or []
-    answers = _answers(doc)
-    reask = doc.get("burst_reask") or {}
-    for burst in bursts:
-        answer = answers.get(burst["id"])
-        declined = answer is not None and not answer["selected"]
-        holder = None if declined else next((e for e in doc["input_pool"] if _holds(e, burst)), None)
-        burst.update(disposition=BURST_NOT_SELECTED if declined else BURST_IN_CANDIDATE if holder else BURST_UNANSWERED,
-                     candidate_id=holder["candidate_id"] if holder else None,
-                     selected=None if answer is None else bool(answer["selected"]),
-                     reason=str(answer["reason"]) if answer else "",
-                     reask=next((state for state, key in (("NO_LINES", "no_lines"), ("ASKED", "asked"), ("FAILED", "failed"))
-                                 if burst["id"] in (reask.get(key) or ())), None))
-    for entry in doc["input_pool"]:
-        entry.pop("bursts", None)
-        if held := [b["id"] for b in bursts if b["disposition"] == BURST_IN_CANDIDATE and _holds(entry, b)]:
-            entry["bursts"] = held
+def _offer_beats(doc: Recall, beats: Sequence[dict[str, Any]], limit: int) -> Recall:
+    """Split the detected beats by the pool the recall made (bursts' second questions included): a beat some candidate
+    overlaps is held, the others are the leads still to ask about, the `limit` highest ranked of them."""
+    pool = doc["input_pool"]
+    covered = [any(_holds(entry, beat, "beats") for entry in pool) for beat in beats]
+    held = [beat for beat, is_held in zip(beats, covered) if is_held]
+    uncovered = [beat for beat, is_held in zip(beats, covered) if not is_held]    # still in rank order
+    asked = uncovered[:limit]
+    doc["beats"] = discover_beats.hints(asked)
+    doc["beats_found"] = len(beats)
+    doc["beats_held"] = len(held)
+    doc["beats_beyond_limit"] = len(uncovered) - len(asked)
+    doc["beats_covered"] = discover_beats.hints(held, "H")
+    return doc
+
+
+def _holds(entry: Mapping[str, Any], clue: Mapping[str, Any], kind: str) -> bool:
+    """A candidate overlaps the clue, allowing for delayed reactions only for bursts."""
+    lead = BURST_LEAD_MS if kind == "bursts" else 0
+    return int(entry["start_ms"]) < int(clue["end_ms"]) and int(clue["start_ms"]) - lead < int(entry["end_ms"])
+
+
+def _settle_clues(doc: Recall, directory: Path) -> Recall:
+    """Use the model's reason for declining a clue, otherwise require a candidate that holds it."""
+    pool = doc["input_pool"]
+    for kind in CLUE_KINDS:
+        clues = doc.get(kind) or []
+        reask = doc.get(f"{kind[:-1]}_reask") or {}
+        answers = {**(doc["diagnostics"].get(f"{kind[:-1]}_answers") or {}), **(reask.get("answers") or {})}
+        for clue in clues:
+            answer = answers.get(clue["id"])
+            declined = answer is not None and not answer["selected"]
+            holder = None if declined else next((entry for entry in pool if _holds(entry, clue, kind)), None)
+            clue.update(disposition=BURST_NOT_SELECTED if declined else BURST_IN_CANDIDATE if holder else BURST_UNANSWERED,
+                        candidate_id=holder["candidate_id"] if holder else None,
+                        selected=None if answer is None else bool(answer["selected"]),
+                        reason=str(answer["reason"]) if answer else "",
+                        reask=next((state for state, key in (("NO_LINES", "no_lines"), ("ASKED", "asked"), ("FAILED", "failed"),
+                                                      ("COVERED_BY_EARLIER_ASK", "covered"))
+                                    if clue["id"] in (reask.get(key) or ())), None))
+        for entry in pool:
+            entry.pop(kind, None)
+            held = [clue for clue in clues if clue["disposition"] == BURST_IN_CANDIDATE and _holds(entry, clue, kind)]
+            if kind == "beats":
+                held = sorted(held + [clue for clue in doc.get("beats_covered") or [] if _holds(entry, clue, kind)],
+                              key=lambda clue: (clue["start_ms"], clue["end_ms"], clue["rank"]))
+            if held:
+                entry[kind] = [clue["id"] for clue in held] if kind == "bursts" else [
+                    {key: value for key, value in clue.items()
+                     if key not in ("disposition", "candidate_id", "selected", "reason", "reask")} for clue in held]
     write_json(directory / "recall.json", doc)
     return doc
 
 
-def _reask_bursts(doc: Recall, cues: Sequence[SourceCue] | None, directory: Path, *, ask: Callable[[str], str],
-                  selector: Selector | None) -> Recall:
-    """Ask again about every burst the recall left unaccounted (`UNANSWERED`): a recall over the lines from
-    `BURST_REASK_BEFORE_MS` before it to a minute after, with that burst alone in its hints.  A candidate it finds that
-    holds the burst joins the pool; its word on the burst is kept (`burst_reask`).  A burst is asked once (`asked`); one
-    without any line around it cannot be asked (`no_lines`); one whose question the model did not answer (the call failed
-    or its answer had no candidates) is left for the next round (`failed`, the recording's `BURST_REASK_FAILED`) -- the
-    recall's candidates stay in the pool either way.  One still unaccounted after it is the recording's failure
-    (`BURSTS_UNACCOUNTED`, discover)."""
-    from src.autoslice.semantic_candidate_selector import LlmCallError   # the recall's answer that cannot be read
+def _reask_clues(doc: Recall, cues: Sequence[SourceCue] | None, directory: Path, *, ask: Callable[[str], str],
+                 selector: Selector | None, kinds: Sequence[str] = CLUE_KINDS) -> Recall:
+    """Re-ask about each unresolved clue of `kinds` alone. Only a failed call is retried in the next round."""
+    from src.autoslice.semantic_candidate_selector import LlmCallError
 
-    kept = doc.get("burst_reask") or {}
-    asked, no_lines = list(kept.get("asked") or []), list(kept.get("no_lines") or [])
-    todo = [b for b in doc.get("bursts") or [] if b["disposition"] == BURST_UNANSWERED and b["id"] not in asked]
+    def pending(kind: str) -> list[dict[str, Any]]:
+        kept: dict[str, Any] = doc.get(f"{kind[:-1]}_reask") or {}  # type: ignore[assignment]
+        done = [*(kept.get("asked") or []), *(kept.get("covered") or [])]
+        return [clue for clue in doc.get(kind) or []
+                if clue["disposition"] == BURST_UNANSWERED and clue["id"] not in done]
+
+    todo = {kind: clues for kind in kinds if (clues := pending(kind))}
     if not todo:
         return doc
     if cues is None:
@@ -409,32 +451,41 @@ def _reask_bursts(doc: Recall, cues: Sequence[SourceCue] | None, directory: Path
     focus = _focus(cues, _danmaku(directory))
     xml = directory / "source.xml"
     pool, known = list(doc["input_pool"]), {e["cid"] for e in doc["input_pool"]}
-    answers, failed = dict(kept.get("answers") or {}), {}
-    for burst in todo:
-        lo, hi = int(burst["start_ms"]) - BURST_REASK_BEFORE_MS, int(burst["end_ms"]) + BURST_HINT_AFTER_MS
-        near = [c for c in cues if c.source_end_ms > lo and c.source_start_ms < hi]
-        if not near:
-            asked.append(burst["id"])
-            no_lines.append(burst["id"])
-            continue
-        try:
-            found, diagnostics = (selector or default_selector())(
-                near, llm_call=ask, max_candidates=3, danmaku_hints=str(burst["hint"]),
-                danmaku_xml=xml if xml.exists() else None, **focus)
-        except (RecallCallError, LlmCallError) as exc:   # this burst's question, not the recall: its candidates stay
-            failed[burst["id"]] = f"{type(exc).__name__}: {str(exc)[:300]}"
-            continue
-        asked.append(burst["id"])
-        for candidate in found:
-            entry = _entry(candidate, doc["source"], diagnostics)
-            if entry["cid"] not in known and _holds(entry, burst):
-                pool.append(entry)
-                known.add(entry["cid"])
-        if burst["id"] in (diagnostics.get("burst_answers") or {}):
-            answers[burst["id"]] = diagnostics["burst_answers"][burst["id"]]
-    doc = Recall(**{**doc, "input_pool": pool})
-    doc["burst_reask"] = {"asked": asked, "answers": answers, "no_lines": no_lines, "failed": failed}  # type: ignore[typeddict-unknown-key]
-    return _settle_bursts(doc, directory)
+    for kind, clues in todo.items():
+        reask_key = f"{kind[:-1]}_reask"
+        kept = doc.get(reask_key) or {}
+        asked, no_lines = list(kept.get("asked") or []), list(kept.get("no_lines") or [])
+        covered = list(kept.get("covered") or [])
+        answers, failed = dict(kept.get("answers") or {}), {}
+        for clue in clues:                       # in the clues' own order (recording order); the pool grows as they are asked
+            clue_id = clue["id"]
+            if any(_holds(entry, clue, kind) for entry in pool):     # an earlier question of this round already brought one in
+                covered.append(clue_id)
+                continue
+            lo, hi = int(clue["start_ms"]) - CLUE_REASK_BEFORE_MS, int(clue["end_ms"]) + BURST_HINT_AFTER_MS
+            near = [c for c in cues if c.source_end_ms > lo and c.source_start_ms < hi]
+            if not near:
+                asked.append(clue_id)
+                no_lines.append(clue_id)
+                continue
+            hints = _clue_hints([clue], []) if kind == "bursts" else _clue_hints([], [clue])
+            try:
+                found, diagnostics = (selector or default_selector())(
+                    near, llm_call=ask, max_candidates=3, danmaku_xml=xml if xml.exists() else None,
+                    **hints, **focus)
+            except (RecallCallError, LlmCallError) as exc:
+                failed[clue_id] = f"{type(exc).__name__}: {str(exc)[:300]}"
+                continue
+            asked.append(clue_id)
+            for candidate in found:
+                entry = _entry(candidate, doc["source"], diagnostics)
+                if entry["cid"] not in known and _holds(entry, clue, kind):
+                    pool.append(entry)
+                    known.add(entry["cid"])
+            if answer := (diagnostics.get(f"{kind[:-1]}_answers") or {}).get(clue_id):
+                answers[clue_id] = answer
+        doc[reask_key] = {"asked": asked, "answers": answers, "no_lines": no_lines, "failed": failed, "covered": covered}
+    return _settle_clues(Recall(**{**doc, "input_pool": pool}), directory)
 
 
 def _with_draws(doc: Recall, prepared: Prepared, directory: Path, ask: core_draws.Ask,
@@ -587,13 +638,11 @@ def burst_swaps(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Ma
     return {"in": sorted(now - then), "out": sorted(then - now)}
 
 
-def burst_funnel(segments: Sequence[Mapping[str, Any]], pool: Sequence[Mapping[str, Any]], seating: Seating,
-                 made: set[str]) -> list[dict[str, Any]]:
-    """How far every danmaku burst of the day got: found, nominated (`IN_CANDIDATE`; else the model's word
-    `NOT_SELECTED` and its reason, or `UNANSWERED`), past the gates, seated, made (`made`: the cids of the clips that exist,
-    and of the candidates joined into them).  A burst several candidates hold goes as far as the furthest of them."""
-    seated = _seated_cids(seating)
-    why = {str(r["cid"]): r for r in seating.rejected}
+def clue_funnel(segments: Sequence[Mapping[str, Any]], pool: Sequence[Mapping[str, Any]], seating: Seating | None,
+                made: set[str], kind: str = "bursts") -> list[dict[str, Any]]:
+    """Report the furthest stage reached by each clue or the reason it was left out."""
+    seated = _seated_cids(seating) if seating is not None else set()
+    why = {str(r["cid"]): r for r in seating.rejected} if seating is not None else {}
 
     def reach(entry: Mapping[str, Any]) -> tuple[int, str, str]:
         cid = str(entry["cid"])
@@ -601,22 +650,30 @@ def burst_funnel(segments: Sequence[Mapping[str, Any]], pool: Sequence[Mapping[s
             return 4, BURST_MADE, ""
         if cid in seated:
             return 3, BURST_SEATED, ""
+        if seating is None:
+            return 0, BURST_IN_CANDIDATE, ""
         rejection = why.get(cid, {})
         past = rejection.get("reason") in (QUOTA_FULL, OVERLAPS_SEATED, SAME_TOPIC, EXTRA_SEAT_BELOW_SCORE)
         return (2 if past else 1), BURST_PAST_GATE if past else BURST_GATED, str(rejection.get("reason", ""))
 
     rows = []
     for rec in segments:
-        for burst in rec.get("bursts") or []:
-            row = {"segment": rec["name"], "id": burst["id"], "start_ms": burst["start_ms"], "end_ms": burst["end_ms"],
-                   "count": burst["count"], "stage": burst["disposition"], "cid": None, "why": burst.get("reason", "")}
-            holders = [e for e in pool if _span(e)[0] == rec["name"] and burst["id"] in (e.get("bursts") or [])]
-            if burst["disposition"] == BURST_IN_CANDIDATE and holders:
-                _, stage, reason = max(reach(e) for e in holders)
+        for clue in rec.get(kind) or []:
+            row = {"segment": rec["name"], "id": clue["id"], "start_ms": clue["start_ms"], "end_ms": clue["end_ms"],
+                   "stage": clue["disposition"], "cid": None, "why": clue.get("reason", "")}
+            if kind == "bursts":
+                row["count"] = clue["count"]
+            holders = [e for e in pool if _span(e)[0] == rec["name"] and any(
+                (held["id"] if kind == "beats" else held) == clue["id"] for held in e.get(kind, []))]
+            if clue["disposition"] == BURST_IN_CANDIDATE and holders:
                 best = max(holders, key=reach)
+                _, stage, reason = reach(best)
                 row.update(stage=stage, cid=best["cid"], why=reason)
             rows.append(row)
     return rows
+
+
+burst_funnel = clue_funnel  # The original burst-only callers use the default kind.
 
 
 def seat_day(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Mapping[str, Any]]) -> Seating:
