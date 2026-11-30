@@ -103,6 +103,14 @@ class TitleJudge(TypedDict):
     authorities: list[title_authority.SourceRecord]
     fallback_models: NotRequired[list[str]]
     owner_reading_error: NotRequired[str]
+    advice: NotRequired[list[str]]             # the writing runs' advisory failures (never a veto; quality_verdict)
+
+
+def advice_count(judge: Mapping[str, object] | None) -> int:
+    """How many advisory failures the writing runs of `judge` carry (title_authority.quality_verdict `advice`): among
+    candidates that pass both judges the one with fewer goes first (_choose_title)."""
+    rows = judge.get("quality") if isinstance(judge, Mapping) else None
+    return sum(len(r.get("advice") or []) for r in rows if isinstance(r, Mapping)) if isinstance(rows, list) else 0
 
 
 class TitleCandidate(TypedDict, total=False):
@@ -447,6 +455,8 @@ def _feedback_text(candidates: Sequence[TitleCandidate], coverage: LandingCovera
         judge = cand.get("judge") or cast(TitleJudge, {})
         if judge.get("overall") == "FAIL":
             reasons.append("判官（skill 第八节第 3 条）：" + "；".join(judge.get("fail_reasons") or []))
+        if judge.get("advice"):
+            reasons.append("写法建议（第八节第 4 条，不否决）：" + "；".join(judge.get("advice") or []))
         lines.append(f"候选 {i}（{cand.get('title', '')}）：" + ("；".join(reasons) if reasons else "通过"))
         if cand.get("pick"):
             lines.append(title_pick.feedback_line(cand["pick"]))
@@ -482,6 +492,7 @@ def title_judge(ctx: Ctx, call_id: str, track_lines: str, title: str, cover_line
     bound lane_rules concurrency.cpa); runs and records are reported in run order.  `facts=False` asks the writing
     judge alone (a published title a revision would keep, whose facts ONLINE_RECHECK reads); `writing=False` the fact
     judge alone (a rewritten cover text under a title already accepted)."""
+    title_authority.check_quality_template()   # a broken writing template stops here, before any request is paid
     prompt, sources = title_authority.judge_prompt(track_lines, title, cover_lines)
     owner_reading_error = ""
     if facts:  # the owner's own words on this manuscript: the fact judge takes the reading he states as given
@@ -523,12 +534,12 @@ def title_judge(ctx: Ctx, call_id: str, track_lines: str, title: str, cover_line
     def read(cid: str, record: CpaEvent, verdict: Callable[[object], title_authority.JudgeVerdict]) -> StepOutcome | None:
         if not _cpa_ok(record):
             return _fail("CPA_CALL_FAILED", record.get("stderr_tail", ""), cpa=cpa_calls)
-        try:
-            parsed = _json_from_text(record["response_text"])
-        except ValueError:
-            parsed = None
+        try:     # an answer that cannot be read as the judge's verdict is no conclusion: never a FAIL (60-title)
+            judged = verdict(_json_from_text(record["response_text"]))
+        except (ValueError, title_authority.UnreadableVerdict) as exc:
+            return _fail("CPA_CALL_FAILED", f"{cid}: 回包读不成判官的结论（{exc}），不记成过也不记成不过", cpa=cpa_calls)
         (quality if verdict is title_authority.quality_verdict else runs).append(
-            cast(JudgeRun, {**verdict(parsed), **judge_run_fallback(cid, record, fallback_models)}))
+            cast(JudgeRun, {**judged, **judge_run_fallback(cid, record, fallback_models)}))
         return None
 
     for (cid, _prompt, _run, verdict), record in zip(asks, records, strict=True):
@@ -558,6 +569,8 @@ def title_judge(ctx: Ctx, call_id: str, track_lines: str, title: str, cover_line
         out["owner_reading_error"] = owner_reading_error
     if fallback_models:
         out["fallback_models"] = fallback_models
+    if advice := list(dict.fromkeys(x for r in quality for x in (r.get("advice") or []))):
+        out["advice"] = advice
     return out
 
 
@@ -1056,7 +1069,9 @@ def _choose_title(rounds: Sequence[TitleRound]) -> tuple[TitleCandidate | None, 
     accepted = [c for c in ordered if c.get("accepted")]
     if accepted:
         prior = [c for c in accepted if c.get("prior_accepted")]
-        return (prior[0] if prior else accepted[0]), False
+        # of candidates already judged and passed, fewer advisory failures first, ties in the round's order (min keeps
+        # the first); no candidate is judged for this (a round's judging still stops at its first pass)
+        return (prior[0] if prior else min(accepted, key=lambda c: advice_count(c.get("judge")))), False
     return max(ordered, key=lambda c: (c["checks"]["score"], "judge" in c)), True
 
 

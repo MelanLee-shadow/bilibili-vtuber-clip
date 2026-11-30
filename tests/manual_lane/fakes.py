@@ -119,9 +119,9 @@ class InFlight:
 def root_commands(body: str) -> list[str]:
     """Commands inside the root watchdog, without its shell setup."""
     marker = " bash -c '"
-    prelude = 'trap "sleep $MANUAL_LANE_TRAP_SLEEP" TERM; set -a; set +a; export PYTHONDONTWRITEBYTECODE=1; '
+    prelude = 'set -a; set +a; export PYTHONDONTWRITEBYTECODE=1; '
     return [line.split(marker, 1)[1][:-1].removeprefix(prelude).replace("'\\''", "'")
-            for line in body.splitlines() if line.startswith("sudo -n timeout ") and marker in line]
+            for line in body.splitlines() if line.startswith("sudo -n /usr/bin/python3 ") and marker in line]
 
 
 class FakeRemote:

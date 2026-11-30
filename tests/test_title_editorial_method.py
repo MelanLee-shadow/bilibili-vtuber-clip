@@ -14,7 +14,9 @@ from src.autoslice import title_editorial_method, title_policy
 REPO = Path(__file__).resolve().parents[1]
 SRT = "1\n00:00:00,000 --> 00:00:02,000\n测试字幕\n"
 JUDGE_FILE_TEXT = "# 判官模板\n\n---\n@@RULES@@\n@@SUBTITLE@@\n"
-QUALITY_FILE_TEXT = "# 写法判官模板\n\n---\n@@RULES@@\n@@SUBTITLE@@\n@@TITLE@@\n"
+# the build refuses a writing template whose JSON line is missing (title_authority.quality_shape)
+QUALITY_JSON_LINE = '{"named": {"ok": true}, "last_clause": {"text": "", "whose": "host|others"}, "banned": {"x": ""}}'
+QUALITY_FILE_TEXT = "# 写法判官模板\n\n---\n@@RULES@@\n@@SUBTITLE@@\n@@TITLE@@\n" + QUALITY_JSON_LINE + "\n"
 
 
 def _prompt(**overrides):
@@ -80,7 +82,7 @@ def test_new_source_reaches_builder_and_offline_transport(tmp_path, monkeypatch)
     assert payload["quality_source"] == {
         "name": "new-skill/references/quality-judge-prompt.md", "path": "references/quality-judge-prompt.md",
         "sha256": hashlib.sha256((skill / "references/quality-judge-prompt.md").read_bytes()).hexdigest()}
-    assert payload["quality_template"] == "@@RULES@@\n@@SUBTITLE@@\n@@TITLE@@"
+    assert payload["quality_template"] == "@@RULES@@\n@@SUBTITLE@@\n@@TITLE@@\n" + QUALITY_JSON_LINE
     assert str(tmp_path) not in outputs[0].read_text(encoding="utf-8")
     monkeypatch.setattr(title_editorial_method, "TITLE_EDITORIAL_METHOD", outputs[0])
     assert title_editorial_method.load_title_editorial_method().sources[0].name == "new-skill/SKILL.md"

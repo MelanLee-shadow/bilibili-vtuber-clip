@@ -857,6 +857,7 @@ class _Progress:
     videos: dict[str, JsonMap]
     parts: dict[str, JsonMap]
     retry: frozenset[str]
+    reset_reason: str | None = None     # set when the progress file could not be read and the comparison starts over
 
     def record(self, bvid: str, item: JsonMap) -> None:
         """Save a finished candidate (its parts' transcripts are no longer needed), then count it."""
@@ -893,34 +894,102 @@ def _progress(path: Path | None, manifest_sha256: str | None, max_age_seconds: f
         raise ValueError('progress requires a manifest sha256')
     if max_age_seconds is None or not math.isfinite(max_age_seconds) or max_age_seconds <= 0:
         raise ValueError('progress requires a positive maximum age')
+    notes: list[str] = []
     if path.exists():
-        saved = json.loads(path.read_text(encoding='utf-8'))
-        if not isinstance(saved, dict) or not str(saved.get('schema', '')).startswith('external-recheck-progress.'):
-            raise ValueError('invalid recheck progress')
-        if saved.get('schema') == PROGRESS_SCHEMA and saved.get('manifest_sha256') == manifest_sha256:
-            rows, parts = saved.get('videos'), saved.get('parts')
-            if not isinstance(rows, dict) or any(not isinstance(v, dict) or v.get('bvid') != k for k, v in rows.items()):
-                raise ValueError('invalid recheck progress videos')
-            if not isinstance(parts, dict) or any(not isinstance(v, dict) for v in parts.values()):
-                raise ValueError('invalid recheck progress parts')
-            now = time.time()
-            keep: dict[str, JsonMap] = {}
-            retry: set[str] = set()
-            for bvid, row in cast(dict[str, JsonMap], rows).items():
-                # A proven full duplicate is never compared away again: a clip published later cannot make it less so.
-                proven = row.get('decision') == 'FULL_DUPLICATE'
-                stamp = row.get('compared_epoch')
-                if stamp is not None and (isinstance(stamp, bool) or not isinstance(stamp, (int, float))):
-                    raise ValueError('invalid recheck progress compared_epoch')
-                fresh = stamp is not None and 0 <= now - stamp <= max_age_seconds
-                unknown = row.get('decision') == 'UNKNOWN' and not row.get('excluded')
-                if proven or (fresh and not unknown):
-                    keep[bvid] = row
-                else:
-                    retry.add(bvid)
-            return _Progress(path, manifest_sha256, keep, cast(dict[str, JsonMap], parts), frozenset(retry))
+        try:
+            saved = json.loads(path.read_text(encoding='utf-8'))
+            if not isinstance(saved, dict) or not str(saved.get('schema', '')).startswith('external-recheck-progress.'):
+                raise ValueError('not a recheck progress file')
+        except ValueError as exc:
+            # Not progress at all: kept beside the old name for a look, and the comparison starts over (the same candidate
+            # would otherwise fail on every later run).
+            notes.append(f'进度文件不可读，已重来；原文件留在 {_set_aside(path)}：{exc}')
+        else:
+            kept = _read_progress(saved, manifest_sha256, max_age_seconds, notes)
+            if kept is not None:
+                return _Progress(path, manifest_sha256, *kept, reset_reason='；'.join(notes) or None)
     _save_progress(path, manifest_sha256, {}, {})
-    return _Progress(path, manifest_sha256, {}, {}, frozenset())
+    return _Progress(path, manifest_sha256, {}, {}, frozenset(), '；'.join(notes) or None)
+
+
+def _set_aside(path: Path) -> Path:
+    """Rename `path` to a name of its own in the same directory (a timestamp, a counter if that name exists)."""
+    stamp = dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    aside = path.with_name(f'{path.name}.unreadable-{stamp}')
+    counter = 1
+    while aside.exists():
+        counter += 1
+        aside = path.with_name(f'{path.name}.unreadable-{stamp}-{counter}')
+    path.rename(aside)
+    return aside
+
+
+def _row_error(bvid: str, row: Json) -> str | None:
+    """Why a saved row cannot be used, or None.  A row is judged by itself."""
+    if not isinstance(row, dict) or row.get('bvid') != bvid:
+        return 'row is not an object of this candidate'
+    if not isinstance(row.get('decision'), str):
+        return 'no decision'
+    if not (row.get('parts') is None or isinstance(row.get('parts'), list)):
+        return 'parts is not a list'
+    stamp = row.get('compared_epoch')
+    if stamp is not None and (isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or not math.isfinite(stamp)):
+        return 'invalid compared_epoch'
+    return None
+
+
+def _part_error(entry: Json) -> str | None:
+    cues = entry.get('cues') if isinstance(entry, dict) else None
+    if not isinstance(cues, list):
+        return 'no cues'
+    try:
+        for cue in cues:
+            _kept_cue(cue)
+    except ValueError as exc:
+        return f'invalid cue ({exc})'
+    return None
+
+
+def _read_progress(saved: JsonMap, manifest_sha256: str, max_age_seconds: float,
+                   notes: list[str]) -> tuple[dict[str, JsonMap], dict[str, JsonMap], frozenset[str]] | None:
+    """The saved rows still good, the kept transcripts, and the rows to compare again, of a file that parsed.  Progress of
+    another manifest or schema is nothing to keep (None).  Row by row: a row (or kept part) that cannot be used is dropped and named in
+    `notes`; a valid row stays, so a proven full duplicate is never lost to damage elsewhere in the file."""
+    if saved.get('schema') != PROGRESS_SCHEMA or saved.get('manifest_sha256') != manifest_sha256:
+        return None
+    rows, parts = saved.get('videos'), saved.get('parts')
+    if not isinstance(rows, dict):
+        notes.append('进度文件的 videos 不可读，已丢弃')
+        rows = {}
+    if not isinstance(parts, dict):
+        notes.append('进度文件的 parts 不可读，已丢弃')
+        parts = {}
+    now = time.time()
+    keep: dict[str, JsonMap] = {}
+    retry: set[str] = set()
+    for bvid, row in rows.items():
+        error = _row_error(bvid, row)
+        if error is not None:
+            notes.append(f'进度行 {bvid} 不可读已丢弃：{error}')
+            continue
+        row = cast(JsonMap, row)
+        # A proven full duplicate is never compared away again: a clip published later cannot make it less so.
+        proven = row.get('decision') == 'FULL_DUPLICATE'
+        stamp = row.get('compared_epoch')
+        fresh = stamp is not None and 0 <= now - cast(float, stamp) <= max_age_seconds
+        unknown = row.get('decision') == 'UNKNOWN' and not row.get('excluded')
+        if proven or (fresh and not unknown):
+            keep[bvid] = row
+        else:
+            retry.add(bvid)
+    kept_parts: dict[str, JsonMap] = {}
+    for key, entry in parts.items():
+        error = _part_error(entry)
+        if error is not None:
+            notes.append(f'已存的字幕片段 {key} 不可读已丢弃：{error}')
+        else:
+            kept_parts[key] = cast(JsonMap, entry)
+    return keep, kept_parts, frozenset(retry)
 
 
 def _save_progress(path: Path, manifest_sha256: str, videos: dict[str, JsonMap], parts: dict[str, JsonMap]) -> None:
@@ -962,6 +1031,8 @@ def _unfinished(package: Package, progress: _Progress, *, search_status: str, co
                        'reason': 'FULL_DUPLICATE_PROVEN_BEFORE_THE_TIME_LIMIT'})
     else:
         result.update({'decision': 'INCOMPLETE', 'block_upload': True})
+    if progress.reset_reason is not None:
+        result['progress_reset'] = progress.reset_reason
     if stalled is not None:
         result['stalled_part'] = cast(Json, stalled)
         result['summary'] = (f"{stalled['bvid']} part {stalled['part']} (cid {stalled['cid']}) alone used the whole time limit "
@@ -1233,4 +1304,5 @@ def check(package: Package, api: PublicBilibili, *, max_videos: int = 20,
         'searches': searches, 'videos': videos, 'discovered_videos': len(discovered), 'off_topic_results': off_topic,
         'videos_truncated': truncated,
         'scope': 'bounded public search; not an exhaustive inventory or upload authorization',
+        **({'progress_reset': progress.reset_reason} if progress.reset_reason is not None else {}),
     }
