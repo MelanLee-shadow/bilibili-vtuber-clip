@@ -82,6 +82,35 @@ def test_fused_adjacent_syllables_with_blur_hint_names(heard, name):
     assert name_match.near_names(heard, [(name, ())]) == [name]
 
 
+@pytest.mark.parametrize("heard", ["刘莎", "六沙", "李斗沙"])
+def test_fused_pair_keeps_the_first_syllables_glide(heard):
+    """li+dou is said liu: initial(first) + glide(first) + final(second)."""
+    assert name_match.near_names(heard, [("李豆沙", ())]) == ["李豆沙"]
+
+
+def test_fused_pair_with_glide_stays_behind_the_common_word_and_syllable_guards():
+    assert name_match.near_names("流沙", [("李豆沙", ())]) == []      # a lexical word, as 新加坡国立大学 is
+    assert name_match.near_names("知道", [("李豆沙", ())]) == []
+    assert name_match.near_names("刘若莎", [("李豆沙", ())]) == []    # same length: three syllables liu-ruo-sha are not li-dou-sha
+
+
+@pytest.mark.parametrize("first, second, fused", [
+    ("li", "dou", "liu"), ("du", "ei", "dui"), ("du", "en", "dun"), ("di", "en", "din"), ("li", "eng", "ling"),
+    ("ji", "ou", "jiu"), ("ju", "en", "jun"), ("xu", "e", "xue"), ("nv", "e", "nve"), ("li", "an", "lian"),
+    ("shi", "ou", ""),          # the i of shi is the apical vowel, no glide
+    ("li", "duan", ""),         # the second final has its glide already
+    ("yi", "ou", ""),           # y/w already are the glide
+])
+def test_glide_fuse_follows_the_pinyin_spelling_rules(first, second, fused):
+    assert name_match._glide_fuse(first, second) == fused
+    assert not fused or fused in name_match.valid_syllables()
+
+
+def test_glide_fuse_shapes_that_are_no_syllable_are_left_to_the_valid_syllable_check():
+    assert name_match._glide_fuse("li", "dong") == "liong" and "liong" not in name_match.valid_syllables()
+    assert ("liong", "sha") not in name_match._drop_fuse_keys("李东沙")
+
+
 def test_short_names_and_split_han_names_do_not_get_drop_or_fuse_tolerance():
     assert name_match.near_names("起乐", [("绮罗", ())]) == []
     assert name_match.near_names("大", [("大璃", ())]) == []

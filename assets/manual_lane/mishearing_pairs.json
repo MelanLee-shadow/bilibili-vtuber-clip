@@ -226,6 +226,24 @@
    "conflicts": []
   },
   {
+   "misheard": "Shally だよ",
+   "standard": "小李だよ",
+   "evidence": [
+    {
+     "source": "assets/lidousha/entity_confusables.json",
+     "pointer": "/groups/18/entities/0/surfaces/5",
+     "origin": "entity_confusables",
+     "scope": {
+      "kind": "context",
+      "description": "自我介绍候选（李豆沙用日语自称「小李だよ」，意为“是小李哦”），仅在自我介绍处、逐处由声音和语境定，不全局替换。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 5–6 句，最终字幕「晚上好，是我，今天非常有精神的小李だよ」，各家对这几个音的识别：必剪「小林大勇」、剪映「小安利大有啊」、MAI 整片「小李大友」、MOSS 整片「小李大勇」、MAI 窗口「チャリだよ。」、Gemini 3.8 窗口「Shally だよ」。"
+     },
+     "authority": "自我介绍候选（李豆沙用日语自称「小李だよ」，意为“是小李哦”），仅在自我介绍处、逐处由声音和语境定，不全局替换。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 5–6 句，最终字幕「晚上好，是我，今天非常有精神的小李だよ」，各家对这几个音的识别：必剪「小林大勇」、剪映「小安利大有啊」、MAI 整片「小李大友」、MOSS 整片「小李大勇」、MAI 窗口「チャリだよ。」、Gemini 3.8 窗口「Shally だよ」。"
+    }
+   ],
+   "formal_matches": [],
+   "conflicts": []
+  },
+  {
    "misheard": "kimo 熊",
    "standard": "kmx",
    "evidence": [
@@ -292,6 +310,24 @@
       "description": "Distinct BanG Dream characters. Resolve 立希 versus Saki/祥子 from actual syllables, not franchise membership alone. 2026-07-14 kmx先例推广：文本已是规范形+音频拿不准(含断供)→保留不阻塞；误听面(梦现代/母鸡卡/木子卡等)UNCERTAIN 照旧阻塞——两组规范形间无互误听方向(音节差异大)。"
      },
      "authority": "Distinct BanG Dream characters. Resolve 立希 versus Saki/祥子 from actual syllables, not franchise membership alone. 2026-07-14 kmx先例推广：文本已是规范形+音频拿不准(含断供)→保留不阻塞；误听面(梦现代/母鸡卡/木子卡等)UNCERTAIN 照旧阻塞——两组规范形间无互误听方向(音节差异大)。"
+    }
+   ],
+   "formal_matches": [],
+   "conflicts": []
+  },
+  {
+   "misheard": "チャリだよ",
+   "standard": "小李だよ",
+   "evidence": [
+    {
+     "source": "assets/lidousha/entity_confusables.json",
+     "pointer": "/groups/18/entities/0/surfaces/4",
+     "origin": "entity_confusables",
+     "scope": {
+      "kind": "context",
+      "description": "自我介绍候选（李豆沙用日语自称「小李だよ」，意为“是小李哦”），仅在自我介绍处、逐处由声音和语境定，不全局替换。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 5–6 句，最终字幕「晚上好，是我，今天非常有精神的小李だよ」，各家对这几个音的识别：必剪「小林大勇」、剪映「小安利大有啊」、MAI 整片「小李大友」、MOSS 整片「小李大勇」、MAI 窗口「チャリだよ。」、Gemini 3.8 窗口「Shally だよ」。"
+     },
+     "authority": "自我介绍候选（李豆沙用日语自称「小李だよ」，意为“是小李哦”），仅在自我介绍处、逐处由声音和语境定，不全局替换。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 5–6 句，最终字幕「晚上好，是我，今天非常有精神的小李だよ」，各家对这几个音的识别：必剪「小林大勇」、剪映「小安利大有啊」、MAI 整片「小李大友」、MOSS 整片「小李大勇」、MAI 窗口「チャリだよ。」、Gemini 3.8 窗口「Shally だよ」。"
     }
    ],
    "formal_matches": [],
@@ -479,6 +515,42 @@
       "description": "公开规则：南町在本场联动中可称大N或小N，连续混合专名为南町nightin。大恩老师/大卫老师/大黄老师/邓老师是高风险近音候选，只触发逐 mention 音频复核；不得把大恩大德、滴水之恩等普通短语全局替换。"
      },
      "authority": "公开规则：南町在本场联动中可称大N或小N，连续混合专名为南町nightin。大恩老师/大卫老师/大黄老师/邓老师是高风险近音候选，只触发逐 mention 音频复核；不得把大恩大德、滴水之恩等普通短语全局替换。"
+    }
+   ],
+   "formal_matches": [],
+   "conflicts": []
+  },
+  {
+   "misheard": "又熊",
+   "standard": "有熊",
+   "evidence": [
+    {
+     "source": "assets/lidousha/entity_confusables.json",
+     "pointer": "/groups/19/entities/0/surfaces/1",
+     "origin": "entity_confusables",
+     "scope": {
+      "kind": "context",
+      "description": "招呼观众的常见话语候选（开场「熊在吗」「有熊吗」「有熊，有熊」），仅在开场或招呼观众处、逐处由声音和语境定，不全局替换（别处的「幼熊」可能就是幼熊）。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 8 句最终字幕「有熊，有熊」，前两句是「熊在吗」「有熊吗」；各家对这句的识别：必剪「又熊哟熊」、剪映「幼熊幼熊」、Gemini 直听「幼熊，幼熊」「幼熊！幼熊你好」。"
+     },
+     "authority": "招呼观众的常见话语候选（开场「熊在吗」「有熊吗」「有熊，有熊」），仅在开场或招呼观众处、逐处由声音和语境定，不全局替换（别处的「幼熊」可能就是幼熊）。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 8 句最终字幕「有熊，有熊」，前两句是「熊在吗」「有熊吗」；各家对这句的识别：必剪「又熊哟熊」、剪映「幼熊幼熊」、Gemini 直听「幼熊，幼熊」「幼熊！幼熊你好」。"
+    }
+   ],
+   "formal_matches": [],
+   "conflicts": []
+  },
+  {
+   "misheard": "哟熊",
+   "standard": "有熊",
+   "evidence": [
+    {
+     "source": "assets/lidousha/entity_confusables.json",
+     "pointer": "/groups/19/entities/0/surfaces/2",
+     "origin": "entity_confusables",
+     "scope": {
+      "kind": "context",
+      "description": "招呼观众的常见话语候选（开场「熊在吗」「有熊吗」「有熊，有熊」），仅在开场或招呼观众处、逐处由声音和语境定，不全局替换（别处的「幼熊」可能就是幼熊）。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 8 句最终字幕「有熊，有熊」，前两句是「熊在吗」「有熊吗」；各家对这句的识别：必剪「又熊哟熊」、剪映「幼熊幼熊」、Gemini 直听「幼熊，幼熊」「幼熊！幼熊你好」。"
+     },
+     "authority": "招呼观众的常见话语候选（开场「熊在吗」「有熊吗」「有熊，有熊」），仅在开场或招呼观众处、逐处由声音和语境定，不全局替换（别处的「幼熊」可能就是幼熊）。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 8 句最终字幕「有熊，有熊」，前两句是「熊在吗」「有熊吗」；各家对这句的识别：必剪「又熊哟熊」、剪映「幼熊幼熊」、Gemini 直听「幼熊，幼熊」「幼熊！幼熊你好」。"
     }
    ],
    "formal_matches": [],
@@ -689,6 +761,78 @@
    "conflicts": []
   },
   {
+   "misheard": "小安利大有啊",
+   "standard": "小李だよ",
+   "evidence": [
+    {
+     "source": "assets/lidousha/entity_confusables.json",
+     "pointer": "/groups/18/entities/0/surfaces/1",
+     "origin": "entity_confusables",
+     "scope": {
+      "kind": "context",
+      "description": "自我介绍候选（李豆沙用日语自称「小李だよ」，意为“是小李哦”），仅在自我介绍处、逐处由声音和语境定，不全局替换。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 5–6 句，最终字幕「晚上好，是我，今天非常有精神的小李だよ」，各家对这几个音的识别：必剪「小林大勇」、剪映「小安利大有啊」、MAI 整片「小李大友」、MOSS 整片「小李大勇」、MAI 窗口「チャリだよ。」、Gemini 3.8 窗口「Shally だよ」。"
+     },
+     "authority": "自我介绍候选（李豆沙用日语自称「小李だよ」，意为“是小李哦”），仅在自我介绍处、逐处由声音和语境定，不全局替换。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 5–6 句，最终字幕「晚上好，是我，今天非常有精神的小李だよ」，各家对这几个音的识别：必剪「小林大勇」、剪映「小安利大有啊」、MAI 整片「小李大友」、MOSS 整片「小李大勇」、MAI 窗口「チャリだよ。」、Gemini 3.8 窗口「Shally だよ」。"
+    }
+   ],
+   "formal_matches": [],
+   "conflicts": []
+  },
+  {
+   "misheard": "小李大勇",
+   "standard": "小李だよ",
+   "evidence": [
+    {
+     "source": "assets/lidousha/entity_confusables.json",
+     "pointer": "/groups/18/entities/0/surfaces/3",
+     "origin": "entity_confusables",
+     "scope": {
+      "kind": "context",
+      "description": "自我介绍候选（李豆沙用日语自称「小李だよ」，意为“是小李哦”），仅在自我介绍处、逐处由声音和语境定，不全局替换。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 5–6 句，最终字幕「晚上好，是我，今天非常有精神的小李だよ」，各家对这几个音的识别：必剪「小林大勇」、剪映「小安利大有啊」、MAI 整片「小李大友」、MOSS 整片「小李大勇」、MAI 窗口「チャリだよ。」、Gemini 3.8 窗口「Shally だよ」。"
+     },
+     "authority": "自我介绍候选（李豆沙用日语自称「小李だよ」，意为“是小李哦”），仅在自我介绍处、逐处由声音和语境定，不全局替换。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 5–6 句，最终字幕「晚上好，是我，今天非常有精神的小李だよ」，各家对这几个音的识别：必剪「小林大勇」、剪映「小安利大有啊」、MAI 整片「小李大友」、MOSS 整片「小李大勇」、MAI 窗口「チャリだよ。」、Gemini 3.8 窗口「Shally だよ」。"
+    }
+   ],
+   "formal_matches": [],
+   "conflicts": []
+  },
+  {
+   "misheard": "小李大友",
+   "standard": "小李だよ",
+   "evidence": [
+    {
+     "source": "assets/lidousha/entity_confusables.json",
+     "pointer": "/groups/18/entities/0/surfaces/2",
+     "origin": "entity_confusables",
+     "scope": {
+      "kind": "context",
+      "description": "自我介绍候选（李豆沙用日语自称「小李だよ」，意为“是小李哦”），仅在自我介绍处、逐处由声音和语境定，不全局替换。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 5–6 句，最终字幕「晚上好，是我，今天非常有精神的小李だよ」，各家对这几个音的识别：必剪「小林大勇」、剪映「小安利大有啊」、MAI 整片「小李大友」、MOSS 整片「小李大勇」、MAI 窗口「チャリだよ。」、Gemini 3.8 窗口「Shally だよ」。"
+     },
+     "authority": "自我介绍候选（李豆沙用日语自称「小李だよ」，意为“是小李哦”），仅在自我介绍处、逐处由声音和语境定，不全局替换。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 5–6 句，最终字幕「晚上好，是我，今天非常有精神的小李だよ」，各家对这几个音的识别：必剪「小林大勇」、剪映「小安利大有啊」、MAI 整片「小李大友」、MOSS 整片「小李大勇」、MAI 窗口「チャリだよ。」、Gemini 3.8 窗口「Shally だよ」。"
+    }
+   ],
+   "formal_matches": [],
+   "conflicts": []
+  },
+  {
+   "misheard": "小林大勇",
+   "standard": "小李だよ",
+   "evidence": [
+    {
+     "source": "assets/lidousha/entity_confusables.json",
+     "pointer": "/groups/18/entities/0/surfaces/0",
+     "origin": "entity_confusables",
+     "scope": {
+      "kind": "context",
+      "description": "自我介绍候选（李豆沙用日语自称「小李だよ」，意为“是小李哦”），仅在自我介绍处、逐处由声音和语境定，不全局替换。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 5–6 句，最终字幕「晚上好，是我，今天非常有精神的小李だよ」，各家对这几个音的识别：必剪「小林大勇」、剪映「小安利大有啊」、MAI 整片「小李大友」、MOSS 整片「小李大勇」、MAI 窗口「チャリだよ。」、Gemini 3.8 窗口「Shally だよ」。"
+     },
+     "authority": "自我介绍候选（李豆沙用日语自称「小李だよ」，意为“是小李哦”），仅在自我介绍处、逐处由声音和语境定，不全局替换。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 5–6 句，最终字幕「晚上好，是我，今天非常有精神的小李だよ」，各家对这几个音的识别：必剪「小林大勇」、剪映「小安利大有啊」、MAI 整片「小李大友」、MOSS 整片「小李大勇」、MAI 窗口「チャリだよ。」、Gemini 3.8 窗口「Shally だよ」。"
+    }
+   ],
+   "formal_matches": [],
+   "conflicts": []
+  },
+  {
    "misheard": "小雨",
    "standard": "小李",
    "evidence": [
@@ -719,6 +863,24 @@
       "description": "HimeHina 双人组（公开规则裁定，auto_134819_346_505 结婚照切片实案）：中文全名写田中姬/铃木雏，改姓玩笑混合名「田中雏」按玩笑保留不得纠正回铃木雏；罗马音单称写 Hime/Hina 首字母大写，站位语境 Hime1/Hina1。误听面（提美/黑妹/希娜/金娜/黑那/田中基/田中楚）只作方向候选，逐处须本句音频仲裁成立才按 canonical 改写；音频不确定时规范形保留、误听面照旧阻塞。"
      },
      "authority": "HimeHina 双人组（公开规则裁定，auto_134819_346_505 结婚照切片实案）：中文全名写田中姬/铃木雏，改姓玩笑混合名「田中雏」按玩笑保留不得纠正回铃木雏；罗马音单称写 Hime/Hina 首字母大写，站位语境 Hime1/Hina1。误听面（提美/黑妹/希娜/金娜/黑那/田中基/田中楚）只作方向候选，逐处须本句音频仲裁成立才按 canonical 改写；音频不确定时规范形保留、误听面照旧阻塞。"
+    }
+   ],
+   "formal_matches": [],
+   "conflicts": []
+  },
+  {
+   "misheard": "幼熊",
+   "standard": "有熊",
+   "evidence": [
+    {
+     "source": "assets/lidousha/entity_confusables.json",
+     "pointer": "/groups/19/entities/0/surfaces/0",
+     "origin": "entity_confusables",
+     "scope": {
+      "kind": "context",
+      "description": "招呼观众的常见话语候选（开场「熊在吗」「有熊吗」「有熊，有熊」），仅在开场或招呼观众处、逐处由声音和语境定，不全局替换（别处的「幼熊」可能就是幼熊）。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 8 句最终字幕「有熊，有熊」，前两句是「熊在吗」「有熊吗」；各家对这句的识别：必剪「又熊哟熊」、剪映「幼熊幼熊」、Gemini 直听「幼熊，幼熊」「幼熊！幼熊你好」。"
+     },
+     "authority": "招呼观众的常见话语候选（开场「熊在吗」「有熊吗」「有熊，有熊」），仅在开场或招呼观众处、逐处由声音和语境定，不全局替换（别处的「幼熊」可能就是幼熊）。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 8 句最终字幕「有熊，有熊」，前两句是「熊在吗」「有熊吗」；各家对这句的识别：必剪「又熊哟熊」、剪映「幼熊幼熊」、Gemini 直听「幼熊，幼熊」「幼熊！幼熊你好」。"
     }
    ],
    "formal_matches": [],

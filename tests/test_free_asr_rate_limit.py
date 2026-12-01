@@ -110,3 +110,66 @@ def test_task_failures_stop_after_the_task_tries(bcut):
     with pytest.raises(fac.AsrError, match="bcut task failed: bad audio"):
         _run()
     assert asked.count("task") == fac.BCUT_TASK_TRIES
+
+
+def _jianying_answers(monkeypatch):
+    answer = {"utterances": [{"start_time": 1000, "end_time": 2000, "transcript": "示例转写"}]}
+    monkeypatch.setitem(fac.PROVIDERS, "jianying", lambda sound, **_kw: dict(answer))
+
+
+def test_a_throttled_bcut_does_not_hold_a_call_that_has_a_time_limit_from_the_next_recogniser(bcut, monkeypatch):
+    clock, script, _asked = bcut
+    _jianying_answers(monkeypatch)
+    script["task/result"] = [412]                       # bcut says "too many" every time it is asked
+    result = fac.transcribe(b"audio", "auto", poll_interval=0.0, log=lambda *_: None, budget_s=120.0)
+    assert result["provider"] == "jianying"
+    assert clock.t - 1_000_000.0 <= 120.0               # the waits that would not fit were not slept at all
+    assert not fac._until.get()                         # the limit does not leak into the next call
+
+
+def test_a_call_that_has_a_time_limit_and_no_answer_in_it_says_so(bcut, monkeypatch):
+    _clock, script, _asked = bcut
+    monkeypatch.setitem(fac.PROVIDERS, "jianying", lambda sound, **_kw: (_ for _ in ()).throw(fac.AsrError("down")))
+    script["task/result"] = [412]
+    with pytest.raises(fac.AsrBudgetExhausted):
+        fac.transcribe(b"audio", "auto", poll_interval=0.0, log=lambda *_: None, budget_s=60.0)
+    fac.COOLDOWN_FILE.unlink()
+    script["task/result"] = [400]                       # a refusal that has nothing to do with time stays a plain failure
+    with pytest.raises(fac.AsrError) as plain:
+        fac.transcribe(b"audio", "auto", poll_interval=0.0, log=lambda *_: None, budget_s=60.0)
+    assert not isinstance(plain.value, fac.AsrBudgetExhausted)
+
+
+def test_without_a_time_limit_a_throttled_bcut_is_still_waited_out(bcut, monkeypatch):
+    clock, script, _asked = bcut
+    _jianying_answers(monkeypatch)
+    script["task/result"] = [412] * 5 + [{"code": 0, "data": {"state": 4, "result": RESULT}}]
+    assert fac.transcribe(b"audio", "auto", poll_interval=0.0, log=lambda *_: None)["provider"] == "bcut"
+    assert sum(clock.slept) == 465.0
+
+
+def test_the_public_audio_check_gives_each_recogniser_its_own_time_and_moves_on(bcut, monkeypatch, tmp_path):
+    """11-30: a throttled bcut kept one part of a duplicate check busy for the whole 900 s round (waits of up to 300 s,
+    each request allowed 1500 s of them) while jianying, the next recogniser, was never asked."""
+    import subprocess
+    import datetime as dt
+    import src.autoslice.external_duplicate_check as module
+    from src.autoslice.timely_term_crawler import CachedResponse
+
+    clock, script, _asked = bcut
+    _jianying_answers(monkeypatch)
+    script["task/result"] = [412]
+    now = dt.datetime(2026, 11, 30, tzinfo=dt.timezone.utc)
+
+    class Api:
+        def __init__(self):
+            self.now = now
+
+        def audio_url(self, bvid, cid):
+            return "https://a.bilivideo.com/audio.m4s"
+
+    monkeypatch.setattr(module.BoundedHttpClient, "fetch", lambda *a, **k: CachedResponse(b"audio", "audio/mp4", now))
+    monkeypatch.setattr(module.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess([], 0, stdout=b"mp3"))
+    cues, receipt = module.PublicAudioASR(work_dir=tmp_path).transcribe(Api(), "BV1000000001", 98765)
+    assert receipt["status"] == "TRANSCRIBED" and receipt["provider"] == "jianying" and len(cues) == 1
+    assert clock.t - 1_000_000.0 <= 240.0, clock.t - 1_000_000.0    # two recognisers, 120 s each at most
