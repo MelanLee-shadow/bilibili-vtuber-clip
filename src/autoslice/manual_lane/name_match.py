@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Literal, TypedDict, cast
 
 from ..acoustic_pinyin import phrase_words, text_pinyin_tokens, valid_syllables
 from ..channel_profile import ChannelProfileError
-from . import channel
+from . import channel, syllable_confusion
 from .config import unknown_participant
 from .lane_rules import rules
 
@@ -337,29 +337,87 @@ def _spelled_out(text: str, spelling: str) -> bool:
     return False
 
 
+_APICAL_INITIALS = ("zh", "ch", "sh", "r", "z", "c", "s")   # their final i is the apical vowel, not a glide
+_GLIDE_SPELLING = (("iou", "iu"), ("uei", "ui"), ("uen", "un"), ("ien", "in"), ("ieng", "ing"))
+
+
+def _glide_fuse(first: str, second: str) -> str:
+    """The syllable a fast pair of syllables is heard as when the second one's final follows the first one's glide:
+    initial(first) + glide(first) + final(second), li+dou -> l+i+ou -> liu.  The glide is the i/u/ü that is, or opens, the
+    final of `first`; `second` must carry no glide of its own.  Spelled by the pinyin rules (iou -> iu, uei -> ui, uen -> un,
+    ien -> in).  '' when there is no such syllable shape (checked by the caller against the valid ones)."""
+    ini1, ini2 = _initial(first), _initial(second)
+    if not ini1 or ini1 in ("y", "w") or ini2 in ("y", "w"):
+        return ""
+    fin1, fin2 = first[len(ini1):], second[len(ini2):]
+    if fin1[:1] not in ("i", "u", "v") or fin2[:1] in ("", "i", "u", "v"):
+        return ""
+    if fin1 == "i" and ini1 in _APICAL_INITIALS:
+        return ""
+    final = fin1[0] + fin2           # after j/q/x the written u is the ü glide: the spelling rules below need no case
+    for long, short in _GLIDE_SPELLING:
+        if final == long:
+            final = short
+    return ini1 + final
+
+
 @lru_cache(maxsize=4096)
-def _drop_fuse_keys(han: str) -> frozenset[tuple[str, ...]]:
-    """Blurred keys formed by dropping one syllable (interior only for 3-syllable names, any position for 4+) or
-    fusing two adjacent syllables (initial(s1)+final(s2) when valid, or s1 alone when s2 starts with a vowel)."""
+def _variant_raws(han: str) -> frozenset[tuple[str, ...]]:
+    """Unblurred pinyin of the ways a name of three or more syllables is said short: one syllable dropped (interior only for
+    3-syllable names, any position for 4+) or two adjacent ones fused (initial(s1)+final(s2) when valid,
+    initial(s1)+glide(s1)+final(s2) when valid, or s1 alone when s2 starts with a vowel)."""
     raw = raw_pinyin(han)
     if raw is None or len(raw) < 3:
         return frozenset()
-    blur = tuple(_blur(s) for s in raw)
-    keys: set[tuple[str, ...]] = set()
-    drop_positions = range(len(blur)) if len(blur) >= 4 else range(1, len(blur) - 1)
+    variants: set[tuple[str, ...]] = set()
+    drop_positions = range(len(raw)) if len(raw) >= 4 else range(1, len(raw) - 1)
     for i in drop_positions:
-        keys.add(blur[:i] + blur[i + 1:])
+        variants.add(raw[:i] + raw[i + 1:])
     valid = valid_syllables()
     for i in range(len(raw) - 1):
         ini1 = _initial(raw[i])
         ini2 = _initial(raw[i + 1])
         fin2 = raw[i + 1][len(ini2):]
         if ini1 and (ini1 + fin2) in valid:
-            keys.add(blur[:i] + (_blur(ini1 + fin2),) + blur[i + 2:])
+            variants.add(raw[:i] + (ini1 + fin2,) + raw[i + 2:])
         if ini2 == "":
-            keys.add(blur[:i] + (blur[i],) + blur[i + 2:])
-    keys.discard(blur)
-    return frozenset(keys)
+            variants.add(raw[:i] + (raw[i],) + raw[i + 2:])
+        glided = _glide_fuse(raw[i], raw[i + 1])
+        if glided and glided in valid and glided != raw[i]:
+            variants.add(raw[:i] + (glided,) + raw[i + 2:])
+    return frozenset(variants)
+
+
+@lru_cache(maxsize=4096)
+def _drop_fuse_keys(han: str) -> frozenset[tuple[str, ...]]:
+    """Blurred keys of the shortened ways a name is said (`_variant_raws`)."""
+    return frozenset(tuple(_blur(s) for s in variant) for variant in _variant_raws(han))
+
+
+@lru_cache(maxsize=4096)
+def _substitution_index(han: str) -> dict[tuple[str | None, ...], frozenset[str]]:
+    """For the name, its full pinyin and each shortened way (`_variant_raws`): every blurred syllable run with one
+    position left open (None) -> the name's unblurred syllables that stand at the open position."""
+    raw = raw_pinyin(han)
+    if raw is None:
+        return {}
+    index: dict[tuple[str | None, ...], set[str]] = {}
+    for variant in (raw, *_variant_raws(han)):
+        blurred = tuple(_blur(s) for s in variant)
+        for k, syllable in enumerate(variant):
+            index.setdefault((*blurred[:k], None, *blurred[k + 1:]), set()).add(syllable)
+    return {key: frozenset(syllables) for key, syllables in index.items()}
+
+
+def _one_syllable_off(index: dict[tuple[str | None, ...], frozenset[str]], blurred: Sequence[str],
+                      heard: Sequence[str], confusion: syllable_confusion.SyllableConfusion) -> bool:
+    """True when a way of saying the name (`index`) has exactly one syllable that this run (blurred and unblurred pinyin)
+    does not say, and the learned cost of hearing that run's syllable for the name's is within the threshold."""
+    for k, syllable in enumerate(heard):
+        for wanted in index.get((*blurred[:k], None, *blurred[k + 1:]), ()):
+            if _blur(wanted) != blurred[k] and confusion.close(wanted, syllable):
+                return True
+    return False
 
 
 def _is_common_word_span(span: str) -> bool:
@@ -424,10 +482,12 @@ def near_name_candidates(text: str, names: Sequence[tuple[str, tuple[str, ...]]]
     written_words = {w_han for w_han, _ in written_owners}
     raw_runs = list(dict.fromkeys((*_HAN.findall(text), *_HAN.findall(_MARKS.sub("", text)))))
     runs: list[tuple[str, list[str]]] = []
+    run_syllables: list[list[str]] = []      # the same runs' unblurred pinyin
     for run in raw_runs:
-        got = _pinyin(run)
-        if len(got) == len(run):
-            runs.append((run, got))
+        syllables = text_pinyin_tokens(run) or []
+        if len(syllables) == len(run):
+            runs.append((run, [_blur(t) for t in syllables]))
+            run_syllables.append(syllables)
     run_positions = [(_written_positions(run, written_words) if written_words else {}) for run, _ in runs]
 
     def _record(name: str, is_weak_spelling: bool) -> None:
@@ -462,6 +522,7 @@ def near_name_candidates(text: str, names: Sequence[tuple[str, tuple[str, ...]]]
                 break
             if name in seen_hits:
                 break
+    confusion = syllable_confusion.model()
     for spelling, name in spellings:
         if name in seen_hits:
             continue
@@ -472,24 +533,27 @@ def near_name_candidates(text: str, names: Sequence[tuple[str, tuple[str, ...]]]
         if not keys:
             continue
         is_weak = (name, spelling) in weak_set
-        width = len(han) - 1
-        for (run, got), positions in zip(runs, run_positions, strict=True):
-            if len(run) < width:
-                continue
+        substitutions = {} if is_weak else _substitution_index(han)   # a roster's hundreds of names would each add windows
+        for (run, got), syllables, positions in zip(runs, run_syllables, run_positions, strict=True):
             pos_map = positions
             if han in run and han not in pos_map:
                 pos_map = {**positions, **_written_positions(run, (han,))}
             cov = _covered_indices(pos_map, written_owners, name, len(han), extra_han=han) if pos_map else set()
-            for i in range(len(run) - width + 1):
-                if tuple(got[i:i + width]) not in keys:
-                    continue
-                if cov and any(pos in cov for pos in range(i, i + width)):
-                    continue
-                span = run[i:i + width]
-                if _is_common_word_span(span):
-                    continue
-                _record(name, is_weak)
-                break
+            for width in (len(han) - 1, len(han)) if substitutions else (len(han) - 1,):   # said short, or whole with one syllable changed
+                for i in range(len(run) - width + 1):
+                    window = tuple(got[i:i + width])
+                    if not (width < len(han) and window in keys) and not (
+                            substitutions and _one_syllable_off(substitutions, window, syllables[i:i + width], confusion)):
+                        continue
+                    if cov and any(pos in cov for pos in range(i, i + width)):
+                        continue
+                    span = run[i:i + width]
+                    if _is_common_word_span(span):
+                        continue
+                    _record(name, is_weak)
+                    break
+                if name in seen_hits:
+                    break
             if name in seen_hits:
                 break
     return hits
@@ -497,7 +561,8 @@ def near_name_candidates(text: str, names: Sequence[tuple[str, tuple[str, ...]]]
 
 def near_names(text: str, names: Sequence[tuple[str, tuple[str, ...]]]) -> list[str]:
     """Names whose Chinese part (two or more characters) the sentence says in other characters, 3+ syllable Chinese
-    names with one dropped or two adjacent fused syllables, and Latin-only names sounded out in Chinese characters."""
+    names with one dropped or two adjacent fused syllables or one syllable heard as a learned near sound
+    (syllable_confusion), and Latin-only names sounded out in Chinese characters."""
     return [c["name"] for c in near_name_candidates(text, names)]
 
 

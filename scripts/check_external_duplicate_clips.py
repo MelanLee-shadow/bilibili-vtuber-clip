@@ -69,7 +69,7 @@ def main() -> int:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     fields = ('candidate_id', 'search_status', 'decision', 'block_upload', 'completed_count', 'remaining_count',
-              'completed_parts', 'stalled_part', 'progress_reset')
+              'completed_parts', 'stalled_part', 'unfinished_parts', 'progress_reset')
     print(json.dumps({k: result[k] for k in fields if k in result}, ensure_ascii=False))
     if not result['complete']:
         return 9

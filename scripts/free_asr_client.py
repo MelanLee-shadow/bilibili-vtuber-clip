@@ -21,6 +21,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextvars
 import datetime
 import hashlib
 import hmac
@@ -66,6 +67,32 @@ class AsrThrottled(AsrError):
     """The provider kept saying "too many" for the whole waiting budget."""
 
 
+class AsrBudgetExhausted(AsrError):
+    """A call that was given a time limit (`transcribe(budget_s=...)`) used it up: requests, polling and the waiting out of
+    a throttle all count.  It says nothing about the audio; the same call may succeed later."""
+
+
+# The end (in `_now` seconds) of the time limit the running provider call was given; None = no limit, the default: a clip of
+# the lane waits a rate limit out.  A context variable, so a call without a limit in another thread is not cut short.
+_until: contextvars.ContextVar[float | None] = contextvars.ContextVar("free_asr_until", default=None)
+
+
+def _left(wait: float = 0.0) -> float | None:
+    """Seconds still left in this call's time limit after `wait` more seconds (None: no limit); raises when none are left."""
+    until = _until.get()
+    if until is None:
+        return None
+    left = until - _now() - wait
+    if left <= 0:
+        raise AsrBudgetExhausted(f"time limit of this call used up (a wait of {wait:.0f}s did not fit)")
+    return left
+
+
+def _pause(seconds: float) -> None:
+    _left(seconds)
+    _sleep(seconds)
+
+
 def _read_cooldown() -> dict:
     try:
         doc = json.loads(COOLDOWN_FILE.read_text(encoding="utf-8"))
@@ -79,7 +106,7 @@ def _wait_cooldown() -> None:
     until = float(_read_cooldown().get("until") or 0.0)
     left = until - _now()
     if left > 0:
-        _sleep(left)
+        _pause(left)
 
 
 def _note_throttled(reason: str) -> float:
@@ -115,6 +142,9 @@ def _note_answered() -> None:
 def _request(url: str, *, data: bytes | None = None, method: str = "GET",
              headers: dict | None = None,
              timeout: float = 120.0) -> tuple[bytes, dict]:
+    left = _left()
+    if left is not None:
+        timeout = min(timeout, left)
     req = urllib.request.Request(url, data=data, method=method)
     for k, v in (headers or {}).items():
         req.add_header(k, v)
@@ -182,7 +212,7 @@ def _bcut_api(url: str, *, form: dict | None = None, js: dict | None = None,
                 continue
             if e.code in RETRYABLE_HTTP and failures + 1 < MAX_TRIES:
                 failures += 1
-                _sleep(2 ** failures)
+                _pause(2 ** failures)
                 continue
             raise last_err from e
         code = payload.get("code")
@@ -201,7 +231,7 @@ def _throttled(reason: str, deadline: float, err: AsrError) -> None:
     wait = _note_throttled(reason)
     if _now() + wait > deadline:
         raise AsrThrottled(f"bcut still throttled after {RATE_LIMIT_BUDGET_S:.0f}s of waiting: {reason}") from err
-    _sleep(wait)
+    _pause(wait)
 
 
 class _TaskFailed(AsrError):
@@ -221,7 +251,7 @@ def transcribe_bcut(sound: bytes, *, poll_interval: float = 3.0,
                 raise
             wait = _note_throttled(str(e))
             log(f"[bcut] {e}; submitting again in {wait:.0f}s ({attempt}/{BCUT_TASK_TRIES})")
-            _sleep(wait)
+            _pause(wait)
     raise AssertionError("unreachable")
 
 
@@ -265,7 +295,7 @@ def _bcut_job(sound: bytes, *, poll_interval: float, poll_timeout: float, log) -
             ]}
         if rsp.get("state") == 3:
             raise _TaskFailed(f"bcut task failed: {rsp.get('remark')}")
-        _sleep(poll_interval)
+        _pause(poll_interval)
     raise AsrError(f"bcut poll timeout after {poll_timeout}s (task {task_id})")
 
 
@@ -461,10 +491,15 @@ AUTO_CHAIN = ["bcut", "jianying"]
 
 def transcribe(sound: bytes, provider: str = "auto", *,
                poll_interval: float = 3.0, poll_timeout: float = 900.0,
-               log=print) -> dict:
+               log=print, budget_s: float | None = None) -> dict:
+    """The first provider of the chain that answers.  `budget_s` gives each provider that many seconds in all (waiting out a
+    throttle included; default none: the lane's own clips wait a rate limit out); a provider that uses it up is failed over
+    from like any other, and when none answers and one of them ran out of time the error is `AsrBudgetExhausted`."""
     chain = AUTO_CHAIN if provider == "auto" else [provider]
     errors = []
+    out_of_time = False
     for name in chain:
+        token = _until.set(None if budget_s is None else _now() + budget_s)
         try:
             t0 = time.monotonic()
             result = PROVIDERS[name](sound, poll_interval=poll_interval,
@@ -473,9 +508,13 @@ def transcribe(sound: bytes, provider: str = "auto", *,
             result["elapsed_s"] = round(time.monotonic() - t0, 1)
             return result
         except Exception as e:  # noqa: BLE001 - failover 后统一上报
+            out_of_time = out_of_time or isinstance(e, AsrBudgetExhausted)
             errors.append(f"{name}: {type(e).__name__}: {e}")
             log(f"[{name}] failed, trying next provider: {e}")
-    raise AsrError("all providers failed:\n  " + "\n  ".join(errors))
+        finally:
+            _until.reset(token)
+    message = "all providers failed:\n  " + "\n  ".join(errors)
+    raise (AsrBudgetExhausted if out_of_time else AsrError)(message)
 
 
 def _srt_ts(ms: int) -> str:
