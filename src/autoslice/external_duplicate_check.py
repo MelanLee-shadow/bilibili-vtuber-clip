@@ -79,6 +79,13 @@ def duration_evidence(own_duration: float, external_duration: float) -> JsonMap:
             'assumption': 'external edit speed <= 1.5x; not an unrestricted content proof'}
 
 
+# Each free recogniser gets this long, waiting out its rate limit included, for one part's audio; then the next one is tried.
+# A throttled bcut otherwise holds the part for up to RATE_LIMIT_BUDGET_S per request (11-30: three clips' parts each sat in
+# it for the whole 900 s of a round while jianying, never reached, answers in seconds).  Observed answers: 6-14 s, 113 s
+# after a throttle.
+RECOGNISER_SECONDS = 120.0
+
+
 class PublicAudioASR:
     """Bounded audio-only download; retain receipts/transcript, never media bytes."""
 
@@ -94,6 +101,7 @@ class PublicAudioASR:
         receipt: JsonMap = {'bvid': bvid, 'cid': cid, 'status': 'UNKNOWN', 'temporary_audio_deleted': True}
         temporary_path: Path | None = None
         cues: list[Cue] = []
+        free_asr = importlib.import_module('scripts.free_asr_client')
         try:
             url = api.audio_url(bvid, cid)
             receipt['url'] = url
@@ -121,9 +129,8 @@ class PublicAudioASR:
                                             '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '64k',
                                             '-f', 'mp3', 'pipe:1'], capture_output=True, check=True, timeout=120).stdout
                 receipt['asr_input_sha256'] = hashlib.sha256(converted).hexdigest()
-                free_asr = importlib.import_module('scripts.free_asr_client')
                 # Existing auto chain is bcut first, then jianying; no credentials.
-                result = obj(cast(Json, free_asr.transcribe(converted, 'auto', poll_timeout=180,
+                result = obj(cast(Json, free_asr.transcribe(converted, 'auto', poll_timeout=180, budget_s=RECOGNISER_SECONDS,
                                                           log=lambda _message: None)), 'ASR result')
                 utterances = result.get('utterances')
                 if not isinstance(utterances, list):
@@ -136,6 +143,10 @@ class PublicAudioASR:
                 validate_cues(cues)
                 receipt.update({'status': 'TRANSCRIBED', 'provider': result.get('provider'),
                                 'elapsed_s': result.get('elapsed_s'), 'utterances': utterances})
+        except free_asr.AsrBudgetExhausted as exc:
+            # Neither recogniser answered in its time: not a finding about this clip, so not an UNKNOWN verdict either.
+            cues = []
+            receipt.update({'status': 'UNFINISHED', 'reason': f'AUDIO_ASR_TIME_LIMIT: {exc}'})
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             cues = []
             receipt['reason'] = f'AUDIO_ASR_FAILED: {type(exc).__name__}: {exc}'
@@ -820,6 +831,14 @@ class _RecheckDeadline(BaseException):
     """A budget expiration is not an audio/ASR failure and must bypass provider failover."""
 
 
+class _AudioUnfinished(Exception):
+    """No recogniser answered for one part in its time: this candidate is left for the next run, the others go on."""
+
+    def __init__(self, bvid: str, cid: int, part: int, reason: str) -> None:
+        super().__init__(reason)
+        self.entry: JsonMap = {'bvid': bvid, 'cid': cid, 'part': part, 'reason': reason}
+
+
 @contextmanager
 def _within_budget(deadline: float | None) -> Iterator[None]:
     if deadline is None:
@@ -1017,7 +1036,7 @@ def _kept_cue(value: Json) -> Cue:
 
 
 def _unfinished(package: Package, progress: _Progress, *, search_status: str, completed: int, remaining: int | None,
-                stalled: JsonMap | None = None) -> JsonMap:
+                stalled: JsonMap | None = None, left_over: list[JsonMap] | None = None) -> JsonMap:
     """The comparison ran out of time.  Never `complete`; but a full duplicate already proven for this manifest is not lost:
     the result then says so and blocks the upload as a duplicate, not as a comparison still to finish."""
     videos = list(progress.videos.values())
@@ -1033,6 +1052,8 @@ def _unfinished(package: Package, progress: _Progress, *, search_status: str, co
         result.update({'decision': 'INCOMPLETE', 'block_upload': True})
     if progress.reset_reason is not None:
         result['progress_reset'] = progress.reset_reason
+    if left_over:
+        result['unfinished_parts'] = cast(Json, left_over)
     if stalled is not None:
         result['stalled_part'] = cast(Json, stalled)
         result['summary'] = (f"{stalled['bvid']} part {stalled['part']} (cid {stalled['cid']}) alone used the whole time limit "
@@ -1200,6 +1221,8 @@ def check(package: Package, api: PublicBilibili, *, max_videos: int = 20,
                             if audio_asr is None:
                                 raise
                             cues, receipt = audio_asr.transcribe(api, bvid, cid)
+                            if receipt.get('status') == 'UNFINISHED':
+                                raise _AudioUnfinished(bvid, cid, number_of_part, str(receipt.get('reason')))
                             part['audio_receipt'] = receipt
                             part['transcript_source'] = 'free_audio_asr'
                             if not cues:
@@ -1235,6 +1258,7 @@ def check(package: Package, api: PublicBilibili, *, max_videos: int = 20,
     pending = [(bvid, row, True) for bvid, row in earlier] + [(bvid, row, False) for bvid, row in selected]
     # Candidates compared before and due again (UNKNOWN, or older than the allowed age) come after the ones not yet compared.
     pending.sort(key=lambda entry: entry[0] in progress.retry)
+    left_over: list[JsonMap] = []
     for bvid, row, is_earlier in pending:
         if bvid not in progress.videos:
             try:
@@ -1254,11 +1278,18 @@ def check(package: Package, api: PublicBilibili, *, max_videos: int = 20,
                 if working and working[3] and working[0] == bvid:
                     stalled = {'bvid': bvid, 'cid': working[1], 'part': working[2]}
                 return _unfinished(package, progress, search_status='SUCCESS', completed=completed,
-                                   remaining=len(pending) - completed, stalled=stalled)
+                                   remaining=len(pending) - completed, stalled=stalled, left_over=left_over)
+            except _AudioUnfinished as unfinished:
+                left_over.append(unfinished.entry)
+                continue
         item = progress.videos[bvid]
         videos.append(item)
         if not item.get('excluded'):
             decisions.append(str(item['decision']))
+    if left_over:
+        completed = sum(key in progress.videos for key, _, _ in pending)
+        return _unfinished(package, progress, search_status='SUCCESS', completed=completed,
+                           remaining=len(pending) - completed, left_over=left_over)
     # A full duplicate proven in an earlier run counts whether or not this run's search found the clip again.
     listed_now = {bvid for bvid, _, _ in pending}
     for bvid, item in progress.videos.items():
