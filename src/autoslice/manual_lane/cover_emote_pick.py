@@ -54,9 +54,9 @@ def pick_emote(ctx: Ctx, plan: CoverPlan, cover_lines: Sequence[str]) -> tuple[C
     baked = {e.id for e in library.entries if e.baked_text} if library else set()
     excluded = sorted(set(recent["last_five_main_emotes"]) | set(recent["source_session_main_emotes"]) | baked)
     fallback = plan.get("emote")
-    if fallback and fallback["id"] in baked:
+    if fallback and fallback["id"] in excluded:
         fallback = None
-    entries = [e for e in library.entries if e.id not in excluded and e.use_when.strip()]
+    entries = [e for e in library.entries if e.id not in excluded and e.use_when.strip()] if library else []
     if not library or not entries:
         reason = "表情包说明（emote 清单）读不到或没有可用条目，沿用关键词规则"
         return fallback, {"source": "rule", "chosen": fallback and fallback["id"], "reason": reason, "excluded": excluded}, []

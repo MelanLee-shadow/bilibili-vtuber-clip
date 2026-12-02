@@ -81,16 +81,16 @@ def test_a_column_template_places_her_on_the_other_side_and_takes_the_rows(monke
 def test_a_guest_keeps_her_place_and_only_the_words_change(monkeypatch):
     layout, t = _layout_module(), _templates()
     lines = [{"text": x} for x in LINES]
-    comp, asked = _composition(monkeypatch, layout, {"column_rows": []}, t["bottom-banner"])
+    comp, asked = _composition(monkeypatch, layout, {"column_rows": []}, t["bottom"])
     _, _, plan = comp.place(_Run(), "emote", {}, [0, 0, 1, 1], 555, "right", None, {"src": "g"})   # another person
     assert plan["need_top"] == 555 and asked[-1]["centre_frac"] is None
-    assert comp.text("emote", lines) == {"layout": "bottom", "lines": lines, "banner": True}
+    assert comp.text("emote", lines) == {"layout": "bottom", "lines": lines}
     top, asked = _composition(monkeypatch, layout, {"column_rows": []}, t["top-two"])           # the approved framing
     _, _, plan = top.place(_Run(), "cutout", {}, [0, 0, 1, 1], 555, "right", None, None)
     assert plan["need_top"] == 555 and asked[-1]["face_frac"] == 0.43
     assert top.text("cutout", lines) == {"layout": "top", "lines": lines}
     none, _ = _composition(monkeypatch, layout, {}, None)                                       # no template: the caller's own
-    assert none.text("ai_scene", lines, "auto") == {"layout": "auto", "lines": lines}
+    assert none.text("screenshot", lines, "auto") == {"layout": "auto", "lines": lines}
 
 
 def test_the_cover_brief_asks_for_the_rows_with_the_rule_lengths(tmp_path):

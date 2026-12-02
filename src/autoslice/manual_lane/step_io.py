@@ -8,6 +8,7 @@ Split out of stage_impl.py (TASK-13); stage_impl re-exports every name, so calle
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import threading
@@ -78,6 +79,30 @@ def _cpa_cache_path(ctx: Ctx, prompt_text: str, run: int = 0, effort: str = CPA_
     return ctx.clip_dir.parent.parent / "cache" / "cpa" / f"{key}.json"
 
 
+def _pure_gemini_title_override(purpose: str | None) -> Mapping[str, Any] | None:
+    """When `title_pipeline.pure_gemini` (or MANUAL_LANE_TITLE_PURE_GEMINI=1) is active, route Step 6 title purposes
+    purely to Gemini (`gemini-4-neon` + `gemini-4-hydrogen`) per lane_rules `title_pipeline.gemini_models`."""
+    if not purpose:
+        return None
+    try:
+        tp = rules("title_pipeline")
+    except KeyError:
+        return None
+    env_raw = os.environ.get("MANUAL_LANE_TITLE_PURE_GEMINI", "").strip().lower()
+    if env_raw in {"1", "true", "yes", "on"}:
+        enabled = True
+    elif env_raw in {"0", "false", "no", "off"}:
+        enabled = False
+    else:
+        enabled = bool(tp.get("pure_gemini"))
+    if not enabled:
+        return None
+    models = tp.get("gemini_models")
+    if isinstance(models, Mapping) and isinstance(models.get(purpose), Mapping):
+        return cast("Mapping[str, Any]", models[purpose])
+    return None
+
+
 def _cpa_settings_of(purpose: str | None) -> tuple[str, str, int | None, str]:
     """TASK-37 (U168): the thinking tier of one CPA text call, by what the call is for.
 
@@ -97,8 +122,11 @@ def _cpa_settings_of(purpose: str | None) -> tuple[str, str, int | None, str]:
     default = str(section.get("default") or CPA_JUDGE_EFFORT)
     if purpose and purpose in purposes:
         entry = purposes[purpose] or {}
-        effort = str(entry.get("effort") or default)
-        return str(entry.get("model") or default_model), effort, entry.get("max_output_tokens"), ""
+        override = _pure_gemini_title_override(purpose)
+        model = str((override or {}).get("model") or entry.get("model") or default_model)
+        effort = str((override or {}).get("effort") or entry.get("effort") or default)
+        max_tok = (override or {}).get("max_output_tokens", entry.get("max_output_tokens"))
+        return model, effort, max_tok, ""
     named = f"用途 `{purpose}`" if purpose else "调用没有写用途"
     return default_model, default, None, (f"{named}没有在 lane_rules effort.purposes 登记，这次按默认档位 {default} 调用"
                                           f"（U168：请给这个用途定档并登记，别让它悄悄留在默认档）")
@@ -120,8 +148,26 @@ def _cpa_fallback_of(primary_model: str, primary_effort: str) -> tuple[str, str,
     return fb_model, fb_effort, fb_min_tok
 
 
+def _pure_gemini_enabled() -> tuple[bool, Mapping[str, Any]]:
+    try:
+        tp = rules("title_pipeline")
+    except KeyError:
+        return False, {}
+    env_raw = os.environ.get("MANUAL_LANE_TITLE_PURE_GEMINI", "").strip().lower()
+    if env_raw in {"1", "true", "yes", "on"}:
+        return True, tp
+    if env_raw in {"0", "false", "no", "off"}:
+        return False, tp
+    return bool(tp.get("pure_gemini")), tp
+
+
 def vision_models() -> tuple[str, str, str]:
-    """(vision_model, fallback_model, fallback_low_effort) from lane_rules `cpa`."""
+    """(vision_model, fallback_model, fallback_low_effort) from lane_rules (`title_pipeline` when pure_gemini, else `cpa`)."""
+    pg_on, tp = _pure_gemini_enabled()
+    if pg_on and "MANUAL_LANE_VISION_MODEL" not in os.environ and tp.get("cover_vision_model"):
+        primary = str(tp["cover_vision_model"])
+        fb = str(tp.get("cover_vision_fallback_model") or "").strip()
+        return primary, (fb if fb != primary else ""), "low"
     try:
         cpa_sec = rules("cpa")
     except KeyError:
@@ -206,6 +252,15 @@ def _answer_problem(text: str, accepts: Callable[[Any], str] | None,
     return accepts(value) if accepts else ""
 
 
+def _accepts_kwarg(fn: Callable[..., Any], name: str) -> bool:
+    """True when `fn` accepts keyword argument `name` or `**kwargs`."""
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return True
+    return any(p.name == name or p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
+
+
 def _ask_cpa_model(
     ctx: Ctx, call_id: str, prompt_text: str, *, active_model: str, active_effort: str, run: int,
     max_output_tokens: int | None, accepts: Callable[[Any], str] | None, max_attempts: int,
@@ -230,7 +285,7 @@ def _ask_cpa_model(
             base_id = f"{call_id}{suffix}"
             reply_id = base_id if attempt == 1 else f"{base_id}--reply-{attempt}"
             extra: dict[str, Any] = {"tries": transport_tries} if transport_tries is not None else {}
-            if max_output_tokens is not None:
+            if max_output_tokens is not None and _accepts_kwarg(ctx.adapters.cpa.ask, "max_output_tokens"):
                 extra["max_output_tokens"] = max_output_tokens
             answer = cast(CpaEvent, ctx.adapters.cpa.ask(call_id=reply_id, prompt_text=prompt_text,
                                                          model=active_model, effort=active_effort,

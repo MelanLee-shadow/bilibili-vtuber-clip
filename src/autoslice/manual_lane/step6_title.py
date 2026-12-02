@@ -24,7 +24,7 @@ from src.autoslice.title_editorial_method import AuthorityError
 from .. import cover_layout_rotation
 from . import channel, collab_guests, cover_guests, cover_scope
 from .publication_id import publication_cid
-from . import (circle_context, cover_import, gates, graph_context, name_match, normalize, parallel, text_overlap,
+from . import (circle_context, cover_import, gates, graph_context, lane_rules, name_match, normalize, parallel, text_overlap,
                title_acceptance, title_authority, title_history, title_names, title_pick,
                title_understanding, title_verdicts, writing_canon)
 from .cover_redo import RetryBudget
@@ -113,9 +113,42 @@ def advice_count(judge: Mapping[str, object] | None) -> int:
     return sum(len(r.get("advice") or []) for r in rows if isinstance(r, Mapping)) if isinstance(rows, list) else 0
 
 
+class PolishMeta(TypedDict, total=False):
+    changed: bool
+    notes: str
+    reverted: bool
+    revert_reason: str
+
+
+class BlindReadItem(TypedDict):
+    understandable: bool
+    spoiled: bool
+    verdict: str                               # PASS | DOWNRANK | REJECT
+    why: str
+
+
+class PolishCall(TypedDict):
+    call_id: str
+    fell_back: bool
+    reason: str
+    changed: int
+    reverted: int
+
+
+class BlindReadCall(TypedDict):
+    call_id: str
+    fell_back: bool
+    reason: str
+    passed: int
+    downranked: int
+    rejected: int
+
+
 class TitleCandidate(TypedDict, total=False):
     title: str
     title_body: str
+    raw_title_body: str                        # Step 6A draft body before Step 6B polish (when polish altered it)
+    archetype: str                             # Step 6A archetype label (seven peer archetypes)
     landing: int                               # which landing of the clip it is written on (title_mainline.md's number)
     on_stage: list[str]
     involved: list[str]                        # the other people the title is misread without, as the title writes them
@@ -126,6 +159,8 @@ class TitleCandidate(TypedDict, total=False):
     judge: TitleJudge
     name_fixes: list[title_names.NameFix]      # case-only spellings of a formal name, corrected
     prefix_repeat: bool                        # a partner named in the prefix is named again in the body
+    polish: PolishMeta                         # Step 6B Hemingway polish record
+    blind_read: BlindReadItem                  # Step 6C zero-context blind-read record (Hydrogen)
     pick: title_pick.PickItem                  # the owner-taste ranking of this candidate (title_pick)
     owner_approved: bool                       # its body is the one the owner picked for this clip (title_verdicts)
     prior_accepted: bool                       # an earlier accepted title (title/accepted.json) entered in round 0
@@ -146,6 +181,8 @@ class TitleRound(TypedDict):
     order: list[int]                     # the candidates in the order they are tried: the owner-taste ranking, else the model's
     pick_call: title_pick.PickCall | None   # the ranking call of this round (None: nothing to rank)
     coverage: LandingCoverage            # how its candidates fall on the clip's landings
+    polish_call: NotRequired[PolishCall | None]
+    blind_read_call: NotRequired[BlindReadCall | None]
 
 
 LANDING_MIN = 2     # candidates per landing (title_mainline.md)
@@ -458,6 +495,10 @@ def _feedback_text(candidates: Sequence[TitleCandidate], coverage: LandingCovera
         if judge.get("advice"):
             reasons.append("写法建议（第八节第 4 条，不否决）：" + "；".join(judge.get("advice") or []))
         lines.append(f"候选 {i}（{cand.get('title', '')}）：" + ("；".join(reasons) if reasons else "通过"))
+        if isinstance(br := cand.get("blind_read"), Mapping) and br.get("verdict") in {"REJECT", "DOWNRANK"}:
+            tag = "看不懂（淘汰）" if br.get("verdict") == "REJECT" else "全剧透无悬念（降权）"
+            why = str(br.get("why") or "").strip()
+            lines.append(f"零上下文路人盲读：{tag}{' — ' + why if why else ''}")
         if cand.get("pick"):
             lines.append(title_pick.feedback_line(cand["pick"]))
     return "\n".join(lines)
@@ -474,26 +515,68 @@ def _round_order(parsed: TitleAnswer, cands: Sequence[TitleCandidate]) -> list[i
         [i for i in range(len(cands)) if i != rec]
 
 
+def _fact_premise(ctx: Ctx) -> tuple[list[str], str]:
+    """Known session participants and verified background passed into Fact Judge v2 as given premises."""
+    session = ctx.session if isinstance(ctx.session, Mapping) else {}
+    names = participant_names(session)
+    parts: list[str] = []
+    if date := str(session.get("recording_date") or "").strip():
+        parts.append(f"录播日期：{date}")
+    alias_notes: list[str] = []
+    for group in session.get("participants") or []:
+        if not group:
+            continue
+        canon = str(group[0]).strip()
+        if not canon or unknown_participant(canon):
+            continue
+        aliases = [str(a).strip() for a in group[1:] if str(a).strip() and str(a).strip() != canon]
+        if aliases:
+            alias_notes.append(f"{canon}（别名：{'/'.join(aliases)}）")
+    if alias_notes:
+        parts.append("人物称呼对应：" + "；".join(alias_notes))
+    shared = [
+        "与".join(str(x).strip() for x in pair if str(x).strip())
+        for pair in (session.get("shared_path") or [])
+        if isinstance(pair, Sequence) and not isinstance(pair, (str, bytes))
+    ]
+    shared = [s for s in shared if s]
+    if shared:
+        parts.append("共用声路（同屋同麦出声）：" + "；".join(shared))
+    for key, label in (("session_title", "直播间/场次标题"), ("stream_title", "直播间/场次标题"),
+                       ("topic", "场次主题"), ("background", "场次背景"), ("premise", "已知前提")):
+        val = session.get(key)
+        if isinstance(val, str) and val.strip():
+            parts.append(f"{label}：{val.strip()}")
+    if getattr(ctx, "clip_dir", None) is not None:
+        if comp := _compilation_context(ctx).strip():
+            parts.append(comp)
+    return names, "\n".join(parts)
+
+
+def _majority_passed(verdicts: Sequence[Mapping[str, object]]) -> bool:
+    """Strictly more than half of `verdicts` say PASS (1/1 first-pass PASS, 2/2 legacy, or 2/3 review majority)."""
+    return sum(1 for r in verdicts if r.get("overall") == "PASS") * 2 > len(verdicts)
+
+
 def title_judge(ctx: Ctx, call_id: str, track_lines: str, title: str, cover_lines: Sequence[str],
                 cpa_calls: list[CpaEvent], *, facts: bool = True, writing: bool = True) -> TitleJudge | StepOutcome:
     """The skill's acceptance judges, the one interface every title that goes out passes (step 6's pick, a revision's
-    published title it would keep, the review's rewrite): the fact judge (section 八 item 3, references/judge-prompt.md,
-    JUDGE_RUNS runs) and the writing judge (八 item 4: section 四, references/quality-judge-prompt.md, QUALITY_RUNS
-    runs, each verdict recomputed from its items; when the two differ a third is asked and the majority counts,
-    title_acceptance.writing_passed).  `overall` is the title's verdict: every fact run passes the title and the
-    writing runs pass it.  `cover` is the fact judge's verdict on the cover lines, apart: step 6 rewrites a cover text
-    that fails and keeps the title (11-23/24: of 8 fact failures all 8 named the cover text, and the titles went with
-    it); a caller with a cover it cannot rewrite asks for both.  Returns the verdict (each run, the authority hashes),
-    or the failed outcome when CPA cannot be reached.
+    published title it would keep, the review's rewrite):
+    - the fact judge v2 (section 八 item 3, references/judge-prompt.md): receives known session participants/premises,
+      outputs 6-field JSON with `*_hit_rule == "none"` forced to PASS; run 1 PASS passes directly, and only when run 1
+      FAILs (title or cover) are runs 2 and 3 dispatched in parallel for a 2/3 majority vote;
+    - the writing judge (八 item 4: section 四, references/quality-judge-prompt.md, QUALITY_RUNS runs, each verdict
+      recomputed from its items; when the two differ a third is asked and the majority counts,
+      title_acceptance.writing_passed).
 
-    the channel's request — the 11-23 collab titles
-    passed the fact judge, the only judge then, and broke section 四 (no mishap, a narrator's 流水账, a 我 nobody could
-    place).  TASK-31: the runs are independent answers (each its own cache entry, `run`), asked at once (parallel.run,
-    bound lane_rules concurrency.cpa); runs and records are reported in run order.  `facts=False` asks the writing
-    judge alone (a published title a revision would keep, whose facts ONLINE_RECHECK reads); `writing=False` the fact
-    judge alone (a rewritten cover text under a title already accepted)."""
+    `overall` is the title's verdict: the fact runs pass the title (first-pass PASS or 2/3 majority) and the writing
+    runs pass it.  `cover` is the fact judge's verdict on the cover lines, apart: step 6 rewrites a cover text that
+    fails and keeps the title.  Returns the verdict (each run, the authority hashes), or the failed outcome when CPA
+    cannot be reached.  `facts=False` asks the writing judge alone; `writing=False` the fact judge alone."""
     title_authority.check_quality_template()   # a broken writing template stops here, before any request is paid
-    prompt, sources = title_authority.judge_prompt(track_lines, title, cover_lines)
+    participants, premise = _fact_premise(ctx)
+    prompt, sources = title_authority.judge_prompt(track_lines, title, cover_lines,
+                                                   participants=participants, premise=premise)
     owner_reading_error = ""
     if facts:  # the owner's own words on this manuscript: the fact judge takes the reading he states as given
         try:
@@ -545,25 +628,34 @@ def title_judge(ctx: Ctx, call_id: str, track_lines: str, title: str, cover_line
     for (cid, _prompt, _run, verdict), record in zip(asks, records, strict=True):
         if failed_call := read(cid, record, verdict):
             return failed_call
+    followups: list[tuple[str, str, int, Callable[[object], title_authority.JudgeVerdict]]] = []
+    if runs and (runs[0]["overall"] != "PASS" or cast(title_authority.FactVerdict, runs[0])["cover"]["overall"] != "PASS"):
+        followups.extend(
+            (f"{call_id}-{run}", prompt, run, title_authority.judge_verdict)
+            for run in range(title_authority.JUDGE_RUNS + 1, title_authority.JUDGE_REVIEW_RUNS + 1)
+        )
     if len({r["overall"] for r in quality}) == 2:      # the two writing runs differ: a third decides
         run = title_authority.QUALITY_RUNS + 1
-        cid = f"{call_id}-q{run}"
+        followups.append((f"{call_id}-q{run}", q_prompt, run, title_authority.quality_verdict))
+    if followups:
         try:
-            record = dispatch((cid, q_prompt, run, title_authority.quality_verdict))
+            extra_records = parallel.run(followups, dispatch, provider="cpa")
         finally:
-            if cid in observed:
-                cpa_calls.append(_log(observed[cid]))
-        if failed_call := read(cid, record, title_authority.quality_verdict):
-            return failed_call
-    failed = [r for r in runs if r["overall"] != "PASS"]
+            cpa_calls.extend(_log(observed[a[0]]) for a in followups if a[0] in observed)
+        for (cid, _prompt, _run, verdict), record in zip(followups, extra_records, strict=True):
+            if failed_call := read(cid, record, verdict):
+                return failed_call
+    facts_ok = (not facts) or _majority_passed(runs)
+    failed = [] if facts_ok else [r for r in runs if r["overall"] != "PASS"]
     q_failed = [] if not writing or title_acceptance.writing_passed(quality) else [r for r in quality if r["overall"] != "PASS"]
-    cover_failed = [cast(title_authority.FactVerdict, r)["cover"] for r in runs]
-    cover_reasons = list(dict.fromkeys(x for c in cover_failed if c["overall"] != "PASS" for x in c["fail_reasons"]))
+    cover_runs = [cast(title_authority.FactVerdict, r)["cover"] for r in runs]
+    cover_ok = (not facts) or _majority_passed(cover_runs)
+    cover_reasons = [] if cover_ok else list(dict.fromkeys(x for c in cover_runs if c["overall"] != "PASS" for x in c["fail_reasons"]))
     reasons = [*(x for r in failed for x in r["fail_reasons"]),
                *("写法（第四节）：" + x for r in q_failed for x in r["fail_reasons"])]
     out: TitleJudge = {"overall": "FAIL" if failed or q_failed else "PASS", "fail_reasons": list(dict.fromkeys(reasons)),
                        "runs": runs, "quality": quality,
-                       "cover": {"overall": "FAIL" if cover_reasons else "PASS", "fail_reasons": cover_reasons},
+                       "cover": {"overall": "PASS" if cover_ok else "FAIL", "fail_reasons": cover_reasons},
                        "authorities": [s.as_dict() for s in dict.fromkeys([*sources, *q_sources])]}
     if owner_reading_error:
         out["owner_reading_error"] = owner_reading_error
@@ -611,6 +703,12 @@ def title_inputs(ctx: Ctx, names: Sequence[str]) -> tuple[list[TrackCue], str, s
     known = saved_lines(ctx)      # guest lines told apart (guest_identity): labelled with her name
     labelled = [cast("TrackCue", {**c, "speaker": known[i]}) if i in known else c for i, c in enumerate(track, 1)]
     return track, title_authority.numbered_lines(labelled, rename), title_authority.speaker_srt(labelled, rename)
+
+
+def _cover_words(ctx: Ctx, track: Sequence[TrackCue], names: Sequence[str], words: Sequence[str]) -> list[str]:
+    from .guest_identity import saved_lines
+
+    return cover_guests.attributed_lines(track, saved_lines(ctx), words, names, host_label=HOST)
 
 
 def title_current(ctx: Ctx, cpa_calls: list[CpaEvent], *, frame_only: bool = False) -> StepOutcome | str:
@@ -790,6 +888,192 @@ def _host_stop(ctx: Ctx, understanding: title_understanding.Understanding, track
     return _fail(reason, note, cpa=cpa_calls, process=[note])
 
 
+POLISH_PURPOSE = "title-polish"
+BLIND_READ_PURPOSE = "title-blind-read"
+
+
+def polish_answer_problem(value: object, n: int) -> str:
+    """Validate Step 6B `title_polish.md` JSON output: {"polished": [{"index": 0..n-1, "title_body": "..."}]}."""
+    if not isinstance(value, dict):
+        return "not an object"
+    items = value.get("polished")
+    if not isinstance(items, list) or len(items) != n:
+        return f"polished is not a list of {n}"
+    seen: set[int] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            return "a polished item is not an object"
+        idx = item.get("index")
+        if not isinstance(idx, int) or isinstance(idx, bool) or not 0 <= idx < n or idx in seen:
+            return f"bad or repeated index {idx!r}"
+        seen.add(idx)
+        body = item.get("title_body") if "title_body" in item else item.get("title")
+        if not isinstance(body, str) or not body.strip():
+            return f"title_body missing (index {idx})"
+    return ""
+
+
+def blind_read_answer_problem(value: object, n: int) -> str:
+    """Validate Step 6C `title_blind_read.md` JSON output: {"readings": [{"index", "understandable", "spoiled", ...}]}."""
+    if not isinstance(value, dict):
+        return "not an object"
+    items = value.get("readings")
+    if not isinstance(items, list) or len(items) != n:
+        return f"readings is not a list of {n}"
+    seen: set[int] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            return "a reading item is not an object"
+        idx = item.get("index")
+        if not isinstance(idx, int) or isinstance(idx, bool) or not 0 <= idx < n or idx in seen:
+            return f"bad or repeated index {idx!r}"
+        seen.add(idx)
+        if not isinstance(item.get("understandable"), bool):
+            return f"understandable must be bool (index {idx})"
+        if not isinstance(item.get("spoiled"), bool):
+            return f"spoiled must be bool (index {idx})"
+        verdict = str(item.get("verdict") or "").strip().upper()
+        if verdict not in {"PASS", "DOWNRANK", "REJECT"}:
+            return f"invalid verdict {item.get('verdict')!r} (index {idx})"
+        if not isinstance(item.get("why"), str):
+            return f"why is not a string (index {idx})"
+    return ""
+
+
+def _normalize_blind_reading(item: Mapping[str, object]) -> BlindReadItem:
+    understandable = bool(item["understandable"])
+    spoiled = bool(item["spoiled"])
+    raw_verdict = str(item.get("verdict") or "").strip().upper()
+    if not understandable or raw_verdict == "REJECT":
+        verdict = "REJECT"
+        understandable = False
+    elif spoiled or raw_verdict == "DOWNRANK":
+        verdict = "DOWNRANK"
+        spoiled = True
+    else:
+        verdict = "PASS"
+    return {"understandable": understandable, "spoiled": spoiled, "verdict": verdict,
+            "why": str(item.get("why") or "").strip()}
+
+
+def _polish_round(
+    ctx: Ctx,
+    call_id: str,
+    *,
+    candidates: list[TitleCandidate],
+    gen_indices: Sequence[int],
+    names: Sequence[str],
+    main_line: str,
+    punchline: str,
+    lines: str,
+    cpa_calls: list[CpaEvent],
+    evaluate: Callable[[TitleCandidate, int], StepOutcome | None],
+) -> tuple[PolishCall, StepOutcome | None]:
+    """Step 6B Hemingway / Humanizer polish (`title_polish.md`).  Never breaks passing deterministic checks: any
+    polished candidate that degrades checks automatically reverts to its Step 6A draft."""
+    numbered = "\n".join(
+        f"{k} {(_title_body(candidates[i]['title']) if 'title' in candidates[i] else str(candidates[i].get('title_body') or ''))}"
+        + (f"（母型：{candidates[i]['archetype']}）" if candidates[i].get("archetype") else "")
+        for k, i in enumerate(gen_indices)
+    )
+    prompt = _render("title_polish.md", participants="、".join(names), main_line=main_line,
+                     punchline=punchline, candidates=numbered, context=lines)
+    n = len(gen_indices)
+    answer, reason = ask_json(ctx, call_id, prompt, purpose=POLISH_PURPOSE, shape="TITLE_POLISH_SHAPE",
+                              cpa_calls=cpa_calls, goes_on=True,
+                              problem=lambda v: polish_answer_problem(v, n), unparseable="TITLE_POLISH_UNPARSEABLE")
+    if reason or not isinstance(answer, dict):
+        return {"call_id": call_id, "fell_back": True, "reason": reason or "no answer",
+                "changed": 0, "reverted": 0}, None
+    by_idx = {int(item["index"]): item for item in answer["polished"]}
+    changed = 0
+    reverted = 0
+    for k, orig_i in enumerate(gen_indices):
+        item = by_idx[k]
+        raw_text = str(item.get("title_body") if "title_body" in item else item.get("title") or "").strip()
+        env = parse_talk_title(raw_text)
+        new_body = env.body.strip() if env is not None else raw_text
+        cand = candidates[orig_i]
+        old_body = str(cand["title_body"]) if "title_body" in cand else _title_body(str(cand.get("title") or ""))
+        notes = str(item.get("notes") or "").strip()
+        if not new_body or new_body == old_body:
+            cand["polish"] = {"changed": False, "notes": notes or "保留原句", "reverted": False}
+            continue
+        trial = cast(TitleCandidate, dict(cand))
+        if "title_body" in trial:
+            trial["title_body"] = new_body
+        else:
+            old_env = parse_talk_title(str(cand.get("title") or ""))
+            trial["title"] = (old_env.prefix + new_body) if old_env is not None else new_body
+        err = evaluate(trial, orig_i)
+        if err is not None:
+            return {"call_id": call_id, "fell_back": True, "reason": err.note,
+                    "changed": changed, "reverted": reverted}, err
+        old_checks = cand["checks"]
+        new_checks = trial["checks"]
+        degraded = (old_checks["ok"] and not new_checks["ok"]) or (new_checks["score"] < old_checks["score"])
+        if degraded:
+            reverted += 1
+            cand["polish"] = {"changed": False, "notes": notes, "reverted": True,
+                              "revert_reason": "；".join(new_checks["reasons"])[:200]}
+        else:
+            changed += 1
+            trial["raw_title_body"] = old_body
+            trial["polish"] = {"changed": True, "notes": notes, "reverted": False}
+            candidates[orig_i] = trial
+    return {"call_id": call_id, "fell_back": False, "reason": "", "changed": changed, "reverted": reverted}, None
+
+
+def _blind_read_round(
+    ctx: Ctx,
+    call_id: str,
+    *,
+    candidates: Sequence[TitleCandidate],
+    passing_indices: Sequence[int],
+    cpa_calls: list[CpaEvent],
+) -> tuple[dict[int, BlindReadItem], BlindReadCall]:
+    """Step 6C zero-context blind read (`title_blind_read.md`, Hydrogen).  Strictly passes ONLY the numbered
+    prefix+title strings — NEVER subtitles, main_line, punchline or context."""
+    numbered = "\n".join(f"{k} {candidates[i]['title']}" for k, i in enumerate(passing_indices))
+    prompt = _render("title_blind_read.md", candidates=numbered)
+    n = len(passing_indices)
+    answer, reason = ask_json(ctx, call_id, prompt, purpose=BLIND_READ_PURPOSE, shape="TITLE_BLIND_READ_SHAPE",
+                              cpa_calls=cpa_calls, goes_on=True,
+                              problem=lambda v: blind_read_answer_problem(v, n),
+                              unparseable="TITLE_BLIND_READ_UNPARSEABLE")
+    if reason or not isinstance(answer, dict):
+        return {}, {"call_id": call_id, "fell_back": True, "reason": reason or "no answer",
+                    "passed": 0, "downranked": 0, "rejected": 0}
+    readings: dict[int, BlindReadItem] = {}
+    passed = downranked = rejected = 0
+    for item in answer["readings"]:
+        orig_i = passing_indices[int(item["index"])]
+        norm = _normalize_blind_reading(item)
+        readings[orig_i] = norm
+        if norm["verdict"] == "REJECT":
+            rejected += 1
+        elif norm["verdict"] == "DOWNRANK":
+            downranked += 1
+        else:
+            passed += 1
+    return readings, {"call_id": call_id, "fell_back": False, "reason": "",
+                      "passed": passed, "downranked": downranked, "rejected": rejected}
+
+
+def polish_process_line(call: PolishCall, round_no: int) -> str:
+    if call["fell_back"]:
+        return f"语感除湿润色未做成（{call['reason']}），保留初稿候选（第 {round_no + 1} 轮）"
+    tail = f"，因引入自检问题回退 {call['reverted']} 条" if call["reverted"] else ""
+    return f"语感除湿润色（Step 6B，第 {round_no + 1} 轮）：润色改动 {call['changed']} 条{tail}"
+
+
+def blind_read_process_line(call: BlindReadCall, round_no: int) -> str:
+    if call["fell_back"]:
+        return f"零上下文路人盲读未做成（{call['reason']}），按原候选继续排序（第 {round_no + 1} 轮）"
+    return (f"零上下文路人盲读（Step 6C，第 {round_no + 1} 轮）："
+            f"通过 {call['passed']} 条、剧透降权 {call['downranked']} 条、看不懂淘汰 {call['rejected']} 条")
+
+
 def _title_rounds(ctx: Ctx, names: Sequence[str], cpa_calls: list[CpaEvent], *,
                   avoid_title: str = "", fresh_attempt: int = 0, fresh_request: str = "",
                   prior_notes: list[str] | None = None
@@ -863,7 +1147,11 @@ def _title_rounds(ctx: Ctx, names: Sequence[str], cpa_calls: list[CpaEvent], *,
     basis = title_pick.PickBasis(subtitles=title_authority.subtitle_text(track),
                                  main_line=understanding["merged"]["main_line"],
                                  punchline=understanding["merged"]["punchline"], corpus=verdicts.corpus(cid),
-                                 circle=circle_block)
+                                 circle=circle_block, transcript=lines)
+    tp = lane_rules.title_pipeline_rules()
+    polish_enabled = bool(tp.get("polish_enabled"))
+    polish_min_cands = max(1, int(tp.get("polish_min_candidates") or 2))
+    blind_read_enabled = bool(tp.get("blind_read_enabled"))
     history = title_history.recent_titles(ctx.state.path, ctx.clip_dir, str(ctx.state.data["clip"].get("cid") or ""), ctx=ctx)
     known_canon = [c for c in writing_canon.load(ctx.clip_dir) if c["where"] in writing_canon.KNOWN_WHERE]
     fresh_base = ""
@@ -930,12 +1218,12 @@ def _title_rounds(ctx: Ctx, names: Sequence[str], cpa_calls: list[CpaEvent], *,
                 "title": prior_title,
                 "prior_accepted": True,
                 "prior_title": prior_title,
-                "prior_cover": prior_cover,
+                "prior_cover": _cover_words(ctx, track, names, prior_cover),
             }
             if prior_involved:
                 prior_cand["involved"] = prior_involved
             candidates.append(prior_cand)
-        for cand_idx, cand in enumerate(candidates):
+        def _eval_cand(cand: TitleCandidate, cand_idx: int) -> StepOutcome | None:
             value = cand["title_body"] if "title_body" in cand else cand["title"]
             raw_stage = cand.get("on_stage")
             title, name_fixes = formal.fix_case(normalize.canon_text(value)[0])
@@ -973,21 +1261,7 @@ def _title_rounds(ctx: Ctx, names: Sequence[str], cpa_calls: list[CpaEvent], *,
                 cand["checks"]["failed"].append("fresh_title_requested")
                 cand["checks"]["reasons"].append("已显式要求重新起标题（a new title was asked），不能重复旧标题")
                 cand["checks"]["score"] -= 1
-            cand["round"] = round_no
-            cand["accepted"] = False
-        # The cover text is judged apart from the titles (cover_text_problems, the fact judge's cover verdict): what is
-        # wrong with it is mended after the pick (_accepted_cover_text, _shortened_cover) and vetoes no title.
-        cover = [cover_line(x) for x in (parsed_answer.get("cover_lines") or [])]
-        if round_no == 0 and prior_receipt is not None:
-            rec_idx = parsed_answer.get("recommended")
-            rec_cand = (candidates[rec_idx] if isinstance(rec_idx, int) and not isinstance(rec_idx, bool)
-                        and 0 <= rec_idx < len(candidates) - 1 else None)
-            if (rec_cand is not None and not prior_cand.get("prior_cover")
-                    and rec_cand["title"] == prior_cand["title"] and cover):
-                prior_cand["prior_cover"] = list(cover)
-        if anonymous:
-            for cand in candidates:
-                envelope = parse_talk_title(cand["title"])
+            if anonymous:
                 fake = (any(unknown_participant(n) for n in (cand.get("on_stage") or [])) or bool(
                     envelope and any(unknown_participant(n) for n in envelope.partners)) or
                     placeholder_as_person(ctx.session, cand["title"]))
@@ -998,6 +1272,40 @@ def _title_rounds(ctx: Ctx, names: Sequence[str], cpa_calls: list[CpaEvent], *,
                         "连线是身份未知的角色标签，不能作为合作账号或封面署名" if all(n == "连线" for n in labels)
                         else "身份未知是角色标签，不能作为合作账号或封面署名")
                     cand["checks"]["score"] -= 1
+            cand["round"] = round_no
+            cand["accepted"] = False
+            return None
+
+        for cand_idx, cand in enumerate(candidates):
+            if eval_fail := _eval_cand(cand, cand_idx):
+                return eval_fail
+        polish_call: PolishCall | None = None
+        gen_indices = [i for i, c in enumerate(candidates) if not c.get("prior_accepted")]
+        if polish_enabled and not approved and len(gen_indices) >= polish_min_cands:
+            polish_call, polish_err = _polish_round(
+                ctx, f"title-polish-r{round_no}", candidates=candidates, gen_indices=gen_indices,
+                names=names, main_line=understanding["merged"]["main_line"],
+                punchline=understanding["merged"]["punchline"], lines=lines, cpa_calls=cpa_calls,
+                evaluate=_eval_cand,
+            )
+            if polish_err is not None:
+                return polish_err
+        # The cover text is judged apart from the titles (cover_text_problems, the fact judge's cover verdict): what is
+        # wrong with it is mended after the pick (_accepted_cover_text, _shortened_cover) and vetoes no title.
+        cover = _cover_words(ctx, track, names, [cover_line(x) for x in (parsed_answer.get("cover_lines") or [])])
+        parsed_answer["cover_lines"] = cover
+        if round_no == 0 and prior_receipt is not None and (attached := writer_cover_for_prior(prior_cand, cover)):
+            notes.append(attached)
+        blind_read_call: BlindReadCall | None = None
+        blind_readings: dict[int, BlindReadItem] = {}
+        passing_gen_ids = [i for i, c in enumerate(candidates) if c["checks"]["ok"] and not c.get("prior_accepted")]
+        if blind_read_enabled and not approved and len(passing_gen_ids) >= 2:
+            blind_readings, blind_read_call = _blind_read_round(
+                ctx, f"title-blind-read-r{round_no}", candidates=candidates,
+                passing_indices=passing_gen_ids, cpa_calls=cpa_calls,
+            )
+            for idx, reading in blind_readings.items():
+                candidates[idx]["blind_read"] = reading
         if approved:      # the owner picked the body: the candidate that has it goes first, nothing is ranked
             hits = [i for i, c in enumerate(candidates) if writing_canon.canonical_form(_title_body(c["title"]))
                     == writing_canon.canonical_form(approved_body)]
@@ -1009,24 +1317,32 @@ def _title_rounds(ctx: Ctx, names: Sequence[str], cpa_calls: list[CpaEvent], *,
                 ctx, f"title-pick-r{round_no}", basis, titles=[c["title"] for c in candidates],
                 bodies=[_title_body(c["title"]) for c in candidates],
                 passing=[c["checks"]["ok"] and not c.get("prior_accepted") for c in candidates],
-                model_order=_round_order(parsed_answer, candidates), cpa_calls=cpa_calls)
+                model_order=_round_order(parsed_answer, candidates), cpa_calls=cpa_calls,
+                blind_read=blind_readings or None, landings=[c.get("landing") for c in candidates])
         for index, item in pick.items.items():
             candidates[index]["pick"] = item
         coverage = landing_coverage(candidates, understanding["merged"]["landings"])
         order = pick.order if approved else on_picked_landing_first(pick.order, candidates, coverage)
         rounds.append({"call_id": call_id, "parsed": parsed_answer, "candidates": candidates, "order": order,
-                       "pick_call": pick.call, "coverage": coverage})
+                       "pick_call": pick.call, "coverage": coverage,
+                       "polish_call": polish_call, "blind_read_call": blind_read_call})
         # The last round has no rewrite after it, so a first predicted 差 (the round is rewritten, none judged) no
         # longer keeps the round from the judges.  Before 11-24 the best of the rounds was taken anyway (forced); now
         # that nothing is chosen by score, a clip would otherwise stop with titles no judge ever read (review).
         last = round_no == TITLE_MAX_REGEN
         # a round that wrote nothing on a landing the selection pointed at is rewritten unjudged (its last one is judged)
         skip = (pick.top_is_bad or (bool(coverage["picked_missing"]) and not approved)) and not last
+        any_blind_ok = any(
+            not candidates[i].get("prior_accepted") and candidates[i]["checks"]["ok"]
+            and (candidates[i].get("blind_read") or {}).get("verdict") != "REJECT"
+            for i in order
+        )
         gen_tries = [] if skip else [
             candidates[i] for i in order
             if not candidates[i].get("prior_accepted")
             and candidates[i]["checks"]["ok"]
             and (not approved or candidates[i].get("owner_approved"))
+            and (not any_blind_ok or (candidates[i].get("blind_read") or {}).get("verdict") != "REJECT")
             and not title_pick.predicted_bad(candidates[i].get("pick"))][:JUDGED_PER_ROUND]
         prior_tries = [c for c in candidates if c.get("prior_accepted") and c["checks"]["ok"]]
         tries = [*prior_tries, *gen_tries]
@@ -1079,6 +1395,18 @@ def _cover_lines_shape_ok(lines: Sequence[str]) -> bool:
     return 1 <= len(lines) <= 2 and all(lines)
 
 
+def writer_cover_for_prior(prior: TitleCandidate, cover: Sequence[str]) -> str:
+    """A kept accepted title whose receipt stored no cover lines takes the lines the writer wrote this round and is
+    judged with them (the fact judge reads the title and the cover together).  Before they were attached
+    only when the writer had recommended the kept title itself; otherwise the kept title was judged and chosen with no
+    cover lines, and the cover text was written anew from 「缺少封面字」 (687120: the writer's two lines, each with its
+    speaker, became one narrated sentence).  Returns the PROCESS line, or "" when nothing was attached."""
+    if prior.get("prior_cover") or not _cover_lines_shape_ok(cover):
+        return ""
+    prior["prior_cover"] = list(cover)
+    return f"沿用的标题「{prior['title']}」没有存下封面字：用这一轮写手写的封面字（{' / '.join(cover)}），和沿用的标题一起判"
+
+
 def _cover_lines_ok(lines: Sequence[str]) -> bool:
     """The shape and the lane_rules line limits (the punchline is the last line)."""
     return _cover_lines_shape_ok(lines) and not cover_lines_overflow(lines)
@@ -1098,15 +1426,21 @@ def _cover_regions(boxes: Mapping[str, list[list[int]] | None] | None) -> tuple[
 def _shortened_cover(ctx: Ctx, cover: CoverRenderResult, cover_lines: list[str],
                      render: Callable[[list[str]], CoverRenderResult], cpa_calls: list[CpaEvent],
                      process: list[str], budget: RetryBudget | None = None) -> tuple[CoverRenderResult, list[str]]:
-    """While the renderer says the text does not fit, CPA shortens it, keeping the meaning (while the cover step's retry
-    budget lasts: COVER_RETRIES, shared with the redo of routes vetoed on their material); every candidate is rendered
-    again with the same new lines.  Returns (cover, cover lines)."""
+    """Only a text over the line caps (cover_line_limits: the renderer's own) is shortened: CPA shortens it, keeping
+    the meaning (while the cover step's retry budget lasts: COVER_RETRIES, shared with the redo of routes vetoed on
+    their material), and every candidate is rendered again with the same new lines.  A text within the caps is never
+    shortened (skill 六: the cover text is settled before the layout, the layout adapts to it): when no template and no
+    size down to the renderer's floor takes it, the step stops with the renderer's reason.  Returns (cover, cover lines)."""
     budget = budget or RetryBudget(COVER_RETRIES)
     while True:
         # A failed render can already have paid for earlier candidate stages; keep its receipts before retrying.
         cpa_calls.extend(cover.cpa)
         process.extend(cover.process)
         if cover.ok or cover.reason != COVER_TEXT_TOO_LONG or budget.left() <= 0:
+            break
+        if not cover_lines_overflow(cover_lines):
+            process.append(f"封面字（{' / '.join(cover_lines)}）每行都在上限以内，不为排版缩短：没有一个版式放得下，停下"
+                           f"（{cover.note.strip()[:300]}）")
             break
         attempts = budget.spend()
         rules, _source = title_authority.cover_text_rules()   # skill section 5, read now (the authorities go in last)
@@ -1123,7 +1457,9 @@ def _shortened_cover(ctx: Ctx, cover: CoverRenderResult, cover_lines: list[str],
                          for x in (_json_from_text(retry["response_text"]).get("cover_lines") or [])]
         except (ValueError, AttributeError):
             break
-        said = title_inputs(ctx, participant_names(ctx.session))[2]
+        names = participant_names(ctx.session)
+        track, _, said = title_inputs(ctx, names)
+        new_lines = _cover_words(ctx, track, names, new_lines)
         if not _cover_lines_ok(new_lines) or any(placeholder_as_person(ctx.session, line) or label_as_name(line, said)
                                                  for line in new_lines):
             break
@@ -1135,81 +1471,25 @@ def _shortened_cover(ctx: Ctx, cover: CoverRenderResult, cover_lines: list[str],
     return cover, cover_lines
 
 
-def _short_for_many(ctx: Ctx, title: str, cover_lines: list[str], names: Sequence[str], cpa_calls: list[CpaEvent],
-                    process: list[str]) -> tuple[list[str], bool] | StepOutcome:
-    """(cover lines, wordy) of a cover of three or more equal people (plan T7; owner 11-02, U158: 两人地位同等，
-    最好两个人同样大小, so no one big and two small panels): a punchline longer than the template table's
-    `short_punch_chars` is written short first (b); when the writer says it cannot be that short without losing what it
-    says, the words stay and the cover is `wordy`: the split screen with the words at the bottom is taken from its
-    `wordy_punch_floor_px` (c; cover_layout_rotation.punch_floor).  Other covers are returned as they are.
-    The short words go out only when the checks on the lines and the fact judge on them pass, as a rewritten cover text
-    does (_accepted_cover_text); the title's receipt then carries the judge's verdict on them.  Called before the brief
-    and the frame are made, which are made for the words that go out."""
+def _short_for_many(ctx: Ctx, title: str, cover_lines: list[str], names: Sequence[str],
+                    process: list[str]) -> bool:
+    """`wordy` of a cover of three or more equal people (plan T7; owner 11-02, U158: 两人地位同等，最好两个人
+    同样大小, so no one big and two small panels): the words are never shortened for the layout (skill 六); the template
+    table's `punch_floor_px` (now 140px globally) governs the layout choice."""
     table = cover_layout_rotation.load_table(cover_layout_table())
     limit, least = int(table["short_punch_chars"]), int(table["short_punch_chars_people_min"])
     people = 1 + len(cover_guests.roster(ctx, names, None, cover_lines, title=title)["needed_on_cover"])
     if people < least or len(cover_lines[-1]) <= limit:
-        return cover_lines, False
-    _track, context, srt_text = title_inputs(ctx, names)
-    rules, _source = title_authority.cover_text_rules()
-    first_max = min(cover_line_limits()[0], len(cover_lines[0])) if len(cover_lines) > 1 else cover_line_limits()[0]
-    prompt = _render("cover_short_many.md", title=title, lines=" / ".join(cover_lines), context=context, people=str(people),
-                     first_max=str(first_max), punch_max=str(limit)).replace("{cover_text_rules}", rules)
-
-    def problem(value: object) -> str:
-        if isinstance(value, dict) and isinstance(value.get("keep"), str) and value["keep"].strip():
-            return ""
-        lines = value.get("cover_lines") if isinstance(value, dict) else None
-        shaped = [cover_line(x) for x in lines] if isinstance(lines, list) else []
-        if not _cover_lines_shape_ok(shaped) or len(shaped[-1]) > limit or (len(shaped) == 2 and len(shaped[0]) > first_max):
-            # 11-24 298620 (replay): the first line came back 「李豆沙：红黄蓝说成红黄绿」, longer than it was, and no template took it
-            return (f'either {{"keep": "why"}} or cover_lines of 1 or 2 lines, the first at most {first_max} characters '
-                    f'(no longer than it was), the last at most {limit}')
-        return ""
-    answer, reason = ask_json(ctx, "cover-short-many", prompt, purpose="cover-text-fix", cpa_calls=cpa_calls,
-                              problem=problem, shape="COVER_TEXT_SHAPE", goes_on=False)
-    if reason:
-        return _fail("CPA_CALL_FAILED", reason, cpa=cpa_calls, process=process)
-    if answer.get("keep"):
-        process.append(f"{people} 人封面：笑点行 {len(cover_lines[-1])} 字超过 {limit} 字，写字的模型说写短会丢意思"
-                       f"（{str(answer['keep'])[:120]}），保留原字；字在底部的分屏按样板表的 wordy_punch_floor_px 起算")
-        return cover_lines, True
-    shorter, canon_line = writing_canon.settle_cover(ctx, [cover_line(x) for x in answer["cover_lines"]], cpa_calls,
-                                                     call_id="writing-canon-cover-short-many")
-    process.append(canon_line)
-    if why := cover_text_problems(ctx, shorter, srt_text):
-        process.append(f"{people} 人封面：写短的字（{' / '.join(shorter)}）不能用：{'；'.join(why)}；保留原字")
-        return cover_lines, True
-    judged = title_judge(ctx, "title-judge-cover-short-many", context, title, shorter, cpa_calls, writing=False)
-    if isinstance(judged, StepOutcome):
-        return judged
-    if judged["cover"]["overall"] != "PASS":
-        process.append(f"{people} 人封面：写短的字（{' / '.join(shorter)}）没过封面字的原话核对："
-                       f"{'；'.join(judged['cover']['fail_reasons'])[:300]}；保留原字")
-        return cover_lines, True
-    receipt_path = ctx.clip_dir / title_acceptance.RECEIPT
-    if receipt_path.is_file():
-        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-        if isinstance(receipt, dict) and isinstance(receipt.get("judge"), dict):        # the owner's own title carries no verdict
-            rec_judge = cast(TitleJudge, receipt["judge"])
-            fb = merge_judge_fallbacks(rec_judge, judged)
-            updated = {**rec_judge, "cover": judged["cover"], **({"fallback_models": fb} if fb else {})}
-            title_acceptance.write(ctx.clip_dir, str(receipt["title"]), str(receipt["by"]), cast(TitleJudge, updated),
-                                   objections=cast("Sequence[str]", receipt.get("objections") or ()),
-                                   cover_lines=shorter,
-                                   involved=cast("Sequence[str] | None", receipt.get("involved")),
-                                   retitle_evidence=cast("str | None", receipt.get("retitle_evidence")),
-                                   reviewer=cast("str | None", receipt.get("reviewer")),
-                                   review_reason=cast("str | None", receipt.get("review_reason")))
-    process.append(f"{people} 人封面：笑点行写短到 {limit} 字以内（原字 {' / '.join(cover_lines)} → {' / '.join(shorter)}），"
-                   "过了封面字的原话核对")
-    return shorter, False
+        return False
+    process.append(f"{people} 人封面：笑点行 {len(cover_lines[-1])} 字，超过 {limit} 字；封面字不为版式缩短，"
+                   f"按样板表的 punch_floor_px（{table['punch_floor_px']}px）起算")
+    return True
 
 
 def cover_text_problems(ctx: Ctx, lines: Sequence[str], subtitles: str) -> list[str]:
-    """What the checks on the cover lines alone find wrong: a speaker label written as a name, an unknown participant's
-    placeholder written as a person.  (A text too long is the renderer's to say: _shortened_cover.)"""
-    out = []
+    """What the checks on the cover lines alone find wrong: a line over the caps the renderer takes (cover_line_limits),
+    a speaker label written as a name, an unknown participant's placeholder written as a person."""
+    out = [f"{too_long}（渲染器每行只收这么多字）"] if lines and (too_long := cover_lines_overflow(lines)) else []
     if leaked := next(filter(None, (label_as_name(line, subtitles) for line in lines)), ""):
         out.append(LABEL_REASON.format(leaked))
     if any(placeholder_as_person(ctx.session, line) for line in lines):
@@ -1238,35 +1518,81 @@ def _other_landing(chosen: TitleCandidate, round_: TitleRound) -> list[str]:
     return [f"封面字是按第 {written_for} 处落点写的，采用的标题落在第 {mine} 处：按标题这一下重写，让封面字和标题说同一件事"]
 
 
+def _mend_problem(base: Sequence[str] = ()) -> Callable[[object], str]:
+    """Format gate on a mended cover text (cover_text_fix.md): 1–2 non-empty lines within the per-line char caps.
+    Changing line count, adjusting both lines together, or overlapping the title is allowed so fixes never deadlock
+    on COVER_TEXT_SHAPE."""
+    _ = base
+
+    def problem(value: object) -> str:
+        if found := _cover_lines_problem(value):
+            return found
+        new = [cover_line(x) for x in cast("dict[str, list[object]]", value)["cover_lines"]]
+        return cover_lines_overflow(new)
+    return problem
+
+
+def _written_problem() -> Callable[[object], str]:
+    """Format gate on a cover text written for the title's moment (cover_text_write.md): 1–2 non-empty lines within
+    the per-line char caps."""
+    def problem(value: object) -> str:
+        if found := _cover_lines_problem(value):
+            return found
+        new = [cover_line(x) for x in cast("dict[str, list[object]]", value)["cover_lines"]]
+        return cover_lines_overflow(new)
+    return problem
+
+
 def _accepted_cover_text(ctx: Ctx, names: Sequence[str], title: str, cover_lines: list[str],
                          verdict: title_authority.JudgeVerdict, cpa_calls: list[CpaEvent], process: list[str],
                          other_landing: Sequence[str] = ()
                          ) -> tuple[list[str], title_authority.JudgeVerdict, list[str]] | StepOutcome:
-    """The cover lines that go out with an accepted title, and the fact judge's verdict on them.  Lines the judge
-    passed and the checks have nothing against stay; else one model call rewrites the cover text alone from the
-    reasons, the checks and the fact judge read the new lines (title unchanged, the judge's cover verdict), at most
-    COVER_TEXT_FIXES times; then the step stops as COVER_TEXT_NOT_ACCEPTED.  A cover text written for another landing
-    than the chosen title's (`other_landing`, _other_landing) is rewritten the same way.  Before a cover
-    text the judge refused threw out the title judged with it (298620: the candidate on the selection's own moment
-    ranked first and went with its cover line)."""
-    _track, lines, srt_text = title_inputs(ctx, names)
-    why = [*other_landing, *([] if _cover_lines_shape_ok(cover_lines) else [_MISSING_COVER_REASON]),
-           *cover_text_problems(ctx, cover_lines, srt_text), *verdict["fail_reasons"]]
+    """The cover lines that go out with an accepted title, and the fact judge's verdict on them.  The writer's lines go
+    out as they are when the judge passed them and the checks have nothing against them.  Else one model call at a
+    time, at most COVER_TEXT_FIXES, then the step stops as COVER_TEXT_NOT_ACCEPTED:
+    - no lines, or lines written for another landing than the chosen title's (`other_landing`, _other_landing): the
+      cover text is written for the title's moment by skill section 5 (cover_text_write.md);
+    - a fault a check or the judge named: mended against the subtitles (cover_text_fix.md, _mend_problem); the format
+      gate only enforces 1–2 non-empty lines within per-line char caps.  Every mend starts from the same lines (the
+      writer's, or the ones written for the moment) with every reason found so far, so a second mend does not drift
+      from the first.
+    The checks and the fact judge read each result (title unchanged, the judge's cover verdict)."""
+    track, lines, srt_text = title_inputs(ctx, names)
     fb_models: list[str] = []
+    write = [*other_landing, *([] if _cover_lines_shape_ok(cover_lines) else [_MISSING_COVER_REASON])]
+    why = write or [*cover_text_problems(ctx, cover_lines, srt_text), *verdict["fail_reasons"]]
+    base, found = list(cover_lines), []
     for attempt in range(1, COVER_TEXT_FIXES + 1):
         if not why:
             return cover_lines, verdict, fb_models
         rules, _source = title_authority.cover_text_rules()
-        prompt = _render("cover_text_fix.md", title=title, lines=" / ".join(cover_lines), context=lines,
-                         reasons="\n".join(f"- {x}" for x in why), first_max=str(cover_line_limits()[0]),
-                         punch_max=str(cover_line_limits()[1])).replace("{cover_text_rules}", rules)
-        answer, reason = ask_json(ctx, f"cover-text-fix-{attempt}", prompt, purpose="cover-text-fix", cpa_calls=cpa_calls,
-                                  problem=_cover_lines_problem, shape="COVER_TEXT_SHAPE", goes_on=False)
+        found += [x for x in why if x not in found]
+        caps = {"first_max": str(cover_line_limits()[0]), "punch_max": str(cover_line_limits()[1])}
+        if write:
+            prompt = _render("cover_text_write.md", title=title, lines=" / ".join(cover_lines) or "（没有）", context=lines,
+                             reasons="\n".join(f"- {x}" for x in write), **caps)
+            problem = _written_problem()
+        else:
+            prompt = _render("cover_text_fix.md", title=title, lines=" / ".join(base), context=lines,
+                             reasons="\n".join(f"- {x}" for x in found), **caps)
+            problem = _mend_problem(base)
+        answer, reason = ask_json(ctx, f"cover-text-fix-{attempt}", prompt.replace("{cover_text_rules}", rules),
+                                  purpose="cover-text-fix", cpa_calls=cpa_calls, problem=problem,
+                                  shape="COVER_TEXT_SHAPE", goes_on=False)
+        if reason.startswith("COVER_TEXT_SHAPE"):     # no text within the contract: the clip's to settle, not the provider's
+            cpa_calls[-1]["tolerated"] = True
+            return _fail(COVER_TEXT_NOT_ACCEPTED, f"标题「{title}」的封面字第 {attempt} 次改写没有守住改写的规矩：{reason}",
+                         cpa=cpa_calls, process=process)
         if reason:
             return _fail("CPA_CALL_FAILED", reason, cpa=cpa_calls, process=process)
         cover_lines, canon_line = writing_canon.settle_cover(ctx, [cover_line(x) for x in answer["cover_lines"]], cpa_calls,
                                                              call_id=f"writing-canon-cover-fix-{attempt}")
-        process += [f"封面文字重写（第 {attempt} 次，标题不变）：{' / '.join(cover_lines)}；原因：{'；'.join(why)[:300]}", canon_line]
+        cover_lines = _cover_words(ctx, track, names, cover_lines)
+        how = "按标题这一下重写" if write else "只改指出的一处"
+        process += [f"封面文字{how}（第 {attempt} 次，标题不变）：{' / '.join(base)} → {' / '.join(cover_lines)}；"
+                    f"原因：{'；'.join(write or found)[:300]}", canon_line]
+        if write:
+            base, write, found = list(cover_lines), [], []
         why = cover_text_problems(ctx, cover_lines, srt_text)
         if not why:
             judged = title_judge(ctx, f"title-judge-cover{attempt}", lines, title, cover_lines, cpa_calls, writing=False)
@@ -1275,7 +1601,7 @@ def _accepted_cover_text(ctx: Ctx, names: Sequence[str], title: str, cover_lines
             fb_models = merge_judge_fallbacks({"fallback_models": fb_models}, judged)
             verdict, why = judged["cover"], judged["cover"]["fail_reasons"]     # title_judge always judges the lines
     if why:
-        return _fail(COVER_TEXT_NOT_ACCEPTED, f"标题「{title}」过了两位判官，封面字重写 {COVER_TEXT_FIXES} 次仍不过："
+        return _fail(COVER_TEXT_NOT_ACCEPTED, f"标题「{title}」过了两位判官，封面字改了 {COVER_TEXT_FIXES} 次仍不过："
                      + "；".join(why)[:500], cpa=cpa_calls, process=process)
     return cover_lines, verdict, fb_models
 
@@ -1571,6 +1897,8 @@ def _pick_title(ctx: Ctx) -> tuple[str, list[str], list[str], list[CpaEvent], Pa
         "candidates": [dict(c) for rnd in rounds for c in rnd["candidates"]],
         "rounds": [rnd["call_id"] for rnd in rounds], "chosen": chosen, "forced": forced,
         "recommended": [rnd["parsed"].get("recommended") for rnd in rounds],
+        "polish_calls": [rnd.get("polish_call") for rnd in rounds],
+        "blind_read_calls": [rnd.get("blind_read_call") for rnd in rounds],
         "pick_calls": [rnd["pick_call"] for rnd in rounds],
         "coverage": [rnd["coverage"] for rnd in rounds],
         "authorities": authorities, "corpus_titles": method.corpus_count,
@@ -1608,6 +1936,8 @@ def _pick_title(ctx: Ctx) -> tuple[str, list[str], list[str], list[CpaEvent], Pa
                        f"标题与封面字按他说的看点写（笑点：{retitle['punchline']}），不按模型自己读出的主线")
     process.append(title_understanding.process_line(understanding))
     process.extend(circle_context.process_lines(circle))
+    process.extend(polish_process_line(rnd["polish_call"], n) for n, rnd in enumerate(rounds) if rnd.get("polish_call"))
+    process.extend(blind_read_process_line(rnd["blind_read_call"], n) for n, rnd in enumerate(rounds) if rnd.get("blind_read_call"))
     process.extend(title_pick.process_line(rnd["pick_call"], n) for n, rnd in enumerate(rounds) if rnd["pick_call"])
     process.extend(coverage_process_line(rnd["coverage"], [c for c in rnd["candidates"] if "judge" in c], n)
                    for n, rnd in enumerate(rounds))
@@ -1718,13 +2048,7 @@ def step6_title_cover(ctx: Ctx) -> StepOutcome:
     title_path = ctx.clip_dir / "title/title.txt"
     clip = _clip(ctx)
     cut_len = (clip["end_ms"] - clip["start_ms"]) / 1000
-    try:
-        short = _short_for_many(ctx, title, cover_lines, names, cpa_calls, process)
-    except writing_canon.WritingCanonFailed as exc:
-        return writing_canon.failed(exc, cpa_calls, process)
-    if isinstance(short, StepOutcome):
-        return short
-    cover_lines, wordy = short
+    wordy = _short_for_many(ctx, title, cover_lines, names, process)
     brief = _cover_brief(ctx, cues, title, cover_lines, names)
     cpa_calls.append(brief.pop("_cpa"))
     if brief.get("_failed"):

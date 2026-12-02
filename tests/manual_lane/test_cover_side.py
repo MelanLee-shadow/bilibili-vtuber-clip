@@ -8,7 +8,6 @@ when nothing else does: U138)."""
 
 from __future__ import annotations
 
-import hashlib
 import importlib.util
 import json
 import sys
@@ -43,14 +42,8 @@ def _load(name):
 
 
 side = _load("cover_side")
-background = _load("cover_background")
 layout = _load("cover_layout")
-STUB = SimpleNamespace(H=1080, MIN_CONTRAST=TABLE["contrast"]["min_distance"], STROKES=TABLE["strokes"],
-                       PAL={n: (tuple(p["top"]), tuple(p["bottom"])) for n, p in TABLE["palette"].items()},
-                       default_content_sha256=lambda spec: hashlib.sha256(b"x").hexdigest())
-
-
-@pytest.mark.parametrize("tid", ["column-left", "column-right", "closeup-left", "closeup-right"])
+@pytest.mark.parametrize("tid", ["column-left", "column-right", "side-left", "side-right"])
 def test_the_window_puts_her_on_the_other_side_of_the_words(tid):
     words = T[tid]["text"]
     made, why = side.plan(FACE, HEAD_TOP, [], COVER, T[tid])
@@ -60,21 +53,19 @@ def test_the_window_puts_her_on_the_other_side_of_the_words(tid):
     centre = (made["face"][0] + made["face"][2]) / 2
     assert centre > 1920 * 0.6 if words == "left" else centre < 1920 * 0.4                  # she stands away from the words
     assert made["face_px"] >= COVER["face_floor_frac"] * 1080
-    if tid.startswith("closeup"):                                                          # a close-up: a much larger face
-        assert made["face_px"] >= 0.5 * 1080
 
 
-def test_a_face_near_the_words_side_gets_a_window_padded_on_that_side():
-    near_left = [300, 300, 500, 500]          # the column's place for her face is right of the words: past the frame's left edge
-    made, why = side.plan(near_left, 200, [], COVER, T["column-left"])
-    assert why is None and made["pad"]["side"] == "left" and made["pad"]["px"] > 0
-    assert (made["face"][0] + made["face"][2]) / 2 > 1920 * 0.6
+def test_window_stays_inside_the_source_when_the_face_is_near_the_edge():
+    face = [300, 300, 500, 500]
+    made, why = side.plan(face, 200, [], COVER, T["column-left"])
+    assert why is None and made["crop"][0] == 0
+    assert 0 <= made["face"][0] < made["face"][2] <= 1920
 
 
 @pytest.mark.parametrize("face, head_top, keep, why", [
     (FACE, None, [], "HEAD_TOP_UNMEASURED"),
     ([900, 700, 1000, 760], 0, [], "FACE_UNDER_FLOOR"),      # a small face far under her head top: the window would shrink it
-    (FACE, HEAD_TOP, [[1700, 100, 1900, 300]], "KEEPS_OUTSIDE"),    # a kept box would leave the window
+    (FACE, HEAD_TOP, [[1700, 100, 2100, 300]], "KEEPS_OUTSIDE"),    # a kept box would leave the window
 ])
 def test_a_frame_without_such_a_window_says_why(face, head_top, keep, why):
     assert side.plan(face, head_top, keep, COVER, T["column-left"]) == (None, why)
@@ -100,18 +91,17 @@ def test_a_column_template_takes_the_rows_and_the_panel_and_the_top_template_kee
     run, spec = _run(T["column-right"]), _spec(str(frame))
     side.solo(run, spec, FACE, HEAD_TOP, SimpleNamespace(phase=lambda name: _Quiet()))
     assert spec["layout"] == "right" and [r["text"] for r in spec["lines"]] == [r["text"] for r in ROWS]
-    assert spec["panel"]["side"] == "right" and spec["panel"]["edge"] > run.plans["screenshot"]["face"][2]
+    assert "panel" not in spec and spec["frame"] == str(frame)
     assert run.plans["screenshot"]["template_id"] == "column-right"
-    assert "底板" in side.note(spec)
     # the top template: the two lines on top, framed as tight as the head allows, no panel
     run, spec = _run(T["top-two"]), _spec(str(frame))
     side.solo(run, spec, FACE, HEAD_TOP, SimpleNamespace(phase=lambda name: _Quiet()))
     assert spec["layout"] == "top" and len(spec["lines"]) == 2 and "panel" not in spec
-    assert "text_top_wanted" in run.plans["screenshot"] and "底板" not in side.note(spec)
+    assert "text_top_wanted" in run.plans["screenshot"]
     # the bottom banner: the words under her, on a band
-    run, spec = _run(T["bottom-banner"]), _spec(str(frame))
+    run, spec = _run(T["bottom"]), _spec(str(frame))
     side.solo(run, spec, FACE, HEAD_TOP, SimpleNamespace(phase=lambda name: _Quiet()))
-    assert spec["layout"] == "bottom" and spec["banner"] is True and len(spec["lines"]) == 2
+    assert spec["layout"] == "bottom" and "banner" not in spec and len(spec["lines"]) == 2
 
 
 def test_a_frame_without_the_templates_window_refuses_the_template(tmp_path):
@@ -129,57 +119,6 @@ class _Quiet:
 
     def __exit__(self, *exc):
         return False
-
-
-def _painted(tmp_path, words, job_extra=None, sha="0"):
-    frame = tmp_path / "frame.png"
-    Image.new("RGB", (1920, 1080), SKY).save(frame)
-    made, _ = side.plan(FACE, HEAD_TOP, [], COVER, T[f"column-{words}"])
-    spec = {"id": "screenshot", "frame": str(frame), "crop": made["crop"], "layout": words, "lines": ROWS, "face": made["face"],
-            "blur": [], "panel": {"side": words, "edge": side.panel_edge(words, made["face"], COVER)}}
-    job = {"rules": COVER, "out": str(tmp_path), "content_sha256": hashlib.sha256(sha.encode()).hexdigest(), **(job_extra or {})}
-    style = next(s for s in TABLE["styles"] if s["style_id"] == "s3-blue-pink-t2-r85-double")
-    record = background.choose(STUB, spec, style, "screenshot", job)
-    return spec, record, made
-
-
-@pytest.mark.parametrize("words", ["left", "right"])
-def test_the_panel_colours_the_words_side_and_leaves_her_face_and_the_crop(tmp_path, words):
-    spec, record, made = _painted(tmp_path, words)
-    # the crop is what it was (the face is measured through it; a repainted crop made the face read small)
-    assert "panel" not in spec and spec["crop"] == made["crop"] and spec["composition"] == "picture_panel"
-    picture = Image.open(spec["frame"]).convert("RGB")
-    assert picture.size == (1920, 1080)                                    # the frame's own size
-    x0, y0, w = made["crop"]
-    to_frame = lambda x, y: (round(x0 + x * w / 1920), round(y0 + y * w / 1920))      # a cover pixel in the frame
-    fx0, fy0, fx1, fy1 = made["face"]
-    assert all(picture.getpixel(to_frame(x, y)) == SKY for x in (fx0, fx1 - 1) for y in (fy0, fy1 - 1))     # her face is the frame's
-    words_x = 400 if words == "left" else 1520
-    assert picture.getpixel(to_frame(words_x, 30)) != SKY and picture.getpixel(to_frame(words_x, 1050)) != SKY   # the panel
-    outside = (max(0, x0 - 5), 5) if x0 >= 5 else (min(1919, x0 + w + 5), 5)
-    assert picture.getpixel(outside) == SKY                                 # nothing is painted outside the window
-    assert record["id"] in {e["id"] for e in COVER["backgrounds"]} and record["chosen"]["ok"]
-    assert record["panel"]["side"] == words
-
-
-def test_a_blur_box_under_the_panel_is_dropped_and_one_beside_her_stays(tmp_path):
-    frame = tmp_path / "frame.png"
-    Image.new("RGB", (1920, 1080), SKY).save(frame)
-    made, _ = side.plan(FACE, HEAD_TOP, [], COVER, T["column-left"])
-    edge = side.panel_edge("left", made["face"], COVER)
-    spec = {"id": "s", "frame": str(frame), "crop": made["crop"], "layout": "left", "lines": ROWS, "face": made["face"],
-            "blur": [[0, 300, 200, 800], [1700, 0, 1920, 200]], "panel": {"side": "left", "edge": edge}}
-    side.paint(str(frame), spec, ["#7b4fd6", "#d36cc8"], COVER, str(tmp_path / "out.png"))
-    assert spec["blur"] == [[1700, 0, 1920, 200]]
-
-
-def test_the_panel_takes_a_colour_the_stream_has_not_used(tmp_path):
-    first = _painted(tmp_path, "left")[1]["id"]
-    seen = {first}
-    for n in range(4):                       # each next cover of the same stream, the same content hash on purpose
-        record = _painted(tmp_path, "left", {"recent_background_ids": sorted(seen), "session_background_ids": sorted(seen)})[1]
-        assert record["id"] not in seen
-        seen.add(record["id"])
 
 
 def test_five_covers_of_one_stream_take_five_compositions(tmp_path):
@@ -210,13 +149,13 @@ def test_the_tool_ships_the_module_and_the_judge_is_told_what_a_panel_is():
     # screenshot's column turn away (the emote collage keeps its own two lines)
     assert 'not plan.get("fans_emote") else None' not in source6
     judge = (Path(si.REMOTE_TOOLS).parent / "prompts" / "cover_judge.md").read_text(encoding="utf-8")
-    assert "底板" in judge
+    assert "纯色渐变底板" not in judge
     # the thumbnail reader took "the last line" for the punchline and failed a column whose punchline
     # stood in two rows ("永远" / "看着你"), so a paid picture replaced the best free cover
     thumb = (Path(si.REMOTE_TOOLS).parent / "prompts" / "cover_thumb.md").read_text(encoding="utf-8")
     assert "最后一行" not in thumb and "拆成" in thumb
     source = (Path(si.REMOTE_TOOLS) / "cover_candidates.py").read_text(encoding="utf-8")
-    assert "side_shot.solo(self, spec, hf, head_top, clock)" in source and "side_shot.note(spec)" in source
+    assert "side_shot.solo(self, spec, hf, head_top, clock)" in source
 
 
 def _row(route, total, *, repeat=False):
@@ -231,6 +170,16 @@ class _Cover:
     def thumb(self, cid, lines, identity):
         self.thumbs[cid] = {"status": "FAIL" if cid in self.failing else "PASS"}
         return self.thumbs[cid]
+
+
+def test_matching_emote_wins_when_the_frame_has_the_wrong_expression():
+    from src.autoslice.manual_lane.step6_cover_round import pick_free
+
+    frame, emote = _row("screenshot", 15), _row("emote", 11)
+    frame["score"]["H"], emote["score"]["H"] = 0, 2
+    assert pick_free(_Cover([frame, emote]), ["甲"], "id").chosen == "emote"
+    frame["score"]["H"] = 2
+    assert pick_free(_Cover([frame, emote]), ["甲"], "id").chosen == "screenshot"
 
 
 def test_a_cover_that_repeats_the_covers_before_it_ranks_behind_but_never_asks_for_a_picture():
@@ -289,3 +238,28 @@ def test_the_review_does_not_retitle_a_revision_of_a_published_manuscript(tmp_pa
     assert stage_package._title_fix(ctx, "【李豆沙】复审想换的标题", skipped, []) is False
     assert (clip / "title/title.txt").read_text(encoding="utf-8").strip() == "【李豆沙】线上的标题"
     assert any("a revision keeps the published title" in line for line in skipped)
+
+
+def test_missing_bar_uses_channel_layout_only_when_the_frame_matches(tmp_path):
+    from src.autoslice.manual_lane.step6_cover import frame_ui_spec
+
+    side = _load("cover_side")
+    measured_chat = [70, 320, 400, 795]
+    measured_banner = [52, 24, 588, 66]
+    frames = frame_ui_spec({"danmaku": [measured_banner, measured_chat]}, [measured_banner, measured_chat])
+    assert frames["room_bars_src"][0] == measured_banner
+    assert frames["room_bars_src"][1] in frames["blur_src"]
+    missing = frame_ui_spec({}, [])
+    room = missing["room_layout"]
+    path = tmp_path / "spec.json"
+    path.write_text(json.dumps(missing))
+    frame = tmp_path / "frame.png"
+    job = {"screenshot_spec": str(path), "frame": str(frame)}
+    image = Image.new("L", tuple(room["size"]))
+    image.save(frame)
+    assert side.read_frame_spec(job)["room_bars_src"] == []
+    for x, y, _, _ in room["header_strokes"]:
+        image.putpixel((x, y), 255)
+    image.save(frame)
+    spec = side.read_frame_spec(job)
+    assert spec["blur_src"] == spec["avoid_src"] == spec["room_bars_src"] == room["bars"]

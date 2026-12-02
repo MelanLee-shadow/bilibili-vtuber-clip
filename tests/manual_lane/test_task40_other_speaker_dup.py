@@ -18,7 +18,7 @@ EXTRA = "请记得带上雨伞"
 class SegmentCpa(IdCpa):
     """Consume the speaker evidence that ordinary step 3 actually supplies."""
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
         if call_id == "review-c":
             return {"call_id": call_id, "rc": 0, "response_text": json.dumps({
                 "suspicious": [{"cue_id": i, "reason": "合成分人疑点"} for i in range(1, 4)]})}

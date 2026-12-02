@@ -203,7 +203,7 @@ class _Cpa:
     def __init__(self, rows=TRIO_READING):
         self.asked, self.rows = [], rows
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
         self.asked.append(prompt_text)
         answer = {"anchors": []} if call_id == "guest-identity" else self.rows    # step 4 names the guests: no citation
         return {"call_id": call_id, "model": model, "effort": effort, "rc": 0, "elapsed_s": 0.1,

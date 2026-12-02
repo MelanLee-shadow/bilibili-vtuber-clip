@@ -64,7 +64,7 @@ def test_explicit_body_reaches_judge_and_persisted_title_unchanged(
     assert (ctx.clip_dir / "cpa/title.completion.txt").read_text(encoding="utf-8") == response
     judge_prompts = [p for call, p in zip(cpa.calls, cpa.prompts, strict=True)
                      if "title-judge" in call and not is_quality(call)]
-    assert len(judge_prompts) == 2 and all(f"标题：{expected}" in p for p in judge_prompts)
+    assert len(judge_prompts) == 1 and all(f"标题：{expected}" in p for p in judge_prompts)
     writing = [p for call, p in zip(cpa.calls, cpa.prompts, strict=True) if is_quality(call)]   # skill 八.4
     assert len(writing) == 2 and all(f"正文：{parse_talk_title(expected).body}" in p for p in writing)
     assert "title-regen-1" not in cpa.calls

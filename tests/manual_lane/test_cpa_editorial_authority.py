@@ -13,7 +13,7 @@ from src.autoslice.manual_lane import stage_impl as si
 
 class EditorialCpa(_Cpa):
     """Synthetic adapter: nominate an editorial choice, then supply a scripted decision."""
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
         if call_id == "review-c":
             self.calls.append(call_id)
             self.prompts.append(prompt_text)

@@ -55,6 +55,7 @@ STYLE_SECTIONS = ("## 标题", "## 封面文案")
 class JudgeVerdict(TypedDict):
     overall: str
     fail_reasons: list[str]
+    hit_rule: NotRequired[str]         # the fact judge v2: "none" or one of the 5 fraud redline rules
     advice: NotRequired[list[str]]     # the writing judge: items its template only advises on that failed (never FAIL)
 
 
@@ -225,8 +226,17 @@ def speaker_srt(track: Sequence[TrackCue], rename: Mapping[str, str]) -> str:
     return "\n\n".join(blocks) + "\n"
 
 
-# ----- the acceptance judge (skill section 八 item 3, references/judge-prompt.md) -----------------------------------
-JUDGE_RUNS = 2   # judge-prompt.md: 每条标题跑两次
+# ----- the acceptance judge (skill section 八 item 3, references/judge-prompt.md v2) --------------------------------
+JUDGE_RUNS = 1            # judge-prompt.md v2: 首遍 PASS 直接放行
+JUDGE_REVIEW_RUNS = 3     # 仅首遍 FAIL 时补跑第 2、3 遍，按 2/3 多数决裁定
+FACT_TITLE_RULES = frozenset({
+    "wrong_speaker_or_target",
+    "meaning_inverted_or_retracted_as_final",
+    "invented_fact",
+    "modality_shifted",
+})
+FACT_COVER_RULES = frozenset({*FACT_TITLE_RULES, "cover_wrong_speaker"})
+_JUDGE_SLOT_RE = re.compile(r"@@(?:PREFIX|TITLE|COVER1|COVER2|PARTICIPANTS|PREMISE|SUBTITLE|RULES)@@")
 
 
 def judge_authorities() -> list[SourceRecord]:
@@ -237,20 +247,36 @@ def judge_authorities() -> list[SourceRecord]:
     return [s.as_dict() for s in dict.fromkeys((editorial.sources[0], editorial.judge_source, editorial.quality_source))]
 
 
-def judge_prompt(track_lines: str, title: str, cover_lines: Sequence[str]) -> tuple[str, tuple[Source, ...]]:
+def judge_prompt(
+    track_lines: str,
+    title: str,
+    cover_lines: Sequence[str],
+    *,
+    participants: Sequence[str] = (),
+    premise: str = "",
+) -> tuple[str, tuple[Source, ...]]:
     """judge-prompt.md's template (the text after its first `---` line) with @@RULES@@ = section 八 item 3 verbatim,
-    @@SUBTITLE@@ = the final subtitles with speakers, and the title's prefix, body and two cover lines."""
+    @@PARTICIPANTS@@ / @@PREMISE@@ = known session participants and verified background, @@SUBTITLE@@ = the final
+    subtitles with speakers, and the title's prefix, body and two cover lines."""
     from src.autoslice.channel_envelope import parse_talk_title
 
     editorial = load_title_editorial_method()
     env = parse_talk_title(title)
     prefix, body = (env.prefix, env.body) if env is not None else ("", title)
     lines = [*cover_lines, "", ""][:2]
-    text = editorial.judge_template
-    # the rules and the subtitles go in last, so nothing inside them is taken for a placeholder
-    for key, value in (("@@PREFIX@@", prefix), ("@@TITLE@@", body), ("@@COVER1@@", lines[0]),
-                       ("@@COVER2@@", lines[1]), ("@@SUBTITLE@@", track_lines), ("@@RULES@@", editorial.judge_rules)):
-        text = text.replace(key, value)
+    who = "、".join(str(p).strip() for p in participants if str(p).strip()) or "未额外提供（以标题前缀与字幕说话人为准）"
+    bg = premise.strip() or "无额外场次背景（以本场参与者与最终字幕为准）"
+    slots = {
+        "@@PREFIX@@": prefix,
+        "@@TITLE@@": body,
+        "@@COVER1@@": lines[0],
+        "@@COVER2@@": lines[1],
+        "@@PARTICIPANTS@@": who,
+        "@@PREMISE@@": bg,
+        "@@SUBTITLE@@": track_lines,
+        "@@RULES@@": editorial.judge_rules,
+    }
+    text = _JUDGE_SLOT_RE.sub(lambda m: slots[m.group(0)], editorial.judge_template)
     return text, (editorial.sources[0], editorial.judge_source)
 
 
@@ -262,7 +288,8 @@ QUALITY_NOT_LANDING = ("others", "editor")   # last_clause.whose that never ends
 QUALITY_ITEM = {"named": "认不出这句话是谁对谁说的", "mishap": "没有第四节要的那一下", "setup": "会被读错，或那句话字面读不懂",
                 "open": "没有停在落点上（后面还有解释、结果，或把经过讲完了）"}
 QUALITY_BANNED = {"editor_comment": "编辑的评语", "editor_question": "编辑抬杠式的发问或感叹",
-                  "person_switch": "半路换人称", "flow_list": "流水账", "catalog": "把几段情节串成目录",
+                  "person_switch": "半路换人称", "trailing_other_quote": "尾挂他人引号没接出反差、接错话、读不出谁在说或缺前提",
+                  "flow_list": "流水账", "catalog": "把几段情节串成目录",
                   "colon": "用了冒号", "news_tone": "新闻腔或旁白转述", "machine_words": "机器味词",
                   "two_names": "同一个人两种叫法"}
 
@@ -384,22 +411,33 @@ def quality_verdict(parsed: Any) -> JudgeVerdict:
     return verdict
 
 
-def _half(parsed: Mapping[str, Any], side: str) -> JudgeVerdict:
-    overall = str(parsed[f"{side}_overall"]).upper()
-    reasons = [str(r) for r in (parsed.get(f"{side}_fail_reasons") or []) if str(r).strip()]
-    if overall == "FAIL" and not reasons:
-        reasons = ["判官判 FAIL（未写原因）"]
-    return {"overall": overall, "fail_reasons": reasons if overall == "FAIL" else []}
+def _half(parsed: Mapping[str, Any], side: str, allowed_rules: frozenset[str]) -> JudgeVerdict:
+    raw_rule = parsed.get(f"{side}_hit_rule")
+    if not isinstance(raw_rule, str) or not raw_rule.strip():
+        raise UnreadableVerdict(f"判官回包缺 {side}_hit_rule")
+    hit_rule = raw_rule.strip().lower()
+    if hit_rule == "none":
+        return {"overall": "PASS", "hit_rule": "none", "fail_reasons": []}
+    if hit_rule not in allowed_rules:
+        raise UnreadableVerdict(f"判官回包 {side}_hit_rule 非法（{raw_rule!r}）")
+    raw_reasons = parsed.get(f"{side}_fail_reasons")
+    if raw_reasons is not None and not isinstance(raw_reasons, list):
+        raise UnreadableVerdict(f"判官回包 {side}_fail_reasons 必须是列表")
+    reasons = [str(r) for r in (raw_reasons or []) if str(r).strip()]
+    if not reasons:
+        reasons = [f"判官命中事实红线 {hit_rule}（未写原因）"]
+    return {"overall": "FAIL", "hit_rule": hit_rule, "fail_reasons": reasons}
 
 
 def judge_verdict(parsed: Any) -> FactVerdict:
-    """The fact judge's two verdicts, as its JSON gives them: the title's (`title_overall`) and the cover lines'
-    (`cover_overall`, with the title and cover read together).  An answer that is not an object, or lacks a PASS/FAIL
-    for either, is no verdict: UnreadableVerdict, never a FAIL."""
+    """The fact judge v2's 6-field verdict: title_overall / title_hit_rule / title_fail_reasons and cover_overall /
+    cover_hit_rule / cover_fail_reasons.  Enforces `*_hit_rule == "none"` -> PASS even if the model wrote FAIL.
+    An answer that is not an object, lacks PASS/FAIL for either overall, or lacks a valid hit_rule is no verdict:
+    UnreadableVerdict, never a FAIL."""
     if not isinstance(parsed, Mapping):
         raise UnreadableVerdict("判官回包不是规定的 JSON 对象")
     absent = [f"{side}_overall" for side in ("title", "cover")
               if str(parsed.get(f"{side}_overall") or "").upper() not in {"PASS", "FAIL"}]
     if absent:
         raise UnreadableVerdict(f"判官回包缺 {' 和 '.join(absent)}")
-    return {**_half(parsed, "title"), "cover": _half(parsed, "cover")}
+    return {**_half(parsed, "title", FACT_TITLE_RULES), "cover": _half(parsed, "cover", FACT_COVER_RULES)}

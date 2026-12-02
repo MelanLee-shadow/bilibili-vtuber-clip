@@ -121,7 +121,7 @@ class ScriptedCpa:
         with self._lock:
             return [call_id for call_id, _prompt in self._rows]
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
         ids = list(dict.fromkeys(re.findall(r'"id": "(d\d+)"', prompt_text)))
         with self._lock:
             self._rows.append((call_id, prompt_text))
@@ -247,7 +247,7 @@ def test_a_call_the_provider_failed_is_not_asked_again_here(tmp_path):
     """The adapter's own tries already ran for a failed call; the retry count lives in one place, so _ask_cpa sends
     it once.  Control for the new loop."""
     class Failing(IdCpa):
-        def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+        def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
             with self._lock:
                 self._rows.append((call_id, prompt_text))
             return {"call_id": call_id, "model": model, "effort": effort, "rc": 1, "elapsed_s": 0.1,

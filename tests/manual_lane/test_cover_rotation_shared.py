@@ -103,22 +103,23 @@ def test_copied_renderer_without_rotation_source_reports_the_missing_dependency(
 
 @pytest.mark.skipif(not (FONT.is_file() and COVER_RENDERER.is_file()), reason="private font or skill renderer not present")
 def test_local_cli_witness_and_forced_style_with_overrides(tmp_path):
-    spec = {"id": "witness", "bg": ["#101010", "#101010"], "face": [1100, 300, 1600, 760], "layout": "auto",
+    Image.new("RGB", (1920, 1080), (120, 170, 220)).save(tmp_path / "live-35.png")
+    spec = {"id": "witness", "frame": "live-35.png", "face": [1100, 300, 1600, 760], "layout": "auto",
             "lines": [{"text": "测试2"}, {"text": "怎么回事"}]}
     spec_path = tmp_path / "spec.json"
     spec_path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
     command = [sys.executable, str(COVER_RENDERER), str(spec_path), "--styles", str(REPO_TABLE), "--font", str(FONT),
                "--out-dir", str(tmp_path), "--recent", f"{S4},{S2}"]
-    first = subprocess.run(command, capture_output=True, text=True)
+    first = subprocess.run(command, capture_output=True, text=True, cwd=tmp_path)
     assert first.returncode == 0, first.stderr
     chosen = json.loads((tmp_path / "witness.render.json").read_text(encoding="utf-8"))["cover_style"]
     assert chosen["base_index"] == 4 and chosen["style_id"] == S6
     assert {"style_id": S5, "reason": "recent_colors"} in chosen["skipped"]
 
-    spec.update(style_id=S2, tilt=3, lines=[{"text": "测试", "color": "orange", "size": 150},
+    spec.update(style_id=S2, tilt=3, face=[1100, 580, 1600, 850], layout="top", lines=[{"text": "测试", "color": "orange", "size": 150},
                                            {"text": "怎么回事", "size": 200}])
     spec_path.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
-    forced = subprocess.run(command, capture_output=True, text=True)
+    forced = subprocess.run(command, capture_output=True, text=True, cwd=tmp_path)
     assert forced.returncode == 0, forced.stderr
     record = json.loads((tmp_path / "witness.render.json").read_text(encoding="utf-8"))
     assert record["cover_style"]["style_id"] == S2 and record["cover_style"]["selection"] == "spec_style_id"

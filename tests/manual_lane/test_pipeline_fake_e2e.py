@@ -39,7 +39,7 @@ class ScriptedCpa:
     def calls(self) -> list[str]:
         return serial_order([call_id for call_id, _prompt in self._rows])
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
         with self._lock:
             self._rows.append((call_id, prompt_text))
         key = call_id.split("-")[0]
@@ -124,7 +124,7 @@ def test_steps_1_to_9_run_in_order_on_fakes_and_step_10_stays_behind_the_switch(
     assert report.stopped_at is None, (report.stopped_at, report.reason)
     assert report.passed == [1, 0, 2, 3, 4, 5, 6, 7, 8, 9]
     assert report.halted_before_upload is True
-    assert [c for c in cpa.calls if not c.startswith("adjudicate")] == ["boundary", *UNDERSTANDING_CALLS, "title", "title-judge-r0-1", "title-judge-r0-2", "title-judge-r0-q1", "title-judge-r0-q2", "cover-brief", "cover-emote", "review"]
+    assert [c for c in cpa.calls if not c.startswith("adjudicate")] == ["boundary", *UNDERSTANDING_CALLS, "title", "title-judge-r0-1", "title-judge-r0-q1", "title-judge-r0-q2", "cover-brief", "cover-emote", "review"]
     assert (ctx.clip_dir / "pkg" / "clip.member.json").exists()
     assert (ctx.clip_dir / "pkg" / "REVIEW.md").read_text(encoding="utf-8").startswith("复审通过。\n\n## 流水线采用记录")
     process = (ctx.clip_dir / "PROCESS.md").read_text(encoding="utf-8")
@@ -133,7 +133,7 @@ def test_steps_1_to_9_run_in_order_on_fakes_and_step_10_stays_behind_the_switch(
 
     again = run_clip(ctx, STEPS)
     assert again.passed == [] and again.stopped_at is None and len(again.reused) == 10
-    assert [c for c in cpa.calls if not c.startswith("adjudicate")] == ["boundary", *UNDERSTANDING_CALLS, "title", "title-judge-r0-1", "title-judge-r0-2", "title-judge-r0-q1", "title-judge-r0-q2", "cover-brief", "cover-emote", "review"]   # nothing re-asked
+    assert [c for c in cpa.calls if not c.startswith("adjudicate")] == ["boundary", *UNDERSTANDING_CALLS, "title", "title-judge-r0-1", "title-judge-r0-q1", "title-judge-r0-q2", "cover-brief", "cover-emote", "review"]   # nothing re-asked
 
 
 def _covering(total, covered, unmatched_seconds, *, runs=True, **video):

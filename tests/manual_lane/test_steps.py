@@ -925,8 +925,8 @@ def test_title_all_candidates_breaking_reviewers_title_rule_are_regenerated_then
     (ctx.clip_dir / "subs" / "final.srt").write_text(srt(3), encoding="utf-8")
     out = si.step6_title_cover(ctx)
     # two regenerations, then the step stops: no title is chosen by score (skill 八.4; until 11-24 the best was taken)
-    # regen-2's prompt is identical to regen-1's (same rejected reasons): it is answered from the CPA cache (COST-07)
-    assert ctx.adapters.cpa.calls == [*UNDERSTANDING_CALLS, "title", "title-regen-1"]
+    # regen-2 and polish-r1/r2 prompts match earlier rounds: answered from the CPA cache (COST-07)
+    assert ctx.adapters.cpa.calls == [*UNDERSTANDING_CALLS, "title", "title-polish-r0", "title-regen-1"]
     assert out.reason == "TITLE_NOT_ACCEPTED" and not (ctx.clip_dir / "title" / "title.txt").exists()
     cands_doc = json.loads((ctx.clip_dir / "title" / "candidates.json").read_text(encoding="utf-8"))
     assert cands_doc["forced"] is True and "禁词" in "\n".join(out.process)

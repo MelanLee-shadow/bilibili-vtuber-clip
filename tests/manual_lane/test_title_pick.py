@@ -78,7 +78,7 @@ def test_the_ranking_prompt_has_the_corpus_without_this_clip_the_main_line_and_t
     assert prompt.count("### 片 ") == len(clips) - 1 and clip["owner_comment"] not in prompt    # the corpus grows
     assert ("这段讲的是：李豆沙讲了她的主线\n这条片值得当标题的几下（排在前面的更该被看到；标〔选片点出〕的是选片时认出的那一下）："
             "1. [李豆沙] “我才不买呢，顶多买一点”（第 3 句）——她先嘴硬，接着自己拆台〔选片点出〕；2. ") in prompt
-    assert "候选（序号从 0 起）：\n" + "\n".join(f"{i} 【李豆沙】{b}" for i, b in enumerate(BODIES)) + "\n" in prompt
+    assert "候选（序号从 0 起；〔第N下〕是这条写在上面第几下上）：\n" + "\n".join(f"{i} 〔第1下〕【李豆沙】{b}" for i, b in enumerate(BODIES)) + "\n" in prompt
 
 
 def test_the_ranking_is_asked_at_the_judge_tier():
@@ -99,7 +99,7 @@ def test_a_candidate_that_failed_its_checks_is_not_ranked_and_does_not_shift_the
     ctx, cpa, picked = _run(tmp_path, [_answer(*cands, recommended=0)], pick=[pick_answer([1, 0])])
     assert not isinstance(picked, StepOutcome) and picked[0] == f"【李豆沙】{BODIES[2]}"
     prompt = cpa.prompts[cpa.calls.index("title-pick-r0")]
-    assert f"0 【李豆沙】{BODIES[1]}\n1 【李豆沙】{BODIES[2]}\n" in prompt and BODIES[0] not in prompt
+    assert f"0 〔第1下〕【李豆沙】{BODIES[1]}\n1 〔第1下〕【李豆沙】{BODIES[2]}\n" in prompt and BODIES[0] not in prompt
     assert [("pick" in c) for c in _record(ctx)["candidates"]] == [False, True, True]
 
 
@@ -226,8 +226,8 @@ def test_a_candidate_the_writing_judge_fails_is_not_taken_and_the_next_ranked_is
     assert "写法（第四节）：流水账：问完……接出……" in first["judge"]["fail_reasons"]
     assert second["accepted"] is True and record["rounds"] == ["title"] and not record["forced"]
     assert [c for c in cpa.calls if c.startswith("title-judge")] == [
-        "title-judge-r0-1", "title-judge-r0-2", "title-judge-r0-q1", "title-judge-r0-q2",
-        "title-judge-r0c2-1", "title-judge-r0c2-2", "title-judge-r0c2-q1", "title-judge-r0c2-q2"]
+        "title-judge-r0-1", "title-judge-r0-q1", "title-judge-r0-q2",
+        "title-judge-r0c2-1", "title-judge-r0c2-q1", "title-judge-r0c2-q2"]
     receipt = json.loads((ctx.clip_dir / "title/accepted.json").read_text(encoding="utf-8"))
     assert receipt["by"] == "step6" and receipt["title"] == picked[0] and receipt["judge"]["overall"] == "PASS"
     assert len(receipt["judge"]["quality"]) == 2
@@ -266,8 +266,9 @@ def test_a_ranking_that_fails_or_never_fits_falls_back_to_the_models_recommendat
                for line in picked[2])
     assert all("pick" not in c for c in _record(ctx)["candidates"])
     assert len(_judged_titles(cpa)) == 1 and BODIES[1] in _judged_titles(cpa)[0]
-    # the step went on without the ranking: its record says so, and no other call's record does (auto_run.provider_failed)
-    assert {c["call_id"].startswith("title-pick") for c in picked[3] if c.get("tolerated")} == {True}
+    # the step went on without the ranking: its record says so, and no mandatory call's record is tolerated (auto_run.provider_failed)
+    assert {c["call_id"].startswith(("title-pick", "title-polish", "title-blind-read"))
+            for c in picked[3] if c.get("tolerated")} == {True}
     assert any(c["call_id"].startswith("title-pick") and c.get("tolerated") for c in picked[3])
 
 
@@ -323,3 +324,13 @@ def test_a_title_that_leaves_out_someone_the_story_involves_fails_the_self_check
     assert s6.title_checks(cand, ["李豆沙"], srt_text)["ok"]
     cand["title"] = "【李豆沙】想暴露小室的游戏库，结果《APEX》是我的，有什么问题吗"
     assert s6.title_checks(cand, ["李豆沙"], srt_text, formal=["小室"])["ok"]
+
+
+def test_the_ranking_prompt_marks_each_candidate_with_the_landing_it_is_written_on():
+    """The ranking puts candidates on the clip's first (biggest) landing first, so it is told which landing each is on;
+    a candidate whose writer named no landing gets no mark."""
+    assert title_pick._landing_tag([1, 2, None], 0) == "〔第1下〕"
+    assert title_pick._landing_tag([1, 2, None], 1) == "〔第2下〕"
+    assert title_pick._landing_tag([1, 2, None], 2) == ""
+    assert title_pick._landing_tag([True, 0, "1"], 0) == "" and title_pick._landing_tag([0], 0) == ""
+    assert title_pick._landing_tag(None, 0) == ""

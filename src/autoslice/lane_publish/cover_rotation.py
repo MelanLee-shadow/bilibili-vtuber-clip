@@ -47,8 +47,13 @@ def _layout_table() -> dict:
     return cover_layout_rotation.load_table(table_path)
 
 
-def _selection(manifest_path: Path, doc: Mapping[str, Any], *, required: bool) -> tuple[str, bool, bool] | None:
-    """(family, uses a pack, adjacent repeat forced), with the route bound to the identical cover that the manifest will upload."""
+def _selection(manifest_path: Path, doc: Mapping[str, Any], *, required: bool,
+               published: bool = False) -> tuple[str | None, bool, bool] | None:
+    """(family, uses a pack, adjacent repeat forced), with the route bound to the identical cover that the manifest will upload.
+
+    A cover already published may carry a template the table has since retired: like the chooser
+    (cover_layout_rotation.order, which leaves unknown ids out of the history) it then has no current family (None), so
+    it repeats none.  The cover about to be uploaded must use a template the table knows."""
     clip = manifest_path.parent.parent
     record = clip / "title" / "candidates.json"
     if not record.is_file() and not required:
@@ -59,7 +64,7 @@ def _selection(manifest_path: Path, doc: Mapping[str, Any], *, required: bool) -
     chosen = route.get("chosen") or {}
     template_id = chosen.get("template_id") if isinstance(chosen, dict) else None
     templates = {t["template_id"]: t for t in _layout_table()["templates"]}
-    if template_id not in templates:
+    if template_id not in templates and not (published and isinstance(template_id, str) and template_id):
         _refuse(f"{record} 的样板 {template_id!r} 不认识")
     source_cover = clip / "cover" / "cover.png"
     if not source_cover.is_file() or sha256(source_cover) != str((doc.get("cover") or {}).get("sha256") or "").removeprefix("sha256:"):
@@ -85,7 +90,8 @@ def _selection(manifest_path: Path, doc: Mapping[str, Any], *, required: bool) -
     if not candidate_image.is_file() or sha256(candidate_image) != sha256(source_cover):
         _refuse("选择记录对应的候选图片与成片封面不一致")
     guests = route.get("guests") or {}
-    return str(templates[template_id].get("family", template_id)), isinstance(guests, dict) and guests.get("source") == "pack", adjacent_forced
+    family = str(templates[template_id].get("family", template_id)) if template_id in templates else None
+    return family, isinstance(guests, dict) and guests.get("source") == "pack", adjacent_forced
 
 
 def _current_is_pack(manifest_path: Path) -> bool:
@@ -97,11 +103,11 @@ def _current_is_pack(manifest_path: Path) -> bool:
     return isinstance(guests, dict) and guests.get("source") == "pack"
 
 
-def freeze(manifest_path: Path, doc: Mapping[str, Any]) -> dict[str, Any] | None:
+def freeze(manifest_path: Path, doc: Mapping[str, Any], *, published: bool = False) -> dict[str, Any] | None:
     """Bind a new pack cover's source records to its upload manifest; non-lane routes remain unchanged."""
     if not _current_is_pack(manifest_path):
         return None
-    _selection(manifest_path, doc, required=True)
+    _selection(manifest_path, doc, required=True, published=published)
     clip = manifest_path.parent.parent
     record = clip / "title" / "candidates.json"
     candidate_id = _object(record, "封面选择记录")["cover_route"]["chosen"]["id"]
@@ -110,14 +116,14 @@ def freeze(manifest_path: Path, doc: Mapping[str, Any]) -> dict[str, Any] | None
             "source_cover": bind(clip / "cover" / "cover.png")}
 
 
-def _check_frozen(manifest_path: Path, doc: Mapping[str, Any]) -> None:
+def _check_frozen(manifest_path: Path, doc: Mapping[str, Any], *, published: bool = False) -> None:
     binding = doc.get("cover_rotation")
     if not isinstance(binding, Mapping):
         _refuse("清单没有冻结本稿的封面选择记录，需要重新制作清单")
     for name in ("record", "choice", "candidate_image", "source_cover"):
         if problem := drift(binding.get(name), f"本稿封面 {name}"):
             _refuse(problem)
-    if dict(binding) != freeze(manifest_path, doc):
+    if dict(binding) != freeze(manifest_path, doc, published=published):
         _refuse("清单绑定的封面选择记录不是本稿的当前文件")
 
 
@@ -170,7 +176,7 @@ def check(manifest_path: Path, doc: Mapping[str, Any], rows: Sequence[Mapping[st
         _refuse("上一稿首发清单缺失或已变化")
     prior_doc = _object(prior_path, "上一稿清单")
     if "cover_rotation" in prior_doc:
-        _check_frozen(prior_path, prior_doc)
+        _check_frozen(prior_path, prior_doc, published=True)
     if problem := drift(prior_doc.get("cover"), "上一稿封面"):
         _refuse(problem)
     # A later metadata edit does not change the cover. A cover/video repair may, so follow the existing receipt chain
@@ -194,6 +200,6 @@ def check(manifest_path: Path, doc: Mapping[str, Any], rows: Sequence[Mapping[st
         _refuse("上一稿公开回执和车道账本的清单不一致")
     if chain.online_cover_sha256 and chain.online_cover_sha256 != str(prior_doc["cover"]["sha256"]).removeprefix("sha256:"):
         _refuse("上一稿封面已修订，需先确认线上封面的版式")
-    prior = _selection(prior_path, prior_doc, required=True)
+    prior = _selection(prior_path, prior_doc, required=True, published=True)
     if prior is not None and current is not None and prior[0] == current[0] and not current[2]:
         _refuse(f"上一稿 {bvid} 与本稿都是 {current[0]}，需重做其中一个版式")

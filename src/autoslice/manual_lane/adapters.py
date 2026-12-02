@@ -542,16 +542,16 @@ class SshCpaJudge:
                                                ensure_ascii=False).encode()).hexdigest()
         token_arg = f" --max-tokens {shlex.quote(str(max_output_tokens))}" if max_output_tokens is not None else ""
         self.remote.put(CPA_TEXT_SCRIPT, client_path)
+        cpa_cmd = (f"{REMOTE_SYSTEM_PY} -B {shlex.quote(client_path)} {shlex.quote(prompt_path)} "
+                   f"{shlex.quote(out_path)} --model {shlex.quote(model)} --effort {shlex.quote(effort)} "
+                   f"--tries {tries}{token_arg} --stream --journal-dir {shlex.quote(journal_dir)} --logical-id {request_id}")
         body = (
             f"mkdir -p {shlex.quote(cdir)}\n"
             f"mkdir -p {shlex.quote(history_dir)}\n"
             f"if [ -f {shlex.quote(prompt_path)} ]; then psha=$(sha256sum {shlex.quote(prompt_path)} | cut -d ' ' -f1); "
             f"cp -n {shlex.quote(prompt_path)} {shlex.quote(history_dir)}/{shlex.quote(call_id)}.prompt.$psha.txt; fi\n"
             f"cat > {shlex.quote(prompt_path)} <<'MANUAL_LANE_PROMPT_EOF'\n{_wire_prompt(prompt_text)}MANUAL_LANE_PROMPT_EOF\n"
-            + root_script(f"{REMOTE_SYSTEM_PY} -B {shlex.quote(client_path)} {shlex.quote(prompt_path)} "
-                          f"{shlex.quote(out_path)} --model {shlex.quote(model)} --effort {shlex.quote(effort)} "
-                          f"--tries {tries}{token_arg} --stream --journal-dir {shlex.quote(journal_dir)} --logical-id {request_id}",
-                          env=["cpa"], owned=shlex.quote(out_path))
+            + root_script(cpa_cmd.replace("'", "'\\''"), env=["cpa"], owned=shlex.quote(out_path))
         )
         t0 = time.time()
         # The client limits idle reads per attempt; do not kill a stream which is still making progress.

@@ -41,22 +41,24 @@ def enabled(environment: Mapping[str, str] | None = None) -> bool:
 
 
 def wire_model(model: str) -> str:
-    """Translate spelling only. Never upgrade a different model generation.  A Flash name with a thinking level is sent
-    as the plain name plus thinkingLevel (model_thinking); a Gemini 4 name with a level (argon, carbon, hydrogen) is a
+    """Translate spelling only. Never upgrade a different model generation.  A Flash or Hydrogen name with a thinking
+    level is sent as the plain name plus thinkingLevel (model_thinking); an Argon or Carbon name with a level is a
     model id of its own at CPA and is sent as it is."""
-    display = re.fullmatch(r"Gemini (\d+(?:\.\d+)?) (Flash|Argon)(?: \((High|Medium|Low)\))?", model, re.IGNORECASE)
+    display = re.fullmatch(
+        r"Gemini (\d+(?:\.\d+)?) (Flash|Argon|Hydrogen)(?: \((High|Medium|Low)\))?", model, re.IGNORECASE
+    )
     value = (f"gemini-{display[1]}-{display[2].lower()}" if display else model)
-    if re.fullmatch(r'gemini-[0-9.]+-(?:flash|argon)(?:-(?:high|medium|low))?', value, re.IGNORECASE):
+    if re.fullmatch(r'gemini-[0-9.]+-(?:flash|argon|hydrogen)(?:-(?:high|medium|low))?', value, re.IGNORECASE):
         value = value.lower()
-    value = re.sub(r'^(gemini-[0-9.]+-flash)-(?:high|medium|low)$', r'\1', value)
+    value = re.sub(r'^(gemini-[0-9.]+-(?:flash|hydrogen))-(?:high|medium|low)$', r'\1', value)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", value):
         raise ValueError("CPA_GEMINI_MODEL_INVALID")
     return value
 
 
 def model_thinking(model: str) -> dict[str, str]:
-    match = re.fullmatch(r"Gemini \d+(?:\.\d+)? (?:Flash|Argon) \((High|Medium|Low)\)", model, re.IGNORECASE)
-    slug = re.fullmatch(r'gemini-[0-9.]+-flash-(high|medium|low)', model, re.IGNORECASE)
+    match = re.fullmatch(r"Gemini \d+(?:\.\d+)? (?:Flash|Argon|Hydrogen) \((High|Medium|Low)\)", model, re.IGNORECASE)
+    slug = re.fullmatch(r'gemini-[0-9.]+-(?:flash|hydrogen)-(high|medium|low)', model, re.IGNORECASE)
     if match is not None:
         return {"thinkingLevel": match[1].upper()}
     if slug is not None:

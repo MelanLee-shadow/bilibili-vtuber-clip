@@ -224,7 +224,7 @@ def test_published_retitle_finishes_plan_readback_receipts_history_and_cover_mar
     # What this side owns: receipt, title, history, marker; its own unresolved field is gone.
     receipt = title_acceptance.accepted(ctx.clip_dir)
     assert receipt["title"] == title and receipt["by"] == "reviewer"
-    assert len(receipt["judge"]["runs"]) >= 2 and len(receipt["judge"]["quality"]) >= 2
+    assert len(receipt["judge"]["runs"]) >= 1 and len(receipt["judge"]["quality"]) >= 2
     row = registry.rows_for(registry.load()["entries"], bvid=bvid)[0]
     assert row["publication_reconciliation"]["status"] == metadata.ROW_STATUS
     assert row["publication_reconciliation"]["title"] == title
