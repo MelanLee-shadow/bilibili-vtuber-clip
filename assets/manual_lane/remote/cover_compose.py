@@ -68,7 +68,9 @@ def load(job):
 
 def facts(run, route):
     """What the templates are matched against for this route's candidate (cover_layout_rotation.not_applicable)."""
-    return {"people": "panels" if run.pack else "together" if run.guest_boxes else "solo",
+    game_face = run.head()[0] if run.pack and route == "screenshot" and hasattr(run, "game_screen") else None
+    small_game_host = bool(getattr(run, "game_screen", False) and (not game_face or game_face[3]-game_face[1] < run.floor_px))
+    return {"small_game_host": small_game_host, "people": "panels" if run.pack else "together" if run.guest_boxes else "solo",
             "people_count": 1 + len(run.pack or run.guest_boxes or []), "wordy": bool(run.job.get("wordy")),
             "lines": [ln["text"] for ln in run.lines], "column_rows": len(run.column.rows) >= 2, "route": route,
             "fans_emote": route == "emote" and bool(run.job.get("fans_emote")), "watching": False,
@@ -81,14 +83,12 @@ def facts(run, route):
 def compose(run, route, make):
     """Make `route`'s candidate in the first template that fits; append its judged row to run.rows, or record why
     none could be made (a renderer refusal in every template keeps status RENDER_FAILED: the caller shortens the words)."""
-    taken = list(run.job.get("background_taken") or [])
     tried = []
     attempts = []
     draw_failed = [False]
 
     def attempt(template):
         run.column.template = template
-        run.job["background_taken"] = list(taken)      # each try starts from the colours the earlier routes took
         if route == "cutout":                          # the cut-out's layers are made again (the sticker reads them)
             run.group_failed, run.group_failure = False, None
         tried.append(template["template_id"])
@@ -102,8 +102,7 @@ def compose(run, route, make):
                 reason = row.get("failure") or "RENDER_FAILED"
                 attempts.append(reason)
                 raise layouts.TemplateRefused(reason)
-            return {"punch": row["punch_font_size"], "row": row, "item": item,
-                    "background_taken": list(run.job.get("background_taken") or [])}
+            return {"punch": row["punch_font_size"], "row": row, "item": item}
         failure = run.failed.pop()["failure"] if len(run.failed) > n_failed else "NO_CANDIDATE"
         if failure.startswith(ROUTE_FAILURES) and not any(t in failure for t in TEMPLATE_FAILURES):
             raise RouteFailed(failure)
@@ -118,7 +117,6 @@ def compose(run, route, make):
             content_sha256=run.job.get("content_sha256") or "0" * 16)
     except (RouteFailed, layouts.TemplateRefused) as exc:
         run.column.template = None
-        run.job["background_taken"] = taken
         failure = str(exc)
         if _is_clean_crop_only(route, run, exc, attempts, draw_failed[0]):
             run.layouts[route] = {"failure": "PACK_FRAME_CONTAINS_OTHER_PERSON", "detail": failure, "tried": tried}
@@ -133,7 +131,6 @@ def compose(run, route, make):
     if tried[-1] != template["template_id"]:    # an earlier try was taken: made again (its files are current)
         result = attempt(template)
     run.column.template = None
-    run.job["background_taken"] = result["background_taken"]
     selection["tried"] = tried
     run.layouts[route] = selection
     row = result["row"]

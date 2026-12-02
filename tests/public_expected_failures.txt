@@ -19,6 +19,7 @@ tests/manual_lane/test_compilation_steps.py::test_both_review_prompts_share_comp
 tests/manual_lane/test_references.py::test_changed_draft_re_looks_up_same_term_instead_of_reusing_prior_draft_result | reads a subtitle fixture of one channel's clip that is not part of this tree
 tests/manual_lane/test_references.py::test_removed_term_from_earlier_draft_does_not_return_on_cache_hit | reads a subtitle fixture of one channel's clip that is not part of this tree
 tests/manual_lane/test_task37_effort_tiers.py::test_every_registered_purpose_names_a_tier_and_says_why | the export replaces a rule source that quotes the channel's maintainer, so its requirement number is gone
+tests/manual_lane/test_task28_coach_rules.py::test_every_rule_section_names_its_coach_source | the export replaces a rule source that quotes the channel's maintainer, so the coach advice it names is gone
 tests/manual_lane/test_who_said_inputs.py::test_a_guest_with_a_channel_profile_has_her_persona_and_one_without_has_none | the guests' persona files are private; the public assets are empty
 tests/test_cover_layout_rotation.py::test_the_lane_stops_before_it_sends_a_renderer_older_than_the_table | names the private title-cover skill; this tree ships it under another name
 tests/manual_lane/test_title_frame_retitle.py::test_rerun_owner_verdict_overrides_an_older_owner_receipt | builds on a helper test module that reads private title verdicts and is not part of this tree

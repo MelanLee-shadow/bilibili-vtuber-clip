@@ -5,7 +5,7 @@ This is a local pixel check for the manual lane, not a CPA verdict or the portab
 
 import hashlib
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageFilter
 
 
 def _sha_pixels(image):
@@ -18,10 +18,6 @@ def audit(renderer, spec, rows, font, result):
     if result.size != (width, height) or len(rows) != len(spec["lines"]) or not rows:
         raise ValueError("PIXEL_AUDIT_INPUT_MISMATCH")
     background = renderer.background(spec).convert("RGBA")
-    if rows[0]["layout"] == "bottom" and spec.get("banner"):
-        band = Image.new("RGBA", (width, height))
-        ImageDraw.Draw(band).rectangle((0, max(0, rows[0]["y"] - 28), width, height), fill=renderer.BANNER)
-        background.alpha_composite(band)
     rebuilt = background.copy()
     text_layer = Image.new("RGBA", (width, height))
     for source, row in zip(spec["lines"], rows, strict=True):

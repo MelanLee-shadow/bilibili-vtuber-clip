@@ -120,7 +120,7 @@ def test_a_failed_batch_reports_the_same_failure_and_records_as_a_serial_pass(tm
     Now the failing batch is chosen by batch order, not by which thread failed first, and the records that precede it
     in the list are the ones before it."""
     class FailingSecondBatch(IdCpa):
-        def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+        def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
             if call_id == "adjudicate-p1-2":
                 self.meter.__enter__()
                 try:
@@ -249,7 +249,7 @@ def test_the_title_judge_runs_are_asked_at_once(tmp_path, monkeypatch):
     ctx.adapters.remote.on_script = script
     out = si.step6_title_cover(ctx)
     assert out.ok, out.note
-    assert [c for c in cpa.calls if c.startswith("title-judge")] == ["title-judge-r0-1", "title-judge-r0-2",
+    assert [c for c in cpa.calls if c.startswith("title-judge")] == ["title-judge-r0-1",
                                                                       "title-judge-r0-q1", "title-judge-r0-q2"]
     assert cpa.meter.peak > 1                            # the judge runs (facts and writing) were open at the same time
 

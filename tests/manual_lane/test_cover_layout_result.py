@@ -121,7 +121,8 @@ def test_a_person_picture_is_laid_out_by_its_measured_face(tmp_path, tools, kind
         src = tmp_path / "hd.png"
         layer, face = {"src": str(src), "cutout": f"mask:{small}", "outline": 12}, [330, 420, 920, 900]
     sticker, box, plan = layout.place_solo(layer, face, renderer, COVER, need, "right")
-    spec = {"bg": ["#dff0ff", "#ffe3f1"], "stickers": [sticker], "layout": "top", "lines": [{"text": t} for t in LINES],
+    Image.new("RGB", (1920, 1080), (120, 170, 220)).save(tmp_path / "live.png")
+    spec = {"frame": str(tmp_path / "live.png"), "stickers": [sticker], "layout": "top", "lines": [{"text": t} for t in LINES],
             "face": box, "keep": []}
     assert plan["need_top"] == need and box[1] >= need                                 # room above the face for the punchline
     img, rec, text_plan = _render(tools, spec, ink, style, box[1])
@@ -141,7 +142,8 @@ def test_a_head_that_leaves_no_room_records_the_face_it_really_got_and_still_cle
     sticker, box, plan = layout.place_solo({"src": str(src), "cutout": "auto"}, [230, 380, 470, 560], renderer, COVER, need, "right")
     assert plan["limited_by"] in ("HEAD_ABOVE_FACE", "FRAME_BOTTOM", "PUNCH_TEXT_ZONE")
     assert plan["face_px"] < TARGET * 0.95 and plan["met"]["face_floor"]
-    spec = {"bg": ["#dff0ff", "#ffe3f1"], "stickers": [sticker], "layout": "top", "lines": [{"text": t} for t in LINES],
+    Image.new("RGB", (1920, 1080), (120, 170, 220)).save(tmp_path / "live.png")
+    spec = {"frame": str(tmp_path / "live.png"), "stickers": [sticker], "layout": "top", "lines": [{"text": t} for t in LINES],
             "face": box, "keep": []}
     img, rec, _ = _render(tools, spec, ink, style, box[1])
     _check(img, rec, box, plan["face_px"], plan["limited_by"], tol=4)
@@ -176,10 +178,11 @@ def test_a_figure_whose_head_is_cut_by_its_source_picture_records_where_the_flat
     layout, renderer = tools["layout"], tools["renderer"]
     style, ink, need = _ink(tools)
     # the figure runs into the source picture's own top edge (a head cut by the live frame): the cut cannot leave the canvas
-    src = _material(tmp_path / "cut.png", (700, 1100), (60, 0, 640, 1100), (200, 330, 500, 640))
-    sticker, box, plan = layout.place_solo({"src": str(src), "cutout": "auto"}, [200, 330, 500, 640], renderer, COVER, need, "right")
+    src = _material(tmp_path / "cut.png", (700, 1100), (60, 0, 640, 1100), (200, 160, 500, 470))
+    sticker, box, plan = layout.place_solo({"src": str(src), "cutout": "auto"}, [200, 160, 500, 470], renderer, COVER, need, "right")
     assert plan["head_cut"] == "INSIDE_CANVAS" and plan["cut_edge_y"] > 0          # recorded, not hidden
-    spec = {"bg": ["#dff0ff", "#ffe3f1"], "stickers": [sticker], "layout": "top", "lines": [{"text": t} for t in LINES],
+    Image.new("RGB", (1920, 1080), (120, 170, 220)).save(tmp_path / "live.png")
+    spec = {"frame": str(tmp_path / "live.png"), "stickers": [sticker], "layout": "top", "lines": [{"text": t} for t in LINES],
             "face": box, "keep": []}
     _render(tools, spec, ink, style, box[1])
     # Measure the composited figure before words: text can legitimately cover hair at this x-coordinate.
@@ -200,6 +203,7 @@ def test_a_cut_head_is_put_on_the_canvas_edge_when_the_target_face_and_the_text_
     assert plan["head_cut"] == "AT_CANVAS_TOP" and plan["cut_edge_y"] == 0
     assert sticker["outline"] == 0 and sticker["y"] == 0                                # no outline band above the cut
     assert abs(box[3] - box[1] - TARGET) <= 6 and box[1] >= 480
-    spec = {"bg": ["#dff0ff", "#ffe3f1"], "stickers": [sticker], "lines": [{"text": "短"}], "face": box, "keep": [], "layout": "top"}
+    Image.new("RGB", (1920, 1080), (120, 170, 220)).save(tmp_path / "live.png")
+    spec = {"frame": str(tmp_path / "live.png"), "stickers": [sticker], "lines": [{"text": "短"}], "face": box, "keep": [], "layout": "top"}
     img, _ = renderer.render(spec, FONT, recent_style_ids=(), content_sha256=hashlib.sha256(b"edge").hexdigest())[:2]
     assert _body_top(img, round((box[0] + box[2]) / 2)) == 0                            # the flat cut is the canvas edge itself

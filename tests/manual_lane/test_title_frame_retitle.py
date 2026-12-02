@@ -429,7 +429,7 @@ def test_reviewer_title_passes_both_judges_then_rebuilds_and_reviews_again(tmp_p
     assert receipt["title"] == "【李豆沙】她半分钟后真的破防了"
     assert receipt["judge"]["overall"] == "PASS" and len(receipt["judge"]["quality"]) == 2
     title_prompts = [p for call, p in cpa._rows if call.startswith("retitle-")]
-    assert len(title_prompts) == 4 and any("破防了" in p and "半分钟" in p for p in title_prompts)
+    assert len(title_prompts) == 3 and any("破防了" in p and "半分钟" in p for p in title_prompts)
     new_state = ClipState.load(ctx.state.path)
     assert all(key not in new_state.data["steps"] for key in TITLE_REWIND)
     assert "review" not in new_state.data
@@ -459,7 +459,7 @@ def test_reviewer_title_supplies_the_imported_covers_actual_lines(tmp_path, monk
     candidates.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     assert _retitle(tmp_path, "【李豆沙】她半分钟后真的破防了") == 0
     prompts = [p for call, p in cpa._rows if call.startswith("retitle-") and "-q" not in call]
-    assert len(prompts) == 2 and all("导入的第一行" in p and "导入的第二行" in p for p in prompts)
+    assert len(prompts) == 1 and all("导入的第一行" in p and "导入的第二行" in p for p in prompts)
     receipt = title_acceptance.accepted(ctx.clip_dir)
     assert receipt["by"] == "reviewer" and "cover" not in receipt["judge"]
 
@@ -481,7 +481,7 @@ def test_reviewer_judge_keeps_call_records_in_the_clips_ordinary_directory(tmp_p
     assert _retitle(tmp_path) == (0 if passes else 2)
     assert all(remote.files[path] == value for path, value in before.items())
     extra = remote.files.keys() - before.keys()
-    assert len(extra) == 4 and all(path.startswith(ctx.remote_dir + "/cpa/retitle-") for path in extra)
+    assert len(extra) == 3 and all(path.startswith(ctx.remote_dir + "/cpa/retitle-") for path in extra)
     assert not any(name.startswith("retitle-clean-") for name, _ in remote.scripts)
 
 
@@ -713,7 +713,7 @@ def test_rerun_judges_the_title_and_cover_lines_it_actually_keeps(tmp_path, monk
     assert not isinstance(picked, StepOutcome), picked
     assert picked[:2] == (old, ["小猫", "抱回家"])
     prompts = [prompt for call, prompt in cpa._rows if call.startswith("title-judge")]
-    assert len(prompts) == 4
+    assert len(prompts) == 3
     assert judged == [(old, ["小猫", "抱回家"])]
     assert title_acceptance.accepted(ctx.clip_dir)["by"] == "step6"
 
@@ -845,7 +845,7 @@ def test_retitle_records_judge_calls_and_process_for_success_and_refusal(tmp_pat
     before = ClipState.load(ctx.state.path).cpa_call_count()
     assert _retitle(tmp_path) == (0 if passed else 2)
     after = ClipState.load(ctx.state.path)
-    assert after.cpa_call_count() == before + 4
+    assert after.cpa_call_count() == before + 3
     process = (ctx.clip_dir / "PROCESS.md").read_text(encoding="utf-8")
     assert all(text in process for text in ("审核甲", "更清楚", "半分钟后她破防了", "她半分钟后真的破防了"))
     assert "PASS" in process if passed else "写法不符" in process
@@ -1138,7 +1138,7 @@ def test_retitle_uses_the_clips_original_judge_and_remote(tmp_path, monkeypatch,
     monkeypatch.setattr(cli, "_ctx", lambda task, cid, **kwargs: replace(
         ctx, state=ClipState.load(ctx.state.path), adapters=adapters))
     assert _retitle(tmp_path) == (0 if passed else 2)
-    assert len(observed) == 4
+    assert len(observed) == 3
     assert all(used is judge and used_remote is remote and directory == ctx.remote_dir and call_id.startswith("retitle-")
                for used, used_remote, directory, call_id in observed)
     assert remote.scripts_dir == ctx.remote_dir + "/steps"
@@ -1178,12 +1178,12 @@ def test_retitle_usage_and_fallback_are_visible_in_status_and_process(tmp_path, 
     assert _retitle(tmp_path) == 0
     state = ClipState.load(ctx.state.path)
     calls = state.data["retitle_attempts"][-1]["cpa"]
-    assert len(calls) == 4 and all(c["usage"]["input_tokens"] == 123 for c in calls)
+    assert len(calls) == 3 and all(c["usage"]["input_tokens"] == 123 for c in calls)
     assert all(Path(c["file"] + ".prompt.txt").is_file() for c in calls)
     assert "fake-fallback" in (ctx.clip_dir / "PROCESS.md").read_text(encoding="utf-8")
     assert cli.main(["status", "--task-dir", str(tmp_path), "--cid", "clip"]) == 0
     output = capsys.readouterr().out
-    assert "retitle 审核甲 通过 cpa=4" in output and "title-judge→fake-fallback" in output
+    assert "retitle 审核甲 通过 cpa=3" in output and "title-judge→fake-fallback" in output
     assert f"cpa_calls_total={state.cpa_call_count()}" in output
 
 
@@ -1322,7 +1322,7 @@ def test_retitle_first_judge_failure_records_all_calls_in_state_and_process(tmp_
     _assert_refusal_unchanged(tmp_path, before)
     attempt = ClipState.load(ctx.state.path).data["retitle_attempts"][-1]
     calls = attempt["cpa"]
-    assert len(calls) == 4 and calls[0]["rc"] == 1
+    assert len(calls) == 3 and calls[0]["rc"] == 1
     assert attempt["proposed"] == "她半分钟后真的破防了" and "offline first failure" in attempt["outcome"]
     process = (ctx.clip_dir / "PROCESS.md").read_text(encoding="utf-8")
     assert all(call["call_id"] in process for call in calls)

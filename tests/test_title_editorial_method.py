@@ -263,7 +263,7 @@ def _quality_answer(whose, banned):
             "pronouns": [], "swap": {"holds_with_other_host": False, "why": ""}, "overall": "PASS", "fail_reasons": []}
 
 
-@pytest.mark.parametrize("channel,landing", [("lidousha", ("host", "to_host")),
+@pytest.mark.parametrize("channel,landing", [("lidousha", ("host", "to_host", "material")),
                                               ("sumi", ("host", "to_host", "material")),
                                               ("huali", ("host", "to_host", "material")),
                                               ("sumire", ("host", "to_host", "material"))])

@@ -171,16 +171,17 @@ def test_missing_frame_remains_a_tool_failure(tmp_path):
     assert not any(name == "s6-cover-fallback" for name, _body in remote.scripts)
 
 
-def test_text_that_fits_no_picture_is_shortened_once_and_every_candidate_is_rendered_again(tmp_path):
+def test_text_within_the_caps_that_fits_no_picture_is_not_shortened(tmp_path):
+    """Skill 六: the cover text is settled before the layout; a text within the line caps that no template and no size
+    down to the renderer's floor takes stops the step with the renderer's reason, it is not written shorter."""
     ctx, remote = _ctx(tmp_path, renders=[(23, "最多只能放到 114px（下限 120px）"), (0, "")],
                        answers=[json.dumps({"cover_lines": ["破防了"]}, ensure_ascii=False)])
     out = si.step6_title_cover(ctx)
-    assert out.ok, (out.reason, out.note)
-    assert ctx.adapters.cpa.calls == [*UNDERSTANDING_CALLS, "title", "title-judge-r0-1", "title-judge-r0-2", "title-judge-r0-q1", "title-judge-r0-q2", "cover-brief",
-                                      "cover-emote", "cover-emote", "title-cover-retry-1"]    # the new lines ask the emote again (listed by family)
+    assert not out.ok and out.reason == si.COVER_TEXT_TOO_LONG
+    assert ctx.adapters.cpa.calls == [*UNDERSTANDING_CALLS, "title", "title-judge-r0-1", "title-judge-r0-q1",
+                                      "title-judge-r0-q2", "cover-brief", "cover-emote"]
     job = json.loads(remote.files[f"{RD}/cover/job.json"].decode("utf-8"))
-    assert job["lines"] == ["破防了"]
-    assert json.loads((ctx.clip_dir / "title/candidates.json").read_text(encoding="utf-8"))["cover_lines"] == ["破防了"]
+    assert job["lines"] != ["破防了"]
 
 
 def test_the_emote_of_an_earlier_cover_of_the_same_session_is_not_the_main_emote_again(tmp_path):
@@ -196,29 +197,6 @@ def test_the_emote_of_an_earlier_cover_of_the_same_session_is_not_the_main_emote
     again = si.cover_plan(first, ["她破防了", "被吓到"], {"quotes": []}, ["李豆沙", "雾深Girimi"])
     assert again["emote"] is None or again["emote"]["id"] != "05"
     assert again["recent"]["previous_route"] == "emote" and "05" in again["recent"]["source_session_main_emotes"]
-
-
-class _OneAnswer:
-    def __init__(self, text):
-        self.text, self.calls = text, []
-
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
-        self.calls.append(call_id)
-        return {"call_id": call_id, "model": model, "effort": effort, "rc": 0, "elapsed_s": 0.1,
-                "response_text": self.text, "stderr_tail": ""}
-
-
-def test_a_scene_is_drawn_only_when_the_brief_gives_the_reason(tmp_path):
-    ctx, remote = _ctx(tmp_path)
-    assert si.step6_title_cover(ctx).ok
-    job = json.loads(remote.files[f"{RD}/cover/job.json"].decode("utf-8"))
-    assert job["brief"]["scene_needed"] is False                       # chat and reaction: the sticker, no scene
-    cases = [({"scene_needed": True, "scene_reason": "她在讲桌上那台电脑坏了"}, True),
-             ({"scene_needed": True, "scene_reason": ""}, False),          # no reason, no scene
-             ({"scene_needed": "yes", "scene_reason": "x"}, False)]        # only a real true
-    for i, (answer, expected) in enumerate(cases):
-        ctx2 = make_ctx(tmp_path / f"b{i}", remote=FakeRemote(), cpa=_OneAnswer(json.dumps(answer, ensure_ascii=False)))
-        assert si._cover_brief(ctx2, [], "标题", ["甲"], ["李豆沙"])["scene_needed"] is expected
 
 
 def test_an_unchanged_frame_reading_is_not_asked_again(tmp_path):

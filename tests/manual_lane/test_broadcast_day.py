@@ -103,3 +103,62 @@ def test_the_day_is_over_when_its_stream_has_been_quiet_or_the_next_days_stream_
     nextday = dm.inventory(FakeRemote(on_script=host), "2026-11-18")
     assert nextday.next_day and nextday.settled(60, 24)
     assert not dm.inventory(FakeRemote(on_script=host), "2026-11-19").settled(60, 24)
+
+
+def test_a_late_write_in_the_cloud_archive_does_not_join_the_next_days_stream():
+    """in the cloud archive a file's time is when it was uploaded, and one danmaku file of 11-15 was rewritten
+    at 11-16 19:24Z, after 11-16's stream began; read as the recording's last write, it joined 11-16's stream to 11-15.  The
+    recorder cuts a file `recording_cut_minutes` after it starts, so no recording is written later than that."""
+    first = _stream("20261115-21-30-21", "20261115-22-00-25", "20261115-22-30-30")
+    second = _stream("20261116-20-00-56", "20261116-20-31-00")
+    stem, late = f"{ROOM}_20261115-21-30-21", 1794857068.0                      # 19:24:28Z
+    days = dm.broadcast_days({**first, stem: (first[stem][0], late), **second})
+    assert [days[k] for k in first] == ["2026-11-15"] * 3 and [days[k] for k in second] == ["2026-11-16"] * 2
+
+    class Rewritten(Listing):
+        def __call__(self, name, body, remote):
+            result = super().__call__(name, body, remote)
+            return RemoteResult(result.rc, result.stdout.replace(f"{stem}.xml\t10\t{first[stem][1]}", f"{stem}.xml\t10\t{late}"), "")
+
+    host = Rewritten(_t("20261117-12-00-00"), {"2026-11-15": _rows(first), "2026-11-16": _rows(second)})
+    assert str(late) in host("disc-inv-2026-11-15", dm.archive_dir("2026-11-15"), None).stdout
+    remote = FakeRemote(on_script=host)
+    assert [s.name for s in dm.inventory(remote, "2026-11-15").segments] == list(first)
+    assert [s.name for s in dm.inventory(remote, "2026-11-16").segments] == list(second)
+
+
+def test_a_listing_that_failed_or_left_out_a_directory_it_read_stops():
+    """A day missing from a failed listing is not a day that was never recorded: the listing stops, it does not shrink."""
+    stream = _stream("20261118-21-00-00")
+
+    class Broken(Listing):
+        def __init__(self, dirs):
+            super().__init__(_t("20261119-12-00-00"), {"2026-11-18": _rows(stream)})
+            self.dirs = dirs
+
+        def __call__(self, name, body, remote):
+            result = super().__call__(name, body, remote)
+            return RemoteResult(0, result.stdout.replace("D\t2026-11-18\n", self.dirs), "")
+
+    for dirs in ("", "D\t2026-11-18\nLISTING_FAILED\n"):
+        try:
+            dm.list_dates(FakeRemote(on_script=Broken(dirs)))
+        except dm.DiscoverError as exc:
+            assert exc.code == "ARCHIVE_LISTING_FAILED"
+        else:
+            raise AssertionError(f"no error for {dirs!r}")
+    assert dm.list_dates(FakeRemote(on_script=Broken("D\t2026-11-18\n")))[0] == ["2026-11-18"]
+
+
+def test_list_dates_reads_each_directory_root_in_one_pass():
+    """FUSE archive listing must snapshot each root once instead of running separate directory and ls passes."""
+    seen = []
+
+    class Capture(Listing):
+        def __call__(self, name, body, remote):
+            seen.append(body)
+            return super().__call__(name, body, remote)
+
+    stream = _stream("20261118-21-00-00")
+    assert dm.list_dates(FakeRemote(on_script=Capture(_t("20261119-12-00-00"), {"2026-11-18": _rows(stream)})))[0] == ["2026-11-18"]
+    assert len(seen) == 1 and "ls -1" not in seen[0] and seen[0].count("ds=$(find ") >= 1

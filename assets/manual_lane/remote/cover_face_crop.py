@@ -72,7 +72,7 @@ def plan_crop(face, head_top, keep, rules, text_top=None):
         return whole
     if head_top is None:
         return dict(whole, limited_by="HEAD_TOP_UNMEASURED")
-    margin = round(rules["chin_margin_frac"] * fh)
+    margin = round(rules["frame_chin_margin_frac"] * fh)
     region = [min([face[0], *[b[0] for b in keep]]), min([head_top, *[b[1] for b in keep]]),
               max([face[2], *[b[2] for b in keep]]), min(FRAME_H, max([face[3] + margin, *[b[3] for b in keep]]))]
     rw, rh = region[2] - region[0], region[3] - region[1]

@@ -53,12 +53,12 @@
     "latin_source": "TASK-29 行政裁定第 6 条：latin_unknown 只认至少 latin_min_letters 个字母、且不在 latin_common_words 里的拉丁字母词（比较不分大小写）。例词 ok、no、get、my、oh 出自该裁定（TASK-28 RESULT 对 6 片输入、不看真值统计的误报）；其余是同类的英文常用短词和感叹词，不取自任何片的真值"
   },
   "listening": {
-    "_doc": "The listening ladder and the whole-clip ASR witnesses: the production defaults TASK-11 measured and accepted, kept as they were at ed5428bb1 (TASK-29 ruling 1; this file only records them in one place).  asr_first: each doubt window is first re-recognised by MAI and MOSS, Gemini 3.8 then argon only for what that leaves unsettled; the whole clip is also recognised by MAI and MOSS (step 4 then labels speakers by the MOSS clusters named by the host voiceprint, 8c1).  escalate_without_reading (COACH e05 §1.2): on a listening level that has a next level, a doubt whose window gave no reading from that level stays open for the next one even when CPA wrote 高.  change_needs_listening (TASK-30, COACH e05 §2/§4; change_source): on a level that does not listen (window ASR, text only) and has a listening level after it, a doubt CPA decided to change in content while no Gemini reading of it exists stays open for that listening level.  MANUAL_LANE_LADDER / MANUAL_LANE_WHOLE_WITNESS still override for experiments.",
-    "source": "TASK-11 (ladder asr_first, whole_witness mai,moss); COACH-ADVICE e05 §1.2 (escalate_without_reading)",
+    "_doc": "The listening ladder and the whole-clip ASR witnesses: the production defaults TASK-11 measured and accepted, with level 38m switched from Gemini 3.8 Flash (Low) to Gemini 4 Hydrogen (Low) on 2026-12-01 per 维护者's ruling to retire 3.8.  asr_first: each doubt window is first re-recognised by MAI and MOSS, Gemini 4 Hydrogen Low (level key 38m) then argon only for what that leaves unsettled; the whole clip is also recognised by MAI and MOSS (step 4 then labels speakers by the MOSS clusters named by the host voiceprint, 8c1).  escalate_without_reading (COACH e05 §1.2): on a listening level that has a next level, a doubt whose window gave no reading from that level stays open for the next one even when CPA wrote 高.  change_needs_listening (TASK-30, COACH e05 §2/§4; change_source): on a level that does not listen (window ASR, text only) and has a listening level after it, a doubt CPA decided to change in content while no Gemini reading of it exists stays open for that listening level.  MANUAL_LANE_LADDER / MANUAL_LANE_WHOLE_WITNESS still override for experiments.",
+    "source": "公开规则",
     "models": {
-      "_doc": "Which CPA models each listening level asks, in order; the first that answers is the level's hearing, and one the account or the route refuses is skipped (listen_windows.py, LEVELS); so is one that gives no answer (an empty reply or a timeout after minutes: 2026-11-14 the first level's model did that all afternoon and a clip's subtitles took five hours), so a level with one model waits and asks it again, and a level with two or more skips the one that does not answer.  The keys are the level labels and do not change with the model.  No Carbon or Argon (the channel's request, it cost about 0.3 USD a clip and doubles on 2026-12-01).  Measured 2026-11-16 on the six training clips (reports/listening-cost-live-20261116/): the second level unavailable, so the agent is handed the MAI and MOSS readings of the window instead, gave 17 and 20 true errors against 16, 17, 16, 18 with Carbon, and 23 and 22 against 21-24 right in the regression set; Gemini 3.8 Flash (High) as the second level left most windows empty.  argon therefore names two models no route serves, so the level is always UNAVAILABLE at once.  38m is Gemini 3.8 alone, as measured: it is the last fallback (the channel's request, no weaker model), and the gateway already moves it from the free keys to the paid key and the relays; when it does not answer the level waits and asks again.  Measured 2026-11-13 on 14 windows against the finals (pinyin similarity): 3.8 Low 0.88, Argon 0.91, Carbon low/medium/high 0.92/0.93/0.93, Hydrogen low 0.93.  Checked 2026-11-26 on lifecycle, cost and 14 windows of 1024780_1219950: Gemini 3.8 Flash (GA 2026-09-02) has no official deprecation notice (lifecycle >= 2027-09-02; 3.7 Flash retired 2026-10-08 and aliases to 3.8) and remains 14/14 OK on CPA at 10.8 s/window, ~0.037 USD/clip (~30 windows at 0.75/3.75 USD per 1M through 2026-12-31, 1.50/7.50 from 2027-01-01).  Replacement candidate when 3.8 retires: Gemini 4 Hydrogen (Low) (1.50/7.50 USD per 1M, ~0.15 USD/clip, half of Carbon; shared-window weighted pinyin similarity 0.866 vs 3.8 Low 0.784, 27.2 s/window; 2026-11-13 six-clip run gave 24 true errors vs 19-27 on 3.8 Low), not Gemini 4 Neon (Low) (3.00/15.00 USD per 1M, ~1.04 USD/clip, 75.6 s/window, 6/14 empty or timed out on CPA) and not 3.6/3.5 Flash (CPA pool silently downgrades 12/13 calls to 3.1-flash-lite) or 3.5-transcribe (HTTP 400 on JSON mode).  Keep 38m on 3.8 Flash (Low) until retirement or until two gates are updated together: (1) cpa_gemini_client.wire_model / model_thinking must map Hydrogen Low to wire model gemini-4-hydrogen with thinkingLevel LOW (literal gemini-4-hydrogen-low stalls ~380 s to empty on CPA relays), and (2) CPA must drop the -high audio-stripping relays on gemini-4-hydrogen (3/14 windows returned HTTP 200 with lines=[] because the relay stripped inline audio/mpeg) or listen_windows.py must treat missing-audio error payloads as UNAVAILABLE; then set 38m to [\"Gemini 4 Hydrogen (Low)\", \"Gemini 3.8 Flash (Low)\"] during grace period and [\"Gemini 4 Hydrogen (Low)\"] after shutdown.",
+      "_doc": "Which CPA models each listening level asks, in order; the first that answers is the level's hearing, and one the account or the route refuses is skipped (listen_windows.py, LEVELS); so is one that gives no answer (an empty reply or a timeout after minutes: 2026-11-14 the first level's model did that all afternoon and a clip's subtitles took five hours), so a level with one model waits and asks it again, and a level with two or more skips the one that does not answer.  The keys are the level labels and do not change with the model.  No Carbon or Argon (the channel's request, it cost about 0.3 USD a clip and doubles on 2026-12-01).  Measured 2026-11-16 on the six training clips (reports/listening-cost-live-20261116/): the second level unavailable, so the agent is handed the MAI and MOSS readings of the window instead, gave 17 and 20 true errors against 16, 17, 16, 18 with Carbon, and 23 and 22 against 21-24 right in the regression set; Gemini 3.8 Flash (High) as the second level left most windows empty.  argon therefore names two models no route serves, so the level is always UNAVAILABLE at once.  Measured 2026-11-13 on 14 windows against the finals (pinyin similarity): 3.8 Low 0.88, Argon 0.91, Carbon low/medium/high 0.92/0.93/0.93, Hydrogen low 0.93; 2026-11-26 shared-window weighted pinyin similarity on 1024780_1219950: Hydrogen Low 0.866 vs 3.8 Low 0.784 (~0.15 USD/clip at 1.50/7.50 USD per 1M, half of Carbon; 2026-11-13 six-clip run gave 24 true errors vs 19-27 on 3.8 Low), not Gemini 4 Neon (Low) (3.00/15.00 USD per 1M, ~1.04 USD/clip, 75.6 s/window, 6/14 empty or timed out on CPA) and not 3.6/3.5 Flash (CPA pool silently downgrades 12/13 calls to 3.1-flash-lite) or 3.5-transcribe (HTTP 400 on JSON mode).  Switched 38m to [\"Gemini 4 Hydrogen (Low)\"] on 2026-12-01 (维护者: retire 3.8 and use Hydrogen for listening after CPA's Ultra pool dropped gemini-3.8-flash and AI Studio prepaid balance depleted): cpa_gemini_client.wire_model / model_thinking maps Gemini 4 Hydrogen (Low) to wire model gemini-4-hydrogen with thinkingLevel LOW (~15.9 s/window on CPA gemini-moeapi), and listen_windows.py rejects missing-audio error payloads instead of recording empty lines as OK.",
       "38m": [
-        "Gemini 3.8 Flash (Low)"
+        "Gemini 4 Hydrogen (Low)"
       ],
       "argon": [
         "no-carbon-level-off-1",
@@ -211,6 +211,19 @@
         "reason": "标题生成：按技能与权威资料写候选标题与封面字。属于「其余……生成」，保持 medium。",
         "source": "U168（生成 -> medium 保持不变）"
       },
+      "title-polish": {
+        "model": "gemini-4-neon",
+        "effort": "high",
+        "max_output_tokens": 32768,
+        "reason": "Step 6B 标题语感除湿润色：保留各自母型骨架，剃口水连接词、斩油腻尾巴、补防懵锚点并修顺单一口气，属于审改润色把关，归 high。",
+        "source": "U168（审改/把关 -> high）；2026-12-01 全 Gemini 题封规格（Step 6B Hemingway 除湿润色，Neon）"
+      },
+      "title-blind-read": {
+        "model": "gemini-4-hydrogen",
+        "effort": "medium",
+        "reason": "Step 6C 零上下文路人盲读：禁传字幕，只看前缀与候选标题判断路人是否看得懂、是否全剧透无悬念，由轻量模型 Hydrogen 按 medium 档快速筛查。",
+        "source": "U168（轻量审读筛选 -> medium）；2026-12-01 全 Gemini 题封规格（Step 6C 零上下文路人盲读门，Hydrogen）"
+      },
       "title-read": {
         "effort": "medium",
         "reason": "标题前的读片：读整片字幕归纳这段的主线、笑点、指代和岔话题，同一提示词独立读两遍。属于生成（归纳），归 medium。",
@@ -258,12 +271,12 @@
       },
       "cover-text": {
         "effort": "low",
-        "reason": "封面字缩短：渲染器报「放不下」，按它的字数/像素上限把封面字压短、意思不变。这是格式化，不是判断对错，属于 频道的要求一类。",
+        "reason": "封面字缩短：只在某一行超过每行字数上限（渲染器自己的上限）时，按上限把封面字压短、意思不变；上限以内的不缩。这是格式化，不是判断对错，属于 频道的要求一类。",
         "source": "U168（格式化 -> low）"
       },
       "cover-text-fix": {
         "effort": "medium",
-        "reason": "封面字重写：标题已过两位判官，封面字被事实判官或机械检查否决，按理由对着字幕重写封面字、标题不变。属于生成，按 medium。",
+        "reason": "封面字修改：标题已过两位判官，封面字被事实判官或机械检查否决时只改指出的一处；写手的封面字落在别的落点或没有封面字时按标题这一下照第五节另写；都对着字幕、标题不变。属于生成，按 medium。",
         "source": "U168（生成 -> medium）"
       },
       "review": {
@@ -317,6 +330,77 @@
         "source": "U168（生成/其余裁定 -> medium）；11-24 23:00 那段偶像恋爱的表态前因在 22:30 那段录像末尾，完整召回三遍都判看不懂被刷掉（selection-layers 复核）；提示词 assets/manual_lane/prompts/discover_lead_in.md"
       }
     }
+  },
+  "title_pipeline": {
+    "_doc": "Step 6 纯 Gemini 题封全链路配置（2026-12-01 全 Gemini 题封规格）：pure_gemini 为 true（或 MANUAL_LANE_TITLE_PURE_GEMINI=1）时，不仅标题全链路（title-read / title-merge / title-context / title / title-polish / title-blind-read / title-pick / title-judge）走 Neon + Hydrogen，封面文本（cover-brief / cover-emote / cover-text / cover-text-fix）与封面视觉看图（cover_vision_model=gemini-4-neon，fallback=gemini-4-hydrogen）同样纯走 Gemini 系列，彻底消除第 6 步对 gpt-6.2-sol 或 Claude 的主路依赖（生图仍按需低频走 gpt-image-2.6-sunburst/2.5）。",
+    "source": "2026-12-01 全 Gemini 题封与治理松绑规格（一.3 纯 Gemini 三段式生成与选拔链：Neon 主写/润色/挑题 + Hydrogen 零上下文路人盲读）",
+    "polish_enabled": true,
+    "polish_min_candidates": 2,
+    "blind_read_enabled": true,
+    "pure_gemini": true,
+    "gemini_models": {
+      "title-read": {
+        "model": "gemini-4-neon",
+        "effort": "medium",
+        "max_output_tokens": 32768
+      },
+      "title-merge": {
+        "model": "gemini-4-neon",
+        "effort": "high",
+        "max_output_tokens": 32768
+      },
+      "title-context": {
+        "model": "gemini-4-neon",
+        "effort": "high",
+        "max_output_tokens": 32768
+      },
+      "title": {
+        "model": "gemini-4-neon",
+        "effort": "high",
+        "max_output_tokens": 32768
+      },
+      "title-polish": {
+        "model": "gemini-4-neon",
+        "effort": "high",
+        "max_output_tokens": 32768
+      },
+      "title-blind-read": {
+        "model": "gemini-4-hydrogen",
+        "effort": "medium"
+      },
+      "title-pick": {
+        "model": "gemini-4-neon",
+        "effort": "high",
+        "max_output_tokens": 32768
+      },
+      "title-judge": {
+        "model": "gemini-4-neon",
+        "effort": "high",
+        "max_output_tokens": 32768
+      },
+      "cover-brief": {
+        "model": "gemini-4-neon",
+        "effort": "medium",
+        "max_output_tokens": 32768
+      },
+      "cover-emote": {
+        "model": "gemini-4-neon",
+        "effort": "medium",
+        "max_output_tokens": 32768
+      },
+      "cover-text": {
+        "model": "gemini-4-hydrogen",
+        "effort": "low",
+        "max_output_tokens": 16384
+      },
+      "cover-text-fix": {
+        "model": "gemini-4-neon",
+        "effort": "medium",
+        "max_output_tokens": 32768
+      }
+    },
+    "cover_vision_model": "gemini-4-neon",
+    "cover_vision_fallback_model": "gemini-4-hydrogen"
   },
   "trim_thanks_words": {
     "_doc": "片中剪除的保险（trim.guard）：被两遍都提议剪的致谢段里，至少一句要含这里的一个词，才放行；一个都没有就否决（NO_THANKS）。两遍都标为无关话题（kind=topic）的段不查这一道。比较前双方都过 doubt_policy.norm_text。只管「是不是致谢」这一道字面保险；后面有没有人接，由模型判，代码不二次判断。",
@@ -430,6 +514,8 @@
     "broadcast_day_start_hour": 4,
     "broadcast_day_start_hour_source": "公开规则",
     "stream_gap_minutes": 30,
+    "recording_cut_minutes": 30,
+    "recording_cut_minutes_source": "OCI3 录播姬设置（/opt/bilive/bililive-recorder/config.json，2026-12-01 读）：CuttingMode=1 按时长切，CuttingNumber=30 分钟。一个录像文件最晚在开始后 30 分钟结束；云盘归档里的修改时间是上传时间（11-15 一份弹幕文件被记成次日 19:24Z），判同场续段时最后写入时间至多按开始后 30 分钟算（discover_media.stream_starts）",
     "stream_gap_minutes_source": "实现选择：录播姬每 30 分钟切一个文件，断线重连通常几分钟内；一个文件开始时离上一个文件最后写入不超过 30 分钟，就算同一场直播的续段，跨过 4 点的直播整场留在开播那天",
     "lone_danmaku_hours": 24,
     "direct_keep_days": 3,
@@ -499,12 +585,14 @@
     "face_target_frac_source": "认可批次的实测：v2 目标脸高 470px，470/1080=0.435（制作记录 第 2 节 J8），取约 43%；旧代码的 320px（remote cover_candidates.py FACE_PX）是 29.6%，不是认可批次的水平",
     "face_floor_frac": 0.25,
     "face_floor_frac_source": "现行 70-cover 与技能 section 6：主脸低于画面高 25% 否决（title_cover_candidates.score_candidate 的 270px）；否决读量出的脸框，不读 spec 自填的数",
-    "punch_floor_px": 200,
-    "punch_floor_px_source": "现行 70-cover：T 在 200px 饱和（title_cover_candidates.score_candidate）；认可批次的笑点行都按 200px 目标排版（制作记录 第 5 节第 3 条）",
+    "punch_floor_px": 140,
+    "punch_floor_px_source": "公开规则",
     "face_center_x_frac": 0.5,
     "face_center_x_frac_source": "认可批次的截图裁切：脸中心放在裁切宽度的一半（制作记录 第 2 节 J7，ax=0.5）",
     "chin_margin_frac": 0.12,
-    "chin_margin_frac_source": "认可批次的实测：脸顶 y=550、脸高 470，下巴到画面底 60px，60/470≈0.13（制作记录 第 2 节 J8）；取 0.12",
+    "frame_chin_margin_frac": 0.3,
+    "chin_margin_frac_source": "前景素材在测得的下巴以下预留脸高的 12%。",
+    "frame_chin_margin_frac_source": "在裁切窗口内给实测下巴以下预留约三成脸高；碰到源图底边时保留全部可用画面。",
     "text_zone_top_px": 30,
     "text_zone_gap_px": 10,
     "text_line_share": [
@@ -518,151 +606,18 @@
     "first_line_min_px": 80,
     "punch_start_px": 250,
     "first_line_source": "渲染器 SIZE=[170, 250]（第一行、笑点行的起始字号）与 max(80, …)（第一行下限）",
-    "punch_line_max_chars": 7,
-    "punch_line_max_chars_source": "推导式：⌊安全区宽 text_safe_width_px ÷ 笑点字下限 punch_floor_px⌋ = ⌊1400 ÷ 200⌋ = 7（汉字一字约一个字号宽）；认可批次九张的笑点行全部 ≤7 个字（制作记录 第 5 节第 3 条）；第一次真实实跑里 8–9 字的笑点行只放到 124–160px、一条被渲染器拒绝（9 字最多 100px）",
-    "first_line_max_chars": 16,
-    "first_line_max_chars_source": "推导式：⌊(安全区宽 text_safe_width_px − 第一行让出 text_stagger_px) ÷ 第一行字号下限 first_line_min_px⌋ = ⌊(1400 − 57) ÷ 80⌋ = 16（渲染器第一行最小 80px，且让出 3% 画宽）；认可批次第一行都不长于笑点行",
+    "punch_line_max_chars": 9,
+    "punch_line_max_chars_source": "技能第五节：1–2 行、每行最多 9 字；技能渲染器 render_cover.py 的 _check_lines 自 2026-10-18 起每行超过 9 字就拒收。写手和每一次重写拿到的都是这个数，写出来的字不必再为排版缩短。9 字渲染器画得下：2026-11-29 在 OCI3 用锐字真言体实测，120px（渲染器 MIN_PUNCH，笑点行的硬下限）下 9 字墨迹宽 1113px，top 版式字区宽 1304px（安全区 1400 减两侧各 48px 留白）；笑点字到不了 punch_floor_px 时版式选择器取放得下的最大字号（punch_floor_px 是软下限）。没有哪个版式的每行硬上限比 9 小：竖列样板另按 column_*_row_max_chars 拆行，拆不开就不用竖列、换样板。2026-11-10（994598800）定的 7 是 ⌊1400 ÷ 200⌋，把 200px 软下限当成了硬上限，和第五节、渲染器都对不上",
+    "first_line_max_chars": 9,
+    "first_line_max_chars_source": "同 punch_line_max_chars：第五节和渲染器都是每行最多 9 字，第一行也一样；第一行字号下限 80px，9 字在任何样板的字区宽度以内。2026-11-10（994598800）定的 16 是 ⌊(1400 − 57) ÷ 80⌋，即第一行按最小字号塞得下的字数，从没和渲染器的 9 字对过：10–16 字的第一行写手照写，渲染时必被拒，再交给缩短（2026-11-29 诊断里渲染溢出缩短的来历）",
     "thumb_width_px": 180,
     "thumb_width_px_source": "认可批次的做法：每张成品缩到 180px 宽自查脸与笑点字（制作记录 第 1 节第 9 步）",
     "redo_retries": 2,
     "redo_retries_source": "沿用封面字过长重试的原上限 2（step6_cover.COVER_RETRIES 原值）：封面字缩短与「素材类否决先重做」共用这一个预算；每次重做每条生成路线最多多付 1 张生图，两次把额外付费生图限在每条路线 2 张以内",
-    "backgrounds": [
-      {
-        "id": "ice-blue-pink",
-        "colors": [
-          "#dff0ff",
-          "#ffe3f1"
-        ],
-        "hue": "blue",
-        "tone": "light",
-        "basis": "认可批次的默认底（制作记录 第 2 节 J9）：浅蓝到浅粉，与样式表 blue/pink 调色板同族"
-      },
-      {
-        "id": "cream-pink",
-        "colors": [
-          "#fff4dc",
-          "#ffe3f1"
-        ],
-        "hue": "yellow",
-        "tone": "light",
-        "basis": "旧贴纸路线写死的米色到浅粉；与样式表 yellow/pink 同族"
-      },
-      {
-        "id": "mint-sky",
-        "colors": [
-          "#d6f5e6",
-          "#dff0ff"
-        ],
-        "hue": "green",
-        "tone": "light",
-        "basis": "样式表 green 调色板的浅化，接浅蓝；给蓝/粉字一个冷绿的浅底"
-      },
-      {
-        "id": "lilac-pink",
-        "colors": [
-          "#ebe1ff",
-          "#ffe3f1"
-        ],
-        "hue": "purple",
-        "tone": "light",
-        "basis": "样式表 purple 调色板的浅化，接浅粉"
-      },
-      {
-        "id": "peach-rose",
-        "colors": [
-          "#ffe1e8",
-          "#ffd4c4"
-        ],
-        "hue": "pink",
-        "tone": "light",
-        "basis": "样式表 pink 与 orange 调色板的浅化；暖粉底"
-      },
-      {
-        "id": "sky-violet",
-        "colors": [
-          "#5aa9ff",
-          "#bf9bff"
-        ],
-        "hue": "blue",
-        "tone": "deep",
-        "basis": "认可批次里白衣人物融底后改用的蓝紫渐变（制作记录 第 2 节 J9，c2），与样式表 blue/purple 同族"
-      },
-      {
-        "id": "sunset-pink",
-        "colors": [
-          "#ff7eb3",
-          "#ff9a6b"
-        ],
-        "hue": "pink",
-        "tone": "deep",
-        "basis": "样式表 pink 的顶色 (255,138,196) 向 orange 过渡的饱和渐变；深色/白色人物都能站住"
-      },
-      {
-        "id": "teal-green",
-        "colors": [
-          "#3fcf9e",
-          "#2f93d8"
-        ],
-        "hue": "green",
-        "tone": "deep",
-        "basis": "样式表 green (20,170,90) 与 blue (30,100,255) 之间的青绿到蓝；给粉/橙字一个冷色深底"
-      },
-      {
-        "id": "amber-orange",
-        "colors": [
-          "#ffc766",
-          "#ff8a5c"
-        ],
-        "hue": "orange",
-        "tone": "deep",
-        "basis": "样式表 yellow/orange 的顶色提饱和；暖色深底，蓝/紫字对比大"
-      },
-      {
-        "id": "grape-purple",
-        "colors": [
-          "#7b4fd6",
-          "#d36cc8"
-        ],
-        "hue": "purple",
-        "tone": "deep",
-        "basis": "样式表 purple (125,60,235) 压深接粉紫；白衣、浅发人物的深底"
-      },
-      {
-        "id": "midnight-blue",
-        "colors": [
-          "#151a42",
-          "#262a56"
-        ],
-        "hue": "blue",
-        "tone": "deep",
-        "basis": "样式表 blue 压到近黑的深蓝；白色为主的人物最清楚，粉/橙/黄/绿字对比最大；深色为主的人物会融进去，由人物不融底一条排除"
-      }
-    ],
-    "backgrounds_source": "频道的要求；每组的 basis 写依据。渐变自上而下（渲染器 pastel：第一个色在顶，第二个色在底）。hue 是色系（同色系不同深浅算同一色系），tone 是浅/深。取法在 assets/manual_lane/remote/cover_background.py：人物不融底、字读得清、近期用过的靠后、同条片不同路线错开色系，余下的按内容哈希取",
-    "background_layer_near_distance": 70,
-    "background_layer_near_distance_source": "人物图层像素与其所在行的底色 RGB 距离小于此值算“融底”；与样式表 contrast.min_distance=110 同一距离口径（RGB 欧氏距离），取其约 0.6：认可批次那张白衣融底的底 (#dff0ff→#ffe3f1) 与白色的距离约 30–35，远在此内；蓝紫底 (#5aa9ff→#bf9bff) 与白色的距离约 120–190，远在此外",
-    "background_layer_max_fused_frac": 0.3,
-    "background_layer_max_fused_frac_source": "融底像素占人物图层不透明像素的比例上限；认可批次的做法是白衣（约占人物面积三成以上）融底就换底（制作记录 第 2 节 J9），取 30%",
-    "background_stroke_min_distance": 55,
-    "background_stroke_min_distance_source": "字的描边（内圈白/外圈深色，取更远的一圈）与底色的 RGB 距离下限，取样式表 contrast.min_distance=110 的一半：字填充色已按 110 过，描边至少要把字边勾出来；白描边落在很浅的底上（距离约 35）不够",
-    "background_recent_covers": 5,
-    "background_recent_covers_source": "近期封面里用过的底色靠后选，窗口取最近 5 张封面，与表情包“最近 5 张不重复”同一窗口（step6_cover.cover_plan last_five_main_emotes）；同场已用的底色另外靠后",
-    "background_route_order": [
-      "emote",
-      "cutout",
-      "ai_sticker"
-    ],
-    "background_route_order_source": "同一条片的各路线并行在不同进程里跑，彼此看不到对方选了什么；各路线按此顺序错开色系起点（起点 = 内容哈希 + 路线序号），不靠共享状态",
     "column_rows_max": 4,
     "column_punch_row_max_chars": 4,
     "column_context_row_max_chars": 8,
     "column_rows_source": "频道的要求封面用哪种构图（竖列、特写、上方两行、斜对角、底部横幅、分屏、表情包拼贴……）只由频道资产 cover_layout_templates.json 和共用选择器 src/autoslice/cover_layout_rotation.py 决定（第 6 步与 title-cover 技能共用），这里只管竖列的字怎么拆：封面字由封面说明那次模型调用按词的边界拆成 2 到 column_rows_max 行，笑点行拆出的每行不超过 column_punch_row_max_chars 字（一侧可用宽度约 860px，4 个字才放得到 200px 以上：851360 的表情包实渲 202px），前面一行拆出的每行不超过 column_context_row_max_chars 字；拆得不对（不是原字、超长）就没有竖列，竖列样板对这张不适用。",
-    "panel_slant_px": 110,
-    "panel_dot_step_px": 46,
-    "panel_dot_radius_px": 5,
-    "panel_dot_lift": 22,
-    "panel_rule_px": 14,
-    "panel_source": "同一场的封面全是同一个样子、同一种颜色。技能第六节的同行调研：人物和字都很大，字占画面三分之一到一半，背景很简单（浅色渐变、波点、虚化截图）。截图路线原来只有“上方两行”一种构图；现在竖列和特写样板（cover_layout_templates.json）把她挪到一侧（脸的大小和位置按样板），另一侧画一块底板放竖列的字，底板颜色取 backgrounds 同一张表、同一套轮换（assets/manual_lane/remote/cover_side.py、cover_background.panel）。底板斜边每端倾斜 panel_slant_px、沿边一条 panel_rule_px 的白线；波点间距 panel_dot_step_px、半径 panel_dot_radius_px、比底色亮 panel_dot_lift：这五个数取自 2026-11-21 用当天两张直播画面做的试验图",
     "layout_order": [
       "face_floor",
       "punch_floor",
@@ -732,6 +687,8 @@
       "speaker-review": "none｜定说话人",
       "speaker-video": "none｜定说话人",
       "title": "none｜生成",
+      "title-polish": "none｜Step 6B 语感除湿润色；调用失败或引入确定性自检问题时自动回退保留原候选，不扣片",
+      "title-blind-read": "none｜Step 6C 零上下文路人盲读筛查；调用失败时自动退回不降权，全部不通过时不清空候选，不扣片",
       "title-read": "none｜读片归纳，独立读两遍再合并",
       "title-merge": "none｜合并两份阅读",
       "persona-observe": "none｜生成",
@@ -742,7 +699,7 @@
       "cover-brief": "none｜生成",
       "cover-emote": "none｜按句意挑表情包，可一张不选（表情包路线不做，截图照做）",
       "cover-text": "none｜把封面字压短",
-      "cover-text-fix": "repeated｜按判官的理由重写封面字、标题不变，重写后再判；至多 step6_title.COVER_TEXT_FIXES 次，仍不过停在第 6 步",
+      "cover-text-fix": "repeated｜只改判官或检查指出的那一处（落在别的落点或没有封面字时按标题这一下另写）、标题不变，改后再判；至多 step6_title.COVER_TEXT_FIXES 次，仍不过停在第 6 步",
       "review": "repeated｜定不下且影响意思的句子再做两轮宽窗复听（wide_held），仍定不下才扣片",
       "review-c": "none｜标出要再听的句子",
       "import-meaning": "none｜只判换写法会不会变意思；扣不扣片由 review 定",

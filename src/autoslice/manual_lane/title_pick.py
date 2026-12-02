@@ -17,7 +17,7 @@ nothing to rank and is not asked.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, NotRequired, TypedDict
 
@@ -70,6 +70,7 @@ class PickBasis:
     punchline: str
     corpus: str
     circle: str = ""          # circle_context.block: background of the references the main line needs ("" when none)
+    transcript: str = ""      # numbered speaker lines so Top-1 picker can verify tone/emotion and avoid flat excuses
 
 
 @dataclass(frozen=True)
@@ -155,46 +156,102 @@ def normalized_order(order: Sequence[object], n: int) -> list[int]:
     return out + [i for i in range(n) if i not in out]
 
 
+def _blind_verdict(reading: Mapping[str, object] | None) -> str:
+    if not isinstance(reading, Mapping):
+        return "PASS"
+    if reading.get("understandable") is False:
+        return "REJECT"
+    verdict = str(reading.get("verdict") or "").strip().upper()
+    if verdict == "REJECT":
+        return "REJECT"
+    if reading.get("spoiled") is True or verdict == "DOWNRANK":
+        return "DOWNRANK"
+    return "PASS"
+
+
+def _blind_read_block(ids: Sequence[int], blind_read: Mapping[int, Mapping[str, object]] | None) -> str:
+    if not blind_read:
+        return ""
+    labels = {"PASS": "通过", "DOWNRANK": "降权·全剧透无悬念", "REJECT": "淘汰·路人看不懂"}
+    lines: list[str] = []
+    for k, orig in enumerate(ids):
+        reading = blind_read.get(orig)
+        if not isinstance(reading, Mapping):
+            continue
+        verdict = _blind_verdict(reading)
+        why = str(reading.get("why") or "").strip()
+        lines.append(f"- 候选 #{k}：[{labels[verdict]}]{' ' + why if why else ''}")
+    return ("\n零上下文路人盲读结果（仅看前缀与标题，不看字幕）：\n" + "\n".join(lines)) if lines else ""
+
+
+def _landing_tag(landings: Sequence[object] | None, i: int) -> str:
+    """`〔第N下〕` before a candidate in the ranking prompt: which landing it is written on ('' when not named)."""
+    n = landings[i] if landings is not None and i < len(landings) else None
+    return f"〔第{n}下〕" if isinstance(n, int) and not isinstance(n, bool) and n >= 1 else ""
+
+
 def rank_round(ctx: Ctx, call_id: str, basis: PickBasis, *, titles: Sequence[str], bodies: Sequence[str],
-               passing: Sequence[bool], model_order: Sequence[int], cpa_calls: list[CpaEvent]) -> RoundPick:
+               passing: Sequence[bool], model_order: Sequence[int], cpa_calls: list[CpaEvent],
+               blind_read: Mapping[int, Mapping[str, object]] | None = None,
+               landings: Sequence[object] | None = None) -> RoundPick:
     """Order one round's candidates.  `titles`/`bodies` are each candidate's whole title and its body (after the prefix),
     `passing` whether it passed the deterministic checks, `model_order` the model's own order (its recommendation first).
-    Only passing candidates are ranked, numbered in the order the model wrote them; the rest follow in the model's order."""
+    When Step 6C blind-read verdicts are supplied, unreadable (`REJECT`) candidates are eliminated behind surviving ones
+    (unless all are rejected) and `DOWNRANK` (spoiled) candidates are demoted behind `PASS` candidates.  `landings` is
+    each candidate's `landing` (the 1-based number of the clip's landing it is written on); the ranking sees it, so it
+    can put the candidates on the clip's first (biggest) landing first."""
     ranked_ids = [i for i in range(len(titles)) if passing[i]]
     model_ranked = [i for i in model_order if passing[i]]
     rest = [i for i in model_order if not passing[i]]
     if len(ranked_ids) < 2:
         return RoundPick(order=[*model_ranked, *rest])
-    tails = [editor_tail(bodies[i], basis.subtitles) for i in ranked_ids]
+    rejected_ids = [i for i in ranked_ids if blind_read and _blind_verdict(blind_read.get(i)) == "REJECT"]
+    surviving_ids = [i for i in ranked_ids if i not in rejected_ids]
+    all_blind_rejected = bool(rejected_ids) and not surviving_ids
+    if surviving_ids and len(surviving_ids) == 1:
+        return RoundPick(order=[*surviving_ids, *rejected_ids, *rest])
+    active_ids = surviving_ids if surviving_ids else ranked_ids
+    active_model = [i for i in model_ranked if i in active_ids]
+    tails = [editor_tail(bodies[i], basis.subtitles) for i in active_ids]
     if all(tails):
-        tails = [False] * len(ranked_ids)          # nothing left to choose from: none is filtered
-    n = len(ranked_ids)
+        tails = [False] * len(active_ids)          # nothing left to choose from: none is filtered
+    downranked = [bool(blind_read) and _blind_verdict(blind_read.get(i)) == "DOWNRANK" for i in active_ids]
+    if all(downranked):
+        downranked = [False] * len(active_ids)
+    n = len(active_ids)
+    transcript_context = f"\n全片带说话人字幕（用于核对情绪张力、荒诞画面并剔除讲道理辩解句）：\n{basis.transcript}" if basis.transcript else ""
+    blind_read_context = _blind_read_block(active_ids, blind_read)
     prompt = _render("title_pick.md", corpus=basis.corpus, main_line=basis.main_line, punchline=basis.punchline,
                      circle_context=f"\n{basis.circle}" if basis.circle else "",
-                     candidates="\n".join(f"{k} {titles[i]}" for k, i in enumerate(ranked_ids)))
+                     transcript_context=transcript_context,
+                     blind_read_context=blind_read_context,
+                     candidates="\n".join(f"{k} {_landing_tag(landings, i)}{titles[i]}" for k, i in enumerate(active_ids)))
     answer, reason = ask_json(ctx, call_id, prompt, purpose=PICK_PURPOSE, shape="TITLE_PICK_SHAPE", cpa_calls=cpa_calls,
                               goes_on=True,
                               problem=lambda value: answer_problem(value, n), unparseable="TITLE_PICK_UNPARSEABLE")
     if reason or not isinstance(answer, dict):
-        return RoundPick(order=[*model_ranked, *rest],
+        return RoundPick(order=[*active_model, *([] if all_blind_rejected else rejected_ids), *rest],
                          call=PickCall(call_id=call_id, fell_back=True, reason=reason or "no answer", first="",
-                                       first_grade="", filtered=0))
+                                       first_grade="", filtered=0),
+                         top_is_bad=all_blind_rejected)
     order = normalized_order(answer["order"], n)
     predicted = {p["index"]: p for p in answer["predicted"]}
     fails = {k: research_fail(predicted[k]) for k in range(n)}
+    order = [k for k in order if not downranked[k]] + [k for k in order if downranked[k]]
     order = [k for k in order if not fails[k]] + [k for k in order if fails[k]]      # what the research measured first
     order = [k for k in order if not tails[k]] + [k for k in order if tails[k]]
-    items = {ranked_ids[k]: PickItem(rank=place, grade=str(predicted[k]["grade"]).strip(), why=str(predicted[k]["why"]),
+    items = {active_ids[k]: PickItem(rank=place, grade=str(predicted[k]["grade"]).strip(), why=str(predicted[k]["why"]),
                                      editor_tail=tails[k])
              for place, k in enumerate(order, 1)}
     for k, failed in fails.items():
         if failed:
-            items[ranked_ids[k]]["research_fail"] = failed
-    first = ranked_ids[order[0]]
-    return RoundPick(order=[*(ranked_ids[k] for k in order), *rest], items=items,
+            items[active_ids[k]]["research_fail"] = failed
+    first = active_ids[order[0]]
+    return RoundPick(order=[*(active_ids[k] for k in order), *([] if all_blind_rejected else rejected_ids), *rest],
+                     items=items,
                      call=PickCall(call_id=call_id, fell_back=False, reason="", first=titles[first],
                                    first_grade=items[first]["grade"], filtered=sum(tails)),
-                     top_is_bad=is_bad_grade(items[first]["grade"]) or bool(fails[order[0]]))
+                     top_is_bad=all_blind_rejected or is_bad_grade(items[first]["grade"]) or bool(fails[order[0]]))
 
 
 def process_line(call: PickCall, round_no: int) -> str:

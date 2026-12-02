@@ -24,6 +24,7 @@ recording is left for the next run, like a failed recall call, and its recall is
 from __future__ import annotations
 
 import json
+import shlex
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TypedDict
@@ -32,6 +33,7 @@ from . import speaker_v8
 from .adapters import Remote
 from .discover_media import DiscoverError, Prepared, write_json
 from .layout import layout
+from .source_read import source_audio_script
 
 
 class Heard(TypedDict):
@@ -62,11 +64,22 @@ def hearer(remote: Remote) -> Hear:
             pred_local.unlink(missing_ok=True)       # never paired with other units: a failed run leaves no reading
             write_json(units_local, units_doc)
             rd = f"{prepared['remote_dir']}/{WORKSPACE}"
+            audio = f"{prepared['remote_dir']}/audio.mp3"
             workdir = f"{SPEAKER_V8_ROOT}/discover-{name}"
             remote.put(units_local, f"{rd}/units.json")
             remote.put(SPEAKER_V8_SCRIPT, f"{rd}/speaker_v8_run.sh")
-            res = remote.run_script(name=f"discover-voiceprint-{name}", timeout=3600,
-                                    body=f"{SPEAKER_V8_ENV}bash {rd}/speaker_v8_run.sh {name} {prepared['path']} {workdir} {rd}/units.json\n")
+            ensure = (
+                f"(mkdir -p {shlex.quote(prepared['remote_dir'])}\n"
+                f"{source_audio_script(prepared['path'], workdir=prepared['remote_dir'], fingerprint=prepared.get('source_fp', ''))}) || exit $?\n"
+            )
+            res = remote.run_script(
+                name=f"discover-voiceprint-{name}",
+                timeout=3600,
+                body=(
+                    f"{ensure}{SPEAKER_V8_ENV}bash {shlex.quote(rd + '/speaker_v8_run.sh')} "
+                    f"{shlex.quote(name)} {shlex.quote(audio)} {shlex.quote(workdir)} {shlex.quote(rd + '/units.json')}\n"
+                ),
+            )
             if "SPEAKER_V8_DONE" not in res.stdout:
                 raise DiscoverError(VOICEPRINT_FAILED, f"{name}: rc={res.rc} {res.stdout[-120:]} {res.stderr[-120:]}")
             try:

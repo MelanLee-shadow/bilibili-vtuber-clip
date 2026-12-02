@@ -666,3 +666,32 @@ def test_adapters_imports_with_only_the_modules_its_imports_reach_and_the_watchd
     gone = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {str(tree)!r}); {probe}"],
                           cwd=tree, capture_output=True, text=True, check=False)
     assert gone.returncode != 0 and "host_watchdog" in gone.stderr
+
+
+def test_ssh_cpa_judge_preserves_model_names_with_spaces_under_root_script(tmp_path, monkeypatch):
+    _relaying_sudo(tmp_path, monkeypatch)
+    cpa_env = tmp_path / "cpa.env"
+    cpa_env.write_text("CPA_BASE_URL=http://127.0.0.1:0/v1\nCPA_API_KEY=test\n", encoding="utf-8")
+    stub = tmp_path / "stub_cpa.py"
+    stub.write_text(
+        "import argparse, hashlib, json, pathlib\n"
+        "ap = argparse.ArgumentParser()\n"
+        "ap.add_argument('prompt'); ap.add_argument('out'); ap.add_argument('--model'); ap.add_argument('--effort')\n"
+        "ap.add_argument('--tries', type=int); ap.add_argument('--max-tokens', type=int, default=16000)\n"
+        "ap.add_argument('--stream', action='store_true'); ap.add_argument('--journal-dir'); ap.add_argument('--logical-id')\n"
+        "a = ap.parse_args()\n"
+        "psha = hashlib.sha256(pathlib.Path(a.prompt).read_bytes()).hexdigest()\n"
+        "pathlib.Path(a.out).write_text(json.dumps({'model': a.model, 'effort': a.effort,\n"
+        "  'max_output_tokens': a.max_tokens, 'stream': a.stream, 'prompt_sha256': psha,\n"
+        "  'complete': True, 'text': '{\"ok\": true}', 'http_log': []}))\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(adapters, "REMOTE_SYSTEM_PY", sys.executable)
+    monkeypatch.setattr(adapters, "CPA_TEXT_SCRIPT", stub)
+    monkeypatch.setattr(adapters, "_LAYOUT", SimpleNamespace(env_file=lambda _: str(cpa_env),
+                                                             work_root=str(tmp_path), remote_user=os.environ.get("USER", "root")))
+    remote = adapters.LocalRemote(scripts_dir=str(tmp_path / "scripts"))
+    res = SshCpaJudge(remote).ask(call_id="space-model", prompt_text="hello", model="Claude Sonnet 5.5",
+                                  effort="high", remote_dir=str(tmp_path / "r"), max_output_tokens=16000)
+    assert res["rc"] == 0 and res["complete"] is True and res["model"] == "Claude Sonnet 5.5"
+    assert res["response_text"] == '{"ok": true}'

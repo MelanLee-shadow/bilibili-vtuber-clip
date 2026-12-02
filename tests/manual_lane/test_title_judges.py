@@ -41,7 +41,7 @@ def test_fact_judges_receive_only_this_manuscripts_owner_words(tmp_path, monkeyp
         pairs = dict(zip(cpa.calls, cpa.prompts, strict=True))
         facts = [v for k, v in pairs.items() if "-q" not in k]
         writing = [v for k, v in pairs.items() if "-q" in k]
-        assert len(facts) == len(writing) == 2
+        assert len(facts) == 3 and len(writing) == 2
         assert all(expected in prompt and forbidden not in prompt for prompt in facts)
         assert all(comment not in prompt and "另一片的频道主原话" not in prompt for prompt in writing)
         assert judged["overall"] == "FAIL" and "说话人写错" in judged["fail_reasons"]
@@ -72,14 +72,14 @@ def test_failed_judge_still_records_every_dispatched_call(tmp_path, monkeypatch,
     result = step6_title.title_judge(ctx, "example-title-judge", "一句", "【李豆沙】她笑了", ["封面"], calls,
                                      facts=facts, writing=writing)
     assert isinstance(result, StepOutcome) and result.reason == "CPA_CALL_FAILED"
-    assert len(calls) == len(observed) == 2 * (facts + writing)
+    assert len(calls) == len(observed) == (1 if facts else 0) + (2 if writing else 0)
     assert {c["call_id"] for c in calls} == set(observed)
     assert {c["call_id"] for c in result.cpa} == set(observed)
 
 
 def test_judge_exception_preserves_all_dispatched_call_records(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=FakeCpa([]))
-    barrier = threading.Barrier(4, timeout=5)
+    barrier = threading.Barrier(3, timeout=5)
 
     def ask(_ctx, call_id, _prompt, **_kwargs):
         barrier.wait()
@@ -92,8 +92,7 @@ def test_judge_exception_preserves_all_dispatched_call_records(tmp_path, monkeyp
     calls = []
     with pytest.raises(OSError, match="offline transport failed"):
         step6_title.title_judge(ctx, "example-title-judge", "一句", "【李豆沙】她笑了", ["封面"], calls)
-    assert [c["call_id"] for c in calls] == ["example-title-judge-1", "example-title-judge-2",
-                                             "example-title-judge-q1", "example-title-judge-q2"]
+    assert [c["call_id"] for c in calls] == ["example-title-judge-1", "example-title-judge-q1", "example-title-judge-q2"]
     assert "offline transport failed" in calls[0]["stderr_tail"]
 
 
@@ -131,7 +130,7 @@ def test_two_writing_runs_that_differ_are_settled_by_a_third(tmp_path):
     cpa = _PerRun([_answer()], {"1": quality_fail("流水账"), "2": QUALITY_PASS, "3": QUALITY_PASS})
     ctx, picked = _pick(tmp_path, cpa)
     assert not isinstance(picked, StepOutcome), picked
-    assert [c for c in cpa.calls if "title-judge" in c] == ["title-judge-r0-1", "title-judge-r0-2", "title-judge-r0-q1",
+    assert [c for c in cpa.calls if "title-judge" in c] == ["title-judge-r0-1", "title-judge-r0-q1",
                                                             "title-judge-r0-q2", "title-judge-r0-q3"]
     judge = _receipt(ctx)["judge"]
     assert judge["overall"] == "PASS" and judge["fail_reasons"] == []
@@ -162,37 +161,106 @@ def test_the_receipt_counts_the_majority_of_the_writing_runs():
 
 
 # ----- the cover text is judged apart from the title --------------------------------------------------------------------
-def test_a_cover_text_the_fact_judge_refuses_is_rewritten_and_the_title_kept(tmp_path):
+def test_a_cover_text_the_fact_judge_refuses_is_mended_where_it_named_and_the_title_kept(tmp_path):
     """11-24 298620: the candidate ranked first sat on the selection's own moment; the fact judge faulted the cover line
-    「说好唱淡蓝色」 and the title went with it."""
-    fixed = json.dumps({"cover_lines": ["她嘴硬了", "顶多买点"]}, ensure_ascii=False)
+    「说好唱淡蓝色」 and the title went with it.  Now only the line the judge named is mended; the other stays."""
+    fixed = json.dumps({"cover_lines": ["破防了", "顶多买点"]}, ensure_ascii=False)
     cpa = FakeCpa([_answer(), fixed], judge=[cover_fail("封面第二行不是她说的"), JUDGE_PASS])
     ctx, picked = _pick(tmp_path, cpa)
     assert not isinstance(picked, StepOutcome), picked
     title, cover_lines, process = picked[0], picked[1], picked[2]
-    assert title == "【李豆沙】她半分钟后真的破防了" and cover_lines == ["她嘴硬了", "顶多买点"]
+    assert title == "【李豆沙】她半分钟后真的破防了" and cover_lines == ["破防了", "顶多买点"]
     assert [c for c in cpa.calls if c.startswith("title") and "judge" not in c and "read" not in c and "merge" not in c] == ["title"]
     fix = cpa.prompts[cpa.calls.index("cover-text-fix-1")]
-    assert "【李豆沙】她半分钟后真的破防了" in fix and "- 封面第二行不是她说的" in fix and "当前封面文字：破防了 / 半分钟" in fix
+    assert "【李豆沙】她半分钟后真的破防了" in fix and "- 封面第二行不是她说的" in fix and "和标题一起写的封面文字：破防了 / 半分钟" in fix
+    assert "逐字保留" in fix and "「名字：原话」" in fix
     assert "## 五、" in fix and "1 0:00.00" in fix                      # the skill's cover-text section and the subtitles
     assert "title-judge-cover1-1" in cpa.calls and not any(c.startswith("title-judge-cover1-q") for c in cpa.calls)
     judged = cpa.prompts[cpa.calls.index("title-judge-cover1-1")]
-    assert "第一行「她嘴硬了」，第二行「顶多买点」" in judged
-    assert any(line.startswith("封面文字重写（第 1 次，标题不变）：她嘴硬了 / 顶多买点；原因：封面第二行不是她说的") for line in process)
+    assert "第一行「破防了」，第二行「顶多买点」" in judged
+    assert any(line.startswith("封面文字只改指出的一处（第 1 次，标题不变）：破防了 / 半分钟 → 破防了 / 顶多买点；"
+                               "原因：封面第二行不是她说的") for line in process)
     receipt = _receipt(ctx)["judge"]
     assert receipt["overall"] == "PASS" and receipt["cover"] == {"overall": "PASS", "fail_reasons": []}
-    assert json.loads((ctx.clip_dir / "title/candidates.json").read_text(encoding="utf-8"))["cover_lines"] == ["她嘴硬了", "顶多买点"]
+    assert json.loads((ctx.clip_dir / "title/candidates.json").read_text(encoding="utf-8"))["cover_lines"] == ["破防了", "顶多买点"]
     assert title_acceptance.problem(ctx.clip_dir) == ""
 
 
+def test_a_mend_allows_line_changes_and_only_enforces_non_empty_and_length_caps(tmp_path):
+    """COVER_TEXT_SHAPE only enforces 1-2 non-empty lines within per-line char caps; changing both lines or line count
+    is accepted so rewrites never deadlock, while over-cap output is still asked again."""
+    too_long = json.dumps({"cover_lines": ["破防了", "不许夸礼小虎可爱的人啊"]}, ensure_ascii=False)
+    both = json.dumps({"cover_lines": ["她嘴硬了", "顶多买点"]}, ensure_ascii=False)
+    cpa = FakeCpa([_answer(), too_long, both], judge=[cover_fail("封面第二行不是她说的"), JUDGE_PASS])
+    _ctx, picked = _pick(tmp_path, cpa)
+    assert not isinstance(picked, StepOutcome), picked
+    assert picked[1] == ["她嘴硬了", "顶多买点"] and "cover-text-fix-1--reply-2" in cpa.calls
+    mend = step6_title._mend_problem(["礼墨：好吵", "不许夸礼小虎"])
+    assert mend({"cover_lines": ["李豆沙好吵", "不许夸礼小虎"]}) == ""
+    assert mend({"cover_lines": ["礼墨：好吵啊", "别夸礼小虎"]}) == ""
+    assert mend({"cover_lines": ["礼墨：好吵"]}) == ""
+    assert "笑点行最多" in mend({"cover_lines": ["礼墨：好吵", "不许夸礼小虎可爱的人啊"]})
+    assert "1 or 2" in mend({"cover_lines": []})
+    assert "1 or 2" in mend({"cover_lines": ["甲", "乙", "丙"]})
+
+
+def test_a_mend_that_never_keeps_to_its_rules_stops_as_a_cover_text_not_accepted(tmp_path):
+    too_long = json.dumps({"cover_lines": ["破防了", "不许夸礼小虎可爱的人啊"]}, ensure_ascii=False)
+    cpa = FakeCpa([_answer(), *[too_long] * 10], judge=[cover_fail("封面第二行不是她说的")])
+    _ctx, picked = _pick(tmp_path, cpa)
+    assert isinstance(picked, StepOutcome) and picked.reason == "COVER_TEXT_NOT_ACCEPTED", picked
+    fix = [c for c in picked.cpa if c.get("call_id") == "cover-text-fix-1"]
+    assert fix and fix[-1].get("tolerated") is True       # not read as the provider's failure (auto_run.provider_failed)
+
+
 def test_a_cover_text_that_stays_refused_stops_the_step_and_names_the_title(tmp_path):
-    first, second = (json.dumps({"cover_lines": lines}, ensure_ascii=False) for lines in (["她嘴硬了", "顶多买点"], ["又嘴硬了", "买一点"]))
+    first, second = (json.dumps({"cover_lines": lines}, ensure_ascii=False) for lines in (["破防了", "顶多买点"], ["破防了", "买一点"]))
     cpa = FakeCpa([_answer(), first, second], judge=[cover_fail("封面字 a"), cover_fail("封面字 b"), cover_fail("封面字 c")])
     ctx, picked = _pick(tmp_path, cpa)
     assert isinstance(picked, StepOutcome) and picked.reason == "COVER_TEXT_NOT_ACCEPTED", picked
-    assert "【李豆沙】她半分钟后真的破防了" in picked.note and "重写 2 次仍不过：封面字 c" in picked.note
+    assert "【李豆沙】她半分钟后真的破防了" in picked.note and "改了 2 次仍不过：封面字 c" in picked.note
     assert [c for c in cpa.calls if c.startswith("cover-text-fix")] == ["cover-text-fix-1", "cover-text-fix-2"]
+    second_prompt = cpa.prompts[cpa.calls.index("cover-text-fix-2")]
+    assert "封面文字：破防了 / 半分钟" in second_prompt          # mended from the writer's lines again, not from the mend
+    assert "- 封面字 a" in second_prompt and "- 封面字 b" in second_prompt
     assert not (ctx.clip_dir / "title/title.txt").exists()            # nothing goes out with a cover text refused
+
+
+def test_a_cover_text_for_another_landing_is_written_for_the_title_and_allows_title_overlap(tmp_path):
+    """Cover text written for another landing may overlap the title; _title_cut and the cut-ban prompt are removed."""
+    assert not hasattr(step6_title, "_title_cut")
+    title = "【李豆沙】你不能说李小妹茶的呀！你说李小妹茶……后面忘了"
+    overlap = json.dumps({"cover_lines": ["你说李小妹茶", "后面忘了"]}, ensure_ascii=False)
+    cpa = FakeCpa([overlap])
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
+    (ctx.clip_dir / "subs").mkdir(parents=True, exist_ok=True)
+    (ctx.clip_dir / "subs/final.srt").write_text(srt(3), encoding="utf-8")
+    process: list[str] = []
+    landing = ["封面字是按第 1 处落点写的，采用的标题落在第 2 处：按标题这一下重写，让封面字和标题说同一件事"]
+    got = step6_title._accepted_cover_text(ctx, ["李豆沙"], title, ["元气李小妹", "给你摸摸耳朵"],
+                                           {"overall": "PASS", "fail_reasons": []}, [], process, landing)
+    assert not isinstance(got, StepOutcome), got
+    assert got[0] == ["你说李小妹茶", "后面忘了"] and "cover-text-fix-1--reply-2" not in cpa.calls
+    prompt = cpa.prompts[0]
+    assert "不要把标题截成两段" not in prompt and "原来的封面文字：元气李小妹 / 给你摸摸耳朵" in prompt and "第 2 处" in prompt
+    assert any(line.startswith("封面文字按标题这一下重写（第 1 次") for line in process)
+
+
+def test_a_mend_of_lines_written_for_the_title_allows_title_overlap(tmp_path):
+    """Mending written cover lines into phrasing that overlaps the title no longer triggers COVER_TEXT_SHAPE."""
+    title = "【李豆沙】你不能说李小妹茶的呀！你说李小妹茶……后面忘了"
+    written = json.dumps({"cover_lines": ["替李小妹辩护", "后面忘了"]}, ensure_ascii=False)
+    mended = json.dumps({"cover_lines": ["你说李小妹茶", "后面忘了"]}, ensure_ascii=False)
+    cpa = FakeCpa([written, mended], judge=[cover_fail("「辩护」字幕里确认不了"), JUDGE_PASS])
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
+    (ctx.clip_dir / "subs").mkdir(parents=True, exist_ok=True)
+    (ctx.clip_dir / "subs/final.srt").write_text(srt(3), encoding="utf-8")
+    landing = ["封面字是按第 1 处落点写的，采用的标题落在第 2 处：按标题这一下重写，让封面字和标题说同一件事"]
+    got = step6_title._accepted_cover_text(ctx, ["李豆沙"], title, ["元气李小妹", "给你摸摸耳朵"],
+                                           {"overall": "PASS", "fail_reasons": []}, [], [], landing)
+    assert not isinstance(got, StepOutcome), got
+    assert got[0] == ["你说李小妹茶", "后面忘了"] and "cover-text-fix-2--reply-2" not in cpa.calls
+    assert step6_title._mend_problem(["替李小妹辩护", "后面忘了"])({"cover_lines": ["你说李小妹茶", "后面忘了"]}) == ""
 
 
 def test_a_title_the_fact_judge_refuses_is_still_refused(tmp_path):
@@ -217,7 +285,7 @@ def test_a_caller_that_cannot_rewrite_the_cover_needs_both_verdicts(tmp_path):
 
 
 def test_a_fact_answer_without_both_verdicts_is_no_verdict():
-    """An answer without a PASS/FAIL for the title and one for the cover lines gives no conclusion: `judge_verdict`
+    """An answer without a PASS/FAIL and valid hit_rule for both title and cover gives no conclusion: `judge_verdict`
     does not turn it into a FAIL (step6_title.title_judge stops on it as on a judge call that gave no answer;
     tests/manual_lane/test_unparsable_answer.py holds that)."""
     from src.autoslice.manual_lane import title_authority
@@ -227,8 +295,149 @@ def test_a_fact_answer_without_both_verdicts_is_no_verdict():
             title_authority.judge_verdict(bad)
     with pytest.raises(title_authority.UnreadableVerdict, match="title_overall"):
         title_authority.judge_verdict({"cover_overall": "PASS"})
+    with pytest.raises(title_authority.UnreadableVerdict, match="title_hit_rule"):
+        title_authority.judge_verdict({"title_overall": "PASS", "cover_overall": "PASS", "cover_hit_rule": "none"})
+    with pytest.raises(title_authority.UnreadableVerdict, match="非法"):
+        title_authority.judge_verdict({"title_overall": "FAIL", "title_hit_rule": "tone_exaggerated",
+                                       "title_fail_reasons": ["太夸张"], "cover_overall": "PASS",
+                                       "cover_hit_rule": "none", "cover_fail_reasons": []})
+    with pytest.raises(title_authority.UnreadableVerdict, match="非法"):
+        title_authority.judge_verdict({"title_overall": "FAIL", "title_hit_rule": "cover_wrong_speaker",
+                                       "title_fail_reasons": ["x"], "cover_overall": "PASS",
+                                       "cover_hit_rule": "none", "cover_fail_reasons": []})
     both = title_authority.judge_verdict(json.loads(cover_fail("x")))
-    assert both == {"overall": "PASS", "fail_reasons": [], "cover": {"overall": "FAIL", "fail_reasons": ["x"]}}
+    assert both == {"overall": "PASS", "hit_rule": "none", "fail_reasons": [],
+                    "cover": {"overall": "FAIL", "hit_rule": "cover_wrong_speaker", "fail_reasons": ["x"]}}
+
+
+def test_fact_judge_v2_forces_pass_when_hit_rule_is_none():
+    """Fact Judge v2 contract: *_hit_rule == 'none' ALWAYS counts as PASS even if the model wrote FAIL."""
+    from src.autoslice.manual_lane import title_authority
+
+    contradictory = {
+        "title_overall": "FAIL",
+        "title_hit_rule": "none",
+        "title_fail_reasons": ["语气稍微夸张了一点"],
+        "cover_overall": "FAIL",
+        "cover_hit_rule": "NONE",
+        "cover_fail_reasons": ["两行并置可能引发联想"],
+    }
+    assert title_authority.judge_verdict(contradictory) == {
+        "overall": "PASS",
+        "hit_rule": "none",
+        "fail_reasons": [],
+        "cover": {"overall": "PASS", "hit_rule": "none", "fail_reasons": []},
+    }
+
+
+def test_fact_judge_v2_passes_participants_and_session_premise_without_needs_outside_info(tmp_path):
+    """Fact Judge v2 receives participants, aliases, recording date, shared_path and background as known premises."""
+    session = {
+        "recording_date": "2026-11-24",
+        "speaker_mode": "linked_v8",
+        "enablement_evidence": None,
+        "participants": [["李豆沙", "小李", "熊猫头"], ["礼墨Sumi", "礼墨"], ["安晚awa", "安晚"]],
+        "shared_path": [["礼墨Sumi", "安晚awa"]],
+        "topic": "女大三人组联动杂谈",
+        "own_uploader_mids": [1],
+    }
+    cpa = FakeCpa([])
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa, session=session)
+    judged = step6_title.title_judge(ctx, "title-judge-premise", "1 0:00.00 [李豆沙] 句子",
+                                     "【李豆沙×礼墨Sumi×安晚awa】标题", ["第一行", "第二行"], [])
+    assert not isinstance(judged, StepOutcome) and judged["overall"] == "PASS"
+    fact_prompts = [p for c, p in zip(cpa.calls, cpa.prompts, strict=True) if "-q" not in c]
+    assert len(fact_prompts) == 1
+    prompt = fact_prompts[0]
+    assert "李豆沙、礼墨Sumi、安晚awa" in prompt
+    assert "录播日期：2026-11-24" in prompt
+    assert "礼墨Sumi（别名：礼墨）" in prompt and "安晚awa（别名：安晚）" in prompt
+    assert "礼墨Sumi与安晚awa" in prompt and "女大三人组联动杂谈" in prompt
+    assert "NEEDS_OUTSIDE_INFO" not in prompt and "@@" not in prompt
+
+
+class _PerFactRun(FakeCpa):
+    """Scripts each fact-judge run (`-1`, `-2`, `-3`) independently."""
+
+    def __init__(self, fact_runs):
+        super().__init__([])
+        self.fact_runs = fact_runs
+
+    def _judge_answer(self, call_id):
+        if "-q" in call_id:
+            return QUALITY_PASS
+        return self.fact_runs[call_id.rsplit("-", 1)[1]]
+
+
+def test_fact_judge_v2_first_pass_pass_stops_after_one_run(tmp_path):
+    cpa = _PerFactRun({"1": JUDGE_PASS})
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
+    judged = step6_title.title_judge(ctx, "title-judge-fast", "1 0:00.00 [李豆沙] 句子",
+                                     "【李豆沙】她半分钟后真的破防了", ["破防了", "半分钟"], [])
+    assert not isinstance(judged, StepOutcome) and judged["overall"] == "PASS"
+    assert [c for c in cpa.calls if "-q" not in c] == ["title-judge-fast-1"]
+    assert len(judged["runs"]) == 1
+
+
+@pytest.mark.parametrize("run2,run3,expected", [
+    (JUDGE_PASS, JUDGE_PASS, "PASS"),
+    (JUDGE_PASS, judge_fail("捏造了数字", hit_rule="invented_fact"), "FAIL"),
+    (judge_fail("张冠李戴", hit_rule="wrong_speaker_or_target"), JUDGE_PASS, "FAIL"),
+])
+def test_fact_judge_v2_first_pass_title_fail_runs_review_majority(tmp_path, run2, run3, expected):
+    cpa = _PerFactRun({"1": judge_fail("把甲说成乙", hit_rule="wrong_speaker_or_target"), "2": run2, "3": run3})
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
+    judged = step6_title.title_judge(ctx, "title-judge-rev", "1 0:00.00 [李豆沙] 句子",
+                                     "【李豆沙】她半分钟后真的破防了", ["破防了", "半分钟"], [])
+    assert not isinstance(judged, StepOutcome)
+    assert [c for c in cpa.calls if "-q" not in c] == ["title-judge-rev-1", "title-judge-rev-2", "title-judge-rev-3"]
+    assert judged["overall"] == expected
+    assert (judged["fail_reasons"] == []) == (expected == "PASS")
+
+
+@pytest.mark.parametrize("run2,run3,expected_cover", [
+    (JUDGE_PASS, JUDGE_PASS, "PASS"),
+    (cover_fail("封面字署名错"), JUDGE_PASS, "FAIL"),
+])
+def test_fact_judge_v2_first_pass_cover_fail_runs_review_majority(tmp_path, run2, run3, expected_cover):
+    cpa = _PerFactRun({"1": cover_fail("封面字署名错"), "2": run2, "3": run3})
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
+    judged = step6_title.title_judge(ctx, "title-judge-cov", "1 0:00.00 [李豆沙] 句子",
+                                     "【李豆沙】她半分钟后真的破防了", ["礼墨：原话"], [], writing=False)
+    assert not isinstance(judged, StepOutcome)
+    assert cpa.calls == ["title-judge-cov-1", "title-judge-cov-2", "title-judge-cov-3"]
+    assert judged["overall"] == "PASS" and judged["cover"]["overall"] == expected_cover
+    assert (judged["cover"]["fail_reasons"] == []) == (expected_cover == "PASS")
+
+
+def test_writing_judge_u539_allows_material_and_vetoes_a_faulty_trailing_other_quote():
+    from src.autoslice.manual_lane import title_authority
+
+    cold_punch = json.loads(QUALITY_PASS)
+    cold_punch["last_clause"] = {"text": "并非误解！", "whose": "material", "evidence": "3 [李豆沙]"}
+    assert title_authority.quality_verdict(cold_punch) == {"overall": "PASS", "fail_reasons": []}
+
+    spliced = json.loads(QUALITY_PASS)
+    spliced["banned"]["trailing_other_quote"] = "不可以夸礼小虎好可爱！“那怎么办，李豆沙好吵”"
+    verdict = title_authority.quality_verdict(spliced)
+    assert verdict["overall"] == "FAIL"
+    assert any("尾挂他人引号没接出反差" in r for r in verdict["fail_reasons"])
+
+    reversal = json.loads(QUALITY_PASS)   # the structure alone is no fault (U586): an empty finding passes
+    reversal["last_clause"] = {"text": "“没事的，你平时也是这样的”", "whose": "to_host", "evidence": "2 [礼墨]"}
+    assert title_authority.quality_verdict(reversal) == {"overall": "PASS", "fail_reasons": []}
+
+
+def test_deployed_writing_judge_judges_trailing_other_quote_by_its_faults_not_its_shape():
+    """U586/U587: the judge names the four faults and says the structure alone is none; the writer is not steered to it."""
+    from src.autoslice.title_editorial_method import load_title_editorial_method
+
+    method = load_title_editorial_method()
+    item = next(line for line in method.quality_template.splitlines() if "trailing_other_quote：" in line)
+    assert "这种结构本身不算毛病" in item and "别的结构一律写空字符串" in item
+    for fault in ("换个说法再说一遍", "当场回应", "另一个人在接前一句", "前提标题里没有"):
+        assert fault in item
+    assert "不默认禁，也不当推荐写法" in method.sections
 
 
 def test_a_cover_text_written_for_another_landing_than_the_titles_is_rewritten(tmp_path):

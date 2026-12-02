@@ -150,16 +150,28 @@ def _projection_at(commit, tmp_path):
     return path
 
 
-def test_the_writing_judge_is_sent_the_text_that_produced_the_stored_answers(tmp_path, monkeypatch):
+def test_the_writing_judge_is_sent_the_text_without_the_advisory_line(tmp_path, monkeypatch):
+    """The 建议项： line is read only by the caller (quality_shape); stripping it leaves the exact template text sent to
+    the model, with section 四 verbatim in @@RULES@@."""
     subtitles = "1 0:01.00 [李豆沙] 我没有破防\n2 0:03.50 [弹幕] 破防了"
     title = "【李豆沙】她半分钟后真的破防了"
     now = title_authority.quality_prompt(subtitles, title)[0]
-    monkeypatch.setattr(title_editorial_method, "TITLE_EDITORIAL_METHOD", _projection_at(STORED_ANSWERS_COMMIT, tmp_path))
-    monkeypatch.setattr(title_authority, "load_title_editorial_method", title_editorial_method.load_title_editorial_method)
-    base = title_authority.quality_prompt(subtitles, title)[0]
-    assert title_authority.QUALITY_ADVISORY_LINE not in base
-    assert now == base
+    method = load_title_editorial_method()
+    assert title_authority.QUALITY_ADVISORY_LINE in method.quality_template
     assert title_authority.QUALITY_ADVISORY_LINE not in now
+    plain_template = "\n".join(line for line in method.quality_template.split("\n")
+                               if not line.strip().startswith(title_authority.QUALITY_ADVISORY_LINE))
+    assert plain_template == title_authority.quality_model_text(method.quality_template)
+    monkeypatch.setattr(title_authority, "load_title_editorial_method",
+                        lambda: SimpleNamespace(
+                            quality_template=plain_template,
+                            sections=method.sections,
+                            sources=method.sources,
+                            quality_source=method.quality_source,
+                        ))
+    base = title_authority.quality_prompt(subtitles, title)[0]
+    assert now == base
+    assert title_authority.QUALITY_ADVISORY_LINE not in base
 
 
 # ----- the round: advice is recorded and reaches the writer; it never buys another judgement -----------------------
