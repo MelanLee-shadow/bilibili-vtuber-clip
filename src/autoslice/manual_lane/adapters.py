@@ -8,7 +8,9 @@ driver) cannot reach OCI3, N100, CPA or the upload chain by accident.
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
+import importlib.util
 import json
 import os
 import shlex
@@ -42,6 +44,7 @@ CPA_JUDGE_EFFORT = "medium"
 # that came back is not a whole answer (TASK-35).  One number, not a second retry setting.
 CPA_TEXT_TRIES = 10
 CPA_TEXT_SCRIPT = Path(__file__).resolve().parents[3] / "assets" / "manual_lane" / "remote" / "cpa_text.py"
+AGY_CLI_SCRIPT = Path(__file__).resolve().parents[3] / "assets" / "manual_lane" / "remote" / "agy_cli.py"
 REMOTE_SYSTEM_PY = "/usr/bin/python3"
 # The program that bounds every script and every root command on the host (host_watchdog.py: its own process group, TERM, KILL
 # after the grace, whatever `timeout` the host has).  Its text travels with the script; nothing is installed on the host.  It is
@@ -515,6 +518,25 @@ def recover_cpa_terminal(remote: Remote, *, call_id: str, prompt_text: str, mode
                               elapsed_s=float(elapsed) if elapsed is not None else None, stderr="", recovered=True)
 
 
+@functools.lru_cache(maxsize=1)
+def _load_local_agy_cli():
+    if not AGY_CLI_SCRIPT.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("manual_lane_agy_cli", AGY_CLI_SCRIPT)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _supports_agy_cli(model: str, effort: str) -> bool:
+    if os.environ.get("MANUAL_LANE_AGY_FIRST", "1").strip() == "0":
+        return False
+    mod = _load_local_agy_cli()
+    return mod is not None and mod.map_model(model, effort) is not None
+
+
 class SshCpaJudge:
     """CPA text judge on OCI3.  Same client as the lidousha title judge (cpa_text.py): /responses,
     gpt-6.2-sol, effort medium, stream on.  The root wrapper (root_script) loads cpa.env inside the script; the key
@@ -534,6 +556,7 @@ class SshCpaJudge:
         history_dir = f"{cdir}/history"
         journal_dir = f"{_LAYOUT.work_root}/.cpa-text-journal"
         client_path = f"{cdir}/{call_id}/cpa_text.py"
+        agy_client_path = f"{cdir}/{call_id}/agy_cli.py"
         material_hash = cast(Callable[[str], str], prompt_material_sha256)(prompt_text)
         identity = [call_id, model, effort, material_hash]
         if max_output_tokens is not None:
@@ -545,13 +568,23 @@ class SshCpaJudge:
         cpa_cmd = (f"{REMOTE_SYSTEM_PY} -B {shlex.quote(client_path)} {shlex.quote(prompt_path)} "
                    f"{shlex.quote(out_path)} --model {shlex.quote(model)} --effort {shlex.quote(effort)} "
                    f"--tries {tries}{token_arg} --stream --journal-dir {shlex.quote(journal_dir)} --logical-id {request_id}")
+        cpa_step = root_script(cpa_cmd.replace("'", "'\\''"), env=["cpa"], owned=shlex.quote(out_path))
+        if _supports_agy_cli(model, effort):
+            self.remote.put(AGY_CLI_SCRIPT, agy_client_path)
+            agy_cmd = (f"MANUAL_LANE_AGY_FIRST=1 {REMOTE_SYSTEM_PY} -B {shlex.quote(agy_client_path)} text "
+                       f"{shlex.quote(prompt_path)} {shlex.quote(out_path)} --model {shlex.quote(model)} "
+                       f"--effort {shlex.quote(effort)}{token_arg} --journal-dir {shlex.quote(journal_dir)} "
+                       f"--logical-id {request_id}")
+            dispatch_block = f"if ! {agy_cmd}; then\n{cpa_step}fi\n"
+        else:
+            dispatch_block = cpa_step
         body = (
             f"mkdir -p {shlex.quote(cdir)}\n"
             f"mkdir -p {shlex.quote(history_dir)}\n"
             f"if [ -f {shlex.quote(prompt_path)} ]; then psha=$(sha256sum {shlex.quote(prompt_path)} | cut -d ' ' -f1); "
             f"cp -n {shlex.quote(prompt_path)} {shlex.quote(history_dir)}/{shlex.quote(call_id)}.prompt.$psha.txt; fi\n"
             f"cat > {shlex.quote(prompt_path)} <<'MANUAL_LANE_PROMPT_EOF'\n{_wire_prompt(prompt_text)}MANUAL_LANE_PROMPT_EOF\n"
-            + root_script(cpa_cmd.replace("'", "'\\''"), env=["cpa"], owned=shlex.quote(out_path))
+            + dispatch_block
         )
         t0 = time.time()
         # The client limits idle reads per attempt; do not kill a stream which is still making progress.

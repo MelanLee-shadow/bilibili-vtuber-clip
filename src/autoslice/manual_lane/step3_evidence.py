@@ -211,6 +211,7 @@ def upload_listen_tools(ctx: Ctx, prompt: str = "listen_blind.md") -> None:
     so a step that starts several passes at once uploads them once, before the passes start (TASK-31)."""
     rd = ctx.remote_dir
     for name, src in (("listen_windows.py", REMOTE_TOOLS / "listen_windows.py"),
+                      ("agy_cli.py", REMOTE_TOOLS / "agy_cli.py"),
                       (prompt, channel.prompt_file(prompt))):
         ctx.adapters.remote.put(src, f"{rd}/listen/{name}")
 
