@@ -30,4 +30,3 @@ tests/manual_lane/test_title_frame_retitle.py::test_reviewer_title_that_fails_on
 tests/manual_lane/test_title_frame_retitle.py::test_reviewer_rerun_does_not_attribute_a_canonicalized_different_title | builds on a helper test module that reads private title verdicts and is not part of this tree
 tests/manual_lane/test_title_frame_retitle.py::test_fresh_title_explicitly_releases_reviewer_decision | builds on a helper test module that reads private title verdicts and is not part of this tree
 tests/manual_lane/test_title_frame_retitle.py::test_channel_projections_and_review_and_writer_receive_the_rule | reads the title methods of channels whose assets are private
-tests/manual_lane/test_agy_first_fallback.py::test_sanitized_env_and_runuser_wrapping | the export rewrites the media host's login home to /home/user, so the login taken from that path is not the one the test names

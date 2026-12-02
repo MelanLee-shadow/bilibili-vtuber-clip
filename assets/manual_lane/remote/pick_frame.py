@@ -308,6 +308,41 @@ def answered_model():
     return CALLS[-1]["model"] if CALLS else MODEL
 
 
+def _load_agy_cli():
+    """agy_cli.py, uploaded next to this tool by the same step; without it the call goes to CPA as before."""
+    try:
+        import agy_cli
+    except ImportError:
+        return None
+    return agy_cli
+
+
+def _agy_ask(image_b64, question, model, effort, call):
+    """`model` through the official `agy` CLI (U600: each model asks Antigravity before CPA), with the same cooldown
+    table and concurrency limit as the other tools; the answer text, or None to go on to CPA with the same model."""
+    agy = _load_agy_cli()
+    if agy is None or not agy.is_enabled() or agy.map_model(model, effort) is None:
+        return None
+    import tempfile
+
+    started = time.monotonic()
+    try:
+        with tempfile.TemporaryDirectory(prefix="pick-frame-agy-") as tmp:
+            path = os.path.join(tmp, "frame.jpg")
+            with open(path, "wb") as fh:
+                fh.write(base64.b64decode(image_b64))
+            text, receipt = agy.ask_vision(question, [(path, 0)], model, effort=effort, timeout=240)
+    except Exception as exc:  # noqa: BLE001 - any agy failure goes on to CPA with the same model
+        print(f"AGY_VISION_FALLBACK_TO_CPA {model}: {str(exc)[:180]}", file=sys.stderr, flush=True)
+        return None
+    if not str(text or "").strip():
+        print(f"AGY_VISION_FALLBACK_TO_CPA {model}: empty answer", file=sys.stderr, flush=True)
+        return None
+    call.update(model=model, effort=effort, rc=0, transport="agy_cli", agy_model=receipt.get("agy_model"),
+                usage=receipt.get("usage") or {}, agy_elapsed_s=round(time.monotonic() - started, 1))
+    return str(text).strip()
+
+
 def _send_vision(base, key, model, effort, image_b64, question, max_tokens):
     body = {"model": model, "reasoning": {"effort": effort}, "max_output_tokens": max_tokens,
             "input": [{"role": "user", "content": [
@@ -341,6 +376,9 @@ def ask(base, key, image_b64, question, max_tokens=64, kind="clean", t=None):
     started = time.monotonic()
     quota_reason = None
     try:
+        text = _agy_ask(image_b64, question, MODEL, "low", call)
+        if text is not None:
+            return text
         try:
             prim_tokens = max(max_tokens, FALLBACK_MIN_TOKENS) if "gemini" in MODEL.lower() else max_tokens
             payload = _send_vision(base, key, MODEL, "low", image_b64, question, prim_tokens)
@@ -364,6 +402,10 @@ def ask(base, key, image_b64, question, max_tokens=64, kind="clean", t=None):
         call["effort"] = FALLBACK_EFFORT
         call["fallback_from"] = orig_model
         call["fallback_reason"] = f"CPA_QUOTA_REFUSED: {quota_reason}"
+        text = _agy_ask(image_b64, question, FALLBACK_MODEL, FALLBACK_EFFORT, call)
+        if text is not None:
+            call["fallback_note"] = f"原模型 {orig_model} 额度不足（{quota_reason}），改用 {FALLBACK_MODEL}"
+            return text
         try:
             fb_payload = _send_vision(base, key, FALLBACK_MODEL, FALLBACK_EFFORT, image_b64, question,
                                       max(max_tokens, FALLBACK_MIN_TOKENS))

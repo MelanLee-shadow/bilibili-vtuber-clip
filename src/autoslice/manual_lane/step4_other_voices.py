@@ -28,13 +28,12 @@ from .adapters import remote_python, root_script
 from .lane_rules import rules
 from .runner import Ctx
 from .srt_text import SrtCue
-from .step_io import REMOTE_TOOLS, _local, _run_remote, vision_fatal_detail, vision_models
+from .step_io import REMOTE_TOOLS, _local, _run_remote, put_pick_frame, vision_fatal_detail, vision_models
 
 if TYPE_CHECKING:
     from .state import CpaEvent
 
 SCREEN_TOOL = REMOTE_TOOLS / "read_screen_subtitles.py"
-PICK_FRAME_TOOL = REMOTE_TOOLS / "pick_frame.py"   # the vision client the tool imports (same directory on the host)
 VISION_EFFORT = "low"                              # pick_frame.ask's reasoning effort (the cover step's tier)
 SCREEN_PURPOSE = "speaker-screen"
 
@@ -124,7 +123,7 @@ def read_frames(ctx: Ctx, mode: str, requests: Sequence[FrameRequest], *, script
     frames_local = _local(ctx, f"speaker/{mode}-frames.json")
     frames_local.write_text(json.dumps(request, ensure_ascii=False), encoding="utf-8")
     out_remote = f"{rd}/speaker/{mode}-out.json"
-    ctx.adapters.remote.put(PICK_FRAME_TOOL, f"{rd}/speaker/pick_frame.py")
+    put_pick_frame(ctx, f"{rd}/speaker")   # the vision client the tool imports (same directory on the host)
     ctx.adapters.remote.put(script, f"{rd}/speaker/{script.name}")
     ctx.adapters.remote.put(frames_local, f"{rd}/speaker/{mode}-frames.json")
     body = (f"mkdir -p {rd}/speaker/{mode}-frames\n"
@@ -159,7 +158,8 @@ def call_records(mode: str, calls: Sequence[dict[str, object]], purpose: str = S
                               "effort": str(c.get("effort") or VISION_EFFORT),
                               "purpose": purpose, "rc": c.get("rc"), "elapsed_s": c.get("elapsed_s"),
                               "kind": "vision", "usage": c.get("usage"),
-                              **({k: c[k] for k in ("fallback_from", "fallback_reason", "fallback_note") if k in c})})
+                              **({k: c[k] for k in ("fallback_from", "fallback_reason", "fallback_note", "transport",
+                                                    "agy_model") if k in c})})
             for i, c in enumerate(calls, 1)]
 
 
