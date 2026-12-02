@@ -137,6 +137,8 @@ class CpaEvent(TypedDict, total=False):
     fallback_from: str
     fallback_reason: str
     fallback_note: str
+    transport: str           # "agy_cli" when the official Antigravity CLI answered (no CPA request, not paid)
+    agy_model: str
 
 
 class RejectedAnswer(TypedDict):

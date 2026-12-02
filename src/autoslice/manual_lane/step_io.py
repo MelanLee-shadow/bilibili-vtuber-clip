@@ -639,10 +639,22 @@ def review_fallback_lines(cpa: Sequence[Mapping[str, Any]]) -> list[str]:
 def vision_cpa_event(call_id: str, call: Mapping[str, Any], default_model: str | None = None) -> CpaEvent:
     ev: dict[str, Any] = {"call_id": call_id, "kind": "vision", "model": call.get("model", default_model),
                           "rc": call.get("rc"), "elapsed_s": call.get("elapsed_s"), "usage": call.get("usage")}
-    for key in ("fallback_from", "fallback_reason", "fallback_note"):
+    for key in ("fallback_from", "fallback_reason", "fallback_note", "transport", "agy_model"):
         if call.get(key):
             ev[key] = call[key]
     return cast(CpaEvent, ev)
+
+
+def put_pick_frame(ctx: Ctx, remote_dir: str) -> None:
+    """Upload pick_frame.py with agy_cli.py beside it: every pick_frame call asks Antigravity before CPA."""
+    for name in ("pick_frame.py", "agy_cli.py"):
+        ctx.adapters.remote.put(REMOTE_TOOLS / name, f"{remote_dir}/{name}")
+
+
+def vision_route(calls: Sequence[Mapping[str, Any]]) -> str:
+    """Who answered a step's vision calls: Antigravity (free) and paid CPA vision."""
+    agy = sum(1 for c in calls if c.get("transport") == "agy_cli")
+    return f"Antigravity {agy} 次（不付费），CPA 视觉 {len(calls) - agy} 次（付费）" if agy else "CPA 视觉，付费"
 
 
 def focused_route_valid(ctx: Ctx, event: Mapping[str, Any], prompt: str, cache_path: str,

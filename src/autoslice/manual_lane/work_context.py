@@ -31,7 +31,7 @@ from .adapters import remote_python, root_script
 from .lane_rules import rules
 from .runner import Ctx
 from .srt_text import _json_from_text
-from .step_io import REMOTE_TOOLS, _local, _run_remote, _write_atomic
+from .step_io import REMOTE_TOOLS, _local, _run_remote, _write_atomic, put_pick_frame
 from .work_lookup import LookupProvider, LookupResult, LookupRow
 
 if TYPE_CHECKING:
@@ -63,6 +63,8 @@ class BannerRecord(TypedDict):
     fallback_from: NotRequired[str]
     fallback_reason: NotRequired[str]
     fallback_note: NotRequired[str]
+    transport: NotRequired[str]      # "agy_cli": answered by the official Antigravity CLI, not a paid CPA request
+    agy_model: NotRequired[str]
 
 
 class WorkContext(TypedDict):
@@ -159,7 +161,7 @@ def agent_view(context: WorkContext) -> AgentView:
 def _record(doc: dict[str, JsonValue]) -> BannerRecord:
     out: BannerRecord = {"call_id": "work-banner-1", "model": doc.get("model"), "rc": doc.get("rc"),
                          "elapsed_s": doc.get("elapsed_s"), "kind": "vision", "usage": doc.get("usage")}
-    for key in ("fallback_from", "fallback_reason", "fallback_note"):
+    for key in ("fallback_from", "fallback_reason", "fallback_note", "transport", "agy_model"):
         val = doc.get(key)
         if isinstance(val, str) and val:
             out[key] = val
@@ -170,7 +172,8 @@ def _read_banner(ctx: Ctx, cut_len: float, out: WorkContext) -> bool:
     """Run the tool, fill banner / work / cpa; False when the model's answer is not a JSON object."""
     rd, t = ctx.remote_dir, cut_len / 2
     remote = ctx.adapters.remote
-    for source, name in ((REMOTE_TOOLS / "read_banner.py", "read_banner.py"), (REMOTE_TOOLS / "pick_frame.py", "pick_frame.py"),
+    put_pick_frame(ctx, f"{rd}/work")
+    for source, name in ((REMOTE_TOOLS / "read_banner.py", "read_banner.py"),
                          (channel.prompt_file("screen_banner.md"), "screen_banner.md")):
         remote.put(source, f"{rd}/work/{name}")
     body = (f"mkdir -p {rd}/work/banner\n"
