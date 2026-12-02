@@ -51,19 +51,39 @@ PROBE_PROMPT = "Reply with the single word OK."
 PROBE_LOG = ".probe.log"       # the probes' answers (JSON); not a *.json name: all.json holds listening records only
 
 
+def _load_agy_cli():
+    """agy_cli.py, uploaded next to this tool by the same step; without it the call goes to CPA as before."""
+    try:
+        import agy_cli
+    except ImportError:
+        return None
+    return agy_cli
+
+
 def _cpa_generate(prompt, model_name, mp3):
-    """The production CPA call (imported lazily so the module can be read and tested without the repo)."""
-    sys.path.insert(0, os.environ[REPO_ENV])
-    from src.autoslice import cpa_gemini_client as cg
+    """Official `agy` CLI first (when enabled and model supported) -> production CPA fallback."""
     prefix = Path(mp3).with_suffix('')
     suffix = hashlib.sha256(model_name.encode()).hexdigest()[:12]
+    receipt_path = prefix.with_name(prefix.name + f'.{suffix}.receipt.json')
+    agy = _load_agy_cli()
+    if agy is not None and agy.is_enabled() and agy.map_model(model_name) is not None:
+        try:
+            text, agy_receipt = agy.listen_audio(
+                prompt, model_name, Path(mp3), timeout=240
+            )
+            receipt_path.write_text(json.dumps(agy_receipt, ensure_ascii=False), encoding='utf-8')
+            return text
+        except Exception as exc:  # noqa: BLE001 - fall back immediately to CPA on any agy failure
+            print(f"AGY_LISTEN_FALLBACK_TO_CPA {model_name}: {str(exc)[:180]}", file=sys.stderr, flush=True)
+
+    sys.path.insert(0, os.environ[REPO_ENV])
+    from src.autoslice import cpa_gemini_client as cg
     request_path = prefix.with_name(prefix.name + f'.{suffix}.request.json')
     body = cg.files_body(prompt=prompt, model=model_name, files=[Path(mp3)],
                          generation_config={'maxOutputTokens': 65536, 'responseMimeType': 'application/json'})
     request_path.write_text(json.dumps(body, ensure_ascii=False), encoding='utf-8')
     result = cg.generate_files(prompt=prompt, model=model_name, purpose="manual_lane_subtitle_listen",
                                files=[Path(mp3)], timeout_seconds=240)
-    receipt_path = prefix.with_name(prefix.name + f'.{suffix}.receipt.json')
     receipt_path.write_text(json.dumps(dict(result.receipt), ensure_ascii=False), encoding='utf-8')
     return result.text
 

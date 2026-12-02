@@ -1,0 +1,712 @@
+#!/usr/bin/env python3
+"""agy_cli.py — Direct official `agy` CLI first -> CPA fallback helper for manual_lane on OCI3.
+
+Never puts Antigravity OAuth into CPA; runs the local `agy` binary directly (under the owning non-root user
+such as `ubuntu` when invoked as `root`) with all `CPA_*` environment variables stripped. Any non-supported
+model, missing binary, cooldown, quota exhaustion, auth failure, timeout, or invalid response raises
+`AgyFallbackError` (or exits non-zero in `text` CLI mode without touching `OUT_JSON`) so the caller falls
+straight through to CPA.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from typing import Any, Callable, Iterable, Mapping
+
+MAX_INLINE_PROMPT_BYTES = 96_000
+DEFAULT_COOLDOWN_S = 1800.0
+MAX_COOLDOWN_S = 8 * 86400.0
+STATE_DIR_ENV = "MANUAL_LANE_AGY_STATE_DIR"
+DEFAULT_TIMEOUT_S = 240
+COOLDOWN_FILENAME = "agy-cooldown.json"
+
+_FAMILIES = ("hydrogen", "neon", "carbon")
+_CARBON_EFFORTS = frozenset({"low", "medium", "high"})
+_ALL_EFFORTS = frozenset({"low", "medium", "high", "xhigh"})
+_DISPLAY_RX = re.compile(
+    r"^Gemini\s+4\s+(Hydrogen|Neon|Carbon)(?:\s+\((Low|Medium|High|XHigh)\))?$",
+    re.IGNORECASE,
+)
+_SLUG_RX = re.compile(
+    r"^gemini-4-(hydrogen|neon|carbon)(?:-(low|medium|high|xhigh))?$",
+    re.IGNORECASE,
+)
+_QUOTA_RX = re.compile(
+    r"(?:\b429\b|too\s+many\s+requests|rate\s+limit|usage\s+limit|"
+    r"(?:individual\s+)?quota\s+(?:(?:has\s+been|is)\s+)?(?:reached|exhausted|exceeded))",
+    re.IGNORECASE,
+)
+_RESETS_RX = re.compile(r"resets\s+in\s+((?:\d+\s*[dhms]\s*)+)", re.IGNORECASE)
+_AUTH_RX = re.compile(
+    r"(?:not\s+logged\s+in|authentication\s+(?:failed|required)|unauthorized|\b401\b|\b403\b|"
+    r"oauth.*(?:expired|invalid|revoked)|antigravity-oauth-token)",
+    re.IGNORECASE,
+)
+
+_STATE_LOCK = threading.Lock()
+_SEMAPHORE_LOCK = threading.Lock()
+_SEMAPHORE_LIMIT: int | None = None
+_SEMAPHORE: threading.Semaphore | None = None
+
+
+class AgyFallbackError(RuntimeError):
+    """Any clean reason to immediately fall back to CPA without damaging cached state."""
+
+    def __init__(self, category: str, detail: str = "") -> None:
+        self.category = category
+        self.detail = detail[:300]
+        msg = f"{category}: {self.detail}" if self.detail else category
+        super().__init__(msg)
+
+
+def _concurrency_semaphore() -> threading.Semaphore:
+    global _SEMAPHORE_LIMIT, _SEMAPHORE
+    try:
+        limit = max(1, int(os.environ.get("MANUAL_LANE_AGY_CONCURRENCY", "2")))
+    except ValueError:
+        limit = 2
+    with _SEMAPHORE_LOCK:
+        if _SEMAPHORE is None or limit != _SEMAPHORE_LIMIT:
+            _SEMAPHORE_LIMIT = limit
+            _SEMAPHORE = threading.Semaphore(limit)
+        return _SEMAPHORE
+
+
+def is_enabled(env: Mapping[str, str] | None = None) -> bool:
+    """Default ON in OCI3 remote execution (MANUAL_LANE_REMOTE_REPO set); OFF in local unit tests unless opted in."""
+    e = os.environ if env is None else env
+    raw = str(e.get("MANUAL_LANE_AGY_FIRST", "") or "").strip()
+    if raw == "0":
+        return False
+    if raw == "1":
+        return True
+    return bool(str(e.get("MANUAL_LANE_REMOTE_REPO", "") or "").strip())
+
+
+def _normalize_effort(family: str, explicit_effort: str | None) -> str:
+    raw = (explicit_effort or "medium").strip().lower()
+    if raw == "max":
+        raw = "xhigh"
+    if raw not in _ALL_EFFORTS:
+        raw = "medium"
+    if family == "carbon" and raw == "xhigh":
+        raw = "high"
+    return raw
+
+
+def map_model(model: str, effort: str | None = None) -> str | None:
+    """Map manual_lane Gemini 4 model + effort to an `agy` CLI model ID, or None if not supported."""
+    value = str(model or "").strip()
+    if not value:
+        return None
+    m_disp = _DISPLAY_RX.fullmatch(value)
+    if m_disp:
+        family = m_disp.group(1).lower()
+        chosen_effort = _normalize_effort(family, m_disp.group(2) or effort)
+        return f"gemini-4-{family}-{chosen_effort}"
+    m_slug = _SLUG_RX.fullmatch(value)
+    if m_slug:
+        family = m_slug.group(1).lower()
+        chosen_effort = _normalize_effort(family, m_slug.group(2) or effort)
+        return f"gemini-4-{family}-{chosen_effort}"
+    return None
+
+
+def model_family(agy_model: str) -> str:
+    m = _SLUG_RX.fullmatch(agy_model.strip())
+    return m.group(1).lower() if m else "gemini"
+
+
+def resolve_agy_bin(env: Mapping[str, str] | None = None) -> str | None:
+    e = os.environ if env is None else env
+    candidates: list[str] = []
+    for key in ("MANUAL_LANE_AGY_BIN", "AGY_BIN"):
+        val = str(e.get(key, "") or "").strip()
+        if val:
+            candidates.append(val)
+    candidates.extend(["/home/user/.local/bin/agy", str(Path.home() / ".local" / "bin" / "agy")])
+    which = shutil.which("agy")
+    if which:
+        candidates.append(which)
+    for cand in candidates:
+        p = Path(cand)
+        if p.is_file() and os.access(p, os.X_OK):
+            return str(p)
+    return None
+
+
+def _owning_home_user(binary: str) -> str | None:
+    parts = Path(binary).parts
+    # /home/<user>/...
+    if len(parts) >= 4 and parts[0] == "/" and parts[1] == "home" and parts[2]:
+        return parts[2]
+    return None
+
+
+def default_state_dir(binary: str, env: Mapping[str, str] | None = None) -> Path:
+    """One cooldown table per agy login: the quota belongs to the account logged in under the binary's owner, so every
+    caller (text as the lane user, listening and cover vision as root) reads and writes the same file."""
+    e = os.environ if env is None else env
+    override = str(e.get(STATE_DIR_ENV, "") or "").strip()
+    if override:
+        return Path(override)
+    user = _owning_home_user(binary)
+    home = Path("/home") / user if user else Path.home()
+    return home / ".local" / "state" / "manual-lane-agy"
+
+
+def _ensure_state_dir(path: Path, owner: tuple[int, int] | None) -> None:
+    """Create the state directory; when root creates it, hand every new level to the agy login's user so the lane
+    user can write the same table later."""
+    missing: list[Path] = []
+    cur = path
+    while not cur.exists():
+        missing.append(cur)
+        cur = cur.parent
+    path.mkdir(parents=True, exist_ok=True)
+    if owner is not None and os.geteuid() == 0:
+        for d in missing:
+            os.chown(d, *owner)
+
+
+def _binary_owner(binary: str) -> tuple[int, int] | None:
+    try:
+        st = os.stat(binary)
+    except OSError:
+        return None
+    return st.st_uid, st.st_gid
+
+
+def quota_reset_seconds(diagnostic: str) -> float | None:
+    """`Resets in 3h2m53s` (agy's own quota message) -> seconds, or None when the message gives no time."""
+    m = _RESETS_RX.search(diagnostic or "")
+    if not m:
+        return None
+    unit = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+    total = sum(int(n) * unit[u.lower()] for n, u in re.findall(r"(\d+)\s*([dhms])", m.group(1), re.IGNORECASE))
+    return float(total) if total > 0 else None
+
+
+def sanitized_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
+    src = os.environ if env is None else env
+    return {k: v for k, v in src.items() if not k.upper().startswith("CPA_")}
+
+
+def build_agy_command(binary: str, agy_args: Iterable[str], *, euid: int | None = None) -> list[str]:
+    uid = os.geteuid() if euid is None else euid
+    args_list = [str(a) for a in agy_args]
+    if uid == 0:
+        user = _owning_home_user(binary)
+        if user and user != "root":
+            return [
+                "runuser",
+                "-u",
+                user,
+                "--",
+                "env",
+                f"HOME=/home/{user}",
+                f"USER={user}",
+                f"LOGNAME={user}",
+                binary,
+                *args_list,
+            ]
+    return [binary, *args_list]
+
+
+def _write_json_atomic(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with tmp.open("w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=1)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _cooldown_path(cooldown_dir: str | Path | None) -> Path | None:
+    if not cooldown_dir:
+        return None
+    return Path(cooldown_dir) / COOLDOWN_FILENAME
+
+
+def _read_cooldowns(path: Path | None) -> dict[str, float]:
+    if path is None or not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, float] = {}
+    for k, v in data.items():
+        if isinstance(k, str) and isinstance(v, (int, float)):
+            out[k] = float(v)
+    return out
+
+
+def check_cooldown(cooldown_dir: str | Path | None, family: str, *, now: float | None = None) -> float:
+    ts = time.time() if now is None else now
+    path = _cooldown_path(cooldown_dir)
+    with _STATE_LOCK:
+        table = _read_cooldowns(path)
+    until = max(table.get("*", 0.0), table.get(family, 0.0))
+    return until if until > ts else 0.0
+
+
+def record_cooldown(
+    cooldown_dir: str | Path | None,
+    key: str,
+    seconds: float = DEFAULT_COOLDOWN_S,
+    *,
+    now: float | None = None,
+    owner: tuple[int, int] | None = None,
+) -> None:
+    ts = time.time() if now is None else now
+    path = _cooldown_path(cooldown_dir)
+    if path is None:
+        return
+    seconds = min(max(60.0, float(seconds)), MAX_COOLDOWN_S)
+    with _STATE_LOCK:
+        table = _read_cooldowns(path)
+        active = {k: v for k, v in table.items() if v > ts}
+        active[key] = max(active.get(key, 0.0), ts + seconds)
+        try:
+            _ensure_state_dir(path.parent, owner)
+            _write_json_atomic(path, active)
+            if owner is not None and os.geteuid() == 0:
+                os.chown(path, *owner)
+            os.chmod(path, 0o644)
+        except OSError as exc:
+            # The cooldown is what keeps a spent quota from costing every later call a round trip: say so, then go on.
+            print(f"AGY_COOLDOWN_NOT_RECORDED {path}: {exc}", file=sys.stderr, flush=True)
+
+
+def _strip_json_fences(text: str) -> str:
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        lines = stripped.splitlines()
+        if len(lines) >= 2 and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        return "\n".join(lines).strip()
+    return stripped
+
+
+def _extract_agy_json(stdout: str, stderr: str) -> dict[str, Any]:
+    raw = (stdout or "").strip()
+    if not raw:
+        raise AgyFallbackError("invalid_output", f"empty stdout; stderr={(stderr or '')[:160]}")
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        start = raw.find("{")
+        end = raw.rfind("}")
+        if start >= 0 and end > start:
+            try:
+                doc = json.loads(raw[start : end + 1])
+            except ValueError as exc:
+                raise AgyFallbackError("invalid_output", f"unparseable agy json: {exc}") from exc
+        else:
+            raise AgyFallbackError("invalid_output", f"non-json agy output: {raw[:160]}") from None
+    if not isinstance(doc, dict):
+        raise AgyFallbackError("invalid_output", "agy output is not a JSON object")
+    return doc
+
+
+def _classify_failure_text(diagnostic: str) -> str:
+    if _AUTH_RX.search(diagnostic):
+        return "auth"
+    if _QUOTA_RX.search(diagnostic):
+        return "quota"
+    if "timeout" in diagnostic.lower() or "timed out" in diagnostic.lower():
+        return "timeout"
+    return "subprocess_error"
+
+
+def _cool_for(cat: str, diag: str, cooldown_dir: str | Path | None, family: str,
+              owner: tuple[int, int] | None) -> None:
+    """quota: that family until agy's own `Resets in` time (30 min when it names none); auth: every family 30 min; a turn
+    that timed out: that family 30 min.  Other failures belong to the one request and cool nothing."""
+    if cat == "quota":
+        record_cooldown(cooldown_dir, family, quota_reset_seconds(diag) or DEFAULT_COOLDOWN_S, owner=owner)
+    elif cat == "auth":
+        record_cooldown(cooldown_dir, "*", owner=owner)
+    elif cat == "timeout":
+        record_cooldown(cooldown_dir, family, owner=owner)
+
+
+def _refuse(diag: str, head: str, other: str, cooldown_dir: str | Path | None, family: str,
+            owner: tuple[int, int] | None) -> None:
+    """A finished agy run that gave no answer: classify it, cool what the class says, and fall back."""
+    cat = _classify_failure_text(diag)
+    _cool_for(cat, diag, cooldown_dir, family, owner)
+    raise AgyFallbackError(other if cat == "subprocess_error" else cat, f"{head} {diag[:240]}")
+
+
+def invoke_agy(
+    prompt: str,
+    *,
+    model: str,
+    effort: str | None = None,
+    add_dirs: Iterable[Path] = (),
+    cwd: Path | None = None,
+    cooldown_dir: str | Path | None = None,
+    timeout: int = DEFAULT_TIMEOUT_S,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Execute one headless `agy -p --output-format json` call. Returns (response_text, receipt)."""
+    e = os.environ if env is None else env
+    if not is_enabled(e):
+        raise AgyFallbackError("disabled", "MANUAL_LANE_AGY_FIRST is off")
+    agy_model = map_model(model, effort)
+    if agy_model is None:
+        raise AgyFallbackError("unsupported_model", str(model))
+    family = model_family(agy_model)
+    binary = resolve_agy_bin(e)
+    if not binary:
+        raise AgyFallbackError("binary_absent", "agy executable not found")
+    if cooldown_dir is None:
+        cooldown_dir = default_state_dir(binary, e)
+    owner = _binary_owner(binary)
+    cooldown_until = check_cooldown(cooldown_dir, family)
+    if cooldown_until > 0:
+        raise AgyFallbackError("cooldown", f"{family} cooling until {int(cooldown_until)}")
+
+    timeout_s = max(15, int(timeout or DEFAULT_TIMEOUT_S))
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="agy-cli-") as tmpd_str:
+        tmpd = Path(tmpd_str)
+        os.chmod(tmpd, 0o755)
+        actual_prompt = prompt
+        if len(prompt.encode("utf-8")) > MAX_INLINE_PROMPT_BYTES:
+            prompt_file = tmpd / "prompt.txt"
+            prompt_file.write_text(prompt, encoding="utf-8")
+            os.chmod(prompt_file, 0o644)
+            actual_prompt = (
+                f"Use read_file on {prompt_file} to read the full instructions, then follow them exactly "
+                "and output ONLY the final answer (do not call any other tools or inspect any other files)."
+            )
+
+        dirs: list[str] = [str(tmpd)]
+        for d in add_dirs:
+            ds = str(d)
+            if ds not in dirs:
+                dirs.append(ds)
+
+        agy_args = [
+            "--sandbox",
+            "--dangerously-skip-permissions",
+            "--disable-slash-commands",
+            "--model",
+            agy_model,
+            "--output-format",
+            "json",
+            "--print-timeout",
+            f"{timeout_s}s",
+        ]
+        for ds in dirs:
+            agy_args.extend(["--add-dir", ds])
+        agy_args.extend(["-p", actual_prompt])
+
+        cmd = build_agy_command(binary, agy_args)
+        sub_env = sanitized_env(e)
+        run_fn = runner or subprocess.run
+        sem = _concurrency_semaphore()
+        try:
+            with sem:
+                proc = run_fn(
+                    cmd,
+                    cwd=str(cwd or tmpd),
+                    env=sub_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout_s + 15,
+                    check=False,
+                )
+        except subprocess.TimeoutExpired as exc:
+            # A turn that never ends (agy waiting out a quota or capacity error) must not cost every later call the
+            # same wait: cool the family like a quota refusal.
+            record_cooldown(cooldown_dir, family, owner=owner)
+            raise AgyFallbackError("timeout", f"agy timed out after {timeout_s}s") from exc
+        except OSError as exc:
+            raise AgyFallbackError("subprocess_error", str(exc)) from exc
+
+    elapsed = round(time.monotonic() - started, 3)
+    if proc.returncode != 0:
+        _refuse(f"{proc.stdout or ''}\n{proc.stderr or ''}".strip(), f"rc={proc.returncode}", "subprocess_error",
+                cooldown_dir, family, owner)
+    doc = _extract_agy_json(proc.stdout or "", proc.stderr or "")
+    status = str(doc.get("status") or "").upper()
+    if status != "SUCCESS":
+        _refuse(json.dumps(doc, ensure_ascii=False), f"status={status}", "invalid_output", cooldown_dir, family, owner)
+
+    response = doc.get("response")
+    if not isinstance(response, str) or not response.strip():
+        raise AgyFallbackError("invalid_output", "empty response in agy SUCCESS payload")
+
+    receipt = {
+        "transport": "agy_cli",
+        "agy_model": agy_model,
+        "requested_model": model,
+        "agy_conversation_id": doc.get("conversation_id"),
+        "usage": doc.get("usage") if isinstance(doc.get("usage"), dict) else {},
+        "duration_seconds": doc.get("duration_seconds", elapsed),
+        "elapsed_seconds": elapsed,
+        "status": "RESPONDED",
+    }
+    return response, receipt
+
+
+def listen_audio(
+    prompt: str,
+    model_name: str,
+    mp3_path: str | Path,
+    *,
+    cooldown_dir: str | Path | None = None,
+    timeout: int = DEFAULT_TIMEOUT_S,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Run blind audio dictation through `agy_cli` by staging clip.mp3 inside an isolated 0755 dir."""
+    src = Path(mp3_path)
+    if not src.is_file():
+        raise AgyFallbackError("subprocess_error", f"missing audio file: {src}")
+    with tempfile.TemporaryDirectory(prefix="agy-listen-") as tmpd_str:
+        tmpd = Path(tmpd_str)
+        os.chmod(tmpd, 0o755)
+        staged = tmpd / "clip.mp3"
+        shutil.copyfile(src, staged)
+        os.chmod(staged, 0o644)
+        full_prompt = (
+            f"Use read_file once to listen to the audio excerpt at {staged}. "
+            "Do not inspect any other files or call any other tools. "
+            "Then follow the dictation instructions below and output ONLY the final JSON object:\n\n"
+            f"{prompt}"
+        )
+        raw, receipt = invoke_agy(
+            full_prompt,
+            model=model_name,
+            add_dirs=[tmpd],
+            cwd=tmpd,
+            cooldown_dir=cooldown_dir,
+            timeout=timeout,
+            runner=runner,
+            env=env,
+        )
+    text = _strip_json_fences(raw)
+    start = text.find("{")
+    end = text.rfind("}")
+    if start < 0 or end <= start:
+        raise AgyFallbackError("invalid_output", "missing JSON object in agy listen response")
+    try:
+        parsed = json.loads(text[start : end + 1])
+    except ValueError as exc:
+        raise AgyFallbackError("invalid_output", f"bad JSON from agy listen: {exc}") from exc
+    if not isinstance(parsed, dict) or parsed.get("error") or not isinstance(parsed.get("lines"), list):
+        raise AgyFallbackError("invalid_output", "agy listen JSON missing valid lines list")
+    return json.dumps(parsed, ensure_ascii=False), receipt
+
+
+def _stage_vision_image(src: Path, width: int, dest: Path) -> None:
+    try:
+        from PIL import Image
+
+        with Image.open(src) as im:
+            im = im.convert("RGB")
+            if width > 0 and im.width > width:
+                im = im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)
+            buf = io.BytesIO()
+            im.save(buf, format="JPEG", quality=88)
+        dest.write_bytes(buf.getvalue())
+    except ImportError:
+        shutil.copyfile(src, dest)
+    os.chmod(dest, 0o644)
+
+
+def ask_vision(
+    question: str,
+    images: Iterable[tuple[str | Path, int]],
+    model_name: str,
+    effort: str = "low",
+    *,
+    cooldown_dir: str | Path | None = None,
+    timeout: int = DEFAULT_TIMEOUT_S,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Run vision judgment through `agy_cli` by staging resized JPEG copies in a 0755 dir."""
+    img_list = list(images)
+    if not img_list:
+        raise AgyFallbackError("subprocess_error", "no images supplied")
+    with tempfile.TemporaryDirectory(prefix="agy-vision-") as tmpd_str:
+        tmpd = Path(tmpd_str)
+        os.chmod(tmpd, 0o755)
+        staged_paths: list[Path] = []
+        for idx, (path_like, width) in enumerate(img_list):
+            src = Path(path_like)
+            if not src.is_file():
+                raise AgyFallbackError("subprocess_error", f"missing image file: {src}")
+            dest = tmpd / f"img_{idx}.jpg"
+            _stage_vision_image(src, int(width), dest)
+            staged_paths.append(dest)
+        joined = "\n".join(f"- Image {i + 1}: {p}" for i, p in enumerate(staged_paths))
+        full_prompt = (
+            "Use read_file to inspect ONLY these images in exact order, do not call other tools, "
+            "then answer the prompt directly:\n"
+            f"{joined}\n\n{question}"
+        )
+        raw, receipt = invoke_agy(
+            full_prompt,
+            model=model_name,
+            effort=effort,
+            add_dirs=[tmpd],
+            cwd=tmpd,
+            cooldown_dir=cooldown_dir,
+            timeout=timeout,
+            runner=runner,
+            env=env,
+        )
+    return raw.strip(), receipt
+
+
+def _matches_previous_terminal(path: Path, prompt: str, *, model: str, effort: str, max_tokens: int) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    prompt_sha = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    if (
+        doc.get("prompt_sha256") != prompt_sha
+        or doc.get("model") != model
+        or doc.get("effort") != effort
+        or doc.get("max_output_tokens", 16000) != max_tokens
+        or doc.get("stream") is not True
+        or doc.get("complete") is not True
+        or not isinstance(doc.get("text"), str)
+        or not doc["text"].strip()
+    ):
+        return None
+    return doc
+
+
+def run_text_cli(
+    argv: list[str] | None = None,
+    *,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> int:
+    ap = argparse.ArgumentParser(prog="agy_cli.py text")
+    ap.add_argument("prompt_file")
+    ap.add_argument("out_json")
+    ap.add_argument("--model", default="gemini-4-neon")
+    ap.add_argument("--effort", default="medium")
+    ap.add_argument("--max-tokens", type=int, default=16000)
+    ap.add_argument("--journal-dir")
+    ap.add_argument("--logical-id")
+    ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_S)
+    args = ap.parse_args(argv)
+
+    prompt = Path(args.prompt_file).read_text(encoding="utf-8")
+    out_path = Path(args.out_json)
+    journal_dir = Path(args.journal_dir) if args.journal_dir else None
+    terminal_path = (journal_dir / f"{args.logical_id}.terminal.json") if (journal_dir and args.logical_id) else None
+
+    for candidate in (terminal_path, out_path):
+        if candidate is None:
+            continue
+        prev = _matches_previous_terminal(
+            candidate,
+            prompt,
+            model=args.model,
+            effort=args.effort,
+            max_tokens=args.max_tokens,
+        )
+        if prev is not None:
+            if candidate != out_path:
+                _write_json_atomic(out_path, prev)
+            print(f"{args.out_json}: REUSED terminal answer")
+            return 0
+
+    try:
+        text, receipt = invoke_agy(
+            prompt,
+            model=args.model,
+            effort=args.effort,
+            timeout=args.timeout,
+            runner=runner,
+            env=env,
+        )
+    except AgyFallbackError as exc:
+        print(f"AGY_FALLBACK_TO_CPA: {exc.category} {exc.detail}", file=sys.stderr, flush=True)
+        return 1
+
+    payload = {
+        "model": args.model,
+        "effort": args.effort,
+        "max_output_tokens": args.max_tokens,
+        "stream": True,
+        "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+        "complete": True,
+        "reason": None,
+        "completion": {"complete": True, "reason": None, "terminal": "agy.success", "status": "completed"},
+        "text": text,
+        "partial_chars": 0,
+        "usage": receipt["usage"],
+        "attempts": 1,
+        "budget_attempts": 1,
+        "elapsed_seconds": receipt["elapsed_seconds"],
+        "http_log": [
+            {
+                "attempt": 1,
+                "status": "FINISHED",
+                "transport": "agy_cli",
+                "agy_model": receipt["agy_model"],
+                "complete": True,
+                "chars": len(text),
+            }
+        ],
+        "transport": "agy_cli",
+        "agy_model": receipt["agy_model"],
+        "agy_conversation_id": receipt["agy_conversation_id"],
+    }
+    if terminal_path is not None:
+        # The CPA journal directory is root's; the lane user may not write there, and out_json alone is the answer.
+        with contextlib.suppress(OSError):
+            _write_json_atomic(terminal_path, payload)
+    _write_json_atomic(out_path, payload)
+    print(f"{args.out_json}: OK (agy_cli {receipt['agy_model']}) {receipt['elapsed_seconds']}s")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw = list(os.sys.argv[1:] if argv is None else argv)
+    if not raw or raw[0] != "text":
+        raise SystemExit("usage: agy_cli.py text PROMPT_FILE OUT_JSON [options]")
+    return run_text_cli(raw[1:])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

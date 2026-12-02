@@ -70,11 +70,46 @@ def _validate_vision_payload(payload, call):
         raise ValueError(f"CPA vision answer not complete: status={payload.get('status')}")
 
 
+def _load_agy_cli():
+    """agy_cli.py, uploaded next to this tool by the same step; without it the call goes to CPA as before."""
+    try:
+        import agy_cli
+    except ImportError:
+        return None
+    return agy_cli
+
+
+def _agy_vision(question, images, model, effort, raw_path, key_path, key, calls, call_extra, also_cache=()):
+    """Ask `model` through the official `agy` CLI; on success cache and record it and return the text, else None.
+
+    Every model is asked on Antigravity before CPA (U600): the primary model, and the fallback model again after
+    CPA refused the primary on quota."""
+    agy = _load_agy_cli()
+    if agy is None or not agy.is_enabled() or agy.map_model(model, effort) is None:
+        return None
+    started = time.monotonic()
+    try:
+        agy_text, agy_receipt = agy.ask_vision(question, images, model, effort=effort, timeout=240)
+    except Exception as exc:  # noqa: BLE001 - any agy failure goes on to CPA with the same model
+        import sys
+        print(f"AGY_VISION_FALLBACK_TO_CPA {model}: {str(exc)[:180]}", file=sys.stderr, flush=True)
+        return None
+    agy_payload = {"status": "completed", "output_text": agy_text, "usage": agy_receipt.get("usage") or {},
+                   "transport": "agy_cli", "agy_model": agy_receipt.get("agy_model")}
+    for p_raw, p_key in ((raw_path, key_path), *also_cache):
+        with open(p_raw, "w", encoding="utf-8") as fh:
+            json.dump(agy_payload, fh, ensure_ascii=False)
+        with open(p_key, "w", encoding="utf-8") as fh:
+            json.dump(key, fh)
+    calls.append({"kind": "vision", "model": model, "effort": effort, "rc": 0, "transport": "agy_cli",
+                  "agy_model": agy_receipt.get("agy_model"), "usage": agy_receipt.get("usage") or {},
+                  "elapsed_s": round(time.monotonic() - started, 1), **call_extra})
+    return agy_text
+
+
 def vision(job, name, question, images, out_dir, *, calls):
-    """One CPA vision reading (images: [(path, width)]), kept as OUT/<name>.response.json; an unchanged question on
-    unchanged images for the SAME model is read from there, not asked again.  On definite quota exhaustion of
-    `judge_model`, falls back to `fallback_model` (keeping model-scoped `.key.json` separate so recovery to primary
-    never reuses a fallback answer).  Returns (answer text, reused)."""
+    """Per model, official `agy` CLI first -> CPA; only a definite CPA quota refusal of the primary model moves to the
+    fallback model, which again goes agy first -> CPA (model-isolated cache). Returns (answer text, reused)."""
     primary_model = job["judge_model"]
     fb_model = str(job.get("fallback_model", "gemini-4-neon") or "").strip()
     fb_effort = str(job.get("fallback_effort") or "low")
@@ -86,6 +121,10 @@ def vision(job, name, question, images, out_dir, *, calls):
     cached_text = _read_cached_vision(raw_path, key_path, key)
     if cached_text is not None:
         return cached_text, True
+    agy_text = _agy_vision(question, images, primary_model, "low", raw_path, key_path, key, calls,
+                           {"candidate": name})
+    if agy_text is not None:
+        return agy_text, False
     base = os.environ.get("CPA_BASE_URL", "").strip().rstrip("/")
     api_key = os.environ.get("CPA_API_KEY", "")
     content = [{"type": "input_text", "text": question}] + [
@@ -124,10 +163,19 @@ def vision(job, name, question, images, out_dir, *, calls):
         if fb_cached is not None:
             calls.pop()
             return fb_cached, True
+        call["fallback_reason"] = f"CPA_QUOTA_REFUSED: {quota_reason}"
+        calls.remove(call)   # the agy answer below stands for this call, like a cached fallback answer
+        fb_agy = _agy_vision(question, images, fb_model, fb_effort, fb_raw_path, fb_key_path, fb_key, calls,
+                             {"candidate": name, "fallback_from": primary_model,
+                              "fallback_reason": call["fallback_reason"],
+                              "fallback_note": f"原模型 {primary_model} 额度不足（{quota_reason}），改用 {fb_model}"},
+                             also_cache=((raw_path, key_path),))
+        if fb_agy is not None:
+            return fb_agy, False
+        calls.append(call)
         call["model"] = fb_model
         call["effort"] = fb_effort
         call["fallback_from"] = primary_model
-        call["fallback_reason"] = f"CPA_QUOTA_REFUSED: {quota_reason}"
         fb_min_tokens = int(job.get("fallback_min_output_tokens") or 32768)
         try:
             fb_payload = _send_vision_payload(base, api_key, fb_model, fb_effort, content, max(1600, fb_min_tokens))
