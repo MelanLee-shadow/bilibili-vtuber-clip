@@ -100,6 +100,8 @@ def test_configured_listening_models_translate_wire_id_and_low_thinking_tier():
 
     listening = rules("listening")
     models = listening["models"]
+    assert models["38m"] == ["Gemini 4 Hydrogen (Low)"]
+    assert cpa.wire_model("Gemini 4 Hydrogen (Low)") == "gemini-4-hydrogen"
     for slug in ("38m", "argon"):
         assert models[slug], slug
         for name in models[slug]:

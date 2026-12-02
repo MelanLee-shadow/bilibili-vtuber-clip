@@ -133,6 +133,14 @@ class CpaRules(_RuleMetadata, total=False):
     judge_purposes: list[str]
 
 
+class TitlePipelineRules(_RuleMetadata, total=False):
+    polish_enabled: bool
+    polish_min_candidates: int
+    blind_read_enabled: bool
+    pure_gemini: bool
+    gemini_models: dict[str, EffortPurpose]
+
+
 class NameConsistencyRules(_RuleMetadata, total=False):
     enabled: bool
     min_syllables: int
@@ -175,6 +183,7 @@ class CoverRules(_RuleMetadata, total=False):
     face_floor_frac: float
     punch_floor_px: int
     face_center_x_frac: float
+    frame_chin_margin_frac: float
     chin_margin_frac: float
     text_zone_top_px: int
     text_zone_gap_px: int
@@ -199,12 +208,6 @@ class CoverRules(_RuleMetadata, total=False):
     fans_x_px: int
     fans_h_px: int
     fans_bottom_bleed_px: int
-    backgrounds: list[dict[str, JsonValue]]
-    background_layer_near_distance: int
-    background_layer_max_fused_frac: float
-    background_stroke_min_distance: int
-    background_recent_covers: int
-    background_route_order: list[str]
 
 
 class AudioUnderSubtitleRules(_RuleMetadata, total=False):
@@ -224,6 +227,7 @@ class DiscoverRules(_RuleMetadata, total=False):
     lone_danmaku_hours: int
     broadcast_day_start_hour: int
     stream_gap_minutes: int
+    recording_cut_minutes: int
     direct_keep_days: int
     recording_gap_min_seconds: float
     auto_not_before: str
@@ -241,7 +245,7 @@ class DiscoverRules(_RuleMetadata, total=False):
 if TYPE_CHECKING:
     RuleSection: TypeAlias = (DetectionRules | ListeningRules | CandidateRules | OrphanRules | SplitRules
                               | SpeakerRules | SpeakerInclipRules | OtherVoicesRules | CpaRules
-                              | EffortRules | NameConsistencyRules | ConcurrencyRules
+                              | EffortRules | TitlePipelineRules | NameConsistencyRules | ConcurrencyRules
                               | TrimThanksWordsRules | ScreenWorkRules | SubtitleAgentRules | GraphContextRules | CoverRules | AudioUnderSubtitleRules | DiscoverRules | AutoRules | dict[str, JsonValue])
 
 
@@ -273,6 +277,8 @@ def rules(section: Literal["other_voices"]) -> OtherVoicesRules: ...
 def rules(section: Literal["cpa"]) -> CpaRules: ...
 @overload
 def rules(section: Literal["effort"]) -> EffortRules: ...
+@overload
+def rules(section: Literal["title_pipeline"]) -> TitlePipelineRules: ...
 @overload
 def rules(section: Literal["name_consistency"]) -> NameConsistencyRules: ...
 @overload
@@ -308,3 +314,11 @@ def speaker_inclip_rules() -> SpeakerInclipRules | None:
     except KeyError:
         return None
     return config if config["enabled"] else None
+
+
+def title_pipeline_rules() -> TitlePipelineRules:
+    """Step 6 title enhancement chain config (6B polish, 6C blind read, pure Gemini mode)."""
+    try:
+        return rules("title_pipeline")
+    except KeyError:
+        return {}

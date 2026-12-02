@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render a 李豆沙 talk-clip cover in the house style: real frame (or redraw background) + RuiZi ZhenYan gradient text
+"""Render a 李豆沙 talk-clip cover in the house style: live frame + RuiZi ZhenYan gradient text
 with a stroke (white, dark or double), drop shadow and a tilt. The stroke, colours, tilt and size ratio come from a
 style rotation table shared with vtuber-slice (assets/lidousha/cover_style_rotation.json). Produces the cover, a
 phone-size preview and a render record.
@@ -22,12 +22,12 @@ layouts: --layouts, else env LIDOUSHA_COVER_LAYOUTS: the channel's composition t
 SPEC (pixel values are in the 1920x1080 output unless noted):
 {
   "id": "jzq",
-  "frame": "frames/f_0091.00.png",        # source image (a picked frame or a text-free redraw background);
-                                          # omit it for a collage on a generated pastel background ("bg": ["#dff0ff", "#ffe3f1"])
+  "frame": "frames/f_0091.00.png",        # source image (the selected live frame);
   "stickers": [{"src": "emote/13_得意.png", "cutout": "dark", "x": 980, "y": 330, "h": 760, "rotate": -4}],
                                           # optional cut-out layers (emotes, AI chibi, other streamers, objects):
                                           # cutout auto (AI output)|mask:<small transparent original>|dark|white|green|alpha|none,
-                                          # outline px (default 12), flip, crop
+                                          # outline px (default 12), flip, crop, fade {"L"|"R"|"T": px}: alpha ramp over px at a
+                                          # side where the crop box (not the picture's own edge) cuts the figure inside the canvas
                                           # "face_src": [x0, y0, x1, y1] on ONE sticker (her face in that picture's pixels,
                                           # after "crop"): the template places and sizes that sticker (x, y, h are not needed)
   "crop": [96, 130, 1150],                # x0, y0, width in SOURCE pixels; height = width * 9 / 16
@@ -38,8 +38,8 @@ SPEC (pixel values are in the 1920x1080 output unless noted):
   "layout": "top",                        # optional: force a text layout (top | left | right | diagonal | bottom | auto) and
                                           # skip the templates; auto tries left/right/top/diagonal and keeps the biggest
                                           # punchline (it lands on top for almost every frame: do not use it to vary covers)
-  "people": "solo",                       # solo | together (others in the same picture) | panels (a split screen of several
-                                          # people, one panel each): which templates apply
+  "people": "solo",                       # solo | together (others in the same picture) | panels (verified pack guests in front
+                                          # of the live scene): which templates apply
   "column_rows": [{"text": "李豆沙"}, {"text": "是猪"}, {"text": "不对！", "punch": true}, {"text": "是熊猫", "punch": true}],
                                           # the cover lines broken at word boundaries into 3-4 short rows, for the column
                                           # templates (without them those templates do not apply)
@@ -57,15 +57,21 @@ SPEC (pixel values are in the 1920x1080 output unless noted):
   "face": [1100, 300, 1600, 760],         # REQUIRED: face box in OUTPUT pixels, eyebrows to chin, cheek to cheek
                                           # (hair and ears may be covered by text, the face may not)
   "keep": [[400, 500, 900, 1000]],        # optional: other boxes the text may not cover (the other person, the event)
-  "banner": true,                         # layout bottom: a translucent band under the words (the bottom templates set it)
   "tilt": 4                                # optional, degrees (-4 -3 -2 2 3 4). Written tilt overrides the style.
 }
 Hand-written line "color", line "size" and top-level "tilt" always win over the style. Rotation never overrides them.
 """
-import argparse, hashlib, importlib.util, json, os, re, sys
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import sys
 from collections import deque
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFilter, ImageEnhance, ImageFont
+
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 W, H = 1920, 1080
 SIZE = [170, 250]          # default line sizes (px at 1080p): context line, punchline
@@ -73,15 +79,16 @@ MIN_PUNCH = 120            # production thumbnail rule: emphasis text >= 120px
 SAFE_X0, SAFE_X1 = 260, 1660   # production feed-safe zone (70 step): every text pixel must stay inside
 TEXT_PIXEL_PAD = 48            # room for the 9px offset and Gaussian-blurred text shadow, beyond the ink bbox
 FRAME_SATURATION = 1.12        # a live frame is shown a little more saturated (spec "saturation" overrides it)
+BLUR_RADIUS = 22               # how far the blurred UI regions are blurred
+BLUR_FEATHER = 7               # sigma of the blur mask's falloff: 96% blurred 12 px inside a box edge (the pad of a measured UI box)
 SCHEMA = 'lidousha-cover-style-rotation.v1'
 # Filled by install_table(); no built-in palette or default style exists in this script.
 PAL, STROKES, ALLOWED_TILTS, MIN_CONTRAST, STYLES, TABLE = {}, {}, (), 110, [], None
 ROTATION = None
 LAYOUTS, LAYOUT = None, None    # the composition template table and its selector module (load_layouts)
-# The template table this renderer lays out (layouts bottom and diagonal with "at", "banner", "pad", "panel").
+# The template table this renderer lays out (full-frame compositions).
 # vtuber-slice step 6 checks it before it sends this renderer to the media host (an older renderer has no bottom layout).
-LAYOUT_SCHEMA = 'cover-layout-templates.v2'
-BANNER = (34, 24, 58, 190)      # the bottom layout's band: the dark stroke colour of the style table, translucent
+LAYOUT_SCHEMA = 'cover-layout-templates.v3'
 
 def _fail(code):
     raise SystemExit(code)
@@ -95,7 +102,7 @@ def load_styles(path):
     """Read and validate the shared rotation table. Any problem exits with an error; there is no fallback."""
     global ROTATION
     try:
-        raw = open(path, 'rb').read()
+        raw = Path(path).read_bytes()
     except OSError:
         _fail(f'COVER_STYLE_TABLE_UNREADABLE: {path}')
     try:
@@ -110,7 +117,8 @@ def load_styles(path):
     for pair in palette.values():
         if not isinstance(pair, dict):
             _fail('COVER_STYLE_TABLE_PALETTE_INVALID')
-        _rgb(pair.get('top')); _rgb(pair.get('bottom'))
+        _rgb(pair.get('top'))
+        _rgb(pair.get('bottom'))
     strokes = table.get('strokes')
     if not isinstance(strokes, dict) or not strokes:
         _fail('COVER_STYLE_TABLE_STROKES_INVALID')
@@ -215,9 +223,12 @@ def runs(text):
     out, last = [], 0
     for m in LATIN_WORD.finditer(text):
         if 'a' in m.group():
-            if m.start() > last: out.append((text[last:m.start()], False))
-            out.append((m.group(), True)); last = m.end()
-    if last < len(text): out.append((text[last:], False))
+            if m.start() > last:
+                out.append((text[last:m.start()], False))
+            out.append((m.group(), True))
+            last = m.end()
+    if last < len(text):
+        out.append((text[last:], False))
     return out
 
 def latin_used(lines):
@@ -227,15 +238,19 @@ def latin_used(lines):
 def _latin_at(path, size):
     """(latin font, faux-bold px, baseline shift) matching 锐字真言体 at size."""
     lp = latin_font(path)
-    if not os.path.exists(lp): _fail(f'COVER_LATIN_FONT_MISSING: {lp} (set LIDOUSHA_COVER_LATIN_FONT, or put {LATIN_FONT} beside the font)')
-    x = font_at(path, size).getbbox('x', anchor='ls'); probe = font_at(lp, size).getbbox('x', anchor='ls')
+    if not os.path.exists(lp):
+        _fail(f'COVER_LATIN_FONT_MISSING: {lp} (set LIDOUSHA_COVER_LATIN_FONT, or put {LATIN_FONT} beside the font)')
+    x = font_at(path, size).getbbox('x', anchor='ls')
+    probe = font_at(lp, size).getbbox('x', anchor='ls')
     lf = font_at(lp, max(1, round(size * (x[3] - x[1]) / (probe[3] - probe[1]))))
     return lf, max(1, round(size * LATIN_BOLD)), x[3] - lf.getbbox('x', anchor='ls')[3]
 
 def missing_glyphs(path, text):
     f = font_at(path, 64)
     def m(c):
-        im = Image.new('L', (80, 80), 0); ImageDraw.Draw(im).text((4, 0), c, font=f, fill=255); return im.tobytes()
+        im = Image.new('L', (80, 80), 0)
+        ImageDraw.Draw(im).text((4, 0), c, font=f, fill=255)
+        return im.tobytes()
     notdef = {m(''), m('\U0010fffd')}
     return [c for c in dict.fromkeys(text) if not c.isspace() and m(c) in notdef]
 
@@ -245,30 +260,43 @@ def _outer_extra(recipe, size):
     return max(recipe['outer_extra_min'], int(size * recipe['outer_extra_ratio']))
 
 def line_layer(path, text, size, colorway, stroke='white'):
-    f = font_at(path, size); recipe = STROKES[stroke]
-    w1 = max(6, size // 9); extra = _outer_extra(recipe, size); pad = w1 + extra + 12
-    pieces = runs(text); lf, bold, dy = _latin_at(path, size) if any(latin for _t, latin in pieces) else (None, 0, 0)
+    f = font_at(path, size)
+    recipe = STROKES[stroke]
+    w1 = max(6, size // 9)
+    extra = _outer_extra(recipe, size)
+    pad = w1 + extra + 12
+    pieces = runs(text)
+    lf, bold, dy = _latin_at(path, size) if any(latin for _t, latin in pieces) else (None, 0, 0)
     width = sum(lf.getlength(t) + 2 * bold if latin else f.getlength(t) for t, latin in pieces)
-    tw = int(width) + 2 * pad; th = int(size * 1.35) + 2 * pad
-    org = (pad, pad - int(size * 0.12)); base = org[1] + f.getmetrics()[0]
+    tw = int(width) + 2 * pad
+    th = int(size * 1.35) + 2 * pad
+    org = (pad, pad - int(size * 0.12))
+    base = org[1] + f.getmetrics()[0]
     def mask(stroke_width):
-        m = Image.new('L', (tw, th), 0); d = ImageDraw.Draw(m); x = org[0]
+        m = Image.new('L', (tw, th), 0)
+        d = ImageDraw.Draw(m)
+        x = org[0]
         for t, latin in pieces:
             if latin:
                 d.text((x + bold, base + dy), t, font=lf, fill=255, anchor='ls', stroke_width=stroke_width + bold, stroke_fill=255)
                 x += lf.getlength(t) + 2 * bold
             else:
-                d.text((x, org[1]), t, font=f, fill=255, stroke_width=stroke_width, stroke_fill=255); x += f.getlength(t)
+                d.text((x, org[1]), t, font=f, fill=255, stroke_width=stroke_width, stroke_fill=255)
+                x += f.getlength(t)
         return m.point(lambda v: 255 if v > 110 else 0)
     def ring(stroke_width):
-        m = mask(stroke_width); ext = m.copy(); ImageDraw.floodfill(ext, (0, 0), 128)
+        m = mask(stroke_width)
+        ext = m.copy()
+        ImageDraw.floodfill(ext, (0, 0), 128)
         return ext.point(lambda v: 0 if v == 128 else 255)     # fill enclosed holes of the stroke, not of the glyphs
     lay = Image.new('RGBA', (tw, th), (0, 0, 0, 0))
     if recipe['outer'] is not None:
         lay.paste(Image.new('RGBA', lay.size, tuple(recipe['outer']) + (255,)), (0, 0), ring(w1 + extra))
     if recipe['inner'] is not None:
         lay.paste(Image.new('RGBA', lay.size, tuple(recipe['inner']) + (255,)), (0, 0), ring(w1))
-    top, bot = PAL[colorway]; grad = Image.new('RGBA', lay.size); gd = ImageDraw.Draw(grad)
+    top, bot = PAL[colorway]
+    grad = Image.new('RGBA', lay.size)
+    gd = ImageDraw.Draw(grad)
     y0, y1 = org[1] + int(size * 0.15), org[1] + int(size * 1.25)
     for y in range(th):
         t = min(1, max(0, (y - y0) / max(1, y1 - y0)))
@@ -282,109 +310,156 @@ def cutout(img, mode):
     im = img.convert('RGBA')
     if mode == 'auto':                               # AI output: real alpha if present, else a flat green backdrop
         mode = 'alpha' if im.getchannel('A').getextrema()[0] < 128 else 'green'
-    if mode == 'none': return im
-    if mode == 'alpha': return im
+    if mode == 'none':
+        return im
+    if mode == 'alpha':
+        return im
     if mode.startswith('mask:'):                     # alpha taken from a smaller transparent original (official emotes)
         a = Image.open(mode[5:]).convert('RGBA').getchannel('A').resize(im.size, Image.LANCZOS)
-        im.putalpha(a.filter(ImageFilter.GaussianBlur(1.2)).point(lambda v: 0 if v < 70 else 255 if v > 190 else v)); return im
-    rgb = im.convert('RGB'); w, h = rgb.size
+        im.putalpha(a.filter(ImageFilter.GaussianBlur(1.2)).point(lambda v: 0 if v < 70 else 255 if v > 190 else v))
+        return im
+    rgb = im.convert('RGB')
+    w, h = rgb.size
     if mode == 'green':
-        px = rgb.load(); a = Image.new('L', (w, h), 255); pa = a.load()
+        px = rgb.load()
+        a = Image.new('L', (w, h), 255)
+        pa = a.load()
         for y in range(h):
             for x in range(w):
                 r, g, b = px[x, y]
-                if g > 120 and g > r * 1.35 and g > b * 1.35: pa[x, y] = 0
-        im.putalpha(a.filter(ImageFilter.MinFilter(3))); return im
+                if g > 120 and g > r * 1.35 and g > b * 1.35:
+                    pa[x, y] = 0
+        im.putalpha(a.filter(ImageFilter.MinFilter(3)))
+        return im
     # flood from the border through pixels that are NOT part of the sticker's white outline
     key = (lambda c: sum(c) < 600) if mode == 'dark' else (lambda c: sum(c) > 720)
-    m = Image.new('L', (w, h), 0); pm = m.load(); px = rgb.load()
-    q = deque((x, y) for x in range(w) for y in (0, h - 1)); q.extend((x, y) for y in range(h) for x in (0, w - 1))
+    m = Image.new('L', (w, h), 0)
+    pm = m.load()
+    px = rgb.load()
+    q = deque((x, y) for x in range(w) for y in (0, h - 1))
+    q.extend((x, y) for y in range(h) for x in (0, w - 1))
     while q:
         x, y = q.popleft()
-        if pm[x, y] or not key(px[x, y]): continue
+        if pm[x, y] or not key(px[x, y]):
+            continue
         pm[x, y] = 255
-        if x > 0: q.append((x - 1, y))
-        if x < w - 1: q.append((x + 1, y))
-        if y > 0: q.append((x, y - 1))
-        if y < h - 1: q.append((x, y + 1))
+        if x > 0:
+            q.append((x - 1, y))
+        if x < w - 1:
+            q.append((x + 1, y))
+        if y > 0:
+            q.append((x, y - 1))
+        if y < h - 1:
+            q.append((x, y + 1))
     alpha = m.point(lambda v: 255 - v).filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(0.8))
-    im.putalpha(alpha); return im
+    im.putalpha(alpha)
+    return im
+
+def faded(img, sides):
+    """`img` with its alpha ramped from 0 at each side named in `sides` ({"L"|"R"|"T": px}) to full `px` in. A picture cut by
+    a crop box inside the canvas (a figure's hair run through the box, a sticker narrowed to keep off a face) would end in
+    a straight edge there; the ramp ends it softly. A side that leaves through the canvas edge needs none."""
+    w, h = img.size
+    ramp = Image.new('L', (w, h), 255)
+    for side, px in sides.items():
+        px = max(1, min(int(px), w if side in ('L', 'R') else h))
+        grad = Image.linear_gradient('L')                              # black at the top to white at the bottom
+        if side in ('L', 'R'):
+            strip = grad.rotate(90, expand=True).resize((px, h), Image.BILINEAR)        # black at the left
+            ramp = ImageChops.darker(ramp, _placed(strip.transpose(Image.FLIP_LEFT_RIGHT) if side == 'R' else strip, (w, h), side))
+        else:
+            strip = grad.resize((w, px), Image.BILINEAR)
+            ramp = ImageChops.darker(ramp, _placed(strip, (w, h), side))
+    out = img.copy()
+    out.putalpha(ImageChops.multiply(img.getchannel('A'), ramp))
+    return out
+
+def _placed(strip, size, side):
+    layer = Image.new('L', size, 255)
+    layer.paste(strip, (size[0] - strip.width, 0) if side == 'R' else (0, 0))
+    return layer
 
 def paste_sticker(can, st):
     img = cutout(Image.open(st['src']), st.get('cutout', 'dark'))
-    if st.get('crop'): img = img.crop(tuple(st['crop']))
+    if st.get('crop'):
+        img = img.crop(tuple(st['crop']))
     bbox = img.getchannel('A').getbbox()
-    if bbox: img = img.crop(bbox)
-    hgt = int(st['h']); img = img.resize((max(1, round(img.width * hgt / img.height)), hgt), Image.LANCZOS)
-    if st.get('flip'): img = img.transpose(Image.FLIP_LEFT_RIGHT)
+    if bbox:
+        img = img.crop(bbox)
+    hgt = int(st['h'])
+    img = img.resize((max(1, round(img.width * hgt / img.height)), hgt), Image.LANCZOS)
+    if st.get('flip'):
+        img = img.transpose(Image.FLIP_LEFT_RIGHT)
+    if st.get('fade'):
+        img = faded(img, st['fade'])
     ol = int(st.get('outline', 12))
     if ol:
-        pad = ol + 4; big = Image.new('RGBA', (img.width + 2 * pad, img.height + 2 * pad), (0, 0, 0, 0)); big.alpha_composite(img, (pad, pad))
+        pad = ol + 4
+        big = Image.new('RGBA', (img.width + 2 * pad, img.height + 2 * pad), (0, 0, 0, 0))
+        big.alpha_composite(img, (pad, pad))
         ring = big.getchannel('A').filter(ImageFilter.MaxFilter(2 * (ol // 2) + 1))
-        base = Image.new('RGBA', big.size, (255, 255, 255, 0)); base.putalpha(ring)
-        base.alpha_composite(big); img = base
-    if st.get('rotate'): img = img.rotate(st['rotate'], resample=Image.BICUBIC, expand=True)
-    sh = Image.new('RGBA', img.size, (0, 0, 0, 0)); sh.putalpha(img.getchannel('A').point(lambda a: int(a * 0.35)))
+        base = Image.new('RGBA', big.size, (255, 255, 255, 0))
+        base.putalpha(ring)
+        base.alpha_composite(big)
+        img = base
+    if st.get('rotate'):
+        img = img.rotate(st['rotate'], resample=Image.BICUBIC, expand=True)
+    sh = Image.new('RGBA', img.size, (0, 0, 0, 0))
+    sh.putalpha(img.getchannel('A').point(lambda a: int(a * 0.35)))
     x, y = int(st['x']), int(st['y'])
     def put(layer, lx, ly):                          # a layer may leave the canvas through any edge (a tall head, wide hair)
         cx, cy = max(0, -lx), max(0, -ly)
-        if cx < layer.width and cy < layer.height: can.alpha_composite(layer.crop((cx, cy, layer.width, layer.height)), (max(0, lx), max(0, ly)))
-    put(sh.filter(ImageFilter.GaussianBlur(9)), x + 8, y + 12); put(img, x, y)
+        if cx < layer.width and cy < layer.height:
+            can.alpha_composite(layer.crop((cx, cy, layer.width, layer.height)), (max(0, lx), max(0, ly)))
+    put(sh.filter(ImageFilter.GaussianBlur(9)), x + 8, y + 12)
+    put(img, x, y)
 
-def pastel(spec, size=(W, H)):
-    c0, c1 = spec.get('bg', ['#dff0ff', '#ffe3f1'])
-    c0 = tuple(int(c0[i:i + 2], 16) for i in (1, 3, 5)); c1 = tuple(int(c1[i:i + 2], 16) for i in (1, 3, 5))
-    w, h = size
-    can = Image.new('RGB', (w, h)); d = ImageDraw.Draw(can)
-    for y in range(h):
-        t = y / h; d.line([(0, y), (w, y)], fill=tuple(int(c0[i] + (c1[i] - c0[i]) * t) for i in range(3)))
-    step = max(12, round(36 * h / H)); dot = max(2, round(5 * h / H))
-    dots = Image.new('L', (w, h), 0); dd = ImageDraw.Draw(dots)
-    for yy in range(0, h, step):
-        for xx in range((yy // step % 2) * (step // 2), w, step): dd.ellipse((xx - dot, yy - dot, xx + dot, yy + dot), fill=40)
-    can.paste(Image.new('RGB', (w, h), (255, 255, 255)), (0, 0), dots)
-    return can
+def subdued_frame(picture):
+    return ImageEnhance.Brightness(picture).enhance(0.77).filter(ImageFilter.GaussianBlur(2))
+
 
 def background(spec):
-    if 'frame' not in spec:
-        can = pastel(spec).convert('RGBA')
-        for st in spec.get('stickers', []): paste_sticker(can, st)
-        return can
-    im = Image.open(spec['frame']).convert('RGB')
-    if spec.get('pad'):         # a template put her beside the words past the frame's edge: that side is a plain ground
-        side, px = spec['pad']['side'], int(spec['pad']['px'])
-        ext = Image.new('RGB', (im.width + px, im.height))
-        ext.paste(pastel(spec, (px, im.height)), (0 if side == 'left' else im.width, 0))
-        ext.paste(im, (px if side == 'left' else 0, 0)); im = ext
-    x0, y0, w = spec.get('crop') or [0, 0, im.width]; h = round(w * H / W)
+    with Image.open(spec['frame']) as source:
+        im = source.convert('RGB')
+    x0, y0, w = spec.get('crop') or [0, 0, im.width]
+    h = round(w * H / W)
     if x0 < 0 or y0 < 0 or x0 + w > im.width or y0 + h > im.height:
         raise SystemExit(f'crop {spec["crop"]} (height {h}) falls outside the {im.width}x{im.height} source')
     can = ImageEnhance.Color(im.crop((x0, y0, x0 + w, y0 + h)).resize((W, H), Image.LANCZOS)).enhance(spec.get('saturation', FRAME_SATURATION))
-    if spec.get('panel'):       # the words' side of a column or close-up: a plain ground up to `edge`, a white rule along it
-        side, edge = spec['panel']['side'], int(spec['panel']['edge'])
-        box = (0, 0, edge, H) if side == 'left' else (edge, 0, W, H)
-        if box[2] > box[0]:
-            can.paste(pastel(spec).crop(box), box[:2])
-            rule = edge if side == 'left' else edge
-            ImageDraw.Draw(can).line([(rule, 0), (rule, H)], fill=(255, 255, 255), width=12)
-    for (bx0, by0, bx1, by1) in spec.get('blur', []):
-        m = Image.new('L', (W, H), 0); ImageDraw.Draw(m).rectangle((bx0, by0, bx1, by1), fill=255)
-        can = Image.composite(can.filter(ImageFilter.GaussianBlur(22)), can, m.filter(ImageFilter.GaussianBlur(30)))
+    masks = [*spec.get('blur', []), *[_to_cover(b, (x0, y0, w)) for b in spec.get('blur_src', [])]]
+    if masks:
+        m = Image.new('L', (W, H), 0)
+        for box in masks:
+            ImageDraw.Draw(m).rectangle(tuple(box), fill=255)
+        # The mask is the box blurred by BLUR_FEATHER: half blurred at the box's edge, nearly full a pad inside it, nearly
+        # none a pad outside it.  A mask that is full inside and nothing outside shows the box's straight border on a
+        # screenshot (2026-11-30: the vision judge vetoed such covers for clean_layers); measured UI boxes carry a pad
+        # (12 px) so that the UI itself is inside the full part.
+        can = Image.composite(can.filter(ImageFilter.GaussianBlur(BLUR_RADIUS)), can, m.filter(ImageFilter.GaussianBlur(BLUR_FEATHER)))
+    if spec.get('stickers') and spec.get('subdue_frame', True):
+        can = subdued_frame(can)
     can = can.convert('RGBA')
     if spec.get('inset'):
-        sx, sy, sw, sh = spec['inset']['src']; dx, dy, dw = spec['inset']['dst']
+        sx, sy, sw, sh = spec['inset']['src']
+        dx, dy, dw = spec['inset']['dst']
         face = im.crop((sx, sy, sx + sw, sy + sh)).resize((dw, round(dw * sh / sw)), Image.LANCZOS).convert('RGBA')
-        r = max(20, dw // 10); b = max(10, dw // 28)
+        r = max(20, dw // 10)
+        b = max(10, dw // 28)
         frame = Image.new('RGBA', (face.width + 2 * b, face.height + 2 * b), (0, 0, 0, 0))
         ImageDraw.Draw(frame).rounded_rectangle((0, 0, frame.width - 1, frame.height - 1), r + b, fill=(255, 255, 255, 255))
-        m = Image.new('L', face.size, 0); ImageDraw.Draw(m).rounded_rectangle((0, 0, face.width - 1, face.height - 1), r, fill=255)
-        face.putalpha(m); can.alpha_composite(frame, (dx - b, dy - b)); can.alpha_composite(face, (dx, dy))
-    for st in spec.get('stickers', []): paste_sticker(can, st)
+        m = Image.new('L', face.size, 0)
+        ImageDraw.Draw(m).rounded_rectangle((0, 0, face.width - 1, face.height - 1), r, fill=255)
+        face.putalpha(m)
+        can.alpha_composite(frame, (dx - b, dy - b))
+        can.alpha_composite(face, (dx, dy))
+    for st in spec.get('stickers', []):
+        paste_sticker(can, st)
     return can
 
 def background_mean(img, box):
     x0, y0, x1, y1 = [int(v) for v in box]
-    x0, y0 = max(0, x0), max(0, y0); x1, y1 = min(W, x1), min(H, y1)
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(W, x1), min(H, y1)
     small = img.crop((x0, y0, x1, y1)).resize((1, 1), Image.BOX)
     return small.getpixel((0, 0))
 
@@ -394,7 +469,8 @@ def _line_color(line, index, style):
 def _attempt(spec, lines, font, base_rgba, spec_bg, style):
     """Lay out and paint the cover with one style. Exits with SystemExit when that style does not fit."""
     tilt = spec['tilt'] if 'tilt' in spec else style['tilt']
-    ratio = style['size_ratio']; stroke = style['stroke']
+    ratio = style['size_ratio']
+    stroke = style['stroke']
     punch = [i for i, ln in enumerate(lines) if ln.get('punch')] or [len(lines) - 1]     # the rows of the punchline
     # two lines take the style's two colours in turn; stacked rows take them by part (rows before the punchline, punchline)
     colors = [_line_color(ln, i if len(lines) <= 2 else (len(style['colors']) - 1 if i in punch else 0), style) for i, ln in enumerate(lines)]
@@ -402,17 +478,21 @@ def _attempt(spec, lines, font, base_rgba, spec_bg, style):
     fx0, fy0, fx1, fy1 = spec['face']
     can = base_rgba.copy()
     def zone(layout):   # text area that keeps clear of the face and inside the feed-safe zone
-        if layout == 'left': return (SAFE_X0 + TEXT_PIXEL_PAD, min(SAFE_X1 - TEXT_PIXEL_PAD, fx0 - 30), 70, H - 20)
-        if layout == 'right': return (max(SAFE_X0 + TEXT_PIXEL_PAD, fx1 + 30), SAFE_X1 - TEXT_PIXEL_PAD, 70, H - 20)
-        if layout == 'bottom': return (SAFE_X0 + TEXT_PIXEL_PAD, SAFE_X1 - TEXT_PIXEL_PAD, fy1 + 10, H - 20)
+        if layout == 'left':
+            return (SAFE_X0 + TEXT_PIXEL_PAD, min(SAFE_X1 - TEXT_PIXEL_PAD, fx0 - 30), 70, H - 20)
+        if layout == 'right':
+            return (max(SAFE_X0 + TEXT_PIXEL_PAD, fx1 + 30), SAFE_X1 - TEXT_PIXEL_PAD, 70, H - 20)
+        if layout == 'bottom':
+            return (SAFE_X0 + TEXT_PIXEL_PAD, SAFE_X1 - TEXT_PIXEL_PAD, fy1 + 10, H - 48)
         return (SAFE_X0 + TEXT_PIXEL_PAD, SAFE_X1 - TEXT_PIXEL_PAD, 30, fy0 - 10)
     def paint(i, size):
         return line_layer(font, lines[i]['text'], size, colors[i], stroke).rotate(tilt, resample=Image.BICUBIC, expand=True)
-    def plan(layout):
-        x0, x1, y0, y1 = zone(layout)
-        if x1 - x0 < 300 or y1 - y0 < 150: return None
-        n = len(lines); budget = y1 - y0
-        if n > 2 and layout not in ('left', 'right'): return None     # stacked rows are a column's
+    def plan(layout, bounds):
+        x0, x1, y0, y1 = bounds
+        if x1 - x0 < 300 or y1 - y0 < 150:
+            return None
+        n = len(lines)
+        budget = y1 - y0
         def fit(i, size, max_h):
             while True:
                 lay = paint(i, size)
@@ -420,68 +500,149 @@ def _attempt(spec, lines, font, base_rgba, spec_bg, style):
                 if (ink[2] - ink[0] <= x1 - x0 - (int(W * 0.03) if (n == 2 and i == 0) else 0) and ink[3] - ink[1] <= max_h) or size <= 60:
                     return size, lay, ink
                 size -= 6
-        if n > 2:   # a column: the punchline's rows share 58 % of the height, the rows before them 42 %, each group at one size
-            k = len(punch); share = [(0.58 if k < n else 1.0) / k if i in punch else 0.42 / (n - k) for i in range(n)]
-        else: share = [0.42, 0.58] if n == 2 else [1.0]
+        if n > 2:   # Multiple display rows share the space above or beside the face.
+            k = len(punch)
+            share = [(0.58 if k < n else 1.0) / k if i in punch else 0.42 / (n - k) for i in range(n)]
+        else:
+            share = [0.42, 0.58] if n == 2 else [1.0]
+        if layout == 'top' and n > 2 and any('：' in line['text'] for line in lines):
+            # Each short setup shares a row with the next phrase. A speaker label stays beside its quote.
+            rows = [list(range(2)), list(range(2, n))]
+            fitted, positions = [], []
+            y = y0
+            for indices, fraction in zip(rows, (0.43, 0.57)):
+                widths = [1.0 if lines[i]['text'].endswith('：') else max(2, len(lines[i]['text'])) for i in indices]
+                available = x1 - x0 - 28 * (len(indices) - 1)
+                slots = [available * weight / sum(widths) for weight in widths]
+                if len(indices) == 2 and indices[-1] in punch:
+                    floor_ink = paint(indices[-1], MIN_PUNCH).getbbox()
+                    slots[-1] = max(slots[-1], floor_ink[2] - floor_ink[0])
+                    slots[0] = available - slots[-1]
+                row = []
+                for i, slot in zip(indices, slots):
+                    size = lines[i].get('size') or (SIZE[1] if i in punch else SIZE[0])
+                    while size >= 60:
+                        layer = paint(i, size)
+                        ink = layer.getbbox()
+                        if ink[2] - ink[0] <= slot and ink[3] - ink[1] <= fraction * (budget - 14):
+                            break
+                        size = MIN_PUNCH if size > MIN_PUNCH > size - 6 else size - 6
+                    else:
+                        return None
+                    row.append((size, layer, ink))
+                row_width = sum(ink[2] - ink[0] for _, _, ink in row) + 28 * (len(row) - 1)
+                x = (x0 + x1 - row_width) // 2
+                for _, _, ink in row:
+                    positions.append((x, y))
+                    x += ink[2] - ink[0] + 28
+                y += max(ink[3] - ink[1] for _, _, ink in row) + 14
+                fitted.extend(row)
+            return {'layout': layout, 'zone': (x0, x1, y0, y1), 'fitted': fitted, 'positions': positions,
+                        'punch': min(fitted[i][0] for i in punch)}
         fitted = [fit(i, ln.get('size') or (SIZE[1] if i in punch else SIZE[0]), budget * share[i]) for i, ln in enumerate(lines)]
+        if layout in ('top', 'bottom') and len(punch) == 1 and n > 1:
+            # Reserve measured ink for the punchline before fitting the contextual rows.
+            idx = punch[0]
+            if fitted[idx][0] < MIN_PUNCH:
+                main = fit(idx, MIN_PUNCH, budget)
+                room = (budget - (main[2][3] - main[2][1]) - 3 * n) / (n - 1)
+                fitted = [main if i == idx else fit(i, ln.get('size') or SIZE[0], room) for i, ln in enumerate(lines)]
         if n == 2 and not lines[0].get('size'):          # the context line stays at most size_ratio of the punchline
             want = max(80, int(fitted[1][0] * ratio))
-            if fitted[0][0] > want: fitted[0] = fit(0, want, budget * share[0])
-        if n > 2:
+            if fitted[0][0] > want:
+                fitted[0] = fit(0, want, budget * share[0])
+        if n > 2 and layout not in ('top', 'bottom'):
             big = min(fitted[i][0] for i in punch)
             small = min([fitted[i][0] for i in range(n) if i not in punch] + [max(80, int(big * ratio))])
             fitted = [fit(i, big if i in punch else small, budget * share[i]) for i in range(n)]
-        if sum(ink[3] - ink[1] for _, _, ink in fitted) > budget: return None
-        return dict(layout=layout, zone=(x0, x1, y0, y1), fitted=fitted, punch=min(fitted[i][0] for i in punch))
+        if sum(ink[3] - ink[1] for _, _, ink in fitted) > budget:
+            return None
+        return {'layout': layout, 'zone': (x0, x1, y0, y1), 'fitted': fitted, 'punch': min(fitted[i][0] for i in punch)}
     def plan_diagonal():   # line 1 above the face (left-aligned), line 2 below the face (right-aligned)
-        if len(lines) != 2: return None
-        za = (SAFE_X0 + TEXT_PIXEL_PAD, SAFE_X1 - TEXT_PIXEL_PAD, 30, fy0 - 10); zb = (SAFE_X0 + TEXT_PIXEL_PAD, SAFE_X1 - TEXT_PIXEL_PAD, fy1 + 10, H - 20)
-        if za[3] - za[2] < 110 or zb[3] - zb[2] < 140: return None
+        if len(lines) != 2:
+            return None
+        za = (SAFE_X0 + TEXT_PIXEL_PAD, SAFE_X1 - TEXT_PIXEL_PAD, 30, fy0 - 10)
+        zb = (SAFE_X0 + TEXT_PIXEL_PAD, SAFE_X1 - TEXT_PIXEL_PAD, fy1 + 10, H - 48)
+        if za[3] - za[2] < 110 or zb[3] - zb[2] < 140:
+            return None
         out = []
         for i, (x0_, x1_, y0_, y1_) in enumerate((za, zb)):
-            ln = lines[i]; size = ln.get('size') or (SIZE[0] if i == 0 else SIZE[1] + 20)
+            ln = lines[i]
+            size = ln.get('size') or (SIZE[0] if i == 0 else SIZE[1] + 20)
             while True:
                 lay = line_layer(font, ln['text'], size, colors[i], stroke).rotate(tilt, resample=Image.BICUBIC, expand=True)
                 ink = lay.getbbox()
-                if (ink[2] - ink[0] <= x1_ - x0_ and ink[3] - ink[1] <= y1_ - y0_) or size <= 60: break
+                if (ink[2] - ink[0] <= x1_ - x0_ and ink[3] - ink[1] <= y1_ - y0_) or size <= 60:
+                    break
                 size -= 6
             out.append((size, lay, ink))
         if not lines[0].get('size') and out[0][0] > out[1][0] * ratio:
-            ln = lines[0]; size = int(out[1][0] * ratio)
+            ln = lines[0]
+            size = int(out[1][0] * ratio)
             lay = line_layer(font, ln['text'], size, colors[0], stroke).rotate(tilt, resample=Image.BICUBIC, expand=True)
             out[0] = (size, lay, lay.getbbox())
-        return dict(layout='diagonal', zone=(za, zb), fitted=out, punch=out[1][0])
+        return {'layout': 'diagonal', 'zone': (za, zb), 'fitted': out, 'punch': out[1][0]}
     wanted = spec.get('layout', 'auto')
     names = ['left', 'right', 'top', 'diagonal'] if wanted == 'auto' else [wanted]
-    plans = [p for p in ((plan_diagonal() if l == 'diagonal' else plan(l)) for l in names) if p]
-    if not plans: raise SystemExit(f'脸周围放不下文字（版式 {wanted}）：重新裁切让脸偏到一侧，或缩短文字')
-    best = max(plans, key=lambda p: p['punch']); layout = best['layout']
-    if layout == 'diagonal': (x0, x1, y0, y1), zb = best['zone']
-    else: x0, x1, y0, y1 = best['zone']
-    record = []; warnings = []; low_contrast = False; y = y0
-    contrast_bg = spec_bg
-    if layout == 'bottom':      # the words stand on the bottom edge of their zone, the band (if any) under them
+    def zones(layout):
+        regions = [zone(layout)]
+        if not spec.get('free_text_zones'):
+            return regions
+        for a, b, c, d in spec.get('keep', []):
+            free = []
+            for left, right, top, bottom in regions:
+                if a >= right or c <= left or b >= bottom or d <= top:
+                    free.append((left, right, top, bottom))
+                else:
+                    free.extend([(left, min(right,a-16), top, bottom), (max(left,c+16), right, top, bottom),
+                                 (left, right, top, min(bottom,b-16)), (left, right, max(top,d+16), bottom)])
+            regions = [rect for rect in free if rect[1]-rect[0]>=300 and rect[3]-rect[2]>=150]
+        return regions
+    plans = []
+    for name in names:
+        candidates = [plan_diagonal()] if name == 'diagonal' else [plan(name, area) for area in zones(name)]
+        plans.extend(p for p in candidates if p)
+    if not plans:
+        raise SystemExit(f'脸周围放不下文字（版式 {wanted}）：重新裁切让脸偏到一侧，或缩短文字')
+    best = max(plans, key=lambda p: p['punch'])
+    layout = best['layout']
+    if layout == 'diagonal':
+        (x0, x1, y0, y1), zb = best['zone']
+    else:
+        x0, x1, y0, y1 = best['zone']
+    record = []
+    warnings = []
+    low_contrast = False
+    y = y0
+    if layout == 'bottom':      # the words stand on the bottom edge of their zone, directly on the picture
         y = y1 - sum(ink[3] - ink[1] + int(size * 0.02) for size, _, ink in best['fitted'])
-        if spec.get('banner'):
-            band = Image.new('RGBA', can.size, (0, 0, 0, 0))
-            ImageDraw.Draw(band).rectangle((0, max(0, y - 28), W, H), fill=BANNER)
-            can.alpha_composite(band); contrast_bg = can.convert('RGB')
     for i, (size, lay, ink) in enumerate(best['fitted']):
-        ln = lines[i]; iw, ih = ink[2] - ink[0], ink[3] - ink[1]
+        ln = lines[i]
+        iw, ih = ink[2] - ink[0], ink[3] - ink[1]
         if i in punch and size < MIN_PUNCH:
             raise SystemExit(f'「{ln["text"]}」最多只能放到 {size}px（下限 {MIN_PUNCH}px）：缩短文字，或重新裁切给文字留出地方')
         stagger = int(W * 0.03) if (len(lines) == 2 and i == 0) else 0
-        if layout == 'diagonal' and i == 1: y = zb[3] - ih; x = zb[1] - iw
-        elif layout == 'diagonal': x = x0
+        if layout == 'diagonal' and i == 1:
+            y = zb[3] - ih
+            x = zb[1] - iw
+        elif layout == 'diagonal':
+            x = x0
         else:
             across = (x0 if i == 0 else x1 - iw) if len(lines) == 2 else (x0 + x1 - iw) // 2
             x = {'left': x0 + stagger, 'right': x1 - iw - stagger, 'top': across, 'bottom': across}[layout]
-        if 'at' in ln and layout in ('top', 'diagonal', 'bottom'): x = int(ln['at']) - iw // 2     # the line stands by the person who says it
+        if 'positions' in best:
+            x, y = best['positions'][i]
+        elif 'at' in ln and layout in ('top', 'diagonal', 'bottom'):
+            x = int(ln['at']) - iw // 2     # the line stands by the person who says it
+        if spec.get('free_text_zones') and layout != 'diagonal':
+            x = max(x0, min(x, x1-iw))
         x = max(SAFE_X0 + TEXT_PIXEL_PAD, min(x, SAFE_X1 - TEXT_PIXEL_PAD - iw))
         px, py = x - ink[0], y - ink[1]                     # paste so the ink box starts at (x, y)
-        sh = Image.new('RGBA', lay.size, (0, 0, 0, 0)); sh.putalpha(lay.split()[3].point(lambda a: int(a * 0.4)))
-        can.alpha_composite(sh.filter(ImageFilter.GaussianBlur(10)), (px + 9, py + 13)); can.alpha_composite(lay, (px, py))
-        bg_mean = background_mean(contrast_bg, (x, y, x + iw, y + ih))
+        sh = Image.new('RGBA', lay.size, (0, 0, 0, 0))
+        sh.putalpha(lay.split()[3].point(lambda a: int(a * 0.4)))
+        can.alpha_composite(sh.filter(ImageFilter.GaussianBlur(10)), (px + 9, py + 13))
+        can.alpha_composite(lay, (px, py))
+        bg_mean = background_mean(spec_bg, (x, y, x + iw, y + ih))
         col = PAL[colors[i]][1]
         if sum((a - b) ** 2 for a, b in zip(bg_mean, col)) ** 0.5 < MIN_CONTRAST:
             low_contrast = True
@@ -490,13 +651,14 @@ def _attempt(spec, lines, font, base_rgba, spec_bg, style):
         y += ih + int(size * 0.02)
     for rr in record:
         for (kx0, ky0, kx1, ky1) in [spec['face']] + spec.get('keep', []):
-            ox = min(rr['x'] + rr['w'], kx1) - max(rr['x'], kx0); oy = min(rr['y'] + rr['h'], ky1) - max(rr['y'], ky0)
+            ox = min(rr['x'] + rr['w'], kx1) - max(rr['x'], kx0)
+            oy = min(rr['y'] + rr['h'], ky1) - max(rr['y'], ky0)
             if ox > 0 and oy > 0 and ox * oy > 0.04 * (kx1 - kx0) * (ky1 - ky0):
                 raise SystemExit(f'「{rr["text"]}」压到脸或要保留的画面上了：换版式、换裁切或缩短文字')
     if len(record) == 2 and record[1]['size'] < record[0]['size']:
         warnings.append(f'WARN 笑点行「{record[1]["text"]}」({record[1]["size"]}px) 比第一行小：缩短笑点行，或把第一行写短')
-    return dict(style=style, layout=layout, canvas=can, record=record, low_contrast=low_contrast, warnings=warnings, overridden=overridden,
-                punch=best['punch'])
+    return {'style': style, 'layout': layout, 'canvas': can, 'record': record, 'low_contrast': low_contrast, 'warnings': warnings, 'overridden': overridden,
+                'punch': best['punch']}
 
 def select_style(table, content_sha256, attempt, recent_style_ids=()):
     res, selection = ROTATION.select_style(table, content_sha256, attempt=attempt, recent_style_ids=recent_style_ids)
@@ -505,13 +667,16 @@ def select_style(table, content_sha256, attempt, recent_style_ids=()):
 
 def _check_lines(spec):
     lines = spec['lines']
-    if 'face' not in spec: raise SystemExit('spec 缺 face（脸在成品里的位置 [x0,y0,x1,y1]）')
-    if not 1 <= len(lines) <= (4 if spec.get('layout') in ('left', 'right') else 2):
-        raise SystemExit('cover text must be 1-2 lines (a left or right column: up to 4 rows)')
+    if 'face' not in spec:
+        raise SystemExit('spec 缺 face（脸在成品里的位置 [x0,y0,x1,y1]）')
+    if not 1 <= len(lines) <= 4:
+        raise SystemExit('cover text must fit in one to four display rows')
     for ln in lines:
-        if len(ln['text']) > 9: raise SystemExit(f'「{ln["text"]}」超过 9 字：缩短文字，不要缩小字号')
+        if len(ln['text']) > 9:
+            raise SystemExit(f'「{ln["text"]}」超过 9 字：缩短文字，不要缩小字号')
     bad = [ln['color'] for ln in lines if 'color' in ln and ln['color'] not in PAL]
-    if bad: raise SystemExit(f'未知配色 {bad}：可用 {" ".join(PAL)}')
+    if bad:
+        raise SystemExit(f'未知配色 {bad}：可用 {" ".join(PAL)}')
     if 'tilt' in spec and (isinstance(spec['tilt'], bool) or spec['tilt'] not in ALLOWED_TILTS):
         raise SystemExit(f'tilt {spec["tilt"]} 不在 {list(ALLOWED_TILTS)} 之内')
 
@@ -520,22 +685,27 @@ def _styled(spec, font, recent_style_ids, sha):
     _check_lines(spec)
     lines = spec['lines']
     miss = missing_glyphs(font, ''.join(ln['text'] for ln in lines))
-    if miss: raise SystemExit(f'字体缺字 {"".join(miss)}：改写措辞，不要混用其他字体')
-    base = background(spec); spec_bg = base.convert('RGB')
+    if miss:
+        raise SystemExit(f'字体缺字 {"".join(miss)}：改写措辞，不要混用其他字体')
+    base = background(spec)
+    spec_bg = base.convert('RGB')
     forced = spec.get('style_id')
     if forced is not None:
         matches = [s for s in STYLES if s['style_id'] == forced]
-        if not matches: raise SystemExit(f'style_id {forced!r} 不在风格表里')
+        if not matches:
+            raise SystemExit(f'style_id {forced!r} 不在风格表里')
         table = {**TABLE, 'styles': matches}
         recent_style_ids = ()
     else:
         table = TABLE
     res, selection = select_style(table, sha, lambda style: _attempt(spec, lines, font, base, spec_bg, style), recent_style_ids)
-    if forced is not None: selection['selection'] = 'spec_style_id'
+    if forced is not None:
+        selection['selection'] = 'spec_style_id'
     return res, selection
 
 def _to_cover(box, crop):
-    x0, y0, w = crop; k = W / w
+    x0, y0, w = crop
+    k = W / w
     return [round((box[0] - x0) * k), round((box[1] - y0) * k), round((box[2] - x0) * k), round((box[3] - y0) * k)]
 
 def _place_sticker(st, framing):
@@ -545,52 +715,75 @@ def _place_sticker(st, framing):
     canvas's bottom edge; otherwise the template is refused (the next one is tried)."""
     with Image.open(st['src']) as raw:
         img = cutout(raw, st.get('cutout', 'dark'))
-    if st.get('crop'): img = img.crop(tuple(st['crop']))
+    if st.get('crop'):
+        img = img.crop(tuple(st['crop']))
     bx0, by0, bx1, by1 = img.getchannel('A').getbbox() or (0, 0, img.width, img.height)
     fx0, fy0, fx1, fy1 = st['face_src']
     fx0, fx1, fy0, fy1 = fx0 - bx0, fx1 - bx0, fy0 - by0, fy1 - by0
-    if st.get('flip'): fx0, fx1 = (bx1 - bx0) - fx1, (bx1 - bx0) - fx0
-    target = framing['face_frac'] * H; k = target / (fy1 - fy0)
+    if st.get('flip'):
+        fx0, fx1 = (bx1 - bx0) - fx1, (bx1 - bx0) - fx0
+    target = framing['face_frac'] * H
+    k = target / (fy1 - fy0)
     pad = int(st.get('outline', 12)) + 4 if int(st.get('outline', 12)) else 0
     cx = (framing.get('face_x_frac') if framing.get('face_x_frac') is not None else 0.5) * W
     top = framing['face_top_frac'] * H if framing.get('face_top_frac') is not None else (H - target) / 2
     st['h'] = round((by1 - by0) * k)
-    st['x'] = round(cx - (fx0 + fx1) / 2 * k - pad); st['y'] = round(top - fy0 * k - pad)
+    st['x'] = round(cx - (fx0 + fx1) / 2 * k - pad)
+    st['y'] = round(top - fy0 * k - pad)
     if by1 >= img.height - 1 and st['y'] + pad + st['h'] < H:     # the picture cuts her flat at its bottom (an emote cut
         raise LAYOUT.TemplateRefused('FIGURE_CUT_ENDS_ABOVE_FRAME_BOTTOM')   # at the waist): that edge must leave the canvas
     st.pop('face_src')
     return [round(st['x'] + pad + fx0 * k), round(st['y'] + pad + fy0 * k), round(st['x'] + pad + fx1 * k), round(st['y'] + pad + fy1 * k)]
 
 def template_spec(spec, template):
-    """The spec laid out as `template`: its text layout and rows, the band of a bottom layout, and, when the spec gives
+    """The spec laid out as `template`: its text layout and rows, and, when the spec gives
     her face in the source (`face_src` on the frame or on one sticker), the window of the frame or the place of the
     sticker that frames her as the template says. Raises the selector's TemplateRefused when the frame has no such window."""
     out = json.loads(json.dumps(spec))
     out['layout'] = template['text']
     if template['rows'] == 'column':
         out['lines'] = [dict(r) for r in spec['column_rows']]
-    if template['text'] == 'bottom':
-        out['banner'] = True
     framing = template['framing']
-    if 'frame' in out and 'face_src' in out and 'crop' not in spec:
+    if 'frame' in out and out.get('face_src') and 'crop' not in spec:
         with Image.open(out['frame']) as im:
             sw, sh = im.size
-        side = template['text'] if framing.get('panel') and template['text'] in ('left', 'right') else None
-        made, why = LAYOUT.window(out['face_src'], out.get('head_top_src'), out.get('keep_src') or [], framing, src_w=sw, src_h=sh,
-                                  pad_side=side)
+        made, why = LAYOUT.window(out['face_src'], out.get('head_top_src'), out.get('keep_src') or [],
+                                  framing, src_w=sw, src_h=sh)
         if made is None:
             raise LAYOUT.TemplateRefused(why)
-        out['crop'], out['face'] = made['crop'], made['face']
-        shift = made['pad']['px'] if made['pad'] and made['pad']['side'] == 'left' else 0
-        src = lambda b: [b[0] + shift, b[1], b[2] + shift, b[3]]
-        if made['pad']: out['pad'] = made['pad']
-        if side:                # the words stand on a plain panel beside her face, not on the picture
-            out['panel'] = {'side': side, 'edge': made['face'][0] - 40 if side == 'left' else made['face'][2] + 40}
-            out['blur'] = []
-        out['keep'] = [*out.get('keep', []), *[_to_cover(src(b), made['crop']) for b in out.get('keep_src') or []]]
-        out['blur'] = [*out.get('blur', []), *[_to_cover(src(b), made['crop']) for b in out.get('blur_src') or []]]
-    for st in out.get('stickers', []):
-        if 'face_src' in st:
+        face = out['face_src']
+        head = [face[0], out['head_top_src'], face[2], min(sh, face[3]+round(.30*(face[3]-face[1])))]
+        keep = [head, *(out.get('keep_src') or [])]
+        required = [min(b[0] for b in keep), min(b[1] for b in keep), max(b[2] for b in keep), max(b[3] for b in keep)]
+        anchor = ((face[0]+face[2])/2, framing['face_x_frac']) if out['layout'] in ('left', 'right') else None
+        made['crop'] = LAYOUT.avoid_ui(made['crop'], required, out.get('avoid_src', []), sw, sh,
+                                       bars=out.get('room_bars_src', []), face_anchor=anchor)
+        out['crop'], out['face'] = made['crop'], _to_cover(face, made['crop'])
+        out['keep'] = [*out.get('keep', []), *[_to_cover(b, made['crop']) for b in out.get('keep_src') or []]]
+
+    for i, st in enumerate(out.get('stickers', [])):
+        if i == 0 and out.get('route') == 'emote':
+            with Image.open(st['src']) as raw:
+                layer = cutout(raw, st.get('cutout', 'dark'))
+            if st.get('crop'):
+                layer = layer.crop(tuple(st['crop']))
+            bounds = layer.getchannel('A').getbbox()
+            if not bounds:
+                raise LAYOUT.TemplateRefused('COVER_EMOTE_EMPTY')
+            protected = [*out.get('keep', []), *out.get('live_faces', [])]
+            if out.get('face_src'):
+                protected.append(out['face'])
+            x, y, width, h = LAYOUT.corner_emote(bounds[2]-bounds[0], bounds[3]-bounds[1], out['layout'], protected)
+            st.update(x=x, y=y, h=h, outline=0)
+            # Without a measured emote face keep the text off the entire sticker.
+            if st.get('face_src'):
+                scale = h/(bounds[3]-bounds[1])
+                box = [round((y if n%2 else x)+(v-bounds[n%2])*scale) for n,v in enumerate(st.pop('face_src'))]
+                out['emote_face'] = box
+            else:
+                box = [x,y,x+width,y+h]
+            out.update(face=box, keep=protected, free_text_zones=True)
+        elif 'face_src' in st:
             out['face'] = _place_sticker(st, framing)
     return out
 
@@ -610,15 +803,19 @@ def render_templated(spec, font, recent_style_ids=(), content_sha256=None, templ
         table = LAYOUTS
         if spec.get('template'):
             table = {**LAYOUTS, 'templates': [t for t in LAYOUTS['templates'] if t['template_id'] == spec['template']]}
-            if not table['templates']: raise SystemExit(f'template {spec["template"]!r} 不在样板表里')
+            if not table['templates']:
+                raise SystemExit(f'template {spec["template"]!r} 不在样板表里')
         facts = {'people': spec.get('people', 'solo'), 'lines': [ln['text'] for ln in spec['lines']],
                  'column_rows': bool(spec.get('column_rows')), 'fans_emote': bool(spec.get('fans_emote')),
-                 'watching': bool(spec.get('watching')), **({'route': spec['route']} if spec.get('route') else {})}
+                 'watching': bool(spec.get('watching')),
+                 'small_game_host': bool(spec.get('game_screen') and 'face_src' in spec and
+                                         (not spec['face_src'] or spec['face_src'][3]-spec['face_src'][1] < H*.25)), **({'route': spec['route']} if spec.get('route') else {})}
         def attempt(template):
             laid = template_spec(spec, template)
             _check_lines(laid)
             probe = STYLES[int(sha[:16], 16) % len(STYLES)]     # one style first: a layout that does not fit is refused at once
-            base = background(laid); _attempt(laid, laid['lines'], font, base, base.convert('RGB'), probe)
+            base = background(laid)
+            _attempt(laid, laid['lines'], font, base, base.convert('RGB'), probe)
             res, selection = _styled(laid, font, recent_style_ids, sha)
             return {'punch': res['punch'], 'res': res, 'selection': selection, 'spec': laid}
         try:
@@ -627,10 +824,12 @@ def render_templated(spec, font, recent_style_ids=(), content_sha256=None, templ
         except LAYOUT.TemplateRefused as exc:
             raise SystemExit(f'没有一个构图样板放得下：{exc}')
         res, selection, final = made['res'], made['selection'], made['spec']
-        if spec.get('template'): layout_selection['selection'] = 'spec_template'
+        if spec.get('template'):
+            layout_selection['selection'] = 'spec_template'
         selection['cover_layout'] = layout_selection
         print(LAYOUT.describe(layout_selection), file=sys.stderr)
-    for message in res['warnings']: print(message, file=sys.stderr)
+    for message in res['warnings']:
+        print(message, file=sys.stderr)
     print(f'layout={res["layout"]} punch={res.get("punch")}px style={selection["style_id"]}', file=sys.stderr)
     return res['canvas'].convert('RGB'), res['record'], selection, final
 
@@ -639,43 +838,63 @@ def render(spec, font, recent_style_ids=(), content_sha256=None, template_histor
     return render_templated(spec, font, recent_style_ids, content_sha256, template_history, session_history)[:3]
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument('spec'); ap.add_argument('--font', default=os.environ.get('LIDOUSHA_COVER_FONT'))
+    ap = argparse.ArgumentParser()
+    ap.add_argument('spec')
+    ap.add_argument('--font', default=os.environ.get('LIDOUSHA_COVER_FONT'))
     ap.add_argument('--styles', default=None, help='path to lidousha/cover_style_rotation.json (or env LIDOUSHA_COVER_STYLES)')
-    ap.add_argument('--out-dir', default='.'); ap.add_argument('--grid', action='store_true', help='only write <id>.grid.png to read the face box')
+    ap.add_argument('--out-dir', default='.')
+    ap.add_argument('--grid', action='store_true', help='only write <id>.grid.png to read the face box')
     ap.add_argument('--recent', default='', help='comma-separated style_ids of recent covers, oldest first')
     ap.add_argument('--layouts', default=None, help='path to <channel>/cover_layout_templates.json (or env LIDOUSHA_COVER_LAYOUTS)')
     ap.add_argument('--recent-templates', default='', help='comma-separated template ids of recent covers, oldest first')
     ap.add_argument('--session-templates', default='', help='comma-separated template ids of this stream\'s covers, oldest first')
     a = ap.parse_args()
     if a.grid:
-        spec = json.load(open(a.spec, encoding='utf-8')); os.makedirs(a.out_dir, exist_ok=True)
-        g = background(spec).convert('RGB'); d = ImageDraw.Draw(g); f = ImageFont.load_default(size=28) if hasattr(ImageFont, 'load_default') else None
-        for x in range(0, W, 100): d.line([(x, 0), (x, H)], fill=(255, 0, 0) if x % 500 == 0 else (255, 170, 170), width=2); d.text((x + 4, 4), str(x), fill='red', font=f)
-        for y in range(0, H, 100): d.line([(0, y), (W, y)], fill=(255, 0, 0) if y % 500 == 0 else (255, 170, 170), width=2); d.text((4, y + 4), str(y), fill='red', font=f)
+        spec = json.loads(Path(a.spec).read_text(encoding='utf-8'))
+        os.makedirs(a.out_dir, exist_ok=True)
+        g = background(spec).convert('RGB')
+        d = ImageDraw.Draw(g)
+        f = ImageFont.load_default(size=28) if hasattr(ImageFont, 'load_default') else None
+        for x in range(0, W, 100):
+            d.line([(x, 0), (x, H)], fill=(255, 0, 0) if x % 500 == 0 else (255, 170, 170), width=2)
+            d.text((x + 4, 4), str(x), fill='red', font=f)
+        for y in range(0, H, 100):
+            d.line([(0, y), (W, y)], fill=(255, 0, 0) if y % 500 == 0 else (255, 170, 170), width=2)
+            d.text((4, y + 4), str(y), fill='red', font=f)
         d.rectangle((SAFE_X0, 0, SAFE_X1, H - 1), outline=(0, 200, 0), width=4)
-        out = os.path.join(a.out_dir, spec.get('id', 'cover') + '.grid.png'); g.save(out); print(out); return
+        out = os.path.join(a.out_dir, spec.get('id', 'cover') + '.grid.png')
+        g.save(out)
+        print(out)
+        return
     styles_path = a.styles or os.environ.get('LIDOUSHA_COVER_STYLES')
     if not styles_path:
         raise SystemExit('need --styles or LIDOUSHA_COVER_STYLES pointing at lidousha/cover_style_rotation.json (no built-in default)')
     install_table(load_styles(styles_path))
     layouts_path = a.layouts or os.environ.get('LIDOUSHA_COVER_LAYOUTS')
-    if layouts_path: load_layouts(layouts_path)
-    if not a.font or not os.path.exists(a.font): raise SystemExit('need --font or LIDOUSHA_COVER_FONT pointing at 锐字真言体')
-    spec = json.load(open(a.spec, encoding='utf-8')); os.makedirs(a.out_dir, exist_ok=True)
+    if layouts_path:
+        load_layouts(layouts_path)
+    if not a.font or not os.path.exists(a.font):
+        raise SystemExit('need --font or LIDOUSHA_COVER_FONT pointing at 锐字真言体')
+    spec = json.loads(Path(a.spec).read_text(encoding='utf-8'))
+    os.makedirs(a.out_dir, exist_ok=True)
     recent = [s for s in a.recent.split(',') if s.strip()]
-    ids = lambda text: [s for s in text.split(',') if s.strip()]
+    def ids(text):
+        return [s for s in text.split(',') if s.strip()]
     cover, rec, selection, laid = render_templated(spec, a.font, recent_style_ids=recent, template_history=ids(a.recent_templates),
                                                    session_history=ids(a.session_templates))
     base = os.path.join(a.out_dir, spec.get('id', 'cover'))
     cover.save(base + '.png')
-    phone = cover.resize((180, 101), Image.LANCZOS); phone.save(base + '.phone.png')
+    phone = cover.resize((180, 101), Image.LANCZOS)
+    phone.save(base + '.phone.png')
     phone.resize((540, 303), Image.NEAREST).save(base + '.phone-x3.png')
     layout_selection = selection.pop('cover_layout')
-    latin = dict(latin_font=latin_font(a.font), latin_font_sha256=hashlib.sha256(open(latin_font(a.font), 'rb').read()).hexdigest()) \
+    latin = {'latin_font': latin_font(a.font), 'latin_font_sha256': hashlib.sha256(Path(latin_font(a.font)).read_bytes()).hexdigest()} \
         if latin_used(laid['lines']) else {}
-    json.dump(dict(spec=laid, font=a.font, font_sha256=hashlib.sha256(open(a.font, 'rb').read()).hexdigest(), **latin, lines=rec, size=[W, H],
-                   cover_style=selection, cover_layout=layout_selection), open(base + '.render.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
-    print(base + '.png'); print(base + '.phone-x3.png')
+    record = dict(spec=laid, font=a.font, font_sha256=hashlib.sha256(Path(a.font).read_bytes()).hexdigest(), **latin, lines=rec, size=[W, H],
+                   cover_style=selection, cover_layout=layout_selection)
+    Path(base + '.render.json').write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding='utf-8')
+    print(base + '.png')
+    print(base + '.phone-x3.png')
 
 if __name__ == '__main__':
     main()

@@ -63,7 +63,7 @@ def test_step_4_asks_cpa_only_about_the_undecided_cues_and_unsure_is_the_guest(t
     asked = []
 
     class Cpa:
-        def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+        def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
             asked.append(prompt_text)
             rows = [{"n": 2, "speaker": "不确定", "reason": "看不出"},
                     {"n": 3, "speaker": sv.HOST, "reason": "自称",
@@ -133,7 +133,7 @@ def test_without_a_voiceprint_naming_of_moss_v8_labels_and_mai_only_flags(tmp_pa
             {"status": "OK", "segments": [dict(s, text="x") for s in _segs()]}), encoding="utf-8")
 
     class Cpa:
-        def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+        def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
             return {"call_id": call_id, "model": model, "effort": effort, "rc": 0, "elapsed_s": 0.1,
                     "response_text": "[]", "stderr_tail": ""}
 
@@ -159,7 +159,7 @@ def test_with_more_than_two_people_moss_does_not_label_and_v8_does(tmp_path):
         return RemoteResult(0, "", "")
 
     class Cpa:
-        def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+        def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
             return {"call_id": call_id, "model": model, "effort": effort, "rc": 0, "elapsed_s": 0.1,
                     "response_text": "[]", "stderr_tail": ""}
 
@@ -189,7 +189,7 @@ def test_three_people_and_three_moss_clusters_still_label_by_v8(tmp_path):
             {"status": "OK", "segments": [dict(s, text="x") for s in segs]}), encoding="utf-8")
 
     class Cpa:
-        def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+        def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
             return {"call_id": call_id, "model": model, "effort": effort, "rc": 0, "elapsed_s": 0.1,
                     "response_text": "[]", "stderr_tail": ""}
 
@@ -203,7 +203,7 @@ class _AskedCpa:
     def __init__(self):
         self.asked = []
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
         self.asked.append(call_id)
         return {"call_id": call_id, "model": model, "effort": effort, "rc": 0, "elapsed_s": 0.1,
                 "response_text": "[]", "stderr_tail": ""}    # the reading cannot tell: no answer for any cue

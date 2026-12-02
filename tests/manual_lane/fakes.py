@@ -49,10 +49,10 @@ def srt(n: int = 40, step: float = 2.0) -> str:
 
 # The JSON line of lidousha's writing-judge template (what quality_shape reads: the endings and the banned styles).
 QUALITY_JSON_LINE = ('{"named":{"ok":true,"why":""},"mishap":{"ok":true,"words":"","why":""},"last_clause":{"text":"",'
-                     '"whose":"host|to_host|others|editor","evidence":""},"banned":{"editor_comment":"",'
-                     '"editor_question":"","person_switch":"","flow_list":"","catalog":""},"pronouns":[],'
-                     '"setup":{"ok":true,"why":""},"open":{"ok":true,"why":""},"swap":{"holds_with_other_host":false,'
-                     '"why":""},"overall":"PASS|FAIL","fail_reasons":[]}')
+                     '"whose":"host|to_host|material|others|editor","evidence":""},"banned":{"editor_comment":"",'
+                     '"editor_question":"","person_switch":"","trailing_other_quote":"","flow_list":"","catalog":""},'
+                     '"pronouns":[],"setup":{"ok":true,"why":""},"open":{"ok":true,"why":""},'
+                     '"swap":{"holds_with_other_host":false,"why":""},"overall":"PASS|FAIL","fail_reasons":[]}')
 
 
 def fake_title_skill(tmp_path: Path, monkeypatch) -> Path:
@@ -174,17 +174,17 @@ class FakeRemote:
 COVER_EMOTE = json.dumps({"choices": [], "reason": "测试：说明里没有一张对得上"}, ensure_ascii=False)   # the cover-emote call: none fits
 COVER_BRIEF = json.dumps({"quotes": [], "expression": "surprised", "action": "talking", "scene_needed": False,
                           "scene_reason": "", "setting": "", "on_fans": False}, ensure_ascii=False)
-# The skill judge's answer (references/judge-prompt.md output shape), PASS unless a test scripts its own.
-JUDGE_PASS = json.dumps({"fact_core": "x", "claims": [], "quotes": [], "rhetoric": [], "fabrication": {},
-                         "cover": [], "combined_reading": "不会", "title_overall": "PASS", "title_fail_reasons": [],
-                         "cover_overall": "PASS", "cover_fail_reasons": []}, ensure_ascii=False)
+# The skill fact judge v2's 6-field answer (references/judge-prompt.md output shape), PASS unless a test scripts its own.
+JUDGE_PASS = json.dumps({"title_overall": "PASS", "title_hit_rule": "none", "title_fail_reasons": [],
+                         "cover_overall": "PASS", "cover_hit_rule": "none", "cover_fail_reasons": []},
+                        ensure_ascii=False)
 
 
 # The writing judge's answer (references/quality-judge-prompt.md output shape), PASS unless a test scripts its own.
 QUALITY_PASS = json.dumps({"named": {"ok": True, "why": ""}, "mishap": {"ok": True, "words": "嘴硬", "why": ""},
                            "last_clause": {"text": "x", "whose": "host", "evidence": "3 [李豆沙]"},
-                           "banned": {"editor_comment": "", "editor_question": "", "person_switch": "", "flow_list": "",
-                                      "catalog": ""},
+                           "banned": {"editor_comment": "", "editor_question": "", "person_switch": "",
+                                      "trailing_other_quote": "", "flow_list": "", "catalog": ""},
                            "pronouns": [], "setup": {"ok": True, "why": ""}, "open": {"ok": True, "why": ""},
                            "swap": {"holds_with_other_host": False, "why": ""}, "overall": "PASS", "fail_reasons": []},
                           ensure_ascii=False)
@@ -266,12 +266,46 @@ def pick_answer(order, grades=None, *, whys=None):
 
 def default_pick_answer(prompt_text: str) -> str:
     """The ranking a test that does not care about it gets: the candidates in their original order, all 还可以."""
-    block = prompt_text.split("候选（序号从 0 起）：\n", 1)[1].split("\n\n按他的口味", 1)[0]
+    block = re.search(r"候选（序号从 0 起[^\n]*：\n(.*?)(?:\n\n|\Z)", prompt_text, re.S).group(1)
     return pick_answer(range(len(re.findall(r"(?m)^\d+ ", block))))
 
 
 def is_pick(call_id: str) -> bool:
     return call_id.startswith("title-pick")
+
+
+def is_polish(call_id: str) -> bool:
+    return call_id.startswith("title-polish")
+
+
+def is_blind_read(call_id: str) -> bool:
+    return call_id.startswith("title-blind-read")
+
+
+def default_polish_answer(prompt_text: str) -> str:
+    """Identity polish for tests that do not script Step 6B: returns every candidate body unchanged."""
+    block = prompt_text.split("待润色候选（序号从 0 起；若原句已经干净有力可直接原样保留）：\n", 1)[1].split("\n\n全片字幕", 1)[0]
+    rows = []
+    for line in block.splitlines():
+        m = re.match(r"^(\d+)\s+(.+)$", line.strip())
+        if not m:
+            continue
+        idx = int(m.group(1))
+        body = re.sub(r"（母型：[^）]+）$", "", m.group(2)).strip()
+        rows.append({"index": idx, "title_body": body, "changed": False, "notes": "保留原句"})
+    return json.dumps({"polished": rows}, ensure_ascii=False)
+
+
+def default_blind_read_answer(prompt_text: str) -> str:
+    """All-PASS blind read for tests that do not script Step 6C."""
+    block = prompt_text.split("## 候选标题（序号从 0 起）\n", 1)[1].split("\n\n## 输出", 1)[0]
+    rows = []
+    for line in block.splitlines():
+        m = re.match(r"^(\d+)\s+(.+)$", line.strip())
+        if m:
+            rows.append({"index": int(m.group(1)), "understandable": True, "spoiled": False,
+                         "verdict": "PASS", "why": "路人看得懂且有悬念"})
+    return json.dumps({"readings": rows}, ensure_ascii=False)
 
 
 def is_writing_canon(call_id: str) -> bool:
@@ -286,15 +320,16 @@ def writing_canon_answer(prompt_text: str, same_word=()) -> str:
                       ensure_ascii=False)
 
 
-def judge_fail(*reasons):
-    """The fact judge refuses the title (its cover verdict passes)."""
-    return json.dumps({"title_overall": "FAIL", "title_fail_reasons": list(reasons) or ["x"], "cover_overall": "PASS",
-                       "cover_fail_reasons": []}, ensure_ascii=False)
+def judge_fail(*reasons, hit_rule: str = "invented_fact"):
+    """The fact judge v2 refuses the title (its cover verdict passes)."""
+    return json.dumps({"title_overall": "FAIL", "title_hit_rule": hit_rule, "title_fail_reasons": list(reasons) or ["x"],
+                       "cover_overall": "PASS", "cover_hit_rule": "none", "cover_fail_reasons": []}, ensure_ascii=False)
 
 
-def cover_fail(*reasons):
-    """The fact judge passes the title and refuses the cover lines."""
-    return json.dumps({"title_overall": "PASS", "title_fail_reasons": [], "cover_overall": "FAIL",
+def cover_fail(*reasons, hit_rule: str = "cover_wrong_speaker"):
+    """The fact judge v2 passes the title and refuses the cover lines."""
+    return json.dumps({"title_overall": "PASS", "title_hit_rule": "none", "title_fail_reasons": [],
+                       "cover_overall": "FAIL", "cover_hit_rule": hit_rule,
                        "cover_fail_reasons": list(reasons) or ["封面字 x"]}, ensure_ascii=False)
 
 
@@ -445,10 +480,12 @@ class FakeCpa:
     scripted verdict, and the next judge call in the round takes the next one."""
 
     def __init__(self, responses, *, judge=(), delay: tuple[float, float] = (0.0, 0.0), readings=None, merges=None,
-                 pick=(), writing_canon=None, context=None, quality=()):
+                 pick=(), polish=(), blind_read=(), writing_canon=None, context=None, quality=()):
         self.responses = list(responses)
         self.writing_canon = writing_canon   # a callable(prompt) -> answer text; every hit "not the same word" if None
         self.pick = list(pick)            # one ranking answer per title-pick call; the original order after they run out
+        self.polish = list(polish)        # one polish answer per title-polish call; identity polish after they run out
+        self.blind_read = list(blind_read)  # one blind-read answer per title-blind-read call; all-PASS after they run out
         self.readings = readings if readings is not None else READING   # a text, or {run: text}
         self.merges = list(merges) if merges is not None else [MERGE]   # one per ask; the last repeats
         self.context = context            # the title-context answer: a text or a callable(prompt) -> text (None text = a failed call); all found false if unset
@@ -496,6 +533,12 @@ class FakeCpa:
         with self.meter:
             if is_judge(call_id):
                 text = self._judge_answer(call_id)
+            elif is_polish(call_id):
+                with self._lock:
+                    text = self.polish.pop(0) if self.polish else default_polish_answer(prompt_text)
+            elif is_blind_read(call_id):
+                with self._lock:
+                    text = self.blind_read.pop(0) if self.blind_read else default_blind_read_answer(prompt_text)
             elif is_pick(call_id):
                 with self._lock:
                     text = self.pick.pop(0) if self.pick else default_pick_answer(prompt_text)
@@ -542,7 +585,7 @@ class IdCpa:
     def prompts(self) -> list[str]:
         return [prompt for _call_id, prompt in _parallel_key(self._rows)]
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
         ids = list(dict.fromkeys(re.findall(r'"id": "(d\d+|维护者\d+|k\d+)"', prompt_text)))
         if is_writing_canon(call_id):
             with self.meter, self._lock:

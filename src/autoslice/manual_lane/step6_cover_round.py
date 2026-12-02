@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, cast
 from . import cover_guests, cover_redo
 from .adapters import remote_python, root_script
 from .cover_emote_pick import pick_emote
-from .cover_pick import background_process_lines, candidate_record, choose_checked, rank
+from .cover_pick import candidate_record, choose_checked, rank
 from .cover_redo import RedoLog, RetryBudget
 from .cover_run import (
     GroupRun,
@@ -34,6 +34,7 @@ from .step6_cover import (
     _scored_rows,
     _thumb,
     base_frame,
+    frame_ui_spec,
     cover_calls_line,
     cover_candidate_calls,
     cover_composition_key,
@@ -203,11 +204,12 @@ class Cover:
             self.process.append(f"封面重做换帧 {t}s 没有取出画面（rc={made.rc}），沿用原帧")
             return None, {}
         local_spec = _local(ctx, f"cover/spec-r{number}.json")
-        local_spec.write_text(json.dumps(dict(self.spec, frame=frame), ensure_ascii=False, indent=2), encoding="utf-8")
-        ctx.adapters.remote.put(local_spec, f"{rd}/cover/spec-r{number}.json")
+        spec = dict(self.spec, frame=frame)
+        boxes_doc: Mapping[str, list[list[int]] | None] | None = None
+        frame_size: tuple[int, int] | None = None
         self.frame_remote = frame
         moved: dict[str, JsonValue] = {"frame": frame, "screenshot_spec": f"{rd}/cover/spec-r{number}.json"}
-        if self.job.get("guest_assets"):
+        if self.job.get("guest_assets") or self.spec.get("avoid_src"):
             boxes_remote = f"{rd}/cover/boxes-r{number}.json"
             boxes_local = _local(ctx, f"cover/boxes-r{number}.json")
             box_run = _run_remote(
@@ -217,8 +219,6 @@ class Cover:
                 timeout=600,
             )
             raise_if_vision_unavailable(box_run.stdout + "\n" + box_run.stderr)
-            boxes_doc: Mapping[str, list[list[int]] | None] | None = None
-            frame_size: tuple[int, int] | None = None
             if box_run.rc == 0:
                 try:
                     ctx.adapters.remote.get(boxes_remote, boxes_local)
@@ -248,6 +248,13 @@ class Cover:
                 moved["host_box"] = max(hosts, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
         else:
             moved["source_guest_boxes_unknown"] = False
+        from .step6_title import _cover_regions
+        blur, keep = _cover_regions(boxes_doc)
+        spec.pop("blur", None)
+        spec.pop("room_layout", None)
+        spec.update(frame_ui_spec(boxes_doc, blur, frame_size=frame_size or (1920,1080)), keep=keep)
+        local_spec.write_text(json.dumps(spec, ensure_ascii=False, indent=2), encoding="utf-8")
+        ctx.adapters.remote.put(local_spec, f"{rd}/cover/spec-r{number}.json")
         return t, moved
 
 
@@ -274,7 +281,9 @@ def pick_free(cv: Cover, cover_lines: Sequence[str], identity: str) -> Picked | 
     reason to generate a picture.  An eligible candidate whose thumbnail fails does not end the free stage."""
     ranked = rank(cv.log.rows, repeats=lambda r: bool(r.get("repeat") or r.get("look_repeat")),
                   target_px=round(rules("cover")["face_target_frac"] * 1080))
-    ranked.sort(key=lambda r: (bool(r.get("repeat")), bool(r.get("look_repeat")), r.get("route") == "emote"))   # stable
+    matching_emote = any(r.get("route") == "emote" and r["score"].get("H") == 2 for r in ranked)
+    ranked.sort(key=lambda r: (r.get("route") == "screenshot" and matching_emote and r["score"].get("H") == 0,
+                               bool(r.get("repeat")), bool(r.get("look_repeat")), r.get("route") == "emote"))
     for position, row in enumerate(ranked):
         if cv.thumb(row["id"], cover_lines, identity)["status"] != "FAIL":
             lead = f"免费候选排第 {position + 1} 的 {row['id']}" if position else f"免费候选中排最前的 {row['id']}"
@@ -443,7 +452,6 @@ def _cover_summary_lines(cv: Cover, rows: Sequence[CoverCandidate], winner: Cove
     if flagged := [f"{r['id']} 笑点 {r.get('punch_font_size')}px 低于 {r.get('punch_floor_px')}px" for r in rows
                    if r.get("punch_below_floor")]:
         out.append("笑点字没有达到下限（记录并标注，不阻塞）：" + "；".join(flagged))
-    out.extend(background_process_lines(rows))
     picked = route["chosen"]
     out.append(f"封面字的风格（仓库风格表轮换）：{picked['style_id']}，字色 {'/'.join(picked['colors'] or [])}，"
                f"梗字 {picked['punch_font_size']}px，版式 {picked['layout']}；主播在{picked['host_side']}（{route['host_side_reason']}）")

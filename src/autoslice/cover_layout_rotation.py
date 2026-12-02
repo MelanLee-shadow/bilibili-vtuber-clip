@@ -22,11 +22,11 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-SCHEMA = "cover-layout-templates.v2"
+SCHEMA = "cover-layout-templates.v3"
 TEXTS = ("top", "left", "right", "diagonal", "bottom")
 ROWS = ("lines", "column")
 PEOPLE = ("solo", "together", "panels")
-NEEDS = ("column_rows", "fans_emote", "watching")
+NEEDS = ("column_rows", "fans_emote", "watching", "small_game_host")
 FRAME_W, FRAME_H = 1920, 1080
 # Minimum share of a template's punch_floor accepted by the below-floor last resort for pack collaborations.
 PACK_PUNCH_FALLBACK_RATIO = 0.85
@@ -68,7 +68,7 @@ def validate_table(table: object) -> dict:
         seen.add(tid)
         if "family" in t and (not isinstance(t["family"], str) or not t["family"]):
             raise CoverLayoutTableError(f"COVER_LAYOUT_TABLE_FAMILY_INVALID:{tid}")
-        if "pack_layout" in t and t["pack_layout"] not in ("split", "pair", "portraits", "stacked", "dialogue"):
+        if "pack_layout" in t and t["pack_layout"] not in ("portraits", "stacked", "bodies"):
             raise CoverLayoutTableError(f"COVER_LAYOUT_TABLE_PACK_LAYOUT_INVALID:{tid}")
         if t.get("text") not in TEXTS or t.get("rows") not in ROWS:
             raise CoverLayoutTableError(f"COVER_LAYOUT_TABLE_TEMPLATE_INVALID:{tid}")
@@ -106,8 +106,8 @@ def validate_table(table: object) -> dict:
 
 def punch_floor(table: Mapping, template: Mapping, facts: Mapping) -> int:
     """The punchline size this template must reach: the table's ``punch_floor_px``, or the template's
-    ``wordy_punch_floor_px`` for a cover of at least ``wordy_punch_floor_people_min`` people whose words step 6 could not
-    write short (``facts["wordy"]``; the table's ``short_punch_chars``)."""
+    ``wordy_punch_floor_px`` for a cover of at least ``wordy_punch_floor_people_min`` people whose punchline is longer
+    than the table's ``short_punch_chars`` (``facts["wordy"]``; step 6 does not shorten the words for the layout)."""
     if (facts.get("wordy") and "wordy_punch_floor_px" in template
             and int(facts.get("people_count") or 1) >= int(template["wordy_punch_floor_people_min"])):
         return int(template["wordy_punch_floor_px"])
@@ -132,8 +132,8 @@ def load_table(path: Path | str) -> dict:
 def not_applicable(template: Mapping, facts: Mapping) -> str | None:
     """Why this template cannot be made for a cover with these facts, or None when it can.
 
-    ``facts``: ``people`` (solo | together | panels: she alone; others in the same picture; a split screen of the
-    collaboration's people), ``lines`` (the cover lines, the last is the punchline), ``column_rows`` (the lines broken
+    ``facts``: ``people`` (solo | together | panels: she alone; others in the same picture; official guests over the
+    live frame), ``lines`` (the cover lines, the last is the punchline), ``column_rows`` (the lines broken
     into a column's rows exist), ``route`` (optional: the candidate's route), ``fans_emote``, ``watching`` (bools);
     ``people_count`` and ``wordy`` only move a template's punch floor (``punch_floor``)."""
     applies = template["applies"]
@@ -148,7 +148,7 @@ def not_applicable(template: Mapping, facts: Mapping) -> str | None:
         return "粉丝贴纸占着主表情包的另一侧，只有表情包拼贴放得下"
     for need in applies.get("needs") or []:
         if not facts.get(need):
-            return {"column_rows": "封面字没有拆成竖列的短行", "fans_emote": "没有粉丝贴纸", "watching": "不是看别人内容的片"}[need]
+            return {"column_rows": "封面字没有拆成竖列的短行", "fans_emote": "没有粉丝贴纸", "watching": "不是看别人内容的片", "small_game_host": "底图未确认为主播小窗或缺席的游戏画面"}[need]
     lines = list(facts["lines"])
     if "lines" in applies and len(lines) != applies["lines"]:
         return f"字数：要 {applies['lines']} 行，这张 {len(lines)} 行"
@@ -274,46 +274,40 @@ def select(table: Mapping, facts: Mapping, *, attempt: Callable[[Mapping], Mappi
 
 
 def window(face: Sequence[int], head_top: int | None, keep: Sequence[Sequence[int]], framing: Mapping, *,
-           src_w: int = FRAME_W, src_h: int = FRAME_H, chin_margin_frac: float = 0.12, floor_frac: float = 0.25,
-           pad_side: str | None = None) -> tuple[dict | None, str | None]:
-    """({crop, face, face_px, target_px, limited_by, pad}, None) for the window [x0, y0, width] of a live frame (16:9
+           src_w: int = FRAME_W, src_h: int = FRAME_H, chin_margin_frac: float = 0.30, floor_frac: float = 0.25) -> tuple[dict | None, str | None]:
+    """({crop, face, face_px, target_px, limited_by}, None) for the window [x0, y0, width] of a live frame (16:9
     output) that frames her face as the template says, or (None, why).
 
     The face gets ``face_frac`` of the cover's height unless her head and chin (and the ``keep`` boxes) need a wider window
-    (never one that cuts the chin or puts the face under the veto floor).  ``framing["cut_head"]`` lets the window cut the
-    top of her head (hair, ears) for a close-up; the forehead stays.  The face centre goes to ``face_x_frac`` of the width
+    (never one that cuts the chin or puts the face under the veto floor).  The face centre goes to ``face_x_frac`` of the width
     and the face top to ``face_top_frac`` of the height, as far as the frame allows (``limited_by`` FRAME_EDGE).
     ``face_x_frac`` / ``face_top_frac`` None: centred / the head at the window's top.
 
-    ``pad_side`` (left | right: the side the words go): the window may reach past the frame's edge on that side, so a
-    face in the middle of the frame can still stand beside the words; ``pad`` then says how many px of ground the frame
-    is extended by on that side (``crop`` and ``face`` are in the extended frame's pixels, which starts at the pad when the
-    pad is on the left)."""
-    fh = face[3] - face[1]
-    if fh <= 0:
+    All protected source pixels must fit inside the window."""
+    fx0, fy0, fx1, fy1 = face
+    fh = fy1 - fy0
+    if not (0 <= fx0 < fx1 <= src_w and 0 <= fy0 < fy1 <= src_h):
         return None, "FACE_EMPTY"
-    if head_top is None and not framing.get("cut_head"):
+    if head_top is None:
         return None, "HEAD_TOP_UNMEASURED"
-    top_needed = face[1] - round(0.25 * fh) if framing.get("cut_head") else head_top
-    margin = round(chin_margin_frac * fh)
-    top = max(0, min([top_needed, *[b[1] for b in keep]]))
-    bottom = min(src_h, max([face[3] + margin, *[b[3] for b in keep]]))
+    if any(not (0 <= x0 < x1 <= src_w and 0 <= y0 < y1 <= src_h) for x0, y0, x1, y1 in keep):
+        return None, "KEEPS_OUTSIDE"
+    left = min([fx0, *[b[0] for b in keep]])
+    right = max([fx1, *[b[2] for b in keep]])
+    top = max(0, min([fy0, head_top, *[b[1] for b in keep]]))
+    bottom = min(src_h, max([fy1 + round(chin_margin_frac * fh), *[b[3] for b in keep]]))
     target = round(framing["face_frac"] * FRAME_H)
     w_tall = math.ceil((bottom - top) * FRAME_W / FRAME_H)
     w_floor = FRAME_W * fh / (floor_frac * FRAME_H)
-    w = min(src_w, round(src_h * FRAME_W / FRAME_H), max(math.floor(FRAME_W * fh / target), w_tall))
+    w = min(src_w, round(src_h * FRAME_W / FRAME_H), max(math.floor(FRAME_W * fh / target), w_tall, right - left))
     if w > w_floor:
         return None, "FACE_UNDER_FLOOR"
     h = round(w * FRAME_H / FRAME_W)
+    if w < right - left or h < bottom - top:
+        return None, "KEEPS_OUTSIDE"
     fx = framing.get("face_x_frac")
     wish_x = round((face[0] + face[2]) / 2 - (0.5 if fx is None else fx) * w)
-    wish_x = min(max(wish_x, face[2] - w), face[0])     # a wide face is moved in rather than cut by the cover's edge
-    lo, hi = 0, src_w - w
-    if pad_side == "left":          # the window may start left of the frame, as long as her face stays in it
-        lo = min(0, max(face[2] - w, wish_x))
-    elif pad_side == "right":
-        hi = max(src_w - w, min(face[0], wish_x))
-    x0 = min(max(wish_x, lo), hi)
+    x0 = max(0, right - w, min(wish_x, left, src_w - w))
     ft = framing.get("face_top_frac")
     wish_y = top if ft is None else round(face[1] - ft * h)
     y0 = min(max(wish_y, 0), src_h - h)
@@ -323,14 +317,79 @@ def window(face: Sequence[int], head_top: int | None, keep: Sequence[Sequence[in
         return None, "WINDOW_CUTS_HEAD_OR_CHIN"
     if any(b[0] < x0 or b[2] > x0 + w for b in keep):
         return None, "KEEPS_OUTSIDE"
-    pad = {"side": "left", "px": -x0} if x0 < 0 else {"side": "right", "px": x0 + w - src_w} if x0 + w > src_w else None
-    shift = pad["px"] if pad and pad["side"] == "left" else 0
     scale = FRAME_W / w
     out = [round((face[0] - x0) * scale), round((face[1] - y0) * scale), round((face[2] - x0) * scale), round((face[3] - y0) * scale)]
     limited = ("FRAME_EDGE" if x0 != wish_x or y0 != wish_y else
                None if out[3] - out[1] >= target - 1 else "HEAD_AND_CHIN")
-    return {"crop": [x0 + shift, y0, w], "face": out, "face_px": out[3] - out[1], "target_px": target, "limited_by": limited,
-            "pad": pad}, None
+    return {"crop": [x0, y0, w], "face": out, "face_px": out[3] - out[1], "target_px": target, "limited_by": limited}, None
+
+
+def corner_emote(width, height, text, protected, *, side=None):
+    """Fit a whole emote into a lower corner clear of the visible source faces."""
+    prefer_right = text == "left" or (text not in ("left", "right") and protected
+                                     and sum(protected[0][::2]) < FRAME_W)
+    if text in ("left", "right"):
+        if side is not None and side != prefer_right:
+            raise TemplateRefused("EMOTE_CUT_EDGE_ON_TEXT_SIDE")
+        sides = [prefer_right]
+    else:
+        sides = [side] if side is not None else [prefer_right, not prefer_right]
+    for right in sides:
+        for h in range(int(FRAME_H * .55), 0, -1):
+            w = max(1, round(width * h / height))
+            x, y = FRAME_W - w if right else 0, FRAME_H - h
+            if w <= FRAME_W and all(x + w <= a or x >= c or y >= d for a, _, c, d in protected):
+                if h >= FRAME_H // 4:
+                    return x, y, w, h
+                break
+    raise TemplateRefused("NO_FREE_EMOTE_CORNER")
+
+
+def avoid_ui(crop, required, boxes, sw=FRAME_W, sh=FRAME_H, *, bars=(), face_anchor=None):
+    """Nearest face-safe window hiding the most UI blocks. Preserve scale when a shift suffices."""
+    if not boxes:
+        return list(crop)
+    x0, y0, w0 = crop
+    left, top, right, bottom = required
+    # A maximal unobstructed window meets a frame or UI edge on either side.
+    xs = {0, sw, *(x for b in boxes for x in b[::2])}
+    ys = {0, sh, *(y for b in boxes for y in b[1::2])}
+    widths = {w0, *(b-a for a in xs for b in xs if a < b),
+              *(int((b-a)*FRAME_W/FRAME_H) for a in ys for b in ys if a < b)}
+    if face_anchor and (face_anchor[1] is None or not 0 < face_anchor[1] < 1):
+        face_anchor = None
+    if face_anchor:
+        center, fraction = face_anchor
+        widths.add(max(right-left, math.ceil((bottom-top)*FRAME_W/FRAME_H)))
+        # A side column needs real space beside the face. Try widths putting the
+        # desired centre exactly at an edge of a clear source-frame interval.
+        widths.update(round((center-edge)/fraction) for edge in xs if edge<center)
+        widths.update(round((edge-center)/(1-fraction)) for edge in xs if edge>center)
+    best, chosen = None, list(crop)
+    for w in sorted(widths, reverse=True):
+        h = round(w * FRAME_H / FRAME_W)
+        if w > w0 or w < right-left or h < bottom-top or h > sh:
+            continue
+        xl, xr = max(0, right-w), min(sw-w, left)
+        yt, yb = max(0, bottom-h), min(sh-h, top)
+        if xr < xl or yb < yt:
+            continue
+        # Preserve the position of the protected subject in the original composition.
+        tx = round(center-fraction*w) if face_anchor else round(left - (left-x0)*w/w0)
+        ty = round(top - (top-y0)*w/w0)
+        xx = {max(xl, min(xr, v)) for v in [tx, *xs, *(v-w for v in xs)]}
+        yy = {max(yt, min(yb, v)) for v in [ty, *ys, *(v-h for v in ys)]}
+        for x in sorted(xx):
+            for y in sorted(yy):
+                visible = sum(x < c and x+w > a and y < d and y+h > b for a,b,c,d in boxes)
+                visible_bars = sum(x<c and x+w>a and y<d and y+h>b for a,b,c,d in bars)
+                drift = max(0, abs((center-x)/w-fraction)-.04) if face_anchor else 0
+                score = (visible_bars, visible, drift, -w, abs(x-tx)+abs(y-ty), x, y)
+                if best is None or score < best:
+                    best, chosen = score, [x, y, w]
+        if best and best[1] == 0 and best[2] == 0:
+            break
+    return chosen
 
 
 def describe(selection: Mapping) -> str:

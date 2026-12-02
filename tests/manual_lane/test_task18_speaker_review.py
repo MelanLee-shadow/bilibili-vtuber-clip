@@ -37,7 +37,7 @@ def _ctx(tmp_path, answers, *, mai=None):
     asked = []
 
     class Cpa:
-        def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+        def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
             asked.append(prompt_text)
             return {"call_id": call_id, "model": model, "effort": effort, "rc": 0, "elapsed_s": 0.1,
                     "response_text": json.dumps(answers, ensure_ascii=False), "stderr_tail": ""}

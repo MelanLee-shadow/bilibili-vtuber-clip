@@ -33,7 +33,7 @@ SCORECARD.json:
      "clean_layers": true}                     # every pasted layer is a whole figure with clean edges (no square crop, no cut-off head)
   ]
 }
-route: screenshot | screenshot_collage | emote | cutout | ai_sticker | ai_scene
+route: screenshot | screenshot_collage | emote | cutout | ai_sticker
 
 Anti-gaming: all candidates must carry the same cover lines (fixed before scoring), so text size cannot be bought by
 rewording; the face-height floor stops shrinking the person; the size score stops at 200px.
@@ -53,10 +53,18 @@ Gates (candidate dropped): fabricated, identity not ok, a layer that is not a cl
        main emote already used in the last five covers, render refused (text < 120px, text on face or on a keep box, missing glyph ...).
 The chosen candidate is the highest total; a manual override must be written down with its score gap and reason.
 """
-import argparse, importlib.util, json, os, re, sys, io, contextlib
+import argparse
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import re
+from pathlib import Path
+
 from PIL import Image, ImageDraw, ImageFont
 
-REAL = {'screenshot': 2, 'screenshot_collage': 2, 'emote': 2, 'cutout': 1, 'ai_sticker': 0, 'ai_scene': 0}
+REAL = {'screenshot': 2, 'screenshot_collage': 2, 'emote': 2, 'cutout': 1, 'ai_sticker': 0}
 # Keyword rule for --suggest-emote. Same body as src/autoslice/cover_emote.py (emote_keywords / pick_emote_for_text);
 # the two copies are kept in step by hand because the skill cannot import the repo.
 EMOTE_KEYWORD_SPLIT = re.compile(r"[/、，,；;：:（）()“”\"'\s]+")
@@ -64,7 +72,9 @@ EMOTE_KEYWORD_SPLIT = re.compile(r"[/、，,；;：:（）()“”\"'\s]+")
 def load_renderer():
     here = os.path.dirname(os.path.abspath(__file__))
     spec = importlib.util.spec_from_file_location('render_cover', os.path.join(here, 'render_cover.py'))
-    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); return mod
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 def emote_keywords(entry):
     parts = [entry.get('label') or '', *EMOTE_KEYWORD_SPLIT.split(entry.get('use_when') or '')]
@@ -76,7 +86,8 @@ def pick_emote_for_text(text, entries, excluded=()):
     (None, reason): a record, not a gate."""
     if not entries:
         return None, 'EMOTE_LIBRARY_DISABLED'
-    blocked = set(excluded); best = None
+    blocked = set(excluded)
+    best = None
     for entry in entries:
         subject = entry.get('subject') if entry.get('subject') in ('lidousha', 'panda_creature') else 'lidousha'
         if subject != 'lidousha' or entry.get('id') in blocked:
@@ -96,17 +107,23 @@ def suggest_emote(card, a):
     excluded = {name.split('_', 1)[0] for name in (card.get('recent') or {}).get('emotes', [])}
     emote_id, reason = pick_emote_for_text(text, entries, excluded)
     if emote_id is None:
-        print(json.dumps({'status': 'SKIPPED', 'reason': reason}, ensure_ascii=False, indent=1)); return
+        print(json.dumps({'status': 'SKIPPED', 'reason': reason}, ensure_ascii=False, indent=1))
+        return
+    if "live_faces" not in card:
+        raise SystemExit("请在评分表中填写底帧可见脸框 live_faces；确认无人时填 []")
     main = by_id[emote_id]
     def layer(entry, x, y, h):
         return {'src': os.path.join(a.emote_dir, entry['hd_file']),
                 'cutout': 'mask:' + os.path.join(a.emote_dir, entry['file']), 'x': x, 'y': y, 'h': h}
     # emotes = MAIN emote only; the kmx panda is a side layer and does not count (same rule as recent.emotes).
-    stickers, present, emotes = [layer(main, 980, 110, 860)], ['李豆沙'], [main['file']]
+    stickers, present, emotes = [layer(main, 0, 486, 594)], ['李豆沙'], [main['file']]
+    if emote_id in card.get('emote_faces', {}):
+        stickers[0]['face_src'] = card['emote_faces'][emote_id]
     if 'kmx' in card['participants'] and '25' in by_id:
-        stickers.append(layer(by_id['25'], 1560, 700, 300)); present.append('kmx')
-    spec = {'id': 'auto-emote-' + emote_id, 'bg': ['#dff0ff', '#ffe3f1'], 'stickers': stickers,
-            'face': [1195, 196, 1625, 626], 'keep': [], 'layout': 'auto',
+        stickers.append(layer(by_id['25'], 1560, 700, 300))
+        present.append('kmx')
+    spec = {'id': 'auto-emote-' + emote_id, 'frame': os.path.abspath(os.path.join(os.path.dirname(a.scorecard), card['frame'])), 'stickers': stickers,
+            'route': 'emote', 'live_faces': card['live_faces'], 'keep': [],
             'lines': [{'text': t} for t in card['cover_lines']]}
     os.makedirs(a.out_dir, exist_ok=True)
     spec_path = os.path.join(a.out_dir, f'auto-emote-{emote_id}.spec.json')
@@ -122,12 +139,20 @@ def suggest_emote(card, a):
     print(json.dumps(out, ensure_ascii=False, indent=1))
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument('scorecard'); ap.add_argument('--font', default=os.environ.get('LIDOUSHA_COVER_FONT'))
+    ap = argparse.ArgumentParser()
+    ap.add_argument('scorecard')
+    ap.add_argument('--font', default=os.environ.get('LIDOUSHA_COVER_FONT'))
     ap.add_argument('--styles', default=os.environ.get('LIDOUSHA_COVER_STYLES'))
     ap.add_argument('--layouts', default=os.environ.get('LIDOUSHA_COVER_LAYOUTS'))
-    ap.add_argument('--suggest-emote', action='store_true'); ap.add_argument('--emote-library'); ap.add_argument('--emote-dir', default=os.environ.get('LIDOUSHA_EMOTE_DIR'))
-    ap.add_argument('--out-dir', required=True); a = ap.parse_args(); os.makedirs(a.out_dir, exist_ok=True)
-    rc = load_renderer(); card = json.load(open(a.scorecard, encoding='utf-8')); base = os.path.dirname(os.path.abspath(a.scorecard))
+    ap.add_argument('--suggest-emote', action='store_true')
+    ap.add_argument('--emote-library')
+    ap.add_argument('--emote-dir', default=os.environ.get('LIDOUSHA_EMOTE_DIR'))
+    ap.add_argument('--out-dir', required=True)
+    a = ap.parse_args()
+    os.makedirs(a.out_dir, exist_ok=True)
+    rc = load_renderer()
+    card = json.loads(Path(a.scorecard).read_text(encoding='utf-8'))
+    base = os.path.dirname(os.path.abspath(a.scorecard))
     if a.suggest_emote:
         if not a.emote_library or not a.emote_dir:
             raise SystemExit('--suggest-emote 需要 --emote-library 与 --emote-dir（或 env LIDOUSHA_EMOTE_DIR）')
@@ -136,51 +161,78 @@ def main():
         raise SystemExit('need --styles or LIDOUSHA_COVER_STYLES pointing at lidousha/cover_style_rotation.json (no built-in default)')
     # The renderer draws from the installed rotation table; without this call every candidate fails with an empty palette.
     rc.install_table(rc.load_styles(a.styles))
-    if a.layouts: rc.load_layouts(a.layouts)
-    parts = card['participants']; recent = card.get('recent', {}); results = []
+    if a.layouts:
+        rc.load_layouts(a.layouts)
+    parts = card['participants']
+    recent = card.get('recent', {})
+    results = []
     run_max = int(rc.LAYOUTS['route_run_max']) if rc.LAYOUTS else 0
     last_routes = (recent.get('routes') or [])[-run_max:] if run_max else []
     route_run = last_routes[0] if run_max and len(last_routes) == run_max and len(set(last_routes)) == 1 else None
-    guests = card.get('guests') or []; no_picture = card.get('no_picture') or {}
+    guests = card.get('guests') or []
+    no_picture = card.get('no_picture') or {}
     if set(guests) - set(parts):
         raise SystemExit(f'guests 里的人不在 participants 里：{sorted(set(guests) - set(parts))}')
     if set(no_picture) - set(guests):
         raise SystemExit(f'no_picture 里的人不在 guests 里：{sorted(set(no_picture) - set(guests))}')
     # anti-gaming 1: the cover text is fixed in step 3 BEFORE routes are compared; every candidate must carry the same lines,
     # so the size score only measures how much room the picture leaves, never a reworded / shortened text.
-    texts = {json.dumps([ln['text'] for ln in json.load(open(os.path.join(base, c['spec']), encoding='utf-8'))['lines']], ensure_ascii=False)
+    texts = {json.dumps([ln['text'] for ln in json.loads((Path(base) / c['spec']).read_text(encoding='utf-8'))['lines']], ensure_ascii=False)
              for c in card['candidates']}
     if len(texts) > 1:
         raise SystemExit(f'候选的封面字不一致 {sorted(texts)}：封面字要在第 3 步定稿后再比做法，改字要回第 3 步重新核对')
     for c in card['candidates']:
-        r = dict(name=c['name'], route=c['route'])
-        spec = json.load(open(os.path.join(base, c['spec']), encoding='utf-8'))
+        r = {'name': c['name'], 'route': c['route']}
+        spec = json.loads((Path(base) / c['spec']).read_text(encoding='utf-8'))
+        spec.setdefault('route', c['route'])
         if c.get('fabricated') or not c.get('identity_ok', True) or not c.get('clean_layers', True):
             why = '编造事实' if c.get('fabricated') else '人物走样' if not c.get('identity_ok', True) else '图层不完整：' + c.get('layer_note', '')
-            r.update(status='DROP', why=why); results.append(r); continue
+            r.update(status='DROP', why=why)
+            results.append(r)
+            continue
         main_emote = (c.get('emotes') or [None])[0]
         if main_emote and main_emote in recent.get('emotes', []):
-            r.update(status='DROP', why='主表情包近 5 条已用过：' + main_emote); results.append(r); continue
+            r.update(status='DROP', why='主表情包近 5 条已用过：' + main_emote)
+            results.append(r)
+            continue
         err = io.StringIO()
         try:
             with contextlib.redirect_stderr(err):
-                img, rec, selection = rc.render(spec, a.font, template_history=recent.get('templates') or (),
+                img, rec, selection, laid = rc.render_templated(spec, a.font, template_history=recent.get('templates') or (),
                                                 session_history=recent.get('session_templates') or ())
         except SystemExit as e:
-            r.update(status='DROP', why=f'渲染被拦：{e}'); results.append(r); continue
-        path = os.path.join(a.out_dir, f"{spec.get('id', 'c')}.png"); img.save(path)
-        punch = rec[-1]['size']; present = set(c.get('present', []))
+            r.update(status='DROP', why=f'渲染被拦：{e}')
+            results.append(r)
+            continue
+        path = os.path.join(a.out_dir, f"{spec.get('id', 'c')}.png")
+        img.save(path)
+        punch = rec[-1]['size']
+        present = set(c.get('present', []))
         # anti-gaming 2: the person may not be shrunk to make room for text. Main face >= 25% of the frame height
         # (a reaction inset counts as her face; the watched picture is the subject there).
-        fh = spec['face'][3] - spec['face'][1]
+        faces = [laid['face']]
+        if c['route'] == 'emote' and 'live_faces' in laid:
+            faces = [*laid['live_faces']]
+            if laid.get('emote_face'):
+                faces.append(laid['emote_face'])
+        if not faces:
+            r.update(status='DROP', why='需要量出底帧或官方表情的脸框才能评分')
+            results.append(r)
+            continue
+        fh = max(face[3] - face[1] for face in faces)
         if fh < 0.25 * rc.H:
-            r.update(status='DROP', why=f'人物太小：脸高 {fh}px，不到画面高度的 25%'); results.append(r); continue
+            r.update(status='DROP', why=f'人物太小：脸高 {fh}px，不到画面高度的 25%')
+            results.append(r)
+            continue
         lacking = [g for g in guests if g not in present and g not in no_picture]
         if lacking:
-            r.update(status='DROP', why='拿得到图的人没上封面：' + '、'.join(lacking)); results.append(r); continue
+            r.update(status='DROP', why='拿得到图的人没上封面：' + '、'.join(lacking))
+            results.append(r)
+            continue
         P = 2 if set(parts) <= present else (1 if '李豆沙' in present else 0)
         T = 2 if punch >= 200 else 1 if punch >= 150 else 0
-        H = int(c.get('hook_fit', 1)); C = REAL[c['route']]
+        H = int(c.get('hook_fit', 1))
+        C = REAL[c['route']]
         prev = (recent.get('routes') or [None])[-1]
         V = 0 if (c['route'] == prev or set(c.get('emotes', [])) & set(recent.get('emotes', []))) else 1
         score = 3 * P + 2 * T + H + C + V
@@ -193,7 +245,11 @@ def main():
                  note=c.get('hook_note', ''), missing=sorted(set(parts) - present), template=layout.get('template_id'),
                  cover_layout=layout, repeat=repeat)
         results.append(r)
-    ok = sorted([r for r in results if r['status'] == 'OK'], key=lambda r: (bool(r['repeat']), -r['score'], -r['C']))
+    ok = [r for r in results if r['status'] == 'OK']
+    matching_emote = any(r['route'] == 'emote' and r['H'] == 2 for r in ok)
+    live = ('screenshot', 'screenshot_collage')
+    ok.sort(key=lambda r: (r['route'] not in (*live, 'emote'), r['route'] in live and matching_emote and r['H'] == 0,
+                           bool(r['repeat']), r['route'] not in live, -r['score'], -r['C']))
     for r in results:
         if r['status'] == 'OK':
             print(f"{r['score']:2d}  {r['name']:<22} 人物{r['P']}×3 字号{r['T']}×2({r['punch']}px) 贴合{r['H']} 真实{r['C']} 新鲜{r['V']}"
@@ -203,24 +259,32 @@ def main():
                 print(f"     {rc.LAYOUT.describe(r['cover_layout'])}" if rc.LAYOUT and r['template'] else '')
         else:
             print(f" -  {r['name']:<22} 淘汰：{r['why']}")
-    if ok: print('选用：', ok[0]['name'])
+    if ok:
+        print('选用：', ok[0]['name'])
     # comparison sheet
     f = ImageFont.truetype('/System/Library/Fonts/Hiragino Sans GB.ttc', 22) if os.path.exists('/System/Library/Fonts/Hiragino Sans GB.ttc') else ImageFont.load_default()
-    cw, ch = 640, 360; n = len(results); cols = 2; rows = (n + 1) // cols
-    sheet = Image.new('RGB', (cols * (cw + 10) + 10, rows * (ch + 96) + 50), 'white'); d = ImageDraw.Draw(sheet)
+    cw, ch = 640, 360
+    n = len(results)
+    cols = 2
+    rows = (n + 1) // cols
+    sheet = Image.new('RGB', (cols * (cw + 10) + 10, rows * (ch + 96) + 50), 'white')
+    d = ImageDraw.Draw(sheet)
     d.text((10, 10), f"{card.get('clip', '')}　参与者：{'、'.join(parts)}" + (f"　→ 选用 {ok[0]['name']}" if ok else ''), font=f, fill='black')
     for i, r in enumerate(results):
-        x = 10 + (i % cols) * (cw + 10); y = 50 + (i // cols) * (ch + 96)
+        x = 10 + (i % cols) * (cw + 10)
+        y = 50 + (i // cols) * (ch + 96)
         if r['status'] == 'OK':
             sheet.paste(Image.open(r['img']).convert('RGB').resize((cw, ch)), (x, y))
-            if ok and r is ok[0]: d.rectangle((x - 4, y - 4, x + cw + 3, y + ch + 3), outline=(230, 40, 120), width=6)
+            if ok and r is ok[0]:
+                d.rectangle((x - 4, y - 4, x + cw + 3, y + ch + 3), outline=(230, 40, 120), width=6)
             d.text((x, y + ch + 6), f"{r['name']}　总分 {r['score']}", font=f, fill='black')
             d.text((x, y + ch + 34), f"人物{r['P']} 字号{r['T']}({r['punch']}px) 贴合{r['H']} 真实{r['C']} 新鲜{r['V']}", font=f, fill='#444')
             d.text((x, y + ch + 62), r['note'][:30], font=f, fill='#666')
         else:
-            d.rectangle((x, y, x + cw, y + ch), fill=(240, 240, 240)); d.text((x + 20, y + ch // 2), f"{r['name']} 淘汰：{r['why'][:24]}", font=f, fill='black')
+            d.rectangle((x, y, x + cw, y + ch), fill=(240, 240, 240))
+            d.text((x + 20, y + ch // 2), f"{r['name']} 淘汰：{r['why'][:24]}", font=f, fill='black')
     sheet.save(os.path.join(a.out_dir, 'choose.jpg'), quality=88)
-    json.dump(results, open(os.path.join(a.out_dir, 'choose.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    (Path(a.out_dir) / 'choose.json').write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding='utf-8')
 
 if __name__ == '__main__':
     main()

@@ -32,7 +32,7 @@ def _srt(rows):
 class ReviewCpa(IdCpa):
     """The full-text review marks nothing; every adjudication answers KEEP (IdCpa)."""
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
         if call_id == "review-c":
             self.calls.append(call_id)
             self.prompts.append(prompt_text)

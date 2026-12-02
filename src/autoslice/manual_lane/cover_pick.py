@@ -95,19 +95,3 @@ def candidate_record(row: CoverCandidate) -> dict[str, object]:
                                  "failure": row.get("failure")}
     record.update({k: row[k] for k in ROW_FACTS if k in row})      # type: ignore[literal-required]
     return record
-
-
-def background_process_lines(rows: Sequence[CoverCandidate]) -> list[str]:
-    """The PROCESS line for the pastel candidates' backgrounds (cover_background.py's record on each row): which group
-    each got and the numbers it was judged by; no line when no candidate used a pastel background."""
-    parts = []
-    for row in rows:
-        bg = cast("Mapping[str, JsonValue] | None", row.get("background"))
-        if bg:
-            chosen = cast("Mapping[str, JsonValue]", bg["chosen"])
-            parts.append(f"{row['id']} {bg['id']}（{bg['hue']}·{bg['tone']}；字对比 {chosen['text_distance']}、描边 "
-                         f"{chosen['stroke_distance']}，人物融底 {cast(float, chosen['layer_fused_frac']):.0%}；{bg['tier']}）")
-    if not parts:
-        return []
-    return ["封面底色（lane_rules cover.backgrounds：人物不融底、字读得清、近期与同场用过的靠后、各路线错开色系，余下按内容哈希取）："
-            + "；".join(parts)]

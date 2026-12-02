@@ -376,10 +376,10 @@ def test_a_title_judged_by_an_older_skill_is_judged_again_and_goes_on_when_both_
     out, rec = _title_refused(ctx, monkeypatch)
     assert out.ok, out.note
     asked = [c for c in ctx.adapters.cpa.calls if "current-title-judge" in c]
-    assert sorted(asked) == ["current-title-judge-1", "current-title-judge-2", "current-title-judge-q1", "current-title-judge-q2"]
+    assert sorted(asked) == ["current-title-judge-1", "current-title-judge-q1", "current-title-judge-q2"]
     receipt = json.loads((ctx.clip_dir / title_acceptance.RECEIPT).read_text(encoding="utf-8"))
     assert receipt["by"] == "step6" and receipt["judge"]["authorities"] == title_authority.judge_authorities()
-    assert any("按现行技能重判" in line for line in out.process) and len(out.cpa) == 4
+    assert any("按现行技能重判" in line for line in out.process) and len(out.cpa) == 3
 
 
 def test_a_title_the_current_skill_fails_stops_step_8_before_anything_is_built(tmp_path, monkeypatch):

@@ -153,10 +153,10 @@ def _screenshot_route(tmp_path, job_extra):
     return cover
 
 
-def test_the_move_hiding_her_face_still_makes_the_screenshot(tmp_path):
+def test_even_a_signature_move_needs_a_measured_face_for_the_screenshot(tmp_path):
     made = _screenshot_route(tmp_path, {"on_action": True, "host_box": [777, 479, 1213, 1080]})
-    assert made.failed == [] and made.specs[0][0] == "screenshot"
-    assert made.specs[0][4]["face"] == [777, 479, 1213, 479 + 601 * 2 // 5]      # the top of her figure stands for it
+    assert made.specs == []
+    assert made.failed == [{"id": "screenshot", "route": "screenshot", "failure": "HOST_FACE_NOT_FOUND"}]
 
 
 def test_without_the_move_a_frame_without_her_face_is_not_made(tmp_path):

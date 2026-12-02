@@ -36,7 +36,7 @@ class _Cpa:
         self.calls: list[str] = []
         self.prompts: list[str] = []
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
         import re
         self.calls.append(call_id)
         self.prompts.append(prompt_text)

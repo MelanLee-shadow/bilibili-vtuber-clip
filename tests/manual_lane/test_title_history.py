@@ -207,7 +207,7 @@ def test_cover_text_that_writes_the_unnamed_guest_label_as_a_person_is_rewritten
     assert all(c['checks']['ok'] for c in record['candidates']) and record['rounds'] == ['title']
     assert 'cover-text-fix-1' in cpa.calls and '「连线」是说话人标签' in cpa.prompts[cpa.calls.index('cover-text-fix-1')]
     assert record['cover_lines'] == ['队友说', '炸弹取暖'] and picked[1] == ['队友说', '炸弹取暖']
-    assert any(line.startswith('封面文字重写（第 1 次，标题不变）：队友说 / 炸弹取暖') for line in picked[2])
+    assert any(line.startswith('封面文字只改指出的一处（第 1 次，标题不变）：连线说 / 炸弹取暖 → 队友说 / 炸弹取暖') for line in picked[2])
 
 
 def test_clips_of_one_batch_pick_their_titles_one_after_another(tmp_path, monkeypatch):

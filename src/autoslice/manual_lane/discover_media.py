@@ -139,8 +139,13 @@ class DayInventory:
         return dataclasses.replace(self, segments=self.segments[:-1]), (last,)
 
     def same_recordings(self, recorded: Sequence[Mapping[str, Any]]) -> bool:
-        """The day's recordings are the ones in `recorded` (a ledger day's segments): the same file names with the same
-        sizes.  Where they are read from does not matter (the archive, or the copy fetched straight from the recorder)."""
+        """The day's recordings are the ones in `recorded` (a ledger day's segments): the same non-stub file names with
+        the same sizes.  Where they are read from does not matter (the archive, or the copy fetched straight from the
+        recorder), nor whether an empty stub shell (`stub: True`, not uploaded to the archive) has gone."""
+        now_real = {(s.name, s.size) for s in self.segments if not s.stub}
+        old_real = {(PurePosixPath(str(r["path"])).stem, r["size"]) for r in recorded if not r.get("stub")}
+        if now_real or old_real:
+            return now_real == old_real
         return ({(s.name, s.size) for s in self.segments}
                 == {(PurePosixPath(str(r["path"])).stem, r["size"]) for r in recorded})
 
@@ -163,9 +168,12 @@ def started_at(name: str) -> float:
 
 
 def stream_starts(recordings: Mapping[str, tuple[float, float]]) -> dict[str, float]:
-    """Stream start for each (filename start, latest write) pair."""
+    """Stream start for each (filename start, latest write) pair.  A recording ends no later than `recording_cut_minutes`
+    after it started (the recorder cuts a file then); a later write time is not the recorder's (the cloud archive keeps
+    its upload time, and a danmaku file there was rewritten a day later:, 11-15's stream took in 11-16's)."""
     cfg = rules("discover")
     gap = float(cfg["stream_gap_minutes"]) * 60
+    cut = float(cfg["recording_cut_minutes"]) * 60
     streams: dict[str, float] = {}
     stream = last = None
     for name in sorted(recordings, key=lambda n: (recordings[n][0], n)):
@@ -173,7 +181,8 @@ def stream_starts(recordings: Mapping[str, tuple[float, float]]) -> dict[str, fl
         if stream is None or last is None or started - last > gap:
             stream = started
         streams[name] = stream
-        last = written if last is None else max(last, written)
+        ended = min(written, started + cut)
+        last = ended if last is None else max(last, ended)
     return streams
 
 
@@ -190,7 +199,8 @@ def broadcast_days(recordings: Mapping[str, tuple[float, float]]) -> dict[str, s
     """The broadcast day of each recording (stem -> (started, last written), epoch seconds).  维护者 (U429): a
     stream started before 04:00 Beijing belongs to the day before, one started at or after 04:00 to that day.  A
     recording that starts within `stream_gap_minutes` of the previous one's last write continues its stream (the recorder
-    cuts a stream into 30-minute files): a stream running past 04:00 stays whole on the day it started."""
+    cuts a stream into 30-minute files; a recording's last write counts at most `recording_cut_minutes` after its
+    start): a stream running past 04:00 stays whole on the day it started."""
     return {name: broadcast_date(start) for name, start in stream_starts(recordings).items()}
 
 
@@ -277,17 +287,24 @@ def list_dates(remote: Remote) -> tuple[list[str], float, bool]:
     stops; a room with no directory yet under an existing root has simply not been recorded."""
     room = archive_room()
     root = os.path.dirname(room)
-    find = (f"if [ ! -d {shlex.quote(root)} ]; then echo NO_ARCHIVE_ROOT; elif [ -d {shlex.quote(room)} ]; then " + shlex.join(
-        ['find', room, '-mindepth', '1', '-maxdepth', '1', '-type', 'd']) + r" -printf 'D\t%f\n'; else echo NO_ROOM_DIR; fi")
+    newest = int(rules("discover")["auto_recent_dates"]) + 2
+
+    def _scan_base(base: str) -> str:
+        q = shlex.quote(base)
+        return (
+            f"ds=$(find {q} -mindepth 1 -maxdepth 1 '(' -type d -o -xtype d ')' -printf '%f\\n' || echo LISTING_FAILED); "
+            "if printf '%s\\n' \"$ds\" | grep -qxF LISTING_FAILED; then echo LISTING_FAILED; else "
+            "printf '%s\\n' \"$ds\" | awk 'NF {printf \"D\\t%s\\n\", $0}'; "
+            f"printf '%s\\n' \"$ds\" | grep -E '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}$' | sort | tail -n {newest} | "
+            f"while read -r d; do find {q}/\"$d\" -maxdepth 1 -type f -name '*.flv' "
+            r"-printf 'R\t%h\t%f\t%T@\n' || echo LISTING_FAILED; done; fi"
+        )
+
+    find = (f"if [ ! -d {shlex.quote(root)} ]; then echo NO_ARCHIVE_ROOT; "
+            f"elif [ -d {shlex.quote(room)} ]; then {_scan_base(room)}; else echo NO_ROOM_DIR; fi")
     direct = direct_room()
     if direct:           # the days copied straight from the recorder count too (the archive may not have the day yet)
-        find += f"; if [ -d {shlex.quote(direct)} ]; then " + shlex.join(
-            ['find', direct, '-mindepth', '1', '-maxdepth', '1', '-type', 'd']) + r" -printf 'D\t%f\n'; fi"
-    newest = int(rules("discover")["auto_recent_dates"]) + 2
-    for base in (room, direct) if direct else (room,):     # the recordings of the newest directories: their broadcast days
-        find += (f"; if [ -d {shlex.quote(base)} ]; then ls -1 {shlex.quote(base)} | grep -E '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}$' | "
-                 f"sort | tail -n {newest} | while read -r d; do find {shlex.quote(base)}/\"$d\" -maxdepth 1 -type f -name '*.flv' "
-                 r"-printf 'R\t%h\t%f\t%T@\n'; done; fi")
+        find += f"; if [ -d {shlex.quote(direct)} ]; then {_scan_base(direct)}; fi"
     out = _need_ok(_as_root(remote, "disc-dates", f"echo NOW $(date +%s); {find}", timeout=300), "ARCHIVE_LISTING_FAILED").stdout
     if "NO_ARCHIVE_ROOT" in out.splitlines():
         raise DiscoverError("ARCHIVE_ROOT_MISSING", f"{root} does not exist on the media host (manual_lane.json archive_root)")
@@ -299,6 +316,10 @@ def list_dates(remote: Remote) -> tuple[list[str], float, bool]:
             stem = PurePosixPath(name).stem
             recordings[stem] = (started_at(stem), float(mtime))
             read.add(PurePosixPath(directory).name)
+    # a day missing from a listing that failed is not a day that was never recorded (the old days were
+    # missing from the cloud drive's directory listing, and their stream events took them for days with no recording)
+    if "LISTING_FAILED" in out.splitlines() or not read <= dirs:
+        raise DiscoverError("ARCHIVE_LISTING_FAILED", f"the day directories were not all listed: {sorted(read - dirs)} {out[-300:]}")
     dates = (dirs - read) | set(broadcast_days(recordings).values())   # a directory whose recordings were read counts by them
     return sorted(d for d in dates if is_date(d)), _now(out), "NO_ROOM_DIR" not in out.splitlines()
 

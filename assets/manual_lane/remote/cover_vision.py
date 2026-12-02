@@ -96,7 +96,8 @@ def vision(job, name, question, images, out_dir, *, calls):
     quota_reason = None
     try:
         try:
-            payload = _send_vision_payload(base, api_key, primary_model, "low", content)
+            prim_min_tokens = int(job.get("fallback_min_output_tokens") or 32768) if "gemini" in primary_model.lower() else 1600
+            payload = _send_vision_payload(base, api_key, primary_model, "low", content, max(1600, prim_min_tokens))
             quota = _definite_quota_error(payload.get("error")) if isinstance(payload, dict) else None
             if quota:
                 quota_reason = f"200 {quota}"

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
@@ -30,6 +31,7 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 from src.autoslice.channel_envelope import parse_talk_title
 
 from . import text_overlap
+from .config import unknown_participant
 from .layout import REPO_ROOT, layout
 
 if TYPE_CHECKING:
@@ -169,8 +171,42 @@ def line_speakers(track: Sequence[Mapping[str, object]], known: Mapping[int, str
             if said is None and key and key in text_overlap.key(cue["text"]):
                 label = cue.get("speaker")
                 speakers.add(host if label == host_label else None if not label
-                             else known.get(index) or (guests[0] if len(guests) == 1 else GUESTS))
+                             else known.get(index) or (str(label) if label in guests else None) or (guests[0] if len(guests) == 1 else GUESTS))
         out.append(said or (next(iter(speakers)) if len(speakers) == 1 else None))
+    return out
+
+
+def attributed_lines(track: Sequence[Mapping[str, object]], known: Mapping[int, str],
+                     lines: Sequence[str], names: Sequence[str], *, host_label: str) -> list[str]:
+    """Write a guest's verified name on her quote. Keep narration and omit anonymous guest quotes."""
+    if not names:
+        return []
+    out = []
+    for line in lines:
+        label, colon, words = line.replace(":", "：").partition("：")
+        quote = words if colon else line
+        speaker = line_speakers(track, known, [quote], names, host_label=host_label)[0]
+        if not speaker:
+            # Shared words can match both the host and a guest. They cannot identify a quote.
+            key = text_overlap.key(quote)
+            if key and any(cue.get("speaker") not in (None, host_label) and key in text_overlap.key(cue["text"])
+                           for cue in track):
+                continue
+        if colon and not speaker:
+            speaker = _named(line, names)
+            if speaker is None:
+                guests = [n for n in names[1:] if not unknown_participant(n)]
+                if unknown_participant(label) and len(names) == 2 and len(guests) == 1:
+                    speaker = guests[0]
+                else:
+                    continue
+        if speaker == GUESTS or (speaker and unknown_participant(speaker)):
+            continue
+        if speaker and speaker != names[0]:
+            short = re.sub(r"(?<=[一-龥])[a-zA-Z]+$", "", speaker)
+            out.append(f"{short}：{quote}")
+        else:
+            out.append(quote if colon and speaker == names[0] and _named(line, names) != names[0] else line)
     return out
 
 

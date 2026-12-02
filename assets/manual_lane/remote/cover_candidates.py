@@ -6,13 +6,13 @@ feasible pictures, each rendered by the skill's render_cover.py and read once by
 with the repo's title_cover_candidates rules and keeps the best.
 
 - screenshot: the picked live frame (danmaku blurred), as before.
-- emote: an official emote of the host (the repo's keyword pick, chosen by the caller) on a pastel background, the
+- emote: an official emote of the host (the repo's keyword pick, chosen by the caller) over the live frame, the
   guest as a crop of the same frame (skill: stream_frame, cutout none), the audience's sticker when the story is about the audience.
 - cutout: the frame with its background removed by CPA images/edits (skill redraw_background "cutout" prompt); the
-  two figures found in it (alpha columns) as two layers on a pastel background, the host's head and shoulders large;
+  two figures found in it (alpha columns) as two layers over the live frame, the host's head and shoulders large;
   two equal participants of a collaboration (job "peers", U158) stand the same size instead (peer_layers).
 - ai_sticker: a chibi sticker of this moment from a crop of the host (skill "sticker" prompt), with the guest's figure
-  from the cut-out (found by its alpha columns: a generated image does not keep the frame's positions); or ai_scene (skill "scene" prompt) when the caller's brief says the story needs a scene.
+  from the cut-out (found by its alpha columns: a generated image does not keep the frame's positions).
 
 Image generation goes through the repo's CPA image-edit adapter (cover_generation._call_cpa_image_edit: gpt-image-2.5
 first, gpt-image-2 only when 2.5 is explicitly unavailable).  A generated image whose request (prompt and reference
@@ -22,7 +22,7 @@ Runs under the root wrapper that loads cpa.env (CPA_BASE_URL / CPA_API_KEY); the
 Composition: each route's candidate is made in the first composition template of the channel's table that fits
 (cover_compose.py; job "layouts", "template_history", "template_session_history"); OUT/result.json "layouts".
 
-Text style: the renderer rotates it from the repo's one style table (job "styles"; skill section 6: colours, size ratio, tilt and stroke are chosen by the content hash, skipping the styles of the last three covers, job "content_sha256" and "recent_style_ids"); nothing here pins a style.  The background colours of the pastel routes come from lane_rules `cover.backgrounds` (cover_background.py).
+Text style: the renderer rotates it from the repo's one style table (job "styles"; skill section 6: colours, size ratio, tilt and stroke are chosen by the content hash, skipping the styles of the last three covers, job "content_sha256" and "recent_style_ids"); nothing here pins a style.
 """
 import contextlib
 import hashlib
@@ -38,9 +38,7 @@ import urllib.error
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # the sibling modules uploaded with this tool
-import cover_background as background
 import cover_side as side_shot
-import cover_band as band
 import cover_clock as clock
 import cover_fast_text as fast_text
 import cover_face_crop as crop_mod
@@ -215,8 +213,6 @@ def measured_face(job, route, spec, host_src, out_dir, renderer):
     face = host_src.get("face") or host_face(job, src, out_dir, name=f"locate-{route}")
     if face is None:
         return None, f"看图没有在源图里找到{crop_mod.HOST}的脸"
-    if kind == "picture" and spec.get("band"):  # the screenshot lowered for its text (cover_band): the same picture, shrunk
-        return band.moved(frame_face(face, spec["band"]["crop_before"]), spec["band"]["scale"]), "源图定位 × 整幅换算 × 缩小下移"
     if kind == "picture":                      # screenshot / scene: the picture fills the canvas
         return frame_face(face, spec["crop"]), "源图定位 × 整幅换算"
     layer = next(s for s in reversed(spec["stickers"]) if s["src"] == src and s.get("crop") == crop)
@@ -607,8 +603,9 @@ class Run:
         self.brief = job["brief"]
         # the candidates of this run: the routes the caller asked for (it scores and compares all of them together)
         self.routes = job.get("routes") or ["screenshot", "emote", "cutout",
-                                            "ai_scene" if self.brief.get("scene_needed") else "ai_sticker"]
+                                            "ai_sticker"]
         self.specs, self.failed = [], []
+        self.game_screen = job.get("game_screen") is True
         self.frame_guest = []                 # the guest's face in the live frame, read once when a candidate needs it
         self.guest_layer = None
         self.guest_layers = []
@@ -625,11 +622,26 @@ class Run:
 
     def head(self):
         """The host's face and head top in the live frame (reused while the frame's bytes are unchanged)."""
+        if hasattr(self, "_frame_head"):
+            return self._frame_head
         with Image.open(self.frame) as im:
             w, h = im.size
         question = crop_mod.HEAD_LOCATE.format(w=w, h=h, identity=self.job.get("identity", "以图中实际造型为准"))
-        return found_by_most(self.job, "locate-screenshot-head", question, [(self.frame, w)], self.out,
-                             lambda a: cover_confirm.with_face(crop_mod.read_head(a, w, h))) or (None, None)
+        if self.pack:
+            question += ' 在同一 JSON 中另给 game_screen（布尔）：截图主体是实际游戏画面才填 true。'
+
+        def reading(answer):
+            face, top = crop_mod.read_head(answer, w, h)
+            doc = parse_verdict(answer) or {}
+            game = self.game_screen or doc.get("game_screen") is True
+            if face or (game and "host_face" in doc and doc["host_face"] is None):
+                return face, top, game
+            return None
+
+        face, top, self.game_screen = found_by_most(self.job, "locate-screenshot-head", question,
+                                                    [(self.frame, w)], self.out, reading) or (None, None, False)
+        self._frame_head = face, top
+        return self._frame_head
 
     def text_ink(self, spec):
         """(style the rotation tries first, ink(i, size)) for this spec's lines: what the renderer will paint."""
@@ -666,61 +678,65 @@ class Run:
         clock.route("screenshot")
         self.pack_frame_excluded = False
         job, frame = self.job, self.frame
-        with open(job["screenshot_spec"], encoding="utf-8") as fh:
-            spec = json.load(fh)
+        spec = side_shot.read_frame_spec(job)
         # the text keeps clear of the faces actually in this frame (the caller's face box is only a default)
         hf, head_top = self.head()
-        if hf is None and job.get("on_action") and job.get("host_box"):   # the move hides her face: keep her box's top
-            x0, head_top, x1, y1 = (int(v) for v in job["host_box"])
-            hf = [x0, head_top, x1, head_top + max(1, (y1 - head_top) * 2 // 5)]
+        if hf is None and self.pack and self.game_screen and (self.column.template or {}).get("pack_layout") in ("portraits", "stacked"):
+            return pack.game_host(self, spec)
         if hf is None:                          # a cover of her without her face is not made
             return self.fail("screenshot", "HOST_FACE_NOT_FOUND")
         if self.pack:
-            return pack.screenshot(self, hf, spec.get("blur"))
+            return pack.screenshot(self, hf, [*spec.get("blur", []), *spec.get("blur_src", [])], head_top=head_top, spec=spec)
         gf = self.guest_in_frame()
         if not self.guest_boxes:            # a solo frame: framed as the template says (cover_side)
             side_shot.solo(self, spec, hf, head_top, clock)
         else:
+            crop = side_shot.frame_window(spec, spec["crop"], hf, head_top, self.rules, [*self.guest_boxes, *(spec.get("keep") or [])])
+            crop_mod.apply_crop(spec, crop)
             spec.update(self.column.text("screenshot", self.lines))
-        shift = side_shot.pad_shift(spec)   # a window reaching past the frame's left edge: the crop is in the extended frame
-        if (dead := dead_panel.widest_dead_block(frame, side_shot.in_frame(spec, frame), self.rules)) >= self.rules["dead_panel_max_frac"]:
+        if (dead := dead_panel.widest_dead_block(frame, spec.get("crop"), self.rules)) >= self.rules["dead_panel_max_frac"]:
             return self.fail("screenshot", f"SCREENSHOT_DEAD_PANEL: 画面里有一整块死黑（占 {dead:.0%}）")
-        hf = [hf[0] + shift, hf[1], hf[2] + shift, hf[3]]
         guest_measured = frame_face(gf, spec["crop"]) if gf else None
         spec["face"] = protect([frame_face(hf, spec["crop"]), guest_measured])
         spec["keep"] = list(spec.get("keep") or []) + ([guest_measured] if guest_measured else [])
-        self.specs.append(("screenshot", spec, side_shot.note(spec), None,
+        self.specs.append(("screenshot", spec, "本片直播截图，文字直接叠在画面上", None,
                            {"kind": "picture", "src": frame, "face": hf}, guest_measured))
 
     def emote(self, emote):
         clock.route("emote")
         job, out, frame, guest_box, renderer = self.job, self.out, self.frame, self.guest_box, self.renderer
-        if emote is None and self.pack and job.get("host_asset"):
-            return pack.stock_emote(self, sha, lambda src, name, box: guest_face(job, src, out, name, box, strict=True))
         solo = not guest_box and not job.get("fans_emote")           # nothing beside it: a cut side may go to the canvas edge
         cutout, (layer, flush, _) = "alpha", emote_layer.layer_for(emote["hd"], emote["mask"], out, self.rules, solo)
-        guest = ({"src": frame, "cutout": "none", "crop": half(guest_box), "h": GUEST_H} if guest_box else None)
         hf = host_face(job, emote["hd"], out, name="locate-emote")      # the face is measured in the emote itself
         if hf is None:
             return self.fail("emote", "HOST_FACE_NOT_FOUND")
-        if self.pack:
-            return pack.cover(self, "emote", pack.layer_host(self, layer, cutout, hf), f"官方表情包 {emote['id']}（{emote['label']}）当{crop_mod.HOST}", emote["id"])
-        gf = self.guest_in_frame() if self.peers else None
-        guest_measured = None
-        if gf:
-            stickers, _, guest_measured, face = peer_layers(
-                {"src": layer, "cutout": cutout, "fig": alpha_box(layer, cutout, renderer), "face": hf},
-                {"src": frame, "cutout": "none", "fig": half(guest_box), "face": gf}, renderer, self.host_side,
-                self.face_px, self.floor_px, self.need_top())
-            host_ref = {"kind": "layer", "src": layer, "crop": stickers[1]["crop"], "face": hf}
-            keep = [guest_measured]
-        else:
-            try:
-                stickers, face, keep, host = self.solo_host("emote", {"src": layer, "cutout": cutout, "flush": flush}, hf, guest,
-                                                            self.rules["fans_main_center_x_frac"] if job.get("fans_emote") else None)
-            except ValueError as exc:
-                return self.fail("emote", str(exc))
-            host_ref = {"kind": "layer", "src": layer, "crop": host["crop"], "face": hf}
+        source = side_shot.read_frame_spec(job)
+        source_face, head_top = self.head()
+        with Image.open(frame) as im:
+            initial = [0, 0, im.width]
+        # A missing live face leaves the frame whole. The emote supplies the expression.
+        crop = (side_shot.frame_window(source, initial, source_face, head_top, self.rules, self.guest_boxes)
+                if source_face else initial)
+        visible = [frame_face(b, crop) for b in [source_face, *self.guest_boxes] if b]
+        source.update(frame=frame, crop=crop)
+        crop_mod.apply_crop(source, crop)
+        painted = pack.painted_box(layer, cutout, None, renderer)
+        width, height = painted[2] - painted[0], painted[3] - painted[1]
+        layout_text = self.column.text("emote", self.lines)
+        try:
+            x, y, w, h = cover_compose.layouts.corner_emote(width, height, layout_text["layout"], visible,
+                                                            side=False if job.get("fans_emote") else (flush == "R" if flush else None))
+        except ValueError as exc:
+            return self.fail("emote", str(exc))
+        host = {"src": layer, "crop": painted, "cutout": cutout, "x": x, "y": y, "h": h, "outline": 0}
+        stickers = [host]
+        face = place_face(host, painted, hf, renderer)
+        keep = list(visible)
+        guest_measured = frame_face(self.guest_in_frame(), crop) if self.guest_box and self.guest_in_frame() else None
+        host_ref = {"kind": "layer", "src": layer, "crop": painted, "face": hf}
+        if source_face and visible[0][3]-visible[0][1] >= self.floor_px:
+            host_ref = {"kind": "picture", "src": frame, "face": source_face}
+        self.plans["emote"] = {"crop": crop, "layer_xy": [x,y], "width": w, "layer_h": h, "face": face}
         if job.get("fans_emote"):        # the fans' sticker stands on the other side of the main emote (approved collage)
             fans = {"src": emote_layer.layer_for(job["fans_emote"]["hd"], job["fans_emote"]["mask"], out, self.rules)[0],
                     "cutout": "alpha", "x": self.rules["fans_x_px"],
@@ -728,10 +744,11 @@ class Run:
             stickers.append(fans)
             keep = [*keep, [fans["x"], fans["y"], min(1920, fans["x"] + layer_size(fans["src"], fans["cutout"], None, fans["h"], renderer)),
                             fans["y"] + round(fans["h"] * 0.65)]]
-        self.specs.append(("emote", {"id": "emote", "stickers": stickers,
-                                     **self.column.text("emote", self.lines), "face": face, "keep": keep},
+        self.specs.append(("emote", {"id": "emote", "frame": self.frame, "stickers": stickers,
+                                     **layout_text, "free_text_zones": True, "crop": crop, "blur_src": source.get("blur_src", []),
+                                     "blur": source.get("blur", []), "face": face, "keep": keep},
                            f"官方表情包 {emote['id']}（{emote['label']}）当{crop_mod.HOST}"
-                           + ("，嘉宾为同一帧的截图层（未抠图）" if guest else "") + ("，两人同样大小" if guest_measured else "")
+                           + ("，嘉宾保留在原截图中" if guest_box else "")
                            + (f"，粉丝贴纸用 {job['fans_emote']['id']} 号" if job.get("fans_emote") else ""),
                            emote["id"], host_ref, guest_measured))
 
@@ -760,7 +777,13 @@ class Run:
         legacy_two = self.expected_people == 2 and len(people) == 2
         if legacy_two:
             people = figures(self.cut_png, self.renderer)
-        layers = self.cutout_layers(people, preserve_legacy=legacy_two)
+        # The group extraction is independent of the text placement.
+        if not legacy_two and (self.expected_people > 2 or self.peers and len(people) != self.expected_people):
+            if not hasattr(self, "_group_layers"):
+                self._group_layers = self.group_cutout_layers(people)
+            layers = self._group_layers
+        else:
+            layers = self.cutout_layers(people)
         if layers is None:
             self.group_failed = True
             if "cutout" in self.routes:
@@ -769,19 +792,16 @@ class Run:
             return
         stickers, face, keep, note, host_ref, guest_measured = layers
         if "cutout" in self.routes:
-            self.specs.append(("cutout", {"id": "cutout", "stickers": stickers,
+            self.specs.append(("cutout", {"id": "cutout", "frame": self.frame, "stickers": stickers,
                                           **self.column.text("cutout", self.lines),
                                           "face": face, "keep": keep}, note, None,
                                host_ref, guest_measured))
 
-    def cutout_layers(self, people, *, preserve_legacy=False):
+    def cutout_layers(self, people):
         """The cut-out's layers: two people as equals (peers, both faces located), else the host's upper body on
         the right and the guest on the left; one figure (or a one-person clip): the whole cut-out on the bottom edge.
         Sets the guest layer the sticker reuses.  Returns (stickers, face, keep, note, host ref, guest measured)."""
         job, out, cut_png, renderer = self.job, self.out, self.cut_png, self.renderer
-        if not preserve_legacy and (self.expected_people > 2 or
-                                    self.peers and len(people) != self.expected_people):
-            return self.group_cutout_layers(people)
         located = host_face(job, cut_png, out)
         if located is None:                       # no face in the picture (e.g. only legs): nothing to lay out
             self.group_failure = "HOST_FACE_NOT_FOUND"
@@ -797,7 +817,7 @@ class Run:
                     {"src": cut_png, "cutout": "auto", "fig": host_fig, "face": located}, self.guest_layer, renderer,
                     self.host_side, self.face_px, self.floor_px, self.need_top())
                 return (stickers, face, [guest_measured],
-                        "CPA 生图只去掉截图背景（人物不改），两人同样大小（地位同等），贴在浅色底上",
+                        "CPA 生图只去掉截图背景（人物不改），两人同样大小（地位同等），叠在本片截图上",
                         {"kind": "layer", "src": cut_png, "crop": stickers[1]["crop"], "face": located}, guest_measured)
             if not inside(located, host_fig):
                 self.group_failure = "HOST_FACE_NOT_ON_HER_FIGURE"
@@ -809,7 +829,7 @@ class Run:
             self.group_failure = str(exc)
             return None
         return (stickers, protect([face]), keep,
-                f"CPA 生图只去掉截图背景（人物不改），{crop_mod.HOST}按量出的脸定大小" + ("，嘉宾在左" if two else "，整张贴在浅色底上"),
+                f"CPA 生图只去掉截图背景（人物不改），{crop_mod.HOST}按量出的脸定大小" + ("，嘉宾在左" if two else "，整张叠在本片截图上"),
                 {"kind": "layer", "src": cut_png, "crop": host["crop"], "face": located}, None)
 
     def group_cutout_layers(self, figures_found):
@@ -856,23 +876,6 @@ class Run:
         return (stickers, face, guest_faces, "CPA 生图去背景，全部同框人物按同等大小分层",
                 {"kind": "layer", "src": host_layer["src"], "crop": host_layer["crop"], "face": host}, measured)
 
-    def ai_scene(self):
-        clock.route("ai_scene")
-        scene_png = os.path.join(self.out, "gen-scene.png")
-        res = generate(self.job, "ai_scene", self.redraw.build_prompt(self.brief, "scene"), self.frame, scene_png, None)
-        if res.get("status") in ("REUSED", "AI_BACKGROUND_READY"):
-            located = host_face(self.job, scene_png, self.out, name="locate-ai_scene")   # the text keeps off her real face
-            if located is None:               # no face read in the scene: the words have nothing to keep off
-                return self.fail("ai_scene", "HOST_FACE_NOT_FOUND")
-            self.specs.append(("ai_scene", {"id": "ai_scene", "frame": scene_png, "crop": [0, 0, 1920],
-                                            **self.column.text("ai_scene", self.lines), "face": located,
-                                            "keep": []},
-                               f"整幅 AI 场景（{self.brief.get('scene_reason', '')}）", None,
-                               {"kind": "picture", "src": scene_png}, None))
-        else:
-            self.failed.append({"id": "ai_scene", "route": "ai_scene",
-                                "failure": f"IMAGE_EDIT_{res.get('reason_code')}"})
-
     def ai_sticker(self):
         clock.route("ai_sticker")
         if self.group_failed or (self.expected_people > 2 and not self.guest_layers):
@@ -912,7 +915,7 @@ class Run:
             self.failed.append({"id": "ai_sticker", "route": "ai_sticker", "failure": str(exc)})
             return
         guest_layer = self.guest_layer
-        self.specs.append(("ai_sticker", {"id": "ai_sticker", "stickers": stickers,
+        self.specs.append(("ai_sticker", {"id": "ai_sticker", "frame": self.frame, "stickers": stickers,
                                           **self.column.text("ai_sticker", self.lines), "face": face, "keep": keep},
                            f"CPA 生图画的这一刻 Q 版贴纸当{crop_mod.HOST}" + ("，嘉宾为抠图层" if guest_layer and guest_layer["src"] == self.cut_png
                                                       else "，嘉宾为同一帧的截图层（未抠图）" if guest_layer else "")
@@ -959,10 +962,13 @@ class Run:
 
     def draw(self, route, spec, note, main_emote, host_ref, guest_measured):
         """Render one candidate (no judge yet).  Returns its row."""
-        job, out = self.job, self.out
+        job = self.job
+        if route in ("cutout", "ai_sticker") and spec.get("frame") == self.frame and job.get("screenshot_spec"):
+            source = side_shot.read_frame_spec(job)
+            spec["blur_src"] = [*source.get("blur_src", []), *source.get("blur", [])]
         if job.get("style_id"):                # an explicit pin only (skill: spec style_id); the lane sends none
             spec["style_id"] = job["style_id"]
-        uses = {"cutout": ["cutout"], "ai_sticker": ["ai_sticker", "cutout"], "ai_scene": ["ai_scene"]}.get(route, [])
+        uses = {"cutout": ["cutout"], "ai_sticker": ["ai_sticker", "cutout"]}.get(route, [])
         row = {"id": route, "route": route, "note": note, "main_emote": main_emote, "spec": spec,
                "generation": {k: GENERATIONS[k] for k in uses
                               if k in GENERATIONS and (k == route or f"gen-{k}.png" in json.dumps(spec))}}
@@ -973,12 +979,10 @@ class Run:
         pack.row_facts(self, route, row)
         started = time.monotonic()
         clock.route(route)
-        original = json.loads(json.dumps(spec))       # before the text plan: the banded retry starts from it
         plan = None
         with clock.phase("layout"):
             style, ink = self.text_ink(spec)         # size line 1 before rendering, from where the face really sits
-            row["background"] = background.choose(self.renderer, spec, style, route, job)   # pastel routes only (None: a frame)
-            if spec.get("layout") == "top":          # the strip above the face is sized here; other layouts by the renderer
+            if spec.get("layout") == "top" and not spec.get("free_text_zones"):          # the strip above the face is sized here; other layouts by the renderer
                 plan = text_fit.plan_text(ink, len(spec["lines"]), spec["face"][1], style, self.rules)
                 text_fit.apply_plan(spec, plan)
         err = io.StringIO()
@@ -988,13 +992,6 @@ class Run:
                                                            recent_style_ids=job.get("recent_style_ids") or (),
                                                            content_sha256=job.get("content_sha256"))
         except SystemExit as exc:
-            banded = (route == "screenshot" and not self.pack and spec.get("layout") == "top" and not spec.get("band")
-                      and band.banded_spec(original, text_fit.need_face_top(ink, len(spec["lines"]), self.rules,
-                                                                            self.rules["punch_floor_px"]),
-                                           os.path.join(out, "frame-band.png")))
-            if banded:                     # the top template's words do not fit: the picture lowered for them, not dropped
-                return self.draw(route, banded, note + "；字放不下：整幅截图缩小放下方，上方同画面虚化出字区",
-                                 main_emote, host_ref, band.moved_any(guest_measured, banded["band"]["scale"]))
             row.update(status="RENDER_FAILED", failure=f"RENDER_REFUSED: {exc}")
             return row
         path = os.path.join(self.images, f"{route}.png")
@@ -1052,9 +1049,8 @@ class Run:
                 "stroke": rec[-1].get("stroke"), "style_selection": selection,
                 "host_side": self.sides.get(spec.get("id")) or (
                     self.host_side if composed and guest_measured else ("right" if self.host_right else "left")),
-                "composition": ("peers_equal" if composed and guest_measured else
-                                "layers" if composed else "picture_band" if spec.get("band") else spec.get("composition", "picture")),
-                "band": spec.get("band")}
+                "composition": spec.get("composition") or ("peers_equal" if composed and guest_measured else
+                                "layers" if composed else spec.get("composition", "picture"))}
 
 
 def main(argv):
@@ -1063,14 +1059,12 @@ def main(argv):
     run = Run(job)
     if "screenshot" in run.routes:
         cover_compose.compose(run, "screenshot", run.screenshot)
-    if (job.get("emote") or (run.pack and job.get("host_asset"))) and "emote" in run.routes:
+    if job.get("emote") and not run.pack and "emote" in run.routes:
         cover_compose.compose(run, "emote", lambda: run.emote(job.get("emote")))
     if "cutout" in run.routes:
         cover_compose.compose(run, "cutout", run.cutout)
     elif "ai_sticker" in run.routes:
         run.cutout()                  # only the guest layers the sticker reuses (no candidate, no template)
-    if "ai_scene" in run.routes:
-        cover_compose.compose(run, "ai_scene", run.ai_scene)
     if "ai_sticker" in run.routes:
         cover_compose.compose(run, "ai_sticker", run.ai_sticker)
     rows = list(run.failed) + run.rows

@@ -33,7 +33,7 @@ class Cpa:
     def __init__(self, answers, rc=0):
         self.answers, self.rc, self.asked = answers, rc, []
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
         self.asked.append({"call_id": call_id, "prompt": prompt_text, "effort": effort})
         answer = {"anchors": []} if call_id == "guest-identity" else self.answers    # step 4 names the guests: no citation
         return {"call_id": call_id, "model": model, "effort": effort, "rc": self.rc, "elapsed_s": 0.1,

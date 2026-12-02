@@ -15,7 +15,7 @@ from src.autoslice.manual_lane.step3_doubts import evidence_extra
 class ProvenanceCpa(IdCpa):
     """Inspect the actual ordinary-path input before returning a separated answer."""
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
         if call_id == "review-c":
             return {"call_id": call_id, "rc": 0, "elapsed_s": 0.1,
                     "response_text": '{"suspicious": []}', "stderr_tail": ""}

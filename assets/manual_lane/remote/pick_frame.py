@@ -55,10 +55,23 @@ def _models():
         sys.path.insert(0, os.environ.get("MANUAL_LANE_REMOTE_REPO") or os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
         from src.autoslice.manual_lane.lane_rules import rules
         sec = rules("cpa")
+        tp = {}
+        try:
+            tp = rules("title_pipeline")
+        except KeyError:
+            tp = {}
+        env_pg = os.environ.get("MANUAL_LANE_TITLE_PURE_GEMINI", "").strip().lower()
+        pg_on = True if env_pg in {"1", "true", "yes", "on"} else (False if env_pg in {"0", "false", "no", "off"} else bool(tp.get("pure_gemini")))
         if "MANUAL_LANE_VISION_MODEL" not in os.environ:
-            primary = str(sec.get("vision_model") or sec.get("model") or primary)
+            if pg_on and tp.get("cover_vision_model"):
+                primary = str(tp["cover_vision_model"])
+            else:
+                primary = str(sec.get("vision_model") or sec.get("model") or primary)
         if fallback is None:
-            fallback = str(sec.get("fallback_model") or "")
+            if pg_on and tp.get("cover_vision_fallback_model"):
+                fallback = str(tp["cover_vision_fallback_model"])
+            else:
+                fallback = str(sec.get("fallback_model") or "")
         efforts = sec.get("fallback_efforts")
         if isinstance(efforts, dict):
             effort = str(efforts.get("low") or "low")
@@ -329,7 +342,8 @@ def ask(base, key, image_b64, question, max_tokens=64, kind="clean", t=None):
     quota_reason = None
     try:
         try:
-            payload = _send_vision(base, key, MODEL, "low", image_b64, question, max_tokens)
+            prim_tokens = max(max_tokens, FALLBACK_MIN_TOKENS) if "gemini" in MODEL.lower() else max_tokens
+            payload = _send_vision(base, key, MODEL, "low", image_b64, question, prim_tokens)
             quota = _definite_quota_error(payload.get("error")) if isinstance(payload, dict) else None
             if quota:
                 quota_reason = f"200 {quota}"
