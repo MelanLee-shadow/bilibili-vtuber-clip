@@ -48,21 +48,25 @@ def test_sanitized_env_and_runuser_wrapping(tmp_path: Path):
     env = agy_cli.sanitized_env({"PATH": "/usr/bin", "CPA_API_KEY": "secret", "CPA_BASE_URL": "https://x"})
     assert env == {"PATH": "/usr/bin"}
 
-    cmd_root = agy_cli.build_agy_command("/home/user/.local/bin/agy", ["-p", "hi"], euid=0)
+    # The login and its home come from the binary's own path (/home/<login>/...), the same way agy_cli derives them,
+    # so the test holds wherever the media host's home is written differently (the public export renames it).
+    agy_bin = Path("/home/user/.local/bin/agy")
+    login = agy_bin.parts[2]
+    cmd_root = agy_cli.build_agy_command(str(agy_bin), ["-p", "hi"], euid=0)
     assert cmd_root[:8] == [
         "runuser",
         "-u",
-        "ubuntu",
+        login,
         "--",
         "env",
-        "HOME=/home/user",
-        "USER=ubuntu",
-        "LOGNAME=ubuntu",
+        f"HOME={agy_bin.parents[2]}",
+        f"USER={login}",
+        f"LOGNAME={login}",
     ]
-    assert cmd_root[8:] == ["/home/user/.local/bin/agy", "-p", "hi"]
+    assert cmd_root[8:] == [str(agy_bin), "-p", "hi"]
 
-    cmd_user = agy_cli.build_agy_command("/home/user/.local/bin/agy", ["-p", "hi"], euid=1000)
-    assert cmd_user == ["/home/user/.local/bin/agy", "-p", "hi"]
+    cmd_user = agy_cli.build_agy_command(str(agy_bin), ["-p", "hi"], euid=1000)
+    assert cmd_user == [str(agy_bin), "-p", "hi"]
 
 
 def test_agy_text_cli_success_reuse_oversize_and_quota_cooldown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -162,6 +166,7 @@ def test_agy_text_cli_success_reuse_oversize_and_quota_cooldown(tmp_path: Path, 
 
 
 def test_ssh_cpa_judge_wraps_gemini_with_agy_first_and_keeps_gpt_untouched(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("MANUAL_LANE_AGY_FIRST", "1")   # the conftest guard turns the route off by default
     monkeypatch.setattr(adapters, "_ssh", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("no real ssh")))
 
     class Remote:
@@ -358,6 +363,7 @@ def test_text_judge_agy_quota_falls_back_to_cpa_answer_then_skips_agy(tmp_path: 
 
     fake, count = _fake_agy(tmp_path, stdout=REAL_QUOTA_STDOUT, rc=3)
     state_dir = tmp_path / "agy-state"
+    monkeypatch.setenv("MANUAL_LANE_AGY_FIRST", "1")
     monkeypatch.setenv("MANUAL_LANE_AGY_BIN", str(fake))
     monkeypatch.setenv("MANUAL_LANE_AGY_STATE_DIR", str(state_dir))
     monkeypatch.setattr(adapters, "REMOTE_SYSTEM_PY", sys.executable)
@@ -506,6 +512,7 @@ def test_text_model_fallback_comes_only_after_every_channel_of_the_model(tmp_pat
     model, effort, _tok, _note = _cpa_settings_of("title-blind-read")
     assert model == "gemini-4-hydrogen"
     log = tmp_path / "order.log"
+    monkeypatch.setenv("MANUAL_LANE_AGY_FIRST", "1")
     monkeypatch.setenv("MANUAL_LANE_AGY_BIN", str(_logging_agy(tmp_path, log)))
     monkeypatch.setenv("MANUAL_LANE_AGY_STATE_DIR", str(tmp_path / "agy-state"))
     monkeypatch.setattr(adapters, "REMOTE_SYSTEM_PY", sys.executable)
@@ -594,3 +601,90 @@ def test_cover_model_fallback_comes_only_after_every_channel_of_the_model(tmp_pa
     assert order == ["agy gemini-4-neon", "cpa gemini-4-neon", "agy gemini-4-hydrogen"]
     assert [(c["model"], c["transport"], c["rc"], c["fallback_from"]) for c in calls2] == [
         ("gemini-4-hydrogen", "agy_cli", 0, "gemini-4-neon")]
+
+
+def test_pick_frame_asks_each_model_on_antigravity_before_cpa(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """pick_frame.ask (cover frames, speaker frames, banner): Antigravity Neon -> CPA Neon; only a definite CPA quota
+    refusal moves to the fallback model, which again asks Antigravity before CPA.  An Antigravity answer is recorded
+    with transport agy_cli and carried into the step's cpa records."""
+    import base64
+    import io
+    import urllib.error
+
+    from PIL import Image
+
+    from src.autoslice.manual_lane.step_io import vision_cpa_event
+
+    sys.path.insert(0, str(REMOTE_DIR))
+    pf = _load("pick_frame")
+    agy_cli = _load("agy_cli")
+    monkeypatch.setenv("MANUAL_LANE_AGY_FIRST", "1")
+    monkeypatch.setattr(pf, "_load_agy_cli", lambda: agy_cli)
+    monkeypatch.setattr(pf, "MODEL", "gemini-4-neon")
+    monkeypatch.setattr(pf, "FALLBACK_MODEL", "gemini-4-hydrogen")
+    monkeypatch.setattr(pf, "FALLBACK_EFFORT", "low")
+    order: list[str] = []
+    agy_answers: dict[str, str] = {}
+    seen_images: list[tuple[int, int]] = []
+
+    def ask_vision(_q, images, model, *, effort, timeout):
+        order.append(f"agy {model}")
+        (path, width), = images
+        with Image.open(path) as im:
+            seen_images.append(im.size)
+        assert width == 0                       # the frame as pick_frame sized it, not resized again
+        if model in agy_answers:
+            return agy_answers[model], {"agy_model": f"{model}-{effort}", "usage": {}}
+        raise agy_cli.AgyFallbackError("quota", "Individual quota reached")
+
+    def send(_base, _key, model, _effort, _image, _question, _max):
+        order.append(f"cpa {model}")
+        if model == "gemini-4-neon":
+            raise urllib.error.HTTPError("https://cpa.invalid", 403, "quota", {}, io.BytesIO(json.dumps(
+                {"error": {"code": "insufficient_user_quota", "type": "permission_error"}}).encode()))
+        return {"status": "completed", "output_text": "CPA_HYDROGEN",
+                "output": [{"type": "message", "status": "completed", "content": [{"text": "CPA_HYDROGEN"}]}]}
+
+    monkeypatch.setattr(agy_cli, "ask_vision", ask_vision)
+    monkeypatch.setattr(pf, "_send_vision", send)
+    buf = io.BytesIO()
+    Image.new("RGB", (320, 180), (9, 9, 9)).save(buf, format="JPEG")
+    image_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    pf.CALLS.clear()
+    assert pf.ask("https://cpa.invalid/v1", "k", image_b64, "干净吗？") == "CPA_HYDROGEN"
+    assert order == ["agy gemini-4-neon", "cpa gemini-4-neon", "agy gemini-4-hydrogen", "cpa gemini-4-hydrogen"]
+    assert seen_images == [(320, 180), (320, 180)]
+    assert pf.CALLS[-1]["model"] == "gemini-4-hydrogen" and pf.CALLS[-1]["fallback_from"] == "gemini-4-neon"
+    assert "transport" not in pf.CALLS[-1]
+
+    order.clear()
+    agy_answers["gemini-4-hydrogen"] = "AGY_HYDROGEN"
+    assert pf.ask("https://cpa.invalid/v1", "k", image_b64, "干净吗？") == "AGY_HYDROGEN"
+    assert order == ["agy gemini-4-neon", "cpa gemini-4-neon", "agy gemini-4-hydrogen"]
+    call = pf.CALLS[-1]
+    assert (call["model"], call["transport"], call["rc"], call["fallback_from"]) == (
+        "gemini-4-hydrogen", "agy_cli", 0, "gemini-4-neon")
+
+    order.clear()
+    agy_answers["gemini-4-neon"] = "AGY_NEON"
+    assert pf.ask("https://cpa.invalid/v1", "k", image_b64, "干净吗？") == "AGY_NEON"
+    assert order == ["agy gemini-4-neon"]                   # Antigravity answered: no CPA request
+    event = vision_cpa_event("cover-vision-r1-1-clean", pf.CALLS[-1])
+    assert event["transport"] == "agy_cli" and event["agy_model"] == "gemini-4-neon-low"
+    assert event["model"] == "gemini-4-neon" and "fallback_from" not in event
+
+
+def test_cover_frame_line_says_how_many_calls_antigravity_answered(tmp_path: Path):
+    from src.autoslice.manual_lane import step6_cover
+    from tests.manual_lane.fakes import FakeRemote, make_ctx
+
+    ctx = make_ctx(tmp_path / "c", remote=FakeRemote(), cpa=None)
+    (ctx.clip_dir / "cover").mkdir(parents=True)
+    (ctx.clip_dir / "cover/frames.json").write_text(json.dumps({"calls": [
+        {"kind": "clean", "t": 1.0, "model": "gemini-4-neon", "rc": 0, "transport": "agy_cli"},
+        {"kind": "clean", "t": 2.0, "model": "gemini-4-neon", "rc": 0},
+        {"kind": "boxes", "t": 1.0, "model": "gemini-4-neon", "rc": 0, "transport": "agy_cli"}]}), encoding="utf-8")
+    records, line = step6_cover.cover_vision_calls(ctx, 1)
+    assert [r.get("transport") for r in records] == ["agy_cli", None, "agy_cli"]
+    assert "Antigravity 2 次（不付费），CPA 视觉 1 次（付费）" in line

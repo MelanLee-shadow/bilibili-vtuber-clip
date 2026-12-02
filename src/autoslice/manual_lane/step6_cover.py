@@ -52,8 +52,8 @@ from .step6_cover_types import (
     RecentCovers as RecentCovers,
 )
 from .step_io import (CpaVisionUnavailable, REMOTE_TOOLS, _ask_cpa, _clip, _cpa_ok, _local, _log, _other_live, _render,
-                      _run_remote, _write_atomic, linked_session, raise_if_vision_unavailable, superseded,
-                      vision_cpa_event, vision_models)
+                      _run_remote, _write_atomic, linked_session, put_pick_frame, raise_if_vision_unavailable,
+                      superseded, vision_cpa_event, vision_models, vision_route)
 
 if TYPE_CHECKING:
     from src.autoslice.cpa_gemini_client import JsonValue
@@ -347,7 +347,7 @@ def _pick_cover_frame(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[st
     if reuse:   # the record was written by the media host's root script: replaced, never rewritten in place
         _write_atomic(local, json.dumps(earlier := earlier | {"reused": True}, ensure_ascii=False, indent=1))
         return _frame_choice(earlier, t0, times, reused=True)
-    ctx.adapters.remote.put(REMOTE_TOOLS / "pick_frame.py", f"{rd}/cover/pick_frame.py")
+    put_pick_frame(ctx, f"{rd}/cover")
     local_avoid = _local(ctx, "cover/avoid.json")
     local_avoid.write_text(json.dumps(avoid, ensure_ascii=False, indent=1), encoding="utf-8")
     ctx.adapters.remote.put(local_avoid, f"{rd}/cover/avoid.json")
@@ -463,7 +463,7 @@ def cover_vision_calls(ctx: Ctx, round_no: int) -> tuple[list[CpaEvent], str]:
     records = [vision_cpa_event(f"cover-vision-r{round_no}-{i}-{c.get('kind')}", c, vision_model)
                for i, c in enumerate(calls, 1)]
     kinds = {k: sum(1 for c in calls if str(c.get("kind") or "").startswith(k)) for k in ("clean", "boxes", "action")}
-    return records, (f"封面看图调用 {len(calls)} 次（找动作 {kinds['action']}，判帧 {kinds['clean']}，取框 {kinds['boxes']}；CPA 视觉，付费"
+    return records, (f"封面看图调用 {len(calls)} 次（找动作 {kinds['action']}，判帧 {kinds['clean']}，取框 {kinds['boxes']}；{vision_route(calls)}"
                      + ("；按 frames.json 的判帧记录推算" if estimated else "") + "）")
 
 
