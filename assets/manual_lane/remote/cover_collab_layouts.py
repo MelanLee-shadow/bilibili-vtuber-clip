@@ -15,7 +15,7 @@ def portrait_crop_box(face, clean_rects, diameter, face_floor_px=270):
     """Square crop `(x0, y0, x1, y1, used_clean)` for `portrait`, constrained inside `clean_rects` when given."""
     fx0, fy0, fx1, fy1 = face
     fw, fh = fx1 - fx0, fy1 - fy0
-    side_target = max(fh / 0.46, fw / 0.84)
+    side_target = max(fh / 0.58, math.hypot(fw, fh) * 1.04)
     cx, cy = (fx0 + fx1) / 2, (fy0 + fy1) / 2
     if not clean_rects:
         x0, y0 = cx - side_target / 2, cy - side_target * 0.51
@@ -65,129 +65,106 @@ def portrait_crop_box(face, clean_rects, diameter, face_floor_px=270):
     raise ValueError("COLLAB_CLEAN_CROP_TOO_SMALL")
 
 
-def portrait(canvas, person, center, diameter, colour, face_floor_px=270):
+def portrait(canvas, person, center, diameter, face_floor_px=270, renderer=None):
     """Paste a round portrait, retaining the measured face and returning its box on the canvas."""
     fx0, fy0, fx1, fy1 = person["face"]
-    cx0, cy0, cx1, cy1, used_clean = portrait_crop_box(person["face"], person.get("clean_rects"), diameter, face_floor_px)
-    if used_clean is not None:
-        person["clean_used"] = used_clean
+    clean = person.get("clean_rects")
+    try:
+        cx0, cy0, cx1, cy1, used = portrait_crop_box(person["face"], clean, diameter, face_floor_px)
+    except ValueError:
+        # A neighbouring guest can leave enough room for the face, but not a square.
+        # Make only the part outside the clean strip transparent over the real scene.
+        if not clean:
+            raise
+        used = person["clean_used"]
+        cx0, cy0, cx1, cy1, _ = portrait_crop_box(person["face"], None, diameter, face_floor_px)
+    if used:
+        person["clean_used"] = used
     with Image.open(person["src"]) as original:
-        image = original.convert("RGBA")
-        # PIL's crop may extend beyond a source edge when clean_rects is None: transparent in the round badge.
-        crop = image.crop((cx0, cy0, cx1, cy1))
+        image = renderer.cutout(original, person["cutout"]) if renderer else original.convert("RGBA")
+        if used:
+            left, top, _, _ = used
+            crop = image.crop(tuple(used)).crop((cx0 - left, cy0 - top, cx1 - left, cy1 - top))
+        else:
+            crop = image.crop((cx0, cy0, cx1, cy1))
     side_x, side_y = crop.size
     crop = crop.resize((diameter, diameter), Image.Resampling.LANCZOS)
     x, y = round(center[0] - diameter / 2), round(center[1] - diameter / 2)
-    ring = ImageDraw.Draw(canvas)
-    ring.ellipse((x - 9, y - 9, x + diameter + 9, y + diameter + 9), fill="white")
-    badge = Image.new("RGBA", (diameter, diameter), colour)
-    badge.alpha_composite(crop)
     mask = Image.new("L", (diameter, diameter), 0)
     ImageDraw.Draw(mask).ellipse((0, 0, diameter - 1, diameter - 1), fill=255)
-    canvas.paste(badge, (x, y), mask)
+    crop.putalpha(ImageChops.multiply(mask, crop.getchannel("A")))
+    canvas.alpha_composite(crop, (x, y))
     return [round(x + (fx0 - cx0) * diameter / side_x),
             round(y + (fy0 - cy0) * diameter / side_y),
             round(x + (fx1 - cx0) * diameter / side_x),
             round(y + (fy1 - cy0) * diameter / side_y)]
 
 
-def frame_background(host, face_x, face_top, face_height, blur, visible_w=W):
-    """Place the real frame by the host's measured face; extend exposed edges with the same frame blurred."""
+def frame_background(host, face_x, face_top, face_height, blur):
+    """Fill the canvas with a real window of the clip and retain the measured host in her slot."""
     with Image.open(host["src"]) as image:
         source = image.convert("RGB")
     face = host["face"]
-    scale = face_height / (face[3] - face[1])
-    cleans = host.get("clean_rects")
-    cx0, cy0, cx1, cy1 = 0, 0, source.width, source.height
-    dx = face_x - (face[0] + face[2]) * scale / 2
-    dy = face_top - face[1] * scale
-    if cleans:
-        chosen = None
-        for cand in cleans:
-            rx0, ry0, rx1, ry1 = cand
-            if (rx1 - rx0) * scale < visible_w:
-                continue
-            cand_dx = min(max(dx, visible_w - rx1 * scale), -rx0 * scale)
-            cand_dy = max(dy, H - ry1 * scale)
-            placed_x0, placed_x1 = cand_dx + face[0] * scale, cand_dx + face[2] * scale
-            placed_y0, placed_y1 = cand_dy + face[1] * scale, cand_dy + face[3] * scale
-            if placed_x0 >= 30 and placed_x1 <= visible_w - 30 and placed_y0 >= face_top - 1 and placed_y1 <= H + 1:
-                chosen = (cand, cand_dx, cand_dy)
-                break
-        if chosen is None:
-            raise ValueError("COLLAB_CLEAN_CROP_TOO_SMALL")
-        (cx0, cy0, cx1, cy1), dx, dy = chosen
-        host["clean_used"] = [cx0, cy0, cx1, cy1]
-        source = source.crop((cx0, cy0, cx1, cy1))
-        blur = [[b[0] - cx0, b[1] - cy0, b[2] - cx0, b[3] - cy0] for b in blur or []]
-        blur = [b for b in blur if b[0] < source.width and b[2] > 0 and b[1] < source.height and b[3] > 0]
+    bounds = (host.get("clean_rects") or [[0, 0, source.width, source.height]])[0]
+    left, top, right, bottom = bounds
+    fh = face[3] - face[1]
+    if host.get("clean_rects"):
+        host["clean_used"] = bounds
     for box in blur or []:
         mask = Image.new("L", source.size, 0)
         ImageDraw.Draw(mask).rectangle(tuple(box), fill=255)
         source = Image.composite(source.filter(ImageFilter.GaussianBlur(22)), source,
                                  mask.filter(ImageFilter.GaussianBlur(30)))
     source = ImageEnhance.Color(source).enhance(1.10)
-    dx_local = dx + cx0 * scale
-    dy_local = dy + cy0 * scale
-    base = ImageOps.fit(source, (W, H)).filter(ImageFilter.GaussianBlur(40)).convert("RGBA")
-    transformed = source.convert("RGBA").transform((W, H), Image.Transform.AFFINE,
-        (1 / scale, 0, -dx_local / scale, 0, 1 / scale, -dy_local / scale), Image.Resampling.BICUBIC)
-    # When the frame is shifted down to make room for words, feather its boundary into its own blurred extension.
-    alpha = transformed.getchannel("A").filter(ImageFilter.GaussianBlur(28))
-    if dy_local > 0:
-        fade = Image.new("L", (W, H), 255)
-        ImageDraw.Draw(fade).rectangle((0, 0, W, round(dy_local)), fill=0)
-        fade.paste(Image.linear_gradient("L").resize((W, 150)), (0, round(dy_local)))
-        alpha = ImageChops.multiply(alpha, fade)
-    transformed.putalpha(alpha)
-    base.alpha_composite(transformed)
-    placed = [round(dx + face[0] * scale), round(dy + face[1] * scale),
-              round(dx + face[2] * scale), round(dy + face[3] * scale)]
-    return base, placed
+    mid = (face[0] + face[2]) / 2
+    scale = max(face_height / fh, face_x / max(1, mid - left), (W - face_x) / max(1, right - mid),
+                face_top / max(1, face[1] - top), (H - face_top) / max(1, bottom - face[1]))
+    target_height = scale * fh
+    # A natural window preserves the source perspective. Reserve the text area and the whole jaw.
+    max_height = (H - face_top - 70) if face_top > H / 2 else face_height * 1.12
+    if target_height <= max_height:
+        x, y = mid - face_x / scale, face[1] - face_top / scale
+        window = (max(left, x), max(top, y), min(right, x + W / scale), min(bottom, y + H / scale))
+        canvas = source.resize((W, H), Image.Resampling.LANCZOS, window)
+        placed = [round((v - (y if i % 2 else x)) * scale) for i, v in enumerate(face)]
+        return canvas.convert("RGBA"), placed
+
+    # A displaced portrait uses only pixels of this stream. Pick the largest real patch of
+    # scenery clear of the host's head, so the foreground portrait does not duplicate her face.
+    regions = [(left, top, face[0], bottom), (face[2], top, right, bottom),
+               (left, top, right, face[1]), (left, face[3], right, bottom)]
+    region = max(regions, key=lambda r: min((r[2]-r[0])/W, (r[3]-r[1])/H))
+    if region[2] <= region[0] or region[3] <= region[1]:
+        raise ValueError("COLLAB_CLEAN_CROP_TOO_SMALL")
+    scene = source.crop(region)
+    canvas = ImageOps.fit(scene, (W, H), method=Image.Resampling.LANCZOS).convert("RGBA")
+    diameter = _equal_diameter(host, face_height)
+    placed = portrait(canvas, host, (face_x, face_top + face_height/2), diameter)
+    return canvas, placed
+
+
+def _equal_diameter(person, face_height):
+    face = person["face"]
+    _, top, _, bottom, _ = portrait_crop_box(face, None, 1)
+    return round(face_height * (bottom - top) / (face[3] - face[1]))
 
 
 def build(run, route, host, family, blur):
-    """Return (path, faces, grounds, row) for a supported free scene; refuse if its prerequisites are absent."""
-    guests = list(run.pack)
-    if len(guests) not in ((1, 2) if family == "dialogue" else (2,)):
+    """Place the measured people on the same live scene, with each anchored line clear of the faces."""
+    guests = run.pack
+    if family not in ("portraits", "stacked"):
+        raise ValueError("UNKNOWN_GAME_PORTRAIT_LAYOUT")
+    if len(guests) != 2:
         raise ValueError("COLLAB_LAYOUT_REQUIRES_TWO_GUESTS")
-    row = list(run.row)
-    people = {run.host_name: dict(host, name=run.host_name), **{g["name"]: g for g in guests}}
-    colours = ("#dceeff", "#f9dfed", "#fff0c8")
-    face_floor_px = round(run.rules["face_floor_frac"] * H)
-    if family == "dialogue":
-        canvas = run.renderer.pastel({"bg": ["#dceeff", "#fce4ef"]}).convert("RGBA")
-        draw = ImageDraw.Draw(canvas)
-        for top, bottom in ((24, 185), (180, 390)):
-            # A dark card supports the renderer's light text and its white outline as well as darker outlined type.
-            draw.rounded_rectangle((175, top, 1745, bottom), radius=42, fill=(48, 53, 79, 235))
-        centres = (600, 1320) if len(row) == 2 else (320, 960, 1600)
-        faces = {name: portrait(canvas, people[name], (x, 760), 620, colours[i],
-                                face_floor_px if name == run.host_name else 120)
-                 for i, (name, x) in enumerate(zip(row, centres, strict=True))}
-        if people[run.host_name].get("clean_used"):
-            host["clean_used"] = people[run.host_name]["clean_used"]
+    if host["kind"] == "frame":
+        canvas, hf = frame_background(host, 720, 570, 310, blur)
     else:
-        if host["kind"] != "frame":
-            raise ValueError("COLLAB_LAYOUT_REQUIRES_SCREENSHOT")
-        words = run.rules["face_top_default_px"]
-        # The top two lines use the normal renderer; all faces stay below its measured text zone.
-        face_top = max(600, words)
-        # Leave room on the right for the second guest; the crop also avoids copying more of a busy stream sidebar.
-        visible_w = 1250 if family == "stacked" else W
-        canvas, host_face = frame_background(host, 660 if family == "portraits" else 710, face_top, 380, blur,
-                                             visible_w=visible_w)
-        faces = {run.host_name: host_face}
-        if family == "stacked":
-            panel = run.renderer.pastel({"bg": ["#f1e5ff", "#dceeff"]}).convert("RGBA")
-            canvas.paste(panel.crop((1250, 0, W, H)), (1250, 0))
-            placements = ((1550, 650), (1550, 930))
-        elif family == "portraits":
-            placements = ((230, 865), (1690, 865))
-        else:
-            raise ValueError("COLLAB_LAYOUT_UNKNOWN")
-        for i, (guest, center) in enumerate(zip(guests, placements, strict=True)):
-            faces[guest["name"]] = portrait(canvas, guest, center, 280 if family == "stacked" else 340, colours[i + 1], 120)
+        canvas = run.renderer.background({"frame":run.frame, "blur_src":blur or []})
+        hf = portrait(canvas, host, (720, 725), _equal_diameter(host, 310), renderer=run.renderer)
+    faces = {run.host_name: hf}
+    for i, guest in enumerate(guests):
+        center, diameter = ((1570, 636 + 278*i), 278) if family=="stacked" else ((220 + i*1480, 845), 340)
+        faces[guest["name"]] = portrait(canvas, guest, center, diameter)
     out = os.path.join(run.out, f"{route}.{family}.png")
     canvas.convert("RGB").save(out)
-    return out, faces, {}, row
+    return out, faces, sorted(faces, key=lambda name: faces[name][0])

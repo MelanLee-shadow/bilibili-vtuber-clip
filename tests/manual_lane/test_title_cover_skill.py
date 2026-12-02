@@ -158,7 +158,7 @@ def test_cover_spec_blurs_the_danmaku_strip(tmp_path):
                                                     ["李豆沙", "雾深Girimi"])], frames={"chosen": 12.0, "checked": []})
     assert si.step6_title_cover(ctx).ok
     spec = json.loads(remote.files[f"{RD}/cover/spec.json"].decode("utf-8"))
-    assert spec["blur"] == [[1700, 700, 1830, 1060]]      # the fixed strip, minus the host body (not the old wide box)
+    assert spec["blur_src"] == [[1700, 700, 1830, 1060]]      # the fixed strip, minus the host body (not the old wide box)
 
 
 def test_the_cover_frame_chosen_by_cpa_vision_is_the_one_rendered(tmp_path):

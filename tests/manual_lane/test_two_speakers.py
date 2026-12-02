@@ -38,7 +38,7 @@ def _remote_with_chunks(host_probs, listen_records_by_label=None, scripts=None):
 
 
 class TwoCpa(IdCpa):
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
         if call_id == "review-c":
             self.prompts.append(prompt_text)
             return {"call_id": call_id, "model": model, "effort": effort, "rc": 0, "elapsed_s": 0.1,

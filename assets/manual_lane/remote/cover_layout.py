@@ -157,6 +157,10 @@ class Composition:
         """place_solo in this template: the template's face height, centre and top for a person alone; as it always was
         for a person beside a guest or a fixed second sticker (the words still change with the template)."""
         fr = (self.template or {}).get("framing") or {}
+        if route == "emote" and not guest and not self.free() and centre_frac is None and getattr(run, "host_box", None):
+            # Lay the official emote beside the live host, leaving her expression and setting visible.
+            centre_frac = 0.24 if sum(run.host_box[::2]) >= FRAME_W else 0.76
+            return place_solo(layer, face, run.renderer, self.rules, need_top, host_side, centre_frac, 0.28)
         if guest or not self.free():
             return place_solo(layer, face, run.renderer, self.rules, need_top, host_side, centre_frac, fr.get("face_frac"))
         top = None if fr.get("face_top_frac") is None else fr["face_top_frac"] * FRAME_H
@@ -171,8 +175,6 @@ class Composition:
         if t is None:
             return {"layout": layout, "lines": lines}
         out = {"layout": t["text"], "lines": [dict(r) for r in self.rows] if t["rows"] == "column" else lines}
-        if t["text"] == "bottom":
-            out["banner"] = True
         return out
 
     def record(self):

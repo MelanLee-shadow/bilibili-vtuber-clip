@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 import time
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -103,7 +103,6 @@ def skill_install_advice() -> str:
               f"（{SKILL_PIN.relative_to(REPO_ROOT)}）" if SKILL_PIN.is_file() else "本仓库没有钉技能提交")
     return (f"先装新版 {lane.cover_skill_name} 技能：装到 profile 配的 cover_skill_scripts {lane.cover_skill_configured}"
             f"（现在解析到 {root}，{installed}）；{pinned}")
-COVER_RECENT_BACKGROUNDS = rules("cover")["background_recent_covers"]   # lane_rules cover.background_recent_covers (source there)
 COVER_FONT_REMOTE = layout().cover_font   # the cover font on the media host
 # The skill renderer draws a Latin word with a lowercase a in this font (锐字真言体's a is a single-storey ɑ: "awawa"
 # read "qwqwq"), found beside the cover font; the channel's committed copy (OFL) is sent there with every cover.
@@ -112,8 +111,9 @@ COVER_FACE_BOX = [560, 150, 1360, 850]
 
 
 def cover_line_limits() -> tuple[int, int]:
-    """(first line, punchline) most characters the cover text may have, from lane_rules `cover` (derived there from the
-    feed-safe width and the text sizes the renderer must reach), so the title step holds them before anything is rendered."""
+    """(first line, punchline) most characters the cover text may have, from lane_rules `cover`: the skill renderer's
+    own per-line cap (skill section 5 and render_cover.py's _check_lines, source there), so the writer and every
+    rewrite hold it and nothing within it is shortened for the layout."""
     cover = rules("cover")
     return cover["first_line_max_chars"], cover["punch_line_max_chars"]
 
@@ -483,7 +483,7 @@ def _compilation_context(ctx: Ctx) -> str:
 def _cover_brief(ctx: Ctx, cues: Sequence[SrtCue], title: str, cover_lines: Sequence[str],
                  names: Sequence[str]) -> CoverBrief:
     """One CPA text call: what the generated layers draw (expression, action), the hook quotes for the emote pick,
-    and whether the story needs a scene (70-cover: ai_scene only with a reason).  Returns the brief with `_cpa` (its
+    and short rows of cover text.  Returns the brief with `_cpa` (its
     record) and, on failure, `_failed` / `_detail`."""
     cover_rules = rules("cover")
     record = _ask_cpa(ctx, "cover-brief", _render("cover_brief.md", title=title, lines=" / ".join(cover_lines),
@@ -501,12 +501,11 @@ def _cover_brief(ctx: Ctx, cues: Sequence[SrtCue], title: str, cover_lines: Sequ
         return {"_cpa": _log(record), "_failed": "CPA_RESPONSE_UNPARSEABLE", "_detail": record["file"]}
     if not isinstance(brief, dict):
         return {"_cpa": _log(record), "_failed": "CPA_RESPONSE_UNPARSEABLE", "_detail": record["file"]}
-    out = {k: brief.get(k) for k in ("quotes", "expression", "action", "scene_needed", "scene_reason", "setting", "on_fans",
+    out = {k: brief.get(k) for k in ("quotes", "expression", "action", "on_fans",
                                      "column_rows")}
     out["quotes"] = [str(q) for q in out.get("quotes") or [] if str(q).strip()]
     out["expression"] = str(out.get("expression") or "").strip() or "the emotion of the cover line"
     out["action"] = str(out.get("action") or "").strip() or "talking to the camera"
-    out["scene_needed"] = out.get("scene_needed") is True and bool(str(out.get("scene_reason") or "").strip())
     out["on_fans"] = out.get("on_fans") is True
     out["_cpa"] = _log(record)
     return cast(CoverBrief, out)
@@ -514,7 +513,7 @@ def _cover_brief(ctx: Ctx, cues: Sequence[SrtCue], title: str, cover_lines: Sequ
 
 COVER_CANDIDATES_TOOL = REMOTE_TOOLS / "cover_candidates.py"
 COVER_REDRAW = COVER_RENDERER.parent / "redraw_background.py"
-COVER_AI_ROUTES = ("cutout", "ai_sticker", "ai_scene")
+COVER_AI_ROUTES = ("cutout", "ai_sticker")
 
 
 def _lane_covers(ctx: Ctx) -> list[RecentCover]:
@@ -643,11 +642,8 @@ def cover_plan(ctx: Ctx, cover_lines: Sequence[str], brief: CoverBrief, names: S
     fans_id = str(channel.text()["fans_emote_id"])        # the sticker that stands for the audience (the channel's own)
     fans = library.get(fans_id) if brief.get("on_fans") and fans_id else None
     fans_emote: CoverEmote | None = {"id": fans_id, "hd": f"{root}/{fans.hd_file}", "mask": f"{root}/{fans.file}"} if fans else None
-    ai = "ai_scene（" + str(brief.get("scene_reason")) + "）" if brief.get("scene_needed") else "ai_sticker"
+    ai = "ai_sticker"
     rotation: CoverRotation = {"recent_style_ids": [cast(str, c["style_id"]) for c in covers if c.get("style_id")][-COVER_RECENT_STYLES:],
-                "recent_background_ids": [cast(str, c["background_id"]) for c in covers if c.get("background_id")][-COVER_RECENT_BACKGROUNDS:],
-                "session_background_ids": [cast(str, c["background_id"]) for c in covers
-                                           if c.get("background_id") and c.get("recording_date") == date],
                 "previous_host_side": covers[-1].get("host_side") if covers else None,
                 "template_history": [c.get("template_id") for c in covers],
                 "template_session_history": [c.get("template_id") for c in covers if c.get("recording_date") == date],
@@ -676,7 +672,7 @@ def cover_plan(ctx: Ctx, cover_lines: Sequence[str], brief: CoverBrief, names: S
             "brief": cast(CoverBrief, dict(brief)), "rotation": rotation, "peers": peers}
 
 
-COVER_DRAWN_ROUTES = ("ai_sticker", "ai_scene")   # the routes that draw this story's expression and action
+COVER_DRAWN_ROUTES = ("ai_sticker",)   # the routes that draw this story's expression and action
 
 
 def cover_composition_key(route: str, render: CoverRender | None, main_emote: str | None,
@@ -737,30 +733,10 @@ def cover_looks_repeated(row: CoverCandidate, plan: CoverPlan) -> bool:
     return key in list((plan.get("rotation") or {}).get("session_compositions") or [])
 
 
-def cover_stages(plan: CoverPlan, lost: Collection[str]) -> list[list[str]]:
-    """The cover's two stages, cheapest first (the channel's request; requirements §6:
-    封面先用免费候选，不合格才出1张AI图; 11-14 U341: 片中有经典动作优先截它).
-
-    1. the pictures that cost no image generation: the live screenshot and the official emote (vision readings only);
-    2. only when none of them is eligible with a thumbnail that passes: ONE generated picture -- the scene when the story
-       needs one; else, when two equals share the frame (U158: 两人地位同等，最好两个人同样大小), the cut-out, which
-       stands both real people the same size (a sticker could do that only with a cut-out generated for its guest:
-       two pictures); else the chibi sticker (eligible on 29 of 35 lane clips 11-09..11-18, the cut-out on 16 of 42),
-       its guest, if any, the frame's own crop.
-
-    A free candidate that passes ends the search: a generated picture never outscores it, whatever the score terms say
-    (the score only orders the candidates inside a stage).  The emote is always listed: its job asks the model whether
-    a main emote fits the line, and records why not when none does.
-
-    `lost`: the guests whose pack picture has no face anybody found (the free stage's `guest_assets_dropped`; empty
-    before it ran; a picture the host cannot read has stopped the cover by then).  A scene is one generated picture of her that no pack guest can stand
-    in, and a candidate without a guest the cover can show is not eligible (cover_guests.roster_vetoes): the scene is
-    the generated picture only when no pack picture of this clip's guests is on the media host."""
+def cover_stages(plan: CoverPlan) -> list[list[str]]:
+    """Try the live frame and official emote first. Only a failed free stage needs a generated foreground."""
     equals = bool((plan.get("peers") or {}).get("peers"))
-    roster = plan.get("roster")
-    shown = [layer for layer in (roster.get("layers") if roster else None) or [] if layer["name"] not in lost]
-    scene = bool((plan.get("brief") or {}).get("scene_needed")) and not shown
-    paid = "ai_scene" if scene else "cutout" if equals else "ai_sticker"
+    paid = "cutout" if equals else "ai_sticker"
     return [["screenshot", "emote"], [paid]]
 
 
@@ -839,7 +815,7 @@ def peer_face_vetoes(row: CoverCandidate, plan: CoverPlan) -> list[str]:
     # The owner explicitly requested a large live frame with smaller guest portraits for three-person covers.
     # Two-person peer covers retain the equal-face check; the small portraits must still be measurable and visible.
     composition = (row.get("render") or {}).get("composition")
-    if expected >= 2 and composition in ("collab_portraits", "collab_stacked"):
+    if expected >= 2 and composition in ("collab_portraits", "collab_stacked", "collab_bodies"):
         return ["GUEST_PORTRAIT_TOO_SMALL"] if min(guests) < 120 else []
     heights = [host, *guests]
     out = ["GUEST_FACE_BELOW_25_PERCENT"] if min(heights[1:]) < COVER_FACE_FLOOR_PX else []
@@ -900,13 +876,37 @@ def _cover_job(ctx: Ctx, cover_lines: Sequence[str], plan: CoverPlan,
             "fallback_model": vision_models()[1], "fallback_effort": vision_models()[2],
             "content_sha256": hashlib.sha256((ctx.clip_dir / "subs/final.srt").read_bytes()).hexdigest(),
             "recent_style_ids": list((plan.get("rotation") or {}).get("recent_style_ids") or []),
-            "recent_background_ids": list((plan.get("rotation") or {}).get("recent_background_ids") or []),
-            "session_background_ids": list((plan.get("rotation") or {}).get("session_background_ids") or []),
             "session_compositions": list((plan.get("rotation") or {}).get("session_compositions") or []),
             "peers": bool((plan.get("peers") or {}).get("peers")),
             "peer_names": list((plan.get("peers") or {}).get("names") or []), "host_side": host_side, "identity": identity,
             "judge_question": _render("cover_judge.md", title=title, lines=" / ".join(cover_lines),
                                       participants=json.dumps(list(names), ensure_ascii=False), identity=identity)}
+
+
+def frame_ui_spec(boxes, blur, *, frame_size=(1920, 1080)):
+    """Crop away measured source UI. Fill a missing room bar only for the matching chat layout."""
+    measured = [list(b) for b in (boxes or {}).get("danmaku") or []]
+    bars = []
+    avoid = list(measured)
+    masks = [list(b) for b in blur]
+    room = channel.text().get("cover_room_ui")
+    if room and list(frame_size) == room["size"]:
+        x0, y0, x1, y1 = room["chat_origin"]
+        if any(x0 <= x <= x1 and y0 <= y <= y1 for x,y,_,_ in measured):
+            for bar in room["bars"]:
+                matched = [rect for rect in measured if rect[0]<bar[2] and rect[2]>bar[0]
+                           and rect[1]<bar[3] and rect[3]>bar[1]]
+                bars.extend(matched or [bar])
+                if not matched:
+                    avoid.append(bar)
+                    pieces = [bar]
+                    for face in (boxes or {}).get("face") or []:
+                        pieces = [part for piece in pieces for part in subtract_rect(piece, face)]
+                    masks.extend(pieces)
+    result = {"avoid_src": avoid, "room_bars_src": bars, "blur_src": masks}
+    if room and not bars:
+        result["room_layout"] = room
+    return result
 
 
 def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
@@ -936,14 +936,14 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
     t = frame_t if frame_t is not None else moment
     spec = {"id": "screenshot", "frame": f"{rd}/cover/frame.png", "crop": [0, 0, 1920], "layout": "auto",
             "lines": [{"text": ln} for ln in cover_lines], "face": COVER_FACE_BOX, "keep": [list(k) for k in (keep or [])],
-            "blur": [list(b) for b in (blur if blur is not None else blur_boxes(None, None, COVER_FACE_BOX))]}
+            **frame_ui_spec(boxes, blur if blur is not None else blur_boxes(None, None, COVER_FACE_BOX))}
     local_spec = _local(ctx, "cover/spec.json")
     local_spec.write_text(json.dumps(spec, ensure_ascii=False, indent=2), encoding="utf-8")
     identity = profile_asset_text("cover_identity_prompt").strip()   # the repo cover identity, one definition
-    free, paid = cover_stages(plan, lost=())          # the paid route is settled again on what the free stage found
+    free, paid = cover_stages(plan)
     routes = [*free, *paid]
     job = _cover_job(ctx, cover_lines, plan, boxes, title, names, identity, routes)
-    job["on_action"] = on_action({"route": "screenshot"}, plan, t)     # a face hidden by the move is no reason to drop it
+    job["on_action"] = on_action({"route": "screenshot"}, plan, t)
     local_job = _local(ctx, "cover/job.json")
     local_job.write_text(json.dumps(job, ensure_ascii=False, indent=2), encoding="utf-8")
     if (outdated := renderer_outdated(COVER_RENDERER)) is not None:
@@ -953,7 +953,7 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
                           (COVER_ROTATION, "cover/cover_style_rotation.py"), (COVER_CANDIDATES_TOOL, "cover/cover_candidates.py"),
                           (cover_layout_table(), "cover/layouts.json"), (COVER_LAYOUT_ROTATION, "cover/cover_layout_rotation.py"),
                           (COVER_LATIN_FONT, f"cover/fonts/{COVER_LATIN_FONT.name}"),
-                          *((REMOTE_TOOLS / m, f"cover/{m}") for m in ("pick_frame.py", "cover_vision.py", "cover_face_crop.py", "cover_text_fit.py", "cover_layout.py", "cover_clock.py", "cover_fast_text.py", "cover_background.py", "cover_band.py", "veto.py", "cover_confirm.py", "cover_emote_layer.py", "cover_dead_panel.py", "cover_side.py", "cover_pack_guests.py", "cover_collab_layouts.py", "cover_pixel_audit.py", "cover_compose.py"))):
+                          *((REMOTE_TOOLS / m, f"cover/{m}") for m in ("pick_frame.py", "cover_vision.py", "cover_face_crop.py", "cover_text_fit.py", "cover_layout.py", "cover_clock.py", "cover_fast_text.py", "veto.py", "cover_confirm.py", "cover_emote_layer.py", "cover_dead_panel.py", "cover_side.py", "cover_pack_guests.py", "cover_collab_layouts.py", "cover_pixel_audit.py", "cover_compose.py"))):
         ctx.adapters.remote.put(local, f"{rd}/{remote}")
     prep = _run_remote(ctx, "s6-cover-frame",
                        f"mkdir -p {rd}/cover/fonts {rd}/cover/cand\ncp {COVER_FONT_REMOTE} {rd}/cover/fonts/{Path(COVER_FONT_REMOTE).name}\n"
@@ -989,7 +989,6 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
         picked = pick_free(cv, cover_lines, identity)
         thumb_s += time.monotonic() - thumb_started
         if picked is None:              # no free candidate passes: one generated picture (U138)
-            paid = cover_stages(plan, lost={d["name"] for r in raw for d in cover_guests.faceless(r)})[1]
             cv.routes = [*free, *paid]
             cv.stages.append(list(paid))
             cv.process.append(f"免费候选（{'、'.join(free)}）没有合格且缩略图过关的：出一张 AI 图（{paid[0]}）")

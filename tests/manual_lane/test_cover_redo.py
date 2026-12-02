@@ -45,8 +45,8 @@ class Cover:
     """A fake media host for the cover step: `rounds[n]` says what each route yields the (n+1)-th time it is made (the last
     one repeats): ("fail", code) or a judge verdict.  Every job file and every script is kept for the assertions."""
 
-    def __init__(self, tmp_path, rounds, *, too_long_first=False, answers=(), barrier=None, fallback_pick=None):
-        self.rounds, self.jobs, self.too_long_first, self.barrier = rounds, [], too_long_first, barrier
+    def __init__(self, tmp_path, rounds, *, answers=(), barrier=None, fallback_pick=None):
+        self.rounds, self.jobs, self.barrier = rounds, [], barrier
         self.fallback_jobs, self.fallback_pick, self.made = [], fallback_pick, {}
         remote = FakeRemote(on_script=self.script)
         self.ctx = make_ctx(tmp_path, remote=remote, cpa=FakeCpa([TITLE, *answers]))
@@ -70,9 +70,6 @@ class Cover:
         tag = re.search(r"-r(\d+)$", job_name)
         number = int(tag.group(1)) if tag else 1
         self.jobs.append(dict(job, name=job_name, round=number))
-        if self.too_long_first and sum(n == "s6-cover-frame" for n, _ in remote.scripts) == 1:
-            fake_cover(remote, RD, rows=[], calls=[], body=body)
-            return RemoteResult(23, "文字放不下", "")
         if self.barrier is not None and number > 1:
             self.barrier.wait()            # the round's jobs must be in flight together, or the barrier breaks
         attempt = self.made.get(job["routes"][0], 0)
@@ -190,15 +187,21 @@ def test_the_fallback_never_picks_a_candidate_vetoed_on_its_material_while_anoth
     assert not any(line.startswith("【封面素材被否决") for line in out.process)
 
 
-def test_the_redo_and_the_cover_text_shortening_spend_one_budget(tmp_path):
-    rounds = [{"ai_sticker": _verdict("identity")}]
-    host = Cover(tmp_path, rounds, too_long_first=True,
-                 answers=[json.dumps({"cover_lines": ["不会饿死"]}, ensure_ascii=False)])
-    out = host.run()
-    assert "title-cover-retry-1" in host.ctx.adapters.cpa.calls          # one of the two spent on the text ...
-    assert len([j for j in host.jobs if re.search(r"-r\d+$", j["name"])]) == 1      # ... leaves one redo, not two
-    assert host.choose()["redo"] == {"limit": 2, "used": 2}
-    assert any(line.startswith("封面重做 第 1/2 次") for line in out.process)
+def test_the_cover_text_shortening_spends_the_budget_the_redo_spends(tmp_path):
+    """Only a text over the line caps is shortened (none passes the title half now); when one is, it spends the one
+    retry budget of the cover step, shared with the redo of routes vetoed on their material."""
+    from src.autoslice.manual_lane import step6_title
+    from src.autoslice.manual_lane.cover_redo import RetryBudget
+    from src.autoslice.manual_lane.step6_cover_types import CoverRenderResult
+
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=FakeCpa([json.dumps({"cover_lines": ["不会饿死"]}, ensure_ascii=False)]))
+    (ctx.clip_dir / "subs").mkdir(parents=True, exist_ok=True)
+    (ctx.clip_dir / "subs/final.srt").write_text(srt(3), encoding="utf-8")
+    budget = RetryBudget(2)
+    first = CoverRenderResult(False, reason=si.COVER_TEXT_TOO_LONG, note="封面字过长")
+    cover, lines = step6_title._shortened_cover(ctx, first, ["这一行有十一个字那么长"], lambda lines: CoverRenderResult(True),
+                                                [], [], budget)
+    assert cover.ok and lines == ["不会饿死"] and budget.left() == 1
 
 
 def test_every_root_command_of_the_cover_step_hands_cover_back_to_the_lane_user(tmp_path):

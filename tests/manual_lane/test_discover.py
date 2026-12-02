@@ -331,6 +331,18 @@ def test_a_broadcast_with_no_media_directory_is_reported_from_the_stream_events(
     assert "900 秒" in "\n".join(dv.ledger_lines(tmp_path / "task"))
 
 
+def test_a_day_in_the_ledger_is_not_taken_back_up_by_its_stream_events_when_a_listing_leaves_it_out(tmp_path):
+    """the cloud drive's listing came back without the old days; their stream events took them for days with
+    no recording, and 11-15 and 11-18 were reopened from the archive copies.  A day the ledger has is not such a day."""
+    host = CoverageHost({"21-00-52": FULL}, windows=(("21-00-52", "21-05-52"),))
+    assert run(tmp_path, host).days[0]["status"] == dv.COMPLETE
+    assert dv.load_ledger(tmp_path / "task")["days"][DATE]["recording_coverage"]["gaps"] == []
+    host.listing = "D\t2026-11-10\nD\t2026-11-11\nD\t2026-11-12"      # the day is missing from this listing
+    host.bodies.clear()
+    assert not run(tmp_path, host).days
+    assert f"disc-inv-{DATE}" not in host.bodies
+
+
 def test_a_late_recording_is_recalled_and_fills_a_gap_after_the_completed_day_was_reclaimed(tmp_path):
     task = tmp_path / "task"
     host = CoverageHost({"21-00-52": FULL, "21-10-52": FULL})
@@ -602,6 +614,10 @@ def test_a_day_is_the_same_wherever_its_recordings_are_read_from():
                      xml_size=None, xml_mtime=None, stub=False)
     inv = dm.DayInventory(date=DATE, now=10.0, exists=True, segments=(seg,))
     assert inv.same_recordings([{"path": "/archive/room/2026-11-09/a_20261109-21-00-52.flv", "size": 700, "mtime": "9.0"}])
+    assert inv.same_recordings([
+        {"path": "/archive/room/2026-11-09/a_20261109-21-00-51.flv", "size": 90000, "mtime": "1.0", "stub": True},
+        {"path": "/archive/room/2026-11-09/a_20261109-21-00-52.flv", "size": 700, "mtime": "9.0"},
+    ])
     assert not inv.same_recordings([{"path": "/archive/room/2026-11-09/a_20261109-21-00-52.flv", "size": 701, "mtime": "5.0"}])
     assert not inv.same_recordings([])
 

@@ -388,7 +388,7 @@ def test_the_voiceprint_runs_once_per_recording_and_is_read_back_while_the_lines
     hear = dvo.hearer(Remote())
     first = hear(prepared, tmp_path, {"2": (1000, 3600), "3": (4000, 5000)})
     assert first == {"host_prob": {"2": 0.9, "3": 0.1}, "note": "按声纹标了说话人"} and len(runs) == 1
-    assert f"/arc/{SEGMENT}.flv" in runs[0] and "speaker_v8_run.sh" in runs[0]
+    assert f"/arc/{SEGMENT}.flv" in runs[0] and "/remote/seg/audio.mp3" in runs[0] and "speaker_v8_run.sh" in runs[0]
     assert hear(prepared, tmp_path, {"2": (1000, 3600), "3": (4000, 5000)}) == first and len(runs) == 1
     assert [dvo.mark(p) for p in (0.9, 0.5, 0.1, None)] == ["她", "", "别人", ""]
 

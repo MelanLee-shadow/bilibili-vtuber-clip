@@ -500,8 +500,11 @@ def discover(*, task: Path, adapters: Adapters, dates: Sequence[str] | None = No
             if not recorded:
                 report.deferred.append({"date": "", "reason": "NO_RECORDINGS_YET", "detail": f"{archive_room()} does not exist yet: nothing has been recorded for this room"})
             recent = [d for d in known if d >= earliest][-recent_count:]
+            # a stream with no recording at all: a day the ledger has is not one (its recordings were found before;
+            # a listing without it says nothing about it:, 11-15 and 11-18 were reopened from the 115 copies)
             event_only = sorted({w.date for w in windows if w.end is not None and now - w.end > settle_minutes * 60
-                                 and w.date not in known and w.date >= earliest})[-recent_count:]
+                                 and w.date not in known and w.date not in ledger["days"]
+                                 and w.date >= earliest})[-recent_count:]
             wanted = sorted(set(recent + event_only) | watched)
         for date in wanted:
             if not is_date(date):

@@ -415,7 +415,7 @@ def test_pack_cover_is_checked_against_the_last_actual_lane_publication(host, tm
                       authorized_by="x", quote="y", out=man)
         return man, candidate, choice, pkg
 
-    first_man, first_candidate, _, _ = make_clip("clip-a", "panels-top")
+    first_man, first_candidate, _, _ = make_clip("clip-a", "collab-portraits")
     assert main(["upload", "--manifest", str(first_man)]) == 0
     original = first_candidate.read_text()
     first_candidate.write_text("{}")
@@ -423,19 +423,19 @@ def test_pack_cover_is_checked_against_the_last_actual_lane_publication(host, tm
     registry.path().write_text(json.dumps({"schema_version": registry.SCHEMA, "entries": []}))
     assert main(["upload", "--manifest", str(first_man)]) == 0 and len(host.runs) == 1
     first_candidate.write_text(original)
-    second_man, candidate, choice, pkg = make_clip("clip-b", "panels-diagonal")
+    second_man, candidate, choice, pkg = make_clip("clip-b", "collab-portraits")
     first_candidate.write_text(original + " ")
     assert main(["upload", "--manifest", str(second_man)]) == 3 and len(host.runs) == 1
     assert "sha256 不符" in capsys.readouterr().err
     first_candidate.write_text(original)
     assert main(["upload", "--manifest", str(second_man)]) == 3
-    assert "都是 collab-split" in capsys.readouterr().err and len(host.runs) == 1
+    assert "都是 collab-portraits" in capsys.readouterr().err and len(host.runs) == 1
     data = json.loads(candidate.read_text())
-    data["cover_route"]["chosen"]["template_id"] = "collab-dialogue"
+    data["cover_route"]["chosen"]["template_id"] = "collab-stacked"
     candidate.write_text(json.dumps(data), encoding="utf-8")
     assert main(["upload", "--manifest", str(second_man)]) == 3 and len(host.runs) == 1
     selected = json.loads(choice.read_text())
-    selected["rows"][0]["cover_layout"]["template_id"] = "collab-dialogue"
+    selected["rows"][0]["cover_layout"]["template_id"] = "collab-stacked"
     choice.write_text(json.dumps(selected), encoding="utf-8")
     manifest.make(video=pkg / f"{pkg.name}.mp4", cover=pkg / f"{pkg.name}.cover.png",
                   package_audit=second_man.parent / "audit.json", title=TITLE, tags="虚拟主播,切片", final_human_review=None,
@@ -481,14 +481,14 @@ def test_pack_cover_allows_frozen_forced_adjacent_repeat_but_refuses_unforced_an
                       authorized_by="x", quote="y", out=man)
         return man, choice
 
-    first_man, _ = make_clip("clip-1", "panels-top", fallback=None)
+    first_man, _ = make_clip("clip-1", "collab-portraits", fallback=None)
     assert main(["upload", "--manifest", str(first_man)]) == 0 and len(host.runs) == 1
 
     # Unforced and non-adjacent fallbacks of the same family as the last published cover are still refused.
     for tag, fb in (("unforced", None), ("recent", "recent_repeat_forced"), ("below", "punch_below_floor")):
-        bad_man, bad_choice = make_clip(f"clip-2-{tag}", "panels-bottom", fallback=fb)
+        bad_man, bad_choice = make_clip(f"clip-2-{tag}", "collab-portraits", fallback=fb)
         assert main(["upload", "--manifest", str(bad_man)]) == 3 and len(host.runs) == 1
-        assert "都是 collab-split" in capsys.readouterr().err
+        assert "都是 collab-portraits" in capsys.readouterr().err
         if tag == "unforced":
             # Tampering choose.json after freezing without re-freezing must fail hash verification.
             tampered = json.loads(bad_choice.read_text(encoding="utf-8"))
@@ -500,28 +500,80 @@ def test_pack_cover_allows_frozen_forced_adjacent_repeat_but_refuses_unforced_an
     # Mismatch between candidates.json cover_layout and choose.json cover_layout is refused at freeze/check.
     from src.autoslice.lane_publish.common import Refused
     with pytest.raises(Refused, match="回退记录不一致"):
-        make_clip("clip-2-mismatch", "panels-bottom", fallback="adjacent_repeat_forced",
-                  record_layout={"template_id": "panels-bottom", "fallback": None})
+        make_clip("clip-2-mismatch", "collab-portraits", fallback="adjacent_repeat_forced",
+                  record_layout={"template_id": "collab-portraits", "fallback": None})
 
     # Properly frozen forced adjacent repeat passes (both pure and +punch_below_floor).
-    forced_man, _ = make_clip("clip-2-forced", "panels-bottom", fallback="adjacent_repeat_forced")
+    forced_man, _ = make_clip("clip-2-forced", "collab-portraits", fallback="adjacent_repeat_forced")
     assert main(["upload", "--manifest", str(forced_man)]) == 0 and len(host.runs) == 2
 
     forced_below_man, _ = make_clip(
-        "clip-3-forced-below", "panels-diagonal", fallback="adjacent_repeat_forced+punch_below_floor",
-        record_layout={"template_id": "panels-diagonal", "fallback": "adjacent_repeat_forced+punch_below_floor"},
+        "clip-3-forced-below", "collab-portraits", fallback="adjacent_repeat_forced+punch_below_floor",
+        record_layout={"template_id": "collab-portraits", "fallback": "adjacent_repeat_forced+punch_below_floor"},
     )
     assert main(["upload", "--manifest", str(forced_below_man)]) == 0 and len(host.runs) == 3
 
     # An unforced same-family successor after a forced cover is still refused.
-    unforced_after, _ = make_clip("clip-4-unforced-after-forced", "panels-top", fallback=None)
+    unforced_after, _ = make_clip("clip-4-unforced-after-forced", "collab-portraits", fallback=None)
     assert main(["upload", "--manifest", str(unforced_after)]) == 3 and len(host.runs) == 3
-    assert "都是 collab-split" in capsys.readouterr().err
+    assert "都是 collab-portraits" in capsys.readouterr().err
 
     # Pending-upload checks stay strict even for forced-repeat manifests.
     with pytest.raises(Refused, match="实际先后尚未确定"):
         cover_rotation.check(forced_man, json.loads(forced_man.read_text(encoding="utf-8")),
                              [{"event": "posted", "manifest_sha256": "other"}], [])
+
+
+def test_a_cover_published_with_a_since_retired_template_repeats_no_family_but_a_new_one_must_be_known(
+        host, tmp_path, capsys, monkeypatch):
+    """the template table dropped the panel/plate layouts; covers published before then still name them.  As in
+    the chooser, a retired template in the history is no current family: the next pack cover is not held up by it.  The
+    cover about to go up must still use a template the table knows."""
+    monkeypatch.setattr(registry, "load", lambda root=None: json.loads(registry.path().read_text())
+                        if registry.path().is_file() else {"entries": []})
+    tick = iter(range(1, 30))
+
+    def fixed_now():
+        return f"2026-11-28T02:00:{next(tick):02d}Z"
+
+    monkeypatch.setattr(registry, "now", fixed_now)
+    monkeypatch.setattr(first, "now", fixed_now)
+
+    def make_clip(name, template):
+        clip = tmp_path / "task" / "clips" / name
+        pkg = package(clip / "fmr", name=f"fm-20261114-{name}", video=name.encode())
+        (clip / "title").mkdir(parents=True)
+        (clip / "cover").mkdir()
+        (clip / "cover" / "cover.png").write_bytes((pkg / f"{pkg.name}.cover.png").read_bytes())
+        cand_dir = clip / "cover" / "cand"
+        cand_dir.mkdir()
+        (cand_dir / "screenshot.png").write_bytes((clip / "cover" / "cover.png").read_bytes())
+        (cand_dir / "choose.json").write_text(json.dumps({"chosen": "screenshot", "rows": [
+            {"id": "screenshot", "cover_layout": {"template_id": template}}]}), encoding="utf-8")
+        (clip / "title" / "candidates.json").write_text(json.dumps({"cover_route": {
+            "method": "skill.candidates", "guests": {"source": "pack"},
+            "chosen": {"id": "screenshot", "template_id": template}}}), encoding="utf-8")
+        out = clip / "upload"
+        out.mkdir()
+        (out / "audit.json").write_text(json.dumps(audit.audit(pkg)))
+        man = out / "authorized-upload-manifest.json"
+        manifest.make(video=pkg / f"{pkg.name}.mp4", cover=pkg / f"{pkg.name}.cover.png",
+                      package_audit=out / "audit.json", title=TITLE, tags="虚拟主播,切片", final_human_review=None,
+                      authorized_by="x", quote="y", out=man)
+        return man
+
+    table = cover_rotation._layout_table()
+    assert "panels-top" not in {t["template_id"] for t in table["templates"]}
+    older = {**table, "templates": [*table["templates"], {**table["templates"][0], "template_id": "panels-top",
+                                                          "family": "collab-split"}]}
+    with monkeypatch.context() as before_retirement:
+        before_retirement.setattr(cover_rotation, "_layout_table", lambda: older)
+        assert main(["upload", "--manifest", str(make_clip("clip-old", "panels-top"))]) == 0 and len(host.runs) == 1
+
+    assert main(["upload", "--manifest", str(make_clip("clip-next", "collab-portraits"))]) == 0 and len(host.runs) == 2
+    from src.autoslice.lane_publish.common import Refused
+    with pytest.raises(Refused, match="'panels-top' 不认识"):
+        make_clip("clip-retired-now", "panels-top")
 
 
 def test_pack_cover_refuses_an_unresolved_prior_dispatch_and_a_changed_cover(tmp_path):
@@ -533,10 +585,10 @@ def test_pack_cover_refuses_an_unresolved_prior_dispatch_and_a_changed_cover(tmp
     (clip / "cover" / "cand").mkdir()
     (clip / "cover" / "cand" / "screenshot.png").write_bytes(PNG)
     (clip / "cover" / "cand" / "choose.json").write_text(json.dumps({"chosen": "screenshot", "rows": [
-        {"id": "screenshot", "cover_layout": {"template_id": "collab-pair"}}]}))
+        {"id": "screenshot", "cover_layout": {"template_id": "collab-stacked"}}]}))
     (clip / "title" / "candidates.json").write_text(json.dumps({"cover_route": {
         "method": "skill.candidates", "guests": {"source": "pack"},
-        "chosen": {"id": "screenshot", "template_id": "collab-pair"}}}))
+        "chosen": {"id": "screenshot", "template_id": "collab-stacked"}}}))
     man = clip / "upload" / "manifest.json"
     man.write_text("{}")
     doc = {"cover": {"sha256": _sha(clip / "cover" / "cover.png")}}

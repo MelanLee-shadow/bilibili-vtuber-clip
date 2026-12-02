@@ -57,7 +57,7 @@ class _Cpa:
     def __init__(self):
         self.prompts: dict[str, str] = {}
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
         self.prompts[call_id] = prompt_text
         if call_id == "review-c":
             text = json.dumps({"suspicious": []})

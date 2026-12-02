@@ -61,7 +61,8 @@ def test_the_registry_covers_every_call_site_by_purpose():
 @pytest.mark.parametrize("purpose", ["boundary", "adjudicate", "concat-check", "speaker-review", "title",
                                      "title-read", "title-merge", "title-judge", "cover-brief", "cover-emote", "cover-text", "review", "review-c",
                                      "import-meaning"])
-def test_each_registered_purpose_resolves_to_its_own_tier(purpose):
+def test_each_registered_purpose_resolves_to_its_own_tier(purpose, monkeypatch):
+    monkeypatch.setenv("MANUAL_LANE_TITLE_PURE_GEMINI", "0")
     effort, note = _effort_of(purpose)
     assert effort == _purposes()[purpose]["effort"]
     assert note == ""            # a registered purpose is never announced
@@ -227,7 +228,7 @@ def test_step6_title_generation_and_its_judge_run_at_different_tiers(tmp_path):
                           "recommended": 0, "cover_lines": ["破防了", "半分钟"]}, ensure_ascii=False)
 
     class Tiers(FakeCpa):
-        def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+        def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
             tiers[call_id] = effort
             return super().ask(call_id=call_id, prompt_text=prompt_text, model=model, effort=effort,
                                remote_dir=remote_dir)
@@ -241,13 +242,13 @@ def test_step6_title_generation_and_its_judge_run_at_different_tiers(tmp_path):
     (ctx.clip_dir / "subs" / "final.srt").write_text(srt(40), encoding="utf-8")
     out = si.step6_title_cover(ctx)
     assert out.ok, out.note
-    assert tiers["title"] == "medium"                     # generation
+    assert tiers["title"] == "high"                       # generation under default pure Gemini (Neon high)
     assert tiers["title-read-1"] == tiers["title-read-2"] == "medium"   # reading the clip is a generation too
     assert tiers["title-merge"] == "high"                 # the merge checks the two readings against the subtitles
-    assert tiers["title-judge-r0-1"] == tiers["title-judge-r0-2"] == "high"   # the judge
+    assert tiers["title-judge-r0-1"] == tiers["title-judge-r0-q1"] == tiers["title-judge-r0-q2"] == "high"   # the judge
     assert tiers["cover-brief"] == "medium"           # the cover brief is a generation, not a check
     recorded = {c["call_id"]: c.get("effort") for c in out.cpa}
-    assert recorded["title"] == "medium" and recorded["title-judge-r0-1"] == "high"
+    assert recorded["title"] == "high" and recorded["title-judge-r0-1"] == "high"
     # the cover's vision calls (cover-judge-*, cover-image-*) are made by pick_frame.py on OCI3, not through _ask_cpa:
     # they are not text calls and carry no thinking tier
     assert all(v is None for k, v in recorded.items() if k.startswith(("cover-judge", "cover-image")))
@@ -260,7 +261,7 @@ def test_the_splice_guard_asks_at_the_low_tier(tmp_path):
     seen: list[str] = []
 
     class Tiers(FakeCpa):
-        def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+        def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
             seen.append(effort)
             return super().ask(call_id=call_id, prompt_text=prompt_text, model=model, effort=effort,
                                remote_dir=remote_dir)
@@ -284,7 +285,7 @@ class JitterCpa:
         self.arrival: list[str] = []
         self._lock = threading.Lock()
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
         if self.delay[1] > 0:
             time.sleep(random.uniform(*self.delay))
         with self._lock:
@@ -330,12 +331,12 @@ def test_the_e2e_fake_log_is_in_input_order_50_runs_in_a_row(tmp_path):
     from test_pipeline_fake_e2e import ScriptedCpa
 
     class JitterCpa(ScriptedCpa):
-        def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+        def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
             time.sleep(random.uniform(0.0, 0.012))
             return super().ask(call_id=call_id, prompt_text=prompt_text, model=model, effort=effort,
                                remote_dir=remote_dir)
 
-    want = [*UNDERSTANDING_CALLS, "title", "title-judge-r0-1", "title-judge-r0-2", "title-judge-r0-q1",
+    want = [*UNDERSTANDING_CALLS, "title", "title-judge-r0-1", "title-judge-r0-q1",
             "title-judge-r0-q2", "cover-brief", "cover-emote"]
     seen = set()
     for i in range(50):
@@ -357,5 +358,5 @@ def test_the_lane_record_list_is_in_input_order_50_runs_in_a_row(tmp_path):
         out = si.step6_title_cover(ctx)
         assert out.ok, out.note
         seen.add(tuple(c["call_id"] for c in out.cpa if c["call_id"].startswith("title")))
-    assert seen == {(*UNDERSTANDING_CALLS, "title", "title-judge-r0-1", "title-judge-r0-2", "title-judge-r0-q1",
+    assert seen == {(*UNDERSTANDING_CALLS, "title", "title-judge-r0-1", "title-judge-r0-q1",
                      "title-judge-r0-q2")}, f"record order varied: {seen}"

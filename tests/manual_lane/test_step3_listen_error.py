@@ -287,3 +287,34 @@ def test_a_probe_that_trickles_past_its_deadline_is_slow_not_down_and_is_not_wai
     seen = listen_windows._probe_one("m", lambda _name: real_time.sleep(5), real_time.monotonic)
     assert real_time.monotonic() - started < 2
     assert seen["answered"] is True and "no answer within" in seen["said"]
+
+
+def test_missing_audio_error_payload_is_unavailable_on_multi_model_and_never_ok_on_single_model(tmp_path, monkeypatch):
+    from assets.manual_lane.remote import listen_windows
+
+    monkeypatch.setattr(listen_windows.time, "sleep", lambda _s: None)
+    window = {"win": "AG0001", "audio": [0.0, 2.0], "core": [0.0, 2.0], "tempo": 1.0, "mp3": "unused"}
+    level = {"name": "stripped", "slug": "38m", "then": ["good"]}
+    asked = []
+
+    def generate_level(_prompt, name, _mp3):
+        asked.append(name)
+        if name == "stripped":
+            return '{"lines": [], "error": "No audio attachment received"}'
+        return '{"lines": [{"start_s": 0.1, "text": "正常听写"}]}'
+
+    state = {"exhausted": {}, "lock": threading.Lock()}
+    assert listen_windows.one((window, level), outdir=tmp_path, prompt_tpl="test", state=state,
+                              generate=generate_level, max_attempts=3)[1] == "OK"
+    assert asked == ["stripped", "good"]
+    assert json.loads((tmp_path / "AG0001.38m.json").read_text())["lines"] == [{"start_s": 0.1, "text": "正常听写"}]
+
+    # Single-model level retries across CPA keys instead of accepting empty lines, and ends ERROR if all strip audio.
+    alone = {"name": "Gemini 4 Hydrogen (Low)", "slug": "38m"}
+    other = dict(window, win="AG0002")
+    assert listen_windows.one((other, alone), outdir=tmp_path, prompt_tpl="test",
+                              state={"exhausted": {}, "lock": threading.Lock()},
+                              generate=lambda *_a: '{"error": "missing inline audio/mpeg"}',
+                              max_attempts=2)[1] == "ERROR"
+    rec = json.loads((tmp_path / "AG0002.38m.json").read_text())
+    assert rec["status"] == "ERROR" and "missing-audio" in rec["error"]

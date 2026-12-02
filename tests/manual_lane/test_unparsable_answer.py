@@ -52,8 +52,8 @@ def test_a_normal_judgement_sends_the_requests_it_always_did(tmp_path):
     cpa = Scripted()
     judged, calls = _judge(tmp_path, cpa)
     assert not isinstance(judged, StepOutcome) and judged["overall"] == "PASS"
-    assert sorted(cpa.ids) == ["title-judge-x-1", "title-judge-x-2", "title-judge-x-q1", "title-judge-x-q2"]
-    assert len(calls) == 4
+    assert sorted(cpa.ids) == ["title-judge-x-1", "title-judge-x-q1", "title-judge-x-q2"]
+    assert len(calls) == 3
 
 
 @pytest.mark.parametrize("bad", [CLOSED_BROKEN, PROSE, NO_VERDICT_FIELDS, NOT_AN_OBJECT])
@@ -62,8 +62,8 @@ def test_a_fact_judge_answer_that_is_no_verdict_is_a_tool_failure(tmp_path, bad)
     judged, calls = _judge(tmp_path, cpa)
     assert isinstance(judged, StepOutcome) and judged.reason == "CPA_CALL_FAILED", judged
     assert "title-judge-x-1" in judged.note and "读不成判官的结论" in judged.note
-    assert sorted(cpa.ids) == ["title-judge-x-1", "title-judge-x-2", "title-judge-x-q1", "title-judge-x-q2"]   # no extra request
-    assert {c["call_id"] for c in calls} == {"title-judge-x-1", "title-judge-x-2", "title-judge-x-q1", "title-judge-x-q2"}
+    assert sorted(cpa.ids) == ["title-judge-x-1", "title-judge-x-q1", "title-judge-x-q2"]   # no extra request
+    assert {c["call_id"] for c in calls} == {"title-judge-x-1", "title-judge-x-q1", "title-judge-x-q2"}
 
 
 @pytest.mark.parametrize("bad", [CLOSED_BROKEN, PROSE, NOT_AN_OBJECT, NO_VERDICT_FIELDS, "{}",
@@ -73,7 +73,7 @@ def test_a_writing_judge_answer_that_is_no_verdict_is_a_tool_failure(tmp_path, b
     judged, _calls = _judge(tmp_path, cpa)
     assert isinstance(judged, StepOutcome) and judged.reason == "CPA_CALL_FAILED", judged
     assert "title-judge-x-q1" in judged.note and "读不成判官的结论" in judged.note
-    assert len(cpa.ids) == 4
+    assert len(cpa.ids) == 3
 
 
 @pytest.mark.parametrize("key", [*title_authority.QUALITY_OK, "last_clause", "banned", "pronouns", "swap"])
@@ -123,4 +123,4 @@ def test_a_cut_answer_is_still_asked_again_by_the_existing_mechanism(tmp_path):
     cpa = Scripted({"title-judge-x-q1": CUT_TAIL})
     judged, calls = _judge(tmp_path, cpa)
     assert not isinstance(judged, StepOutcome) and judged["overall"] == "PASS"
-    assert sorted(cpa.ids) == ["title-judge-x-1", "title-judge-x-2", "title-judge-x-q1", "title-judge-x-q1--reply-2", "title-judge-x-q2"]
+    assert sorted(cpa.ids) == ["title-judge-x-1", "title-judge-x-q1", "title-judge-x-q1--reply-2", "title-judge-x-q2"]

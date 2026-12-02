@@ -101,7 +101,7 @@ def test_step_3_shows_cpa_only_the_sentences_own_slice_of_a_whole_clip_segment(t
         def __init__(self):
             self.prompts = []
 
-        def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+        def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
             self.prompts.append(prompt_text)
             text = (json.dumps({"suspicious": [{"cue_id": 1, "reason": "读不通"}]}) if call_id == "review-c" else
                     json.dumps([{"id": "d001", "state": "KEEP", "final_text": "", "confidence": "高",

@@ -70,9 +70,6 @@ class CoverBrief(TypedDict, total=False):
     quotes: list[str]
     expression: str
     action: str
-    scene_needed: bool
-    scene_reason: JsonValue
-    setting: JsonValue
     on_fans: bool
     column_rows: JsonValue      # the cover lines broken into a column's rows, as the brief proposed them
     _cpa: CpaEvent
@@ -168,7 +165,6 @@ class CoverCandidate(TypedDict, total=False):
     face_px: int | None
     face_frac: float | None
     punch_ink_h: int | None
-    background: dict[str, JsonValue] | None    # the pastel background chosen for this candidate and why (cover_background.py)
     pixel_audit: dict[str, JsonValue] | None     # local glyph/mask/background replay; not portable-package acceptance
     punch_floor_px: int
     punch_below_floor: bool
@@ -295,7 +291,7 @@ class CoverPlan(TypedDict, total=False):
     peers: CoverPeers
     action_frame: CoverAction | None   # the cover frame is the host's signature move (step6_cover.chosen_action)
     roster: CoverRoster         # the guests this clip's cover must show and where their pictures come from (cover_guests.roster)
-    wordy: bool                 # three or more people and words that could not be written short (cover_layout_rotation.punch_floor)
+    wordy: bool                 # three or more people and a punchline over short_punch_chars (cover_layout_rotation.punch_floor)
 
 
 @dataclass

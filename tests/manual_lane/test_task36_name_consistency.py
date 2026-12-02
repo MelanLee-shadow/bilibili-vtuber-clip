@@ -79,7 +79,7 @@ class StepCpa:
         self.prompts: dict[str, str] = {}
         self.meter = InFlight()
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
         with self.meter:
             self.calls.append(call_id)
             self.prompts[call_id] = prompt_text
@@ -209,7 +209,7 @@ class ScriptedCpa:
         self.prompts: list[str] = []
         self.meter = InFlight()
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
         with self.meter:
             self.calls.append(call_id)
             self.prompts.append(prompt_text)

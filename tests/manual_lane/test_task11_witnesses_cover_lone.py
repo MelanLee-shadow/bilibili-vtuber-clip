@@ -78,7 +78,7 @@ def test_step_3_names_every_whole_clip_witness_and_why_one_is_missing(tmp_path, 
         return RemoteResult(0, "", "")
 
     class Cpa:
-        def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+        def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
             return {"call_id": call_id, "model": model, "effort": effort, "rc": 0, "elapsed_s": 0.1,
                     "response_text": json.dumps({"suspicious": []}), "stderr_tail": ""}
 
@@ -222,7 +222,7 @@ def _ladder_ctx(tmp_path, monkeypatch, ladder, rows):
         def __init__(self):
             self.calls, self.prompts = [], []
 
-        def ask(self, *, call_id, prompt_text, model, effort, remote_dir):
+        def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
             self.calls.append(call_id)
             self.prompts.append(prompt_text)
             low = [{"id": "d001", "state": "KEEP", "final_text": "", "confidence": "低", "affects_meaning": False}]

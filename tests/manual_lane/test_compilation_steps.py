@@ -178,14 +178,14 @@ def test_step6_passes_compilation_facts_to_both_prompts_and_preserves_ordinary_b
         prompt_dir = Path(step6_title.__file__).resolve().parents[3] / "assets/manual_lane/prompts"
         old_title = (prompt_dir / "title.md").read_text().replace("{compilation_context}", "")
         old_cover = (prompt_dir / "cover_brief.md").read_text().replace("{compilation_context}", "")
-        assert hashlib.sha256(old_title.encode()).hexdigest() == "c8018e985b3c259da1fd86adddcbc004df124256ac1bbb85aa9ad2ead2a67808"
-        assert hashlib.sha256(old_cover.encode()).hexdigest() == "d8c28bd7f7d6aa6b2de38b08790b7f7d814d86cbd6e74c48e8db38663539bfd4"
+        assert hashlib.sha256(old_title.encode()).hexdigest() == "8cb5ea838d40521224e0f1009184fa61e784afa0f711309c824e28eb511c8373"
+        assert hashlib.sha256(old_cover.encode()).hexdigest() == "3415dd38c1d69470494ad8cd01965c4f2b2432035f3ae392ec56ea96715b9358"
         old_title, old_cover = channel.fill(old_title), channel.fill(old_cover)     # the channel's names come from the profile
         track, lines, _ = step6_title.title_inputs(ctx, names)
         expected_title = old_title
         for key, value in (("context", lines), ("participants", "、".join(names)), ("feedback", ""),
                            ("speaker_note", step6_title._speaker_note(track, names)), ("method", "METHOD"),
-                           ("punch_max", "7"), ("first_max", "16")):      # the cover text limits (lane_rules cover)
+                           ("punch_max", "9"), ("first_max", "9")):      # the cover text limits (lane_rules cover)
             expected_title = expected_title.replace("{" + key + "}", value)
         expected_cover = old_cover
         for key, value in (("title", "测试标题"), ("lines", "测试封面"), ("participants", "、".join(names)),

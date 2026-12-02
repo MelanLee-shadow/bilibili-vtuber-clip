@@ -243,6 +243,14 @@ def _is_quota(exc):
     return getattr(exc, "code", None) == 429 or getattr(exc, "http_status", None) == 429
 
 
+class _MissingAudioError(RuntimeError):
+    """HTTP 200 payload that reports an error (e.g. a relay stripped inline audio/mpeg): never accept as empty lines."""
+
+    def __init__(self, detail):
+        super().__init__(f"missing-audio error payload: {detail}")
+        self.code = 503
+
+
 def _refused(exc):
     """The account or the route refuses this model (not routed, no balance, no credential): asking again cannot help."""
     code = getattr(exc, "code", None)
@@ -333,8 +341,16 @@ def _ask(job, *, outdir, prompt_tpl, state, generate=_cpa_generate, clock=time.t
             # Keep even a malformed provider response for the agent and its receipt (the last try's).
             (outdir / f"{win['win']}.{slug}.raw.txt").write_text(text, encoding="utf-8")
             start = text.find("{")
+            if start < 0:
+                raise ValueError("LISTEN_JSON_MISSING")
             parsed = json.loads(text[start:text.rfind("}") + 1])
-            record.update(status="OK", lines=parsed.get("lines", []), attempts=attempt)
+            if not isinstance(parsed, dict):
+                raise ValueError("LISTEN_JSON_NOT_OBJECT")
+            if parsed.get("error"):
+                raise _MissingAudioError(str(parsed["error"])[:200])
+            if not isinstance(parsed.get("lines"), list):
+                raise ValueError("LISTEN_LINES_MISSING")
+            record.update(status="OK", lines=parsed["lines"], attempts=attempt)
             break
         except Exception as exc:  # noqa: BLE001 - recorded as evidence
             if _is_quota(exc):
