@@ -54,8 +54,10 @@ QUOTA_CODES = frozenset({
 QUOTA_TYPES = frozenset({"insufficient_quota", "usage_limit_reached"})
 
 
-def build_body(prompt, model="gpt-6.2-sol", effort="medium", max_tokens=16000, stream=True):
+def build_body(prompt, model="gpt-6.2-sol", effort="medium", max_tokens=16000, stream=True, cache_key=None):
     body = {"model": model, "input": prompt, "reasoning": {"effort": effort}, "max_output_tokens": max_tokens}
+    if cache_key and model.startswith("gpt-"):
+        body["prompt_cache_key"] = cache_key
     if stream:
         body["stream"] = True
     return body
@@ -259,6 +261,7 @@ def main(argv=None):
     ap.add_argument("--max-tokens", type=int, default=16000)
     ap.add_argument("--tries", type=int, default=10)
     ap.add_argument("--stream", action="store_true")
+    ap.add_argument("--cache-key")
     ap.add_argument("--journal-dir")
     ap.add_argument("--logical-id")
     a = ap.parse_args(argv)
@@ -269,8 +272,13 @@ def main(argv=None):
     if not base or not key:
         raise SystemExit("CPA_BASE_URL / CPA_API_KEY not set (load cpa.env first)")
     prompt = Path(a.prompt_file).read_text(encoding="utf-8")
-    body = json.dumps(build_body(prompt, a.model, a.effort, a.max_tokens, a.stream)).encode()
-    request_key = a.logical_id or hashlib.sha256(Path(a.out_json).name.encode() + b"\0" + body).hexdigest()
+    payload = build_body(prompt, a.model, a.effort, a.max_tokens, a.stream, a.cache_key)
+    body = json.dumps(payload).encode()
+    request_key = a.logical_id
+    if not request_key:
+        # The route may change while the same answer and retry journal remain valid.
+        payload.pop("prompt_cache_key", None)
+        request_key = hashlib.sha256(Path(a.out_json).name.encode() + b"\0" + json.dumps(payload).encode()).hexdigest()
     if len(request_key) != 64 or any(c not in "0123456789abcdef" for c in request_key):
         raise SystemExit("invalid logical request id")
     if a.journal_dir:
@@ -321,6 +329,7 @@ def dispatch(a, prompt, body, request_key, base, key):
         req = urllib.request.Request(f"{base}/responses", data=body, method="POST", headers={
             "Authorization": f"Bearer {key}", "Content-Type": "application/json",
             "Idempotency-Key": request_key, "X-Client-Request-Id": request_key[:32],
+            **({"Session-Id": a.cache_key} if a.cache_key else {}),
             "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"})
         wait = None
         try:

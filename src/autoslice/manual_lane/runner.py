@@ -19,6 +19,7 @@ drops the record (the products are no longer the rebuild the step asked for).
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import traceback
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
@@ -26,6 +27,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import cost_summary
 from .adapters import Adapters
 from .config import SessionBlock
 from .parallel import slot
@@ -86,6 +88,8 @@ def check_upload_request(upload: bool, quote: str | None) -> None:
 
 
 def _products_exist(state: ClipState, key: str) -> bool:
+    if key == "review" and (state.data.get("review") or {}).get("rebuild"):
+        return False
     products = state.step(key).get("products") or {}
     return all(Path(p).exists() for p in products.values())
 
@@ -131,6 +135,7 @@ def _append_process(ctx: Ctx, text: str) -> None:
 def write_process(ctx: Ctx, step: Step, outcome: StepOutcome) -> None:
     """PROCESS.md: a human-readable record of each step: what was done, what CPA said, what was adopted."""
     _append_process(ctx, process_text(step, outcome))
+    cost_summary.refresh_process(ctx.state.path, ctx.clip_dir, remote=ctx.adapters.remote)
 
 
 def _needs(steps: Sequence[Step], deps: Mapping[int, Sequence[int]] | None) -> list[set[int]]:
@@ -305,4 +310,8 @@ def run_clip(ctx: Ctx, steps: Sequence[Step], *, until: int | None = None,
                 run.apply_rewind()
             else:
                 break
-    return run.finish()
+    report = run.finish()
+    cost_summary.refresh_process(ctx.state.path, ctx.clip_dir, remote=ctx.adapters.remote)
+    if warning := cost_summary.check_daily_paid_alert(ctx.state.path.parent.parent, remote=ctx.adapters.remote):
+        logging.getLogger(__name__).warning("%s", warning)
+    return report

@@ -189,8 +189,8 @@ def a2_srt(ctx: Context) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------- A3
-def speaker_problems(root: Path, cid: str) -> tuple[list[str], list[dict[str, Any]]]:
-    """ASS/speaker.srt event parity plus speaker.srt/srt text parity and label set."""
+def speaker_problems(root: Path, cid: str, burn: dict[str, Any] | None = None) -> tuple[list[str], list[dict[str, Any]]]:
+    """ASS/burned-lines event parity (member `burn`: burned_subtitles) plus speaker.srt/srt text parity and label set."""
     from src.autoslice.branding_intro import CHANNEL_PROFILE
     from src.autoslice.review_package_ass_audit import audit_review_package_ass
 
@@ -198,7 +198,7 @@ def speaker_problems(root: Path, cid: str) -> tuple[list[str], list[dict[str, An
     result = audit_review_package_ass(
         root=root,
         item={"ass_path": files["ass"].name, "speaker_srt": files["speaker_srt"].name},
-        portable_required=False,
+        portable_required=False, burn=burn,
         max_visual_lines=DEFAULT_MAX_VISUAL_LINES,
         max_visual_line_chars=DEFAULT_MAX_VISUAL_LINE_CHARS,
     )
@@ -222,7 +222,7 @@ def speaker_problems(root: Path, cid: str) -> tuple[list[str], list[dict[str, An
 
 
 def a3_speaker(ctx: Context) -> dict[str, Any]:
-    problems, rows = speaker_problems(ctx.root, ctx.cid)
+    problems, rows = speaker_problems(ctx.root, ctx.cid, ctx.member.get("burn"))
     ctx.record["_speaker_rows"] = rows
     return row("A3", FAIL if problems else PASS, problems, cue_count=len(rows))
 

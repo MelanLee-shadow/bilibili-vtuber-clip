@@ -16,7 +16,7 @@ REALISM = dict(zip(ROUTES, (2, 2, 2, 1, 0, 0)))
 
 AXES = ("people", "hook_fit", "clean_layers", "identity", "source_faithful", "no_fabrication")
 
-SAFE_FLAGS = ("clean_layers", "identity", "source_faithful", "no_fabrication")
+SAFE_FLAGS = ("identity", "source_faithful", "no_fabrication")
 
 # The share of a face box the judge read (its `face`, the other people's faces in `keep`) the cover's text may cover before
 # it counts as covering that face.  The judge's boxes are its estimates: on the split screens of the replay of
@@ -44,7 +44,7 @@ def score_candidate(row: Mapping[Any, Any], *, participants: list[str], recent: 
                     host: str) -> dict[Any, Any]:
     """Skill choose_cover formula: T saturates at 200; C breaks score ties.  `host` is the channel's host as the
     judge names people (the channel profile's display name): a cover without her is vetoed (HOST_MISSING)."""
-    vetoes = []
+    vetoes, advice = [], []
     route = row.get("route")
     if route not in ROUTES:
         raise ValueError("COVER_CANDIDATE_ROUTE_INVALID")
@@ -62,6 +62,8 @@ def score_candidate(row: Mapping[Any, Any], *, participants: list[str], recent: 
     for key in SAFE_FLAGS:
         if not isinstance(verdict.get(key), Mapping) or verdict[key].get("pass") is not True:
             vetoes.append("CPA_VETO:" + key)
+    if isinstance(verdict.get("clean_layers"), Mapping) and verdict["clean_layers"].get("pass") is False:
+        advice.append("CPA_VETO:clean_layers")
     if verdict.get("people", {}).get("expected") != participants:
         vetoes.append("STORY_PARTICIPANTS_DISAGREE")
     present = verdict.get("people", {}).get("present")
@@ -82,7 +84,7 @@ def score_candidate(row: Mapping[Any, Any], *, participants: list[str], recent: 
     elif not (0 <= face[0] < face[2] <= 1920 and 0 <= face[1] < face[3] <= 1080):
         vetoes.append("CPA_FACE_BOX_INVALID")
     elif face[3] - face[1] < 270:
-        vetoes.append("MAIN_FACE_BELOW_25_PERCENT")
+        advice.append("MAIN_FACE_BELOW_25_PERCENT")
     keep = verdict.get("keep", [])
     if not isinstance(keep, list):
         vetoes.append("CPA_KEEP_BOX_INVALID")
@@ -116,7 +118,7 @@ def score_candidate(row: Mapping[Any, Any], *, participants: list[str], recent: 
     emote = row.get("main_emote")
     last_five = recent.get("last_five_main_emotes", [])
     if emote and (emote in last_five or emote in recent.get("source_session_main_emotes", [])):
-        vetoes.append("MAIN_EMOTE_REPEATED")
+        advice.append("MAIN_EMOTE_REPEATED")
     people = 2 if set(participants) <= set(present) else 1 if host in present else 0
     typography = 2 if size >= 200 else 1 if size >= 150 else 0
     fresh = int(route != recent.get("previous_route") and (not emote or emote not in last_five))
@@ -124,6 +126,7 @@ def score_candidate(row: Mapping[Any, Any], *, participants: list[str], recent: 
     return {
         "status": "VETO" if vetoes else "ELIGIBLE",
         "vetoes": vetoes,
+        "advice": advice,
         "P": people,
         "T": typography,
         "H": hook,

@@ -124,6 +124,7 @@ class CoverVerdict(TypedDict, total=False):
 class CoverScore(TypedDict, total=False):
     status: str
     vetoes: list[str]
+    advice: list[str]
     P: int
     T: int
     H: int
@@ -287,6 +288,8 @@ class CoverPlan(TypedDict, total=False):
     line: str
     participants: list[str]
     brief: CoverBrief
+    layout_target: str | None
+    layout_accept_soft: bool
     rotation: CoverRotation
     peers: CoverPeers
     action_frame: CoverAction | None   # the cover frame is the host's signature move (step6_cover.chosen_action)
@@ -305,3 +308,4 @@ class CoverRenderResult:
     note: str = ""
     process: list[str] = field(default_factory=list)
     rewind: tuple[str, ...] = ()
+    capacity: dict | None = None      # the refused layout's capacity in this frame (cover_capacity.capacity)

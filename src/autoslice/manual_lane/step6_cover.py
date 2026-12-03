@@ -1,7 +1,5 @@
 """Step 6 cover: frame selection, candidate rendering, scoring and choice."""
-
 from __future__ import annotations
-
 import hashlib
 import json
 import re
@@ -10,7 +8,6 @@ from collections.abc import Mapping, Sequence
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
-
 from . import text_overlap
 from .. import cover_layout_rotation, cover_style_rotation
 from ..cover_style_rotation import REPO_TABLE as COVER_STYLE_TABLE
@@ -54,12 +51,9 @@ from .step6_cover_types import (
 from .step_io import (CpaVisionUnavailable, REMOTE_TOOLS, _ask_cpa, _clip, _cpa_ok, _local, _log, _other_live, _render,
                       _run_remote, _write_atomic, linked_session, put_pick_frame, raise_if_vision_unavailable,
                       superseded, vision_cpa_event, vision_models, vision_route)
-
 if TYPE_CHECKING:
     from src.autoslice.cpa_gemini_client import JsonValue
-
     from .state import CpaEvent
-
 
 COVER_RENDERER = layout().cover_skill_scripts / "render_cover.py"
 
@@ -112,8 +106,7 @@ COVER_FACE_BOX = [560, 150, 1360, 850]
 
 def cover_line_limits() -> tuple[int, int]:
     """(first line, punchline) most characters the cover text may have, from lane_rules `cover`: the skill renderer's
-    own per-line cap (skill section 5 and render_cover.py's _check_lines, source there), so the writer and every
-    rewrite hold it and nothing within it is shortened for the layout."""
+    own per-line cap; a chosen template can have a smaller capacity and a rendering refusal can request shorter text."""
     cover = rules("cover")
     return cover["first_line_max_chars"], cover["punch_line_max_chars"]
 
@@ -189,7 +182,7 @@ def _source_offset_s(ctx: Ctx) -> float | None:
 
 
 def base_avoid(ctx: Ctx) -> BaseAvoid:
-    """The base frames of this stream's covers so far (70-cover 同场不重复底帧): the frame step passes over one that
+    """The base frames of this stream's covers so far (70-cover-layout 同场不重复底帧): the frame step passes over one that
     repeats them (pick_frame.repeat_of).  A cover chosen before the frames were recorded has none and is not compared."""
     clip, date = _clip(ctx), ctx.session.get("recording_date")
     return {"source": clip.get("source_name"), "offset_s": _source_offset_s(ctx),
@@ -408,7 +401,7 @@ def _frame_choice(doc: FrameDocument, t0: float, times: Sequence[float], *, reus
 
 
 def _repeat_note(doc: FrameDocument) -> str:
-    """The PROCESS words on the frames passed over for repeating a cover of this stream (70-cover 同场不重复底帧)."""
+    """The PROCESS words on the frames passed over for repeating a cover of this stream (70-cover-layout 同场不重复底帧)."""
     passed = [f"{float(cast(float, c['t'])):.1f}s（{c['repeat']}）" for c in doc.get("checked") or [] if c.get("repeat")]
     if not passed:
         return ""
@@ -660,7 +653,7 @@ def cover_plan(ctx: Ctx, cover_lines: Sequence[str], brief: CoverBrief, names: S
     n_recent, n_session = int(table["recent_covers"]), int(table["session_recent_covers"])
     layout_why = (f"最近 {n_recent} 张用过 {'、'.join(str(t) for t in rotation['template_history'][-n_recent:]) or '无'}"
                   + f"，本场最近 {n_session} 张用过 {'、'.join(str(t) for t in rotation['template_session_history'][-n_session:]) or '无'}"
-                  + "：这些样板排在最后"
+                  + "：这些样板不参与本次选择"
                   + (f"；最近 {table['route_run_max']} 张都是 {rotation['route_run']}，这次换别的做法" if rotation["route_run"] else ""))
     line = ("封面候选：screenshot、" + (f"emote（官方表情包 {entry.id} {entry.label}，{reason}）、" if entry else "")
             + f"cutout、{ai}" + ("" if entry else f"；表情包未列（{reason}）")
@@ -698,7 +691,7 @@ def on_action(row: CoverCandidate, plan: CoverPlan, frame_t: float | None) -> bo
 
 
 def cover_repeats(row: CoverCandidate, plan: CoverPlan) -> str | None:
-    """Why this candidate repeats the covers before it, or None (70-cover 构图样板, owner):
+    """Why this candidate repeats the covers before it, or None (70-cover-layout 构图样板, owner):
     its composition template is one the last covers or this stream's last covers used and the media-host tool took it
     only because the other templates did not fit this picture (cover_layout_rotation `recent_repeat_forced` or
     `adjacent_repeat_forced`; a cover of several people too: its split screen or its people side by side repeat as much
@@ -745,6 +738,7 @@ def _scored_rows(result_rows: Sequence[CoverCandidate], plan: CoverPlan
     """Score all candidates on their MEASURED face (cover_pick.face_view); return the rows and eligible ids."""
     from src.autoslice.title_cover_scoring import score_candidate
 
+    from .cover_layout_feedback import peer_advice
     rows: list[CoverCandidate] = []
     for row in result_rows:
         view = face_view(cast("Mapping[str, object]", row))
@@ -769,7 +763,7 @@ def _scored_rows(result_rows: Sequence[CoverCandidate], plan: CoverPlan
                                                                    host=channel.HOST))
                             if current["status"] == "RENDERED"
                             else {"status": "VETO", "vetoes": [str(current["failure"] or "RENDER_FAILED")]})
-        extra = ([*peer_face_vetoes(current, plan), *cover_guests.roster_vetoes(current, plan)]
+        extra = ([*peer_advice(current, plan), *cover_guests.roster_vetoes(current, plan)]
                  if current["status"] == "RENDERED" else [])
         if extra:
             current["score"] = cast(CoverScore, dict(current["score"], status="VETO", vetoes=[*current["score"]["vetoes"], *extra]))
@@ -852,14 +846,14 @@ def _cover_job(ctx: Ctx, cover_lines: Sequence[str], plan: CoverPlan,
     cover_rules = {k: v for k, v in rules("cover").items() if not (k.startswith("_") or k.endswith("_source") or k == "source")}
     # the column templates' rows: the brief's rows when they are these lines (cover_column.rows_of); which template a
     # candidate is made in is the media-host tool's (cover_layout_rotation through the channel's table)
-    rows = cover_column.rows_of(cover_lines, (plan.get("brief") or {}).get("column_rows"), rules("cover"))
+    rows = cover_column.rows_of(cover_lines, (getattr(ctx, "_cover_layout_intent", {}) or {}).get("column_rows") or (plan.get("brief") or {}).get("column_rows"), rules("cover"))
     rotation = plan.get("rotation") or {}
     host_name = names[0] if names else channel.HOST
     return {"guest_assets": cast("JsonValue", (roster.get("layers") if roster else None) or []),
             "host_asset": cast("JsonValue", cover_guests.host_layer(host_name) if (roster and roster.get("source") == "pack") else None),
             **source_guest_state(boxes, roster, names),
             "needed_on_cover": cast("JsonValue", (roster.get("required") if roster else None) or []),
-            "wordy": bool(plan.get("wordy")), "host_name": host_name,
+            "wordy": bool(plan.get("wordy")), "host_name": host_name, "layout_target": plan.get("layout_target"), "layout_accept_soft": bool(plan.get("layout_accept_soft")),
             "line_speakers": cast("JsonValue", (roster.get("line_speakers") if roster else None) or []),
             "column_rows": cast("JsonValue", rows or []), "layouts": f"{rd}/cover/layouts.json",
             "template_history": cast("JsonValue", list(rotation.get("template_history") or [])),
@@ -903,7 +897,7 @@ def frame_ui_spec(boxes, blur, *, frame_size=(1920, 1080)):
                     for face in (boxes or {}).get("face") or []:
                         pieces = [part for piece in pieces for part in subtract_rect(piece, face)]
                     masks.extend(pieces)
-    result = {"avoid_src": avoid, "room_bars_src": bars, "blur_src": masks}
+    result = {"avoid_src": avoid, "room_bars_src": bars, "blur_src": masks, "face_src": (boxes or {}).get("face") or []}
     if room and not bars:
         result["room_layout"] = room
     return result
@@ -923,7 +917,7 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
     (cover_repeats in the ranking)."""
     from src.autoslice.cover_profile_assets import profile_asset_text
 
-    from .step6_cover_round import Cover, pick_cover, pick_free, record_cover      # that module imports this one: after this one is loaded
+    from .step6_cover_round import Cover, LayoutRetry, pick_cover, pick_free, record_cover      # imports this one: load after it
     started = time.monotonic()
     clip = _clip(ctx)
     rd = ctx.remote_dir
@@ -953,7 +947,7 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
                           (COVER_ROTATION, "cover/cover_style_rotation.py"), (COVER_CANDIDATES_TOOL, "cover/cover_candidates.py"),
                           (cover_layout_table(), "cover/layouts.json"), (COVER_LAYOUT_ROTATION, "cover/cover_layout_rotation.py"),
                           (COVER_LATIN_FONT, f"cover/fonts/{COVER_LATIN_FONT.name}"),
-                          *((REMOTE_TOOLS / m, f"cover/{m}") for m in ("pick_frame.py", "cover_vision.py", "agy_cli.py", "cover_face_crop.py", "cover_text_fit.py", "cover_layout.py", "cover_clock.py", "cover_fast_text.py", "veto.py", "cover_confirm.py", "cover_emote_layer.py", "cover_dead_panel.py", "cover_side.py", "cover_pack_guests.py", "cover_collab_layouts.py", "cover_pixel_audit.py", "cover_compose.py"))):
+                          *((REMOTE_TOOLS / m, f"cover/{m}") for m in ("pick_frame.py", "cover_vision.py", "agy_cli.py", "cover_face_crop.py", "cover_text_fit.py", "cover_layout.py", "cover_clock.py", "cover_fast_text.py", "veto.py", "cover_confirm.py", "cover_emote_layer.py", "cover_dead_panel.py", "cover_side.py", "cover_pack_guests.py", "cover_split.py", "cover_collab_layouts.py", "cover_pixel_audit.py", "cover_capacity.py", "cover_compose.py"))):
         ctx.adapters.remote.put(local, f"{rd}/{remote}")
     prep = _run_remote(ctx, "s6-cover-frame",
                        f"mkdir -p {rd}/cover/fonts {rd}/cover/cand\ncp {COVER_FONT_REMOTE} {rd}/cover/fonts/{Path(COVER_FONT_REMOTE).name}\n"
@@ -979,6 +973,9 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
     _runs, raw, infeasible = cv.make(job, free, {"emote": partial(cv.emote_job, cover_lines)})
     if failure := pack_failure(raw):
         return failure
+    from .cover_layout_feedback import free_failure, limit_generated_picture
+    if (failure := free_failure(cv, raw)) and not (getattr(ctx, "_cover_layout_intent", {}) or {}).get("allow_paid_after_refusal"):
+        return failure
     try:
         cv.log.add_round(1, t, free, cv.score(raw, t), raw, infeasible=infeasible, stage="free")
         cv.redo()                       # a free route vetoed on its material: another frame (no generation)
@@ -989,6 +986,7 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
         picked = pick_free(cv, cover_lines, identity)
         thumb_s += time.monotonic() - thumb_started
         if picked is None:              # no free candidate passes: one generated picture (U138)
+            limit_generated_picture(ctx, job)
             cv.routes = [*free, *paid]
             cv.stages.append(list(paid))
             cv.process.append(f"免费候选（{'、'.join(free)}）没有合格且缩略图过关的：出一张 AI 图（{paid[0]}）")
@@ -1001,6 +999,8 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
                 return failure
             raise_if_vision_unavailable("\n".join(r.note for r in cv.runs))
             if not any(r.get("status") == "RENDERED" for r in cv.log.raw):
+                if failure := free_failure(cv, cv.log.raw):
+                    return failure
                 failed = next((r for r in cv.runs if r.rc == TEXT_TOO_LONG_RC), next((r for r in cv.runs if r.rc), None))
                 if failed is not None:
                     return CoverRenderResult(False, reason=f"COVER_RENDER_FAILED_RC{failed.rc}", note=failed.note, cpa=cv.calls, process=cv.process)
@@ -1014,8 +1014,8 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
             thumb_s += time.monotonic() - thumb_started
         else:
             cv.process.append(f"免费候选 {picked.chosen} 合格且缩略图过关：不出 AI 图（U138：不合格才出 1 张）")
-    except CpaVisionUnavailable as exc:
-        return CoverRenderResult(False, reason="CPA_CALL_FAILED", note=str(exc), cpa=cv.calls, process=cv.process)
+    except (CpaVisionUnavailable, LayoutRetry) as exc:     # LayoutRetry: every free face under 25 %, next composition
+        return getattr(exc, "result", None) or CoverRenderResult(False, reason="CPA_CALL_FAILED", note=str(exc), cpa=cv.calls, process=cv.process)
     return record_cover(cv, picked, cover_lines, boxes, frame_s=frame_s, thumb_s=thumb_s, started=started)
 
 

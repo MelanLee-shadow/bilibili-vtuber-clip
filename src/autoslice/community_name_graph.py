@@ -10,10 +10,18 @@ state/community_names.json:
   first saw it, is never presented as the meme's age;
 - its meaning and origin come from a CPA reading of search results, kept in an origins file between runs;
 - it becomes a candidate node (term, or community for a fan name) with an edge to its person: alias_of, fan_name_of,
-  or related_to for a meme / associated word.  The person is the graph's node with the canonical spelling, else a
+  or related_to for a meme / associated word;
+- a CP / group name (pairing_of, the channel's request) is one term node
+  with a pairing_of edge to each member, the same structure as the hand-registered 晚豆沙 (U602).  The crawler reports
+  it once per member (each side passed the crawler's quorum: several videos, uploaders and days, so a try in one
+  stream never gets here); a name that holds a character of each member's name is folded (`paired`); when one member
+  alone reported it, the other member is the one person (graph, else the crawler's registry, then added as a
+  candidate person with her official space and the name's video) holding the name's other characters; a sound-alike word, or a
+  name whose other member cannot be told, stays out and is reported.  The person is the graph's node with the canonical spelling, else a
   candidate person node with the official space as source.
 
-The news-event crawler, the one writer of the runtime graph, calls `fold` in its run.
+Verified encyclopedia relations use the page's exact names and explicit CP partner, keeping the page as search
+evidence. The news-event crawler, the one writer of the runtime graph, folds both kinds of relations in its run.
 """
 
 from __future__ import annotations
@@ -21,10 +29,11 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from itertools import chain
 from pathlib import Path
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from src.autoslice.community_name_crawler import _normalized_rows, _search_rows
 from src.autoslice.knowledge_graph import Edge, Graph, JsonValue, Node, Source
@@ -43,7 +52,8 @@ ORIGIN_CHARS = 100
 _EDGE: dict[str, tuple[str | None, str, str | None]] = {
     "alias_of": (None, "alias_of", None),          # an alias is a node of its person's own kind (person/character)
     "fan_name_of": ("community", "fan_name_of", None),
-    "meme_of": ("term", "related_to", "梗"), "associated_with": ("term", "related_to", "社区里和他相关的称呼")}
+    "meme_of": ("term", "related_to", "梗"), "associated_with": ("term", "related_to", "社区里和他相关的称呼"),
+    "pairing_of": ("term", "pairing_of", None)}
 _CJK = re.compile("^[\u3400-\u9fff\u3040-\u30ff]+")
 Folded = tuple[dict[str, Node], dict[str, Edge]]
 
@@ -60,6 +70,11 @@ class Relation(TypedDict):
     first_seen_at: str | None
     video_at: str | None
     video_url: str | None
+    partner: NotRequired[str | None]
+    source_url: NotRequired[str]
+    source_at: NotRequired[str]
+    source_revision: NotRequired[str | None]
+    quote: NotRequired[str]
 
 
 class Origin(TypedDict):
@@ -94,6 +109,7 @@ class Community:
     """What the news crawler folds in: the relations (with their earliest videos) and where origins are kept."""
     relations: tuple[Relation, ...]
     origins_path: Path
+    people: tuple[Mapping[str, JsonValue], ...] = ()   # the crawler's registry members (streamer_registry.json)
 
 
 def _read(path: Path, schema: str) -> dict[str, JsonValue]:
@@ -103,7 +119,8 @@ def _read(path: Path, schema: str) -> dict[str, JsonValue]:
     return doc
 
 
-def load(names_path: Path, state_path: Path | None, origins_path: Path, notes: list[str]) -> Community:
+def load(names_path: Path, state_path: Path | None, origins_path: Path, notes: list[str],
+         people: Sequence[Mapping[str, JsonValue]] = ()) -> Community:
     """The snapshot must be readable (raises otherwise); without the state the names keep no video date, with a note."""
     snapshot = _read(names_path, SNAPSHOT_SCHEMA)
     state = None
@@ -112,7 +129,7 @@ def load(names_path: Path, state_path: Path | None, origins_path: Path, notes: l
             state = _read(state_path, STATE_SCHEMA)
         except (OSError, ValueError) as exc:
             notes.append(f"community name state unavailable (no earliest videos): {type(exc).__name__}: {str(exc)[:200]}")
-    return Community(tuple(relations(snapshot, state)), Path(origins_path))
+    return Community(tuple(relations(snapshot, state)), Path(origins_path), tuple(people))
 
 
 def _list(doc: dict[str, JsonValue] | None, name: str) -> list[dict[str, JsonValue]]:
@@ -337,17 +354,42 @@ def _space(rel: Relation) -> tuple[str, str]:
     return "crawler", f"community_names.json#{rel['entity_id']}"
 
 
-def _person(graph: Graph, rel: Relation, at: str) -> tuple[str, str, Node | None]:
+def _person(graph: Graph, rel: Relation, at: str, page: Source | None = None) -> tuple[str, str, Node | None]:
     """The id and kind of the person the name belongs to, and the candidate node to add when the graph has none."""
-    for spelling in dict.fromkeys((rel["canonical"], _short(rel["canonical"]))):
+    canonical = rel["canonical"]
+    spellings = (canonical, _short(canonical))
+    if page is not None:
+        graph_id = rel["entity_id"].removeprefix("graph:")
+        if graph_id != rel["entity_id"] and graph_id in graph.nodes:
+            node = graph.nodes[graph_id]
+            if node.status != "retired" and node.kind in ("person", "character"):
+                return node.id, node.kind, None
+        spellings = (canonical,)
+    for spelling in dict.fromkeys(spellings):
         hits = [n for n in graph.find(spelling) if n.status != "retired" and n.kind in ("person", "character")]
         for status in ("accepted", "candidate"):
             same = [n for n in hits if n.status == status]
             if len(same) == 1:
                 return same[0].id, same[0].kind, None
-    node = Node(id=f"person:{rel['canonical']}", kind="person", names={"display": rel["canonical"]}, aliases=(),
-                summary="", status="candidate", sources=(Source(kind=_space(rel)[0], ref=_space(rel)[1], at=at),))
+    kind, ref = _space(rel)
+    sources = (Source(kind, ref, at),) if page is None or kind == "official" else ()
+    if page is not None:
+        sources += (page,)
+    node = Node(id=f"person:{canonical}", kind="person", names={"display": canonical}, aliases=(),
+                summary="", status="candidate", sources=sources)
     return node.id, node.kind, node
+
+
+def _registered(person: Node, rel: Relation, people: Sequence[Mapping[str, JsonValue]], at: str) -> Node:
+    """A new person who is a registry member keeps the registry's spellings as aliases and, for a CP partner, the
+    name's evidence video as a second source (where a source named the pair, and since when)."""
+    member = next((m for m in people if str(m.get("entity_id")) == rel["entity_id"]), None)
+    if member is None:
+        return person
+    aliases = tuple(n for n in dict.fromkeys(_names(member)) if n != person.names["display"])
+    sources = person.sources + ((Source(kind="crawler", ref=rel["video_url"], at=at),)
+                                if rel["kind"] == "pairing_of" and rel["video_url"] else ())
+    return replace(person, aliases=aliases, sources=sources)
 
 
 def _ours(node: Node, node_id: str) -> bool:
@@ -356,60 +398,188 @@ def _ours(node: Node, node_id: str) -> bool:
     return node.id == node_id and node.status == "candidate" and all(s.kind == "crawler" for s in node.sources)
 
 
-def fold(rels: Iterable[Relation], origins: dict[str, Origin], known: Graph, *, at: str
-         ) -> tuple[Folded, dict[str, JsonValue]]:
+def paired(rels: Iterable[Relation], known: Graph, at: str, people: Sequence[Mapping[str, JsonValue]] = ()
+           ) -> tuple[list[Relation], list[JsonValue]]:
+    """The relations to fold: every name that is not a CP name, and each CP name (pairing_of) that two or more members
+    reported and that holds a character of each member's spellings; the CP names left out, with why."""
+    rels = list(rels)
+    members: dict[str, list[Relation]] = {}
+    for rel in rels:
+        if rel["kind"] == "pairing_of":
+            members.setdefault(rel["surface"], []).append(rel)
+    out: list[JsonValue] = []
+    added: list[Relation] = []
+    for name, group in members.items():
+        lacking = [r["canonical"] for r in group if not set(name) & _spellings(known, r, at, people)]
+        why = f"不含成员的字：{'、'.join(lacking)}" if lacking else None
+        if why is None and len({r["entity_id"] for r in group}) < 2:
+            partner = _partner(known, group[0], at, people)
+            why = partner if isinstance(partner, str) else None
+            if not isinstance(partner, str):
+                added.append(partner)
+        if why:
+            out.append({"name": name, "of": [r["canonical"] for r in group], "why": why})
+    dropped = {o["name"] for o in out if isinstance(o, dict)}
+    return [*(r for r in rels if not (r["kind"] == "pairing_of" and r["surface"] in dropped)), *added], out
+
+
+def _partner(known: Graph, rel: Relation, at: str, people: Sequence[Mapping[str, JsonValue]] = ()) -> Relation | str:
+    """The other member of a CP name one member alone reported: the one person (alias group) holding the name's other
+    characters, narrowed to those sharing a group with the reporter when several do; or why there is none.  A member of
+    the crawler's registry the graph does not hold yet counts too (U603 12-02: 悠豆沙 from 李豆沙's side, 悠亚 not in
+    the graph); the fold then adds her as a candidate person with her official space and this name's evidence."""
+    reporter, _, _ = _person(known, rel, at)
+    rest = set(rel["surface"]) - _spellings(known, rel, at, people)
+    groups = {i: tuple(g) for g in known.alias_groups() for i in g}
+    found: set[tuple[str, ...]] = {groups.get(n.id, (n.id,)) for n in known.nodes.values()
+             if n.kind in ("person", "character") and n.status != "retired" and rest & set("".join(n.surfaces()))
+             and n.id not in groups.get(reporter, (reporter,))}
+    if len(found) > 1:
+        teams = {o.id for i in groups.get(reporter, (reporter,)) for _, o in known.neighbors(i, types=("member_of",))}
+        found = {g for g in found if teams & {o.id for i in g for _, o in known.neighbors(i, types=("member_of",))}}
+    outside = [m for m in people if str(m.get("entity_id")) != rel["entity_id"] and rest & set("".join(_names(m)))
+               and not any(n.kind in ("person", "character") and n.status != "retired"
+                           for name in _names(m) for n in known.find(name))]
+    if len(found) + len(outside) != 1:
+        return f"另一位成员认不出（名字里其余的字「{''.join(sorted(rest))}」对应 {len(found) + len(outside)} 人）"
+    if outside:
+        entity, canonical = str(outside[0]["entity_id"]), str(outside[0]["canonical"])
+    else:
+        group = next(iter(found))
+        node = next((known.nodes[i] for i in group if known.neighbors(i, types=("member_of",))), known.nodes[group[0]])
+        entity, canonical = f"graph:{node.id}", node.names["display"]
+    return Relation(entity_id=entity, canonical=canonical, surface=rel["surface"], kind="pairing_of",
+                    first_seen_at=rel["first_seen_at"], video_at=rel["video_at"], video_url=rel["video_url"])
+
+
+def _names(member: Mapping[str, JsonValue]) -> list[str]:
+    """A registry member's spellings: canonical, official surfaces and aliases."""
+    extra = [*(member.get("official_surfaces") or []), *(member.get("aliases") or [])]   # type: ignore[misc]
+    return [str(x) for x in (member.get("canonical"), *extra) if x]
+
+
+def _spellings(known: Graph, rel: Relation, at: str, people: Sequence[Mapping[str, JsonValue]] = ()) -> set[str]:
+    """The characters of a member's names: the crawler's canonical spelling, the graph node's and the registry's."""
+    person_id, _, _ = _person(known, rel, at)
+    node = known.nodes.get(person_id)
+    member = [_names(m) for m in people if str(m.get("entity_id")) == rel["entity_id"]]
+    return set(rel["canonical"]) | set("".join(node.surfaces() if node else ())) | set("".join(sum(member, [])))
+
+
+def _is_wiki(rel: Relation) -> bool:
+    return "source_url" in rel or "partner" in rel
+
+
+def _wiki_rows(rels: Sequence[Relation], known: Graph, people: Sequence[Mapping[str, JsonValue]],
+               report: dict[str, list[JsonValue]],
+               ) -> Iterable[tuple[Relation, Source, dict[str, JsonValue] | None]]:
+    from src.autoslice.community_name_wiki import explicit_pair
+
+    for rel in rels:
+        url, read_at = rel.get("source_url"), rel.get("source_at")
+        row: dict[str, JsonValue] = {"name": rel["surface"], "of": rel["canonical"], "kind": rel["kind"],
+                                    "partner": rel.get("partner"), "source_url": url, "source_at": read_at,
+                                    "source_revision": rel.get("source_revision"), "quote": rel.get("quote")}
+        existing = next((node for node in known.find(rel["surface"]) if node.status != "retired"), None)
+        if existing is not None:
+            report["already_known"].append({**row, "in_graph_as": existing.id})
+            continue
+        if not url or not read_at:
+            report["rejected"].append({**row, "why": "缺少百科页面来源或读取时间"})
+            continue
+        members = explicit_pair(rel, known, people) if rel["kind"] == "pairing_of" else (rel,)
+        if isinstance(members, str):
+            report["rejected"].append({**row, "why": members})
+            continue
+        source = Source("search", url, read_at)
+        for i, member in enumerate(members):
+            yield member, source, row if i == 0 else None
+
+
+def fold(rels: Iterable[Relation], origins: dict[str, Origin], known: Graph, *, at: str,
+         people: Sequence[Mapping[str, JsonValue]] = ()) -> tuple[Folded, dict[str, JsonValue]]:
     """Candidate nodes and edges for the names, and the report: which are new to the graph, which it already knew.
     Their sources carry `at` (this run): while the crawler's snapshot lists a name it stays in the graph."""
-    folded, report, _ = _fold(rels, origins, known, at)
+    folded, report, _ = _fold(rels, origins, known, at, people)
     return folded, report
 
 
-def _fold(rels: Iterable[Relation], origins: dict[str, Origin], known: Graph, at: str
-          ) -> tuple[Folded, dict[str, JsonValue], set[str]]:
+def _fold(rels: Iterable[Relation], origins: dict[str, Origin], known: Graph, at: str,
+          people: Sequence[Mapping[str, JsonValue]] = ()) -> tuple[Folded, dict[str, JsonValue], set[str]]:
     new: set[str] = set()
     nodes: dict[str, Node] = {}
     edges: dict[str, Edge] = {}
     known_names: list[JsonValue] = []
     added: list[JsonValue] = []
-    for rel in rels:
+    rels = list(rels)
+    wiki = [r for r in rels if _is_wiki(r)]
+    bilibili, unpaired = paired((r for r in rels if not _is_wiki(r)), known, at, people)
+    wiki_report: dict[str, list[JsonValue]] = {"folded": [], "already_known": [], "rejected": []}
+    rows = chain(((rel, None, None) for rel in bilibili), _wiki_rows(wiki, known, people, wiki_report) if wiki else ())
+    for rel, page, wiki_row in rows:
         fixed_kind, edge_type, note = _EDGE[rel["kind"]]
-        person_id, person_kind, person = _person(Graph([*known.nodes.values(), *nodes.values()], known.edges), rel, at)
+        graph = Graph([*known.nodes.values(), *nodes.values()], known.edges)
+        person_id, person_kind, person = _person(graph, rel, at, page)
         kind = fixed_kind or person_kind
         node_id = f"{kind}:{rel['surface']}"
         owners = [n for n in known.find(rel["surface"]) if n.status != "retired" and not _ours(n, node_id)]
         owners += [n for n in nodes.values() if rel["surface"] in n.surfaces() and n.id != node_id]
         if owners:
-            known_names.append({"name": rel["surface"], "of": rel["canonical"], "in_graph_as": owners[0].id})
+            if page is None:
+                known_names.append({"name": rel["surface"], "of": rel["canonical"], "in_graph_as": owners[0].id})
+            elif wiki_row is not None:
+                wiki_report["already_known"].append({**wiki_row, "in_graph_as": owners[0].id})
+            continue
+        if page is not None and (node_id in known.nodes or (person is not None and person_id in known.nodes)):
+            if wiki_row is not None:
+                occupied = node_id if node_id in known.nodes else person_id
+                wiki_report["rejected"].append({**wiki_row, "why": f"节点已占用：{occupied}"})
             continue
         if person is not None:
-            nodes.setdefault(person.id, person)
-        new.add(key(rel))
-        got = origins.get(key(rel))
-        dated = [(d, why, ref) for d, why, ref in (
-            (got["earliest"] if got else None, "stated", got["url"] if got else None),
-            (got["first_video_at"] if got else None, "bilibili_search", got["first_video_url"] if got else None),
-            (rel["video_at"], "crawler_evidence", rel["video_url"])) if d]
-        earliest, basis, earliest_ref = min(dated, key=lambda d: d[0]) if dated else (None, None, None)
-        ref = earliest_ref or rel["video_url"] or (got["url"] if got else None) or _space(rel)[1]
-        meaning = got["meaning"] if got else ""
-        summary = "；".join(p for p in (meaning, f"来源：{got['origin']}" if got and got["origin"] else "") if p)
-        nodes[node_id] = Node(id=node_id, kind=kind, names={"display": rel["surface"]}, aliases=(), summary=summary,
-                              status="candidate", sources=(Source(kind="crawler", ref=ref, at=at),),
-                              valid={"from": earliest, "until": None} if earliest else None)
+            nodes.setdefault(person.id, _registered(person, rel, people, at))
+        if page is None:
+            new.add(key(rel))
+            got = origins.get(key(rel))
+            dated = [(d, why, ref) for d, why, ref in (
+                (got["earliest"] if got else None, "stated", got["url"] if got else None),
+                (got["first_video_at"] if got else None, "bilibili_search", got["first_video_url"] if got else None),
+                (rel["video_at"], "crawler_evidence", rel["video_url"])) if d]
+            earliest, basis, earliest_ref = min(dated, key=lambda d: d[0]) if dated else (None, None, None)
+            ref = earliest_ref or rel["video_url"] or (got["url"] if got else None) or _space(rel)[1]
+            meaning = got["meaning"] if got else ""
+            summary = "；".join(p for p in (meaning, f"来源：{got['origin']}" if got and got["origin"] else "") if p)
+            source = Source("crawler", ref, at)
+            added.append({"name": rel["surface"], "of": rel["canonical"], "kind": rel["kind"], "earliest": earliest,
+                          "earliest_source": basis, "earliest_ref": ref, "meaning": meaning,
+                          "crawler_first_saw": rel["first_seen_at"]})
+        else:
+            source, earliest, summary = page, None, ""
+            if wiki_row is not None:
+                wiki_report["folded"].append(wiki_row)
+        made = Node(id=node_id, kind=kind, names={"display": rel["surface"]}, aliases=(), summary=summary,
+                    status="candidate", sources=(source,),
+                    valid={"from": earliest, "until": None} if earliest else None)
+        node = nodes.get(node_id, made) if edge_type == "pairing_of" or page is not None else made
         edge = Edge(id=f"{node_id}|{edge_type}|{person_id}", type=edge_type, from_id=node_id, to_id=person_id,
-                    status="candidate", sources=(Source(kind="crawler", ref=ref, at=at),), note=note)
+                    status="candidate", sources=made.sources, note=note)
+        if page is not None:
+            edge = edges.get(edge.id, edge)
+            details = "；".join(text for text in (rel.get("quote"), rel.get("source_revision")) if text)
+            notes = "；".join(dict.fromkeys(text for text in (edge.note, details) if text))
+            edge = replace(edge, sources=tuple(dict.fromkeys((*edge.sources, page))), note=notes or None)
+        nodes[node_id] = node
         edges[edge.id] = edge
-        added.append({"name": rel["surface"], "of": rel["canonical"], "kind": rel["kind"], "earliest": earliest,
-                      "earliest_source": basis,
-                      "earliest_ref": ref, "meaning": meaning, "crawler_first_saw": rel["first_seen_at"]})
     report: dict[str, JsonValue] = {"relations": len(added) + len(known_names), "in_graph_now": added,
-                                    "already_known": known_names}
+                                    "already_known": known_names, "cp_not_folded": unpaired}
+    if wiki:
+        report["wiki"] = wiki_report
     return (nodes, edges), report, new
 
 
 def run(community: Community, known: Graph, *, search: Callable[[str], Sequence[Row]] | None,
         ask_json: Callable[[str], str], today: dt.date, at: str, notes: list[str], owner: str | None = None,
         videos: Callable[[str], Sequence[Video]] | None = None, limit: int = ORIGIN_LIMIT,
+        wiki_relations: Sequence[Relation] = (), wiki_collect: Callable[[], Sequence[Relation]] | None = None,
         ) -> tuple[Folded, dict[str, JsonValue]]:
     """Look up origins (when `search` is given: the run still has time), keep them, and fold the names into candidates.
     An unreadable origins file is left as it is (not overwritten) and this run folds without origins."""
@@ -420,13 +590,15 @@ def run(community: Community, known: Graph, *, search: Callable[[str], Sequence[
         origins, keep = {}, False
     stats: dict[str, JsonValue] = {}
     if search is not None:  # only names new to the graph: one it already knows has its own entry there
-        _, _, new = _fold(community.relations, {}, known, at)
+        _, _, new = _fold(community.relations, {}, known, at, community.people)
         ordered = sorted((r for r in community.relations if key(r) in new), key=lambda r: r["canonical"] != owner)
         counts = lookup_origins(ordered, origins, search=search, ask_json=ask_json, today=today, videos=videos,
                                 limit=limit, notes=notes)
         stats = {k: v for k, v in counts.items()}
         if keep:
             save_origins(community.origins_path, origins)
-    candidates, report = fold(community.relations, origins, known, at=at)
+    collected = wiki_collect() if wiki_collect is not None else ()
+    candidates, report = fold((*community.relations, *wiki_relations, *collected), origins, known,
+                              at=at, people=community.people)
     report["origins"] = {"known": sum(1 for o in origins.values() if o["meaning"]), **stats}
     return candidates, report

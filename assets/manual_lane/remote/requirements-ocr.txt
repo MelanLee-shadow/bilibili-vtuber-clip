@@ -1,0 +1,5 @@
+# OCI3 venv-ocr only. The lane's main Python starts the OCR worker as a subprocess.
+rapidocr==3.10.0
+onnxruntime==1.32.0
+opencv-python-headless==5.1.0.95
+Pillow==13.0.0

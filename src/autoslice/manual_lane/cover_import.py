@@ -214,8 +214,7 @@ def adopt(ctx: Ctx, rec: CoverRecord, *, title: str, process: list[str], cpa: li
 
 
 def review_slot(ctx: Ctx) -> str:
-    """The review prompt's `cover` slot: only a clip with an imported cover offers it (an objection is the one thing the
-    review can say about a decided cover); otherwise nothing is added to the prompt."""
+    """The review prompt cover slot: new words for an ordinary cover, an objection for an imported cover."""
     if imported_cover(ctx) is None:
-        return ""
+        return '"cover": ["改后的完整封面字第一行", "改后的完整封面字第二行（如有）"] 或 null, '
     return '"cover": ["你认为封面字应改成的样子；封面是定稿的，只记为异议、不采用"] 或 null, '

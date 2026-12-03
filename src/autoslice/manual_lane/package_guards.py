@@ -188,6 +188,15 @@ def protected(ctx: Ctx, old_package: Path) -> StepOutcome | None:
 def check(ctx: Ctx, old_package: Path) -> tuple[StepOutcome | None, list[str]]:
     """(the failure that stops step 8, or None; PROCESS lines to add to the step's own).  `old_package`: where the lane
     will build this clip's package, which step 8 deletes first when it is there."""
+    if (ctx.clip_dir / "cover/review-transaction/pending.json").exists():
+        return _fail("REVIEW_COVER_INCOMPLETE", "复审封面修改中断；先重跑复审以恢复或完成重建"), []
+    from . import review_cover
+
+    if refused := review_cover.pending_guard(ctx, active=True):
+        return refused, []
+    from .cover_layout_feedback import forced_guard
+    if refused := forced_guard(ctx):
+        return refused, []
     if (refused := protected(ctx, old_package)) is not None:
         return refused, []
     refused, notes = revision_authority.prepare(ctx, old_package.name)

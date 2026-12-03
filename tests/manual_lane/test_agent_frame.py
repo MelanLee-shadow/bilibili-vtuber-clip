@@ -10,6 +10,7 @@ import pytest
 from agent_fakes import AgentCpa
 from fakes import FakeRemote, make_ctx
 from src.autoslice.manual_lane import agent_frame, playbook_step3 as pb, step3_subtitles as step
+from src.autoslice.manual_lane import step4_other_voices as ov
 from src.autoslice.manual_lane.adapters import RemoteResult
 from src.autoslice.manual_lane.step_io import vision_models
 
@@ -73,7 +74,9 @@ def test_the_agent_sees_what_the_picture_shows_and_the_reading_is_paid_like_its_
     assert trace_of(ctx)["total_tokens"] == 3 * 10 + LOOK_USAGE["total_tokens"]
     assert [c["purpose"] for c in out.cpa].count(agent_frame.PURPOSE) == 1
     sent = next(v for k, v in remote.files.items() if k.endswith("-frames.json") and "look" in k)
-    assert json.loads(sent) == {"frames": [{"id": "f0", "t": 1.0}], "question": "她头上戴着什么"}
+    sent = json.loads(sent)
+    assert sent.pop("budget_s") == ov.RUN_BUDGET_S and sent.pop("stamp") and sent.pop("run")   # the round runner
+    assert sent == {"frames": [{"id": "f0", "t": 1.0}], "question": "她头上戴着什么"}
 
 
 def test_a_resumed_conversation_counts_the_reading_again_and_does_not_look_twice(tmp_path, monkeypatch):

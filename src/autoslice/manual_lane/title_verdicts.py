@@ -10,6 +10,10 @@ manuscript, so it also takes the verdict the owner gave the source clip):
 - `liked_and_disliked`: what he accepted, and what he rejected with his words, for the title prompt;
 - `corpus`: clip by clip, for the ranking prompt (title_pick).
 
+On the current manuscript itself, what he graded bad is read by why he refused it (`refused`, U608 行政 on
+676950, whose four titles he called 「写得都不太好」 while praising the topic): a moment he refused as such (这一句不是笑点) is not written on again, by the title or the cover text alike (`refused_lines`); a title he faulted for its
+writing leaves the moment open and goes to the writer and the title polish as what to write better (`writing_feedback`).
+
 A missing or malformed file stops the step (AuthorityError): a title is not written without the taste it was to follow.
 The file carries his private words and is not part of the public export.
 """
@@ -17,7 +21,8 @@ The file carries his private words and is not part of the public export.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+import re
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import NotRequired, TypedDict
@@ -26,12 +31,15 @@ from src.autoslice.title_editorial_method import AuthorityError, Source, _read
 
 from . import channel, text_overlap
 from .publication_id import lineage, publication_cid
+from .srt_text import parse_srt
 from .step_io import _render
 
 VERDICTS = channel.asset("title_owner_verdicts.v1.json")
 SCHEMA = "title-owner-verdicts.v1"
 LIKED_MIN = 1              # grade of 还可以 and above: accepted
 DISLIKED_MAX = -1          # grade of 差 and below: rejected
+REFUSED_MOMENT = "moment"  # he refused the moment itself (not the draw, not the main line): it is not written on again
+REFUSED_WRITING = "writing"   # he faulted how it is written (or read): the moment stays open, his words go to the writer
 
 
 class VerdictCandidate(TypedDict):
@@ -39,6 +47,8 @@ class VerdictCandidate(TypedDict):
     title_body: str
     grade: int | None        # 2 很不错, 1 还可以, 0 一般, -1 差, -2 尤其差; None when he did not mention it
     label: str
+    refused: NotRequired[str]            # grade <= DISLIKED_MAX: REFUSED_MOMENT or REFUSED_WRITING
+    refused_evidence: NotRequired[str]   # REFUSED_MOMENT: his words refusing the moment, verbatim from owner_comment
 
 
 class VerdictClip(TypedDict):
@@ -61,7 +71,7 @@ class VerdictClip(TypedDict):
 class RefusedMoment(TypedDict):
     text: str             # letters (text_overlap.key, names out) of the refused title and of the cues it lands on
     title_body: str       # the title he graded bad
-    comment: str          # his words on the clip
+    comment: str          # his words refusing the moment (refused_evidence)
 
 
 MOMENT_MIN_RUN = 4         # letters a title and a cue share in a row for the title to land on that cue
@@ -88,25 +98,27 @@ def _longest_run(a: str, b: str) -> int:
     return max((m.size for m in SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks()), default=0)
 
 
-def refused_cover_lines(cid: str, lines: Sequence[str], cue_texts: Sequence[str], names: Sequence[str]) -> list[str]:
-    """Why cover `lines` may not go out: a line is on a moment the owner refused (OwnerVerdicts.refused_moments): at
-    least COVER_ON_MOMENT of its letters, names left out, are found there in order, COVER_MIN_RUN of them in a row, and
-    more of them than on any moment of a title of the clip he liked or picked; [] otherwise.  A reworded line is still on
-    the moment (897000: 「你刚刚还在抓矿耶」 on the refused 「但你刚刚在抓耶」)."""
+def refused_lines(cid: str, texts: Sequence[str], subtitles: str, names: Sequence[str], what: str) -> list[str]:
+    """Why title or cover `texts` (`what` names which) may not go out: one is on a moment the owner refused as such
+    (OwnerVerdicts.refused_moments): at least COVER_ON_MOMENT of its letters, names left out, are found there in order,
+    COVER_MIN_RUN of them in a row, and more of them than on any moment of a title of the clip he liked or picked; []
+    otherwise.  A reworded text is still on the moment (897000: 「你刚刚还在抓矿耶」 on the refused 「但你刚刚在抓耶」).
+    The one definition for the title and the cover text (§12)."""
+    cues = [re.sub(r"^\[[^\]]+\]\s*", "", c["text"]) for c in parse_srt(subtitles)]
     verdicts = load_verdicts()
-    moments = verdicts.refused_moments(cid, cue_texts, names)
-    kept = verdicts.kept_moments(cid, cue_texts, names)
+    moments = verdicts.refused_moments(cid, cues, names)
+    kept = verdicts.kept_moments(cid, cues, names)
     out = []
-    for line in lines:
-        letters = _without_names(text_overlap.key(line), names)
+    for text in texts:
+        letters = _without_names(text_overlap.key(text), names)
         if not letters:
             continue
         on_kept = max((text_overlap.share(letters, k) for k in kept), default=0.0)
         hit = next((m for m in moments if (on := text_overlap.share(letters, m["text"])) >= COVER_ON_MOMENT
                     and on > on_kept and _longest_run(letters, m["text"]) >= COVER_MIN_RUN), None)
         if hit is not None:
-            out.append(f"封面字「{line}」落在频道主否掉的那一下；被判差的标题：{hit['title_body']}，写的就是这里"
-                       f"（他的原话：{hit['comment'][:200]}）：换成这条片别的看点")
+            out.append(f"{what}「{text}」落在频道主否掉的那一下；被判差的标题：{hit['title_body']}，写的就是这里"
+                       f"（他否的是这一下本身，原话：{hit['comment'][:200]}）：换成这条片别的看点")
     return out
 
 
@@ -137,8 +149,21 @@ def _candidate(raw: object, where: str) -> VerdictCandidate:
     body = _text(raw, "title_body", where)
     if not body.strip():
         raise AuthorityError(f"title_owner_verdicts.v1.json: {where}.title_body is empty")
-    return {"letter": _text(raw, "letter", where), "title_body": body, "grade": grade,
-            "label": _text(raw, "label", where)}
+    cand: VerdictCandidate = {"letter": _text(raw, "letter", where), "title_body": body, "grade": grade,
+                              "label": _text(raw, "label", where)}
+    if grade is None or grade > DISLIKED_MAX:
+        if "refused" in raw or "refused_evidence" in raw:
+            raise AuthorityError(f"title_owner_verdicts.v1.json: {where} is not graded bad and carries refused")
+        return cand
+    cand["refused"] = _text(raw, "refused", where)       # a bad grade says why: the moment, or the writing
+    if cand["refused"] == REFUSED_MOMENT:
+        cand["refused_evidence"] = _text(raw, "refused_evidence", where)
+        if not cand["refused_evidence"].strip():
+            raise AuthorityError(f"title_owner_verdicts.v1.json: {where}.refused_evidence is empty")
+    elif cand["refused"] != REFUSED_WRITING or "refused_evidence" in raw:
+        raise AuthorityError(f"title_owner_verdicts.v1.json: {where}.refused is neither {REFUSED_MOMENT} (with "
+                             f"refused_evidence, his words) nor {REFUSED_WRITING}")
+    return cand
 
 
 def _clip(raw: object, index: int) -> VerdictClip:
@@ -158,6 +183,10 @@ def _clip(raw: object, index: int) -> VerdictClip:
         "no": number, "cid": cid, "main_line": _text(raw, "main_line", where),
         "punchline": _text(raw, "punchline", where), "owner_comment": _text(raw, "owner_comment", where),
         "candidates": [_candidate(c, f"{where}.candidates[{i}]") for i, c in enumerate(candidates)]}
+    for i, cand in enumerate(clip["candidates"]):
+        if cand.get("refused_evidence", "") not in clip["owner_comment"]:
+            raise AuthorityError(f"title_owner_verdicts.v1.json: {where}.candidates[{i}].refused_evidence is not his "
+                                 f"words in owner_comment")
     if "approved_title_body" in raw or "approved_evidence" in raw:
         body = _text(raw, "approved_title_body", where)
         evidence = _text(raw, "approved_evidence", where)
@@ -217,28 +246,47 @@ class OwnerVerdicts:
         on = sorted({j for i in hit for j in ((i - 1, i, i + 1) if beat else (i,)) if 0 <= j < len(cues)})
         return body + "".join(cues[j] for j in on) if hit else ""
 
+    def _manuscript(self, cid: str) -> VerdictClip | None:
+        return next((c for c in self.clips if c["cid"] == publication_cid(cid)), None)
+
     def _graded(self, cid: str) -> tuple[list[VerdictCandidate], list[str]]:
-        """The candidates he graded bad for this manuscript, and the bodies of those he liked or picked."""
-        clip = next((c for c in self.clips if c["cid"] == publication_cid(cid)), None)
+        """The candidates of this manuscript he refused the moment of, and the bodies of those he liked or picked."""
+        clip = self._manuscript(cid)
         if clip is None:
             return [], []
         kept = [c["title_body"] for c in clip["candidates"] if (c["grade"] or 0) >= LIKED_MIN]
         kept += [clip["approved_title_body"]] if "approved_title_body" in clip else []
-        return [c for c in clip["candidates"] if c["grade"] is not None and c["grade"] <= DISLIKED_MAX], kept
+        return [c for c in clip["candidates"] if c.get("refused") == REFUSED_MOMENT], kept
+
+    def writing_feedback(self, cid: str) -> str:
+        """The titles of this manuscript he graded bad for how they are written, with his words: what the writer and
+        the polish are to write better on the same moments (prompts/title_owner_writing.md); "" when there are none."""
+        clip = self._manuscript(cid)
+        bodies = [c["title_body"].strip() for c in clip["candidates"] if c.get("refused") == REFUSED_WRITING] if clip else []
+        if clip is None or not bodies:
+            return ""
+        return _render("title_owner_writing.md", titles="\n".join(f"- {b}" for b in bodies),
+                       words=clip["owner_comment"]).strip()
+
+    def rejected_body(self, cid: str, keys: Callable[[str], set[str]], title: str) -> str | None:
+        """The title body he graded bad (either reason) for this clip or any clip in its lineage that `title` is, by the
+        caller's spelling `keys`; None otherwise.  The very wording he refused is not offered to him again."""
+        target = keys(title)
+        return next((c["title_body"] for clip in self.clips if clip["cid"] in excluded_cids(cid) for c in clip["candidates"]
+                     if c["grade"] is not None and c["grade"] <= DISLIKED_MAX and target & keys(c["title_body"])), None)
 
     def refused_moments(self, cid: str, cue_texts: Sequence[str], names: Sequence[str]) -> list[RefusedMoment]:
-        """Where the titles the owner graded bad for this manuscript (grade <= DISLIKED_MAX) land in its subtitles
-        (`_landing`; a run also in a title he liked or picked is not theirs).  A cover text written there is written on
-        the moment he refused (his grade on 897000's candidate that put its punchline there), however it is
-        reworded around it (`refused_cover_lines`)."""
+        """Where the titles of this manuscript whose moment the owner refused (refused == REFUSED_MOMENT) land in its
+        subtitles (`_landing`; a run also in a title he liked or picked is not theirs).  A title or cover text written
+        there is written on the moment he refused (on 897000: 这一句不是笑点), however it is
+        reworded around it (`refused_lines`).  A title he faulted only for its writing refuses no moment."""
         refused, kept = self._graded(cid)
         cues = [text_overlap.key(t) for t in cue_texts]
         kept_keys = [_without_names(text_overlap.key(k), names) for k in kept]
-        comment = next(c["owner_comment"] for c in self.clips if c["cid"] == publication_cid(cid)) if refused else ""
         out: list[RefusedMoment] = []
         for cand in refused:
             if text := self._landing(cand["title_body"], cues, names, kept_keys, beat=True):
-                out.append({"text": text, "title_body": cand["title_body"], "comment": comment})
+                out.append({"text": text, "title_body": cand["title_body"], "comment": cand["refused_evidence"]})
         return out
 
     def kept_moments(self, cid: str, cue_texts: Sequence[str], names: Sequence[str]) -> list[str]:
@@ -273,8 +321,11 @@ class OwnerVerdicts:
     def title_block(self, exclude_cid: str) -> str:
         """The section the title prompt carries after the main-line block (prompts/title_owner_verdicts.md), and when the
         owner has picked this clip's title body, the sentence that says so (prompts/title_approved.md).  The taste texts
-        above never hold the clip itself."""
+        above never hold the clip itself; what he said about the writing of this clip's own titles follows them
+        (`writing_feedback`)."""
         block = _render("title_owner_verdicts.md", owner_verdicts=self.liked_and_disliked(exclude_cid)).strip()
+        if writing := self.writing_feedback(exclude_cid):
+            block += "\n\n" + writing
         approved = self.approved(exclude_cid)
         if approved is None:
             return block

@@ -86,6 +86,9 @@ def _selection(manifest_path: Path, doc: Mapping[str, Any], *, required: bool,
         _refuse(f"{record} 与候选选择记录的版式或回退记录不一致")
     fallback = choice_layout.get("fallback")
     adjacent_forced = isinstance(fallback, str) and "adjacent_repeat_forced" in fallback.split("+")
+    recent_forced = isinstance(fallback, str) and "recent_repeat_forced" in fallback.split("+")
+    if not published and (adjacent_forced or recent_forced):
+        _refuse(f"{record} 的选中构图为强制重复（{fallback}）")
     candidate_image = choice_path.parent / f"{candidate_id}.png"
     if not candidate_image.is_file() or sha256(candidate_image) != sha256(source_cover):
         _refuse("选择记录对应的候选图片与成片封面不一致")

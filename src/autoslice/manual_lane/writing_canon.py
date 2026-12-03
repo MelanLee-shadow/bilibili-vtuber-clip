@@ -6,6 +6,8 @@ a writing.  `variants` may still hold such a second name, so a hit is rewritten 
 
 - `find` (deterministic, no model): the non-canonical `variants` written in a text, the longest first and without
   overlap; a place that is itself part of a canonical writing is not a hit;
+- characters confirmed as read aloud are kept as the source wrote them; their sentence-specific verdict is not reused
+  for other sentences, titles or cover text;
 - before any of that, step 3 applies the lane's deterministic surface canon (normalize.canon_text: the channel
   profile's fixed spellings, no model) to the decided subtitles of EVERY adjudication path, so a fixed spelling does
   not depend on which path wrote the subtitles or on a model verdict (维护者);
@@ -25,6 +27,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
@@ -255,17 +258,21 @@ def _ask(ctx: Ctx, call_id: str, units: Sequence[Unit], pending: Sequence[_Pendi
     return verdicts, _log(record)
 
 
-def resolve(ctx: Ctx, units: Sequence[Unit], *, call_id: str, known: Sequence[Conclusion] = ()) -> Resolved:
+def resolve(ctx: Ctx, units: Sequence[Unit], *, call_id: str, known: Sequence[Conclusion] = (),
+            reviewed_hits: frozenset[tuple[int, int]] = frozenset(),
+            read_aloud_hits: frozenset[tuple[int, int]] = frozenset()) -> Resolved:
     """Every hit of every unit settled: case-only hits and hits whose writing `known` already decided (one verdict for
-    the writing, no disagreement) without a call, the rest in one call.  Returns the texts as they are to stand and
-    the verdicts.  Raises WritingCanonFailed when the call fails or its answer never fits."""
+    the writing, no disagreement) without a call, the rest in one call. Reviewed or confirmed read-aloud hits retain
+    their sentence-specific choice. Raises WritingCanonFailed when the call fails or its answer never fits."""
     taken: dict[tuple[str, str], set[str]] = {}
-    for c in known:
+    reusable = [c for c in known if c["basis"] not in {"review", "read_aloud_copy"}]
+    for c in reusable:
         taken.setdefault((c["row"], c["written"]), set()).add(c["verdict"])
-    prior = {(c["row"], c["written"]): c for c in known}
+    prior = {(c["row"], c["written"]): c for c in reusable}
     hits = [find(u.text) for u in units]
     pending = [_Pending(unit=i, hit=h) for i, found in enumerate(hits) for h in found
-               if not h.case_only and len(taken.get((h.row, h.written), ())) != 1]
+               if (i, h.start) not in reviewed_hits | read_aloud_hits and not h.case_only
+               and len(taken.get((h.row, h.written), ())) != 1]
     answers: dict[int, tuple[bool, str]] = {}
     cpa: list[CpaEvent] = []
     if pending:
@@ -277,8 +284,12 @@ def resolve(ctx: Ctx, units: Sequence[Unit], *, call_id: str, known: Sequence[Co
     for i, unit in enumerate(units):
         text = unit.text
         for hit in reversed(hits[i]):
-            if hit.case_only:
+            if (i, hit.start) in read_aloud_hits:
+                verdict, basis, why, reused = "kept", "read_aloud_copy", "念读按原记录照抄", False
+            elif hit.case_only:
                 verdict, basis, why, reused = "rewritten", "case_only", "只差大小写", False
+            elif (i, hit.start) in reviewed_hits:
+                verdict, basis, why, reused = "kept", "review", "复审已按文字证据选定此写法", False
             elif (i, hit.start) in asked:
                 same, why = answers[asked[(i, hit.start)]]
                 verdict, basis, reused = ("rewritten" if same else "kept"), "model", False
@@ -363,6 +374,59 @@ def _wrap(text: str, number: int) -> list[str]:
     return lines
 
 
+def _copied_positions(clip_dir: Path, cues: Sequence[TrackCue]) -> dict[int, set[int]]:
+    """Map confirmed read-aloud character offsets onto the current joined subtitle text."""
+    path = clip_dir / "subs/read_aloud_copy.json"
+    chat_path = clip_dir / "danmaku/lines.json"
+    if not path.is_file() or not chat_path.is_file():
+        return {}
+    chat = json.loads(chat_path.read_text(encoding="utf-8"))
+    found: dict[int, set[int]] = {}
+    for row in json.loads(path.read_text(encoding="utf-8")):
+        n, at = row["cue"], row["at"]
+        if not 1 <= n <= len(cues):
+            continue  # a later step removed the cue
+        raw = str(cues[n - 1]["text"])
+        if not 0 <= at < len(raw) or raw[at] != row["record_has"]:
+            continue  # the cue changed after the copy was recorded
+        if not any(event.get("text") == row["record"] and
+                   abs(float(event["t_s"]) - float(cues[n - 1]["start_s"]) - float(row["dt_s"])) <= 0.051
+                   for event in chat):
+            continue  # cue number or time changed; the old copy cannot identify this cue
+        joined = join_lines(raw)
+        positions = [i for i, char in enumerate(joined) if not char.isspace()]
+        rank = sum(not char.isspace() for char in raw[:at])
+        if rank < len(positions) and joined[positions[rank]] == row["record_has"]:
+            found.setdefault(n, set()).add(positions[rank])
+    return found
+
+
+def _normalize_copied(text: str, positions: set[int]) -> tuple[str, list[normalize.CanonHit], list[tuple[int, int]]]:
+    """Keep confirmed copied characters and their table hits while normalizing surrounding text."""
+    if not positions:
+        normalized, hits = normalize.canon_text(text)
+        return normalized, hits, []
+    spans = [(p, p + 1) for p in positions]
+    spans += [(h.start, h.end) for h in find(text) if any(h.start <= p < h.end for p in positions)]
+    spans.sort()
+    merged: list[tuple[int, int]] = []
+    for start, end in spans:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    result, hits, protected, at = "", [], [], 0
+    for start, end in merged:
+        before, changes = normalize.canon_text(text[at:start])
+        result += before
+        hits.extend(changes)
+        protected.append((len(result), len(result) + end - start))
+        result += text[start:end]
+        at = end
+    tail, changes = normalize.canon_text(text[at:])
+    return result + tail, [*hits, *changes], protected
+
+
 def settle_step3(ctx: Ctx, outcome: StepOutcome, *, verbatim: bool) -> StepOutcome:
     """Step 3's decided subtitles (subs/final.srt) written canonically.  Only the words change: the sentences, their
     times and speakers stay.  A `verbatim` push (a clip cut out of a finished one) is already canonical and is not
@@ -378,9 +442,14 @@ def settle_step3(ctx: Ctx, outcome: StepOutcome, *, verbatim: bool) -> StepOutco
         done = _inherited(ctx, joined)
         note = "（沿用原片结论）"
     else:
-        fixed = [normalize.canon_text(t) for t in joined]
+        copied = _copied_positions(ctx.clip_dir, cues)
+        fixed_copies = [_normalize_copied(t, copied.get(n, set())) for n, t in enumerate(joined, 1)]
+        fixed = [(text, hits) for text, hits, _spans in fixed_copies]
+        read_aloud_hits = frozenset((i, h.start) for i, (text, _hits, spans) in enumerate(fixed_copies)
+                                    for h in find(text) if any(h.start < b and a < h.end for a, b in spans))
         try:
-            res = resolve(ctx, [Unit(SUBTITLE, n, t) for n, (t, _hits) in enumerate(fixed, 1)], call_id=PURPOSE)
+            res = resolve(ctx, [Unit(SUBTITLE, n, t) for n, (t, _hits) in enumerate(fixed, 1)],
+                          call_id=PURPOSE, read_aloud_hits=read_aloud_hits)
         except WritingCanonFailed as exc:
             return failed(exc, outcome.cpa, outcome.process)
         res.conclusions[:0] = [
@@ -465,19 +534,27 @@ def not_canonical(ctx: Ctx) -> str:
 
 
 # ----- step 9 ---------------------------------------------------------------------------------------------------
-def settle_edits(ctx: Ctx, edited: dict[int, TrackCue], track: Sequence[TrackCue], changed: ReviewApplied
+def settle_edits(ctx: Ctx, edited: dict[int, TrackCue], track: Sequence[TrackCue], changed: ReviewApplied,
+                 *, reviewed_cues: frozenset[int] = frozenset()
                  ) -> dict[int, TrackCue]:
     """The review's new texts in the table's canonical writing, as step 3 left every sentence (one word, one written
-    form on every path).  A writing this clip already decided takes that verdict without a call, another is asked
-    once; the verdicts join subs/writing_canon.json.  An edit that only put a non-canonical writing back (a read-aloud
-    line copied from the chat record) is then no edit.  A failed call leaves the texts to step 8."""
+    form on every path). Previously decided writings reuse their verdict; a same-sound edit already judged by this
+    review reuses that choice. Other new hits are asked once. All verdicts join subs/writing_canon.json."""
     numbers = [n for n, c in edited.items() if c["text"] != track[n - 1]["text"]]
     units = [Unit(SUBTITLE, n, join_lines(str(edited[n]["text"]))) for n in numbers]
     if not any(find(u.text) for u in units):
         return edited
     known = load(ctx.clip_dir)
     try:
-        res = resolve(ctx, units, call_id=f"{PURPOSE}-review", known=known)
+        reviewed = set()
+        for i, unit in enumerate(units):
+            if unit.number not in reviewed_cues:
+                continue
+            old = join_lines(str(track[cast(int, unit.number) - 1]["text"]))
+            changes = [(a, b) for tag, _i, _j, a, b in SequenceMatcher(None, old, unit.text, autojunk=False).get_opcodes()
+                       if tag != "equal" and a < b]
+            reviewed.update((i, h.start) for h in find(unit.text) if any(h.start < b and a < h.end for a, b in changes))
+        res = resolve(ctx, units, call_id=f"{PURPOSE}-review", known=known, reviewed_hits=frozenset(reviewed))
     except WritingCanonFailed as exc:
         changed["cpa"].extend(exc.cpa)
         changed["skipped"].append(f"review texts not checked for canonical writing: {exc.detail}"[:160])
@@ -494,3 +571,10 @@ def settle_edits(ctx: Ctx, edited: dict[int, TrackCue], track: Sequence[TrackCue
         else:
             out[n] = cue
     return out
+
+
+def shape_review_edit(cue: TrackCue, *, preserve_words: bool) -> list[TrackCue]:
+    """Shape a same-sound review choice without silently normalizing it again."""
+    if not preserve_words:
+        return normalize.shape_cues([cue])
+    return [cast("TrackCue", dict(cue, **part)) for part in normalize.shape_decided_cues([cue])]

@@ -24,11 +24,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, NotRequired, Protocol, TypedDict, cast
 
 from . import channel, host_watchdog
+from .cost_receipts import receipt_attribution
 from .layout import layout
 from .state import sha256_file
 
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonValue
+    from types import ModuleType
+
+    from src.autoslice.cpa_gemini_client import JsonMap, JsonValue
 
 _LAYOUT = layout()                    # the one runtime layout (profiles/<id>/manual_lane.json; layout.py)
 REMOTE_HOST = _LAYOUT.remote_host
@@ -114,6 +117,14 @@ class CpaResult(TypedDict):
     response_text: str
     stderr_tail: str
     cached: NotRequired[bool]
+    transport: NotRequired[str]
+    agy_model: NotRequired[str]
+    agy_conversation_id: NotRequired[str]
+    request_id: NotRequired[str]
+    billing_tier: NotRequired[str]
+    key_tier: NotRequired[str]
+    cost_usd: NotRequired[str | int | float]
+    recorded_at: NotRequired[str]
 
 
 @dataclass(frozen=True)
@@ -454,7 +465,7 @@ def _decode_cpa_result(*, call_id: str, prompt_text: str, model: str, effort: st
     }
     if recovered:
         result["cached"] = True
-    return result
+    return cast(CpaResult, {**result, **receipt_attribution(cast("JsonMap", payload))}) if payload else result
 
 
 _READ_CPA_TERMINAL = '''import base64,json,os,sys
@@ -519,7 +530,7 @@ def recover_cpa_terminal(remote: Remote, *, call_id: str, prompt_text: str, mode
 
 
 @functools.lru_cache(maxsize=1)
-def _load_local_agy_cli():
+def _load_local_agy_cli() -> ModuleType | None:
     if not AGY_CLI_SCRIPT.is_file():
         return None
     spec = importlib.util.spec_from_file_location("manual_lane_agy_cli", AGY_CLI_SCRIPT)
@@ -547,7 +558,7 @@ class SshCpaJudge:
 
     def ask(self, *, call_id: str, prompt_text: str, model: str = CPA_JUDGE_MODEL,
             effort: str = CPA_JUDGE_EFFORT, remote_dir: str, tries: int = CPA_TEXT_TRIES,
-            max_output_tokens: int | None = None) -> CpaResult:
+            max_output_tokens: int | None = None, cache_key: str | None = None) -> CpaResult:
         from ..prompt_material_hash import prompt_material_sha256
 
         cdir = f"{remote_dir}/cpa"
@@ -564,10 +575,11 @@ class SshCpaJudge:
         request_id = hashlib.sha256(json.dumps(identity,
                                                ensure_ascii=False).encode()).hexdigest()
         token_arg = f" --max-tokens {shlex.quote(str(max_output_tokens))}" if max_output_tokens is not None else ""
+        cache_arg = f" --cache-key {shlex.quote(cache_key)}" if cache_key else ""
         self.remote.put(CPA_TEXT_SCRIPT, client_path)
         cpa_cmd = (f"{REMOTE_SYSTEM_PY} -B {shlex.quote(client_path)} {shlex.quote(prompt_path)} "
                    f"{shlex.quote(out_path)} --model {shlex.quote(model)} --effort {shlex.quote(effort)} "
-                   f"--tries {tries}{token_arg} --stream --journal-dir {shlex.quote(journal_dir)} --logical-id {request_id}")
+                   f"--tries {tries}{token_arg}{cache_arg} --stream --journal-dir {shlex.quote(journal_dir)} --logical-id {request_id}")
         cpa_step = root_script(cpa_cmd.replace("'", "'\\''"), env=["cpa"], owned=shlex.quote(out_path))
         if _supports_agy_cli(model, effort):
             self.remote.put(AGY_CLI_SCRIPT, agy_client_path)

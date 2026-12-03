@@ -33,6 +33,13 @@ if TYPE_CHECKING:
     from .work_lookup import LookupResult
 
 
+class VoteConflict(TypedDict, total=False):
+    candidates: list[str]
+    repeated: str
+    occurrences: int
+    phonetic: str
+
+
 class DecisionView(TypedDict, total=False):
     id: str
     state: str | None
@@ -41,6 +48,8 @@ class DecisionView(TypedDict, total=False):
     confidence: str | None
     dropped: bool | None
     runs_same: int               # how many of the step's independent runs wrote this wording (playbook_vote)
+    vote_pending: bool           # a post-vote clip-name conflict still requires audio adjudication
+    vote_conflicts: list[VoteConflict]
 
 
 class Decision(DecisionView, total=False):
@@ -414,13 +423,15 @@ def decide(row: CpaAnswer | None, current: str, *, maintained: bool) -> Decision
 
 
 
-HOLD_RULE = ("定不下且影响意思（唯一不放行的情况）：结合全片证据和已选写法后，剩余的不确定性仍定不下"
+HOLD_RULE = ("定不下且影响意思（常规不放行情况）：结合全片证据和已选写法后，剩余的不确定性仍定不下"
              "（confidence 为「低」，或没有可用的写法），并且它会改变观众理解的句意"
              "（affects_meaning 不是 false；没有标注视同会改变）。曾有不同候选本身不等于仍影响意思。"
              "没有出处、各来源连读音都不一致的名字，字面就是观众认人的依据，算会改变句意，不自己推一个名字写上去；"
              "只是感谢礼物或点名致谢的句子里的名字不算。"
              "反过来，名字指的是谁、什么已经由写法表、上下文或弹幕定下时，她说的是全称、简称还是近音都不改变句意"
              "（频道主：发音近似的专名写法都可以接受），按写法表的写法采用。"
+             "同音不同写法是写法疑点，音频无法区分：按知识图和写法表（含出处）、念读原文及全片上下文定。"
+             "读音不同的多遍专名分歧须经音频见证裁决；无有效听写或未明确裁决时继续 hold。"
              "其余疑点（包括低把握但不影响意思的）按选定的写法直接采用。")
 
 
@@ -433,14 +444,33 @@ def is_hold(doubt: DecisionView) -> bool:
     clips and the held sentence was wrong in 9; with no two runs agreeing as well it held 4, wrong in 3 (
     calib.py; the owner on three sentences held by the old rule: all three were fine).  A sentence with no wording at
     all (UNRESOLVED) and a row that carries no count (one run, an import, the review's own hold) are held as before."""
+    from . import spelling_doubts
+
+    if spelling_doubts.vote_needs_audio(doubt):
+        return True
     if doubt.get("state") == "UNRESOLVED":
         return doubt.get("affects_meaning") is not False
+    if str(doubt.get("final_text") or "").strip() and spelling_doubts.is_homophone(doubt):
+        return False
     agreed = type(doubt.get("runs_same")) is int and cast(int, doubt.get("runs_same")) >= 2
     return str(doubt.get("confidence") or "") == "低" and not agreed and doubt.get("affects_meaning") is not False
 
 
 def holds(doubts: Sequence[_DecisionRow]) -> list[_DecisionRow]:
     return [d for d in doubts if is_hold(d)]
+
+
+def audio_holds(doubts: Sequence[_DecisionRow]) -> list[_DecisionRow]:
+    """A missing final text still blocks release, but listening cannot settle a pure spelling doubt."""
+    from .spelling_doubts import is_homophone
+
+    return [d for d in doubts if is_hold(d) and not is_homophone(d)]
+
+
+def hold_label(held: Sequence[DecisionView]) -> str:
+    from .spelling_doubts import vote_needs_audio
+
+    return "待音频裁决或定不下且影响意思" if any(vote_needs_audio(d) for d in held) else "定不下且影响意思"
 
 
 def held_summary(held: Sequence[Mapping[str, object]], numbers: Mapping[str, Sequence[int]]) -> str:

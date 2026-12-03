@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypeVar, TypedDict, cast
 
-from . import compilation, step3_evidence, subtitle_track
+from . import compilation, spelling_doubts, step3_evidence, subtitle_track
 from .runner import Ctx
 from .step_io import _write_atomic
 
@@ -61,6 +61,15 @@ class WideListeningError(RuntimeError):
         self.reason = reason
 
 
+def active_ids(requested: Sequence[str], held: Sequence[ReviewDoubt]) -> list[str]:
+    """Resume only targets which still need audio, preserving the original target order."""
+    current = {str(d["id"]) for d in held}
+    active = [did for did in requested if did in current]
+    if not active:
+        raise WideListeningError("WIDE_REVIEW_SCOPE_CHANGED", "no original wide target still needs audio")
+    return active
+
+
 def _save(path: Path, value: object) -> None:
     _write_atomic(path, json.dumps(value, ensure_ascii=False, indent=2) + "\n")
 
@@ -92,7 +101,7 @@ def prepare(ctx: Ctx, held: Sequence[ReviewDoubt], numbers: dict[str, list[int]]
     bcut = step3_bcut(ctx)
     targets: list[WideTarget] = []
     windows: dict[str, step3_evidence.ListeningWindow] = {}
-    for doubt in held:
+    for doubt in (d for d in held if not spelling_doubts.is_homophone(d)):
         did = str(doubt["id"])
         owned = numbers.get(did, [])
         if owned:
@@ -118,7 +127,7 @@ def prepare(ctx: Ctx, held: Sequence[ReviewDoubt], numbers: dict[str, list[int]]
             raise ValueError("wide window identity collision")
         targets.append({"id": did, "target_s": [start, end], "win": window["win"]})
     snapshot_before(ctx)
-    return {"targets": targets, "windows": list(windows.values()), "rounds": [], "before_holds": len(held)}
+    return {"targets": targets, "windows": list(windows.values()), "rounds": [], "before_holds": len(targets)}
 
 
 def step3_bcut(ctx: Ctx) -> dict[int, SrtCue]:
@@ -138,7 +147,7 @@ def _load_or_run(path: Path, run: Callable[[], T]) -> T:
     return value
 
 
-def collect(ctx: Ctx, wide: WideProgress, held_ids: list[str], number: int) -> tuple[str, dict[str, int]]:
+def collect(ctx: Ctx, wide: WideProgress, held_ids: list[str], number: int) -> tuple[str, dict[str, int], set[str]]:
     """Collect only the remaining ids; persist complete provider results for interruption recovery."""
     targets = [t for t in wide["targets"] if t["id"] in held_ids]
     if {t["id"] for t in targets} != set(held_ids):
@@ -169,6 +178,7 @@ def collect(ctx: Ctx, wide: WideProgress, held_ids: list[str], number: int) -> t
              if number == 2 else {"records": [], "stats": {}})
     by_win = {w["win"]: w for w in windows}
     blocks = []
+    audio_ids: set[str] = set()
     for target in targets:
         win = by_win[target["win"]]
         lo = float(win["audio"][0])
@@ -195,6 +205,9 @@ def collect(ctx: Ctx, wide: WideProgress, held_ids: list[str], number: int) -> t
                     lines.append({"start_s": None, "text": str(line)})
             readings.append({"channel": listen_rec.get("slug"), "status": listen_rec.get("status"),
                              "lines": lines, "error": listen_rec.get("error", "")})
+        if any(r.get("status") == "OK" and any(str(s.get("text") or "").strip()
+               for s in [*r.get("segments", []), *r.get("lines", [])]) for r in readings):
+            audio_ids.add(target["id"])
         blocks.append({"id": target["id"], "window_s": win["audio"], "target_s": target["target_s"],
                        "readings": readings})
     counts = {p: sum(1 for r in first_asr["records"] if r.get("provider") == p
@@ -205,6 +218,7 @@ def collect(ctx: Ctx, wide: WideProgress, held_ids: list[str], number: int) -> t
     if number == 2:
         counts.update({"mai": 0, "moss": 0, "38m": 0})
     addition = ("\n\n## 加长窗口的新听写\n每条覆盖标注的整段成片时间，包含目标句及前后句；时间均为成片秒数。"
-                "各路为整窗听写，不能直接当成本句；说话人编号仅为各路本次标记。本次复审未直接听音。\n"
+                "各路为整窗听写，不能直接当成本句；说话人编号仅为各路本次标记。本次复审未直接听音。"
+                "多遍专名分歧须结合目标音频见证裁决两种候选；听写不足以判断时保持未定。\n"
                 + json.dumps(blocks, ensure_ascii=False, indent=1) + "\n")
-    return addition, counts
+    return addition, counts, audio_ids
