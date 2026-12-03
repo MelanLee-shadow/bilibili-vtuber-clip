@@ -43,7 +43,7 @@ def read_thumb(result: dict[str, object] | None, rc: int, width: int) -> ThumbVe
         return out
     face, punch = (cast("dict[str, object]", axes[k]) for k in ("face_recognizable", "punch_legible"))
     out.update(face_recognizable=cast(bool, face["pass"]), punch_legible=cast(bool, punch["pass"]),
-               status="PASS" if face["pass"] and punch["pass"] else "FAIL",
+               status="PASS" if punch["pass"] else "FAIL",
                reason=f"脸：{face.get('reason')}；笑点字：{punch.get('reason')}")
     return out
 

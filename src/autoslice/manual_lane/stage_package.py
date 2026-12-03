@@ -1,34 +1,25 @@
 """Steps 8-10: the finished-clip package, the finished-media lane (FMR), CPA review with automatic revision, upload switch.
-
-FMR is the lightweight review lane; upload needs a sealed package and an attested PASS receipt.
-This module makes the pilot calls (init -> check -> attest -> seal), without copying the lane's checks.
-check's FLAG and FAIL findings are recorded, not blocking.
-
-Review (TASK-9): one CPA reading of the finished package.  Its fixes (subtitle text, speakers of a linked clip, title,
-tags) are adopted as written, applied in place to the products, and only the steps a fix invalidates are rebuilt;
-the review is not asked again (no convergence rounds).  The one interception is doubt_policy.HOLD_RULE (定不下且影响
-意思): CPA can decide the residual uncertainty of existing doubts as well as add a new hold.  A package with a hold is
-finished but not sealed; one without is attested PASS and sealed.  Step 10 stays behind the upload switch.
+FMR needs a sealed package and attested PASS for upload; pilot calls init -> check -> attest -> seal.
+Check's FLAG and FAIL findings are recorded, not blocking.
+Review (TASK-9) adopts CPA's fixes and rebuilds affected products without another general review. Existing or new holds
+go through doubt_policy; a held package is finished but not sealed. Step 10 stays behind the upload switch.
 """
-
 from __future__ import annotations
-
 import json
 import shutil
 import subprocess
 import sys
-from collections.abc import MutableMapping, Sequence
+from collections.abc import MutableMapping, Sequence, Set
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, NotRequired, TypedDict, cast
-
+from typing import TYPE_CHECKING, Any, Final, TypedDict, cast
 from src.autoslice.channel_envelope import ENVELOPE_OPENER, EnvelopeError, parse_talk_title
 from src.autoslice.finished_media_review.common import AUTO_CHECKS_NAME, EVIDENCE_DIR
 from src.autoslice.title_editorial_method import AuthorityError
 from src.autoslice.upload_description import description_for_title
-
 from . import (channel, compilation, cover_import, dissent_register, doubt_policy, focused_retry, gates, guest_identity, normalize,
-               package_guards, person_colours, publication_id, read_aloud_copy, review_owner, revision_authority, speaker_v8,
-               step10_run, step_io, subtitle_track, title_authority, writing_canon)
+               package_guards, person_colours, playbook_vote, publication_id, read_aloud_copy, review_cover, review_owner, review_reach,
+               revision_authority, speaker_v8, spelling_doubts, spelling_evidence,
+               step5_burn, step10_run, step_io, subtitle_track, title_authority, writing_canon)
 from .adapters import recover_cpa_terminal
 from .compilation import MemberPiece
 from .config import participant_description, participant_names, placeholder_as_person
@@ -36,15 +27,14 @@ from .runner import Ctx, StepOutcome
 from .srt_text import SrtCue
 from .review_owner import cue_number as _cue_number
 from .review_owner import subtitle_edits as _subtitle_edits
+from .review_reach import ReviewApplied, ReviewCounts, ReviewRecord
 from .state import bcut_source_zero_ms
 from .step_import import owner_decided
 from .step7_tags import review_tags
 from .step_io import _cache_cpa_answer, _cpa_cache_path, _cpa_settings_of, _record_cpa_files, _write_atomic, focused_route_valid
 from .stage_impl import _ask_cpa, _cpa_ok, _fail, _json_from_text, _log, _render, linked_session, parse_srt
-
 if TYPE_CHECKING:
     from src.autoslice.cpa_gemini_client import JsonValue
-    from .review_owner import Dissent
     from .state import ClipState, CpaEvent
     from .wide_held import WideProgress, WideRound
 
@@ -80,7 +70,6 @@ class ReviewHold(TypedDict, total=False):
     cue_id: int | str | None
     reason: str | None
 
-
 class ReviewDoubtDecision(TypedDict, total=False):
     id: str
     confidence: str
@@ -92,6 +81,7 @@ class ReviewFixes(TypedDict, total=False):
     subtitles: list[ReviewFix | None]
     speakers: list[ReviewFix | None]
     title: str | None
+    cover: JsonValue
     tags: JsonValue
 
 
@@ -137,42 +127,6 @@ class ReviewAnswer(TypedDict, total=False):
     notes: list[ReviewNote]
     findings: list[ReviewNote]
     review_md: str | None
-
-
-class ReviewApplied(TypedDict):
-    subtitles: int
-    speakers: int
-    title: bool
-    tags: bool
-    holds: int
-    decisions: int
-    skipped: list[str]
-    cpa: list[CpaEvent]
-    dissent: NotRequired[list[Dissent]]
-    adopted: NotRequired[list[str]]     # owner-decided clip: the sentences he did not touch that the review changed
-    read_aloud: NotRequired[list[str]]  # the review's texts that read a chat record, written as the record has them
-
-
-class ReviewCounts(TypedDict):
-    subtitles: int
-    speakers: int
-    title: bool
-    tags: bool
-    holds: int
-    decisions: int
-
-
-class ReviewRecord(TypedDict):
-    call: str | None
-    cpa: list[CpaEvent]
-    applied: ReviewCounts
-    skipped: list[str]
-    notes: list[ReviewNote]
-    rebuild: bool
-    held_ids: NotRequired[list[str]]
-    fresh_rebuild: NotRequired[bool]
-    wide_held: NotRequired[WideProgress]
-    dissent: NotRequired[list[Dissent]]
 
 
 class DedupeDetail(gates.DedupeResult, total=False):
@@ -229,6 +183,7 @@ class Member(MemberNames):
     doubts: list[MemberDoubt]
     cover_claims: MemberCoverClaims
     speaker_claims: list[str]
+    burn: dict[str, Any]          # which lines were burned and how (burned_subtitles; FMR A3)
     duplicate_check: MemberDuplicate
     owner_cue_numbers: list[int]
     subtitle_duration_ms: int
@@ -341,10 +296,9 @@ def _selection_context(hook: str, chosen: object) -> tuple[str, str]:
     """Use the original selection hook, or the chosen CPA title candidate's existing punchline."""
     if hook.strip():
         return hook, "原始选片 clip.hook"
-    if isinstance(chosen, dict):
-        punchline = chosen.get("punchline")
-        if isinstance(punchline, str) and punchline.strip():
-            return punchline, "CPA 已选候选 chosen.punchline"
+    punchline = chosen.get("punchline") if isinstance(chosen, dict) else None
+    if isinstance(punchline, str) and punchline.strip():
+        return punchline, "CPA 已选候选 chosen.punchline"
     return hook, "缺失"
 
 
@@ -390,7 +344,7 @@ def _member(ctx: Ctx, *, files: dict[str, str], cover_lines: list[str], dedup: D
                     "basis": (d.get("basis") or "").strip() or f"{d.get('state')}（CPA 按上下文判定）"}
                    for d in doubts],
         "cover_claims": {"lines": cover_lines},
-        "speaker_claims": [],
+        "speaker_claims": [], "burn": step5_burn.burned_member(ctx),
         "owner_cue_numbers": owned,
         "subtitle_duration_ms": duration_ms,
         "duplicate_check": {"status": dedup.get("decision"), "block_upload": bool(dedup.get("block_upload")),
@@ -487,12 +441,14 @@ def step8_package(ctx: Ctx) -> StepOutcome:
 
 
 # ----- review: one reading, fixes adopted in place, then attest/seal -----------------------------------------------
+
+
 def _review_doubts(doubts: Sequence[ReviewDoubt], numbers: dict[str, list[int]]) -> list[ReviewPromptDoubt]:
     """What the reviewer sees of the doubt table: the rows a producer decided (not the unsuspicious BCUT cues), named by
     their final.srt numbers, with the decision, its confidence and basis and the candidates."""
     out: list[ReviewPromptDoubt] = []
     for d in doubts:
-        if d.get("source") in {"NOT_SUSPICIOUS", "FILLER_KEPT"} and not doubt_policy.is_hold(d):
+        if d.get("source") in {"NOT_SUSPICIOUS", "FILLER_KEPT"} and not doubt_policy.is_hold(d) and not spelling_doubts.is_explicit_homophone(d):
             continue
         row: ReviewPromptDoubt = {"id": d.get("id"), "final_cues": numbers.get(str(d.get("id")), []), "final_text": d.get("final_text"),
                "state": d.get("state"), "confidence": d.get("confidence"), "affects_meaning": d.get("affects_meaning"),
@@ -585,8 +541,8 @@ def _review_materials(ctx: Ctx) -> tuple[str, str, str]:
         "## 选中封面既有 CPA 图像判读（cover/cand/choose.json；本次文字复审未独立看图）\n" + image_review,
         "## 简介\n" + (pkg / "description.txt").read_text(encoding="utf-8"),
         "## 标签\n" + review_tags(json.loads((pkg / "tags.json").read_text(encoding="utf-8"))),
-        "## 字幕疑点（final_cues 是最终字幕里的序号）\n" + json.dumps(_review_doubts(doubts, numbers), ensure_ascii=False,
-                                                                indent=1),
+        "## 字幕疑点（final_cues 是最终字幕里的序号）\n" + json.dumps(_review_doubts(doubts, numbers), ensure_ascii=False, indent=1)
+        + spelling_evidence.for_review(ctx, doubts, numbers, track),
         "## 最终字幕（序号 时间 " + ("[说话人] " if linked else "") + "文字）\n" + _track_lines(track, labels),
     ])
     return session_line, speaker_item, materials
@@ -604,6 +560,7 @@ def review_prompt(ctx: Ctx) -> str:
     """Review the current package using the shared factual materials and hold rule."""
     session_line, speaker_item, materials = _review_materials(ctx)
     rules, _sources = title_authority.review_rules()   # U74: the skill's title rules, read now and put in last
+    rules += review_cover.prompt_capacity(ctx)
     session_marker = "\x00SESSION\x00"
     context_marker = "\x00COMPILATION\x00"
     prompt = _render("review.md", session=session_marker, speaker_item=speaker_item, hold_rule=doubt_policy.HOLD_RULE,
@@ -630,42 +587,44 @@ def review_held_prompt(ctx: Ctx, held_ids: Sequence[str]) -> str:
     return _with_review_materials(prompt, targets + "\n\n" + materials)
 
 
-def apply_fixes(ctx: Ctx, review: ReviewAnswer) -> ReviewApplied:
-    """Apply the review's fixes in place, once: subtitle text and speakers on the one cue list (final.srt and
-    speaker.srt written together, subtitle_track), the title (维护者's title rules still apply), the tags.  A cue named
-    by a number that is not in the final subtitles, an empty text, an unknown speaker label or a title that breaks
-    维护者's rules is skipped with the reason.  The counts are what actually changed in the files (a fix equal to the
-    current text is not a change).  Reviewer holds are written into the doubt table under doubt_policy.HOLD_RULE."""
-    changed: ReviewApplied = {"subtitles": 0, "speakers": 0, "title": False, "tags": False, "holds": 0,
+def apply_fixes(ctx: Ctx, review: ReviewAnswer, *, audio_doubt_ids: Set[str] = frozenset(), review_call: CpaEvent | None = None) -> ReviewApplied | StepOutcome:
+    """Apply permitted review fixes and holds; counts describe actual changes.  A refused cover stops the review."""
+    changed: ReviewApplied = {"subtitles": 0, "speakers": 0, "title": False, "cover": False, "tags": False, "holds": 0,
                               "decisions": 0, "skipped": [], "cpa": []}
     review, dissent = review_owner.split(ctx, review, changed["skipped"])    # the owner's subtitles and title: not the review's
     if dissent is not None:
         changed["dissent"] = dissent
         dissent_register.add(ctx.state, dissent)      # kept in the clip's state until disposed of
     fixes = review.get("fixes") or {}
+    changed["skipped"].extend(review_reach.unsupported(fixes))
     track = subtitle_track.read_track(ctx.clip_dir)
     linked = linked_session(ctx.session)
     has_speakers = (ctx.clip_dir / "speaker/speaker.srt").exists() and all(c.get("speaker") for c in track)
     read_aloud: list[str] = []
     edited = read_aloud_copy.settle_edits(ctx.clip_dir, _subtitle_edits(fixes.get("subtitles") or [], track, changed["skipped"]),
                                           track, read_aloud)       # type: ignore[arg-type]
+    playbook_vote.protect_review_edits(edited, current_doubts(ctx), playbook_vote.audio_decisions(review, audio_doubt_ids), changed["skipped"])
     if read_aloud:
         changed["read_aloud"] = read_aloud
-    edited = writing_canon.settle_edits(ctx, edited, track, changed)    # type: ignore[arg-type]
+    reviewed = frozenset(spelling_doubts.reviewed_cues(edited, track, current_doubts(ctx)))
+    edited = writing_canon.settle_edits(ctx, edited, track, changed, reviewed_cues=reviewed)
     if linked and has_speakers:
         changed["speakers"] = _speaker_edits(fixes.get("speakers") or [], track, edited, changed["skipped"],
                                              guest_identity.speaker_names(ctx.clip_dir, track),
                                              [n for n in participant_names(ctx.session) if n != speaker_v8.HOST])
+    elif fixes.get("speakers"):
+        changed["skipped"].append("speaker fixes not applied: 单人场次或缺少完整说话人轨道")
     if edited:
-        changed["subtitles"] = _write_edits(ctx, track, edited, linked=linked, has_speakers=has_speakers)
+        changed["subtitles"] = _write_edits(ctx, track, edited, linked=linked, has_speakers=has_speakers, preserve_words=reviewed)
         if adopted := review_owner.adopted_lines(ctx, track, edited):
             changed["adopted"] = adopted
     hold_rows = [h for h in review.get("holds") or [] if isinstance(h, dict)]
     if hold_rows:
         changed["holds"] = _add_review_holds(ctx, hold_rows, track, changed["skipped"])
     if "doubt_decisions" in review:
-        changed["decisions"] = _apply_doubt_decisions(ctx, review["doubt_decisions"], changed["skipped"])
-    changed["title"] = _title_fix(ctx, str(fixes.get("title") or "").strip(), changed["skipped"], changed["cpa"])
+        changed["decisions"] = _apply_doubt_decisions(ctx, review["doubt_decisions"], changed["skipped"], audio_doubt_ids)
+    if refused := review_cover.apply(ctx, fixes, changed, _title_fix, review_call=review_call):
+        return refused
     changed["tags"] = _tags_fix(ctx, fixes["tags"], changed["skipped"]) if "tags" in fixes else False
     return changed
 
@@ -705,7 +664,7 @@ def _speaker_edits(fixes: Sequence[ReviewFix | None], track: Sequence[subtitle_t
 
 
 def _write_edits(ctx: Ctx, track: Sequence[subtitle_track.TrackCue], edited: dict[int, subtitle_track.TrackCue], *, linked: bool,
-                 has_speakers: bool) -> int:
+                 has_speakers: bool, preserve_words: Set[int] = frozenset()) -> int:
     """Write the edited cues into the one cue list (rewritten texts canoned and shaped, the release shape over the
     whole track) and record the text fixes in the doubt table.  Returns how many cue texts changed."""
     texts = {n: c["text"] for n, c in edited.items() if c["text"] != track[n - 1]["text"]}
@@ -713,13 +672,12 @@ def _write_edits(ctx: Ctx, track: Sequence[subtitle_track.TrackCue], edited: dic
     out: list[subtitle_track.TrackCue] = []
     for n, cue in enumerate(track, 1):
         if n in texts:
-            out.extend(normalize.shape_cues([edited[n]]))    # canon and shape the new text; the track's shape below
+            out.extend(writing_canon.shape_review_edit(edited[n], preserve_words=n in preserve_words))
         else:
             out.append(edited.get(n, cue))
     shaped, lone = normalize.release_shape(out, one_speaker=not linked)
     subtitle_track.write_track(ctx.clip_dir, shaped, speakers=has_speakers)
     from .stage_impl import record_lone
-
     record_lone(ctx.clip_dir, lone, fresh=False)
     return len(texts)
 
@@ -731,13 +689,11 @@ _PREFIX_LIKE = (ENVELOPE_OPENER, "[", "［", "〔", "(", "（")
 def _title_fix(ctx: Ctx, title: str, skipped: list[str], cpa_calls: list[CpaEvent], *,
                by: str = "review", reviewer: str | None = None, review_reason: str | None = None,
                call_id: str = "review-title-judge", judgments: list[dict[str, Any]] | None = None,
-               prepared: dict[str, Any] | None = None, allow_published: bool = False) -> bool:
-    """The review's title, canoned, when it differs from the current one and passes what step 6's title passed (TASK-25:
-    the review's title no longer skips them): 维护者's banned words, the publish gate, the quote check against the
-    final subtitles with speakers, and the skill's judge on the title with the package's cover lines.  A review title
-    written without a prefix takes the current title's prefix (920110: the review's body alone was thrown
-    out as `talk_title_prefix_missing` before any judge read it); one that opens with any bracket is left as written, so
-    a malformed prefix still fails the publish gate instead of getting a second prefix."""
+               prepared: dict[str, Any] | None = None, allow_published: bool = False,
+               cover_override: list[str] | None = None) -> bool:
+    """Adopt a canonical title only after the step-6 checks and whole-pair judgment.
+
+    A body without a prefix inherits the current prefix; a supplied bracketed prefix is checked as written."""
     from . import title_acceptance, title_verdicts
     from .revise_run import keeps_title
     from .step6_title import (checks_on, cover_lines_on_cover, judged_whole, publish_gate_violations, title_inputs,
@@ -754,7 +710,7 @@ def _title_fix(ctx: Ctx, title: str, skipped: list[str], cpa_calls: list[CpaEven
     try:
         approved = title_verdicts.load_verdicts().approved(cid) if receipt.get("by") != "owner" else None
     except (AuthorityError, OSError) as exc:
-        skipped.append(f"选定标题资产读不到，按没有选定标题处理：{exc}"[:200])
+        skipped.append(f"频道主裁定资产读不到，按没有选定标题、没有否掉的那一下处理：{exc}"[:200])
         approved = None
     if receipt.get("by") == "owner" or approved:
         skipped.append("review title not applied: the channel owner chose this title")
@@ -785,7 +741,7 @@ def _title_fix(ctx: Ctx, title: str, skipped: list[str], cpa_calls: list[CpaEven
         skipped.append("review title fails step 6's title checks " + str(checks["failed"]) + "："
                        + "；".join(checks["reasons"])[:300])
         return False
-    cover = cover_lines_on_cover(ctx)
+    cover = cover_override if cover_override is not None else cover_lines_on_cover(ctx)
     imported = cover_import.imported_cover(ctx)
     shown_lines = imported["lines"] if imported is not None else (cover or [])
     judged = title_judge(ctx, call_id, lines, canon_title, shown_lines, cpa_calls)
@@ -854,7 +810,7 @@ def _record_text_fixes(ctx: Ctx, texts: dict[int, str], track: Sequence[subtitle
     path.write_text(json.dumps(doubts, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def _apply_doubt_decisions(ctx: Ctx, decisions: object, skipped: list[str]) -> int:
+def _apply_doubt_decisions(ctx: Ctx, decisions: object, skipped: list[str], audio_doubt_ids: Set[str] = frozenset()) -> int:
     """Apply only unambiguous, fully specified CPA judgments to the existing doubt rows."""
     if not isinstance(decisions, list):
         skipped.append("doubt decisions not applied (expected a list)")
@@ -878,6 +834,8 @@ def _apply_doubt_decisions(ctx: Ctx, decisions: object, skipped: list[str]) -> i
             skipped.append(f"doubt decision not applied (invalid or ambiguous): {decision!r}"[:160])
             continue
         row = by_id[did]
+        if not playbook_vote.review_decision_allowed(row, did, confidence, audio_doubt_ids, skipped):
+            continue
         row["confidence"] = confidence
         row["affects_meaning"] = affects
         selected_text = selected[did].get("final_text")
@@ -916,6 +874,7 @@ def _add_review_holds(ctx: Ctx, holds: Sequence[ReviewHold], track: Sequence[sub
                    "final_text": subtitle_track.plain_text(cue["text"]), "source": "CPA_REVIEW"}
             doubts.append(row)
             by_id[row["id"]] = row
+        spelling_doubts.add_review_candidates(row, hold)
         row["confidence"] = "低"
         row["affects_meaning"] = True
         row["review_note"] = f"复审：{reason}"
@@ -936,6 +895,7 @@ def _focused_review(ctx: Ctx, review: ReviewAnswer, held_ids: Sequence[str]) -> 
     if not isinstance(raw_fixes, dict):
         skipped.append("focused fixes not applied (expected an object)")
         raw_fixes = {}
+    skipped.extend(review_reach.unsupported(raw_fixes))
     for key in ("subtitles", "speakers"):
         rows = raw_fixes.get(key) or []
         if not isinstance(rows, list):
@@ -948,8 +908,8 @@ def _focused_review(ctx: Ctx, review: ReviewAnswer, held_ids: Sequence[str]) -> 
             else:
                 skipped.append(f"focused {key} fix outside the held cues: {row!r}"[:160])
         fixes[key] = selected
-    if raw_fixes.get("title") or raw_fixes.get("tags") or review.get("holds"):
-        skipped.append("focused title, tags, or new holds not applied (outside the held scope)")
+    if raw_fixes.get("title") or raw_fixes.get("cover") or raw_fixes.get("tags") or review.get("holds"):
+        skipped.append("focused title, cover, tags, or new holds not applied (outside the held scope)")
     scoped: ReviewAnswer = {"fixes": fixes, "notes": review.get("notes") or [],
                             "review_md": review.get("review_md")}
     if "doubt_decisions" in review:
@@ -1003,7 +963,7 @@ def _review_record(review: ReviewAnswer, applied: ReviewApplied, call: CpaEvent,
                   for n in focused.get("notes") or [] if isinstance(n, dict)]
     record: ReviewRecord = {"call": call.get("call_id"), "cpa": [*calls, *applied["cpa"]],
                             "applied": cast(ReviewCounts, {k: v for k, v in applied.items()
-                                                           if k not in {"skipped", "cpa", "dissent", "adopted", "read_aloud"}}),
+                                                           if k not in {"skipped", "cpa", "dissent", "adopted", "read_aloud", "cover_notes"}}),
                             "skipped": applied["skipped"], "notes": notes, "rebuild": False}
     review_owner.carry(record, applied)
     if held_ids is not None:
@@ -1023,11 +983,10 @@ def _write_review_md(ctx: Ctx, review: ReviewAnswer, record: ReviewRecord,
         ["## 既有复审（历史记录，未含本次遗留疑点处置）", str(review.get("review_md") or "").strip(),
          "", "## 遗留疑点处置（仅指定疑点）", str(focused.get("review_md") or "").strip()]),
         "", "## 流水线采用记录",
-        f"- 本次执行实际变更：字幕 {applied['subtitles']} 条，说话人 {applied['speakers']} 条，"
-        f"标题{'已改' if applied['title'] else '未改'}，标签{'已改' if applied['tags'] else '未改'}；复审新增定不下 "
-        f"{applied['holds']} 句；明确处置疑点 {applied['decisions']} 条",
+        review_reach.adoption_summary(applied, record),
         *(f"- 未采用：{s}" for s in record["skipped"]),
-        f"- 定不下且影响意思：{len(held)} 句" + ("" if not held else "：" + doubt_policy.held_summary(held, numbers)),
+        *(f"- {s}" for s in review_reach.note_warnings(ctx, record["notes"], applied)),
+        f"- {doubt_policy.hold_label(held)}：{len(held)} 句" + ("" if not held else "：" + doubt_policy.held_summary(held, numbers)),
         *doubt_policy.overruled_review_lines(doubts, held),
         *(f"- 最终疑点判断 {d['id']}：confidence={d.get('confidence')}，affects_meaning={d.get('affects_meaning')}；{d.get('review_note')}"
           for d in doubts if str(d.get("review_note") or "").startswith("复审最终判断：")),
@@ -1221,7 +1180,13 @@ def _finish_rebuilt_review(ctx: Ctx, record: ReviewRecord, pkg: Path) -> StepOut
         answer = _review_answer(stored_focused, saved=True)
         if isinstance(answer, StepOutcome):
             return answer
+    missing = review_reach.missing(ctx, record.get("reach", {}))
+    if missing:
+        return _fail("REVIEW_FIX_NOT_IN_PACKAGE", "；".join(missing) + "；不 attest、不封存", cpa=record["cpa"])
+    if record.get("reach"):
+        review_reach.confirm(pkg / "REVIEW.md")
     record["rebuild"] = False
+    record.pop("pending_rewind", None)
     if not needs_legacy:
         record.pop("fresh_rebuild", None)
     ctx.state.save()
@@ -1229,7 +1194,7 @@ def _finish_rebuilt_review(ctx: Ctx, record: ReviewRecord, pkg: Path) -> StepOut
         return None
     # The earlier calls stay in this step's record even though rewind dropped the step entry.
     return _finish_or_wide(ctx, record,
-                           ["复审修改已在重建的成片包里（重建未再次询问 CPA；调用记录保留原复审及已有遗留处置）"])
+                           ["复审要求的成片包重建已完成" + ("，已核对修改到达包内" if record.get("reach") else "") + "（未再次询问 CPA；调用记录保留）"])
 
 
 def _focused_answer(ctx: Ctx, record: ReviewRecord, review: ReviewAnswer,
@@ -1257,7 +1222,7 @@ def _review_rewind(ctx: Ctx, applied: ReviewApplied, before_grades: dict[str, st
         rewind = REWIND_SUBTITLES
     elif applied["title"]:
         rewind = REWIND_TITLE
-    elif applied["tags"]:
+    elif applied.get("cover") or applied["tags"]:
         rewind = REWIND_TAGS
     else:
         rewind = ()
@@ -1271,10 +1236,7 @@ def _review_process(ctx: Ctx, record: ReviewRecord, applied: ReviewApplied, *, r
                     focused_call: CpaEvent | None, had_focused: bool) -> list[str]:
     """Describe the adopted review and the provenance of any focused disposition."""
     main_call = next((c for c in record.get("cpa", []) if c.get("call_id") == record.get("call")), None) or {}
-    fb_note = f"；{main_call['fallback_note']}，待人工抽查" if main_call.get("fallback_note") else ""
-    process = [f"CPA 复审（{main_call.get('model') or _cpa_settings_of('review')[0]}{fb_note}，一次）：字幕修改 {applied['subtitles']} 条，说话人修改 {applied['speakers']} 条，"
-               f"标题{'已改' if applied['title'] else '未改'}，标签{'已改' if applied['tags'] else '未改'}，"
-               f"新增定不下且影响意思 {applied['holds']} 句（修改直接采用）"]
+    process = [review_reach.process_summary(applied, record, {**main_call, "model": main_call.get("model") or _cpa_settings_of("review")[0]})]
     if recovering:
         process.insert(0, "复用已记录的 CPA 复审终态（cached，未再次请求；新补材料未进入原复审）")
     if focused_call is not None:
@@ -1285,7 +1247,8 @@ def _review_process(ctx: Ctx, record: ReviewRecord, applied: ReviewApplied, *, r
                 f"affects_meaning={d.get('affects_meaning')}；{d.get('review_note')}"
                 for d in current_doubts(ctx)[0]
                 if str(d.get("review_note") or "").startswith("复审最终判断：")]
-    process += [f"未采用：{s}" for s in applied["skipped"]] + review_owner.process_lines(applied.get("dissent")) + applied.get("adopted", []) + applied.get("read_aloud", [])
+    process += [f"未采用：{s}" for s in applied["skipped"]] + review_owner.process_lines(applied.get("dissent")) + applied.get("adopted", []) + applied.get("read_aloud", []) + applied.get("cover_notes", [])
+    process += review_reach.note_warnings(ctx, record["notes"], applied)
     process += [f"复审记录：{n.get('item', '')} 第 {n.get('cue_id', '-')} 句 {str(n.get('text', ''))[:160]}"
                 for n in record["notes"]]
     return process
@@ -1320,7 +1283,7 @@ def _write_wide_review(ctx: Ctx, wide: WideProgress) -> None:
                       *(f"- 未采用：{s}" for s in row.get("skipped", []))]
     doubts, numbers = current_doubts(ctx)
     held = doubt_policy.holds(doubts)
-    lines.append(f"\n- 当前定不下且影响意思：{len(held)} 句" + ("：" + doubt_policy.held_summary(held, numbers) if held else ""))
+    lines.append(f"\n- 当前{doubt_policy.hold_label(held)}：{len(held)} 句" + ("：" + doubt_policy.held_summary(held, numbers) if held else ""))
     _write_atomic(_pkg(ctx) / "REVIEW.md", "\n".join(lines).strip() + "\n")
 
 
@@ -1332,12 +1295,12 @@ def _finish_or_wide(ctx: Ctx, record: ReviewRecord, process: list[str]) -> StepO
     if wide and wide["rounds"] and wide["rounds"][-1].get("phase") == "applying":
         _wide_round_snapshot(ctx, len(wide["rounds"]), restore=True)
     doubts, numbers = current_doubts(ctx)
-    held = doubt_policy.holds(doubts)
+    held = doubt_policy.audio_holds(doubts)
     if wide is None:
         if not held:
             wide_held.snapshot_before(ctx)
             return _finish(ctx, cpa=record["cpa"], process=process +
-                           ["复审后宽窗：hold 0 → 0；窗口 0；MAI/MOSS/3.8/argon/CPA 调用 0/0/0/0/0"])
+                           ["复审后宽窗：" + ("无待补听疑点；" if doubt_policy.holds(doubts) else "hold 0 → 0；") + "窗口 0；MAI/MOSS/3.8/argon/CPA 调用 0/0/0/0/0"])
         wide = wide_held.prepare(ctx, held, numbers)
         record["wide_held"] = wide
         ctx.state.save()
@@ -1353,9 +1316,9 @@ def _finish_or_wide(ctx: Ctx, record: ReviewRecord, process: list[str]) -> StepO
             row = {"phase": "collecting", "held_ids": [str(d["id"]) for d in held]}
             wide["rounds"].append(row)
             ctx.state.save()
-        held_ids = row["held_ids"]
         try:
-            addition, counts = wide_held.collect(ctx, wide, held_ids, number)
+            held_ids = wide_held.active_ids(row["held_ids"], held)
+            addition, counts, audio_ids = wide_held.collect(ctx, wide, held_ids, number)
         except wide_held.WideListeningError as exc:
             return _fail(exc.reason, str(exc), cpa=record["cpa"])
         call_id = f"review-wide-held-{number}"
@@ -1375,11 +1338,14 @@ def _finish_or_wide(ctx: Ctx, record: ReviewRecord, process: list[str]) -> StepO
             ctx.state.save()
         before_grades = {d["id"]: grade_of(d) for d in current_doubts(ctx)[0]}
         scoped, skipped = _focused_review(ctx, answer, held_ids)
-        applied = apply_fixes(ctx, scoped)
+        applied = apply_fixes(ctx, scoped, audio_doubt_ids=audio_ids)
+        if isinstance(applied, StepOutcome):
+            return review_cover.with_prior_calls(applied, record["cpa"])
         applied["skipped"].extend([*skipped, *review_owner.skipped_lines(applied)])
         process.extend(applied.get("adopted", []) + applied.get("read_aloud", []))
         review_owner.carry(record, applied)
-        after = len(doubt_policy.holds(current_doubts(ctx)[0]))
+        record["reach"] = {**record.get("reach", {}), **review_reach.snapshot(ctx, applied)}
+        after = len(doubt_policy.audio_holds(current_doubts(ctx)[0]))
         rewind = _review_rewind(ctx, applied, before_grades)
         original_call = prior if prior is not None else call
         was_cached = bool(original_call.get("cached"))
@@ -1399,19 +1365,33 @@ def _finish_or_wide(ctx: Ctx, record: ReviewRecord, process: list[str]) -> StepO
             return StepOutcome(True, products={"review": str(_pkg(ctx) / "REVIEW.md")}, cpa=record["cpa"],
                                rewind=rewind, note="宽窗复审修改已采用，重建受影响成片", process=process)
         doubts, numbers = current_doubts(ctx)
-        held = doubt_policy.holds(doubts)
+        held = doubt_policy.audio_holds(doubts)
     process.append(f"复审后宽窗汇总：hold {wide['before_holds']} → {len(held)}；完成 {len(wide['rounds'])} 轮")
     return _finish(ctx, cpa=record["cpa"], process=process)
 
 
 def step9_review(ctx: Ctx) -> StepOutcome:
+    from .step6_title import cover_batch_lock
+    with cover_batch_lock(ctx):
+        return _step9_review_locked(ctx)
+
+
+def _step9_review_locked(ctx: Ctx) -> StepOutcome:
     pkg = _pkg(ctx)
     package = package_dir(ctx)
     if not package.is_dir() or not (pkg / "final.srt").exists():
         return _fail("PACKAGE_INPUT_MISSING", "step 8 package is missing")
     ctx.state.data.pop("revisions", None)          # the old revision counter (TASK-8 states): no longer used
     record = ctx.state.data.get(REVIEW_KEY)
+    if not record or not record.get("rebuild"):
+        review_cover.recover(ctx)
+    if refused := review_cover.pending_guard(ctx):
+        return refused
     if record:
+        if record.get("rebuild") and record.get("pending_rewind") and ctx.state.data.get("rewind", {}).get("by") != "review":
+            review_cover.finish(ctx)
+            return StepOutcome(True, products={"review": str(pkg / "REVIEW.md")},
+                               cpa=record["cpa"], rewind=tuple(record["pending_rewind"]), note="恢复复审要求的重建")
         finished = _finish_rebuilt_review(ctx, record, pkg)
         if finished is not None:
             return finished
@@ -1422,7 +1402,7 @@ def step9_review(ctx: Ctx) -> StepOutcome:
                                    rewind=tuple(wide["pending_rewind"]), note="恢复宽窗复审后的重建")
             return _finish_or_wide(ctx, record, ["恢复复审后宽窗的已有进度"])
     recovering = bool(record)
-    rec = _saved_review(record) if record else _ask_cpa(ctx, "review", review_prompt(ctx), purpose="review")
+    rec = _saved_review(record) if record else review_cover.resumed_review(ctx) or _ask_cpa(ctx, "review", review_prompt(ctx), purpose="review")
     if isinstance(rec, StepOutcome):
         return rec
     if not _cpa_ok(rec):
@@ -1440,18 +1420,18 @@ def step9_review(ctx: Ctx) -> StepOutcome:
         if result is not None:
             focused_call, focused = result
     before_grades = {d["id"]: grade_of(d) for d in current_doubts(ctx)[0]}
-    if focused is not None and record:
-        scoped, skipped = _focused_review(ctx, focused, record.get("held_ids", []))
-        applied = apply_fixes(ctx, _combine_reviews(review, scoped))
-        applied["skipped"].extend(skipped)
-    else:
-        applied = apply_fixes(ctx, review)
+    scoped, skipped = _focused_review(ctx, focused, record.get("held_ids", [])) if focused is not None and record else ({}, [])
+    applied = apply_fixes(ctx, _combine_reviews(review, scoped) if focused is not None and record else review, review_call=rec)
+    if isinstance(applied, StepOutcome):
+        return review_cover.with_prior_calls(applied, list(record.get("cpa", [])) if record else [_log(rec)])
+    applied["skipped"].extend(skipped)
     calls = list(record.get("cpa", [])) if record else [_log(rec)]
     calls = _replace_call(calls, rec)
     if focused_call is not None:
         calls = _replace_call(calls, focused_call)
     record = _review_record(review, applied, rec, calls=calls, focused=focused,
                             held_ids=record.get("held_ids") if record and focused is not None else None)
+    record["reach"] = review_reach.snapshot(ctx, applied)
     _write_review_md(ctx, review, record, focused)
     process = _review_process(ctx, record, applied, recovering=recovering, focused_call=focused_call,
                               had_focused=had_focused)
@@ -1459,11 +1439,13 @@ def step9_review(ctx: Ctx) -> StepOutcome:
     ctx.state.put(REVIEW_KEY, record)
     if rewind:
         record["rebuild"] = True
+        record["pending_rewind"] = list(rewind)
         if not recovering:
             record["fresh_rebuild"] = True
         ctx.state.save()
+        review_cover.finish(ctx)
         return StepOutcome(True, products={"review": str(pkg / "REVIEW.md")}, cpa=record["cpa"], rewind=rewind,
-                           note=f"复审修改已采用，重建 {', '.join(r for r in rewind if r != 'review')}", process=process)
+                           note=f"复审修改已写入源文件，待重建并核对 {', '.join(r for r in rewind if r != 'review')}", process=process)
     ctx.state.save()
     return _finish_or_wide(ctx, record, process)
 
@@ -1480,9 +1462,9 @@ def _finish(ctx: Ctx, *, cpa: list[CpaEvent], process: list[str]) -> StepOutcome
     held = doubt_policy.holds(current_doubts(ctx)[0])
     if held:     # #55: the note (what `status` shows) names the held lines, not only PROCESS.md
         lines = "，".join(f"{d['id']}「{d.get('final_text')}」" for d in held)
-        process = process + [f"定不下且影响意思 {len(held)} 句：成片包已完成，不 attest、不封存，保留待处理：{lines}"]
+        process = process + [f"{doubt_policy.hold_label(held)} {len(held)} 句：成片包已完成，不 attest、不封存，保留待处理：{lines}"]
         return StepOutcome(True, products=products, cpa=cpa, process=process,
-                           note=f"复审扣留：定不下且影响意思 {len(held)} 句，未封存：{lines}")
+                           note=f"复审扣留：{doubt_policy.hold_label(held)} {len(held)} 句，未封存：{lines}")
     rid = reviewer_id(step_io.review_effective_model(cpa))
     attest = _fmr("attest", "--package", str(package), "--review", str(review_md),
                   "--reviewer-id", rid, "--verdict", "PASS", "--reviewer-kind", "AGENT")

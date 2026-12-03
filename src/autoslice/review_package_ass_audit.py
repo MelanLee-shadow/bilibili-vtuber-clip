@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+from src.autoslice.burned_subtitles import burned_selection, uses_burned_cues
 from src.autoslice.channel_profile import LABEL_RE, load_channel_profile
 from src.autoslice.speaker_label_display import speaker_display
 from src.autoslice.subtitle_rendering import ASS_SAFE_DISPLAY_CHARS, PERSON_STYLE_PREFIX, _layout_cue_sequence_for_display
@@ -155,10 +156,13 @@ def _speaker_cues(
     path: Path,
     *,
     uniform_host_speaker: str | None = None,
+    text: str | None = None,
+    allow_default: bool = False,
 ) -> tuple[list[_SpeakerCue], list[ReviewPackageAssIssue]]:
+    """The labelled cues of `path` (or of `text`, SRT read as if it were that file)."""
     issues: list[ReviewPackageAssIssue] = []
     try:
-        raw = path.read_text(encoding="utf-8-sig")
+        raw = path.read_text(encoding="utf-8-sig") if text is None else text
     except (OSError, UnicodeError) as exc:
         return [], [
             ReviewPackageAssIssue(
@@ -252,12 +256,12 @@ def _speaker_cues(
                 )
             )
             continue
-        if uniform_host_speaker is not None and body:
+        if body and (uniform_host_speaker is not None or allow_default and speaker_match is None):
             cues.append(
                 _SpeakerCue(
                     start_ms=start_ms,
                     end_ms=end_ms,
-                    speaker=uniform_host_speaker,
+                    speaker=uniform_host_speaker or "",
                     text=body,
                 )
             )
@@ -369,13 +373,13 @@ def _expected_events(
 ) -> list[_AssEvent]:
     events: list[_AssEvent] = []
     rows = [(cue.start_ms, cue.end_ms,
-             speaker_display(cue.text, host_speaker=HOST_SPEAKER, speaker=cue.speaker).text)
+             speaker_display(cue.text, host_speaker=HOST_SPEAKER, speaker=cue.speaker or None).text)
             for cue in cues]
     keys = [cue.speaker for cue in cues]
     for source_index, start_ms, end_ms, display_text in _layout_cue_sequence_for_display(
         rows, continuity_keys=keys, max_chars=max_chars
     ):
-        style = host_style if cues[source_index].speaker == HOST_SPEAKER else "GUEST"
+        style = ({HOST_SPEAKER: host_style, "": "Default"}).get(cues[source_index].speaker, "GUEST")
         events.append(_AssEvent(
             start_ms=((start_ms + 5) // 10) * 10,
             end_ms=((end_ms + 5) // 10) * 10,
@@ -417,6 +421,46 @@ def _visual_issues(
     return issues
 
 
+def _srt_clock(ms: int) -> str:
+    return f"{ms // 3_600_000:02d}:{ms // 60_000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+
+def _burned_cues(
+    speaker_srt_path: Path, cues: list[_SpeakerCue], burn: Mapping[str, Any]
+) -> tuple[list[_SpeakerCue], list[ReviewPackageAssIssue]]:
+    """The lines the burn step burned.  Which lines and which words follow one definition
+    (burned_subtitles.burned_selection, the burn step's own); when it leaves lines out, the
+    package carries the burned lines with the clock they were burned at (`cues`), and they
+    must be exactly what the rule keeps from speaker.srt."""
+    kept = burned_selection(
+        [{"text": f"[{c.speaker}] {c.text}", "start_s": c.start_ms / 1000, "end_s": c.end_ms / 1000} for c in cues], burn,
+        host=HOST_SPEAKER, guest=GUEST_SPEAKER,
+    )
+    if not uses_burned_cues(burn):
+        return cues, []
+    if burn.get("watch_projection") and not kept and burn.get("cues") == []:
+        return [], []
+    if not isinstance(rows := burn.get("cues"), list) or not rows:
+        return [], [ReviewPackageAssIssue("SUBTITLE_BURNED_LINES_MISMATCH", speaker_srt_path, "member burn has no cues")]
+    try:
+        text = "\n".join(f"{i}\n{_srt_clock(int(r['start_ms']))} --> "
+                          f"{_srt_clock(int(r['end_ms']))}\n{r['text']}\n"
+                          for i, r in enumerate(rows, 1))
+    except (KeyError, TypeError, ValueError) as exc:
+        return [], [ReviewPackageAssIssue(
+            "SUBTITLE_BURNED_LINES_MISMATCH", speaker_srt_path, f"member burn cues: {exc}")]
+    burned, issues = _speaker_cues(speaker_srt_path, text=text, allow_default=bool(burn.get("watch_projection")))
+    if issues:
+        return [], issues
+    wanted = [" ".join(row["text"].split()) for row in kept]
+    actual = [" ".join((f"[{c.speaker}] {c.text}" if c.speaker else c.text).split()) for c in burned]
+    if wanted != actual:
+        at = next((i for i, (a, b) in enumerate(zip(wanted, actual)) if a != b), min(map(len, (wanted, actual))))
+        return [], [ReviewPackageAssIssue("SUBTITLE_BURNED_LINES_MISMATCH", speaker_srt_path, f"burned line {at + 1}: "
+                                          f"rule keeps {wanted[at:at + 1]!r}, burned {actual[at:at + 1]!r}")]
+    return burned, []
+
+
 def _pair_issues(
     ass_path: Path,
     speaker_srt_path: Path,
@@ -425,6 +469,7 @@ def _pair_issues(
     ass_is_valid: bool,
     uniform_host_speaker: str | None = None,
     max_chars: int | None = None,
+    burn: Mapping[str, Any] | None = None,
 ) -> list[ReviewPackageAssIssue]:
     cues, srt_issues = _speaker_cues(
         speaker_srt_path, uniform_host_speaker=uniform_host_speaker
@@ -432,6 +477,10 @@ def _pair_issues(
     issues = [*srt_issues]
     if srt_issues or not ass_is_valid:
         return issues
+    if burn is not None and uniform_host_speaker is None:
+        cues, burn_issues = _burned_cues(speaker_srt_path, cues, burn)
+        if burn_issues:
+            return [*issues, *burn_issues]
     try:
         expected = _expected_events(
             cues,
@@ -509,6 +558,7 @@ def audit_review_package_ass(
     max_visual_line_chars: int,
     record: Mapping[str, Any] | None = None,
     chat_authority: Mapping[str, Any] | None = None,
+    burn: Mapping[str, Any] | None = None,
 ) -> ReviewPackageAssAuditResult:
     """Audit portable paths, hashes, layout, and full speaker event parity.
 
@@ -679,6 +729,7 @@ def audit_review_package_ass(
                 ass_is_valid=not event_issues,
                 uniform_host_speaker=HOST_SPEAKER if uniform_fallback else None,
                 max_chars=min(max_visual_line_chars, ASS_SAFE_DISPLAY_CHARS),
+                burn=burn,
             )
         )
 

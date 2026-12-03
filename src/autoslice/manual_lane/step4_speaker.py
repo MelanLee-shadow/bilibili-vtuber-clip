@@ -30,6 +30,13 @@ from . import (
     step4_other_voices as ov,
 )
 from .lane_rules import rules
+from .watch_speaker_display import adopt_video as _adopt_video, apply_watch_display, confirmed_solo
+from .screen_subtitle_display import (
+    _already_on_screen,
+    _unshown,
+    _voice_tie,
+    plain_text_of as plain_text_of,
+)
 from .config import participant_description, participant_names
 from .layout import layout
 from .runner import Ctx, StepOutcome
@@ -512,12 +519,6 @@ def _record_interjections(ctx: Ctx, decided: Sequence[speaker_v8.SpeakerDecision
 PERSONA = channel.asset("persona.md")
 
 
-def plain_text_of(text: str) -> str:
-    from .subtitle_track import plain_text
-
-    return plain_text(text)
-
-
 def speaker_context_lines(ctx: Ctx) -> tuple[str, str]:
     """(names, fans) for the speaker review: the on-stage people with their aliases from 维护者's proper-noun table
     (U117), and the fan-culture line of the persona asset.  Nothing here comes from a clip or its truth."""
@@ -973,11 +974,9 @@ OTHER_VOICES_RULE = (f"v8: host iff top={channel.HOST} and p>=two_person_host_mi
                      "computes how much of the cue's text it contains; one CPA review (effort.purposes.speaker-video) decides every "
                      "cue from the voiceprint and the picture; it may overturn v8 only on a voiceprint tie, with a screen subtitle "
                      "it quotes from this cue's frames (guest only), or with explicit content evidence (speaker_v8.content_evidence); "
-                     "unsure = guest colour; no engine switch exists, so no cue is cut (speaker_v8.split_at_switch); when the "
-                     "watched video carries its own subtitles, a cue whose words are on the screen is the video's line and "
-                     "the video's lines are not burned (_already_on_screen); words such a video does not show are read as a "
-                     "voiceprint tie: the review decides them from what is said (_unshown)")
-SCREEN_EVIDENCE = "画面字幕"      # the evidence kind a reading of the watched video's own subtitle gives (guest only)
+                     "there is no within-cue switch; the solo-watch burn uses guest colour only for attributed video speech "
+                     "with verified absent captions, host colour for verified speech or excerpts, and default for retained "
+                     "uncertainty. Already displayed dialogue is left out of the burn.")
 
 
 def _flat(text: str) -> str:
@@ -997,32 +996,6 @@ def _video_rows(decided: Sequence[speaker_v8.SpeakerDecision]) -> list[speaker_v
     return out
 
 
-def _voice_tie(row: speaker_v8.SpeakerDecision) -> bool:
-    """The voiceprint gives no direction: v8's host probability is in the two-person mid band, or no unit could be
-    embedded for the cue (then its host/guest default is only 'uncertain means guest')."""
-    return row.get("v8_mid") == "tie" or row.get("units") == 0 or bool(row.get("unshown"))
-
-
-def _unshown(fused: list[speaker_v8.SpeakerDecision], final_cues: Sequence[SrtCue], frames: Sequence[ov.FrameReading]) -> None:
-    """A watched video that carries its own subtitles shows what its people say, so words that are not on the screen
-    are the host talking over it or a sound the video left unsubtitled (owner a line of hers said over the
-    video was given to the video).  Her voice and the video's are then one mixture and the voiceprint has no direction
-    (851360: the video's own lines scored 0.05 to 0.998 for her): such a cue is a tie, its `unshown` words are shown to
-    the review, and the review decides from what is said.  Only cues the voiceprint did not give to the host."""
-    if not ov.own_subtitles(frames):
-        return
-    cfg = rules("other_voices")
-    for row, cue in zip(fused, final_cues, strict=True):
-        if row.get("source") == "维护者" or row["speaker"] == speaker_v8.HOST:
-            continue
-        start, end = float(cue["start_s"]), float(cue["end_s"])
-        text = " ".join(plain_text_of(cue["text"]).split())
-        rest = ov.without_shown(text, start, end, frames)
-        if (ov.shown_on_screen(text, start, end, frames) < float(cfg["unshown_max_shown"])
-                and sum(ch.isalnum() for ch in rest) >= int(cfg["unshown_min_letters"])):
-            row["unshown"] = rest
-
-
 def _video_prompt(ctx: Ctx, fused: Sequence[speaker_v8.SpeakerDecision], asked: Sequence[int],
                   final_cues: Sequence[SrtCue], frames: Mapping[int, Sequence[ov.FrameReading]]) -> str:
     # a voiceprint tie shows no label: v8's coin toss would anchor the reading (as the linked review does)
@@ -1034,37 +1007,6 @@ def _video_prompt(ctx: Ctx, fused: Sequence[speaker_v8.SpeakerDecision], asked: 
     names, fans = speaker_context_lines(ctx)
     return _render("speaker_video.md", host=speaker_v8.HOST, guest=speaker_v8.GUEST_LABEL, lines=lines,
                    pending=pending, names=names, fans=fans)
-
-
-def _adopt_video(row: speaker_v8.SpeakerDecision, answer: speaker_v8.SpeakerReview | None, text: str,
-                 frames: Sequence[ov.FrameReading]) -> speaker_v8.AdoptedSpeaker:
-    """The label the review leaves on one cue: v8's label stands unless the review is unsure (guest colour), the
-    voiceprint ties (then the review decides), or the review overturns it with evidence the code can check: a screen
-    subtitle quoted from this cue's frames (for the guest only), or explicit content evidence."""
-    current = str(row["speaker"])
-    if answer is None:
-        return {"speaker": current, "how": "CPA 未答，按声音证据"}
-    said = str(answer.get("speaker") or "").strip()
-    if said == "不确定":
-        return {"speaker": speaker_v8.GUEST_LABEL, "how": "拿不准，按嘉宾色"}
-    if said not in (speaker_v8.HOST, speaker_v8.GUEST_LABEL):
-        return {"speaker": current, "how": "CPA 答案无效，按声音证据"}
-    if _voice_tie(row):   # v8's label here is a coin toss, so the reading decides, whatever it equals
-        return {"speaker": said, "how": "画面字幕里没有，按内容" if row.get("unshown") else "声纹打平，按画面字幕与语境"}
-    if said == current:
-        return {"speaker": current, "how": "与声音证据一致"}
-    if str(answer.get("evidence") or "").strip() == SCREEN_EVIDENCE:
-        if said != speaker_v8.GUEST_LABEL:
-            why = "画面字幕只能证明这句来自被看视频，不能证明是主播"
-        elif not ov.quote_in_readings(str(answer.get("quote") or ""), frames):
-            why = "摘抄的画面字幕不在本句取到的帧里"
-        else:
-            return {"speaker": said, "how": "画面字幕"}
-    else:
-        why = speaker_v8.content_evidence(answer, text)
-        if not why:
-            return {"speaker": said, "how": "内容证据"}
-    return {"speaker": current, "how": "按声音证据", "refused": why}
 
 
 def _speaker_video_review(ctx: Ctx, final_cues: Sequence[SrtCue], decided: Sequence[speaker_v8.SpeakerDecision],
@@ -1113,44 +1055,12 @@ def _speaker_video_review(ctx: Ctx, final_cues: Sequence[SrtCue], decided: Seque
         if (answer or {}).get("split"):   # no engine hears a change inside a cue here: the existing rule cuts nowhere
             fused[i]["split_refused"] = "标签引擎在本句里没有换人时刻"
     process.append(f"CPA 逐句复核 {len(asked)} 句（声纹 + 被看视频画面字幕）：改动 {changed} 句，其中凭画面字幕 {by_screen} 句；"
-                   f"证据不成立、未采纳 {refused} 句；拿不准按嘉宾色 {unsure} 句；"
+                   f"证据不成立、未采纳 {refused} 句；归属拿不准 {unsure} 句；"
                    f"画面字幕吻合度 ≥ 50% 的句子 {sum(1 for r in fused if r.get('screen_match', 0) >= 0.5)} 句")
-    process.extend(_already_on_screen(fused, final_cues, video.cue.frames))
+    process.extend(_already_on_screen(fused, final_cues, video.cue.frames, answers, ctx.clip_dir / "asr" if ctx else None))
+    if (session := getattr(ctx, "session", None)) is None or confirmed_solo(session):
+        apply_watch_display(fused, final_cues, video.cue.frames, answers)
     return fused, calls, process
-
-
-def _already_on_screen(fused: list[speaker_v8.SpeakerDecision], final_cues: Sequence[SrtCue],
-                       frames: Sequence[ov.FrameReading]) -> list[str]:
-    """A watched video that carries its own subtitles (owner what the video already shows as a subtitle is
-    not written again; only the host's own words get subtitles).  A sentence whose words are on the screen is the
-    video's line whoever voices it (the host reading along is the same words twice), and no sentence of the video is
-    burned (step 5 reads `video_subtitled`).  Sentences the owner labelled keep his label."""
-    if not ov.own_subtitles(frames):
-        return []
-    least = float(rules("other_voices")["on_screen_min"])
-    moved = back = 0
-    for i, row in enumerate(fused):
-        row["video_subtitled"] = True
-        row["on_screen"] = round(ov.shown_on_screen(plain_text_of(final_cues[i]["text"]), float(final_cues[i]["start_s"]),
-                                                    float(final_cues[i]["end_s"]), frames), 2)
-        if row.get("source") == "维护者":
-            continue
-        text = " ".join(plain_text_of(final_cues[i]["text"]).split())
-        rest = ov.without_shown(text, float(final_cues[i]["start_s"]), float(final_cues[i]["end_s"]), frames)
-        if row["speaker"] == speaker_v8.GUEST_LABEL:
-            continue
-        if row.get("unshown"):                     # words the video does not show, given to the host by the review
-            back += 1
-            if row["unshown"] != text:
-                row.update(burned_from=text, burned_text=row["unshown"])
-        elif row["on_screen"] >= least:
-            row.update(speaker=speaker_v8.GUEST_LABEL, speaker_how="画面上已有这句的字幕")
-            moved += 1
-        elif row["on_screen"] > 0 and rest != text:      # part of the sentence is on the screen: only the rest is burned
-            row.update(burned_from=text, burned_text=rest)
-    shown = sum(1 for r in fused if r["speaker"] != speaker_v8.GUEST_LABEL)
-    return [f"被看视频自带字幕：画面上已有字幕的句子不再出字幕（{moved} 句由此改判为视频台词，{back} 句画面上没有的话按内容判给主播）；"
-            f"成片只烧主播自己的 {shown} 句，视频台词 {len(fused) - shown} 句不烧"]
 
 
 def _speaker_other_voices(ctx: Ctx, screen: ov.Readings) -> StepOutcome:
@@ -1161,7 +1071,7 @@ def _speaker_other_voices(ctx: Ctx, screen: ov.Readings) -> StepOutcome:
         return got
     units, preds, unit_kind = got
     final_cues = parse_srt((ctx.clip_dir / "subs/final.srt").read_text(encoding="utf-8"))
-    cue = ov.read_frames(ctx, "cue", ov.cue_requests(final_cues))
+    cue = ov.read_frames(ctx, "cue", ov.cue_requests(final_cues), screen_frames=screen.frames)
     if cue.error:
         return _fail("SPEAKER_SCREEN_FAILED", cue.error, cpa=[*screen.calls, *cue.calls], process=[screen.line, cue.line])
     return _speaker_from_preds(ctx, units, preds, unit_kind=unit_kind, video=ov.VideoEvidence(screen, cue))

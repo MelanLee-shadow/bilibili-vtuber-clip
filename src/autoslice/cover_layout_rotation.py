@@ -6,11 +6,10 @@ table; neither keeps its own list of layouts.  A template fixes where the words 
 bottom), how they are broken (two lines, or a column of 3-4 short rows) and how the person is framed (face height, where
 the face centre stands, how high the face sits).  Its ``applies`` says for which covers it can be made.
 
-Selection (``select``): the templates that apply to this cover, minus those used by the last ``recent_covers`` covers and
-the last ``session_recent_covers`` covers of the same stream, in the order least recently used first (never used first;
-ties by the content hash); each is tried by the caller's ``attempt`` (it lays the cover out and renders it); one that does
-not fit, or whose punchline stays under ``punch_floor_px``, is skipped with its reason and the next one is tried.  The
-recently used ones come last, least recently used first, and taking one of them is recorded as ``recent_repeat_forced``.
+Selection (``select``): the applicable templates excluding those used by the last ``recent_covers`` covers and the last
+``session_recent_covers`` covers of the same stream, by the template's ``rank`` (default 0, lower first), then least
+recently used first (ties by the content hash).  The caller's
+``attempt`` renders each; a forced recent repeat is an explicit failure, never a successful selection.
 The frame geometry a template asks for (``window``) is here too, so the skill and the lane crop a live frame the same way.
 """
 
@@ -28,8 +27,6 @@ ROWS = ("lines", "column")
 PEOPLE = ("solo", "together", "panels")
 NEEDS = ("column_rows", "fans_emote", "watching", "small_game_host")
 FRAME_W, FRAME_H = 1920, 1080
-# Minimum share of a template's punch_floor accepted by the below-floor last resort for pack collaborations.
-PACK_PUNCH_FALLBACK_RATIO = 0.85
 
 
 class CoverLayoutTableError(ValueError):
@@ -68,8 +65,10 @@ def validate_table(table: object) -> dict:
         seen.add(tid)
         if "family" in t and (not isinstance(t["family"], str) or not t["family"]):
             raise CoverLayoutTableError(f"COVER_LAYOUT_TABLE_FAMILY_INVALID:{tid}")
-        if "pack_layout" in t and t["pack_layout"] not in ("portraits", "stacked", "bodies"):
+        if "pack_layout" in t and t["pack_layout"] not in ("split", "portraits", "stacked", "bodies"):
             raise CoverLayoutTableError(f"COVER_LAYOUT_TABLE_PACK_LAYOUT_INVALID:{tid}")
+        if "rank" in t and (isinstance(t["rank"], bool) or not isinstance(t["rank"], int) or not 0 <= t["rank"] <= 9):
+            raise CoverLayoutTableError(f"COVER_LAYOUT_TABLE_RANK_INVALID:{tid}")
         if t.get("text") not in TEXTS or t.get("rows") not in ROWS:
             raise CoverLayoutTableError(f"COVER_LAYOUT_TABLE_TEMPLATE_INVALID:{tid}")
         if t["rows"] == "column" and t["text"] not in ("left", "right"):
@@ -147,14 +146,16 @@ def not_applicable(template: Mapping, facts: Mapping) -> str | None:
     if facts.get("fans_emote") and "fans_emote" not in (applies.get("needs") or []):
         return "粉丝贴纸占着主表情包的另一侧，只有表情包拼贴放得下"
     for need in applies.get("needs") or []:
+        if need == "column_rows" and facts.get("before_cover_text"):
+            continue
         if not facts.get(need):
             return {"column_rows": "封面字没有拆成竖列的短行", "fans_emote": "没有粉丝贴纸", "watching": "不是看别人内容的片", "small_game_host": "底图未确认为主播小窗或缺席的游戏画面"}[need]
     lines = list(facts["lines"])
-    if "lines" in applies and len(lines) != applies["lines"]:
+    if not facts.get("before_cover_text") and "lines" in applies and len(lines) != applies["lines"]:
         return f"字数：要 {applies['lines']} 行，这张 {len(lines)} 行"
-    if "max_punch_chars" in applies and lines and len(lines[-1]) > applies["max_punch_chars"]:
+    if not facts.get("before_cover_text") and "max_punch_chars" in applies and lines and len(lines[-1]) > applies["max_punch_chars"]:
         return f"字数：笑点行 {len(lines[-1])} 字，超过 {applies['max_punch_chars']}"
-    if "max_first_chars" in applies and len(lines) > 1 and len(lines[0]) > applies["max_first_chars"]:
+    if not facts.get("before_cover_text") and "max_first_chars" in applies and len(lines) > 1 and len(lines[0]) > applies["max_first_chars"]:
         return f"字数：第一行 {len(lines[0])} 字，超过 {applies['max_first_chars']}"
     return None
 
@@ -186,8 +187,8 @@ def order(table: Mapping, facts: Mapping, history: Sequence[str | None] = (), se
             recent.append(t)
         else:
             fresh.append(t)
-    fresh.sort(key=lambda t: (last.get(family[t["template_id"]], -1), rank[t["template_id"]]))
-    recent.sort(key=lambda t: (last.get(family[t["template_id"]], -1), rank[t["template_id"]]))
+    fresh.sort(key=lambda t: (t.get("rank", 0), last.get(family[t["template_id"]], -1), rank[t["template_id"]]))
+    recent.sort(key=lambda t: (t.get("rank", 0), last.get(family[t["template_id"]], -1), rank[t["template_id"]]))
     skipped += [{"template_id": t["template_id"], "reason": window[family[t["template_id"]]]} for t in recent]
     return fresh, recent, skipped
 
@@ -196,26 +197,12 @@ def select(table: Mapping, facts: Mapping, *, attempt: Callable[[Mapping], Mappi
            session_history: Sequence[str | None] = (), content_sha256: str = "0" * 16) -> tuple[dict, dict]:
     """Return ``(attempt_result, selection)`` for the first template that fits.
 
-    ``attempt(template)`` lays the cover out with that template and returns a mapping with ``punch`` (the punchline's
-    size in px); it raises ``TemplateRefused``, ``ValueError`` or ``SystemExit`` when the template cannot be made (the
-    text does not fit, it would cover a face, the frame has no such window ...).  A result under ``punch_floor_px`` is
-    kept aside and the next template is tried (a template never shrinks the words; the floor is ``punch_floor``'s); when
-    none reaches its floor, the one with the largest punchline is taken (``punch_below_floor``).  For pack
-    collaborations (``people == "panels"``), if no non-adjacent template reaches its floor, the largest drawn
-    non-adjacent result at least ``PACK_PUNCH_FALLBACK_RATIO`` of its floor is taken first (``punch_below_floor``),
-    otherwise the immediately prior family at or above its floor, least recently used variant first
-    (``adjacent_repeat_forced``), and otherwise the immediately prior family at least ``PACK_PUNCH_FALLBACK_RATIO`` of
-    its floor, least recently used variant first (``adjacent_repeat_forced+punch_below_floor``).  The returned
-    selection records ``punch_px`` and ``punch_floor_px`` and omits the chosen template from ``skipped``.  Raises
-    ``TemplateRefused`` when no template can be made."""
+    ``attempt(template)`` lays out and renders a template. Below the table's preferred size it is ranked behind
+    fresh templates reaching it; the renderer separately enforces its actual hard minimum. Raises ``TemplateRefused``
+    if no fresh composition can be made, including when a recent composition is the only remaining choice."""
     fresh, recent, skipped = order(table, facts, history, session_history, content_sha256)
     skipped = list(skipped)
     below: list[tuple[int, int, dict, Mapping, str | None]] = []
-    adjacent: list[dict] = []
-    by_id = {t["template_id"]: t for t in table["templates"]}
-    # For pack collaborations a different position of the same split-screen is still the same composition.
-    # Never take the immediate prior family, including the last cover of this stream if another stream intervened.
-    forbidden = {by_id[h].get("family", h) for h in [*history[-1:], *session_history[-1:]] if h in by_id} if facts["people"] == "panels" else set()
 
     def finish(template: Mapping, result: Mapping, fallback: str | None, *, punch: int, floor: int) -> tuple[dict, dict]:
         tid = template["template_id"]
@@ -228,49 +215,23 @@ def select(table: Mapping, facts: Mapping, *, attempt: Callable[[Mapping], Mappi
                      "skipped": [s for s in skipped if s["template_id"] != tid], "fallback": fallback}
         return {**dict(result), "template": dict(template)}, selection
 
-    for group, forced in ((fresh, None), (recent, "recent_repeat_forced")):
-        for template in group:
-            if template.get("family", template["template_id"]) in forbidden:
-                skipped.append({"template_id": template["template_id"], "reason": "adjacent_family_forbidden"})
-                adjacent.append(template)
-                continue
-            try:
-                result = attempt(template)
-            except (TemplateRefused, ValueError, SystemExit) as exc:
-                skipped.append({"template_id": template["template_id"], "reason": "does_not_fit: " + str(exc)[:160]})
-                continue
-            punch, floor = int(result["punch"]), punch_floor(table, template, facts)
-            if punch < floor:
-                skipped.append({"template_id": template["template_id"], "reason": f"punch_below_floor: {punch}px < {floor}px"})
-                below.append((punch, floor, dict(template), result, forced))
-                continue
-            return finish(template, result, forced, punch=punch, floor=floor)
-    usable = ([b for b in below if b[0] >= b[1] * PACK_PUNCH_FALLBACK_RATIO]
-              if facts["people"] == "panels" else below)
-    if usable:
-        punch, floor, template, result, forced = max(usable, key=lambda b: (b[0], b[4] is None))
+    for template in fresh:
+        try:
+            result = attempt(template)
+        except (TemplateRefused, ValueError, SystemExit) as exc:
+            skipped.append({"template_id": template["template_id"], "reason": "does_not_fit: " + str(exc)[:160]})
+            continue
+        punch, floor = int(result["punch"]), punch_floor(table, template, facts)
+        if punch < floor:
+            skipped.append({"template_id": template["template_id"], "reason": f"punch_below_floor: {punch}px < {floor}px"})
+            below.append((punch, floor, dict(template), result, None))
+            continue
+        return finish(template, result, None, punch=punch, floor=floor)
+    if below:
+        punch, floor, template, result, forced = max(below, key=lambda b: (b[0], b[4] is None))
         return finish(template, result, "punch_below_floor" + (f"+{forced}" if forced else ""), punch=punch, floor=floor)
-    if adjacent:
-        last_used = {h: i for i, h in enumerate(h for h in history if h in by_id)}
-        last_sess = {h: i for i, h in enumerate(h for h in session_history if h in by_id)}
-        adjacent_below: list[tuple[int, int, dict, Mapping]] = []
-        for template in sorted(adjacent, key=lambda t: (last_used.get(t["template_id"], -1), last_sess.get(t["template_id"], -1))):
-            try:
-                result = attempt(template)
-            except (TemplateRefused, ValueError, SystemExit) as exc:
-                skipped.append({"template_id": template["template_id"], "reason": "does_not_fit: " + str(exc)[:160]})
-                continue
-            punch, floor = int(result["punch"]), punch_floor(table, template, facts)
-            if punch < floor:
-                skipped.append({"template_id": template["template_id"], "reason": f"punch_below_floor: {punch}px < {floor}px"})
-                if punch >= floor * PACK_PUNCH_FALLBACK_RATIO:
-                    adjacent_below.append((punch, floor, dict(template), result))
-                continue
-            return finish(template, result, "adjacent_repeat_forced", punch=punch, floor=floor)
-        if adjacent_below:
-            punch, floor, template, result = adjacent_below[0]
-            return finish(template, result, "adjacent_repeat_forced+punch_below_floor", punch=punch, floor=floor)
-    raise TemplateRefused("NO_TEMPLATE_FITS: " + "; ".join(f"{s['template_id']} {s['reason']}" for s in skipped))
+    code = "RECENT_REPEAT_FORCED" if recent else "NO_TEMPLATE_FITS"
+    raise TemplateRefused(code + ": " + "; ".join(f"{s['template_id']} {s['reason']}" for s in skipped))
 
 
 def window(face: Sequence[int], head_top: int | None, keep: Sequence[Sequence[int]], framing: Mapping, *,
@@ -279,7 +240,7 @@ def window(face: Sequence[int], head_top: int | None, keep: Sequence[Sequence[in
     output) that frames her face as the template says, or (None, why).
 
     The face gets ``face_frac`` of the cover's height unless her head and chin (and the ``keep`` boxes) need a wider window
-    (never one that cuts the chin or puts the face under the veto floor).  The face centre goes to ``face_x_frac`` of the width
+    (never one that cuts the chin). The face centre goes to ``face_x_frac`` of the width
     and the face top to ``face_top_frac`` of the height, as far as the frame allows (``limited_by`` FRAME_EDGE).
     ``face_x_frac`` / ``face_top_frac`` None: centred / the head at the window's top.
 
@@ -298,10 +259,7 @@ def window(face: Sequence[int], head_top: int | None, keep: Sequence[Sequence[in
     bottom = min(src_h, max([fy1 + round(chin_margin_frac * fh), *[b[3] for b in keep]]))
     target = round(framing["face_frac"] * FRAME_H)
     w_tall = math.ceil((bottom - top) * FRAME_W / FRAME_H)
-    w_floor = FRAME_W * fh / (floor_frac * FRAME_H)
     w = min(src_w, round(src_h * FRAME_W / FRAME_H), max(math.floor(FRAME_W * fh / target), w_tall, right - left))
-    if w > w_floor:
-        return None, "FACE_UNDER_FLOOR"
     h = round(w * FRAME_H / FRAME_W)
     if w < right - left or h < bottom - top:
         return None, "KEEPS_OUTSIDE"
@@ -319,7 +277,8 @@ def window(face: Sequence[int], head_top: int | None, keep: Sequence[Sequence[in
         return None, "KEEPS_OUTSIDE"
     scale = FRAME_W / w
     out = [round((face[0] - x0) * scale), round((face[1] - y0) * scale), round((face[2] - x0) * scale), round((face[3] - y0) * scale)]
-    limited = ("FRAME_EDGE" if x0 != wish_x or y0 != wish_y else
+    limited = ("FACE_BELOW_PREFERRED" if out[3] - out[1] < floor_frac * FRAME_H else
+               "FRAME_EDGE" if x0 != wish_x or y0 != wish_y else
                None if out[3] - out[1] >= target - 1 else "HEAD_AND_CHIN")
     return {"crop": [x0, y0, w], "face": out, "face_px": out[3] - out[1], "target_px": target, "limited_by": limited}, None
 
@@ -339,14 +298,14 @@ def corner_emote(width, height, text, protected, *, side=None):
             w = max(1, round(width * h / height))
             x, y = FRAME_W - w if right else 0, FRAME_H - h
             if w <= FRAME_W and all(x + w <= a or x >= c or y >= d for a, _, c, d in protected):
-                if h >= FRAME_H // 4:
-                    return x, y, w, h
-                break
+                return x, y, w, h
     raise TemplateRefused("NO_FREE_EMOTE_CORNER")
 
 
 def avoid_ui(crop, required, boxes, sw=FRAME_W, sh=FRAME_H, *, bars=(), face_anchor=None):
-    """Nearest face-safe window hiding the most UI blocks. Preserve scale when a shift suffices."""
+    """Nearest face-safe window showing the least UI: fewest room bars, then the smallest share of the window covered
+    by UI blocks (a big chat column shown and blurred is worse than a small corner panel: the channel's request (admin 12-02,
+)), then the template's face side, then the widest window. Preserve scale when a shift suffices."""
     if not boxes:
         return list(crop)
     x0, y0, w0 = crop
@@ -354,13 +313,13 @@ def avoid_ui(crop, required, boxes, sw=FRAME_W, sh=FRAME_H, *, bars=(), face_anc
     # A maximal unobstructed window meets a frame or UI edge on either side.
     xs = {0, sw, *(x for b in boxes for x in b[::2])}
     ys = {0, sh, *(y for b in boxes for y in b[1::2])}
-    widths = {w0, *(b-a for a in xs for b in xs if a < b),
+    widths = {w0, max(right-left, math.ceil((bottom-top)*FRAME_W/FRAME_H)),     # the tightest window that keeps her
+              *(b-a for a in xs for b in xs if a < b),
               *(int((b-a)*FRAME_W/FRAME_H) for a in ys for b in ys if a < b)}
     if face_anchor and (face_anchor[1] is None or not 0 < face_anchor[1] < 1):
         face_anchor = None
     if face_anchor:
         center, fraction = face_anchor
-        widths.add(max(right-left, math.ceil((bottom-top)*FRAME_W/FRAME_H)))
         # A side column needs real space beside the face. Try widths putting the
         # desired centre exactly at an edge of a clear source-frame interval.
         widths.update(round((center-edge)/fraction) for edge in xs if edge<center)
@@ -381,7 +340,8 @@ def avoid_ui(crop, required, boxes, sw=FRAME_W, sh=FRAME_H, *, bars=(), face_anc
         yy = {max(yt, min(yb, v)) for v in [ty, *ys, *(v-h for v in ys)]}
         for x in sorted(xx):
             for y in sorted(yy):
-                visible = sum(x < c and x+w > a and y < d and y+h > b for a,b,c,d in boxes)
+                visible = round(sum(max(0, min(x+w, c)-max(x, a)) * max(0, min(y+h, d)-max(y, b))
+                                    for a, b, c, d in boxes) / (w*h), 2)
                 visible_bars = sum(x<c and x+w>a and y<d and y+h>b for a,b,c,d in bars)
                 drift = max(0, abs((center-x)/w-fraction)-.04) if face_anchor else 0
                 score = (visible_bars, visible, drift, -w, abs(x-tx)+abs(y-ty), x, y)

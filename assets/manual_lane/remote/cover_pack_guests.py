@@ -4,7 +4,8 @@ import os
 from PIL import Image
 
 import cover_collab_layouts as collab_layouts
-from cover_face_crop import HOST, _checked_boxes, clean_rects, other_person_boxes, protect, source_guest_preflight
+import cover_split
+from cover_face_crop import HOST, _checked_boxes, clean_rects, other_person_boxes, source_guest_preflight
 
 FRAME_W, FRAME_H = 1920, 1080
 UNREADABLE = "GUEST_ASSET_UNREADABLE"   # step6 cover_guests.UNREADABLE, the same word
@@ -231,7 +232,7 @@ def collage(run, route, host, note, main_emote, blur, family):
                         **({"clean_crop": host["clean_used"]} if host.get("clean_used") else {})}
     spec = {"id": route, "frame": picture, "crop": [0, 0, FRAME_W], "saturation": 1.0,
             "composition": f"collab_{family}", **run.column.text(route, run.lines),
-            "face": protect(list(face_map.values())), "keep": measured}
+            "face": face_map[run.host_name], "keep": measured, "free_text_zones": True}
     spec["lines"] = anchor(spec["lines"], run.speakers, face_map, run.host_name)
     note += "；嘉宾用素材包的官方图：" + "、".join(guests)
     note += "；从左到右 " + "、".join(sorted(face_map, key=lambda name: sum(face_map[name][::2])))
@@ -350,6 +351,8 @@ def cover(run, route, host, note, main_emote=None, blur=None):
     template = run.column.template
     if template["pack_layout"] == "bodies":
         return body_cover(run, route, host, note, main_emote)
+    if template["pack_layout"] == "split":
+        return cover_split.cover(run, route, host, note, main_emote, blur)
     return collage(run, route, host, note, main_emote, blur, template["pack_layout"])
 
 
@@ -395,8 +398,8 @@ def game_host(run, spec):
     if not measured:
         run.pack_dropped.extend([*dropped, *unread])
         return run.fail("screenshot", "HOST_FACE_NOT_FOUND")
-    return collage(run, "screenshot", dict(measured[0], kind="layer"), "游戏截图与官方头像",
-                   None, [*spec.get("blur", []), *spec.get("blur_src", [])], run.column.template["pack_layout"])
+    return cover(run, "screenshot", dict(measured[0], kind="layer", cutout="alpha", cut_bottom=True), "游戏截图与官方头像",
+                 None, [*spec.get("blur", []), *spec.get("blur_src", [])])
 
 
 def cutout_ref(run):

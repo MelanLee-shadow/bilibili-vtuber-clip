@@ -15,7 +15,9 @@ Node keys: id "<kind>:<display name at creation>" (never renamed), kind, names, 
   valid: {from, until}, each nullable. subtitle: object holding the remaining fields of
     this entity's row in the proper-noun table (see scripts/build_knowledge_graph.py).
 Edge keys: id "<from>|<type>|<to>", type, from, to, optional note, status, sources, optional valid.
-  type: member_of founded participates_in fan_name_of character_of alias_of related_to
+  type: member_of founded participates_in fan_name_of character_of alias_of related_to pairing_of
+    (pairing_of: a CP / group name made of its members' names -> each member; the name is written with the
+    members' own characters, never as a common word that sounds the same)
 One spelling may belong to only one accepted node, unless the nodes are linked by alias_of.
 """
 from __future__ import annotations
@@ -29,7 +31,7 @@ from pathlib import Path
 JsonValue = str | int | float | bool | None | list["JsonValue"] | dict[str, "JsonValue"]
 NODE_KINDS = ("person", "group", "project", "event", "term", "work", "character", "game", "community")
 EDGE_TYPES = ("member_of", "founded", "participates_in", "fan_name_of", "character_of", "alias_of",
-              "related_to")
+              "related_to", "pairing_of")
 STATUSES = ("accepted", "candidate", "retired")
 SOURCE_KINDS = ("owner", "official", "crawler", "search", "ledger")
 NAME_USES = ("display", "subtitle", "official", "tag")

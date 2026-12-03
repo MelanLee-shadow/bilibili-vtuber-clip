@@ -24,7 +24,8 @@ def _clip(no, cid, bodies, comment, grades=(1, -1)):
     return {"no": no, "cid": cid, "main_line": f"片{no}的主线", "punchline": f"片{no}的笑点",
             "owner_comment": comment,
             "candidates": [{"letter": "AB"[i], "title_body": body, "grade": grades[i],
-                            "label": {1: "还可以", -1: "差", None: "（没提到）"}[grades[i]]}
+                            "label": {1: "还可以", -1: "差", None: "（没提到）"}[grades[i]],
+                            **({"refused": "writing"} if grades[i] == -1 else {})}
                            for i, body in enumerate(bodies)]}
 
 
@@ -194,8 +195,15 @@ def test_the_title_prompt_carries_his_verdicts_after_the_main_line_block_but_not
     assert prompt.index("## 本片主线和落点（已由两次独立阅读核对") < prompt.index(heading) < prompt.index("## 本流水线的输入")
     assert "他认可的（很不错／还可以）：" in prompt and "他判差的（差／尤其差），以及他说的毛病：" in prompt
     assert other["owner_comment"] in prompt                      # the others' words are there
-    assert clip["owner_comment"] not in prompt
-    assert not any(c["title_body"].strip() in prompt for c in clip["candidates"])
+    taste = prompt[prompt.index(heading):prompt.index("## 频道主看过本片之前的标题")]
+    assert clip["owner_comment"] not in taste                     # the taste lists leave the clip out
+    assert not any(c["title_body"].strip() in taste for c in clip["candidates"])
+    # what he faulted in the writing of this clip's own titles goes to the writer, never what he liked (U608 行政 12-03)
+    own = prompt[prompt.index("## 频道主看过本片之前的标题"):]
+    assert clip["owner_comment"] in own
+    assert [c["title_body"].strip() in own for c in clip["candidates"]] == [c.get("refused") == "writing"
+                                                                             for c in clip["candidates"]]
+    assert any(c.get("refused") == "writing" for c in clip["candidates"])
 
 
 def test_every_title_round_carries_the_verdicts(tmp_path):

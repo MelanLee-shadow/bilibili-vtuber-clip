@@ -58,6 +58,57 @@ def test_no_hold_has_no_new_listening(tmp_path, monkeypatch):
     assert calls == [] and cpa.calls == ["review"] and "wide_held" not in ctx.state.data["review"]
 
 
+@pytest.mark.parametrize("audio_available", [True, False])
+def test_vote_name_conflict_cannot_be_decided_before_usable_wide_audio(tmp_path, monkeypatch, audio_available):
+    calls = _providers(monkeypatch)
+    if not audio_available:
+        monkeypatch.setattr(evidence, "_asr_window_pass", lambda *_a, **_kw: [])
+        monkeypatch.setattr(evidence, "_listen_pass", lambda *_a, **_kw: [])
+    decision = {"id": "d493", "confidence": "高", "affects_meaning": False, "reason": "合成裁决"}
+    fix = {"subtitles": [{"cue_id": 1, "text": "我们能成为幽默小丑吗"}]}
+    ctx, steps, cpa, _, fmr = _runner(tmp_path, monkeypatch, _answer([decision], fixes=fix), text="我们能成为幽默小轴吗")
+    path = ctx.clip_dir / "subs/doubts.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    rows[0].update(vote_pending=True, runs_same=3, confidence="高", affects_meaning=False,
+                   candidates=[{"text": t, "source": "multi_run", "sources": ["multi_run"]}
+                               for t in ("幽默小轴", "幽默小丑")])
+    path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    # The main review's text-only fix is rejected. A wide review can resolve only with a nonempty audio witness.
+    cpa.responses.extend([_answer([decision]), _answer([decision])])
+    report = run_clip(ctx, steps)
+    assert report.stopped_at is None
+    assert "幽默小轴" in (ctx.clip_dir / "subs/final.srt").read_text(encoding="utf-8")
+    prompt = (ctx.clip_dir / "cpa/review-wide-held-1.prompt.txt").read_text(encoding="utf-8")
+    assert "幽默小轴" in prompt and "幽默小丑" in prompt
+    assert cpa.calls[:2] == ["review", "review-wide-held-1"]
+    assert doubt_policy.is_hold(_row(ctx)) is not audio_available
+    assert ("attest" in fmr) is audio_available
+    if audio_available:
+        assert calls and not _row(ctx)["vote_pending"]
+    else:
+        assert len(ctx.state.data["review"]["wide_held"]["rounds"]) == 2  # identical request may use the cache
+
+
+@pytest.mark.parametrize("confidence", ["高", "低"])
+def test_vote_candidate_can_change_only_after_a_clear_audio_decision(tmp_path, monkeypatch, confidence):
+    _providers(monkeypatch)
+    main = {"id": "d493", "confidence": "高", "affects_meaning": False, "reason": "只看文字"}
+    wide = {**main, "confidence": confidence, "reason": "结合宽窗听写"}
+    fix = {"subtitles": [{"cue_id": 1, "text": "我们能成为幽默小丑吗"}]}
+    ctx, steps, cpa, _, fmr = _runner(tmp_path, monkeypatch, _answer([main], fixes=fix), text="我们能成为幽默小轴吗")
+    path = ctx.clip_dir / "subs/doubts.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    rows[0].update(vote_pending=True, candidates=[{"text": t, "source": "multi_run", "sources": ["multi_run"]}
+                                                 for t in ("幽默小轴", "幽默小丑")])
+    path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    cpa.responses.extend([_answer([wide], fixes=fix), _answer([wide], fixes=fix)])
+    assert run_clip(ctx, steps).stopped_at is None
+    final = (ctx.clip_dir / "subs/final.srt").read_text(encoding="utf-8")
+    assert ("幽默小丑" in final) is (confidence == "高")
+    assert doubt_policy.is_hold(_row(ctx)) is (confidence == "低")
+    assert ("attest" in fmr) is (confidence == "高")
+
+
 @pytest.mark.parametrize(("first_remains", "second_remains", "expected"), [
     (False, False, ["review", "review-wide-held-1"]),
     (True, False, ["review", "review-wide-held-1", "review-wide-held-2"]),
@@ -117,9 +168,9 @@ def test_interrupted_adoption_reuses_all_requests_and_rebuilds_once(tmp_path, mo
     original = sp.apply_fixes
     interrupted = False
 
-    def crash_after_wide(c, answer):
+    def crash_after_wide(c, answer, **kwargs):
         nonlocal interrupted
-        result = original(c, answer)
+        result = original(c, answer, **kwargs)
         if answer.get("fixes", {}).get("subtitles") and not interrupted:
             interrupted = True
             raise RuntimeError("synthetic interruption after file writes")

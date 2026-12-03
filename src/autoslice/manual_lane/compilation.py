@@ -198,9 +198,10 @@ def _whole(value: object) -> int | None:
 
 
 def parse_selection(text: str, cues_by_segment: Sequence[Sequence[SrtCue]]) -> Selection:
-    """Read CPA's answer and check what code may check: the shape, that every cue number exists in its recording, that
-    an interval starts no later than it ends, and that no two intervals of one recording overlap.  Nothing about
-    how many intervals, how long, or whether they fit the theme."""
+    """Read CPA's answer and check what code may check: the shape, that every cue number exists in its recording and
+    that an interval starts no later than it ends.  Nothing about how many intervals, how long, or whether they fit the
+    theme.  Intervals of one recording that share cues say the same stretch twice: they are one interval, their union,
+    at the place of the first of them (`_union_shared`), so no stretch is cut or played twice."""
     try:
         value = _json_from_text(text)
     except ValueError as exc:
@@ -216,8 +217,7 @@ def parse_selection(text: str, cues_by_segment: Sequence[Sequence[SrtCue]]) -> S
         raise CompilationError("COMPILATION_ANSWER_SHAPE", "compilation is true but `hook` is empty")
     if not isinstance(rows, list) or not rows:
         raise CompilationError("COMPILATION_ANSWER_SHAPE", "compilation is true but `segments` is empty")
-    chosen: list[SegmentAnswer] = []
-    taken: dict[int, list[tuple[int, int, int]]] = {}        # segment -> (first position, last position, row number)
+    chosen: list[tuple[int, int, int, str]] = []          # (segment, first position, last position, why)
     for number, row in enumerate(rows, 1):
         if not isinstance(row, dict):
             raise CompilationError("COMPILATION_ANSWER_SHAPE", f"segments[{number}] is not an object")
@@ -232,12 +232,29 @@ def parse_selection(text: str, cues_by_segment: Sequence[Sequence[SrtCue]]) -> S
         first, last = position[start], position[end]
         if first > last:
             raise CompilationError("COMPILATION_CUE_ORDER", f"segments[{number}]: start_cue {start} comes after end_cue {end}")
-        for a, b, other in taken.get(seg, ()):
-            if first <= b and a <= last:
-                raise CompilationError("COMPILATION_OVERLAP", f"segments[{number}] and segments[{other}] overlap in recording {seg}")
-        taken.setdefault(seg, []).append((first, last, number))
-        chosen.append({"segment": seg, "start_cue": start, "end_cue": end, "why": str(row.get("why") or "").strip()})
-    return Selection(True, reason, hook, tuple(chosen))
+        chosen.append((seg, first, last, str(row.get("why") or "").strip()))
+    return Selection(True, reason, hook, tuple(
+        {"segment": seg, "start_cue": int(cues_by_segment[seg - 1][first]["id"]),
+         "end_cue": int(cues_by_segment[seg - 1][last]["id"]), "why": "；".join(whys)}
+        for seg, first, last, whys in _union_shared(chosen)))
+
+
+def _union_shared(rows: Sequence[tuple[int, int, int, str]]) -> list[tuple[int, int, int, list[str]]]:
+    """Rows in order; a row sharing cue positions with earlier rows of its recording joins them: the union of all of
+    them stands where the first of them stood, with every distinct reason.  The rows kept never share a cue, so one
+    pass is enough (whatever overlaps the union overlaps the new row).  Touching rows are not joined: both are kept."""
+    kept: list[tuple[int, int, int, list[str]]] = []
+    for seg, first, last, why in rows:
+        hit = [i for i, (s, a, b, _) in enumerate(kept) if s == seg and a <= last and first <= b]
+        if not hit:
+            kept.append((seg, first, last, [why] if why else []))
+            continue
+        joined = [kept[i] for i in hit]
+        whys = list(dict.fromkeys(w for *_, ws in joined for w in ws))
+        kept[hit[0]] = (seg, min(first, *(a for _, a, _, _ in joined)), max(last, *(b for _, _, b, _ in joined)),
+                        whys + ([why] if why and why not in whys else []))
+        kept = [row for i, row in enumerate(kept) if i not in hit[1:]]
+    return kept
 
 
 # ----- 2. cut points and the joined file --------------------------------------------------------------
@@ -568,6 +585,25 @@ def _write_entry(work: Path, cid: str, virtual_path: str, manifest: Manifest, vi
     return entry_file, first, last
 
 
+def _ask_selection(ctx: Ctx, theme: str, cues_by_segment: Sequence[Sequence[SrtCue]]) -> CpaEvent:
+    """CPA's choice, kept (cached) only when `parse_selection` can use it.  An answer it cannot use is not kept, and CPA
+    is asked once more with what was wrong with it; a second unusable answer stops the run, and the next run asks
+    again (neither answer is cached)."""
+    prompt = select_prompt(theme, cues_by_segment)
+
+    def parse(text: str) -> Selection:
+        return parse_selection(text, cues_by_segment)
+
+    record = _ask_cpa(ctx, SELECT_PURPOSE, prompt, purpose=SELECT_PURPOSE, answer_parser=parse, max_attempts=1)
+    if not _cpa_ok(record) and record.get("rejected_answers"):
+        problem = str(record["rejected_answers"][-1]["reason"])
+        again = _render("compilation_select_again.md", problem=problem, previous=prompt)
+        record = _ask_cpa(ctx, f"{SELECT_PURPOSE}-again", again, purpose=SELECT_PURPOSE, answer_parser=parse, max_attempts=1)
+    if not _cpa_ok(record):
+        raise CompilationError("CPA_CALL_FAILED", str(record.get("stderr_tail", "")))
+    return record
+
+
 def compile_session(*, task: Path, cid: str, theme: str, session: SessionConfig, recordings: Sequence[RecordingInput],
                     source_dir: str, remote_root: str, adapters: Adapters,
                     decided: Mapping[str, object] | None = None) -> CompileResult:
@@ -593,10 +629,7 @@ def compile_session(*, task: Path, cid: str, theme: str, session: SessionConfig,
         selection_file.write_text(json.dumps({"theme": theme, "answer": decided, "decided_by": "discover_topics"},
                                              ensure_ascii=False, indent=2), encoding="utf-8")
     else:
-        record = _ask_cpa(_selection_ctx(task, cid, remote_dir, adapters), SELECT_PURPOSE,
-                          select_prompt(theme, cues_by_segment), purpose=SELECT_PURPOSE)
-        if not _cpa_ok(record):
-            raise CompilationError("CPA_CALL_FAILED", str(record.get("stderr_tail", "")))
+        record = _ask_selection(_selection_ctx(task, cid, remote_dir, adapters), theme, cues_by_segment)
         selection = parse_selection(record["response_text"], cues_by_segment)
         cpa_event = _log(record)
         selection_file.write_text(json.dumps({"theme": theme, "answer": _json_from_text(record["response_text"]),

@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import json
 import shlex
+from hashlib import sha256
 from pathlib import Path
+from typing import Any
+
+from src.autoslice.burned_subtitles import burn_rule, burned_selection, uses_burned_cues
 
 from . import (
     gates,
@@ -22,7 +26,8 @@ from .lane_rules import rules
 from .layout import layout
 from .runner import Ctx, StepOutcome
 from .srt_text import format_srt, parse_srt
-from .step_io import REMOTE_FONTS, REMOTE_LANE_FONTS, REMOTE_TOOLS, _fail, _local, _run_remote
+from .step_io import REMOTE_FONTS, REMOTE_LANE_FONTS, REMOTE_TOOLS, _fail, _local, _run_remote, _write_atomic
+from .watch_speaker_display import confirmed_solo
 
 
 def _manuscript_intro(ctx: Ctx, manuscript: str) -> str | None:
@@ -36,28 +41,89 @@ def _manuscript_intro(ctx: Ctx, manuscript: str) -> str | None:
 
 
 
-def _burned_lines(ctx: Ctx) -> Path:
+BURN_RULE_RECEIPT = "burn/subtitle_rule.json"
+
+
+def _burn_rule(ctx: Ctx, *, fresh: bool = True) -> dict[str, Any]:
+    decision = ctx.clip_dir / "speaker/decision.json"
+    session = getattr(ctx, "session", None)
+    return burn_rule(json.loads(decision.read_text(encoding="utf-8")) if decision.exists() else {},
+                     project_legacy_watch=fresh and (session is None or confirmed_solo(session)))
+
+
+def _subtitle_inputs(ctx: Ctx, burned: Path) -> dict[str, str]:
+    paths = {"speaker_srt_sha256": ctx.clip_dir / "speaker/speaker.srt", "burned_srt_sha256": burned}
+    return {key: sha256(path.read_bytes()).hexdigest() for key, path in paths.items()}
+
+
+def burned_member(ctx: Ctx) -> dict[str, Any]:
+    """The package's account of the burn (member `burn`, finished-media check A3): the rule the lines were chosen by,
+    and, when it left lines out, the burned lines themselves on the clock they were burned at."""
+    burned = ctx.clip_dir / "burn/speaker.burned.srt"
+    try:
+        receipt = json.loads((ctx.clip_dir / BURN_RULE_RECEIPT).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        # A package-only rebuild describes the existing media, not what a fresh burn would do today.
+        rule = _burn_rule(ctx, fresh=False)
+    else:
+        if receipt.get("version") != 1 or receipt.get("inputs") != _subtitle_inputs(ctx, burned):
+            raise ValueError(f"{BURN_RULE_RECEIPT} does not match the subtitle files used for the burn")
+        rule = receipt["rule"]
+    if uses_burned_cues(rule):
+        rule["cues"] = [{"start_ms": round(float(c["start_s"]) * 1000), "end_ms": round(float(c["end_s"]) * 1000),
+                         "text": c["text"]} for c in parse_srt(burned.read_text(encoding="utf-8"))]
+    return rule
+
+
+def _burned_lines(ctx: Ctx, *, rule: dict[str, Any] | None = None) -> Path:
     """The subtitles that are burned: speaker.srt, without the watched video's lines when that video carries its own
     subtitles (step 4 says so in decision.json: `video_subtitled`).  The cue list itself is not changed.  A line that is
     burned then stands where its own words were said (spoken_time: the list placed it after a line of the video that
     is no longer shown; owner, a line of hers came up late), never past the burned lines next to it."""
     speaker = ctx.clip_dir / "speaker/speaker.srt"
-    decision = ctx.clip_dir / "speaker/decision.json"
-    doc = json.loads(decision.read_text(encoding="utf-8")) if decision.exists() else {}
-    if not doc.get("video_subtitled"):
+    if rule is None:
+        rule = _burn_rule(ctx)
+    if not uses_burned_cues(rule):
         return speaker
     host = f"[{speaker_v8.HOST}] "
-    partly = {host + str(d["burned_from"]): host + str(d["burned_text"]) for d in doc["cues"] if d.get("burned_text")}
-    kept = [dict(c, text=partly.get(" ".join(c["text"].split()), c["text"]))
-            for c in parse_srt(speaker.read_text(encoding="utf-8")) if not c["text"].startswith(f"[{speaker_v8.GUEST_LABEL}]")]
+    original = parse_srt(speaker.read_text(encoding="utf-8"))
+    original_text = {c["id"]: c["text"] for c in original}
+    kept = burned_selection(original, rule, host=speaker_v8.HOST, guest=speaker_v8.GUEST_LABEL)
     tracks = [parse_srt(path.read_text(encoding="utf-8")) for name in ("jianying", "bcut")
               if (path := ctx.clip_dir / f"asr/{name}.srt").exists()]
     reach = float(rules("other_voices")["own_time_reach_s"])
     spans = [(float(c["start_s"]), float(c["end_s"])) for c in kept]
+    guest = f"[{speaker_v8.GUEST_LABEL}] "
+    disputed = {(r["start_ms"], r["end_ms"], guest + r["burned_text"]) for r in rule.get("shortened_cues", ())
+                if r["speaker"] == speaker_v8.GUEST_LABEL}
     for i, cue in enumerate(kept):
         lo = max(spans[i][0] - reach, spans[i - 1][1] if i else 0.0)
         hi = min(spans[i][1] + reach, spans[i + 1][0] if i + 1 < len(kept) else spans[i][1] + reach)
-        said = spoken_time.spoken_span(cue["text"].removeprefix(host), tracks, lo, hi)
+        if not cue["text"].startswith(host):
+            identity = (round(spans[i][0]*1000), round(spans[i][1]*1000), cue["text"])
+            if identity in disputed and len(tracks) == 2:
+                # The words can be located even while the voice label remains uncertain.
+                text = cue["text"].removeprefix(guest)
+                a, b = (spoken_time.spoken_span(text, [track], lo, hi) for track in tracks)
+                if (a and b and max(a[0], b[0], lo) < min(a[1], b[1], hi)
+                        and (chosen := spoken_time.spoken_span(text, tracks, lo, hi))):
+                    cue["start_s"], cue["end_s"] = max(lo, chosen[0]), min(hi, chosen[1])
+            continue
+        if not rule["video_subtitled"] and cue["text"] == original_text[cue["id"]]:
+            continue
+        text = cue["text"].removeprefix(host)
+        if i and len(tracks) >= 2:
+            previous = kept[i - 1]
+            earlier_lo = max(spans[i][0] - reach, float(previous["end_s"]))
+            if earlier_lo < lo and previous["text"] != original_text[previous["id"]]:
+                # Both recognisers must find earlier text in the released time. A recognition
+                # that already straddled the old bound does not corroborate a newly found lead-in.
+                heard = [spoken_time.spoken_span(text, [track], earlier_lo, hi) for track in tracks]
+                bounded = [spoken_time.spoken_span(text, [track], lo, hi) for track in tracks]
+                if all(span is not None and span[0] < lo and (old is None or span[0] < old[0])
+                       for span, old in zip(heard, bounded, strict=True)):
+                    lo = earlier_lo
+        said = spoken_time.spoken_span(text, tracks, lo, hi)
         if said is not None:
             cue["start_s"], cue["end_s"] = max(said[0], lo), min(said[1], hi)
     out = _local(ctx, "burn/speaker.burned.srt")
@@ -120,7 +186,10 @@ def step5_burn(ctx: Ctx) -> StepOutcome:
     identity_args = f"{shlex.quote(recording_date)} {shlex.quote(manuscript)}"
     pinned = _manuscript_intro(ctx, manuscript) if manuscript != clip["cid"] else None
     pin_env = f"MANUAL_LANE_PIN_INTRO={shlex.quote(pinned)} " if pinned else ""
-    burned = _burned_lines(ctx)
+    rule = _burn_rule(ctx)
+    burned = _burned_lines(ctx, rule=rule)
+    snapshot = ({"version": 1, "inputs": _subtitle_inputs(ctx, burned), "rule": rule}
+                if rule.get("watch_projection") else None)
     ctx.adapters.remote.put(burned, f"{rd}/burn/speaker.srt")
     persons, colour_line = _person_styles(ctx, burned)
     if persons is not None:
@@ -152,6 +221,13 @@ def step5_burn(ctx: Ctx) -> StepOutcome:
     verdict = gates.intro_gate(intro)
     if not verdict.ok:
         return _fail(verdict.reason_code, verdict.detail)
+    receipt = ctx.clip_dir / BURN_RULE_RECEIPT
+    products = {"intro_result": str(local_result)}
+    if snapshot:
+        _write_atomic(receipt, json.dumps(snapshot, ensure_ascii=False, indent=2))
+        products["subtitle_rule"] = str(receipt)
+    else:
+        receipt.unlink(missing_ok=True)
     process = [f"片头前置：{verdict.evidence.get('intro_id')}，偏移 {verdict.evidence.get('intro_offset_ms')} ms"]
     if verdict.evidence.get("intro_id") is None:
         process = [f"不加片头：本频道的片头清单写明不用片头（{intro.get('reason')}）"]
@@ -164,7 +240,7 @@ def step5_burn(ctx: Ctx) -> StepOutcome:
             process.append(f"后继片的片头：与「{manuscript}」线上那版相同（{pinned}）")
     if colour_line:
         process.append(colour_line)
-    return StepOutcome(True, products={"intro_result": str(local_result)},
+    return StepOutcome(True, products=products,
                        note=f"intro={verdict.evidence.get('intro_id')} offset={verdict.evidence.get('intro_offset_ms')}ms "
                             f"OCI3 {rd}/burn/final.mp4",
                        process=process)

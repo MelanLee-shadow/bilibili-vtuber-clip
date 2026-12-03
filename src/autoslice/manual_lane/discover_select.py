@@ -527,8 +527,15 @@ def _spans(entry: Mapping[str, Any]) -> list[tuple[str, int, int]]:
     return [_span(member) for member in entry.get("topic_members") or [entry]]
 
 
-def _length_ms(entry: Mapping[str, Any]) -> int:
-    return sum(end - start for _, start, end in _spans(entry))
+def _length_ms(*entries: Mapping[str, Any]) -> int:
+    """How long the clip joined from these entries is: a stretch two members share is cut once (compilation.parse_selection)."""
+    union: list[list[Any]] = []
+    for name, start, end in sorted(span for entry in entries for span in _spans(entry)):
+        if union and union[-1][0] == name and start < union[-1][2]:
+            union[-1][2] = max(union[-1][2], end)
+        else:
+            union.append([name, start, end])
+    return sum(end - start for _, start, end in union)
 
 
 def _with_lead_in(entry: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -564,17 +571,16 @@ def _fold_topics(marked: list[Mapping[str, Any]], ranked: list[Mapping[str, Any]
             by_topic.setdefault(str(entry["topic"]), []).append(entry)
     for members in by_topic.values():
         lead, folded = members[0], [m for m in members[1:] if not any(m is e for e in marked)]
-        taken, length_ms = [lead], _length_ms(lead)
+        taken = [lead]
         for member in folded:
             ranked[:] = [e for e in ranked if e is not member]
-            mine = _length_ms(member)
-            if length_ms + mine <= CLIP_MAX_SECONDS * 1000:
+            length_ms = _length_ms(*taken, member)
+            if length_ms <= CLIP_MAX_SECONDS * 1000:
                 taken.append(member)
-                length_ms += mine
                 reject(member, SAME_TOPIC, f"same matter as {lead['cid']}: made as one clip with it")
             else:
                 reject(member, SAME_TOPIC, f"same matter as {lead['cid']}: not made (joined with it the clip would be "
-                                           f"{(length_ms + mine) // 1000} s, over {CLIP_MAX_SECONDS:.0f} s)")
+                                           f"{length_ms // 1000} s, over {CLIP_MAX_SECONDS:.0f} s)")
         if len(taken) > 1:
             home = marked if any(lead is e for e in marked) else ranked
             pieces = [piece for e in taken for piece in e.get("topic_members") or [e]]     # a lead-in goes with its candidate

@@ -223,11 +223,30 @@ def test_a_template_that_does_not_apply_is_passed_over_with_why():
     long_punch = dict(SOLO, lines=["打针", "一二三四五六七八"])
     assert "diagonal" in {s["template_id"] for s in rotation.order(TABLE, long_punch)[2]}
     panels = dict(SOLO, people="panels")
-    collab = {"collab-bodies-bottom", "collab-bodies-top", "collab-portraits", "collab-stacked"}
+    collab = {"panels-top", "panels-bottom", "panels-diagonal", "collab-bodies-bottom", "collab-bodies-top",
+              "collab-portraits", "collab-stacked"}
     assert {t["template_id"] for t in rotation.order(TABLE, dict(panels, small_game_host=True))[0]} == collab
-    assert {t["pack_layout"] for t in rotation.order(TABLE, panels)[0]} == {"bodies"}
+    assert {t["pack_layout"] for t in rotation.order(TABLE, panels)[0]} == {"split", "bodies"}
     fans = dict(SOLO, route="emote", fans_emote=True)
     assert [t["template_id"] for t in rotation.order(TABLE, fans)[0]] == ["emote-collage"]
+
+
+def test_a_collaboration_tries_the_equal_split_screen_first_and_the_round_portraits_last():
+    """U608 行政 the owner rated every split-screen collaboration cover good (blind, 11-30); the round portraits
+    over the game screen that replaced it made the people small (1627860, 397290).  The table's rank puts the split screen
+    first, the official bodies beside the live frame next, the round portraits last, whatever the rotation history."""
+    facts = dict(SOLO, people="panels", small_game_host=True)
+    layouts = {t["template_id"]: t["pack_layout"] for t in TABLE["templates"] if "pack_layout" in t}
+    for history in ([], ["panels-top"], ["collab-portraits", "collab-stacked"], ["panels-top", "panels-bottom", "panels-diagonal"]):
+        fresh, recent, _ = rotation.order(TABLE, facts, history, history[-2:], "f" * 16)
+        for tried in (fresh, recent):
+            seen = [layouts[t["template_id"]] for t in tried]
+            assert seen == sorted(seen, key=["split", "bodies", "portraits", "stacked"].index) or \
+                seen == sorted(seen, key=["split", "bodies", "stacked", "portraits"].index), (history, seen)
+        assert layouts[fresh[0]["template_id"]] == ("bodies" if len(history) == 3 else "split")
+    bad = {**TABLE, "templates": [{**TABLE["templates"][0], "rank": -1}, *TABLE["templates"][1:]]}
+    with pytest.raises(rotation.CoverLayoutTableError, match="RANK_INVALID"):
+        rotation.validate_table(bad)
 
 
 def test_a_template_that_does_not_fit_falls_through_to_the_next_and_the_reason_is_kept():
@@ -249,14 +268,18 @@ def test_a_template_that_does_not_fit_falls_through_to_the_next_and_the_reason_i
     assert "顺延" in rotation.describe(selection) and "bottom" in rotation.describe(selection)
 
 
-def test_a_recent_template_is_taken_only_when_nothing_else_fits_and_that_is_recorded():
+def test_a_recent_template_is_failure_when_nothing_fresh_fits():
+    tried = []
+
     def attempt(template):
+        tried.append(template["template_id"])
         if template["template_id"] != "top-two":
             raise rotation.TemplateRefused("NO_ROOM")
         return {"punch": 230}
 
-    _, selection = rotation.select(TABLE, SOLO, attempt=attempt, history=["top-two"])
-    assert selection["template_id"] == "top-two" and selection["fallback"] == "recent_repeat_forced"
+    with pytest.raises(rotation.TemplateRefused, match="RECENT_REPEAT_FORCED"):
+        rotation.select(TABLE, SOLO, attempt=attempt, history=["top-two"])
+    assert "top-two" not in tried
     with pytest.raises(rotation.TemplateRefused, match="NO_TEMPLATE_FITS"):
         rotation.select(TABLE, SOLO, attempt=lambda t: (_ for _ in ()).throw(rotation.TemplateRefused("NO_ROOM")))
 
@@ -271,17 +294,21 @@ def test_when_no_template_reaches_the_floor_the_largest_punchline_is_taken():
     assert selection["template_id"] == "top-two" and result["punch"] == 135 and selection["fallback"] == "punch_below_floor"
 
 
-def test_collaboration_does_not_force_a_punchline_under_85_percent_of_floor():
+def test_collaboration_respects_the_renderer_floor_without_an_extra_ratio_floor():
     facts = dict(SOLO, people="panels", people_count=3, guest_line=False)
-    # floor = 140px -> 85% = 119.0px: 118px stops, 119px and 130px succeed.
-    with pytest.raises(rotation.TemplateRefused, match="punch_below_floor"):
-        rotation.select(TABLE, facts, attempt=lambda _: {"punch": 118})
+    def rendered(punch):
+        if punch < 120:
+            raise rotation.TemplateRefused(f"RENDER_REFUSED: {punch}px < 120px")
+        return {"punch": punch}
 
-    for punch in (119, 130):
+    for punch in (118, 119):
+        with pytest.raises(rotation.TemplateRefused, match="RENDER_REFUSED"):
+            rotation.select(TABLE, facts, attempt=lambda _, p=punch: rendered(p))
+    for punch in (120, 130):
         result, selection = rotation.select(TABLE, facts, attempt=lambda _, p=punch: {"punch": p})
         assert result["punch"] == punch and selection["fallback"] == "punch_below_floor"
 
-    # Optional per-template wordy floor (125px <= 140px): 106px < 85% stops, 107px >= 85% succeeds.
+    # A template's 125px preference does not replace the renderer's 120px hard minimum.
     wordy_table = {
         **TABLE,
         "templates": [
@@ -296,13 +323,13 @@ def test_collaboration_does_not_force_a_punchline_under_85_percent_of_floor():
         def attempt(template):
             if template["template_id"] != "collab-bodies-bottom":
                 raise rotation.TemplateRefused("NO_ROOM")
-            return {"punch": p}
+            return rendered(p)
         return attempt
 
-    with pytest.raises(rotation.TemplateRefused, match="punch_below_floor"):
-        rotation.select(wordy_table, wordy, attempt=bottom_only(106))
-    res_wordy, sel_wordy = rotation.select(wordy_table, wordy, attempt=bottom_only(107))
-    assert sel_wordy["template_id"] == "collab-bodies-bottom" and res_wordy["punch"] == 107 and sel_wordy["fallback"] == "punch_below_floor"
+    with pytest.raises(rotation.TemplateRefused, match="RENDER_REFUSED"):
+        rotation.select(wordy_table, wordy, attempt=bottom_only(119))
+    res_wordy, sel_wordy = rotation.select(wordy_table, wordy, attempt=bottom_only(120))
+    assert sel_wordy["template_id"] == "collab-bodies-bottom" and res_wordy["punch"] == 120 and sel_wordy["fallback"] == "punch_below_floor"
 
 
 def _variant_table():
@@ -320,6 +347,8 @@ def test_pack_collaboration_witness_takes_85_percent_below_floor_before_stopping
 
     def attempt(template):
         attempted.append(template["template_id"])
+        if template.get("pack_layout") == "split":           # the split screen comes first; here its faces do not fit
+            raise rotation.TemplateRefused("GUESTS_DO_NOT_FIT:PANEL_FACE_UNDER_FLOOR")
         if template["template_id"] in {"collab-bodies-bottom", "collab-bodies-top"}:
             return {"punch": 126}
         return {"punch": 160}
@@ -333,118 +362,53 @@ def test_pack_collaboration_witness_takes_85_percent_below_floor_before_stopping
     reasons = {s["template_id"]: s["reason"] for s in selection["skipped"]}
     assert reasons["collab-portraits"].startswith("not_applicable:") and "游戏画面" in reasons["collab-portraits"]
     assert reasons["collab-stacked"].startswith("not_applicable:") and "游戏画面" in reasons["collab-stacked"]
-    assert reasons["variant-top"] == "adjacent_family_forbidden"
-    assert reasons["variant-bottom"] == "adjacent_family_forbidden"
-    assert reasons["variant-diagonal"] == "adjacent_family_forbidden"
+    assert reasons["variant-top"] == "recent_used"
+    assert reasons["variant-bottom"] == "recent_used"
+    assert reasons["variant-diagonal"] == "recent_used"
     assert "punch_below_floor" in rotation.describe(selection)
 
     # Fresh families beat recent ones in tier 2a; higher punch wins across tiers; tier 1b beats tier 2a.
-    _, sel_fresh = rotation.select(_variant_table(), facts, attempt=lambda _: {"punch": 126},
+    def no_split(punch):
+        def attempt(template):
+            if template.get("pack_layout") == "split":
+                raise rotation.TemplateRefused("GUESTS_DO_NOT_FIT:PANEL_FACE_UNDER_FLOOR")
+            return {"punch": punch(template)}
+        return attempt
+
+    _, sel_fresh = rotation.select(_variant_table(), facts, attempt=no_split(lambda _: 126),
                                    history=["collab-bodies-bottom", "variant-top"], session_history=["variant-top"])
     assert sel_fresh["template_id"] == "collab-bodies-top" and sel_fresh["fallback"] == "punch_below_floor"
 
     _, sel_bigger = rotation.select(
         _variant_table(), facts,
-        attempt=lambda t: {"punch": 135 if t["template_id"] == "collab-bodies-bottom" else 126},
+        attempt=no_split(lambda t: 135 if t["template_id"] == "collab-bodies-bottom" else 126),
         history=["collab-bodies-bottom", "variant-top"], session_history=["variant-top"],
     )
-    assert sel_bigger["template_id"] == "collab-bodies-bottom" and sel_bigger["fallback"] == "punch_below_floor+recent_repeat_forced"
+    assert sel_bigger["template_id"] == "collab-bodies-top" and sel_bigger["fallback"] == "punch_below_floor"
 
     _, sel_tier1b = rotation.select(
         _variant_table(), facts,
-        attempt=lambda t: {"punch": 140 if t["template_id"] == "collab-bodies-bottom" else 135},
+        attempt=no_split(lambda t: 140 if t["template_id"] == "collab-bodies-bottom" else 135),
         history=["collab-bodies-bottom", "variant-top"], session_history=["variant-top"],
     )
-    assert sel_tier1b["template_id"] == "collab-bodies-bottom" and sel_tier1b["fallback"] == "recent_repeat_forced"
+    assert sel_tier1b["template_id"] == "collab-bodies-top" and sel_tier1b["fallback"] == "punch_below_floor"
 
 
-def test_pack_collaboration_falls_back_to_adjacent_family_least_recently_used_variant_first():
+def test_pack_never_uses_a_recent_family_when_fresh_compositions_fail():
     facts = dict(SOLO, people="panels", people_count=3, guest_line=True, lines=["前面一句", "七个字嘉宾原话"])
+    for index in range(len(TABLE["templates"])):
+        tried = []
 
-    def under_85_attempt(template):
-        if template["template_id"] == "collab-bodies-bottom":
-            return {"punch": 115}
-        if template["template_id"] == "collab-bodies-top":
-            return {"punch": 110}
-        return {"punch": 150}
+        def attempt(template):
+            tried.append(template["template_id"])
+            if template["template_id"] in {"collab-bodies-bottom", "collab-bodies-top"} or template.get("pack_layout") == "split":
+                raise rotation.TemplateRefused("RENDER_REFUSED: 110px < 120px")
+            return {"punch": 150}
 
-    # Subcase A: all hashes prefer unused variants (variant-bottom / variant-diagonal) over just-used variant-top.
-    for i in range(len(TABLE["templates"])):
-        _, selection = rotation.select(_variant_table(), facts, attempt=under_85_attempt,
-                                       history=["variant-top"], session_history=["variant-top"],
-                                       content_sha256=f"{i:064x}")
-        assert selection["template_id"] in {"variant-bottom", "variant-diagonal"}
-        assert selection["fallback"] == "adjacent_repeat_forced"
-        assert "adjacent_repeat_forced" in rotation.describe(selection)
-
-    # Subcase B: least recently used variant of the adjacent family comes first.
-    _, sel_lru = rotation.select(
-        _variant_table(), facts,
-        attempt=lambda t: {"punch": 110 if t["template_id"] in {"collab-bodies-bottom", "collab-bodies-top"} else 150},
-        history=["variant-bottom", "variant-diagonal", "variant-top"], session_history=["variant-top"],
-    )
-    assert sel_lru["template_id"] == "variant-bottom" and sel_lru["fallback"] == "adjacent_repeat_forced"
-
-    # Subcase C: adjacent variant below its floor is skipped; next variant at or above floor is taken.
-    _, sel_skip_below = rotation.select(
-        _variant_table(), facts,
-        attempt=lambda t: {"punch": 110 if t["template_id"] in {"collab-bodies-bottom", "collab-bodies-top"}
-                           else 130 if t["template_id"] == "variant-bottom"
-                           else 145 if t["template_id"] == "variant-diagonal" else 160},
-        history=["variant-bottom", "variant-diagonal", "variant-top"], session_history=["variant-top"],
-    )
-    assert sel_skip_below["template_id"] == "variant-diagonal" and sel_skip_below["fallback"] == "adjacent_repeat_forced"
-
-    # Subcase D: 95% adjacent fallback (reviewer reproduction): LRU variant >= 85% of floor wins.
-    res_adj_below, sel_adj_below = rotation.select(
-        _variant_table(), facts,
-        attempt=lambda t: {"punch": 110 if t["template_id"] in {"collab-bodies-bottom", "collab-bodies-top"} else 130},
-        history=["variant-bottom", "variant-diagonal", "variant-top"], session_history=["variant-top"],
-    )
-    assert sel_adj_below["template_id"] == "variant-bottom" and res_adj_below["punch"] == 130
-    assert sel_adj_below["fallback"] == "adjacent_repeat_forced+punch_below_floor"
-    assert sel_adj_below["punch_px"] == 130 and sel_adj_below["punch_floor_px"] == 140
-    assert "variant-bottom" not in {s["template_id"] for s in sel_adj_below["skipped"]}
-    desc_adj_below = rotation.describe(sel_adj_below)
-    assert desc_adj_below.startswith("构图样板 variant-bottom（adjacent_repeat_forced+punch_below_floor: 130px < 140px）")
-    assert "variant-bottom（" not in desc_adj_below.split("；顺延：", 1)[-1]
-
-    # Subcase D2: LRU variant beats larger-punch recent variant in tier 2c.
-    _, sel_adj_below_lru = rotation.select(
-        _variant_table(), facts,
-        attempt=lambda t: {"punch": 110 if t["template_id"] in {"collab-bodies-bottom", "collab-bodies-top"}
-                           else 122 if t["template_id"] == "variant-bottom"
-                           else 110 if t["template_id"] == "variant-diagonal" else 135},
-        history=["variant-top"], session_history=["variant-top"],
-    )
-    assert sel_adj_below_lru["template_id"] == "variant-bottom"
-    assert sel_adj_below_lru["fallback"] == "adjacent_repeat_forced+punch_below_floor"
-    assert sel_adj_below_lru["punch_px"] == 122 and sel_adj_below_lru["punch_floor_px"] == 140
-
-    # Subcase E: when non-adjacent and all adjacent variants are <85% of floor, NO_TEMPLATE_FITS raises.
-    with pytest.raises(rotation.TemplateRefused, match="NO_TEMPLATE_FITS"):
-        rotation.select(
-            _variant_table(), facts,
-            attempt=lambda t: {"punch": 110 if t["template_id"] in {"collab-bodies-bottom", "collab-bodies-top"} else 118},
-            history=["variant-bottom", "variant-diagonal", "variant-top"], session_history=["variant-top"],
-        )
-
-    # Subcase F: per-template wordy floor in tier 2c (variant-bottom floor 125px: 107px succeeds, 106px stops).
-    wordy_facts = dict(facts, wordy=True)
-    res_wordy_adj, sel_wordy_adj = rotation.select(
-        _variant_table(), wordy_facts,
-        attempt=lambda t: {"punch": 107 if t["template_id"] == "variant-bottom" else 100},
-        history=["variant-top"], session_history=["variant-top"],
-    )
-    assert sel_wordy_adj["template_id"] == "variant-bottom" and res_wordy_adj["punch"] == 107
-    assert sel_wordy_adj["fallback"] == "adjacent_repeat_forced+punch_below_floor"
-    assert sel_wordy_adj["punch_px"] == 107 and sel_wordy_adj["punch_floor_px"] == 125
-    with pytest.raises(rotation.TemplateRefused, match="NO_TEMPLATE_FITS"):
-        rotation.select(
-            _variant_table(), wordy_facts,
-            attempt=lambda t: {"punch": 106 if t["template_id"] == "variant-bottom" else 100},
-            history=["variant-top"], session_history=["variant-top"],
-        )
+        with pytest.raises(rotation.TemplateRefused, match="RECENT_REPEAT_FORCED"):
+            rotation.select(_variant_table(), facts, attempt=attempt, history=["variant-top"],
+                            session_history=["variant-top"], content_sha256=f"{index:064x}")
+        assert not {"variant-top", "variant-bottom", "variant-diagonal"}.intersection(tried)
 
 
 def test_pack_collaboration_still_raises_when_nothing_drawable_and_keeps_not_applicable():
@@ -454,72 +418,38 @@ def test_pack_collaboration_still_raises_when_nothing_drawable_and_keeps_not_app
         assert template["template_id"] not in {"collab-portraits", "collab-stacked"}
         raise rotation.TemplateRefused("NO_ROOM")
 
-    with pytest.raises(rotation.TemplateRefused, match="NO_TEMPLATE_FITS"):
+    with pytest.raises(rotation.TemplateRefused, match="RECENT_REPEAT_FORCED"):
         rotation.select(_variant_table(), facts, attempt=attempt, history=["variant-top"], session_history=["variant-top"])
 
 
 @pytest.mark.parametrize("people", ["solo", "together"])
-def test_non_pack_below_floor_still_takes_under_85_percent(people):
+def test_non_pack_below_preferred_floor_keeps_a_readable_result(people):
     facts = dict(SOLO, people=people)
     result, selection = rotation.select(
-        _variant_table(), facts, attempt=lambda t: {"punch": 115 if t["template_id"] == "top-two" else 110}
+        _variant_table(), facts, attempt=lambda t: {"punch": 130 if t["template_id"] == "top-two" else 125}
     )
     assert selection["template_id"] == "top-two"
-    assert result["punch"] == 115
+    assert result["punch"] == 130
     assert selection["fallback"] == "punch_below_floor"
 
 
+def test_pack_preferred_floor_does_not_add_another_hard_minimum():
+    table = _variant_table()
+    table["punch_floor_px"] = 200
+    facts = dict(SOLO, people="panels", people_count=3, guest_line=True, lines=["前面一句", "嘉宾原话"])
+    result, choice = rotation.select(table, facts, attempt=lambda _template: {"punch": 130})
+    assert result["punch"] == 130 and choice["fallback"] == "punch_below_floor"
+
+
 def test_selected_template_is_omitted_from_skipped_and_records_punch_and_floor():
-    panels_facts = dict(SOLO, people="panels", people_count=3, guest_line=True, lines=["前面一句", "七个字嘉宾原话"])
-    cases = [
-        (
-            panels_facts,
-            ["variant-top"],
-            ["variant-top"],
-            lambda t: {"punch": 126 if t["template_id"] in {"collab-bodies-bottom", "collab-bodies-top"} else 160},
-            "punch_below_floor",
-            126,
-            140,
-        ),
-        (
-            SOLO,
-            ["top-two"],
-            [],
-            lambda t: {"punch": 160} if t["template_id"] == "top-two" else (_ for _ in ()).throw(rotation.TemplateRefused("NO_ROOM")),
-            "recent_repeat_forced",
-            160,
-            140,
-        ),
-        (
-            panels_facts,
-            ["variant-top"],
-            ["variant-top"],
-            lambda t: {"punch": 110 if t["template_id"] in {"collab-bodies-bottom", "collab-bodies-top"} else 150},
-            "adjacent_repeat_forced",
-            150,
-            140,
-        ),
-        (
-            panels_facts,
-            ["variant-bottom", "variant-diagonal", "variant-top"],
-            ["variant-top"],
-            lambda t: {"punch": 110 if t["template_id"] in {"collab-bodies-bottom", "collab-bodies-top"} else 130},
-            "adjacent_repeat_forced+punch_below_floor",
-            130,
-            140,
-        ),
-    ]
-    for facts, history, session_history, attempt, fallback, punch, floor in cases:
-        _, sel = rotation.select(_variant_table(), facts, attempt=attempt, history=history, session_history=session_history)
-        tid = sel["template_id"]
-        assert sel["fallback"] == fallback
-        assert sel["punch_px"] == punch and sel["punch_floor_px"] == floor
-        assert tid not in {s["template_id"] for s in sel["skipped"]}
-        desc = rotation.describe(sel)
-        expected_fb = f"{fallback}: {punch}px < {floor}px" if punch < floor else fallback
-        assert desc.startswith(f"构图样板 {tid}（{expected_fb}）")
-        if "；顺延：" in desc:
-            assert f"{tid}（" not in desc.split("；顺延：", 1)[1]
+    panels = dict(SOLO, people="panels", people_count=3, guest_line=True, lines=["前面一句", "七个字嘉宾原话"])
+    _, selected = rotation.select(_variant_table(), panels,
+                                  attempt=lambda t: {"punch": 126}, history=["variant-top"],
+                                  session_history=["variant-top"])
+    assert selected["fallback"] == "punch_below_floor"
+    assert selected["punch_px"] == 126 and selected["punch_floor_px"] == 140
+    assert selected["template_id"] not in {s["template_id"] for s in selected["skipped"]}
+    assert "126px < 140px" in rotation.describe(selected)
 
 
 def test_a_bad_table_is_refused_not_defaulted(tmp_path):
@@ -727,30 +657,59 @@ def _cut_emote(tmp_path, bottom):
     return str(path), [130, 130, 270, 330]
 
 
-def test_a_figure_cut_at_its_bottom_is_not_left_floating_inside_the_canvas(tmp_path):
-    """review: the diagonal and banner templates place her face high and small; an emote cut at the waist then
-    ended in a straight white-outlined edge across the middle of the cover (replay 10, emote, the punchline under it).
-    The layout refuses that placement (the template is passed over); an uncut figure may stand anywhere."""
+def test_a_figure_cut_inside_the_canvas_is_recorded_for_ranking(tmp_path):
+    """A visible flat edge is an aesthetic warning, not a reason to reject readable, face-safe text."""
     layout = _remote("cover_layout.py")
     rules = {k: v for k, v in _lane_rules().items() if not (k.startswith("_") or k.endswith("_source") or k == "source")}
     renderer = type("R", (), {"cutout": staticmethod(lambda raw, mode: raw.convert("RGBA"))})
     diagonal = next(t for t in TABLE["templates"] if t["template_id"] == "diagonal")["framing"]
     cut, face = _cut_emote(tmp_path, 399)
-    with pytest.raises(ValueError, match="FIGURE_CUT_ENDS_ABOVE_FRAME_BOTTOM"):
-        layout.place_solo({"src": cut, "cutout": "alpha"}, face, renderer, rules, None, "right", diagonal["face_x_frac"],
-                          diagonal["face_frac"], diagonal["face_top_frac"] * 1080)
+    _, _, cut_plan = layout.place_solo({"src": cut, "cutout": "alpha"}, face, renderer, rules, None, "right",
+                                       diagonal["face_x_frac"], diagonal["face_frac"], diagonal["face_top_frac"] * 1080)
+    assert cut_plan["bottom_cut"] == "INSIDE_CANVAS"
     whole, face = _cut_emote(tmp_path, 380)                     # the same figure, whole: it may stand in the middle
     sticker, box, plan = layout.place_solo({"src": whole, "cutout": "alpha"}, face, renderer, rules, None, "right",
                                            diagonal["face_x_frac"], diagonal["face_frac"], diagonal["face_top_frac"] * 1080)
     assert sticker["y"] + sticker["h"] < 1080
 
 
-def test_the_skill_renderer_refuses_a_template_that_leaves_a_bottom_cut_inside(renderer, tmp_path):
+def test_the_skill_renderer_ranks_a_bottom_cut_inside_the_canvas_last_instead_of_refusing_it(renderer, tmp_path, monkeypatch):
+    """Admin 12-02 (requirements section 12: hard floors are only the uncovered face and >= 120px words): a figure whose
+    flat bottom edge stops inside the canvas is a heavy ranking penalty with its reason recorded, not a refusal."""
     renderer.load_layouts(TABLE_PATH)
     banner = next(t for t in TABLE["templates"] if t["template_id"] == "bottom")["framing"]
     cut, face = _cut_emote(tmp_path, 399)
-    with pytest.raises(renderer.LAYOUT.TemplateRefused, match="FIGURE_CUT_ENDS_ABOVE_FRAME_BOTTOM"):
-        renderer._place_sticker({"src": cut, "cutout": "alpha", "face_src": face}, banner)
+    box, flagged = renderer._place_sticker({"src": cut, "cutout": "alpha", "face_src": list(face)}, banner)
+    assert flagged and box[3] > box[1]
+    whole, face = _cut_emote(tmp_path, 380)
+    _, flagged = renderer._place_sticker({"src": whole, "cutout": "alpha", "face_src": list(face)}, banner)
+    assert not flagged
+
+    def render_with(cut_ids):
+        tried = []
+
+        def laid(spec, template):
+            tried.append(template["template_id"])
+            out = {**spec, "layout": template["text"], "face": [800, 300, 1100, 700]}
+            if template["template_id"] in cut_ids:
+                out["figure_cut"] = renderer.FIGURE_CUT
+            return out
+
+        monkeypatch.setattr(renderer, "template_spec", laid)
+        monkeypatch.setattr(renderer, "background", lambda spec: Image.new("RGBA", (1920, 1080)))
+        monkeypatch.setattr(renderer, "_attempt", lambda *args: {"punch": 150})
+        monkeypatch.setattr(renderer, "_styled", lambda spec, *args: ({"punch": 150, "warnings": [], "layout": spec["layout"],
+                                                                       "canvas": Image.new("RGB", (1920, 1080)), "record": []},
+                                                                      {"style_id": "s"}))
+        spec = {"lines": [{"text": "情境"}, {"text": "笑点"}], "template": None}
+        _, _, selection, final = renderer.render_templated(spec, str(FONT))
+        return tried, selection["cover_layout"], final
+
+    everyone = [t["template_id"] for t in TABLE["templates"]]
+    tried, chosen, final = render_with(set(everyone) - {"bottom"})   # only bottom shows her whole
+    assert "figure_cut" not in final and "advice" not in chosen and final["layout"] == "bottom"
+    tried, chosen, final = render_with(set(everyone))           # every template cuts her: taken, ranked last, recorded
+    assert final.get("figure_cut") and chosen["advice"] == [renderer.FIGURE_CUT]
 
 
 def test_the_lane_stops_before_it_sends_a_renderer_older_than_the_table(tmp_path):

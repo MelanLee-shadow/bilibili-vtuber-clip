@@ -54,9 +54,9 @@ def danmaku_rows(ctx, duration: float) -> list[dict]:
 
 def slots(left: str, right: str) -> list[dict]:
     a, b = text_overlap.key(left), text_overlap.key(right)
-    return [{'kind': tag, 'bcut': a[i:j], 'jianying': b[k:l],
-             'bcut_range': [i, j], 'jianying_range': [k, l]}
-            for tag, i, j, k, l in SequenceMatcher(None, a, b, autojunk=False).get_opcodes()]
+    return [{'kind': tag, 'bcut': a[i:j], 'jianying': b[k:stop],
+             'bcut_range': [i, j], 'jianying_range': [k, stop]}
+            for tag, i, j, k, stop in SequenceMatcher(None, a, b, autojunk=False).get_opcodes()]
 
 
 def read_run(written: str, heard: str) -> int:
@@ -385,16 +385,18 @@ def cue_words(cue: dict, words: list[dict]) -> dict:
 
 def classify(left: str, right: str, names: list) -> dict:
     """Only a real acoustic difference triggers audio. Rule-only items still go to CPA."""
+    from .spelling_doubts import same_pronunciation
+
     a, b = text_overlap.key(left), text_overlap.key(right)
-    clean = lambda s: re.sub(r'[哈呵嘻嘿咳]+|[额呃]', '', s)
+    def clean(s):
+        return re.sub(r'[哈呵嘻嘿咳]+|[额呃]', '', s)
     if a == b:
         return {'kind': 'rule_only', 'reasons': ['R12-R15: inspect meaning, names and text conventions']}
     if not a and not b:
         return {'kind': 'rule_only', 'reasons': ['R8: both ASR empty']}
     if clean(a) == clean(b) or not clean(a + b):
         return {'kind': 'rule_only', 'reasons': ['R13-R14: laughter/hesitation/format']}
-    if a and b and name_match.raw_pinyin(a) == name_match.raw_pinyin(b) \
-            and name_match.raw_pinyin(a) is not None:
+    if same_pronunciation([a, b]):
         return {'kind': 'rule_only', 'reasons': ['R11: homophones decided by meaning']}
     differences = [s for s in slots(left, right) if s['kind'] != 'equal']
     known = {spelling for name, aliases in names for spelling in (name, *aliases)}

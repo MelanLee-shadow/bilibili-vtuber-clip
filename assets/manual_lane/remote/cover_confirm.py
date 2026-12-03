@@ -7,7 +7,7 @@ import re
 
 import veto
 
-JUDGE_FLAGS = ("clean_layers", "identity", "source_faithful", "no_fabrication")
+JUDGE_FLAGS = ("identity", "source_faithful", "no_fabrication")
 
 
 def nth(n):
@@ -16,9 +16,7 @@ def nth(n):
 
 
 def judge_axes(verdict, host, needed=()):
-    """What in one judge answer vetoes the candidate (title_cover_scoring, step6 cover_guests.roster_vetoes): a flag that
-    is not a pass, the host not among the people present, a guest the cover must show (`needed`) not among them.  None
-    when the answer is not an object."""
+    """The factual vetoes and required people; clean_layers is a ranking suggestion and needs no extra reading."""
     if not isinstance(verdict, dict):
         return None
     people = verdict.get("people") if isinstance(verdict.get("people"), dict) else {}

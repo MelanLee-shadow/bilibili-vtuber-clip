@@ -116,9 +116,9 @@ def test_a_playing_video_sends_the_cues_to_the_review_with_the_screen_subtitles_
     ctx, remote, cpa = _ctx(tmp_path, answers=ANSWERS)
     out = si.step4_speaker(ctx)
     assert out.ok, out.note
-    assert _labels(ctx) == [H, G, H, G]                                  # 2 by the screen subtitle, 4 unsure = guest
+    assert _labels(ctx) == [H, G, H, G]                                  # The pre-burn labels retain the original review route.
     rows = _rows(ctx)
-    assert [r["speaker_how"] for r in rows] == ["与声音证据一致", "画面字幕", "与声音证据一致", "拿不准，按嘉宾色"]
+    assert [r["speaker_how"] for r in rows] == ["与声音证据一致", "画面字幕", "与声音证据一致", "拿不准，按本句显示证据处理"]
     assert rows[1]["speaker_acoustic"] == H and set(rows[1]["screen_subtitles"]) == {"不行不行 だめだめ"}
     assert rows[1]["screen_match"] == 1.0 and rows[0]["screen_match"] == 0.0
     assert json.loads((ctx.clip_dir / "speaker/decision.json").read_text(encoding="utf-8"))["mode"] == "other_voices_video"
@@ -282,7 +282,7 @@ def test_a_video_without_its_own_subtitles_is_labelled_and_burned_as_before(tmp_
     ctx, _, _ = _ctx(tmp_path, host_probs=(0.95, 0.95, 0.95, 0.95), subtitles={1: "不行不行"})   # one frame in four shows a line
     assert si.step4_speaker(ctx).ok
     assert [r["speaker"] for r in _rows(ctx)] == [H, H, H, H] and "video_subtitled" not in _rows(ctx)[1]
-    assert step5_burn._burned_lines(ctx) == ctx.clip_dir / "speaker/speaker.srt"
+    assert [r["text"] for r in si.parse_srt(step5_burn._burned_lines(ctx).read_text())] == [f"[{H}] {t}" for t in TEXTS]
 
 
 def test_a_sentence_is_compared_with_the_frames_around_it_too():
@@ -319,7 +319,7 @@ def test_words_a_self_subtitled_video_does_not_show_are_decided_by_what_is_said_
     assert "声纹被视频的声音盖住，不给方向" in evidence and "0.10" not in evidence        # no number to follow
     # the review may as well leave it with the video, or be unsure: then it is not hers
     for answer, how in (({"n": 3, "speaker": G, "evidence": "语境", "quote": "", "reason": "x"}, "画面字幕里没有，按内容"),
-                        ({"n": 3, "speaker": "不确定", "evidence": "无", "quote": "", "reason": "x"}, "拿不准，按嘉宾色")):
+                        ({"n": 3, "speaker": "不确定", "evidence": "无", "quote": "", "reason": "x"}, "拿不准，按本句显示证据处理")):
         ctx, _, _ = _ctx(tmp_path / how, host_probs=(0.95, 0.95, 0.10, 0.95), answers=[answer])
         assert si.step4_speaker(ctx).ok
         assert _rows(ctx)[2]["speaker"] == G and _rows(ctx)[2]["speaker_how"] == how
@@ -437,3 +437,323 @@ def test_a_clip_with_a_few_chunks_unlike_the_host_stays_uniform_host(tmp_path):
     assert si.step4_speaker(ctx).ok
     assert set(_labels(ctx)) <= {H} and json.loads(
         (ctx.clip_dir / "speaker/decision.json").read_text(encoding="utf-8")).get("mode") is None
+
+
+def test_uncertain_screen_preserves_host_tail_and_keeps_ambiguous_line_visible():
+    from src.autoslice.burned_subtitles import burn_rule, burned_selection
+    from src.autoslice.manual_lane import step4_speaker
+
+    text = "山下有座白桥，哇！"
+    cues = [{"start_s": 2., "end_s": 3., "text": text},
+            {"start_s": 4., "end_s": 5., "text": "你看呀"},
+            {"start_s": 6., "end_s": 7., "text": "山下有座白桥"}]
+    rows = [{"start_ms": 2000, "end_ms": 3000, "speaker": H},
+            {"start_ms": 4000, "end_ms": 5000, "speaker": G, "speaker_cpa": "不确定"},
+            {"start_ms": 6000, "end_ms": 7000, "speaker": H}]
+    frames = [{"id": "c0-0", "t": 3., "ok": True, "source": "local_ocr", "video_playing": True, "video_subtitle": "山下有座白桥"},
+              {"id": "c1-0", "t": 4., "ok": False, "source": "unresolved", "error": "spatial_unresolved"}]
+    step4_speaker._unshown(rows, cues, frames)
+    assert "unshown" not in rows[1]
+    step4_speaker._already_on_screen(rows, cues, frames)
+    assert rows[0]["speaker"] == H and rows[0]["burned_text"] == "哇！"
+    assert rows[2]["speaker"] == G
+    rule = burn_rule({"video_subtitled": True, "cues": rows})
+    labelled = [dict(c, text=f"[{r['speaker']}] {c['text']}") for c, r in zip(cues, rows, strict=True)]
+    # Identical guest words at a later time must not acquire this interval's exemption.
+    labelled.append({"start_s": 8., "end_s": 9., "text": f"[{G}] 你看呀"})
+    assert burned_selection(labelled, rule, host=H, guest=G) == [dict(labelled[0], text=f"[{H}] 哇！"), labelled[1]]
+
+
+@pytest.mark.parametrize(("changes", "trimmed"), [
+    ({}, "她不知道！"),
+    ({"video_subtitle": "他不知道事情"}, None),
+    ({"video_subtitle": "*他不知道"}, None),
+    ({"id": "c1-0"}, None),
+    ({"id": "s0"}, None),
+    ({"t": 1.9}, None),
+    ({"source": "vision"}, None),
+    ({"source": "vision", "subtitle_regions": [{"text": "他不知道", "box": [.4, .7, .6, .75]}]}, "她不知道！"),
+    ({"source": "vision", "video_subtitle": "*他不知道",
+      "subtitle_regions": [{"text": "他不知道", "box": [.4, .7, .6, .75]}]}, None),
+    ({"source": "vision", "video_subtitle": "他不知道",
+      "subtitle_regions": [{"text": "她不知道", "box": [.4, .7, .6, .75]}]}, None),
+    ({"video_subtitle": "他不 知道"}, None),
+])
+def test_unresolved_only_removes_exact_dialogue_bound_to_this_cue(changes, trimmed):
+    from src.autoslice.manual_lane import step4_speaker
+
+    cue = {"start_s": 2., "end_s": 3., "text": "他不知道。她不知道！"}
+    row = {"start_ms": 2000, "end_ms": 3000, "speaker": H}
+    frame = {"id": "c0-0", "t": 2.5, "ok": True, "source": "local_ocr", "video_playing": True,
+             "video_subtitle": "他不知道"}
+    frames = [dict(frame, **changes),
+              {"id": "c0-1", "t": 2.8, "ok": False, "source": "unresolved", "error": "spatial_unresolved"}]
+    step4_speaker._already_on_screen([row], [cue], frames)
+    assert row["speaker"] == H and row.get("burned_text") == trimmed
+
+
+@pytest.mark.parametrize(("text", "lines", "remaining"), [
+    ("「没有吧，文若？」啊！", ["没有吧文若"], "啊！"),
+    ("「你说，末尾的五个字。」我听见了。", ["末尾的五个字"], "「你说，」我听见了。"),
+    ("他不知道。他不知道。好！", ["他不知道"], "他不知道。他不知道。好！"),
+    ("他不♥知道。好！", ["他不知道"], "他不♥知道。好！"),
+    ("他不知道！", ["他不知道"], "他不知道！"),
+    ("我真的很 tired 啊。", ["red"], "我真的很 tired 啊。"),
+])
+def test_exact_display_subtraction_retains_unmatched_characters_and_marks(text, lines, remaining):
+    from src.autoslice.manual_lane.screen_subtitle_display import _without_confirmed_dialogue
+
+    assert _without_confirmed_dialogue(text, 2., 3., [(2.5, lines)]) == remaining
+
+
+def test_repeated_screen_title_is_not_confirmed_dialogue():
+    frame = {"t": 2.5, "ok": True, "source": "local_ocr", "video_playing": True, "video_subtitle": "今晚节目标题"}
+    frames = [dict(frame, id=f"c{i}-0", t=2.5 + i) for i in range(5)]
+    frames[1] = dict(frames[1], video_subtitle="今晚节目标题 这句确实说了")
+    assert ov.confirmed_dialogue(frames) == {1: [(3.5, ["这句确实说了"])]}
+
+
+@pytest.mark.parametrize(("replacement", "complete"), [
+    ({}, True),
+    ({"verified_subtitle_absence": False}, False),
+    ({"verified_subtitle_absence": 1}, False),
+    ({"source": "vision"}, False),
+    ({"video_playing": False}, False),
+    ({"video_subtitle": "山下有座白桥"}, False),
+    ({"ok": False, "source": "unresolved", "error": "spatial_unresolved"}, False),
+    ({"t": 3.44}, False),
+    ({"id": "c0-0"}, False),
+    ({"id": "c0-4"}, False),
+    (None, False),
+])
+def test_complete_same_cue_evidence_requires_every_distinct_requested_sample(replacement, complete):
+    from src.autoslice.manual_lane import step4_speaker
+
+    cues = [{"start_s": 2., "end_s": 3.8, "text": "山下有座白桥。然后再去！"},
+            {"start_s": 4., "end_s": 5., "text": "这句附近读不清"}]
+    first, second, *_ = ov.cue_requests(cues)
+    frame = {"ok": True, "source": "local_ocr", "video_playing": True, "video_subtitle": "山下有座白桥"}
+    missing = {"id": "c1-0", "t": 4.25, "ok": False, "source": "unresolved", "error": "spatial_unresolved"}
+    frames = [dict(first, **frame), missing]
+    if replacement is not None:
+        empty = dict(second, **frame)
+        empty.update(video_subtitle="", verified_subtitle_absence=True)
+        frames.append(dict(empty, **replacement))
+    observed = ov.confirmed_dialogue(frames)
+    assert (0 in ov.completely_read_cues(cues, frames, observed)) is complete
+    rows = [{"speaker": G, "speaker_cpa": "不确定"}, {"speaker": H}]
+    step4_speaker._unshown(rows, cues, frames)
+    assert rows[0].get("unshown") == ("然后再去！" if complete else None)
+    assert "unshown" not in rows[1]
+
+
+@pytest.mark.parametrize(("visual_lines", "tail", "show_later", "burned", "speaker"), [
+    (["山下有座白桥", ""], "，哇！", False, "哇！", H),
+    (["山下有座白桥", ""], "。然后再去！", True, "然后再去！", H),
+    (["山下有座白桥", "山下有座白桥"], "。", False, None, G),
+    (["山下有座", "白桥等你"], "等你。", False, None, G),
+    (["白桥等你", "山下有座"], "等你。", False, None, H),
+    (["山下有座 白桥等你", ""], "等你。", False, None, H),
+])
+def test_complete_same_cue_keeps_residuals_and_omits_only_a_whole_exact_caption(
+    visual_lines, tail, show_later, burned, speaker,
+):
+    from src.autoslice.manual_lane import step4_speaker
+
+    cues = [{"start_s": 2., "end_s": 3.8, "text": f"山下有座白桥{tail}"},
+            {"start_s": 4., "end_s": 5., "text": "另外一个句子"}]
+    rows = [{"speaker": H}, {"speaker": H}]
+    frames = [dict(r, ok=True, source="local_ocr", video_playing=True, video_subtitle=line,
+                   verified_subtitle_absence=not line)
+              for r, line in zip(ov.cue_requests(cues)[:2], visual_lines, strict=True)]
+    frames.append({"id": "c1-0", "t": 4.25, "ok": False, "source": "unresolved", "error": "spatial_unresolved"})
+    if show_later:
+        frames.append({"id": "c1-1", "t": 4.75, "ok": True, "source": "local_ocr", "video_playing": True,
+                       "video_subtitle": "然后再去"})
+        assert ov.shown_on_screen(cues[0]["text"], 2., 3.8, frames) == 1.
+    assert 0 in ov.completely_read_cues(cues, frames, ov.confirmed_dialogue(frames))
+    step4_speaker._unshown(rows, cues, frames)
+    assert rows[0].get("unshown") == burned
+    step4_speaker._already_on_screen(rows, cues, frames)
+    assert (rows[0]["speaker"], rows[0].get("burned_text")) == (speaker, burned)
+
+
+@pytest.mark.parametrize(("box", "tail"), [
+    ([.4, .7, .6, .75], "怎么还没回来？"),
+    (None, None),
+    ([.6, .7, .4, .75], None),
+])
+def test_two_characters_need_a_located_dialogue_box_to_be_removed(box, tail):
+    from src.autoslice.manual_lane import step4_speaker
+
+    cues = [{"start_s": 2., "end_s": 3.8, "text": "文若，怎么还没回来？"},
+            {"start_s": 4., "end_s": 5.0, "text": "这句附近读不清"}]
+    rows = [{"speaker": H}, {"speaker": H}]
+    first, second, *_ = ov.cue_requests(cues)
+    positive = dict(first, ok=True, source="local_ocr", video_playing=True, video_subtitle="文若")
+    if box is not None:
+        positive["subtitle_regions"] = [{"text": "文若", "box": box}]
+    empty = dict(second, ok=True, source="local_ocr", video_playing=True, video_subtitle="", verified_subtitle_absence=True)
+    unknown = {"id": "c1-0", "t": 4.25, "ok": False, "source": "unresolved", "error": "spatial_unresolved"}
+    frames = [positive, empty, unknown]
+    step4_speaker._unshown(rows, cues, frames)
+    step4_speaker._already_on_screen(rows, cues, frames)
+    assert rows[0]["speaker"] == H and rows[0].get("burned_text") == rows[0].get("unshown") == tail
+
+
+def test_full_subtitle_absence_at_only_one_point_cannot_resolve_a_cue():
+    cues = [{"start_s": 2., "end_s": 2.7, "text": "我们先走一步"}]
+    requests = ov.cue_requests(cues)
+    assert len(requests) == 1
+    frames = [dict(requests[0], ok=True, source="local_ocr", video_playing=True, video_subtitle="",
+                   verified_subtitle_absence=True)]
+    assert ov.completely_read_cues(cues, frames, {}) == set()
+
+
+@pytest.mark.parametrize(("other_words", "expected"), [
+    (["", ""], "听说马上就要下雨"),
+    (["现在请大家就坐", "活动马上就要开始"], None),
+])
+def test_complete_same_cue_only_submits_all_words_as_unshown_for_verified_empty_frames(other_words, expected):
+    from src.autoslice.manual_lane import step4_speaker
+
+    cues = [{"start_s": 2., "end_s": 3.8, "text": "听说马上就要下雨"},
+            {"start_s": 4., "end_s": 6.2, "text": "然后再去搬东西"}]
+    rows = [{"speaker": G}, {"speaker": G}]
+    new = [{"ok": True, "source": "local_ocr", "video_playing": True, "video_subtitle": line,
+            "verified_subtitle_absence": not line}
+           for line in [*other_words, "今晚要放映老电影", "先叫他们出来"]]
+    requests = ov.cue_requests(cues)
+    frames = [dict(req, **extra) for req, extra in zip(requests[:4], new, strict=True)]
+    frames.append(dict(requests[4], ok=False, source="unresolved", error="spatial_unresolved"))
+
+    assert 0 in ov.completely_read_cues(cues, frames, ov.confirmed_dialogue(frames))
+    step4_speaker._unshown(rows, cues, frames)
+    assert rows[0].get("unshown") == expected
+
+
+@pytest.mark.parametrize(("host_part", "expected"), [
+    ("你别忙着吵", "你别忙着吵！"),
+    ("", None),
+    ("你别忙着走", None),
+    ("现在大家都请坐", None),
+    ("大家都请坐。你别忙", None),
+])
+def test_own_unresolved_frame_keeps_only_a_verbatim_unshown_host_quote_in_host_colour(tmp_path, host_part, expected):
+    from src.autoslice.manual_lane import step4_speaker
+
+    text = "现在大家都请坐。你别忙着吵！"
+    cues = [{"start_s": 2., "end_s": 3.8, "text": text}]
+    decided = [{"start_ms": 2000, "end_ms": 3800, "speaker": G, "host_prob": .15, "units": 1}]
+    a, b = ov.cue_requests(cues)
+    frames = [
+        dict(a, ok=True, source="local_ocr", video_playing=True, video_subtitle="现在大家都请坐"),
+        dict(b, ok=False, source="unresolved", error="spatial_unresolved"),
+    ]
+    answers = [{"n": 1, "speaker": H, "evidence": "语境", "quote": "", "host_part": host_part, "reason": "主播回应"}]
+    ctx, _, _ = _ctx(tmp_path, answers=answers)
+    rows, _, _ = step4_speaker._speaker_video_review(ctx, cues, decided,
+                                                     ov.VideoEvidence(ov.Readings(), ov.Readings(frames=frames)))
+    row, = rows
+    assert (row["speaker_acoustic"], row["speaker"]) == (G, H if expected else G)
+    assert row.get("burned_text") == expected and not row.get("keep_screen_uncertain")
+    if expected:
+        from src.autoslice.burned_subtitles import burn_rule, burned_selection
+
+        rule = burn_rule({"video_subtitled": True, "cues": rows})
+        cue = dict(cues[0], text=f"[{H}] {text}")
+        assert burned_selection([cue], rule, host=H, guest=G) == [dict(cue, text=f"[{H}] {expected}")]
+
+
+@pytest.mark.parametrize("variant", [
+    "exact", "classifier", "host_tail", "negation", "new_position", "no_bridge", "one_frame",
+    "too_late", "one_recogniser", "wrong_next_utterance", "dual_column", "unread",
+])
+def test_delayed_display_requires_continuous_pictured_words_and_two_early_transcripts(tmp_path, variant):
+    from src.autoslice.manual_lane.subtitle_continuation import displayed_ending
+
+    before, bridge, tail = "我们才刚开门", "门口站着小张", "那本小说还在桌上"
+    text = before + bridge + tail + ("呀" if variant == "host_tail" else "")
+    shown = {"classifier": "那一本小说还在桌上", "negation": "那本小说还不在桌上"}.get(variant, tail)
+    cue = {"start_s": 0., "end_s": 4.}
+    following = {"start_s": 4., "end_s": 8.}
+    box = [.2, .7, .55, .75]
+
+    def reading(t, value):
+        return {"ok": True, "t": t, "source": "local_ocr", "video_playing": True, "video_subtitle": value,
+                "subtitle_regions": [{"text": value, "box": box}]}
+
+    own = [reading(1., before), reading(3., bridge)]
+    after = [reading(4.1, bridge), reading(5., shown), reading(6.5, shown)]
+    if variant == "new_position":
+        after[1]["subtitle_regions"][0]["box"] = [.2, .5, .55, .55]
+    if variant == "no_bridge":
+        after[0] = reading(4.1, shown)
+    if variant == "one_frame":
+        after.pop()
+    if variant == "too_late":
+        after[2]["t"] = 7.1
+    if variant == "dual_column":
+        after[1]["subtitle_regions"].append({"text": "另一列", "box": box})
+    if variant == "unread":
+        own[0]["ok"] = False
+    for name in ("jianying", "bcut"):
+        if name == "bcut" and variant == "one_recogniser":
+            continue
+        words = "别的台词" if variant == "wrong_next_utterance" else "听我解释"
+        (tmp_path / f"{name}.srt").write_text(f"1\n00:00:03,400 --> 00:00:04,800\n{words}\n", encoding="utf-8")
+    assert displayed_ending(text, "听我解释一下", cue, following, own, after, tmp_path, 4.) == (variant in {"exact", "classifier"})
+
+
+@pytest.mark.parametrize(("frame_kind", "kind", "expect"), [
+    ("checked_empty", "画内角色对白", "guest"),
+    ("video_has_no_captions", "画内角色对白", "guest"),
+    ("plain_empty", "画内角色对白", "default"),
+    ("failed", "画内角色对白", "default"),
+    ("checked_empty", "声音", "default"),
+    ("checked_empty", "不确定", "default"),
+    ("covered", "画内角色对白", "omit"),
+    ("translated", "画面字幕", "omit"),
+])
+def test_solo_watch_guest_colour_requires_media_attribution_and_reliable_missing_captions(tmp_path, frame_kind, kind, expect):
+    from src.autoslice.burned_subtitles import burn_rule, burned_selection
+    from src.autoslice.manual_lane import step4_speaker
+
+    text = "これは言い伝えです" if frame_kind == "translated" else "这是我们村的传说"
+    cues = [{"start_s": 2., "end_s": 3.8, "text": text}]
+    answer = {"n": 1, "speaker": "不确定" if kind == "不确定" else G, "evidence": kind, "quote": text, "reason": "片中角色交谈"}
+    frame = {"ok": True, "source": "local_ocr", "video_playing": True, "video_subtitle": ""}
+    if frame_kind == "checked_empty":
+        frame["verified_subtitle_absence"] = True
+    elif frame_kind == "video_has_no_captions":
+        frame.update(source="vision", has_burned_subtitles=False)
+    elif frame_kind == "failed":
+        frame = {"ok": False, "source": "unresolved", "error": "spatial_unresolved"}
+    elif frame_kind == "covered":
+        frame["video_subtitle"] = text
+    elif frame_kind == "translated":
+        frame.update(video_subtitle="这是村里的传说", subtitle_language="中文")
+        answer.update(quote="这是村里的传说", caption_scope="整句")
+    frames = [dict(req, **frame) for req in ov.cue_requests(cues)]
+    ctx, _, _ = _ctx(tmp_path, answers=[answer])
+    decisions = [{"start_ms": 2000, "end_ms": 3800, "speaker": G, "host_prob": .1, "units": 2}]
+    rows, _, _ = step4_speaker._speaker_video_review(ctx, cues, decisions,
+                                                     ov.VideoEvidence(ov.Readings(), ov.Readings(frames=frames)))
+    row, = rows
+    assert row["watch_display"] == expect
+    if kind == "声音" or kind == "不确定":
+        assert row["watch_speech_source"] == "unknown"
+    elif expect == "guest":
+        assert row["watch_speech_source"] == "source_media"
+    cue = dict(cues[0], text=f"[{row['speaker']}] {text}")
+    kept = burned_selection([cue], burn_rule({"cues": rows}), host=H, guest=G)
+    expected = {"guest": [dict(cue, text=f"[{G}] {text}")], "default": [dict(cue, text=text)], "omit": []}[expect]
+    assert kept == expected
+
+
+def test_linked_session_does_not_activate_solo_watch_display(tmp_path):
+    ctx, _, _ = _ctx(tmp_path, playing=True, host_probs=(.95,.05,.95,.05))
+    ctx.session["participants"] = [[H], ["礼墨Sumi"]]
+    outcome = si.step4_speaker(ctx)
+    assert outcome.ok
+    assert all("watch_display" not in row for row in _rows(ctx))

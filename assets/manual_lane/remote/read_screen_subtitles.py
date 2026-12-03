@@ -1,42 +1,42 @@
 #!/usr/bin/env python3
 """read_screen_subtitles.py CUT.mp4 FRAME_DIR FRAMES.json OUT.json
 
-Step 4, a clip with other voices (the streamer watching a video or an animation): read the picture.  For each frame of
-FRAMES.json ({"frames": [{"id", "t"}]}, t = seconds in the cut) extract one full-resolution frame and ask the CPA vision
-route whether a video someone else made is playing in it, and what its own burned-in subtitle says.  The vision client
-is the cover step's (pick_frame.extract / pick_frame.ask: same route, same model, same completion rule); this file only
-adds the question and the reading of the answer.  It lives beside pick_frame.py on the media host.
-
-OUT.json = {"question", "model", "frames": [{id, t, ok, video_playing, video_subtitle, subtitle_language, other_text,
-error}], "calls": [{kind, t, model, effort, rc, elapsed_s, usage}]}.  A frame that could not be read is ok=false with the
-reason; the caller decides what a failed reading means.  Nothing here judges who is speaking.
-
-Runs on OCI3 under the root wrapper that loads cpa.env (CPA_BASE_URL / CPA_API_KEY); the key is never printed.
+The screen pass locates the watched video using vision. The cue pass reads its
+burned-in subtitles with a batch of offline OCR, sending uncertain frames to
+the same vision route. frame_batch keeps the existing ordered, resumable rows.
 """
+import fcntl
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+import threading
 import urllib.error
-from concurrent.futures import ThreadPoolExecutor
 
+from pathlib import Path
+
+from PIL import Image
+
+import frame_batch
+import ocr_frames
 import pick_frame
+import screen_ocr
+import spatial_reading
 
-WORKERS = 4   # same bound as witness_windows.py; the provider's own 429 handling decides the real pace
-QUESTION = ("这是直播切片的一帧（1920x1080）。主播有时在直播间里播放别人做的视频或动画（被看视频），被看视频的画面里可能带有它自己的字幕。"
-            "请只读画面，回答三件事：\n"
-            "1. video_playing：画面里是否正在播放别人做的视频、动画或影片（不是主播自己的形象、摄像头、游戏界面或直播间界面）；\n"
-            "2. video_subtitle：被看视频画面里自带的字幕文字，按画面原文逐字抄写，日文写日文、中文写中文，多行用一个空格连接；"
-            "没有字幕写空字符串。直播间叠加的弹幕、礼物栏、名牌、主播自己加的字幕、界面按钮上的字都不是被看视频的字幕，不要抄；\n"
-            "3. subtitle_language：字幕的语言，写「中文」「日文」「其他」或「无」；\n"
-            "另外 other_text 用一句话写出画面上还有哪些别的文字层（例如弹幕、主播字幕），没有写空字符串。\n"
-            "只输出一个 JSON 对象：{\"video_playing\": true或false, \"video_subtitle\": \"\", \"subtitle_language\": \"\", "
-            "\"other_text\": \"\"}。看不清就如实写空字符串，不要编造。")
+WORKERS = 4
+QUESTION = ("这是直播切片的一帧。video_playing 表示是否正在播放别人做的视频、动画或影片，排除主播形象、摄像头、游戏和直播间界面。"
+            "video_subtitle 只逐字抄被看视频自带的对白字幕，多行用空格连接；没有或看不清填空串。跳过弹幕、礼物、名牌和界面文字。"
+            "subtitle_language 写中文、日文、其他或无。video_box 是被看视频的完整画面边界 [左,上,右,下]，坐标按全帧宽高归一化到 0..1，"
+            "未播放或边界不明写 null。ocr_language 用 zh、en、ja、mixed 或 unknown 标记识字语言。has_burned_subtitles 表示这段被看视频是否自带对白字幕；当前看不到文字但无法确定整段无字幕时写 null。"
+            "subtitle_layout 只有确认本画面对白是底部横向居中的单列连续字幕、没有旁置对白或紧邻的节目字时才填 single_centered。"
+            "并排、人物各自出字、混合、字幕有遮挡或无法判断时填 null。"
+            "subtitle_regions 只圈当前真实对白文字，逐行/逐列返回 {text, box}，box 是全帧归一化坐标；左右两列分开，遮住或不确定的部分不猜。"
+            '只输出 JSON 对象，字段为 video_playing（布尔值）、video_subtitle、subtitle_language、video_box、ocr_language、has_burned_subtitles、subtitle_layout、subtitle_regions。')
 
 
 def read_answer(text):
-    """The fields of the model's JSON, or None when it is not the object asked for."""
     match = re.search(r"\{.*\}", text, re.DOTALL)
     if not match:
         return None
@@ -46,43 +46,174 @@ def read_answer(text):
         return None
     if not isinstance(raw, dict) or not isinstance(raw.get("video_playing"), bool):
         return None
-    return {"video_playing": raw["video_playing"], "video_subtitle": str(raw.get("video_subtitle") or "").strip(),
-            "subtitle_language": str(raw.get("subtitle_language") or "").strip(),
-            "other_text": str(raw.get("other_text") or "").strip()}
+    answer = {"video_playing": raw["video_playing"], "video_subtitle": str(raw.get("video_subtitle") or "").strip(),
+              "subtitle_language": str(raw.get("subtitle_language") or "").strip(),
+              "video_box": ocr_frames.rect(raw.get("video_box")) if raw["video_playing"] else None}
+    if raw.get("ocr_language") in ("zh", "en", "ja", "mixed", "unknown"):
+        answer["ocr_language"] = raw["ocr_language"]
+    if isinstance(raw.get("has_burned_subtitles"), bool):
+        answer["has_burned_subtitles"] = raw["has_burned_subtitles"]
+    if raw.get("subtitle_layout") == "single_centered" and answer["video_box"] and answer["video_subtitle"]:
+        answer["subtitle_layout"] = "single_centered"
+    regions = raw.get("subtitle_regions")
+    if answer["video_playing"] and answer["video_subtitle"] and isinstance(regions, list) and 0 < len(regions) <= 4:
+        parsed = []
+        for part in regions:
+            if not isinstance(part, dict) or not isinstance(part.get("text"), str):
+                continue
+            box = ocr_frames.rect(part.get("box"))
+            if box and ocr_frames.normalized(part["text"]) and ocr_frames.normalized(part["text"]) in ocr_frames.normalized(answer["video_subtitle"]):
+                parsed.append({"text": part["text"], "box": box})
+        if parsed:
+            answer["subtitle_regions"] = parsed
+    return answer
 
 
-def read_frame(base, key, cut, frame_dir, item):
+def read_frame(cut, frame_dir, item, prepared=False, screen=False):
     row = {"id": item["id"], "t": item["t"], "ok": False}
-    path = os.path.join(frame_dir, f"{item['id']}.jpg")
     try:
-        image = pick_frame.extract(cut, float(item["t"]), path)
-        text = pick_frame.ask(base, key, image, QUESTION, max_tokens=600, kind="subtitle", t=item["t"])
+        image = frame_batch.picture(cut, frame_dir, item, prepared)
+        row["source"] = "vision"
+        text = pick_frame.ask(*frame_batch.vision_route(), image, QUESTION, max_tokens=600, kind="subtitle", t=item["t"])
+        answer = read_answer(text)
+        if answer is None:
+            row["error"] = "unparseable"
+        else:
+            row.update(answer, ok=True)
+            if screen:
+                with Image.open(os.path.join(frame_dir, f"{item['id']}.jpg")) as picture:
+                    row.update(screen_ocr.descriptors(picture))
     except (subprocess.CalledProcessError, urllib.error.URLError, OSError, ValueError) as exc:
-        row["error"] = type(exc).__name__
-        return row
-    answer = read_answer(text)
-    if answer is None:
-        row["error"] = "unparseable"
-        return row
-    row.update(answer, ok=True)
+        row.update(ok=False, error=type(exc).__name__)
     return row
 
 
+def _write_journal(path, record):
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8") as handle:
+        json.dump(record, handle, ensure_ascii=False)
+        handle.flush()
+        os.fsync(handle.fileno())
+    tmp.replace(path)
+
+
+def _remembered_frame(directory, doc, item, read):
+    """Reuse a successful answer and hold uncertain dispatches across resumes."""
+    if not doc.get("stamp") or not doc.get("run"):
+        return read(item)
+    key = hashlib.sha256(json.dumps([doc["stamp"], item["id"]]).encode()).hexdigest()
+    path = directory / (key + ".json")
+    with path.with_suffix(".lock").open("a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if path.is_file():
+            try:
+                saved = json.loads(path.read_bytes())
+            except ValueError:
+                return dict(item, ok=False, source="vision", error="representative_journal_invalid")
+            if not isinstance(saved, dict) or saved.get("state") not in {"pending", "complete", "failed"}:
+                return dict(item, ok=False, source="vision", error="representative_journal_invalid")
+            if saved["state"] == "pending":
+                return spatial_reading.unresolved(item, "representative_dispatch_unconfirmed")
+            if not isinstance(saved.get("row"), dict):
+                return dict(item, ok=False, source="vision", error="representative_journal_invalid")
+            if (saved["state"] == "complete" and not saved.get("fallback")) or saved.get("run") == doc["run"]:
+                return saved["row"]
+        _write_journal(path, {"state": "pending", "run": doc["run"]})
+        try:
+            row = read(item)
+        except RuntimeError as exc:
+            if str(exc).startswith(("CPA_QUOTA_REFUSED:", "CPA_FALLBACK_FAILED:")):
+                error = str(exc).split(":", 1)[0]
+                _write_journal(path, {"state": "failed", "run": doc["run"],
+                                      "row": dict(item, ok=False, source="vision", error=error)})
+            raise
+        fallback = next((c["fallback_from"] for c in list(pick_frame.CALLS)
+                         if c.get("t") == item["t"] and c.get("fallback_from")), None)
+        if fallback:
+            row["fallback_from"] = fallback
+        _write_journal(path, {"state": "complete" if row["ok"] else "failed", "run": doc["run"],
+                              "row": row, "fallback": fallback})
+    return row
+
+
+def _cue_pass(cut, frame_dir, doc, out_json):
+    refs = [r for r in doc.get("screen_frames", []) if r.get("ok") and isinstance(r.get("video_playing"), bool)]
+    screen_dir = Path(frame_dir).with_name("screen-frames")
+    pictures = {r["id"]: str(path) for r in refs if (path := screen_dir / (r["id"] + ".jpg")).is_file()}
+    lines = doc.get("danmaku", [])
+    plan = frame_batch.prepare_ocr(doc, cut, frame_dir, lambda frames:
+                                   spatial_reading.plan(frames, refs, lines, doc.get("cue_texts", {}), pictures))
+    journal = Path(frame_dir) / ".representatives"
+    journal.mkdir(exist_ok=True)
+    lookup, locks, complete = {}, [], {}
+    for index, window in enumerate(plan["windows"]):
+        locks.append(threading.Lock())
+        lookup.update((row["id"], index) for row in window["rows"])
+    items = {item["id"]: item for item in doc["frames"]}
+
+    def representative(item):
+        return read_frame(cut, frame_dir, item, prepared=True)
+
+    def read(item):
+        fid = item["id"]
+        if fid in plan["failures"]:
+            return plan["failures"][fid]
+        index = lookup[fid]
+        with locks[index]:
+            if index not in complete:
+                window = plan["windows"][index]
+                initial = {row["id"]: plan["local"][row["id"]] for row in window["rows"] if row["id"] in plan["local"]}
+                def confirm(key):
+                    return _remembered_frame(journal, doc, items[key], representative)
+                complete[index] = spatial_reading.read_scene(window, initial, lines, confirm,
+                                                              jpeg_dir=Path(frame_dir), model=plan["model"])
+        return complete[index][fid]
+
+    frame_batch.run(doc, out_json, read, WORKERS, {"question": QUESTION, "ocr_model": plan["model"],
+                                                  "windows": len(plan["windows"])})
+
+
+def _screen_pass(cut, frame_dir, doc, out_json):
+    plan = frame_batch.prepare_ocr(doc, cut, frame_dir, screen_ocr.survey_plan)
+    items = {item["id"]: item for item in doc["frames"]}
+    journal = Path(frame_dir) / ".representatives"
+    journal.mkdir(exist_ok=True)
+    locks = {fid: threading.Lock() for fid in items}
+    answers = {}
+
+    def ask(item):
+        return read_frame(cut, frame_dir, item, prepared=True, screen=True)
+
+    def reference(fid):
+        with locks[fid]:
+            if fid not in answers:
+                answers[fid] = _remembered_frame(journal, doc, items[fid], ask)
+            return answers[fid]
+
+    def read(item):
+        fid = item["id"]
+        if fid in plan["failures"]:
+            return plan["failures"][fid]
+        if fid in plan["parents"]:
+            ref = reference(plan["parents"][fid])
+            local = screen_ocr.survey_subtitle(plan["rows"][fid], ref, doc["screen_cues"].get(fid, []),
+                                               doc.get("danmaku", []))
+            if local:
+                return local
+        return reference(fid)
+
+    frame_batch.run(doc, out_json, read, WORKERS, {"question": QUESTION, "ocr_model": "tiny" if plan["rows"] else None})
+
+
 def main(argv):
-    cut, frame_dir, frames_json, out_json = argv[1:5]
-    base = os.environ.get("CPA_BASE_URL", "").rstrip("/")
-    key = os.environ.get("CPA_API_KEY", "")
-    if not base or not key:
-        raise SystemExit("CPA_BASE_URL / CPA_API_KEY not set (load cpa.env first)")
-    with open(frames_json, encoding="utf-8") as fh:
-        items = json.load(fh)["frames"]
-    os.makedirs(frame_dir, exist_ok=True)
-    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        rows = list(pool.map(lambda item: read_frame(base, key, cut, frame_dir, item), items))   # input order kept
-    with open(out_json, "w", encoding="utf-8") as fh:
-        json.dump({"question": QUESTION, "model": pick_frame.answered_model(), "frames": rows,
-                   "calls": pick_frame.CALLS}, fh, ensure_ascii=False, indent=1)
-    print(f"{out_json}: frames={len(rows)} ok={sum(1 for r in rows if r['ok'])}")
+    cut, frame_dir, doc, out_json = frame_batch.inputs(argv)
+    if doc.get("mode") == "cue" or doc.get("screen_frames"):
+        _cue_pass(cut, frame_dir, doc, out_json)
+    elif doc.get("mode") == "screen" and doc.get("screen_cues") and len(doc["frames"]) > 1:
+        _screen_pass(cut, frame_dir, doc, out_json)
+    else:
+        frame_batch.run(doc, out_json, lambda item: read_frame(cut, frame_dir, item, screen=doc.get("mode") == "screen"),
+                        WORKERS, {"question": QUESTION, "ocr_model": None})
     return 0
 
 

@@ -75,9 +75,14 @@ class SpeakerDecision(MillisecondSpan, AcousticRow, total=False):
     screen_subtitles: list[str]
     screen_match: float
     video_subtitled: bool        # the watched video carries its own subtitles (step4_speaker._already_on_screen)
+    unshown: str
+    keep_screen_uncertain: bool  # retain this interval when both the visual and the speaker evidence are inconclusive
     on_screen: float             # the share of the cue's letters those subtitles show around it
     burned_from: str             # a host cue partly on the screen: its text, and the text that is burned instead
     burned_text: str
+    watch_speech_source: str   # attribution of the displayed words, not of other speech in the cue
+    watch_display: str
+    watch_original_text: str
     interjections: list[dict[str, object]]      # a phrase said into another person's sentence (step4_speaker._adopt_interjections)
 
 
@@ -141,6 +146,7 @@ class SpeakerReview(TypedDict, total=False):
     reason: str | None
     split: SpeakerSplit | None
     host_part: str | None        # of the words a self-subtitled video does not show: the ones the host says
+    caption_scope: str | None
 
 
 class AdoptedSpeaker(TypedDict):

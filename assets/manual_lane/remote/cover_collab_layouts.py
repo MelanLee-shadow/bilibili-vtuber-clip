@@ -62,6 +62,8 @@ def portrait_crop_box(face, clean_rects, diameter, face_floor_px=270):
                 break
     if best is not None:
         return best
+    if face_floor_px > 1:
+        return portrait_crop_box(face, clean_rects, diameter, 1)
     raise ValueError("COLLAB_CLEAN_CROP_TOO_SMALL")
 
 

@@ -54,7 +54,7 @@ def test_word_time_repeat_evidence_is_not_interpolated():
 
 def test_audio_classification_and_grouping():
     from src.autoslice.manual_lane import playbook_evidence as pe
-    assert pe.classify('素材', '素菜', [])['kind'] == 'rule_only'
+    assert pe.classify('素材', '素菜', [])['kind'] == 'needs_audio'  # cái / cài differ in tone
     assert pe.classify('哈哈', '', [])['kind'] == 'rule_only'
     assert pe.classify('', '', [])['kind'] == 'rule_only'
     assert pe.classify('再', '再再', [])['kind'] == 'needs_audio'

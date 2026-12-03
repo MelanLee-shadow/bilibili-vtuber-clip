@@ -63,7 +63,7 @@ def plan_crop(face, head_top, keep, rules, text_top=None):
     `keep` are the other boxes that must stay inside the crop; `text_top` is the output y the face top should have (room
     for the text above it).  Returns {crop, target_px, face_px, limited_by, face}: limited_by is None when the target
     is reached or the face is already larger, `REGION` when the head (or a kept box) allows only a smaller enlargement, `PUNCH_TEXT_ZONE` when the punchline's
-    room above the face (`text_top`) took precedence over the target (lane_rules cover.layout_order; never under the floor),
+    room above the face (`text_top`) took precedence over the target (lane_rules cover.layout_order; face size is a preference),
     `HEAD_TOP_UNMEASURED` when no head top was measured (the head cannot be protected, so the frame stays whole)."""
     fh = face[3] - face[1]
     target = round(rules["face_target_frac"] * FRAME_H)
@@ -79,7 +79,7 @@ def plan_crop(face, head_top, keep, rules, text_top=None):
     k = min(target / fh, FRAME_W / rw, FRAME_H / rh)
     by_text = None
     if text_top is not None and region[3] > face[1]:      # the chin margin sits on the frame's bottom: the face top is 1080 - D * k (3 px for rounding)
-        by_text = max((FRAME_H - text_top - 3) / (region[3] - face[1]), rules["face_floor_frac"] * FRAME_H / fh)  # never under the floor
+        by_text = (FRAME_H - text_top - 3) / (region[3] - face[1])
         k = min(k, by_text)
     if k <= 1:
         return dict(whole, limited_by="REGION")
