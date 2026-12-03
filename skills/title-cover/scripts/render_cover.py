@@ -89,6 +89,7 @@ LAYOUTS, LAYOUT = None, None    # the composition template table and its selecto
 # The template table this renderer lays out (full-frame compositions).
 # vtuber-slice step 6 checks it before it sends this renderer to the media host (an older renderer has no bottom layout).
 LAYOUT_SCHEMA = 'cover-layout-templates.v3'
+FIGURE_CUT = 'FIGURE_CUT_ENDS_ABOVE_FRAME_BOTTOM'   # a ranked taste penalty, never a hard refusal
 
 def _fail(code):
     raise SystemExit(code)
@@ -711,8 +712,10 @@ def _to_cover(box, crop):
 def _place_sticker(st, framing):
     """Size and place the sticker whose face is `face_src` (in its picture, after its crop) as the template frames her:
     the face `face_frac` of the height, its centre at `face_x_frac`, its top at `face_top_frac` (None: the face in the
-    middle of the height). Returns her face box on the cover. A picture that cuts her flat at its bottom must reach the
-    canvas's bottom edge; otherwise the template is refused (the next one is tried)."""
+    middle of the height). Returns (her face box on the cover, cut): `cut` is True when the picture cuts her flat at its
+    bottom (an emote cut at the waist) and that edge stops inside the canvas, so she seems to hang in mid-air.  That is a
+    taste question, not one of the hard floors (face uncovered, words >= 120px): render_templated ranks such a template
+    after every one that shows her whole, and records why (admin 12-02, requirements section 12)."""
     with Image.open(st['src']) as raw:
         img = cutout(raw, st.get('cutout', 'dark'))
     if st.get('crop'):
@@ -730,10 +733,10 @@ def _place_sticker(st, framing):
     st['h'] = round((by1 - by0) * k)
     st['x'] = round(cx - (fx0 + fx1) / 2 * k - pad)
     st['y'] = round(top - fy0 * k - pad)
-    if by1 >= img.height - 1 and st['y'] + pad + st['h'] < H:     # the picture cuts her flat at its bottom (an emote cut
-        raise LAYOUT.TemplateRefused('FIGURE_CUT_ENDS_ABOVE_FRAME_BOTTOM')   # at the waist): that edge must leave the canvas
+    cut = by1 >= img.height - 1 and st['y'] + pad + st['h'] < H
     st.pop('face_src')
-    return [round(st['x'] + pad + fx0 * k), round(st['y'] + pad + fy0 * k), round(st['x'] + pad + fx1 * k), round(st['y'] + pad + fy1 * k)]
+    face = [round(st['x'] + pad + fx0 * k), round(st['y'] + pad + fy0 * k), round(st['x'] + pad + fx1 * k), round(st['y'] + pad + fy1 * k)]
+    return face, cut
 
 def template_spec(spec, template):
     """The spec laid out as `template`: its text layout and rows, and, when the spec gives
@@ -784,7 +787,9 @@ def template_spec(spec, template):
                 box = [x,y,x+width,y+h]
             out.update(face=box, keep=protected, free_text_zones=True)
         elif 'face_src' in st:
-            out['face'] = _place_sticker(st, framing)
+            out['face'], cut = _place_sticker(st, framing)
+            if cut:
+                out['figure_cut'] = FIGURE_CUT
     return out
 
 def render_templated(spec, font, recent_style_ids=(), content_sha256=None, template_history=(), session_history=()):
@@ -810,19 +815,33 @@ def render_templated(spec, font, recent_style_ids=(), content_sha256=None, templ
                  'watching': bool(spec.get('watching')),
                  'small_game_host': bool(spec.get('game_screen') and 'face_src' in spec and
                                          (not spec['face_src'] or spec['face_src'][3]-spec['face_src'][1] < H*.25)), **({'route': spec['route']} if spec.get('route') else {})}
+        allow_cut = [False]
         def attempt(template):
             laid = template_spec(spec, template)
+            if laid.get('figure_cut') and not allow_cut[0]:
+                raise LAYOUT.TemplateRefused(FIGURE_CUT)       # first pass: templates that show her whole
             _check_lines(laid)
             probe = STYLES[int(sha[:16], 16) % len(STYLES)]     # one style first: a layout that does not fit is refused at once
             base = background(laid)
             _attempt(laid, laid['lines'], font, base, base.convert('RGB'), probe)
             res, selection = _styled(laid, font, recent_style_ids, sha)
             return {'punch': res['punch'], 'res': res, 'selection': selection, 'spec': laid}
+        def select():
+            return LAYOUT.select(table, facts, attempt=attempt, history=list(template_history),
+                                 session_history=list(session_history), content_sha256=sha)
         try:
-            made, layout_selection = LAYOUT.select(table, facts, attempt=attempt, history=list(template_history),
-                                                   session_history=list(session_history), content_sha256=sha)
+            try:
+                made, layout_selection = select()
+            except LAYOUT.TemplateRefused as exc:
+                if FIGURE_CUT not in str(exc):
+                    raise
+                allow_cut[0] = True                            # ranked last, not refused: only cut layouts remain
+                made, layout_selection = select()
         except LAYOUT.TemplateRefused as exc:
             raise SystemExit(f'没有一个构图样板放得下：{exc}')
+        if made['spec'].get('figure_cut'):
+            layout_selection['advice'] = [FIGURE_CUT]
+            print(f'WARN {FIGURE_CUT}：只有人物下缘停在画面里的构图放得下（排在完整人物之后，不作硬拒）', file=sys.stderr)
         res, selection, final = made['res'], made['selection'], made['spec']
         if spec.get('template'):
             layout_selection['selection'] = 'spec_template'

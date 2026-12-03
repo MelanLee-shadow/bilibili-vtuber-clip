@@ -16,12 +16,13 @@ its 1-based position in the list (not its `id`); a span `(a, b)` is cue numbers 
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, TypedDict, cast
 
 from . import channel
 from . import text_overlap
-from . import compilation, doubt_policy, subtitle_track
+from . import compilation, doubt_policy, spelling_doubts, subtitle_track
 from .recorder_events import Danmaku
 from .srt_text import SrtCue, TimedText, TimeSpan
 from .step_io import PROMPTS
@@ -121,7 +122,8 @@ def parse_answer(answer: object, n_cues: int) -> list[Span]:
 
 
 def parse_kinds(answer: object, n_cues: int) -> dict[Span, str]:
-    """Each span of the answer with its kind ("thanks" when the answer gives none, as before topics were asked about)."""
+    """Each span of the answer with its kind ("thanks" when the answer gives none, as before topics were asked about).
+    Overlapping spans of one kind come back as their union; overlapping spans of two kinds are refused."""
     if not isinstance(answer, dict) or not isinstance(answer.get("remove"), list):
         raise ValueError("answer must be an object whose 'remove' is a list")
     kinds: dict[Span, str] = {}
@@ -137,11 +139,18 @@ def parse_kinds(answer: object, n_cues: int) -> dict[Span, str]:
         if kind not in KINDS:
             raise ValueError(f"remove[{index}]: kind must be one of {list(KINDS)}, got {kind!r}")
         kinds[(start, end)] = kind
-    spans = sorted(kinds)
-    for (a, b), (c, d) in zip(spans, spans[1:]):
-        if c <= b:
-            raise ValueError(f"remove spans {a}..{b} and {c}..{d} overlap")
-    return kinds
+    # spans of one kind that share cues say the same removal twice: their union (a shared cue of two kinds is unsure)
+    joined: dict[Span, str] = {}
+    for (c, d), kind in sorted(kinds.items()):
+        last = next(reversed(joined), None)
+        if last is None or c > last[1]:
+            joined[(c, d)] = kind
+        elif joined[last] != kind:
+            raise ValueError(f"remove spans {last[0]}..{last[1]} ({joined[last]}) and {c}..{d} ({kind}) overlap")
+        else:
+            del joined[last]
+            joined[(last[0], max(last[1], d))] = kind
+    return joined
 
 
 def topic_cues(*answers: dict[Span, str]) -> frozenset[int]:
@@ -422,5 +431,9 @@ def carried_doubts(doubts: Sequence[OriginalDoubt], *, final_cues: Sequence[Time
             row["dropped"] = True
         if type(doubt.get("runs_same")) is int:     # the agreement that decided it (is_hold) goes with the wording
             row["runs_same"] = doubt["runs_same"]
+        if spelling_doubts.vote_needs_audio(doubt):
+            row["vote_pending"] = True
+        if doubt.get("vote_conflicts"):
+            row["vote_conflicts"] = copy.deepcopy(doubt["vote_conflicts"])
         out.append(row)
     return out

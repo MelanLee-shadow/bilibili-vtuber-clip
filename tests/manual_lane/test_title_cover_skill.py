@@ -41,7 +41,7 @@ def test_how_a_title_is_written_is_the_judges_and_no_check_vetoes_it():
     assert si.title_checks(_cand(hers, ["李豆沙", "雾深Girimi"]), NAMES, srt(3))["ok"]
     assert set(si.TITLE_RULES) == {"banned", "prefix", "on_stage_known", "named", "involved_named", "prefix_names",
                                    "quotes", "canonical_names", "publish_gate", "published_duplicate", "batch_opener",
-                                   "label_as_name", "name_quote_frame"}
+                                   "label_as_name", "name_quote_frame", "owner_refused_moment"}   # the last: the owner's
 
 
 def test_two_clips_of_a_batch_may_open_with_a_name_but_not_with_the_same_scene_words():

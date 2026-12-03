@@ -181,6 +181,8 @@ class GraphContextRules(_RuleMetadata, total=False):
 class CoverRules(_RuleMetadata, total=False):
     face_target_frac: float
     face_floor_frac: float
+    panel_slant_px: int
+    panel_rule_px: int
     punch_floor_px: int
     face_center_x_frac: float
     frame_chin_margin_frac: float

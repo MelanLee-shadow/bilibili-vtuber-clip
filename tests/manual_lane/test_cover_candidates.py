@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import re
 
-from fakes import UNDERSTANDING_CALLS, FakeCpa, FakeRemote, cover_verdict, fake_cover, make_ctx, srt
+from fakes import FakeCpa, FakeRemote, cover_verdict, fake_cover, make_ctx, srt
 
 from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane.adapters import RemoteResult
@@ -72,16 +72,17 @@ def _paid(out):
 
 
 def test_a_picture_is_generated_only_when_no_free_candidate_passes(tmp_path):
-    # the screenshot's face is too small (vetoed) and no emote fits: ONE picture.  The two are equals (the fake ledger):
-    # the cut-out, which stands both real people the same size; no sticker is drawn
-    ctx, remote = _ctx(tmp_path)
+    # An invalid hook score is not an eligible candidate; a small face alone is only a ranking suggestion.
+    bad = cover_verdict()
+    bad["hook_fit"] = {"score": 3, "reason": "invalid"}
+    ctx, remote = _ctx(tmp_path, rows=[("screenshot", bad), ("cutout", cover_verdict())])
     out = si.step6_title_cover(ctx)
     assert out.ok, (out.reason, out.note)
     assert _stages(ctx) == [["screenshot", "emote"], ["cutout"]]
     route = json.loads((ctx.clip_dir / "title/candidates.json").read_text(encoding="utf-8"))["cover_route"]
     scores = {c["id"]: c["score"] for c in route["candidates"]}
     assert set(scores) == {"screenshot", "cutout"}
-    assert scores["screenshot"]["status"] == "VETO" and "MAIN_FACE_BELOW_25_PERCENT" in scores["screenshot"]["vetoes"]
+    assert scores["screenshot"]["status"] == "VETO" and "CPA_HOOK_SCORE_INVALID" in scores["screenshot"]["vetoes"]
     assert route["chosen"]["id"] == "cutout"
     assert route["image_generation_used"] is True and route["image_gen_model"] == "gpt-image-2.5"
     assert (ctx.clip_dir / "cover/cover.png").read_bytes() == b"png-cutout"
@@ -112,8 +113,9 @@ def test_a_passing_screenshot_costs_no_picture_even_when_a_drawn_one_would_score
 
 
 def test_the_one_drawn_picture_is_chosen_when_the_free_ones_are_vetoed(tmp_path):
-    small = (1380, 470, 1600, 650)
-    ctx, remote = _ctx(tmp_path, rows=[("screenshot", cover_verdict(face=small)), ("cutout", cover_verdict()),
+    bad = cover_verdict()
+    bad["hook_fit"] = {"score": 3, "reason": "invalid"}
+    ctx, remote = _ctx(tmp_path, rows=[("screenshot", bad), ("cutout", cover_verdict()),
                                        ("ai_sticker", cover_verdict())])
     out = si.step6_title_cover(ctx)
     assert out.ok, (out.reason, out.note)
@@ -123,15 +125,15 @@ def test_the_one_drawn_picture_is_chosen_when_the_free_ones_are_vetoed(tmp_path)
 
 
 def test_all_vetoed_rendered_candidates_go_to_cpa_choice(tmp_path):
-    small = (1380, 470, 1600, 650)                                     # every face under 25 % of the height
-    ctx, _ = _ctx(tmp_path, rows=[("screenshot", cover_verdict(face=small)), ("cutout", cover_verdict(face=small))])
+    bad = cover_verdict()
+    bad["hook_fit"] = {"score": 3, "reason": "invalid score"}
+    ctx, _ = _ctx(tmp_path, rows=[("screenshot", bad), ("cutout", bad)])
     out = si.step6_title_cover(ctx)
     assert out.ok, (out.reason, out.note)
-    assert any("MAIN_FACE_BELOW_25_PERCENT" in line for line in out.process)
     choose = json.loads((ctx.clip_dir / "cover/cand/choose.json").read_text(encoding="utf-8"))
     assert choose["chosen"] == "screenshot"
     vetoed = {v["id"]: v["vetoes"] for v in choose["vetoed"]}                  # every candidate's own reasons are kept
-    assert set(vetoed) == {"screenshot", "cutout"} and all("MAIN_FACE_BELOW_25_PERCENT" in v for v in vetoed.values())
+    assert set(vetoed) == {"screenshot", "cutout"} and all("CPA_HOOK_SCORE_INVALID" in v for v in vetoed.values())
     assert choose["fallback_choice"]["reason"] == "图像最贴近源画面，脸仍偏小"
     assert any("CPA 看图选择 screenshot" in line for line in out.process)
 
@@ -171,17 +173,17 @@ def test_missing_frame_remains_a_tool_failure(tmp_path):
     assert not any(name == "s6-cover-fallback" for name, _body in remote.scripts)
 
 
-def test_text_within_the_caps_that_fits_no_picture_is_not_shortened(tmp_path):
-    """Skill 六: the cover text is settled before the layout; a text within the line caps that no template and no size
-    down to the renderer's floor takes stops the step with the renderer's reason, it is not written shorter."""
+def test_text_within_the_caps_is_shortened_after_the_renderer_refuses(tmp_path, monkeypatch):
+    from src.autoslice.manual_lane import cover_layout_feedback
+    from test_cover_u608_flow import _intent
+    monkeypatch.setattr(cover_layout_feedback, "prepare", lambda ctx, names: _intent("side-left"))
     ctx, remote = _ctx(tmp_path, renders=[(23, "最多只能放到 114px（下限 120px）"), (0, "")],
                        answers=[json.dumps({"cover_lines": ["破防了"]}, ensure_ascii=False)])
     out = si.step6_title_cover(ctx)
-    assert not out.ok and out.reason == si.COVER_TEXT_TOO_LONG
-    assert ctx.adapters.cpa.calls == [*UNDERSTANDING_CALLS, "title", "title-judge-r0-1", "title-judge-r0-q1",
-                                      "title-judge-r0-q2", "cover-brief", "cover-emote"]
+    assert out.ok, (out.reason, out.note)
+    assert "cover-layout-mend-1" in ctx.adapters.cpa.calls
     job = json.loads(remote.files[f"{RD}/cover/job.json"].decode("utf-8"))
-    assert job["lines"] != ["破防了"]
+    assert job["lines"] == ["破防了"]
 
 
 def test_the_emote_of_an_earlier_cover_of_the_same_session_is_not_the_main_emote_again(tmp_path):

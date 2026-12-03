@@ -443,7 +443,7 @@ def test_pack_cover_is_checked_against_the_last_actual_lane_publication(host, tm
     assert main(["upload", "--manifest", str(second_man)]) == 0 and len(host.runs) == 2
 
 
-def test_pack_cover_allows_frozen_forced_adjacent_repeat_but_refuses_unforced_and_tampered(host, tmp_path, capsys, monkeypatch):
+def test_pack_cover_refuses_forced_repeats_and_tampered_records(host, tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(registry, "load", lambda root=None: json.loads(registry.path().read_text())
                         if registry.path().is_file() else {"entries": []})
     tick = iter(range(1, 30))
@@ -484,8 +484,8 @@ def test_pack_cover_allows_frozen_forced_adjacent_repeat_but_refuses_unforced_an
     first_man, _ = make_clip("clip-1", "collab-portraits", fallback=None)
     assert main(["upload", "--manifest", str(first_man)]) == 0 and len(host.runs) == 1
 
-    # Unforced and non-adjacent fallbacks of the same family as the last published cover are still refused.
-    for tag, fb in (("unforced", None), ("recent", "recent_repeat_forced"), ("below", "punch_below_floor")):
+    # Non-forced covers of the same family as the last publication are refused at upload.
+    for tag, fb in (("unforced", None), ("below", "punch_below_floor")):
         bad_man, bad_choice = make_clip(f"clip-2-{tag}", "collab-portraits", fallback=fb)
         assert main(["upload", "--manifest", str(bad_man)]) == 3 and len(host.runs) == 1
         assert "都是 collab-portraits" in capsys.readouterr().err
@@ -503,24 +503,16 @@ def test_pack_cover_allows_frozen_forced_adjacent_repeat_but_refuses_unforced_an
         make_clip("clip-2-mismatch", "collab-portraits", fallback="adjacent_repeat_forced",
                   record_layout={"template_id": "collab-portraits", "fallback": None})
 
-    # Properly frozen forced adjacent repeat passes (both pure and +punch_below_floor).
-    forced_man, _ = make_clip("clip-2-forced", "collab-portraits", fallback="adjacent_repeat_forced")
-    assert main(["upload", "--manifest", str(forced_man)]) == 0 and len(host.runs) == 2
+    # Forced repeats fail while binding the manifest, including legacy combinations.
+    for index, fallback in enumerate(("recent_repeat_forced", "adjacent_repeat_forced",
+                                      "adjacent_repeat_forced+punch_below_floor")):
+        with pytest.raises(Refused, match="强制重复"):
+            make_clip(f"clip-forced-{index}", "collab-portraits", fallback=fallback)
+    assert len(host.runs) == 1
 
-    forced_below_man, _ = make_clip(
-        "clip-3-forced-below", "collab-portraits", fallback="adjacent_repeat_forced+punch_below_floor",
-        record_layout={"template_id": "collab-portraits", "fallback": "adjacent_repeat_forced+punch_below_floor"},
-    )
-    assert main(["upload", "--manifest", str(forced_below_man)]) == 0 and len(host.runs) == 3
-
-    # An unforced same-family successor after a forced cover is still refused.
-    unforced_after, _ = make_clip("clip-4-unforced-after-forced", "collab-portraits", fallback=None)
-    assert main(["upload", "--manifest", str(unforced_after)]) == 3 and len(host.runs) == 3
-    assert "都是 collab-portraits" in capsys.readouterr().err
-
-    # Pending-upload checks stay strict even for forced-repeat manifests.
+    # Pending-upload checks remain strict for a valid frozen manifest.
     with pytest.raises(Refused, match="实际先后尚未确定"):
-        cover_rotation.check(forced_man, json.loads(forced_man.read_text(encoding="utf-8")),
+        cover_rotation.check(first_man, json.loads(first_man.read_text(encoding="utf-8")),
                              [{"event": "posted", "manifest_sha256": "other"}], [])
 
 
@@ -563,17 +555,17 @@ def test_a_cover_published_with_a_since_retired_template_repeats_no_family_but_a
         return man
 
     table = cover_rotation._layout_table()
-    assert "panels-top" not in {t["template_id"] for t in table["templates"]}
-    older = {**table, "templates": [*table["templates"], {**table["templates"][0], "template_id": "panels-top",
-                                                          "family": "collab-split"}]}
+    assert "collab-pair" not in {t["template_id"] for t in table["templates"]}
+    older = {**table, "templates": [*table["templates"], {**table["templates"][0], "template_id": "collab-pair",
+                                                          "family": "collab-pair"}]}
     with monkeypatch.context() as before_retirement:
         before_retirement.setattr(cover_rotation, "_layout_table", lambda: older)
-        assert main(["upload", "--manifest", str(make_clip("clip-old", "panels-top"))]) == 0 and len(host.runs) == 1
+        assert main(["upload", "--manifest", str(make_clip("clip-old", "collab-pair"))]) == 0 and len(host.runs) == 1
 
     assert main(["upload", "--manifest", str(make_clip("clip-next", "collab-portraits"))]) == 0 and len(host.runs) == 2
     from src.autoslice.lane_publish.common import Refused
-    with pytest.raises(Refused, match="'panels-top' 不认识"):
-        make_clip("clip-retired-now", "panels-top")
+    with pytest.raises(Refused, match="'collab-pair' 不认识"):
+        make_clip("clip-retired-now", "collab-pair")
 
 
 def test_pack_cover_refuses_an_unresolved_prior_dispatch_and_a_changed_cover(tmp_path):

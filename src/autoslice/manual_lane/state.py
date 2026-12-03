@@ -139,6 +139,12 @@ class CpaEvent(TypedDict, total=False):
     fallback_note: str
     transport: str           # "agy_cli" when the official Antigravity CLI answered (no CPA request, not paid)
     agy_model: str
+    agy_conversation_id: str
+    request_id: str
+    billing_tier: str
+    key_tier: str
+    cost_usd: str | int | float
+    recorded_at: str
 
 
 class RejectedAnswer(TypedDict):
@@ -498,6 +504,8 @@ class ClipState:
         return {item["reason"] for item in self.data.get("released", []) if item.get("reason")}
 
     def cpa_call_count(self) -> int:
-        return (sum(len(rec.get("cpa") or []) for rec in self.data["steps"].values())
-                + sum(len(attempt.get("cpa") or []) + len(attempt.get("archived_cpa") or [])
-                      for attempt in self.data.get("retitle_attempts", [])))
+        """Requests actually sent: a cached answer (`cached: true`) cost nothing, as in cost_summary."""
+        rows = [call for rec in self.data["steps"].values() for call in rec.get("cpa") or []]
+        rows += [call for attempt in self.data.get("retitle_attempts", [])
+                 for call in (attempt.get("cpa") or []) + (attempt.get("archived_cpa") or [])]
+        return sum(not (isinstance(call, dict) and call.get("cached")) for call in rows)

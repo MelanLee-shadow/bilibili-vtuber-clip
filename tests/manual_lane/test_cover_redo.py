@@ -10,7 +10,8 @@ import json
 import re
 
 import pytest
-from fakes import FakeCpa, FakeRemote, cover_verdict, fake_cover, make_ctx, srt
+from fakes import FakeCpa, FakeRemote, cover_verdict, fake_cover, make_ctx, srt, write_title
+from test_cover_u608_flow import _intent
 from test_cover_candidates import FRAMES, RD, TITLE
 
 from src.autoslice.manual_lane import cover_redo, step6_cover
@@ -38,6 +39,12 @@ def _verdict(*axes, face=(1300, 300, 1600, 650)):
     words = {"identity": IDENTITY_WORDS, "source_faithful": FAITHFUL_WORDS, "no_fabrication": "编造了字幕里没有的事"}
     for axis in axes:
         verdict[axis] = {"pass": False, "reason": words[axis]}
+    return verdict
+
+
+def _bad_hook():
+    verdict = cover_verdict(face=(1380, 470, 1600, 650))
+    verdict["hook_fit"] = {"score": 3, "reason": "invalid"}
     return verdict
 
 
@@ -129,8 +136,7 @@ def test_a_free_route_that_found_no_face_is_made_again_on_another_frame_before_a
 
 
 def test_the_one_drawn_picture_vetoed_on_its_material_is_drawn_again_with_the_reviewers_words(tmp_path):
-    small = (1380, 470, 1600, 650)        # the screenshot's face is too small: not its material, so no other frame
-    host = Cover(tmp_path, [{"screenshot": cover_verdict(face=small), "ai_sticker": _verdict("identity", "source_faithful")},
+    host = Cover(tmp_path, [{"screenshot": _bad_hook(), "ai_sticker": _verdict("identity", "source_faithful")},
                             {"ai_sticker": cover_verdict()}])
     host.run()
     assert "s6-cover-redo-frame-3" not in host.names()
@@ -149,8 +155,7 @@ def test_the_one_drawn_picture_vetoed_on_its_material_is_drawn_again_with_the_re
 
 
 def test_a_drawn_picture_that_failed_on_a_missing_face_is_drawn_again_on_another_frame_without_a_code_in_its_prompt(tmp_path):
-    small = (1380, 470, 1600, 650)
-    host = Cover(tmp_path, [{"screenshot": cover_verdict(face=small), "ai_sticker": ("fail", "HOST_FACE_NOT_IN_FRAME")},
+    host = Cover(tmp_path, [{"screenshot": _bad_hook(), "ai_sticker": ("fail", "HOST_FACE_NOT_IN_FRAME")},
                             {"ai_sticker": cover_verdict()}])
     host.run()
     (job,) = host.jobs_of(3).values()
@@ -177,8 +182,7 @@ def test_when_the_redo_is_spent_the_fewest_vetoes_is_taken_with_a_loud_flag_and_
 
 
 def test_the_fallback_never_picks_a_candidate_vetoed_on_its_material_while_another_exists(tmp_path):
-    small = (1380, 470, 1600, 650)
-    rounds = [{"screenshot": cover_verdict(face=small), "ai_sticker": _verdict("identity", "source_faithful")}]
+    rounds = [{"screenshot": _bad_hook(), "ai_sticker": _verdict("identity", "source_faithful")}]
     host = Cover(tmp_path, rounds, fallback_pick="screenshot")
     out = host.run()
     (job,) = host.fallback_jobs
@@ -197,6 +201,8 @@ def test_the_cover_text_shortening_spends_the_budget_the_redo_spends(tmp_path):
     ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=FakeCpa([json.dumps({"cover_lines": ["不会饿死"]}, ensure_ascii=False)]))
     (ctx.clip_dir / "subs").mkdir(parents=True, exist_ok=True)
     (ctx.clip_dir / "subs/final.srt").write_text(srt(3), encoding="utf-8")
+    ctx._cover_layout_intent = _intent("side-left")
+    write_title(ctx.clip_dir, "【李豆沙】半分钟后她破防了")
     budget = RetryBudget(2)
     first = CoverRenderResult(False, reason=si.COVER_TEXT_TOO_LONG, note="封面字过长")
     cover, lines = step6_title._shortened_cover(ctx, first, ["这一行有十一个字那么长"], lambda lines: CoverRenderResult(True),
@@ -219,8 +225,7 @@ def test_every_root_command_of_the_cover_step_hands_cover_back_to_the_lane_user(
 
 
 def test_the_fallback_script_and_every_root_command_write_only_under_the_cover_directory_they_hand_back(tmp_path):
-    small = (1380, 470, 1600, 650)
-    host = Cover(tmp_path, [{"screenshot": cover_verdict(face=small), "ai_sticker": cover_verdict(face=small)}])
+    host = Cover(tmp_path, [{"screenshot": _bad_hook(), "ai_sticker": _bad_hook()}])
     host.run()
     user = layout().remote_user
     root = {name: body for name, body in host.remote.scripts if "sudo -n" in body and name != "s6-published-titles"}

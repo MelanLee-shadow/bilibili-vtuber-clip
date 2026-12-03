@@ -1,9 +1,8 @@
 """Several independent agent runs and the per-cue majority (playbook_vote, playbook_step3.run).  Fakes only."""
 import copy
+import hashlib
 import json
 import threading
-
-import pytest
 
 from agent_fakes import AgentCpa, answer_rows
 from fakes import FakeRemote, make_ctx
@@ -75,18 +74,20 @@ def test_what_cannot_be_written_in_is_recorded_and_left_to_the_lead():
 class _TaggedCpa(AgentCpa):
     """Each run (its call ids carry its tag) gets its own scripted conversation."""
 
-    def __init__(self, finals):
+    def __init__(self, finals, tools=()):
         super().__init__([])
         self.finals, self.turn, self.calls_by_tag, self.lock = finals, {}, {}, threading.Lock()
+        self.tools, self.routes = list(tools), []
 
     def ask(self, *, call_id, **kwargs):
         with self.lock:                       # the runs ask from their own threads; the scripted fake is one object
             tag = call_id.split("-")[0][len("agent"):]
             n = self.turn[tag] = self.turn.get(tag, 0) + 1
             self.calls_by_tag.setdefault(tag, []).append(call_id)
+            self.routes.append(kwargs.get("cache_key"))
             rows = answer_rows([{"id": "d001", "state": "ADOPT", "final_text": self.finals[tag], "confidence": "高",
                                  "affects_meaning": False}])
-            answer = [{"action": "plan", "doubts": [], "tools": []}, {"action": "draft", "rows": rows},
+            answer = [{"action": "plan", "doubts": [], "tools": self.tools}, {"action": "draft", "rows": rows},
                       {"action": "final", "self_check": "checked", "rows": rows}][n - 1]
             self.responses = [json.dumps(answer, ensure_ascii=False)]
             return super().ask(call_id=call_id, **kwargs)
@@ -94,6 +95,8 @@ class _TaggedCpa(AgentCpa):
 
 def _clip(tmp_path, monkeypatch, cpa):
     ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
+    limit = pb.parallel.limit
+    monkeypatch.setattr(pb.parallel, "limit", lambda provider: min(2, limit(provider)))  # local fake calls only
     ctx.session["participants"] = [["single speaker"]]
     for name, text in [("bcut", "原句"), ("jianying", "另一句")]:
         path = ctx.clip_dir / f"asr/{name}.srt"
@@ -118,6 +121,36 @@ def test_three_runs_decide_a_clip_and_every_run_keeps_its_own_records(tmp_path, 
     assert sorted(c["call_id"] for c in out.cpa) == sorted(
         f"agent{tag}-{n:03d}" for tag in ("", "b", "c") for n in (1, 2, 3)), [c.get("call_id") for c in out.cpa]
     assert any("逐字取多数" in line for line in out.process)
+
+
+def test_one_prefix_per_clip_still_dispatches_three_independent_listens(tmp_path, monkeypatch):
+    request = {"tool": "listen", "start": 0, "end": 2, "cue_ids": [1], "reason": "核听合成词", "model": "38m"}
+    dispatched = []
+
+    def hear(ctx, windows, model, _label, _on_wait=None):
+        window, = windows
+        win = window["win"]
+        dispatched.append((win, window["audio"]))
+        suffix = hashlib.sha256(model["name"].encode()).hexdigest()[:12]
+        path = f"{ctx.remote_dir}/listen/out/audio/{win}.{suffix}.receipt.json"
+        ctx.adapters.remote.files[path] = json.dumps({"usage": {"totalTokenCount": 11}}).encode()
+        return [{"win": win, "status": "OK", "lines": []}]
+
+    monkeypatch.setattr(pb, "_listen", hear)
+    route_keys = set()
+    for index in range(2):
+        cpa = _TaggedCpa({"": "少数写法", "b": "多数写法", "c": "多数写法"}, tools=[request])
+        ctx = _clip(tmp_path / f"clip{index}", monkeypatch, cpa)
+        ctx.state.data["clip"]["cid"] = f"synthetic-clip-{index}"
+        outcome = step._step3_body(ctx)
+        assert outcome.ok and "多数写法" in (ctx.clip_dir / "subs/final.srt").read_text()
+        assert len(cpa.routes) == 9
+        key, = set(cpa.routes)
+        assert key.startswith("vtuber-s3-")
+        route_keys.add(key)
+        assert sorted(dispatched) == [(win, [0, 2]) for win in ("AG0001", "AGB0001", "AGC0001")]
+        dispatched.clear()
+    assert len(route_keys) == 2
 
 
 def test_a_second_attempt_of_the_step_reuses_the_finished_runs_without_asking(tmp_path, monkeypatch):

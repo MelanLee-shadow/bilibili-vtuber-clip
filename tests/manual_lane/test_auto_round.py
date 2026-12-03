@@ -616,3 +616,57 @@ def test_the_stuck_count_of_an_unfinished_recheck_starts_again_when_it_compared_
 def test_the_stuck_count_of_an_unfinished_recheck_goes_on_while_it_compares_nothing_more(tmp_path, monkeypatch, capsys):
     calls, reports = _stuck_rounds(tmp_path, monkeypatch, capsys, [2, 2, 2, 2, 2])
     assert len(calls) == 4 and reports[3]["stuck"][0]["times"] == 4 and reports[4]["continued_released"] == []
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_discovery_outage_does_not_block_prepared_clips_or_reclaim_recordings(tmp_path, monkeypatch, partial):
+    from fakes import FakeRemote
+    from src.autoslice.manual_lane.discover_media import DiscoverError
+
+    clip(tmp_path, "prepared", {"cut": {"status": "DONE"}})
+    clip(tmp_path, "held")
+    hold = tmp_path / "clips/held/upload/HOLD"
+    hold.parent.mkdir(parents=True)
+    hold.write_text("kept for review")
+    clip(tmp_path, "done", {"review": {"status": "DONE"}})
+    events = []
+
+    def discover():
+        if partial:
+            clip(tmp_path, "newly_prepared", {"cut": {"status": "DONE"}})
+        raise DiscoverError("ARCHIVE_LISTING_FAILED", "temporary archive outage")
+
+    def run(cids):
+        events.append(("clips", cids))
+        for cid in cids:
+            finish(tmp_path, cid)
+        return 0
+
+    monkeypatch.setattr(ar, "reclaim", lambda *a, **kw: events.append(("clip_gc", [])) or [])
+    monkeypatch.setattr(ar, "reclaim_recordings", lambda *a, **kw: pytest.fail("discovery inventory incomplete"))
+    monkeypatch.setattr(ar, "round_paid_warning", lambda *a: {})
+    result = ar.auto_round(tmp_path, discover_days=discover, run_clips=run, upload=False, remote=FakeRemote())
+    expected = ["newly_prepared", "prepared"] if partial else ["prepared"]
+    assert events == [("clips", expected), ("clip_gc", [])]
+    assert result["ran"] == result["finished"] == expected
+    assert result["discover"] == {"days": [], "deferred": [], "failures": [
+        {"date": "", "segment": "", "code": "ARCHIVE_LISTING_FAILED",
+         "detail": "ARCHIVE_LISTING_FAILED: temporary archive outage"}]}
+    assert result["recording_reclaim_skipped"] == "DISCOVERY_INCOMPLETE"
+    assert hold.read_text() == "kept for review"
+    # The task lock is released; the next healthy round sees completed clips and can reclaim normally.
+    monkeypatch.setattr(ar, "reclaim_recordings", lambda *a: ["normal_recording_gc"])
+    resumed = ar.auto_round(tmp_path, discover_days=lambda: {"days": []}, run_clips=run,
+                            upload=False, remote=FakeRemote())
+    assert resumed["ran"] == []
+    assert resumed["reclaimed"] == ["normal_recording_gc"]
+    assert "recording_reclaim_skipped" not in resumed
+
+
+def test_unexpected_discovery_error_is_not_hidden_as_an_outage(tmp_path):
+    def discover():
+        raise RuntimeError("programming defect")
+
+    with pytest.raises(RuntimeError, match="programming defect"):
+        ar.auto_round(tmp_path, discover_days=discover,
+                      run_clips=lambda cids: pytest.fail("must not hide an unexpected failure"), upload=False)

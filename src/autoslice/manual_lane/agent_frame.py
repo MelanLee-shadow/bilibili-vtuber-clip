@@ -12,8 +12,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
-from typing import Any
+import threading
+import weakref
+from collections.abc import Callable, Sequence
+from concurrent.futures import Future
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, TypedDict
 
 from . import step4_other_voices as ov
 from .runner import Ctx
@@ -24,7 +29,16 @@ SCRIPT = REMOTE_TOOLS / "look_at_frames.py"
 PURPOSE = "subtitle-frame"
 MAX_FRAMES = 3
 MAX_QUESTION = 200
-NOTE = "画面读数是视觉模型看图后的描述，也会看错：只是证据。seen 为 false 表示画面上看不出，不算正反证据；与各来源的音对不上就不套。"
+NOTE = "画面读数来自文字识别或视觉模型，也会看错：只是证据。seen 为 false 表示画面上看不出，不算正反证据；与各来源的音对不上就不套。"
+
+
+class TextRead(TypedDict):
+    roi: list[float]
+    anchors: list[str]
+
+
+class TextFrameRequest(ov.FrameRequest):
+    read_text: TextRead
 
 
 def _times(req: dict[str, Any], cut_len: float) -> list[float]:
@@ -36,23 +50,75 @@ def _times(req: dict[str, Any], cut_len: float) -> list[float]:
     return [round(float(t), 2) for t in raw]
 
 
+def _question(req: dict[str, Any]) -> tuple[str, TextRead | None]:
+    if "read_text" not in req:
+        question = req.get("question")
+        if not isinstance(question, str) or not question.strip() or len(question) > MAX_QUESTION:
+            raise ValueError(f"frame needs a question about the picture (at most {MAX_QUESTION} characters)")
+        return question.strip(), None
+    spec = req["read_text"]
+    if "question" in req or not isinstance(spec, dict) or spec.keys() != {"roi", "anchors"}:
+        raise ValueError("frame read_text needs roi and anchors, without a separate question")
+    roi, anchors = spec["roi"], spec["anchors"]
+    if (not isinstance(roi, list) or len(roi) != 4 or any(type(x) not in (int, float) or not 0 <= x <= 1 for x in roi)
+            or not (roi[0] < roi[2] and roi[1] < roi[3]) or (roi[2] - roi[0]) * (roi[3] - roi[1]) > .5):
+        raise ValueError("frame read_text roi must select a bounded region of the full frame")
+    if (not isinstance(anchors, list) or not 1 <= len(anchors) <= 4
+            or any(not isinstance(x, str) or len(x) > 32 or sum(c.isalnum() for c in x) < 2
+                   or any(c in x for c in "\r\n") for x in anchors)):
+        raise ValueError("frame read_text needs 1–4 short visible text anchors")
+    return f"在画面区域 {roi} 原样读含锚点 {anchors} 的一行字", {"roi": roi, "anchors": [x.strip() for x in anchors]}
+
+
+_LOCK = threading.Lock()
+_CLIP_LOCKS: weakref.WeakValueDictionary[Path, threading.Lock] = weakref.WeakValueDictionary()
+_IN_FLIGHT: dict[tuple[Path, str], Future[ov.Readings]] = {}
+
+
+def _shared_read(ctx: Ctx, key: str, frames: Sequence[ov.FrameRequest], question: str) -> ov.Readings:
+    slot = (ctx.clip_dir.resolve(), key)
+    with _LOCK:
+        existing = _IN_FLIGHT.get(slot)
+        if existing is None:
+            future: Future[ov.Readings] = Future()
+            _IN_FLIGHT[slot] = future
+            clip_lock = _CLIP_LOCKS.setdefault(slot[0], threading.Lock())
+    if existing is not None:
+        return replace(existing.result(), calls=[])
+    try:
+        # Different questions in this clip upload into the same remote tools directory.
+        with clip_lock:
+            got = ov.read_frames(ctx, f"look-{key}", frames, script=SCRIPT, question=question, purpose=PURPOSE)
+        future.set_result(got)
+        return got
+    except BaseException as exc:
+        future.set_exception(exc)
+        raise
+    finally:
+        with _LOCK:
+            del _IN_FLIGHT[slot]
+
+
 def look(ctx: Ctx, req: dict[str, Any], cut_len: float, tag: str, pay: Callable[[dict[str, Any]], object]) -> dict[str, Any]:
-    question = req.get("question")
-    if not isinstance(question, str) or not question.strip() or len(question) > MAX_QUESTION:
-        raise ValueError(f"frame needs a question about the picture (at most {MAX_QUESTION} characters)")
+    del tag  # the caller's pass label has no bearing on a picture reading
+    question, spec = _question(req)
     times = _times(req, cut_len)
-    key = hashlib.sha256(json.dumps([question.strip(), times], ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
-    got = ov.read_frames(ctx, f"look{tag}-{key}", [{"id": f"f{i}", "t": t} for i, t in enumerate(times)],
-                         script=SCRIPT, question=question.strip(), purpose=PURPOSE)
+    frames: Sequence[ov.FrameRequest]
+    if spec is None:
+        frames = [{"id": f"f{i}", "t": t} for i, t in enumerate(times)]
+    else:
+        frames = [TextFrameRequest(id=f"f{i}", t=t, read_text=spec) for i, t in enumerate(times)]
+    material = [question, times] if spec is None else [question, times, spec]
+    key = hashlib.sha256(json.dumps(material, ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
+    got = _shared_read(ctx, key, frames, question)
     for call in got.calls:
         pay(dict(call))
     spent = {"cpa": list(got.calls)} if got.calls else {}
     if got.error:       # unknown, not absent; what it cost is still counted (unless both vision routes are unavailable)
         raise_if_vision_unavailable(got.error)
-        return {"question": question.strip(), "error": f"读取失败，结果未知（不是没有）：{got.error}"[:400], **spent}
-    frames = [{"t": f["t"], **({"seen": f.get("seen"), "answer": f.get("answer")} if f["ok"] else {"error": f.get("error")})}
-              for f in got.frames]
-    return {"question": question.strip(), "frames": frames, "note": NOTE, **spent}
+        return {"question": question, "error": f"读取失败，结果未知（不是没有）：{got.error}"[:400], **spent}
+    rendered = [{k: v for k, v in f.items() if k in ("t", "seen", "answer", "error", "source")} for f in got.frames]
+    return {"question": question, "frames": rendered, "note": NOTE, **spent}
 
 
 def paid(request: object, result: object) -> list[dict[str, Any]]:

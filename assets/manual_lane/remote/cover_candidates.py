@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """cover_candidates.py JOB.json
-
 Step 6 cover candidates on OCI3 (70-cover, lidousha-title-cover skill section 6): the same cover lines on 2-4
 feasible pictures, each rendered by the skill's render_cover.py and read once by CPA vision; the caller scores them
 with the repo's title_cover_candidates rules and keeps the best.
-
 - screenshot: the picked live frame (danmaku blurred), as before.
 - emote: an official emote of the host (the repo's keyword pick, chosen by the caller) over the live frame, the
   guest as a crop of the same frame (skill: stream_frame, cutout none), the audience's sticker when the story is about the audience.
@@ -13,12 +11,10 @@ with the repo's title_cover_candidates rules and keeps the best.
   two equal participants of a collaboration (job "peers", U158) stand the same size instead (peer_layers).
 - ai_sticker: a chibi sticker of this moment from a crop of the host (skill "sticker" prompt), with the guest's figure
   from the cut-out (found by its alpha columns: a generated image does not keep the frame's positions).
-
 Image generation goes through the repo's CPA image-edit adapter (cover_generation._call_cpa_image_edit: gpt-image-2.5
 first, gpt-image-2 only when 2.5 is explicitly unavailable).  A generated image whose request (prompt and reference
 bytes) is unchanged is reused, not asked again.  Every paid request is listed in OUT/result.json "calls".
 Runs under the root wrapper that loads cpa.env (CPA_BASE_URL / CPA_API_KEY); the key is never printed or written.
-
 Composition: each route's candidate is made in the first composition template of the channel's table that fits
 (cover_compose.py; job "layouts", "template_history", "template_session_history"); OUT/result.json "layouts".
 
@@ -86,6 +82,8 @@ def generate(job, kind, prompt, reference, out_path, canvas=None):
                 GENERATIONS[kind] = {"model": requested_model(out_path + ".request.json"),
                                      "reported_model": reported_model(out_path + ".response.json"), "reused": True}
                 return {"status": "REUSED", "output_path": out_path}
+    if job.get("layout_reuse_only"):
+        return {"status": "FAILED", "reason_code": "LAYOUT_IMAGE_BUDGET_EXHAUSTED"}
     sys.path.insert(0, job["repo"])
     from pathlib import Path
 
@@ -371,13 +369,15 @@ def face_safe_order(layers, faces, order, renderer):
 def peer_layers(host, guest, renderer, host_side, face_px, floor_px, top_min=PEER_FACE_TOP_MIN):
     """`top_min`: the face top the punchline's floor size needs (never above the old PEER_FACE_TOP_MIN)."""
     top_min = max(PEER_FACE_TOP_MIN, top_min or 0)
-    try:
-        return _peer_layers(host, guest, renderer, host_side, (face_px, floor_px + 10), top_min)
-    except ValueError as exc:
-        if not isinstance(guest, list) or len(guest) < 2 or str(exc) not in (
-                "PEER_LAYERS_DO_NOT_FIT", "PEER_FACES_OVERLAP", "PEER_FACES_OCCLUDED"):
-            raise
-        return _peer_layers(host, guest, renderer, host_side, (floor_px,), top_min)
+    failure = None
+    for size in dict.fromkeys((face_px, floor_px + 10, floor_px, *range(floor_px - 20, 1, -20), 1)):
+        try:
+            return _peer_layers(host, guest, renderer, host_side, (size,), top_min)
+        except ValueError as exc:
+            if str(exc) not in ("PEER_LAYERS_DO_NOT_FIT", "PEER_FACES_OVERLAP", "PEER_FACES_OCCLUDED"):
+                raise
+            failure = exc
+    raise failure
 
 
 def _margin_layers(people, face_px, margin, top_min, many, renderer):
@@ -585,7 +585,7 @@ class Run:
         os.makedirs(self.out, exist_ok=True)
         self.rules = job["rules"]                     # lane_rules `cover`, read by the caller (numbers and their sources there)
         self.face_px = round(self.rules["face_target_frac"] * 1080)
-        self.floor_px = round(self.rules["face_floor_frac"] * 1080)     # the one 25 % floor (lane_rules cover.face_floor_frac)
+        self.floor_px = round(self.rules["face_floor_frac"] * 1080)     # preferred face size (lane_rules cover.face_floor_frac)
         self.plans, self.column = {}, layout.Composition(job, self.rules)   # route -> its crop and text plans; the template
         self.table, self.layouts, self.rows = cover_compose.load(job), {}, []   # the templates; route -> its selection; rows
         self.renderer = fast_text.fast_renderer(load(job["renderer"], "render_cover"))
@@ -640,7 +640,7 @@ class Run:
 
         face, top, self.game_screen = found_by_most(self.job, "locate-screenshot-head", question,
                                                     [(self.frame, w)], self.out, reading) or (None, None, False)
-        self._frame_head = face, top
+        self._frame_head = side_shot.both_readings(self.job, face), top
         return self._frame_head
 
     def text_ink(self, spec):
@@ -681,7 +681,7 @@ class Run:
         spec = side_shot.read_frame_spec(job)
         # the text keeps clear of the faces actually in this frame (the caller's face box is only a default)
         hf, head_top = self.head()
-        if hf is None and self.pack and self.game_screen and (self.column.template or {}).get("pack_layout") in ("portraits", "stacked"):
+        if hf is None and self.pack and self.game_screen and (self.column.template or {}).get("pack_layout") in ("portraits", "stacked", "split"):
             return pack.game_host(self, spec)
         if hf is None:                          # a cover of her without her face is not made
             return self.fail("screenshot", "HOST_FACE_NOT_FOUND")
@@ -691,14 +691,15 @@ class Run:
         if not self.guest_boxes:            # a solo frame: framed as the template says (cover_side)
             side_shot.solo(self, spec, hf, head_top, clock)
         else:
-            crop = side_shot.frame_window(spec, spec["crop"], hf, head_top, self.rules, [*self.guest_boxes, *(spec.get("keep") or [])])
+            kept = cover_compose.cover_capacity.face_text_zones(hf, [gf], [*self.guest_boxes, *(spec.get("keep") or [])])[1]
+            crop = side_shot.frame_window(spec, spec["crop"], hf, head_top, self.rules, kept,
+                                          avoid_people=side_shot.others(job, kept))
             crop_mod.apply_crop(spec, crop)
             spec.update(self.column.text("screenshot", self.lines))
         if (dead := dead_panel.widest_dead_block(frame, spec.get("crop"), self.rules)) >= self.rules["dead_panel_max_frac"]:
-            return self.fail("screenshot", f"SCREENSHOT_DEAD_PANEL: 画面里有一整块死黑（占 {dead:.0%}）")
+            self.plans.setdefault("screenshot", {})["dead_panel_frac"] = dead
         guest_measured = frame_face(gf, spec["crop"]) if gf else None
-        spec["face"] = protect([frame_face(hf, spec["crop"]), guest_measured])
-        spec["keep"] = list(spec.get("keep") or []) + ([guest_measured] if guest_measured else [])
+        spec["face"], spec["keep"], spec["free_text_zones"] = cover_compose.cover_capacity.face_text_zones(frame_face(hf, spec["crop"]), [guest_measured], spec.get("keep") or [])
         self.specs.append(("screenshot", spec, "本片直播截图，文字直接叠在画面上", None,
                            {"kind": "picture", "src": frame, "face": hf}, guest_measured))
 
@@ -715,7 +716,8 @@ class Run:
         with Image.open(frame) as im:
             initial = [0, 0, im.width]
         # A missing live face leaves the frame whole. The emote supplies the expression.
-        crop = (side_shot.frame_window(source, initial, source_face, head_top, self.rules, self.guest_boxes)
+        crop = (side_shot.frame_window(source, initial, source_face, head_top, self.rules, self.guest_boxes,
+                                       avoid_people=side_shot.others(job, self.guest_boxes))
                 if source_face else initial)
         visible = [frame_face(b, crop) for b in [source_face, *self.guest_boxes] if b]
         source.update(frame=frame, crop=crop)
@@ -794,7 +796,7 @@ class Run:
         if "cutout" in self.routes:
             self.specs.append(("cutout", {"id": "cutout", "frame": self.frame, "stickers": stickers,
                                           **self.column.text("cutout", self.lines),
-                                          "face": face, "keep": keep}, note, None,
+                                          "face": face, "keep": keep, "free_text_zones": bool(guest_measured)}, note, None,
                                host_ref, guest_measured))
 
     def cutout_layers(self, people):
@@ -813,7 +815,7 @@ class Run:
             located_guest = guest_face(job, cut_png, out, "locate-guest-cutout", guest_fig) if self.peers else None
             if self.peers and inside(located, host_fig) and inside(located_guest, guest_fig):
                 self.guest_layer = {"src": cut_png, "cutout": "auto", "fig": guest_fig, "face": located_guest}
-                stickers, _, guest_measured, face = peer_layers(
+                stickers, face, guest_measured, _ = peer_layers(
                     {"src": cut_png, "cutout": "auto", "fig": host_fig, "face": located}, self.guest_layer, renderer,
                     self.host_side, self.face_px, self.floor_px, self.need_top())
                 return (stickers, face, [guest_measured],
@@ -864,7 +866,7 @@ class Run:
             person["face"] = face
         self.guest_layers = [p for i, p in enumerate(people) if i != host_index]
         try:
-            stickers, _, guest_faces, face = peer_layers(people[host_index], self.guest_layers, self.renderer, self.host_side,
+            stickers, face, guest_faces, _ = peer_layers(people[host_index], self.guest_layers, self.renderer, self.host_side,
                                                            self.face_px, self.floor_px)
         except ValueError as exc:
             self.group_failure = str(exc)
@@ -916,7 +918,7 @@ class Run:
             return
         guest_layer = self.guest_layer
         self.specs.append(("ai_sticker", {"id": "ai_sticker", "frame": self.frame, "stickers": stickers,
-                                          **self.column.text("ai_sticker", self.lines), "face": face, "keep": keep},
+                                          **self.column.text("ai_sticker", self.lines), "face": face, "keep": keep, "free_text_zones": bool(guest_measured)},
                            f"CPA 生图画的这一刻 Q 版贴纸当{crop_mod.HOST}" + ("，嘉宾为抠图层" if guest_layer and guest_layer["src"] == self.cut_png
                                                       else "，嘉宾为同一帧的截图层（未抠图）" if guest_layer else "")
                            + ("，两人同样大小" if guest_measured else ""), None, host_ref, guest_measured))
@@ -930,7 +932,7 @@ class Run:
             hf = host_face(self.job, sticker_png, self.out, name="locate-ai_sticker")
             if not hf:
                 raise ValueError("STICKER_HOST_FACE_UNAVAILABLE")
-            stickers, _, guests, face = peer_layers(
+            stickers, face, guests, _ = peer_layers(
                 {"src": sticker_png, "cutout": "auto", "fig": alpha_box(sticker_png, "auto", renderer), "face": hf},
                 self.guest_layers, renderer, self.host_side, self.face_px, self.floor_px, self.need_top())
             measured = guests if len(guests) > 1 else guests[0]
@@ -943,7 +945,7 @@ class Run:
             peer_guest = {"src": self.frame, "cutout": "none", "fig": half(self.guest_box), "face": gf} if gf else None
         hf = host_face(self.job, sticker_png, self.out, name="locate-ai_sticker") if self.peers and peer_guest else None
         if hf:
-            stickers, _, guest_measured, face = peer_layers(
+            stickers, face, guest_measured, _ = peer_layers(
                 {"src": sticker_png, "cutout": "auto", "fig": alpha_box(sticker_png, "auto", renderer), "face": hf},
                 peer_guest, renderer, self.host_side, self.face_px, self.floor_px, self.need_top())
             self.guest_layer = peer_guest
@@ -966,6 +968,8 @@ class Run:
         if route in ("cutout", "ai_sticker") and spec.get("frame") == self.frame and job.get("screenshot_spec"):
             source = side_shot.read_frame_spec(job)
             spec["blur_src"] = [*source.get("blur_src", []), *source.get("blur", [])]
+            if "crop" not in spec and (window := side_shot.background_window(job, self.frame)):
+                spec["crop"] = window
         if job.get("style_id"):                # an explicit pin only (skill: spec style_id); the lane sends none
             spec["style_id"] = job["style_id"]
         uses = {"cutout": ["cutout"], "ai_sticker": ["ai_sticker", "cutout"]}.get(route, [])

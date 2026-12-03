@@ -1,6 +1,6 @@
 """Step 6 puts each round's checked candidates in the channel owner's order of taste (title_pick) before the fact judge
 sees any of them: the ranking, not the model's own recommendation, decides which candidate is judged first and which one
-is kept; a candidate ending on the editor's own remark goes to the back; a first-ranked candidate predicted 差 is
+is kept; style labels remain advice; a first-ranked candidate predicted 差 is
 rewritten, not judged; a ranking that cannot be had never fails the step.  Every case runs on fakes."""
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ def test_the_ranking_decides_which_candidate_is_judged_first_and_which_is_kept(t
     assert record["candidates"][2]["pick"] == {"rank": 1, "grade": "很不错", "why": "x", "editor_tail": False}
     assert record["pick_calls"] == [{"call_id": "title-pick-r0", "fell_back": False, "reason": "",
                                      "first": f"【李豆沙】{BODIES[2]}", "first_grade": "很不错", "filtered": 0}]
-    assert "按频道主口味排序：第一 【李豆沙】" + BODIES[2] + "（预测 很不错）；筛掉自拟评语收尾 0 条（第 1 轮）" in picked[2]
+    assert "按频道主口味排序：第一 【李豆沙】" + BODIES[2] + "（预测 很不错）；保留整体排序，研究标签与悬念只作建议（第 1 轮）" in picked[2]
 
 
 def test_the_ranking_prompt_has_the_corpus_without_this_clip_the_main_line_and_the_numbered_candidates(tmp_path):
@@ -78,13 +78,14 @@ def test_the_ranking_prompt_has_the_corpus_without_this_clip_the_main_line_and_t
     assert prompt.count("### 片 ") == len(clips) - 1 and clip["owner_comment"] not in prompt    # the corpus grows
     assert ("这段讲的是：李豆沙讲了她的主线\n这条片值得当标题的几下（排在前面的更该被看到；标〔选片点出〕的是选片时认出的那一下）："
             "1. [李豆沙] “我才不买呢，顶多买一点”（第 3 句）——她先嘴硬，接着自己拆台〔选片点出〕；2. ") in prompt
-    assert "候选（序号从 0 起；〔第N下〕是这条写在上面第几下上）：\n" + "\n".join(f"{i} 〔第1下〕【李豆沙】{b}" for i, b in enumerate(BODIES)) + "\n" in prompt
+    assert "〔同稿组N〕相同的是同一初稿的不同版本" in prompt
+    assert "\n".join(f"{i} 〔第1下〕〔同稿组{i + 1}〕【李豆沙】{b}" for i, b in enumerate(BODIES)) + "\n" in prompt
 
 
 def test_the_ranking_is_asked_at_the_judge_tier():
     from src.autoslice.manual_lane.step_io import _effort_of
 
-    assert _effort_of("title-pick")[0] == "high"
+    assert _effort_of("title-pick")[0] == "medium"
 
 
 def test_an_order_with_repeats_missing_and_out_of_range_entries_is_mended(tmp_path):
@@ -99,7 +100,9 @@ def test_a_candidate_that_failed_its_checks_is_not_ranked_and_does_not_shift_the
     ctx, cpa, picked = _run(tmp_path, [_answer(*cands, recommended=0)], pick=[pick_answer([1, 0])])
     assert not isinstance(picked, StepOutcome) and picked[0] == f"【李豆沙】{BODIES[2]}"
     prompt = cpa.prompts[cpa.calls.index("title-pick-r0")]
-    assert f"0 〔第1下〕【李豆沙】{BODIES[1]}\n1 〔第1下〕【李豆沙】{BODIES[2]}\n" in prompt and BODIES[0] not in prompt
+    # Display indices are compact after filtering; source-family IDs still identify the original drafts.
+    assert f"0 〔第1下〕〔同稿组2〕【李豆沙】{BODIES[1]}\n1 〔第1下〕〔同稿组3〕【李豆沙】{BODIES[2]}\n" in prompt
+    assert BODIES[0] not in prompt
     assert [("pick" in c) for c in _record(ctx)["candidates"]] == [False, True, True]
 
 
@@ -144,25 +147,25 @@ def test_the_filter_uses_the_last_non_empty_clause_and_only_letters_digits_and_h
     assert title_pick.editor_tail("她破防了，熊猫头！！！", "什么熊猫头啊") is False        # it was said
 
 
-def test_a_candidate_ending_on_the_editors_remark_goes_to_the_back_even_if_ranked_first(tmp_path):
+def test_a_possible_editor_tail_does_not_override_the_contextual_ranking(tmp_path):
     bodies = ["她半分钟后真的破防了，熊猫头傻眼了", BODIES[1], BODIES[2]]
     ctx, cpa, picked = _run(tmp_path, [_answer(*map(_cand, bodies), recommended=0)],
                             pick=[pick_answer([0, 2, 1], {0: "很不错", 2: "还可以", 1: "一般"})])
     assert not isinstance(picked, StepOutcome), picked
-    assert picked[0] == f"【李豆沙】{bodies[2]}"
+    assert picked[0] == f"【李豆沙】{bodies[0]}"
     record = _record(ctx)
-    assert [(c["pick"]["rank"], c["pick"]["editor_tail"]) for c in record["candidates"]] == [(3, True), (2, False),
-                                                                                           (1, False)]
-    assert record["pick_calls"][0]["filtered"] == 1
-    assert "按频道主口味排序：第一 【李豆沙】" + bodies[2] + "（预测 还可以）；筛掉自拟评语收尾 1 条（第 1 轮）" in picked[2]
+    assert [(c["pick"]["rank"], c["pick"]["editor_tail"]) for c in record["candidates"]] == [(1, True), (3, False),
+                                                                                           (2, False)]
+    assert record["pick_calls"][0]["filtered"] == 0
+    assert not title_pick.predicted_bad(record["candidates"][0]["pick"])
 
 
-def test_when_every_candidate_would_be_filtered_none_is_filtered(tmp_path):
+def test_tail_observations_remain_true_without_filtering_any_candidate(tmp_path):
     bodies = ["她破防了，熊猫头傻眼了", "她破防了，李姐你太离谱了吧", "她破防了，小李服了"]
     ctx, _cpa, picked = _run(tmp_path, [_answer(*map(_cand, bodies))], pick=[pick_answer([2, 0, 1])])
     assert not isinstance(picked, StepOutcome) and picked[0] == f"【李豆沙】{bodies[2]}"
     record = _record(ctx)
-    assert all(c["pick"]["editor_tail"] is False for c in record["candidates"])
+    assert all(c["pick"]["editor_tail"] is True for c in record["candidates"])
     assert record["pick_calls"][0]["filtered"] == 0
 
 
@@ -291,21 +294,22 @@ def test_a_default_fake_ranking_keeps_the_original_order_and_predicts_ok_for_all
 def test_the_ranking_call_is_logged_among_the_cpa_calls_with_its_tier(tmp_path):
     _ctx, _cpa, picked = _run(tmp_path, [_answer(*map(_cand, BODIES))])
     rows = [c for c in picked[3] if c["call_id"].startswith("title-pick")]
-    assert [(c["call_id"], c["effort"]) for c in rows] == [("title-pick-r0", "high")]
+    assert [(c["call_id"], c["effort"]) for c in rows] == [("title-pick-r0", "medium")]
 
 
-def test_what_the_research_measured_goes_before_taste_and_a_failing_first_is_rewritten(tmp_path):
-    """维护者: the titles are judged by the channel's title research, not by how smoothly they read.  A candidate
-    the ranking says fails a research item (people named, voice, setup) goes behind those that fail none, whatever its
-    grade; when even the first fails one, the round is rewritten with the reason."""
+def test_research_labels_do_not_reverse_the_overall_choice_or_prevent_its_fact_check(tmp_path):
+    """Observational labels can disagree with a good overall choice; they must not become a hidden veto."""
     answer = json.loads(pick_answer([1, 0, 2], {1: "很不错", 0: "还可以", 2: "一般"}))
     answer["predicted"][1]["research"] = {"named": False, "voice": True, "setup": True}
     ctx, cpa, picked = _run(tmp_path, [_answer(*map(_cand, BODIES))], pick=[json.dumps(answer, ensure_ascii=False)])
     record = _record(ctx)
-    assert [c["pick"]["rank"] for c in record["candidates"]] == [1, 3, 2]          # 1 was first by taste, now last
+    assert [c["pick"]["rank"] for c in record["candidates"]] == [2, 1, 3]
     assert record["candidates"][1]["pick"]["research_fail"] == ["named"]
     assert "research_fail" not in record["candidates"][0]["pick"]
-    assert record["chosen"]["title"] == record["candidates"][0]["title"]
+    assert record["chosen"]["title"] == record["candidates"][1]["title"]
+    assert not title_pick.predicted_bad(record["candidates"][1]["pick"])
+    assert cpa.calls.count("title") == 1
+    assert BODIES[1] in _judged_titles(cpa)[0]
     item = record["candidates"][1]["pick"]
     assert "认不出这句话是谁对谁说的" in title_pick.feedback_line(item)
     assert title_pick.research_fail({"research": {"setup": False, "voice": False}}) == ["voice", "setup"]

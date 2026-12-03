@@ -1,4 +1,4 @@
-"""Step 6 cover: the guests of a collaboration on the cover (70-cover 「联动嘉宾」; owner on a collaboration
+"""Step 6 cover: the guests of a collaboration on the cover (70-cover-layout 「联动嘉宾」; owner on a collaboration
 whose covers showed only the host: 联动的其他人也能上封面最好; 11-02, the channel's request).
 
 In a collaboration where each streamer broadcasts from her own room the host's frame never shows the others, and the

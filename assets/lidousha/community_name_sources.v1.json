@@ -18,7 +18,7 @@
   "max_runtime_seconds": 2400,
   "lookback_days": 730,
   "max_evidence_per_mapping": 64,
-  "query_suffixes": ["", " 切片"],
+  "query_suffixes": ["", " 切片", " CP"],
   "query_orders": ["pubdate", "totalrank", "click"],
   "reviewed_relations": [
     {

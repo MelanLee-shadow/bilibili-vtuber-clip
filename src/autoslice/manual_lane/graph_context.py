@@ -38,7 +38,7 @@ CLUES_HEAD = ("未核实的线索（仅供理解：爬虫从网页收集、尚�
 KIND = {"person": "人物", "group": "团体", "project": "企划", "event": "事件", "term": "词条", "work": "作品",
         "character": "角色", "game": "游戏", "community": "社群"}
 RELATION = {"member_of": "隶属于", "founded": "创立了", "participates_in": "参与了", "fan_name_of": "是粉丝名，属于",
-            "character_of": "是角色，出自", "related_to": "相关于"}
+            "character_of": "是角色，出自", "related_to": "相关于", "pairing_of": "是CP名，成员有"}
 STATUS_TEXT = {COMBINED: "仓库图加运行时候选", REPO_ONLY: "只用仓库图", NONE: "没有用图"}
 CLUES_PER_ENTITY = 4             # candidate edge clues kept per entity, separate from accepted neighbours_per_entity
 CLUES_PER_CLIP = 10              # candidate clue lines kept per clip, separate from accepted lines_per_clip

@@ -7,8 +7,8 @@ numbers; `place_solo` applies it to one real picture (a drawn sticker, a cut-out
 measured in that picture.  No guessed face fractions: a picture without a measured face is not laid out (the caller
 records the route as unmakeable).
 
-The order in which the three wishes give way to each other is lane_rules `cover.layout_order` (with its source): the
-face never goes under the veto floor, then the punchline floor, then the face target.
+The order in which the three wishes give way to each other is lane_rules `cover.layout_order` (with its source).
+Face size is a ranking preference; the renderer separately enforces readable text and clear faces.
 """
 import math
 
@@ -43,7 +43,7 @@ def solve(ft, fb, rules, need_top, pad=0, face_frac=None, face_top=None):
     floor = round(rules["face_floor_frac"] * FRAME_H)
     want = need_top if need_top is not None else rules["face_top_default_px"]
     best = None
-    tops = (range(rules["face_top_min_px"], FRAME_H - floor, 2) if face_top is None else
+    tops = (range(rules["face_top_min_px"], FRAME_H - 1, 2) if face_top is None else
             range(max(2, round(face_top)), max(3, round(face_top) + 1 + round(0.12 * FRAME_H)), 2))
     for top in tops:
         h, fh, limit = _evaluate(top, ft, fb, rules, pad, face_frac)
@@ -76,9 +76,7 @@ def place_solo(layer, face, renderer, rules, need_top, host_side, centre_frac=No
     """One person's picture placed by the measured face.  `layer`: {src, cutout, crop?} (crop: the region of the source
     kept); `face`: the face box in the source picture's pixels.  Returns (sticker dict, face box in cover pixels, plan);
     raises ValueError("HOST_FACE_OUTSIDE_FIGURE") when the face is not inside the person's alpha box (the picture shows
-    no face, e.g. only legs), and ValueError("FIGURE_CUT_ENDS_ABOVE_FRAME_BOTTOM") when the picture cuts the figure
-    flat at its bottom (an emote cut at the waist, a cut-out cut by the frame) and the placement leaves that cut inside
-    the canvas (a face placed high and small by a composition template: the template is then passed over).  `centre_frac`: where the face centre goes, when the cover has another main layer or the
+    no face, e.g. only legs). A flat bottom edge left inside the canvas is recorded for ranking. `centre_frac`: where the face centre goes, when the cover has another main layer or the
     composition template says; `face_frac`, `face_top`: the template's face height and face top (solve)."""
     from PIL import Image
 
@@ -120,8 +118,8 @@ def place_solo(layer, face, renderer, rules, need_top, host_side, centre_frac=No
                "measure_outline": True}
     if "outline" in layer or bleed or flush:
         sticker["outline"] = 0 if bleed or flush else layer["outline"]
-    if cut_bottom and max(0, y) + pad + h < FRAME_H:  # the bottom cut would stand inside the canvas, a straight edge across her
-        raise ValueError("FIGURE_CUT_ENDS_ABOVE_FRAME_BOTTOM")
+    if cut_bottom and max(0, y) + pad + h < FRAME_H:
+        plan["bottom_cut"] = "INSIDE_CANVAS"
     box = [round(x + pad + fx0), round(max(0, y) + pad + ft * h), round(x + pad + fx1), round(max(0, y) + pad + fb * h)]
     plan.update(width=w, layer_xy=[x, max(0, y)], face=box, face_px=box[3] - box[1])
     if flush:

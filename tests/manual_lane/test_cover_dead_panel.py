@@ -60,5 +60,6 @@ def test_the_cover_tool_asks_the_dead_panel_check_before_it_lays_out_a_screensho
     source = (Path(si.REMOTE_TOOLS) / "cover_candidates.py").read_text(encoding="utf-8")
     start = source.index("    def screenshot(self):")
     body = source[start:source.index("    def emote(self, emote):", start)]
-    assert "dead_panel.widest_dead_block" in body and "SCREENSHOT_DEAD_PANEL" in body
-    assert body.index("SCREENSHOT_DEAD_PANEL") < body.index('self.specs.append(("screenshot"')
+    assert "dead_panel.widest_dead_block" in body and "dead_panel_frac" in body
+    assert body.index("dead_panel_frac") < body.index('self.specs.append(("screenshot"')
+    assert 'return self.fail("screenshot", f"SCREENSHOT_DEAD_PANEL' not in body

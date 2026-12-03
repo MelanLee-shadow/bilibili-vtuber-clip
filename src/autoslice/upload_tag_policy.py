@@ -122,6 +122,7 @@ def load_upload_tag_policy(path: Path) -> UploadTagPolicy:
         circle = _mapping(json.loads(CIRCLE_TERMS.read_text(encoding="utf-8")), label="circle term rules")
         _strict_keys(circle, label="circle term rules", required={"term_rules"})
         rules = (*rules, *_parse_term_rules(circle.get("term_rules"), label="circle term_rules"))
+    rules = (*rules, *_pairing_rules(path.parent, _string_list(root.get("base_tags"), label="base_tags")))
     important_content_ips = _parse_term_rules(
         root.get("important_content_ips"), label="important_content_ips"
     )
@@ -251,6 +252,30 @@ def _parse_term_rules(value: object, *, label: str) -> tuple[TermRule, ...]:
     names = [rule.name for rule in rules]
     if len(names) != len(set(names)):
         raise UploadTagPolicyError(f"{label} must not repeat rule names")
+    return tuple(rules)
+
+
+def _pairing_rules(profile_root: Path, base_tags: Sequence[str]) -> tuple[TermRule, ...]:
+    """A CP / group name of the channel's knowledge graph (an accepted node with `pairing_of` edges) names its
+    members, so it emits each member's upload tag the way that member's own name would (U602: one definition of a
+    CP name, read alike by captions, titles and tags).  Members whose tag is a base tag (the host) add nothing."""
+    from src.autoslice.knowledge_graph import NODES_FILE, load_graph
+
+    if not (profile_root / NODES_FILE).is_file():
+        return ()
+    graph = load_graph(profile_root)
+    base = {tag.casefold() for tag in base_tags}
+    rules = []
+    for node in graph.nodes.values():
+        if node.status != "accepted":
+            continue
+        members = [other for edge, other in graph.neighbors(node.id, types=("pairing_of",)) if edge.from_id == node.id]
+        tags = tuple(dict.fromkeys(m.names["tag"] for m in members if m.names.get("tag")
+                                   and m.names["tag"].casefold() not in base))
+        if tags:
+            rules.append(TermRule(name=f"pairing:{node.names['display']}", tags=tags,
+                                  patterns=(re.escape(graph.name(node.id, "subtitle")),),
+                                  note="knowledge graph pairing_of: the CP name tags its members"))
     return tuple(rules)
 
 

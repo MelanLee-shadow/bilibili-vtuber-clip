@@ -65,8 +65,6 @@ def test_cpa_may_answer_that_the_session_holds_no_compilation():
     (_answer((1, 0, 3)), "COMPILATION_CUE_UNKNOWN"),
     (_answer((3, 1, 2)), "COMPILATION_SEGMENT_UNKNOWN"),
     (_answer((1, 9, 4)), "COMPILATION_CUE_ORDER"),
-    (_answer((1, 3, 6), (2, 1, 2), (1, 6, 8)), "COMPILATION_OVERLAP"),
-    (_answer((1, 4, 6), (1, 4, 6)), "COMPILATION_OVERLAP"),
     ('{"compilation": "yes"}', "COMPILATION_ANSWER_SHAPE"),
     (_answer(), "COMPILATION_ANSWER_SHAPE"),                                  # true with nothing chosen
     (_answer((1, 1, 2), hook=""), "COMPILATION_ANSWER_SHAPE"),
@@ -82,6 +80,40 @@ def test_an_answer_the_code_cannot_use_is_refused_with_its_original_reason(text,
 
 def test_touching_intervals_are_not_an_overlap():
     assert len(_parse(_answer((1, 3, 5), (1, 6, 8))).segments) == 2
+
+
+def _rows(selection):
+    return [(s["segment"], s["start_cue"], s["end_cue"]) for s in selection.segments]
+
+
+# discover joined three groups whose members share lines (members' own first/last cue, broadcast order);
+# every one stopped on COMPILATION_OVERLAP and stayed stopped, since the grouping answer is kept and reused
+@pytest.mark.parametrize("cues,members,union", [
+    (647, [(269, 294), (277, 308)], (269, 308)),                     # 12-00-37: semantictalk_895910_977680_12021200_m
+    (647, [(455, 564), (545, 630)], (455, 630)),                     # 12-00-37: semantictalk_1533470_1748520_12021200_m
+    (647, [(455, 564), (545, 630), (574, 647)], (455, 647)),         # the same, with its third member (now within 10 min)
+    (728, [(325, 435), (401, 501)], (325, 501)),                     # 13-00-46: semantictalk_926880_1175880_12021300_m
+])
+def test_members_that_share_lines_are_cut_once_as_their_union(cues, members, union):
+    chosen = comp.parse_selection(_answer(*[(1, a, b) for a, b in members]), [_cues(cues)])
+    assert _rows(chosen) == [(1, *union)]
+    assert chosen.segments[0]["why"] == "；".join(f"w{i}" for i in range(len(members)))
+
+
+def test_a_shared_stretch_in_any_order_becomes_one_union_where_its_first_row_stood():
+    # CPA's own order, another recording between, a row inside another, a row that bridges two earlier ones
+    assert _rows(_parse(_answer((1, 3, 6), (2, 1, 2), (1, 6, 8)))) == [(1, 3, 8), (2, 1, 2)]
+    assert _rows(_parse(_answer((1, 4, 6), (1, 4, 6)))) == [(1, 4, 6)]
+    assert _rows(_parse(_answer((2, 9, 12), (1, 1, 3), (1, 7, 9), (2, 1, 2), (1, 2, 8)))) == [(2, 9, 12), (1, 1, 9), (2, 1, 2)]
+    assert _rows(_parse(_answer((1, 10, 12), (1, 2, 11)))) == [(1, 2, 12)]   # the union reaches back before the first row
+    same = _parse(json.dumps({"compilation": True, "hook": "h", "segments": [
+        {"segment": 1, "start_cue": 2, "end_cue": 5, "why": "同一句"}, {"segment": 1, "start_cue": 4, "end_cue": 6, "why": "同一句"}]}))
+    assert same.segments == ({"segment": 1, "start_cue": 2, "end_cue": 6, "why": "同一句"},)
+
+
+def test_cue_numbers_are_read_as_the_recordings_own_after_the_union():
+    gapped = [SrtCue(id=n, text="x", start_s=float(n), end_s=n + 0.5) for n in (3, 5, 8, 9, 13)]
+    assert _rows(comp.parse_selection(_answer((1, 5, 9), (1, 8, 13)), [gapped])) == [(1, 5, 13)]
 
 
 # ----- cut points ------------------------------------------------------------------------------------------------------
@@ -242,11 +274,26 @@ def test_a_session_that_is_not_a_compilation_cuts_nothing(tmp_path):
     assert cpa.calls == ["compilation-select"]
 
 
-def test_an_illegal_answer_stops_with_its_reason_before_any_media_work(tmp_path):
-    adapters, remote, _cpa = _adapters(tmp_path, [_answer((1, 5, 99))])
+def test_an_answer_the_code_cannot_use_is_asked_again_once_with_what_was_wrong(tmp_path):
+    adapters, remote, cpa = _adapters(tmp_path, [_answer((1, 5, 99)), _answer((1, 3, 6), (2, 9, 12))])
+    result = _run_compile(tmp_path, adapters)
+    assert cpa.calls == ["compilation-select", "compilation-select-again"]
+    assert "COMPILATION_CUE_UNKNOWN" in cpa.prompts[1] and cpa.prompts[0] in cpa.prompts[1]
+    assert [p["start_cue"] for p in result.manifest["pieces"]] == [3, 9]
+    kept = json.loads((tmp_path / "task/clips/comp/compilation/selection.json").read_text(encoding="utf-8"))
+    assert kept["answer"]["segments"][0]["end_cue"] == 6 and kept["cpa"]["call_id"] == "compilation-select-again"
+
+
+def test_an_illegal_answer_twice_stops_before_any_media_work_and_the_next_run_asks_again(tmp_path):
+    adapters, remote, cpa = _adapters(tmp_path, [_answer((1, 5, 99)), _answer((1, 1, 2), hook=""), _answer((1, 3, 6))])
     with pytest.raises(comp.CompilationError) as err:
         _run_compile(tmp_path, adapters)
-    assert err.value.code == "COMPILATION_CUE_UNKNOWN" and remote.scripts == []
+    assert err.value.code == "CPA_CALL_FAILED" and "hook` is empty" in err.value.detail and remote.scripts == []
+    assert not (tmp_path / "task/clips/comp/compilation/selection.json").exists()
+    # neither unusable answer was kept: the next run asks again and goes on with a usable answer
+    result = _run_compile(tmp_path, adapters)
+    assert cpa.calls == ["compilation-select", "compilation-select-again", "compilation-select--reply-2"]
+    assert [p["start_cue"] for p in result.manifest["pieces"]] == [3]
 
 
 def test_a_failed_cpa_call_is_reported_as_it_is(tmp_path):
@@ -364,7 +411,7 @@ def test_cli_compile_exits_three_when_cpa_says_no_compilation(tmp_path, monkeypa
 
 
 def test_cli_compile_reports_an_illegal_answer_as_an_error(tmp_path, monkeypatch, capsys):
-    adapters, _remote, _cpa = _adapters(tmp_path, [_answer((1, 9, 4))])
+    adapters, _remote, _cpa = _adapters(tmp_path, [_answer((1, 9, 4)), _answer((1, 9, 4))])     # asked again, same mistake
     _patch_cli(monkeypatch, adapters)
     assert cli.main(_cli_args(tmp_path)) == 2
     assert "COMPILATION_CUE_ORDER" in capsys.readouterr().out

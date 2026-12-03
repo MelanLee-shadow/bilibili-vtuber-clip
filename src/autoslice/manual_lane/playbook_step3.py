@@ -66,7 +66,7 @@ def _decision(doubt, row):
     decision_row = dict(row)
     if row.get('state') == 'UNRESOLVED' and row.get('drop') is True:
         decision_row.update(state='ADOPT', confidence='低')
-    return decided_doubt(doubt, doubt_policy.decide(decision_row, doubt['current'], maintained=False), row)
+    return playbook_vote.mark_doubt(decided_doubt(doubt, doubt_policy.decide(decision_row, doubt['current'], maintained=False), row), row)
 
 
 def _token_count(usage):
@@ -473,7 +473,7 @@ class _Agent:
         prompt = self.base_prompt + '\n此前代理和工具轨迹：\n' + json.dumps(self.trace['events'], ensure_ascii=False)
         self.trace['text_calls'] += 1
         self.event('cpa_dispatch', call_id=call_id)
-        call = _ask_cpa(self.ctx, call_id, prompt, purpose='subtitle-agent')   # the pipeline's own recovery tries
+        call = _ask_cpa(self.ctx, call_id, prompt, purpose='subtitle-agent', cache_key=f'vtuber-s3-{self.identity[:24]}')
         self.calls.append(call)
         self.trace['text_calls'] += call['requests'] - 1     # the cap counts every request actually made
         rejected = call.get('rejected_answers', [])
@@ -903,7 +903,7 @@ def run(ctx, *, bcut, jianying, clip, cut_len):
         if unfit or read_too_fast:
             raise ValueError(f'release would refuse the majority: unfit {unfit}, read_too_fast {read_too_fast}')
     except (ValueError, KeyError, TypeError) as exc:       # the majority cannot be laid out: the lead's own rows stand
-        rows, record['fallback_to_lead'] = done[record['lead']][1], str(exc)
+        rows, record['fallback_to_lead'] = playbook_vote.carry_conflicts(done[record['lead']][1], rows), str(exc)
     record['runs'] = [{'tag': agent.tag, 'status': agent.trace['status'], 'text_calls': agent.trace['text_calls'],
                        'listening_calls': agent.trace['listening_calls'], 'total_tokens': agent.trace['total_tokens'],
                        'refusal': agent.trace.get('refusal')} for agent in agents]

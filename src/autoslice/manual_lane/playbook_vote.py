@@ -2,9 +2,9 @@
 
 Measured on the deployed lane: the same version on the same clip writes 3-16 different characters from run to run, and
 of 75 places some run got wrong 55 were right in another run - a single run is partly luck.  The runs cut the clip
-into sentences differently, so they are compared as whole texts, letter by letter (punctuation and spaces aside):
-the run closest to the others is the lead and keeps its sentences and times; wherever most runs wrote the same other
-wording at a place, that wording is written into the lead's sentence.  Pure functions: no model, no files.
+into sentences differently, so they are compared as whole texts, letter by letter (punctuation and spaces aside).
+The lead keeps its sentences and times. Patches preserve paired fragments; supported name conflicts go to review,
+with different-sounding alternatives held for listening. Local name tables and pinyin supply the evidence.
 """
 
 from __future__ import annotations
@@ -12,12 +12,14 @@ from __future__ import annotations
 import copy
 import unicodedata
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from difflib import SequenceMatcher
 from typing import Any
 
 Row = dict[str, Any]
 MAX_PATCH = 12      # a longer difference is a sentence one run kept and another dropped, not a wording: left to the lead
+PAIRS = {"“": "”", "‘": "’", "「": "」", "『": "』", "《": "》", "〈": "〉", "（": "）", "【": "】",
+         "〔": "〕", "〖": "〗", "〘": "〙", "〚": "〛", "(": ")", "[": "]", "{": "}", "｛": "｝", '"': '"', "'": "'"}
 
 
 def letters(text: str) -> tuple[str, list[int]]:
@@ -44,11 +46,194 @@ def _replace(text: str, start: int, end: int, new: str) -> str | None:
     return text[:a] + new + text[b:]
 
 
+def _paired_fragments(text: str) -> list[str] | None:
+    """The complete nested paired fragments, in order, or None for mismatched punctuation."""
+    stack: list[tuple[str, int]] = []
+    fragments: list[tuple[int, str]] = []
+    closes = set(PAIRS.values())
+    for i, ch in enumerate(text):
+        if ch == "'" and i and text[i - 1].isascii() and text[i - 1].isalnum():
+            if (i + 1 < len(text) and text[i + 1].isascii() and text[i + 1].isalnum()) or not (stack and stack[-1][0] == "'"):
+                continue  # English contractions and possessives are apostrophes, not paired quotes
+        if stack and ch == stack[-1][0]:
+            _close, start = stack.pop()
+            fragments.append((start, text[start:i + 1]))
+        elif ch in PAIRS:
+            stack.append((PAIRS[ch], i))
+        elif ch in closes:
+            return None
+    return [fragment for _start, fragment in sorted(fragments)] if not stack else None
+
+
+def _near_name(a: str, b: str) -> bool:
+    """Compare equal-length names with the lane's sound keys or one same-rime syllable."""
+    from . import name_match
+    from .syllable_confusion import split_syllable
+
+    first, second = name_match.raw_pinyin(a), name_match.raw_pinyin(b)
+    if not first or not second or len(first) != len(second) or any(split_syllable(s) is None for s in (*first, *second)):
+        return False
+    if name_match.sound_key(a) == name_match.sound_key(b):
+        return True
+    different = [(x, y) for x, y in zip(first, second, strict=True) if x != y]
+    if len(different) != 1:
+        return False
+    left, right = (split_syllable(s) for s in different[0])
+    return bool(left and right and (left.medial, left.rime) == (right.medial, right.rime))
+
+
+def _known_names() -> set[str]:
+    """Existing person, roster, shared-name and canonical spelling surfaces, including CP names."""
+    from . import name_match, step3_text_classes
+
+    return {surface for name, aliases in name_match.entries() for surface in (name, *aliases)} | {
+        row["canonical"] for row in step3_text_classes.spelling_rows()}
+
+
+def _ordinary_variants(a: str, b: str, start: int, end: int) -> bool:
+    """A common-word subspan containing the disagreement prevents padded phrases hiding dictionary words."""
+    from .name_match import phrase_words
+
+    words = phrase_words()
+    return any(a[left:right] in words and b[left:right] in words
+               for left in range(start + 1) for right in range(max(end, left + 2), len(a) + 1))
+
+
+def _name_conflict(texts: Sequence[str], contexts: Sequence[Sequence[str]], starts: Sequence[int],
+                   start: int, end: int, new: str, witnesses: Sequence[tuple[str, list[int], int, int]], names: set[str]
+                   ) -> tuple[Row, set[int], tuple[int, int]] | None:
+    """Find a near-name replacement repeated in other cues; unknown names need stronger clip recurrence."""
+    from . import doubt_policy, name_match, spelling_doubts
+
+    text = "".join(texts)
+    said, where = letters(text)
+    old = said[start:end]
+    if not old or len(old) != len(new) or old == new:
+        return None  # no insertion/deletion, including a dropped syllable
+    common_chars = name_match.COMMON_CHARS | frozenset(doubt_policy.FILLERS + "嘛")
+    changed = [(a, b) for a, b in zip(old, new, strict=True) if a != b]
+    if not changed or all(a in common_chars and b in common_chars for a, b in changed):
+        return None
+    for width in range(5, 1, -1):
+        for left in range(max(0, end - width), min(start, len(said) - width) + 1):
+            right = left + width
+            original = said[left:right]
+            if not all("\u3400" <= ch <= "\u9fff" for ch in original + new):
+                continue
+            if text[where[left]:where[right - 1] + 1] != original:
+                continue                 # not a contiguous phrase in the source text
+            alternative = said[left:start] + new + said[end:right]
+            if (original not in names and alternative not in names
+                    and ((left < start and original[0] in common_chars)
+                         or (end < right and original[-1] in common_chars))):
+                continue  # don't extend a word with adjacent common particles to make it look like a name
+            if _ordinary_variants(original, alternative, start - left, end - left):
+                continue
+            # The full alternative must occur at this alignment in a run, not be a splice of two disagreements.
+            if not any(a >= 0 and b <= len(positions) and a < b and raw[positions[a]:positions[b - 1] + 1] == alternative
+                       for raw, positions, j1, j2 in witnesses
+                       for a, b in [(j1 - (start - left), j2 + (right - end))]):
+                continue
+            owners = {i for i, pos in enumerate(starts) if pos < right and left < pos + len(letters(texts[i])[0])}
+            for source in contexts:
+                counts = [sum(other.count(term) for i, other in enumerate(source) if i not in owners)
+                          for term in (original, alternative)]
+                for repeated, count in zip((original, alternative), counts, strict=True):
+                    other_cues = sum(repeated in other for i, other in enumerate(source) if i not in owners)
+                    known = repeated in names
+                    if (count < (2 if known else 5) or (not known and other_cues < 3)
+                            or (not known and name_match._is_common_word_span(repeated))):
+                        continue
+                    if _near_name(original, alternative):
+                        conflict = {"candidates": [original, alternative], "repeated": repeated, "occurrences": count,
+                                    "phonetic": "same" if spelling_doubts.same_pronunciation([original, alternative]) else "near"}
+                        return conflict, owners, (left, right)
+    return None
+
+
+def mark_doubt(doubt: Row, row: Mapping[str, Any]) -> Row:
+    """Carry vote conflicts into the existing doubt, without turning repetitions into independent votes."""
+    from . import spelling_doubts
+
+    conflicts = row.get("vote_conflicts") or []
+    if not conflicts:
+        return doubt
+    doubt["vote_conflicts"] = copy.deepcopy(conflicts)
+    pending = not spelling_doubts.vote_is_homophone(doubt)
+    if pending:
+        doubt["vote_pending"] = True
+    else:
+        doubt.pop("vote_pending", None)
+    for term in dict.fromkeys(term for conflict in conflicts for term in conflict["candidates"]):
+        doubt["candidates"].append({"text": term, "source": "multi_run", "sources": ["multi_run"]})
+    doubt["reasons"] = [*doubt.get("reasons", []), "多遍写法与同片专名近音分歧，须复听裁决" if pending
+                        else "多遍同音写法分歧，按规范写法、念读原文和全片上下文裁决"]
+    return doubt
+
+
+def carry_conflicts(lead: Sequence[Row], merged: Sequence[Row]) -> list[Row]:
+    """The layout fallback restores the lead's words, but must not discard newly discovered doubts."""
+    conflicts = {r["id"]: r["vote_conflicts"] for r in merged if r.get("vote_conflicts")}
+    result = copy.deepcopy(list(lead))
+    for row in result:
+        if row["id"] in conflicts:
+            row["vote_conflicts"] = copy.deepcopy(conflicts[row["id"]])
+    return result
+
+
+def protect_review_edits(edited: dict, current: tuple, audio_ids: Set[str], skipped: list[str]) -> None:
+    """Protect different-sounding conflicts and ambiguous legacy IDs from unbound review edits."""
+    from .spelling_doubts import vote_needs_audio
+
+    doubts, numbers = current
+    for doubt in doubts:
+        did = str(doubt["id"])
+        ambiguous = bool(doubt.get("vote_pending")) and sum(str(d["id"]) == did for d in doubts) != 1
+        if ambiguous or (vote_needs_audio(doubt) and did not in audio_ids):
+            for number in numbers.get(str(doubt["id"]), []):
+                if edited.pop(number, None) is not None:
+                    skipped.append(f"subtitle fix {number} " + ("has an ambiguous vote conflict ID " if ambiguous
+                                   else "awaits audio for vote conflict ") + did)
+
+
+def audio_decisions(review: Mapping[str, Any], audio_ids: Set[str]) -> set[str]:
+    """A text edit needs both a window with audio evidence and an unambiguous high-confidence decision."""
+    decisions = review.get("doubt_decisions")
+    if not isinstance(decisions, list):
+        return set()
+    ids = [d.get("id") for d in decisions if isinstance(d, dict)]
+    return {d["id"] for d in decisions if isinstance(d, dict) and isinstance(d.get("id"), str) and d["id"] in audio_ids
+            and ids.count(d["id"]) == 1 and d.get("confidence") == "高"
+            and type(d.get("affects_meaning")) is bool and isinstance(d.get("reason"), str) and d["reason"].strip()}
+
+
+def review_decision_allowed(row: Row, did: str, confidence: str, audio_ids: Set[str], skipped: list[str]) -> bool:
+    from .spelling_doubts import vote_needs_audio
+
+    if vote_needs_audio(row) and did not in audio_ids:
+        skipped.append(f"doubt decision {did} awaits audio for vote conflict")
+        return False
+    if row.get("vote_pending") and (confidence == "高" or not vote_needs_audio(row)):
+        row["vote_pending"] = False
+    return True
+
+
+def _overlaps(a: int, b: int, c: int, d: int) -> bool:
+    if a == b:
+        return c <= a <= d
+    if c == d:
+        return a <= c <= b
+    return a < d and c < b
+
+
 def _patch(row: Row, start: int, end: int, new: str) -> str:
     """Write `new` over the row's letters [start, end); returns '' or why it cannot be done."""
     text = _replace(str(row["final_text"]), start, end, new)
     if text is None or not letters(text)[0]:
         return "would leave the sentence empty"
+    before = _paired_fragments(str(row["final_text"]))
+    if before is None or _paired_fragments(text) != before:
+        return "would change or break a paired punctuation fragment"
     parts = row.get("parts")
     if parts:
         offset = 0
@@ -59,6 +244,9 @@ def _patch(row: Row, start: int, end: int, new: str) -> str:
                 piece = _replace(str(part["text"]), start - offset, end - offset, new)
                 if piece is None or not letters(piece)[0]:
                     return "would leave a part of the sentence empty"
+                before_part = _paired_fragments(str(part["text"]))
+                if before_part is None or _paired_fragments(piece) != before_part:
+                    return "would change or break a paired punctuation fragment in a part"
                 part["text"] = piece
                 break
             offset += size
@@ -75,6 +263,10 @@ def _patch(row: Row, start: int, end: int, new: str) -> str:
 def merge(samples: Sequence[Sequence[Row]]) -> tuple[list[Row], dict[str, Any]]:
     """The lead run's rows with the majority wording written in, and a record of every place.  With fewer than three
     runs there is no majority: the lead's rows come back unchanged."""
+    return _merge(samples, check_names=True)
+
+
+def _merge(samples: Sequence[Sequence[Row]], *, check_names: bool) -> tuple[list[Row], dict[str, Any]]:
     said = [spoken(rows) for rows in samples]
     closeness = [sum(SequenceMatcher(None, mine, other, autojunk=False).ratio()
                      for k, other in enumerate(said) if k != n) for n, mine in enumerate(said)]
@@ -85,17 +277,39 @@ def merge(samples: Sequence[Sequence[Row]]) -> tuple[list[Row], dict[str, Any]]:
     if len(samples) < 3:
         return rows, record
     votes: dict[tuple[int, int], Counter[str]] = {}
+    witnesses: dict[tuple[int, int, str], list[tuple[str, list[int], int, int]]] = {}
     for n, other in enumerate(said):
         if n == lead:
             continue
+        raw = "".join(str(r["final_text"]) for r in samples[n] if not r["drop"])
+        positions = letters(raw)[1]
         for tag, i1, i2, j1, j2 in SequenceMatcher(None, said[lead], other, autojunk=False).get_opcodes():
             if tag != "equal":
                 votes.setdefault((i1, i2), Counter())[other[j1:j2]] += 1
+                witnesses.setdefault((i1, i2, other[j1:j2]), []).append((raw, positions, j1, j2))
     starts, at = [], 0                         # where each kept row's letters begin in the lead's text
     kept = [r for r in rows if not r["drop"]]
     for r in kept:
         starts.append(at)
         at += len(letters(str(r["final_text"]))[0])
+    original = [str(r["final_text"]) for r in kept]
+    protected: set[tuple[int, int]] = set()
+    audio_protected: set[tuple[int, int]] = set()
+    if check_names and votes:
+        preview, _ = _merge(samples, check_names=False)
+        preview_text = [str(r["final_text"]) for r in preview if not r["drop"]]
+        names = _known_names()
+        for (i1, i2), counter in votes.items():
+            for candidate in counter:
+                found = _name_conflict(original, (original, preview_text), starts, i1, i2, candidate,
+                                       witnesses[(i1, i2, candidate)], names)
+                if found:
+                    conflict, owners, span = found
+                    protected.add(span)
+                    if conflict["phonetic"] == "near":
+                        audio_protected.add(span)
+                    for index in owners:
+                        kept[index].setdefault("vote_conflicts", []).append(conflict)
     done = len(said[lead]) + 1
     for (i1, i2), counter in sorted(votes.items(), reverse=True):       # right to left: earlier offsets stay valid
         new, count = counter.most_common(1)[0]
@@ -108,7 +322,11 @@ def merge(samples: Sequence[Sequence[Row]]) -> tuple[list[Row], dict[str, Any]]:
             index += 1                         # an insertion on a sentence border goes to the sentence it precedes
         row = kept[index] if kept else None
         size = len(letters(str(row["final_text"]))[0]) if row else 0
-        if row is None:
+        if any(_overlaps(i1, i2, a, b) for a, b in protected):
+            why = ("repeated clip spelling conflicts with a near-sounding variant; requires listening"
+                   if any(_overlaps(i1, i2, a, b) for a, b in audio_protected)
+                   else "same-sounding spellings require contextual review")
+        elif row is None:
             why = "no sentence to write into"
         elif max(len(new), i2 - i1) > MAX_PATCH:
             why = "longer than a wording"

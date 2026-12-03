@@ -6,8 +6,11 @@ number written into a spec and never the fixed default box.  A candidate whose f
 vetoed: it keeps the judge's own reading of the finished picture (a vision reading, marked `judge`) for the score and
 ranks behind every candidate whose face was measured.
 
-Ranking (best first): not repeating this session's look, total score, the realism axis C, then the face height up to
-the target; a candidate without a measured face is left out while a measured one is eligible.  The first candidate whose 180 px thumbnail passes is chosen; when none passes, the best by that
+Ranking (best first): the host's face at least at the 25 % reference line (lane_rules cover.face_floor_frac; U608 admin
+12-02: 人物占主体, a face below it ranks after every other; on a collaboration cover with official guests the smallest
+of all their faces, U608 admin 12-03), not repeating this session's look, total score, the realism
+axis C, then the face height up to the target; a candidate without a measured face is left out while a measured one is
+eligible.  The first candidate whose 180 px thumbnail passes is chosen; when none passes, the best by that
 ranking is chosen and the thumbnail verdicts are recorded (non-blocking)."""
 
 from __future__ import annotations
@@ -45,18 +48,37 @@ def face_view(row: Mapping[str, object]) -> dict[str, object]:
     if verdict is not None and status == "MEASURED":
         verdict["face_judge"] = judged
         verdict["face"] = list(cast("list[int]", face))
+    if verdict is not None and isinstance(verdict.get("keep"), list):
+        kept = list(verdict["keep"])
+        guests = row.get("guest_faces_measured") or [row.get("guest_face_measured")]
+        for guest in guests if isinstance(guests, list) else []:
+            if valid_box(guest) and guest not in kept:
+                kept.append(guest)
+        verdict["keep"] = kept
     px = cast("list[int]", face)[3] - cast("list[int]", face)[1] if face else None
+    # a collaboration cover's official guests are protagonists as much as the host (REQUIREMENTS §6 「联动带上嘉宾，同等地位
+    # 同大」, U608 行政 round portraits whose faces fall under the 25 % line rank last): the smallest face counts
+    on_cover = row.get("guests_on_cover")
+    guest_px = [g["face"][3] - g["face"][1] for g in on_cover if isinstance(g, Mapping) and valid_box(g.get("face"))] \
+        if isinstance(on_cover, list) else []
+    if px is not None and guest_px:
+        px = min(px, *guest_px)
     return {"face_status": status, "face_source": source, "face_px": px,
             "face_frac": round(px / FRAME_H, 3) if px else None, "verdict": cast("CoverVerdict | None", verdict)}
 
 
-def rank(rows: Sequence[CoverCandidate], *, repeats: Callable[[CoverCandidate], bool], target_px: int
+def below_floor(row: CoverCandidate, floor_px: int) -> bool:
+    """The host's face (as the row is scored: measured, else the judge's reading) is under the 25 % reference line."""
+    return row.get("face_px") is not None and cast("int", row["face_px"]) < floor_px
+
+
+def rank(rows: Sequence[CoverCandidate], *, repeats: Callable[[CoverCandidate], bool], target_px: int, floor_px: int = 0
          ) -> list[CoverCandidate]:
     """The eligible candidates of every route, best first (see the module doc)."""
-    def key(row: CoverCandidate) -> tuple[bool, bool, int, int, int]:
+    def key(row: CoverCandidate) -> tuple[bool, bool, bool, bool, int, int, int]:
         score = row["score"]
-        return (not repeats(row), row.get("face_status") == "MEASURED", score["total"], score["C"],
-                min(cast("int", row.get("face_px") or 0), target_px))
+        return (not below_floor(row, floor_px), not repeats(row), row.get("face_status") == "MEASURED",
+                not bool(score.get("advice")), score["total"], score["C"], min(cast("int", row.get("face_px") or 0), target_px))
     eligible = [r for r in rows if r["score"]["status"] == "ELIGIBLE"]
     # a screenshot of the host's signature move goes first when it passed (owner 片中有经典动作优先截它);
     # her hands may cover the face there, so it is not held to a measured face

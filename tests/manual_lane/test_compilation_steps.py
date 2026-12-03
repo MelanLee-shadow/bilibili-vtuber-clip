@@ -203,7 +203,7 @@ def test_both_review_prompts_share_compilation_context_and_ordinary_bytes(tmp_pa
     ctx, _, _ = _package(tmp_path, monkeypatch, _review(verdict="PASS"), final=_srt([(0, 2, "测试")]), doubts=[])
     base_main, base_held = sp.review_prompt(ctx), sp.review_held_prompt(ctx, ["d1"])
     prompt_dir = Path(sp.__file__).resolve().parents[3] / "assets/manual_lane/prompts"
-    for name, expected in (("review.md", "2c90d3892a9a93def2595f250b6380fb0ef2115083d441d2dd8b67f8c683db9b"),
+    for name, expected in (("review.md", "589337c0a95dfb3afd43672ef77b03dd1a76b5baa720505de9c29636c6896d0d"),
                            ("review_held.md", "3297be8de6e8651240b4b7e08cc7df859bfc969da5b83731cb32950dd82e0213")):
         original = (prompt_dir / name).read_text().replace("{compilation_context}", "")
         # review-names deliberately permits a named guest in both responses;

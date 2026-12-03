@@ -299,6 +299,42 @@ def test_a_seated_group_is_joined_into_one_clip_from_its_members_own_cues(tmp_pa
     assert again.seated == [] and again.rejected == []
 
 
+@pytest.mark.parametrize(("ats", "whys"), [((7, 13), ["邀约", "邀约"]), ((9, 9), ["邀约；反问"])])
+def test_members_that_share_lines_are_joined_as_one_piece_and_keep_their_key_moments(tmp_path, monkeypatch, ats, whys):
+    """two members of one recording that share lines stopped the joined clip (COMPILATION_OVERLAP) every
+    round.  They are cut once, as their union, and each member's key moments land inside that one piece; a moment both
+    members named (the same line, at the same time) is listed once, with both reasons."""
+    monkeypatch.setattr(type(dv.layout()), "session_root", lambda self, date: ROOT)
+    adapters, _remote, cpa = _adapters(tmp_path, [])
+    name, early, late = "22966160_20261202-13-00-46", "semantictalk_778490_1021210_12021300", "semantictalk_926880_1175880_12021300"
+    remote_bcut = f"{ROOT}/{late}_m/compilation/asr/bcut.srt"
+    _remote.files[remote_bcut] = _srt(_cues(12, step=2.0, length=1.8)).encode()
+    directory = tmp_path / "discover" / name
+    directory.mkdir(parents=True)
+    (directory / "bcut.srt").write_text(_srt(_cues(40)), encoding="utf-8")
+    members = []
+    for (cid, first, last), at, why in zip(((early, 5, 10), (late, 8, 14)), ats, ("邀约", "反问"), strict=True):
+        start = (first - 1) * 3000
+        members.append({"cid": cid, "candidate_id": cid[:-9], "kind": "talk", "hook": f"hook {first}", "start_ms": start,
+                        "end_ms": (last - 1) * 3000 + 2000, "cue_ids": [str(n) for n in range(first, last + 1)],
+                        "source": {"name": name, "path": f"/arc/2026-12-02/{name}.flv", "directory": str(directory)},
+                        "peaks": [{"quote": "下次我们两个一起去嘛", "who": "李豆沙", "at_ms": (at - 1) * 3000,
+                                   "why": why if ats[0] == ats[1] else "邀约"}]})
+    entry = dict(members[1], topic=early, topic_theme="薛师傅是幌子", topic_why="同一句邀约", topic_members=members)
+    session_file = tmp_path / "session.json"
+    session_file.write_text(json.dumps({"recording_date": "2026-12-02", "participants": [["李豆沙"]], "own_uploader_mids": [1]}))
+    made = dv._build_joined(tmp_path / "task", load_session_config(session_file), adapters, entry)
+
+    manifest = comp.load_manifest(tmp_path / "task/clips" / made["cid"])
+    assert [(p["start_cue"], p["end_cue"], p["why"]) for p in manifest["pieces"]] == [(5, 14, "hook 5；hook 8")]
+    assert [c["cid"] for c in made["covers"]] == [early, late] and cpa.calls == []
+    piece = manifest["pieces"][0]
+    joined = json.loads((tmp_path / "task/clips" / made["cid"] / "compilation/selection-result.json").read_text(encoding="utf-8"))["input_pool"][0]
+    assert [p["at_ms"] for p in joined["peaks"]] == [piece["compiled_start_ms"] + (at - 1) * 3000 - piece["source_start_ms"]
+                                                     for at in dict.fromkeys(ats)]
+    assert [p["why"] for p in joined["peaks"]] == whys
+
+
 def test_members_whose_recordings_are_in_two_directories_are_not_joined(tmp_path):
     a = {"cid": "a_11242230", "source": {"name": "s1", "path": "/arc/2026-11-24/s1.flv", "directory": "/d1"}, "cue_ids": ["1"]}
     b = {"cid": "b_11250000", "source": {"name": "s2", "path": "/arc/2026-11-25/s2.flv", "directory": "/d2"}, "cue_ids": ["1"]}

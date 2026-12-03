@@ -18,7 +18,8 @@ class AgentCpa(FakeCpa):
                        {'action': 'final', 'self_check': 'checked evidence and all cues', 'rows': rows}]
         super().__init__([json.dumps(a, ensure_ascii=False) for a in answers])
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=CPA_TEXT_TRIES, max_output_tokens=None):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=CPA_TEXT_TRIES, max_output_tokens=None,
+            cache_key=None):
         result = super().ask(call_id=call_id, prompt_text=prompt_text, model=model, effort=effort,
                              remote_dir=remote_dir)
         result.update(usage={'total_tokens': 10}, attempts=1, max_output_tokens=max_output_tokens)

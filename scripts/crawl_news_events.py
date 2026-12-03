@@ -162,7 +162,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.community_names is not None:
         try:
             community = community_name_graph.load(args.community_names, args.community_state,
-                                                  args.write_root.parent / community_name_graph.ORIGINS_FILE, notes)
+                                                  args.write_root.parent / community_name_graph.ORIGINS_FILE, notes,
+                                                  people=(registry or {}).get("members") or ())
         except (OSError, ValueError) as exc:  # the news part still runs; the log says the names were not folded
             notes.append(f"community names unavailable: {type(exc).__name__}: {str(exc)[:200]}")
     name_videos = None
