@@ -65,8 +65,8 @@ def need_face_top(ink, n_lines, rules, goal_px):
 def plan_text(ink, n_lines, face_top, style, rules):
     """Size the lines of a top-layout cover whose face begins at `face_top`.  Returns the plan: punch_px (what the
     renderer will reach), floor_met, first_px (None for one line), the strip.  Never raises: a floor that cannot be
-    reached is reported as floor_met=False with the size that is reached (the composition template is then passed
-    over by the selector, cover_layout_rotation.select; the words are never made smaller to keep it)."""
+    reached is reported as floor_met=False with the size that is reached; the caller can request a bounded text repair
+    before trying another composition."""
     if n_lines > 2:      # a column's rows: the renderer sizes them beside the face, not in the strip
         return {"column": True, "floor_px": rules["punch_floor_px"], "first_px": None}
     last = n_lines - 1

@@ -101,9 +101,12 @@ def test_one_judge_reading_that_vetoes_does_not_veto_the_candidate(monkeypatch, 
 
 def test_a_veto_most_judge_readings_repeat_stands_and_a_clean_pass_is_read_once(monkeypatch, tmp_path):
     cc = _load("cover_candidates")
-    _scripted(monkeypatch, cc, [_answer(cc, clean_layers=False), _answer(cc), _answer(cc, clean_layers=False)])
+    # a factual flag (clean_layers is a ranking suggestion since U608 and is read once, like a pass)
+    _scripted(monkeypatch, cc, [_answer(cc, identity=False), _answer(cc), _answer(cc, identity=False)])
     answer, _, votes = cc.judge({}, "emote", "q", "cand.png", "frame.png", str(tmp_path))
-    assert cc.parse_verdict(answer)["clean_layers"]["pass"] is False and votes["clean_layers"]["fails"] == 2
+    assert cc.parse_verdict(answer)["identity"]["pass"] is False and votes["identity"]["fails"] == 2
+    names = _scripted(monkeypatch, cc, [_answer(cc, clean_layers=False)])
+    assert cc.judge({}, "emote", "q", "cand.png", "frame.png", str(tmp_path))[2] is None and names == ["emote.judge"]
     names = _scripted(monkeypatch, cc, [_answer(cc)])
     assert cc.judge({}, "emote", "q", "cand.png", "frame.png", str(tmp_path))[2] is None and names == ["emote.judge"]
 

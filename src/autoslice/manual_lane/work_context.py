@@ -4,7 +4,7 @@ Hosts often keep a fixed text bar on the stream ("正在：某某") naming what 
 may also show the video's own title, or be recognisable as a work; the bar is the most reliable of the three), and then say
 that work's character names aloud; ASR writes them as nonsense and nothing else in the session (title, danmaku,
 participants) carries them.  `build` reads that bar once from a frame in the middle of the cut (read_banner.py on the
-media host, one CPA vision request), looks the work up in Bangumi, takes its lead and supporting characters and returns
+media host, OCR then vision if ambiguous), looks the work up in Bangumi, takes its lead and supporting characters and returns
 the Chinese spellings a speaker could say.  Evidence for the agent, never a decision: any failure is `UNAVAILABLE` with a
 reason and never reaches the caller as an exception.
 
@@ -76,6 +76,7 @@ class WorkContext(TypedDict):
     names: list[str]
     reason: str
     cpa: list[BannerRecord]
+    source: NotRequired[str]
     read_from: NotRequired[str]        # where the picture reader took the work name: banner, title or picture
 
 
@@ -174,10 +175,16 @@ def _read_banner(ctx: Ctx, cut_len: float, out: WorkContext) -> bool:
     remote = ctx.adapters.remote
     put_pick_frame(ctx, f"{rd}/work")
     for source, name in ((REMOTE_TOOLS / "read_banner.py", "read_banner.py"),
+                         (REMOTE_TOOLS / "ocr_frames.py", "ocr_frames.py"),
                          (channel.prompt_file("screen_banner.md"), "screen_banner.md")):
         remote.put(source, f"{rd}/work/{name}")
+    chat_arg = ""
+    lines = ctx.clip_dir / "danmaku/lines.json"
+    if lines.is_file():
+        remote.put(lines, f"{rd}/work/banner-chat.json")
+        chat_arg = f" {rd}/work/banner-chat.json"
     body = (f"mkdir -p {rd}/work/banner\n"
-            + root_script(remote_python(f"{rd}/work/read_banner.py {rd}/cut/cut.mp4 {rd}/work/banner {t:.3f}"),
+            + root_script(remote_python(f"{rd}/work/read_banner.py {rd}/cut/cut.mp4 {rd}/work/banner {t:.3f}{chat_arg}"),
                           env=["cpa"], owned=f"{rd}/work/banner", recursive=True))
     result = _run_remote(ctx, "work-banner", body, timeout=BANNER_TIMEOUT_S)
     if result.rc != 0:
@@ -185,7 +192,9 @@ def _read_banner(ctx: Ctx, cut_len: float, out: WorkContext) -> bool:
     local = _local(ctx, "work/banner.json")
     remote.get(f"{rd}/work/banner/banner.json", local)
     doc: dict[str, JsonValue] = json.loads(local.read_text(encoding="utf-8"))
-    out["cpa"].append(_record(doc))
+    out["source"] = str(doc.get("source") or "vision")
+    if out["source"] == "vision":
+        out["cpa"].append(_record(doc))
     try:
         value = _json_from_text(str(doc.get("answer") or ""))
     except ValueError:

@@ -34,8 +34,43 @@ def read_frame_spec(job):
     return spec
 
 
-def frame_window(spec, crop, face, head_top, rules, keep=(), *, side_fraction=None):
-    """Keep the head, jaw and other people, then move the real window away from room UI."""
+def _meets(a, b):
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def both_readings(job, face):
+    """The host face as both vision readings of this frame see it: the head locate's box joined with the frame pick's
+    face box (spec `face_src`) where they overlap.  2026-12-02 (926880, U608 admin): the two readings of one frame put
+    her chin 67 px apart, and the window cut at the higher one cut her chin off; keeping both keeps the chin."""
+    if not face or not job.get("screenshot_spec"):
+        return face
+    found = [b for b in read_frame_spec(job).get("face_src") or () if len(b) == 4 and _meets(b, face)]
+    return [min(b[i] for b in (face, *found)) for i in (0, 1)] + [max(b[i] for b in (face, *found)) for i in (2, 3)]
+
+
+def background_window(job, frame):
+    """The window of the live frame behind drawn layers (cut-out, AI sticker): the same least-UI window as the
+    screenshot's, keeping the measured faces in view.  2026-12-03 (895910, 模糊块难看，画面能裁掉的部分就裁掉): the sticker cover showed the whole frame, its blurred chat column a big grey block.  None (whole frame) when
+    the frame has no measured face or no UI to avoid."""
+    spec = read_frame_spec(job)
+    faces = [b for b in spec.get("face_src") or () if len(b) == 4]
+    if not faces or not spec.get("avoid_src"):
+        return None
+    with Image.open(frame) as im:
+        w, h = im.size
+    required = [min(b[0] for b in faces), min(b[1] for b in faces), max(b[2] for b in faces), max(b[3] for b in faces)]
+    return layouts.avoid_ui([0, 0, w], required, spec["avoid_src"], w, h, bars=spec.get("room_bars_src", ()))
+
+
+def others(job, keep):
+    """The other people of the source frame this cover leaves out: the window keeps clear of them like room UI (never
+    blurred), so nobody is shown cut in half at its edge."""
+    return [list(b) for b in job.get("source_guest_boxes") or () if not any(_meets(b, k) for k in keep)]
+
+
+def frame_window(spec, crop, face, head_top, rules, keep=(), *, side_fraction=None, avoid_people=()):
+    """Keep the head, jaw and other people, then move the real window away from room UI (and from the people the cover
+    leaves out, `avoid_people`)."""
     with Image.open(spec["frame"]) as im:
         w, h = im.size
     margin = round((face[3]-face[1]) * rules["frame_chin_margin_frac"])
@@ -43,7 +78,7 @@ def frame_window(spec, crop, face, head_top, rules, keep=(), *, side_fraction=No
     protected = [min(r[0] for r in regions), min(r[1] for r in regions),
                  max(r[2] for r in regions), max(r[3] for r in regions)]
     anchor = ((face[0]+face[2])/2, side_fraction) if side_fraction else None
-    return layouts.avoid_ui(crop, protected, spec.get("avoid_src", ()), w, h,
+    return layouts.avoid_ui(crop, protected, [*spec.get("avoid_src", ()), *avoid_people], w, h,
                             bars=spec.get("room_bars_src", ()), face_anchor=anchor)
 
 
@@ -75,7 +110,9 @@ def apply_window(run, spec, face, head_top):
     made = run.plans["screenshot"]
     template = run.column.template or {}
     fraction = template["framing"]["face_x_frac"] if template.get("text") in ("left", "right") else None
-    crop = frame_window(spec, made["crop"], face, head_top, run.rules, spec.get("keep") or [], side_fraction=fraction)
+    keep = spec.get("keep") or []
+    crop = frame_window(spec, made["crop"], face, head_top, run.rules, keep, side_fraction=fraction,
+                        avoid_people=others(run.job, keep))
     placed = crop_mod.frame_face(face, crop)
     made.update(crop=crop, face=placed, face_px=placed[3]-placed[1])
     crop_mod.apply_crop(spec, crop)

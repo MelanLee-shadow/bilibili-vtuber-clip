@@ -17,6 +17,7 @@ import random
 import re
 import time
 import urllib.error
+import urllib.parse
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -24,6 +25,7 @@ from pathlib import Path
 from typing import Protocol, cast
 
 from src.autoslice import community_name_graph as names
+from src.autoslice import community_name_wiki as wiki
 from src.autoslice import news_event_graph as store
 from src.autoslice.crawl_window import CrawlWindow
 from src.autoslice import clip_name_identity as identity
@@ -512,13 +514,55 @@ def crawl(*, owner: str, repo_root: Path, runtime_root: Path, registry: Registry
                                                  page=getattr(search.lookup, "page", None))
         fresh = store.merge(fresh, placed)
         known = store.with_candidates(known, placed)
-    if community is not None:  # the community-name crawler's names, deduped against this graph (owner)
+    wiki_enabled = (repo_root / wiki.CONFIG_FILE).is_file()
+    if community is not None or wiki_enabled:
         name_notes: list[str] = []
+        people = tuple((registry or {}).get("members") or ())
+        community = community or names.Community((), runtime_root.parent / names.ORIGINS_FILE, people)
+        wiki_report: dict[str, JsonValue] = {}
+
+        def collect_wiki() -> Sequence[names.Relation]:
+            nonlocal wiki_report
+            fetch = getattr(search.lookup, "page", None)
+            if fetch is None or not _accepts_kwarg(fetch, "timeout"):
+                name_notes.append("community wiki: page fetch does not support a deadline")
+                wiki_report = {"notes": ["page fetch does not support a deadline"]}
+                return ()
+
+            def bounded_page(url: str, about: str) -> str:
+                remaining = search.deadline - clock()
+                if remaining <= 0:
+                    raise TimeoutError("wiki page budget exhausted")
+                if _accepts_kwarg(fetch, "allowed_hosts"):
+                    return fetch(url, about, timeout=remaining, allowed_hosts=[urllib.parse.urlsplit(url).hostname])
+                return fetch(url, about, timeout=remaining)
+
+            try:
+                relations, wiki_report = wiki.collect(
+                    owner=owner, graph=known, people=community.people or people, repo_root=repo_root,
+                    cache_path=runtime_root.parent / wiki.CACHE_FILE, page=bounded_page, search=search.search,
+                    ask_json=lambda prompt: _call_work_llm(llm_call, prompt, deadline=search.deadline,
+                                                           clock=clock, sleep=search.sleep),
+                    now=now, clock=clock, deadline=search.deadline, notes=name_notes, wanted=clip_names or ())
+                return relations
+            except Exception as exc:  # noqa: BLE001 - encyclopedia enrichment cannot abort the news graph
+                detail = f"{type(exc).__name__}: {str(exc)[:200]}"
+                name_notes.append(f"community wiki: {detail}")
+                wiki_report = {"notes": [detail]}
+                return ()
+
         folded, report.community = names.run(
             community, known, search=search.search if clock() < search.deadline else None,
             ask_json=lambda prompt: _call_json(llm_call, prompt), today=now.date(), at=stamp,
             notes=name_notes, owner=owner, videos=name_videos if clock() < search.deadline else None,
-            limit=origin_limit)
+            limit=origin_limit, wiki_collect=collect_wiki if wiki_enabled else None)
+        if wiki_enabled:
+            folded_report = report.community.get("wiki")
+            if isinstance(folded_report, dict):
+                wiki_report["rejected"] = [*(wiki_report.get("rejected") or []),
+                                           *(folded_report.get("rejected") or [])]
+                wiki_report.update({k: v for k, v in folded_report.items() if k != "rejected"})
+            report.community["wiki"] = wiki_report
         for line in name_notes:
             report.error(line)
         fresh = store.merge(fresh, folded)

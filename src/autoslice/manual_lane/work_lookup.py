@@ -22,6 +22,7 @@ from __future__ import annotations
 import http.client
 import json
 import re
+import time
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Sequence
@@ -247,21 +248,26 @@ class WebLookup:
         """Search Router MCP free_search.  Only when configured; the caller checks `web_configured` first."""
         return _mcp_results(self._tool("free_search", {"query": query}, timeout=timeout))[:limit]
 
-    def page(self, url: str, about: str) -> str:
+    def page(self, url: str, about: str, *, timeout: float | None = None,
+             allowed_hosts: Sequence[str] | None = None) -> str:
         """The text of one page, through the router's web_fetch (name_initials.listed opens the page a sign points to).
         The whole page is asked for; an engine that answers with excerpts chooses them by `about`."""
-        return _mcp_page(self._tool("web_fetch", {"urls": [url], "objective": about, "full_content": True}))[:PAGE_MAX]
+        args = {"urls": [url], "objective": about, "full_content": True}
+        response = self._tool("web_fetch", args) if timeout is None else self._tool("web_fetch", args, timeout=timeout)
+        return _mcp_page(response, allowed_hosts=allowed_hosts)[:PAGE_MAX]
 
     def _tool(self, name: str, arguments: dict[str, object], *, timeout: float | None = None) -> str:
         """One tools/call over streamable HTTP: initialize, keep Mcp-Session-Id, notifications/initialized, the call."""
         if not self.search_mcp_url:
             raise RuntimeError(f"{SEARCH_MCP_ENV} not configured")
         base = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+        deadline = time.monotonic() + timeout if timeout is not None else None
 
         def post(payload: RpcRequest, session: str | None) -> tuple[http.client.HTTPMessage, str]:
             headers = dict(base, **({"Mcp-Session-Id": session} if session else {}))
+            remaining = deadline - time.monotonic() if deadline is not None else None
             return self._open(urllib.request.Request(self.search_mcp_url, data=json.dumps(payload).encode("utf-8"),
-                                                     method="POST", headers=headers), timeout=timeout)
+                                                     method="POST", headers=headers), timeout=remaining)
 
         headers, _ = post({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                            "params": {"protocolVersion": "2025-03-26", "capabilities": {},
@@ -277,7 +283,7 @@ class WebLookup:
         return bool(self.search_mcp_url)
 
 
-def _mcp_page(text: str) -> str:
+def _mcp_page(text: str, *, allowed_hosts: Sequence[str] | None = None) -> str:
     """The first document of a web_fetch result (a JSON body or an SSE stream): its content and its excerpts, whichever
     the engine gave; "" when there is none."""
     for raw in [line[5:].strip() for line in text.splitlines() if line.startswith("data:")] or [text]:
@@ -298,6 +304,14 @@ def _mcp_page(text: str) -> str:
                         return str(item["text"])
         documents = doc.get("documents") if isinstance(doc, dict) else None
         first = documents[0] if documents and isinstance(documents[0], dict) else {}
+        if allowed_hosts is not None:
+            for field in ("url", "final_url", "source_url"):
+                value = first.get(field)
+                if isinstance(value, str) and value:
+                    parsed = urllib.parse.urlsplit(value)
+                    if (parsed.scheme != "https" or parsed.hostname not in allowed_hosts or parsed.username
+                            or parsed.password or parsed.port is not None):
+                        raise RuntimeError(f"web_fetch returned a non-whitelisted {field}")
         excerpts = first.get("excerpts") if isinstance(first.get("excerpts"), list) else []
         return "\n".join(str(part) for part in (first.get("content"), *excerpts) if part)
     return ""

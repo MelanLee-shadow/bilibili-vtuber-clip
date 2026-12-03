@@ -64,7 +64,6 @@ def test_window_stays_inside_the_source_when_the_face_is_near_the_edge():
 
 @pytest.mark.parametrize("face, head_top, keep, why", [
     (FACE, None, [], "HEAD_TOP_UNMEASURED"),
-    ([900, 700, 1000, 760], 0, [], "FACE_UNDER_FLOOR"),      # a small face far under her head top: the window would shrink it
     (FACE, HEAD_TOP, [[1700, 100, 2100, 300]], "KEEPS_OUTSIDE"),    # a kept box would leave the window
 ])
 def test_a_frame_without_such_a_window_says_why(face, head_top, keep, why):

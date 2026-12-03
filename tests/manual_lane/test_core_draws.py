@@ -357,6 +357,23 @@ def test_the_evenings_candidates_on_one_matter_take_one_seat_together():
     assert "not made" in next(r["detail"] for r in capped.rejected if r["cid"] == "pet_2330")
 
 
+def test_members_that_share_lines_count_their_shared_stretch_once_toward_ten_minutes():
+    """12-00-37: three candidates on one matter, 252 + 215 + 205 s one by one but 475 s as the clip joined from
+    them (they share lines, cut once): all three fit.  A member that adds its own ten minutes still does not."""
+    rows = [("yumo_1", 1328720, 1581170, 3), ("yumo_2", 1533470, 1748520, 4), ("yumo_3", 1598380, 1803880, 2)]
+    pool = [_drawn(cid, "seg1200", a, b, ["relation"], story="gag", level=level) for cid, a, b, level in rows]
+    for clip in pool:
+        clip.update(topic="yumo_1", topic_theme="幽默小轴只能有一个", topic_why="")
+    seating = ds.seat_day(DATE, pool, built=[])
+    lead = next(e for e in seating.seated if e.get("topic_members"))
+    assert lead["cid"] == "yumo_2" and [m["cid"] for m in lead["topic_members"]] == ["yumo_1", "yumo_2", "yumo_3"]
+    assert all("made as one clip" in r["detail"] for r in seating.rejected if r["reason"] == ds.SAME_TOPIC)
+    far = _drawn("yumo_far", "seg1330", 0, 400_000, ["relation"], story="gag", level=1)
+    far.update(topic="yumo_1", topic_theme="幽默小轴只能有一个", topic_why="")
+    capped = ds.seat_day(DATE, [*pool, far], built=[])
+    assert "not made" in next(r["detail"] for r in capped.rejected if r["cid"] == "yumo_far")
+
+
 def test_a_lead_that_is_not_seated_leaves_its_topic_to_the_next_member():
     """A topic's members give up their seats to its lead only when the lead is seated: a lead that overlaps a built clip
     must not take a must-cut member down with it, recorded as 「made as one clip」.  A must-cut that takes no seat leads

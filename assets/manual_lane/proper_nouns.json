@@ -2406,5 +2406,32 @@
     ]
    }
   ]
+ },
+ {
+  "name": "晚豆沙",
+  "aliases": [],
+  "role": "CP名（安晚＋李豆沙）",
+  "detection_name": false,
+  "canonical": "晚豆沙",
+  "variants": [
+   "晚豆沙",
+   "豌豆沙"
+  ],
+  "condition": "在说安晚和李豆沙的 CP、谁在前、磕谁时是这个词；真在说食物豌豆沙（吃的、馅料）时不是",
+  "note": "CP/组合名：由成员名字里的字拼成，按成员的字写，不写成同音的常用词（安晚＋李豆沙＝晚豆沙）",
+  "source": "reviewer_U602_20261202"
+ },
+ {
+  "name": "豆町",
+  "aliases": [],
+  "role": "CP名（李豆沙＋南町）",
+  "detection_name": false,
+  "canonical": "豆町",
+  "variants": [
+   "豆町"
+  ],
+  "condition": "在说李豆沙和南町的 CP 时",
+  "note": "CP/组合名：由成员名字里的字拼成，按成员的字写，不写成同音的常用词",
+  "source": "assets/lidousha/psplive_roster.v1.md:13（豆町=豆沙×南町）"
  }
 ]

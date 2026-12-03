@@ -264,7 +264,7 @@ def _accepts_kwarg(fn: Callable[..., Any], name: str) -> bool:
 def _ask_cpa_model(
     ctx: Ctx, call_id: str, prompt_text: str, *, active_model: str, active_effort: str, run: int,
     max_output_tokens: int | None, accepts: Callable[[Any], str] | None, max_attempts: int,
-    transport_tries: int | None, answer_parser: Callable[[str], Any] | None, suffix: str = "",
+    transport_tries: int | None, answer_parser: Callable[[str], Any] | None, suffix: str = "", cache_key: str | None = None,
 ) -> tuple[CpaEvent, Path, float, int]:
     active_cache = _cpa_cache_path(ctx, prompt_text, run, active_effort, active_model, max_output_tokens)
     active_rel = f"cpa/{call_id}{suffix}"
@@ -287,6 +287,8 @@ def _ask_cpa_model(
             extra: dict[str, Any] = {"tries": transport_tries} if transport_tries is not None else {}
             if max_output_tokens is not None and _accepts_kwarg(ctx.adapters.cpa.ask, "max_output_tokens"):
                 extra["max_output_tokens"] = max_output_tokens
+            if cache_key is not None and _accepts_kwarg(ctx.adapters.cpa.ask, "cache_key"):
+                extra["cache_key"] = cache_key
             answer = cast(CpaEvent, ctx.adapters.cpa.ask(call_id=reply_id, prompt_text=prompt_text,
                                                          model=active_model, effort=active_effort,
                                                          remote_dir=ctx.remote_dir, **extra))
@@ -323,7 +325,8 @@ def _ask_cpa_model(
 
 def _ask_cpa(ctx: Ctx, call_id: str, prompt_text: str, *, run: int = 0, purpose: str | None = None,
              accepts: Callable[[Any], str] | None = None, max_attempts: int = CPA_TEXT_TRIES,
-             transport_tries: int | None = None, answer_parser: Callable[[str], Any] | None = None) -> CpaEvent:
+             transport_tries: int | None = None, answer_parser: Callable[[str], Any] | None = None,
+             cache_key: str | None = None) -> CpaEvent:
     """Full record (with response_text) for parsing; _log() strips it before it reaches the state file.
     The prompt and the completion are kept under clip_dir/cpa/ as the record of what CPA was asked and said.
     A successful answer to an identical prompt is read from the cache: no CPA call.
@@ -353,7 +356,7 @@ def _ask_cpa(ctx: Ctx, call_id: str, prompt_text: str, *, run: int = 0, purpose:
     record, cache, spent, requests = _ask_cpa_model(
         ctx, call_id, prompt_text, active_model=model, active_effort=effort, run=run,
         max_output_tokens=max_output_tokens, accepts=accepts, max_attempts=max_attempts,
-        transport_tries=transport_tries, answer_parser=answer_parser,
+        transport_tries=transport_tries, answer_parser=answer_parser, cache_key=cache_key,
     )
     fallback = _cpa_fallback_of(model, effort) if _is_quota_refused(record) else None
     if fallback is not None:
@@ -364,7 +367,7 @@ def _ask_cpa(ctx: Ctx, call_id: str, prompt_text: str, *, run: int = 0, purpose:
         fb_record, fb_cache, fb_spent, fb_requests = _ask_cpa_model(
             ctx, call_id, prompt_text, active_model=fb_model, active_effort=fb_effort, run=run,
             max_output_tokens=fb_max_tokens, accepts=accepts, max_attempts=max_attempts,
-            transport_tries=transport_tries, answer_parser=answer_parser, suffix="--fallback",
+            transport_tries=transport_tries, answer_parser=answer_parser, suffix="--fallback", cache_key=cache_key,
         )
         spent += fb_spent
         requests += fb_requests
@@ -510,7 +513,9 @@ def _mark_unparseable_rejected(record: Mapping[str, object]) -> None:
         return
     base = f"{record['call_id']}--fallback" if record.get("fallback_from") else str(record["call_id"])
     prefix = Path(str(record["file"]))
-    if not prefix.parent.is_dir():
+    # the rerun counts `.rejected-*` only in the clip's cpa/ (`_ask_cpa_model`); a record kept anywhere else (a
+    # test fake's bare "fake") used to drop these files into the working directory
+    if prefix.parent.name != "cpa" or not prefix.parent.is_dir():
         return
     text = record.get("response_text")
     if text is None:

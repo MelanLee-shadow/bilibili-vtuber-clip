@@ -73,7 +73,7 @@ def test_parse_answer_empty_remove_is_no_spans():
     ({'remove': [{'start_cue': 2, 'end_cue': 3.0}]}, 'float is not an integer'),
     ({'remove': [{'start_cue': '2', 'end_cue': 3}]}, 'string is not an integer'),
     ({'remove': [{'start_cue': 2}]}, 'end_cue missing'),
-    (answer((2, 5), (5, 7)), 'spans overlap'),
+    ({'remove': [{'start_cue': 2, 'end_cue': 5}, {'start_cue': 5, 'end_cue': 7, 'kind': 'topic'}]}, 'two kinds overlap'),
     ({'remove': {'start_cue': 2, 'end_cue': 3}}, 'remove is not a list'),
     ({'remove': ['2-3']}, 'item is not an object'),
     ({}, 'no remove'),
@@ -82,6 +82,12 @@ def test_parse_answer_empty_remove_is_no_spans():
 def test_parse_answer_rejects(bad, why):
     with pytest.raises(ValueError):
         trim.parse_answer(bad, 10)
+
+
+def test_overlapping_spans_of_one_kind_are_their_union():
+    assert trim.parse_answer(answer((2, 5), (5, 7), (9, 9), (4, 6)), 10) == [(2, 7), (9, 9)]
+    assert trim.parse_kinds({'remove': [{'start_cue': 3, 'end_cue': 6, 'kind': 'topic'},
+                                        {'start_cue': 2, 'end_cue': 4, 'kind': 'topic'}]}, 10) == {(2, 6): 'topic'}
 
 
 def test_parse_answer_error_names_the_item():
@@ -413,6 +419,26 @@ def test_carried_doubt_keeps_the_run_agreement_so_a_later_regrade_does_not_hold_
     row = carry([agreed, doubt('b', (12.1, 13.9))])
     assert row[0]['runs_same'] == 3 and 'runs_same' not in row[1]
     assert not doubt_policy.is_hold(dict(row[0], confidence='低', affects_meaning=True))   # the review's regrade
+
+
+def test_carried_vote_conflict_keeps_its_hold_and_both_candidates():
+    original = doubt('a', (3.1, 4.9), vote_pending=True, runs_same=3, confidence='高', affects_meaning=False,
+                     candidates=[{'text': '茉莉'}, {'text': '魔力'}])
+    result = carry([original])[0]
+    assert result['vote_pending'] and doubt_policy.is_hold(result)
+    assert result['alternatives'] == ['茉莉', '魔力']
+
+
+def test_carried_homophone_conflict_keeps_candidates_without_audio_hold():
+    original = doubt('a', (3.1, 4.9), current='幽墨，幽、幽墨小轴', final_text='幽墨，幽、幽墨小轴',
+                     vote_pending=True, confidence='低', affects_meaning=True,
+                     vote_conflicts=[{'candidates': ['幽墨小轴', '幽默小轴'], 'phonetic': 'near'}],
+                     candidates=[{'text': '幽墨小轴'}, {'text': '幽默小轴'}])
+    assert not doubt_policy.is_hold(original)
+    result = carry([original])[0]
+    assert not result.get('vote_pending') and not doubt_policy.is_hold(result)
+    assert result['vote_conflicts'][0]['candidates'] == ['幽墨小轴', '幽默小轴']
+    assert result['alternatives'] == ['幽墨小轴', '幽默小轴']
 
 
 def test_carried_doubt_on_no_final_cue_follows_its_own_time_and_one_in_the_hole_is_dropped():

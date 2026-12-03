@@ -61,7 +61,7 @@ def banner_remote(answer=FOUND_ANSWER, *, rc=0, usage=BANNER_USAGE):
             return RemoteResult(0, "", "")
         if rc:
             return RemoteResult(rc, "", "ffmpeg: no frame")
-        _cut, out, t = re.search(r"read_banner\.py (\S+) (\S+) ([\d.]+)'", body).groups()
+        _cut, out, t = re.search(r"read_banner\.py (\S+) (\S+) ([\d.]+)(?: \S+)?'", body).groups()
         doc = {"t": float(t), "answer": answer, "model": "gpt-6.1-sol", "usage": usage,
                "elapsed_s": 2.5, "rc": 0}
         remote.files[f"{out}/banner.json"] = json.dumps(doc, ensure_ascii=False).encode()
@@ -512,7 +512,7 @@ def test_read_banner_writes_banner_json_with_the_raw_answer(tmp_path, monkeypatc
     monkeypatch.setattr(tool.pick_frame, "ask", ask)
     assert tool.main(["read_banner.py", "cut.mp4", str(tmp_path / "out"), "12.5"]) == 0
     doc = json.loads((tmp_path / "out/banner.json").read_text(encoding="utf-8"))
-    assert doc == {"t": 12.5, "answer": FOUND_ANSWER, "model": tool.pick_frame.MODEL, "usage": {"total_tokens": 9},
+    assert doc == {"t": 12.5, "source": "vision", "answer": FOUND_ANSWER, "model": tool.pick_frame.MODEL, "usage": {"total_tokens": 9},
                    "elapsed_s": 1.5, "rc": 0}
     assert asked["max_tokens"] == 200 and asked["image"] == "aW1n"
     assert asked["question"] == (ROOT / "assets/manual_lane/prompts/screen_banner.md").read_text(encoding="utf-8").strip()

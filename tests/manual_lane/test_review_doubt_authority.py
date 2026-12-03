@@ -51,6 +51,7 @@ def _runner(tmp_path, monkeypatch, response, *, text='紫伞借给北风', doubt
             counts[name] += 1
             if name == 'package':
                 shutil.copyfile(c.clip_dir / 'subs/final.srt', c.clip_dir / 'pkg/final.srt')
+                shutil.copyfile(c.clip_dir / 'speaker/speaker.srt', c.clip_dir / 'pkg/speaker.srt')
                 member = sp._member(c, files={}, cover_lines=[], dedup={}, cut_local=Path('/synthetic/cut.mp4'),
                                     duration_ms=5000, selection_hook='合成看点')
                 (c.clip_dir / 'pkg/member.json').write_text(json.dumps(member, ensure_ascii=False), encoding='utf-8')

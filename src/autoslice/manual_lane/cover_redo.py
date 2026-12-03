@@ -38,6 +38,7 @@ NO_FACE = frozenset({"HOST_FACE_NOT_FOUND", "HOST_FACE_NOT_IN_FRAME", "HOST_FACE
                      *PACK_FRAME})
 MATERIAL = frozenset({"HOST_MISSING", *(f"CPA_VETO:{axis}" for axis in JUDGE_AXES)})
 ROSTER = "ROSTER_INCOMPLETE"      # cover_guests.ROSTER_INCOMPLETE: a guest the cover must show is not on it
+HARD_VISUAL = frozenset({"PUNCH_BELOW_120", "FINAL_TEXT_OVERLAPS_OBSERVED_FACE_OR_IDENTITY"})
 DRAWN = ("ai_sticker", "ai_scene")             # the routes whose prompt can carry the reviewer's words
 NOT_REDONE = ("emote",)                        # an official picture: another frame or another draw changes nothing
 FEEDBACK = ("A previous attempt at this picture was rejected by the reviewer for the reasons quoted below, verbatim. "
@@ -125,8 +126,12 @@ def redo_routes(current: Sequence[CoverCandidate], everything: Sequence[CoverCan
 
 
 def unfit_vetoes(row: Mapping[str, object]) -> list[str]:
-    """The fallback cannot wave through material, dirty layers, or a guest left off (ROSTER)."""
-    return [v for v in vetoes_of(row) if is_material(v) or v == "CPA_VETO:clean_layers" or v.split(":", 1)[0] == ROSTER]
+    """The fallback cannot waive face/text safety, incorrect material or a guest left off (ROSTER)."""
+    return [v for v in vetoes_of(row) if v in HARD_VISUAL or is_material(v) or v.split(":", 1)[0] == ROSTER]
+
+
+def hard_visual_vetoes(row: Mapping[str, object]) -> list[str]:
+    return [v for v in vetoes_of(row) if v in HARD_VISUAL]
 
 
 def fallback_pool(rows: Sequence[CoverCandidate]) -> tuple[list[CoverCandidate], list[CoverCandidate]]:

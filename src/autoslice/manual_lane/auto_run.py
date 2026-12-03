@@ -45,7 +45,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any, TypedDict
 
 from .adapters import Remote, root_script
-from .discover_media import write_json
+from .cost_summary import round_paid_warning
+from .discover_media import DiscoverError, write_json
 from .gates import BOUNDARY_SHORT_QUEUED
 from .lane_rules import rules
 from .layout import TOPOLOGY_FILE, layout
@@ -405,7 +406,14 @@ def auto_round(task: Path, *, discover_days: Callable[[], dict[str, Any]],
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return {"status": BUSY}
-        found = discover_days()
+        discovery_incomplete = False
+        try:
+            found = discover_days()
+        except DiscoverError as exc:
+            # Prepared clips have their own inputs; a source outage must not stall their independent work.
+            discovery_incomplete = True
+            found = {"days": [], "deferred": [], "failures": [
+                {"date": "", "segment": "", "code": exc.code, "detail": str(exc)}]}
         ledger = _load(task)
         run, stuck = pending(task, ledger, upload=upload, lagging=lagging) if (task / "state").is_dir() else ([], [])
         unreadable: list[str] = []
@@ -479,10 +487,12 @@ def auto_round(task: Path, *, discover_days: Callable[[], dict[str, Any]],
             write_json(ledger_path(task), ledger)
         songs = run_songs() if run_songs is not None else []
         reclaimed = reclaim(task, ledger, remote, now=time.time() if now is None else now) if remote is not None else []
-        reclaimed += reclaim_recordings(task, ledger, remote) if remote is not None else []
-        return {"status": "ROUND_DONE", "discover": found, "ran": ran, "skipped_busy": skipped_busy,
+        if remote is not None and not discovery_incomplete:
+            reclaimed += reclaim_recordings(task, ledger, remote)
+        return {**round_paid_warning(task, remote), "status": "ROUND_DONE", "discover": found, "ran": ran, "skipped_busy": skipped_busy,
                 "took_over": took_over, "finished": done, "stuck": stuck, "run_exit_code": code,
                 "reclaimed": reclaimed, "waiting_provider": waiting, "songs": songs,
                 "continued_released": [cid for cid in released if cid in ran], "release_stale": stale,
                 "release_unreadable": unreadable,
+                **({"recording_reclaim_skipped": "DISCOVERY_INCOMPLETE"} if remote is not None and discovery_incomplete else {}),
                 "skipped_released": [cid for cid in released if cid in skipped_released]}

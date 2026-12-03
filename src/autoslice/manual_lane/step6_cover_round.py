@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, cast
 from . import cover_guests, cover_redo
 from .adapters import remote_python, root_script
 from .cover_emote_pick import pick_emote
-from .cover_pick import candidate_record, choose_checked, rank
+from .cover_pick import below_floor, candidate_record, choose_checked, rank
 from .cover_redo import RedoLog, RetryBudget
 from .cover_run import (
     GroupRun,
@@ -115,6 +115,16 @@ class Cover:
                          for run in runs]
         for run in runs:
             self.calls.extend(cover_candidate_calls(run.result))
+            for row in run.rows:
+                fallback = str((row.get("cover_layout") or {}).get("fallback") or "")
+                target = job.get("layout_target")
+                if row.get("status") == "RENDERED" and (
+                        "recent_repeat_forced" in fallback or "adjacent_repeat_forced" in fallback
+                        or (target and (row.get("render") or {}).get("template_id") != target)):
+                    row.update(status="FAILED", failure="COVER_LAYOUT_TARGET_MISMATCH_OR_FORCED_REPEAT")
+                    self.process.append(f"封面构图失败：{row['id']} 与所定构图不符或强制重复近期构图")
+        from .cover_layout_feedback import remember_generated_picture
+        remember_generated_picture(self.ctx, self.calls)
         for lost in {(d["name"], d["why"]) for run in runs for row in run.rows for d in cover_guests.faceless(row)}:
             if (line := f"缺{lost[0]}的素材：{lost[1]}；这位不上封面，不拿别的图顶替") not in self.process:
                 self.process.append(line)
@@ -142,6 +152,9 @@ class Cover:
             self.process.append(f"{'、'.join(repeated)} 与最近的封面重复：排在不重复的候选之后（免费的仍可选，不为换样子出 AI 图）")
         if looked := [r["id"] for r in rows if r.get("look_repeat")]:
             self.process.append(f"{'、'.join(looked)} 与本场此前封面同路线、同构图（70-cover 同场创新）：排在不重复的候选之后")
+        for row in rows:
+            if advice := row["score"].get("advice"):
+                self.process.append(f"{row['id']} 的构图建议：{'、'.join(advice)}（参与排序，不作硬否决）")
         for row in rows:
             if row.get("cover_layout_note"):
                 self.process.append(f"{row['id']} {row['cover_layout_note']}")
@@ -271,18 +284,51 @@ class Picked:
     flag: dict[str, object] | None
 
 
+class LayoutRetry(Exception):
+    """The free round's every candidate shows her face under the 25 % line: the composition is sent back (the caller
+    returns `result`, a COVER_LAYOUT_INAPPLICABLE refusal) so the next fresh composition is tried before this one is
+    taken as a soft candidate (cover_layout_feedback.settle) and before any generated picture."""
+
+    def __init__(self, result: CoverRenderResult) -> None:
+        super().__init__(result.note)
+        self.result = result
+
+
+def floor_px() -> int:
+    return round(rules("cover")["face_floor_frac"] * 1080)
+
+
+def _face_retry(cv: Cover, ranked: Sequence[CoverCandidate]) -> None:
+    """U608 admin 12-02 (人物占主体): 只剩脸低于 25% 的候选时，回到换裁切或换构图那一步.  Only inside the
+    composition loop, not once its soft pass or the generated picture's pass has begun."""
+    rest = [row for row in ranked if not row.get("on_action")]
+    if not rest or not all(below_floor(row, floor_px()) for row in rest):
+        return
+    intent = getattr(getattr(cv, "ctx", None), "_cover_layout_intent", None) or {}
+    if not intent.get("templates") or intent.get("accept_soft") or intent.get("allow_paid_after_refusal"):
+        return
+    best = max(cast("int", row["face_px"]) for row in rest)
+    note = (f"face_below_floor: {best}px < {floor_px()}px（{'、'.join(row['id'] for row in rest)} 的脸都低于画面高 25%："
+            "先换构图，都不成再取它）")
+    cv.process.append(f"免费候选的脸都低于 25% 参考线：{note}")
+    raise LayoutRetry(CoverRenderResult(False, reason="COVER_LAYOUT_INAPPLICABLE", note=note, cpa=cv.calls,
+                                        process=cv.process))
+
+
 def pick_free(cv: Cover, cover_lines: Sequence[str], identity: str) -> Picked | None:
     """The free stage's choice: the first eligible free candidate whose thumbnail passes, or None (then one picture is
     generated, cover_stages; U138: 免费合格即选，都不合格才生 1 张).  A candidate that repeats the covers before it
-    (step6_cover.cover_repeats: a composition template of the last covers, the route the last covers all used; 70-cover
+    (step6_cover.cover_repeats: a composition template of the last covers, the route the last covers all used; 70-cover-layout
     构图样板) goes behind one that does not, and so does one that looks like a cover this
     stream already has (同一场的封面全是同一个样子、同一种颜色); among those a picture from the stream goes
     before a library sticker (the channel's request).  A repeat still passes when nothing else does: it is no
     reason to generate a picture.  An eligible candidate whose thumbnail fails does not end the free stage."""
     ranked = rank(cv.log.rows, repeats=lambda r: bool(r.get("repeat") or r.get("look_repeat")),
-                  target_px=round(rules("cover")["face_target_frac"] * 1080))
+                  target_px=round(rules("cover")["face_target_frac"] * 1080), floor_px=floor_px())
+    _face_retry(cv, ranked)
     matching_emote = any(r.get("route") == "emote" and r["score"].get("H") == 2 for r in ranked)
-    ranked.sort(key=lambda r: (r.get("route") == "screenshot" and matching_emote and r["score"].get("H") == 0,
+    ranked.sort(key=lambda r: (below_floor(r, floor_px()),
+                               r.get("route") == "screenshot" and matching_emote and r["score"].get("H") == 0,
                                bool(r.get("repeat")), bool(r.get("look_repeat")), r.get("route") == "emote"))
     for position, row in enumerate(ranked):
         if cv.thumb(row["id"], cover_lines, identity)["status"] != "FAIL":
@@ -301,9 +347,12 @@ def pick_cover(cv: Cover, cover_lines: Sequence[str], title: str, identity: str)
     vetoes, flagged (step 10 sends nothing on it)."""
     ctx, rows, calls, process = cv.ctx, cv.log.rows, cv.calls, cv.process
     ranked = rank(rows, repeats=lambda r: bool(r.get("repeat") or r.get("look_repeat")),
-                  target_px=round(rules("cover")["face_target_frac"] * 1080))
+                  target_px=round(rules("cover")["face_target_frac"] * 1080), floor_px=floor_px())
     if ranked:
         chosen, why, thumbs = choose_checked(ranked, lambda cid: cv.thumb(cid, cover_lines, identity))
+        if thumbs and all(v.get("punch_legible") is False for v in thumbs.values()):
+            process.append("所有候选在缩略图上字都无法读清；停片")
+            return CoverRenderResult(False, reason="COVER_TEXT_UNREADABLE", note="所有候选缩略图的字都无法读清", cpa=calls, process=process)
         return Picked(chosen, why, {**cv.thumbs, **thumbs}, None, None)
     from .step6_cover_fallback import choose_vetoed
     clean, rendered = cover_redo.fallback_pool(rows)
@@ -311,9 +360,16 @@ def pick_cover(cv: Cover, cover_lines: Sequence[str], title: str, identity: str)
         codes = list(dict.fromkeys(str(r.get("failure") or v) for r in rows for v in ([r.get("failure")] if r.get("failure") else cover_redo.vetoes_of(r))))
         detail = f"no rendered image ({'、'.join(codes)})" if codes else "no rendered image"
         return CoverRenderResult(False, reason="COVER_NO_ELIGIBLE_CANDIDATE", note=detail, cpa=calls, process=process)
+    safe = [row for row in rendered if not cover_redo.hard_visual_vetoes(row)]
+    if not safe:
+        detail = "；".join(f"{row['id']}：{'、'.join(cover_redo.hard_visual_vetoes(row))}，"
+                          f"字号 {row.get('punch_font_size')}px，文字框 {(row.get('render') or {}).get('measured_lines')}，"
+                          f"人脸框 {(row.get('verdict') or {}).get('face')}" for row in rendered)
+        process.append("所有候选均触及字遮脸或字号下限：" + detail)
+        return CoverRenderResult(False, reason="COVER_RENDER_FAILED_RC23", note=detail, cpa=calls, process=process)
     vetoed = "全部候选被代码否决：" + "；".join(f"{r['id']}（{'、'.join(r['score'].get('vetoes') or [])}）" for r in rows)
     if not clean:
-        best = cover_redo.fewest_vetoes(rendered)
+        best = cover_redo.fewest_vetoes(safe)
         flag = cover_redo.material_flag(best)
         process.extend([vetoed, cover_redo.flag_line(flag)])
         return Picked(best["id"], f"所有候选都被素材类否决或漏了该上封面的嘉宾，取否决项最少的 {best['id']}（{len(cover_redo.vetoes_of(best))} 项；上线前停下）",
@@ -353,6 +409,9 @@ def record_cover(cv: Cover, picked: Picked, cover_lines: Sequence[str], boxes: M
     timing = timing_line(cv.runs, frame_s=frame_s, thumb_s=thumb_s, total_s=time.monotonic() - started)
     choose_path = _local(ctx, "cover/cand/choose.json")
     first = cv.log.rounds[0]
+    generated = winner["route"] in COVER_AI_ROUTES
+    from .cover_layout_feedback import tier_record
+    tier = tier_record(ctx, (winner.get("render") or {}).get("template_id"), generated)
     choose_path.write_text(json.dumps({
         "rows": [candidate_record(r) for r in rows], "chosen": chosen,
         "selected": {"id": chosen, "reason": why, "thumb": (thumbs.get(chosen) or {}).get("status"),
@@ -362,7 +421,7 @@ def record_cover(cv: Cover, picked: Picked, cover_lines: Sequence[str], boxes: M
         "recent": plan["recent"], "participants": plan["participants"], "roster": plan.get("roster"),
         "cover_lines": list(cover_lines), "stages": cv.stages, "emote_pick": cv.emote_pick, "timing": timing,
         "rounds": cv.log.rounds, "redo": {"limit": cv.budget.limit, "used": cv.budget.used},
-        "material_flag": picked.flag,
+        "material_flag": picked.flag, "layout_tier": tier,
         "model_calls": [{"call": c.get("call_id"), "kind": c.get("kind"), "model": c.get("model"), "elapsed_s": c.get("elapsed_s")}
                         for c in calls], "fallback_choice": fallback and fallback["choice"]
         or picked.flag and {"chosen": chosen, "reason": why, "method": "fewest_vetoes"}}, ensure_ascii=False, indent=2),
@@ -373,7 +432,6 @@ def record_cover(cv: Cover, picked: Picked, cover_lines: Sequence[str], boxes: M
         sheet = ""
     src_row = next((r for r in cv.log.raw if r["id"] == chosen), cast(CoverCandidate, {}))
     own = (src_row.get("generation") or {}).get(winner["route"]) or {}
-    generated = winner["route"] in COVER_AI_ROUTES
     route: CoverRoute = {"method": "skill.candidates", "route_schema": "lidousha-title-cover-route.v1", "at": utc_now_iso(),
              "recording_date": ctx.session.get("recording_date"),
              "chosen": {"id": chosen, "route": winner["route"], "main_emote": winner.get("main_emote"),
@@ -386,7 +444,7 @@ def record_cover(cv: Cover, picked: Picked, cover_lines: Sequence[str], boxes: M
                         "composition_key": cover_composition_key(winner["route"], winner.get("render"),
                                                                  winner.get("main_emote"), plan.get("brief")),
                         "template_id": (winner.get("render") or {}).get("template_id"),
-                        "cover_layout": winner.get("cover_layout")},
+                        "cover_layout": winner.get("cover_layout"), "layout_tier": tier},
              "peers": plan.get("peers"), "host_side_reason": cover_host_side(plan, boxes)[1],
              "guests": guests,
              "image_generation_used": generated,
@@ -403,6 +461,8 @@ def record_cover(cv: Cover, picked: Picked, cover_lines: Sequence[str], boxes: M
         route["frame_s"] = cast(float, made_t)
     route["base_frame"] = base_frame(ctx, float(made_t))
     process.extend(_cover_summary_lines(cv, rows, winner, route, why, generated, timing))
+    if tier:
+        process.append(f"封面走的档位：{tier['name']}（构图 {tier['template_id']}）")
     return CoverRenderResult(True, products={"cover": str(cover_path), "choose": str(choose_path), "route": route},
                        note=f"cover t={made_t:.2f}s lines={list(cover_lines)} chosen={chosen}", cpa=calls, process=process)
 

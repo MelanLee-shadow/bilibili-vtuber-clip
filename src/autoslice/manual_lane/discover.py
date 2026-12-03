@@ -311,13 +311,18 @@ def _build_joined(task: Path, session: SessionConfig, adapters: Adapters, entry:
         raise DiscoverError("TOPIC_JOIN_INCOMPLETE", f"{cid}: the compilation returned no manifest, entry or BCUT")
     # the joined clip's own entry carries what the members were chosen for: the key moments on the joined clock
     doc = json.loads(selection.read_text(encoding="utf-8"))
-    piece_of = {(p["recording"], p["start_cue"]): p for p in manifest["pieces"]}
-    peaks = []
-    for member in members:
-        piece = piece_of[(f"{member['source']['name']}.flv", int(member["cue_ids"][0]))]
-        peaks += [dict(peak, at_ms=max(0, piece["compiled_start_ms"] + int(peak["at_ms"]) - piece["source_start_ms"]))
-                  for peak in member.get("peaks") or []]
-    doc["input_pool"][0].update(peaks=peaks, topic_theme=entry["topic_theme"], joined_from=[m["cid"] for m in members],
+    moments: dict[tuple[int, str], dict[str, Any]] = {}
+    for member in members:        # members sharing a stretch were cut as one piece (their union): the piece holding the member
+        first = int(member["cue_ids"][0])
+        piece = next(p for p in manifest["pieces"] if p["recording"] == f"{member['source']['name']}.flv"
+                     and p["start_cue"] <= first <= p["end_cue"])
+        for peak in member.get("peaks") or []:      # a moment two members both named is one moment, said once
+            at = max(0, piece["compiled_start_ms"] + int(peak["at_ms"]) - piece["source_start_ms"])
+            seen = moments.setdefault((at, str(peak.get("quote") or "")), dict(peak, at_ms=at))
+            if peak.get("why") and peak["why"] not in str(seen.get("why") or "").split("；"):
+                seen["why"] = "；".join(w for w in (seen.get("why"), peak["why"]) if w)
+    doc["input_pool"][0].update(peaks=list(moments.values()), topic_theme=entry["topic_theme"],
+                                joined_from=[m["cid"] for m in members],
                                 **({"owner_mark": entry["owner_mark"]} if entry.get("owner_mark") else {}))
     write_json(selection, doc)
     clip = clip_from_entry(selection_entry(selection, cid), cid=cid, recording_date=session.recording_date, bcut_srt=bcut,

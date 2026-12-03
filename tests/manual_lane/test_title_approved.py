@@ -37,7 +37,8 @@ def _asset(tmp_path, monkeypatch, *, approved=True, **extra):
     top = json.loads(title_verdicts.VERDICTS.read_text(encoding="utf-8"))
     row = {"no": 99, "cid": "clip", "main_line": "本片主线", "punchline": "本片笑点", "owner_comment": OWN_COMMENT,
            "candidates": [{"letter": "A", "title_body": OWN_BODY, "grade": 1, "label": "还可以"},
-                          {"letter": "B", "title_body": "自己这片评过的候选标题乙", "grade": -1, "label": "差"}]}
+                          {"letter": "B", "title_body": "自己这片评过的候选标题乙", "grade": -1, "label": "差",
+                           "refused": "writing"}]}
     if approved:
         row.update(approved_title_body=APPROVED, approved_evidence=EVIDENCE)
     top["clips"].append({**row, **extra})
@@ -84,8 +85,12 @@ def test_the_prompt_says_the_body_after_the_verdicts_and_keeps_this_clips_own_ve
     prompt = cpa.title_prompts[0]
     heading = "## 频道主逐条评过的候选"
     assert prompt.count(SAYING) == 1 and prompt.index(heading) < prompt.index(SAYING) < prompt.index("## 本流水线的输入")
+    taste = prompt[prompt.index(heading):prompt.index("## 频道主看过本片之前的标题")]
     for own in (OWN_BODY, "自己这片评过的候选标题乙", OWN_COMMENT, EVIDENCE):
-        assert own not in prompt, own                      # the clip's own verdicts stay out of the taste texts
+        assert own not in taste, own                       # the clip's own verdicts stay out of the taste texts
+    writing = prompt[prompt.index("## 频道主看过本片之前的标题"):prompt.index(SAYING)]
+    assert "- 自己这片评过的候选标题乙" in writing and OWN_COMMENT in writing    # what he faulted in its writing goes in
+    assert OWN_BODY not in writing and EVIDENCE not in writing                  # (U608 行政 12-03), what he liked does not
 
 
 def test_the_body_is_compared_after_the_formal_name_case_fix(tmp_path, monkeypatch):

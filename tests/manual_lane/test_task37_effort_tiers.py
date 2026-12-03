@@ -103,7 +103,7 @@ def _ctx(tmp_path, cpa):
 
 
 @pytest.mark.parametrize("purpose,expected", [("boundary", "high"), ("concat-check", "low"),
-                                             ("title-judge", "high"), ("adjudicate", "medium")])
+                                             ("title-judge", "medium"), ("adjudicate", "medium")])
 def test_the_registered_tier_is_the_one_the_adapter_is_asked_at(tmp_path, purpose, expected):
     cpa = EffortCpa('{"ok": true}')
     ctx = _ctx(tmp_path, cpa)
@@ -220,7 +220,7 @@ def test_a_pre_task37_medium_entry_still_matches(tmp_path):
 
 
 # ----- the call sites ask at their own tier ---------------------------------------------------------------------
-def test_step6_title_generation_and_its_judge_run_at_different_tiers(tmp_path):
+def test_step6_records_the_title_chain_and_cover_brief_tiers(tmp_path):
     tiers: dict[str, str] = {}
     answers = json.dumps({"candidates": [{"title": "【李豆沙】半分钟后她破防了", "on_stage": ["李豆沙"],
                                           "punchline_person": "她破防了",
@@ -242,13 +242,13 @@ def test_step6_title_generation_and_its_judge_run_at_different_tiers(tmp_path):
     (ctx.clip_dir / "subs" / "final.srt").write_text(srt(40), encoding="utf-8")
     out = si.step6_title_cover(ctx)
     assert out.ok, out.note
-    assert tiers["title"] == "high"                       # generation under default pure Gemini (Neon high)
-    assert tiers["title-read-1"] == tiers["title-read-2"] == "medium"   # reading the clip is a generation too
-    assert tiers["title-merge"] == "high"                 # the merge checks the two readings against the subtitles
-    assert tiers["title-judge-r0-1"] == tiers["title-judge-r0-q1"] == tiers["title-judge-r0-q2"] == "high"   # the judge
+    assert tiers["title"] == "medium"
+    assert tiers["title-read-1"] == tiers["title-read-2"] == "low"
+    assert tiers["title-merge"] == "medium"
+    assert tiers["title-judge-r0-1"] == tiers["title-judge-r0-q1"] == tiers["title-judge-r0-q2"] == "medium"
     assert tiers["cover-brief"] == "medium"           # the cover brief is a generation, not a check
     recorded = {c["call_id"]: c.get("effort") for c in out.cpa}
-    assert recorded["title"] == "high" and recorded["title-judge-r0-1"] == "high"
+    assert recorded["title"] == "medium" and recorded["title-judge-r0-1"] == "medium"
     # the cover's vision calls (cover-judge-*, cover-image-*) are made by pick_frame.py on OCI3, not through _ask_cpa:
     # they are not text calls and carry no thinking tier
     assert all(v is None for k, v in recorded.items() if k.startswith(("cover-judge", "cover-image")))

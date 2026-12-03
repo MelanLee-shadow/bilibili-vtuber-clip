@@ -365,7 +365,7 @@ def hold_line(doubts: Sequence[doubt_policy.DecisionView]) -> str:
     held = doubt_policy.holds(doubts)
     if not held:
         return "定不下且影响意思：无"
-    return (f"定不下且影响意思 {len(held)} 句（继续做到成片包，不封存、不上传，等 维护者 审校或听辨改进）："
+    return (f"{doubt_policy.hold_label(held)} {len(held)} 句（继续做到成片包，复听或审校；未决不封存、不上传）："
             + "，".join(f"{d.get('id')}「{d.get('final_text')}」" for d in held))
 
 

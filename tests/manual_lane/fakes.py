@@ -20,6 +20,8 @@ import threading
 import time
 from pathlib import Path
 
+from cover_u608_fakes import fake_cover as fake_cover, fake_layout_mend
+
 from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane.adapters import Adapters, LocalRemote, RemoteResult
 from src.autoslice.manual_lane.runner import Ctx
@@ -380,45 +382,6 @@ def cover_verdict(people=("李豆沙", "雾深Girimi"), *, hook=2, face=(1300, 3
             "identity": ok, "source_faithful": ok, "no_fabrication": ok, "face": list(face), "keep": []}
 
 
-def fake_cover(remote, rd, rows=None, calls=None, body=None, extra=None):
-    """What cover_candidates.py leaves on OCI3: its result file, each rendered candidate (png + jpg) and its raw judge
-    response.  Default: screenshot (face too small, vetoed), cutout and ai_sticker (both eligible); one image edit each.
-    `body` is the run's script: it names the job file (cover/job-<routes>.json) whose routes the tool builds and the
-    result file (result-<routes>.json) it writes.  `extra[route]` adds fields to that route's row (a measured face ...)."""
-    if rows is None:
-        rows = [("screenshot", cover_verdict(face=(1380, 470, 1600, 650))), ("cutout", cover_verdict()),
-                ("ai_sticker", cover_verdict())]
-    # the real tool builds only the routes of the job it was started with (job-<routes>.json "routes")
-    body = body or getattr(remote._running, "body", None)
-    found = re.search(r"cover/(job-[^ ]+\.json)", body or "")
-    job_name = found.group(1) if found else "job.json"
-    job = remote.files.get(f"{rd}/cover/{job_name}")
-    routes = json.loads(job.decode()).get("routes") if job else None
-    result_name = json.loads(job.decode()).get("result", "result.json") if job else "result.json"
-    if routes:
-        rows = [(name, verdict) for name, verdict in rows if name in routes]
-    out = []
-    for name, verdict in rows:
-        face = verdict.get("face") or [0, 0, 1, 1]
-        # the real tool measures the guest's face too (TASK-20): the default guest is as large as the host
-        guest = [max(0, face[0] - 1000), face[1], max(1, face[2] - 1000), face[3]]
-        out.append({"id": name, "route": name, "status": "RENDERED", "note": name, "main_emote": None,
-                    "guest_face_measured": guest if "雾深Girimi" in verdict["people"]["present"] else None,
-                    "punch_font_size": 180, "render": {"measured_lines": [{"x": 300, "y": 40, "w": 600, "h": 180}],
-                                                       "layout": "top", "composition": "peers_equal", "template_id": "top-two"},
-                    "verdict": verdict, "answer": json.dumps(verdict, ensure_ascii=False),
-                    "generation": ({name: {"model": "gpt-image-2.5", "reported_model": "UNKNOWN", "reused": False}}
-                                   if name in ("cutout", "ai_sticker", "ai_scene") else {}), **((extra or {}).get(name) or {})})
-        remote.files[f"{rd}/cover/cand/{name}.png"] = b"png-" + name.encode()
-        remote.files[f"{rd}/cover/cand/{name}.jpg"] = _JPEG
-        remote.files[f"{rd}/cover/cand/{name}.judge.response.json"] = b"{}"
-    if calls is None:
-        calls = ([{"kind": "image_edit", "candidate": r, "rc": 0, "status": "AI_BACKGROUND_READY",
-                   "selected_model": "gpt-image-2.5", "attempted_models": ["gpt-image-2.5"], "reported_model": "UNKNOWN"}
-                  for r in ("cutout", "ai_sticker") if r in [name for name, _ in rows]]
-                 + [{"kind": "vision", "candidate": name, "model": "gpt-6.1-sol", "rc": 0} for name, _ in rows])
-    remote.files[f"{rd}/cover/cand/{result_name}"] = json.dumps({"rows": out, "calls": calls}, ensure_ascii=False).encode()
-
 
 def _jpeg() -> bytes:
     import io
@@ -529,7 +492,7 @@ class FakeCpa:
                 self._judge_taken[group] = self.judge[index] if index < len(self.judge) else JUDGE_PASS
             return self._judge_taken[group]
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, max_output_tokens=None):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
         with self.meter:
             if is_judge(call_id):
                 text = self._judge_answer(call_id)
@@ -553,6 +516,8 @@ class FakeCpa:
             elif call_id.startswith("title-merge"):
                 with self._lock:
                     text = self.merges.pop(0) if len(self.merges) > 1 else self.merges[0]
+            elif call_id.startswith("cover-layout-mend") and (not self.responses or '"candidates"' in str(self.responses[0])):
+                text = fake_layout_mend(prompt_text)
             else:
                 with self._lock:
                     text = (COVER_BRIEF if call_id == "cover-brief" else COVER_EMOTE if call_id == "cover-emote"
@@ -698,8 +663,7 @@ def screen_remote(*, playing=True, subtitles=None, broken=(), no_output=(), on_o
             else:
                 text = subtitles.get(int(f["id"][1:].split("-")[0]), "") if mode == "cue" else ""
                 rows.append({"id": f["id"], "t": f["t"], "ok": True, "video_playing": playing,
-                             "video_subtitle": text if playing else "", "subtitle_language": "中文" if text else "无",
-                             "other_text": ""})
+                             "video_subtitle": text if playing else "", "subtitle_language": "中文" if text else "无"})
             calls.append({"kind": "subtitle", "t": f["t"], "model": model, "effort": "low", "rc": 0,
                           "elapsed_s": 0.1, "usage": {"input_tokens": 1000, "output_tokens": 50}})
         doc = {"question": "q", "model": model, "frames": rows, "calls": calls}
