@@ -50,9 +50,9 @@ from .chat_archive import ArchiveChat
 from .clip_init import clip_from_entry, create_clip_state
 from .clip_init import selection_entry as _selection_entry
 from .compilation import RecordingInput, compile_session
-from . import dissent_register, knowledge_observe, persona_observe, title_acceptance
+from . import dissent_register, knowledge_observe, persona_observe, terminal, title_acceptance, undecidable
 from .config import load_session_config
-from .layout import layout
+from .layout import bind_task_work_root, layout
 from .listen import ListenError, clip_queue, import_labels, write_queue
 from .reselect import SUPERSEDED, load_cues, reselect_from_counter, supersede_candidate
 from .multi_run import Progress, clip_ids, run_many, say
@@ -407,7 +407,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 
         from .cover_guests import wanted_lines
 
-        print("\n".join(ledger_lines(Path(args.task_dir)) + song_lines(Path(args.task_dir)) + wanted_lines(Path(args.task_dir))))
+        print("\n".join(ledger_lines(Path(args.task_dir)) + song_lines(Path(args.task_dir)) + wanted_lines(Path(args.task_dir)) + terminal.lines(Path(args.task_dir))))
         print(_streak_line(Path(args.task_dir)))
         fallback_clips: list[str] = []
         for path in sorted((Path(args.task_dir) / "state").glob("*.json")):      # the clips of the task, by id
@@ -416,8 +416,8 @@ def cmd_status(args: argparse.Namespace) -> int:
                 continue
             done = [s for s in STEPS if state.step(s.key).get("status") == "DONE"]
             stopped = [s for s in STEPS if state.step(s.key).get("status") not in (None, "DONE", "PENDING")]
-            where = f"停在第 {stopped[0].number} 步 {stopped[0].title}：{state.step(stopped[0].key).get('reason') or ''}" if stopped \
-                else f"做到第 {done[-1].number} 步 {done[-1].title}" if done else "还没开始"
+            where = terminal.where(state, Path(args.task_dir) / "clips" / path.stem, otherwise=f"停在第 {stopped[0].number} 步 {stopped[0].title}：{state.step(stopped[0].key).get('reason') or ''}" if stopped
+                else f"做到第 {done[-1].number} 步 {done[-1].title}" if done else "还没开始")
             against = title_acceptance.objections(Path(args.task_dir) / "clips" / path.stem)
             fb = fallback_judged_purposes(state)
             if fb:
@@ -429,7 +429,7 @@ def cmd_status(args: argparse.Namespace) -> int:
             print("由回退模型判定的片（待人工抽查）：" + "、".join(fallback_clips))
         return 0
     state = ClipState.load(Path(args.task_dir) / "state" / f"{args.cid}.json")
-    for line in status_lines(state):
+    for line in [*status_lines(state), *terminal.notes(state, Path(args.task_dir) / "clips" / args.cid)]:
         print(line)
     for step in STEPS:
         rec = state.step(step.key)
@@ -502,7 +502,7 @@ def cmd_listen_queue(args: argparse.Namespace) -> int:
         if state.data["clip"].get("status") == SUPERSEDED:
             continue      # a replaced candidate is not listened to (its successor is)
         plan = clip_queue(cid=cid, state_data=cast("QueueState", state.data), clip_dir=task / "clips" / cid,
-                          include=named.get(cid, ()), dev_low_confidence=args.dev_low_confidence)
+                          include=named.get(cid, set()) | undecidable.ids(state, task / "clips" / cid), dev_low_confidence=args.dev_low_confidence)
         if plan and plan["items"]:
             plans.append(plan)
             queued.add(cid)
@@ -1017,9 +1017,9 @@ RUN_ERRORS = (StateError, UploadNotAuthorized, ListenError, ValueError, OSError)
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if getattr(args, "task_dir", None):          # recorded paths are absolute, wherever the command was typed
-        args.task_dir = str(Path(args.task_dir).resolve())
     try:
+        if getattr(args, "task_dir", None):      # recorded paths are absolute, wherever the command was typed
+            args.task_dir = bind_task_work_root(args.task_dir)   # absolute; a task outside production keeps its records in its own work root
         return cast(Callable[[argparse.Namespace], int], args.func)(args)
     except RUN_ERRORS as exc:
         print(f"error: {exc}")

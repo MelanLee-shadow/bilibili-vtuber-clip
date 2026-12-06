@@ -12,6 +12,7 @@ from fakes import SESSION, FakeRemote, make_ctx
 
 from src.autoslice.manual_lane import speaker_v8 as sv
 from src.autoslice.manual_lane import stage_impl as si
+from src.autoslice.manual_lane.layout import layout
 
 
 def _v8_rows():
@@ -76,7 +77,7 @@ def test_step_4_asks_cpa_only_about_the_undecided_cues_and_unsure_is_the_guest(t
 
     def script(name, body, remote):
         if name == "s4-moss-voiceprint":
-            remote.files[f"{si.SPEAKER_V8_ROOT}/clip-moss/out/centroids.json"] = json.dumps(
+            remote.files[f"{layout().speaker_v8_root}/clip-moss/out/centroids.json"] = json.dumps(
                 {"S1": {"n": 2, "dur_ms": 4500, "cos": 0.71}, "S2": {"n": 2, "dur_ms": 3500, "cos": 0.22}}).encode()
             return RemoteResult(0, "CLUSTER_COS_DONE\n", "")
         return RemoteResult(0, "", "")
@@ -153,7 +154,7 @@ def test_with_more_than_two_people_moss_does_not_label_and_v8_does(tmp_path):
         from src.autoslice.manual_lane.adapters import RemoteResult
         if name == "s4-moss-voiceprint":
             embedded.append(name)
-            remote.files[f"{si.SPEAKER_V8_ROOT}/clip-moss/out/centroids.json"] = json.dumps(
+            remote.files[f"{layout().speaker_v8_root}/clip-moss/out/centroids.json"] = json.dumps(
                 {"S1": {"n": 2, "dur_ms": 4500, "cos": 0.71}, "S2": {"n": 2, "dur_ms": 3500, "cos": 0.22}}).encode()
             return RemoteResult(0, "CLUSTER_COS_DONE\n", "")
         return RemoteResult(0, "", "")
@@ -271,7 +272,7 @@ def test_a_single_mai_cluster_beside_moss_does_not_tie_a_line_moss_leaves_to_v8(
     def script(name, body, remote):
         from src.autoslice.manual_lane.adapters import RemoteResult
         if name == "s4-moss-voiceprint":
-            remote.files[f"{si.SPEAKER_V8_ROOT}/clip-moss/out/centroids.json"] = json.dumps(
+            remote.files[f"{layout().speaker_v8_root}/clip-moss/out/centroids.json"] = json.dumps(
                 {"S1": {"n": 1, "dur_ms": 2000, "cos": 0.71}, "S2": {"n": 1, "dur_ms": 4000, "cos": 0.22}}).encode()
             return RemoteResult(0, "CLUSTER_COS_DONE\n", "")
         return RemoteResult(0, "", "")

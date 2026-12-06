@@ -1,0 +1,74 @@
+{
+ "schema": "gen1-move-table.v1",
+ "batch": "models-deployed_code_root",
+ "draft": "whole-module move (all 9 names), not only the ones the new-pipeline surface reaches: the module is run by path and its bootstrap ships its own source, so it moves as one file",
+ "moves": [
+  {
+   "old_module": "deployed_code_root",
+   "old_name": "_VERSION_TARGET_RX",
+   "new_file": "src/autoslice/models/deployed_code_root.py",
+   "new_name": "_VERSION_TARGET_RX",
+   "kind": "const"
+  },
+  {
+   "old_module": "deployed_code_root",
+   "old_name": "DEFAULT_RUNTIME_BASE",
+   "new_file": "src/autoslice/models/deployed_code_root.py",
+   "new_name": "DEFAULT_RUNTIME_BASE",
+   "kind": "const"
+  },
+  {
+   "old_module": "deployed_code_root",
+   "old_name": "_EXECUTING_REPO",
+   "new_file": "src/autoslice/models/deployed_code_root.py",
+   "new_name": "_EXECUTING_REPO",
+   "kind": "const",
+   "parents_delta": 1,
+   "warn": [
+    "uses __file__"
+   ]
+  },
+  {
+   "old_module": "deployed_code_root",
+   "old_name": "_VERSION_ENV",
+   "new_file": "src/autoslice/models/deployed_code_root.py",
+   "new_name": "_VERSION_ENV",
+   "kind": "const"
+  },
+  {
+   "old_module": "deployed_code_root",
+   "old_name": "DeployedCodeRootError",
+   "new_file": "src/autoslice/models/deployed_code_root.py",
+   "new_name": "DeployedCodeRootError",
+   "kind": "class"
+  },
+  {
+   "old_module": "deployed_code_root",
+   "old_name": "deployed_code_root",
+   "new_file": "src/autoslice/models/deployed_code_root.py",
+   "new_name": "deployed_code_root",
+   "kind": "function"
+  },
+  {
+   "old_module": "deployed_code_root",
+   "old_name": "deployed_code_root_reference",
+   "new_file": "src/autoslice/models/deployed_code_root.py",
+   "new_name": "deployed_code_root_reference",
+   "kind": "function"
+  },
+  {
+   "old_module": "deployed_code_root",
+   "old_name": "deployed_code_root_bootstrap",
+   "new_file": "src/autoslice/models/deployed_code_root.py",
+   "new_name": "deployed_code_root_bootstrap",
+   "kind": "function"
+  },
+  {
+   "old_module": "deployed_code_root",
+   "old_name": "main",
+   "new_file": "src/autoslice/models/deployed_code_root.py",
+   "new_name": "main",
+   "kind": "function"
+  }
+ ]
+}

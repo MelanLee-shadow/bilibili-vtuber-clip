@@ -28,7 +28,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
-from src.autoslice.channel_envelope import parse_talk_title
+from src.autoslice.profile.channel_envelope import parse_talk_title
 
 from . import text_overlap
 from .config import unknown_participant

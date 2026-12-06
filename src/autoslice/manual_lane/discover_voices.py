@@ -48,7 +48,7 @@ VOICEPRINT_FAILED = "VOICEPRINT_FAILED"
 
 def hearer(remote: Remote) -> Hear:
     """The voiceprint reading of a recording's lines on the media host `remote` (the lane's Remote)."""
-    from .step4_speaker import SPEAKER_V8_ENV, SPEAKER_V8_ROOT, SPEAKER_V8_SCRIPT   # step 4 owns the v8 run
+    from .step4_speaker import SPEAKER_V8_ENV, SPEAKER_V8_SCRIPT   # step 4 owns the v8 run
 
     def hear(prepared: Prepared, directory: Path, spans: Mapping[str, tuple[int, int]]) -> Heard:
         if not all(layout().speaker_v8.values()):
@@ -65,7 +65,7 @@ def hearer(remote: Remote) -> Hear:
             write_json(units_local, units_doc)
             rd = f"{prepared['remote_dir']}/{WORKSPACE}"
             audio = f"{prepared['remote_dir']}/audio.mp3"
-            workdir = f"{SPEAKER_V8_ROOT}/discover-{name}"
+            workdir = f"{layout().speaker_v8_root}/discover-{name}"
             remote.put(units_local, f"{rd}/units.json")
             remote.put(SPEAKER_V8_SCRIPT, f"{rd}/speaker_v8_run.sh")
             ensure = (

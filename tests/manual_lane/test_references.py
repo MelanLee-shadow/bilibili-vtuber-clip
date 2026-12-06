@@ -26,7 +26,7 @@ class Cpa:
     def __init__(self, spot=SPOTTED, known=None):
         self.spot, self.known, self.calls = spot, known if known is not None else {HEARD: ("一句流行语，出自某位主播。", SAYING)}, []
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, max_output_tokens=None):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, max_output_tokens=None, json_object=False, source=None):
         self.calls.append(call_id)
         if call_id == references.SPOT_CALL:
             text = None if self.spot is None else json.dumps({"references": self.spot} if isinstance(self.spot, list) else self.spot,
@@ -157,7 +157,7 @@ def test_a_known_name_with_the_same_letters_is_a_lead_and_is_searched_beside_the
     search = FakeSearch(configured=True)
     item = cc.TermContext(term=NICK, cues=[1], why="", queries=[], status="", note="", sources=[], reason="", kind="人物",
                           same_initials=[PERSON])
-    assert [q["query"] for q in cc._search(search, item)][2:] == [f"{NICK} 别名 虚拟UP主", f"{NICK} {PERSON}"]
+    assert [q["query"] for q in cc._search(search, item) if "layer" not in q][2:] == [f"{NICK} 别名 虚拟UP主", f"{NICK} {PERSON}"]
 
 
 def test_what_the_graph_says_of_a_nickname_keeps_the_nickname_as_the_writing():

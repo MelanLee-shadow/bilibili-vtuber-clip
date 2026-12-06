@@ -281,6 +281,28 @@ local_failure() {
   exit 70
 }
 
+# Antigravity subscription before CPA (维护者 U666/U667, REQUIREMENTS 8): a model agy_cli.map_model knows (Gemini 4: the
+# Neon rung after a definite Sol quota refusal) is asked through `agy_cli.py text`, the same call and the same
+# cooldown table as manual_lane's text judge, before any CPA request.  Any agy failure goes on to CPA with that model.
+AGY_DIR="$REPO_ROOT/assets/manual_lane/remote"
+agy_first() {
+  local model="$1" tmp rc=1
+  [[ "${MANUAL_LANE_AGY_FIRST:-1}" != 0 && -f "$AGY_DIR/agy_cli.py" ]] || return 1
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import agy_cli; raise SystemExit(0 if agy_cli.map_model(sys.argv[2], sys.argv[3]) else 1)' \
+    "$AGY_DIR" "$model" "$EFFORT" 2>/dev/null || return 1
+  tmp="$(mktemp -d)" || return 1
+  if MANUAL_LANE_AGY_FIRST=1 python3 "$AGY_DIR/agy_cli.py" text "$PROMPT_FILE" "$tmp/answer.json" --model "$model" --effort "$EFFORT" >&2 \
+     && python3 -c 'import json, sys; t = json.load(open(sys.argv[1], encoding="utf-8")).get("text"); assert isinstance(t, str) and t.strip(); open(sys.argv[2], "w", encoding="utf-8").write(t); open(sys.argv[2] + ".provenance.json", "w", encoding="utf-8").write(json.dumps({"answering_model": sys.argv[3]}))' \
+       "$tmp/answer.json" "$COMPLETION_FILE" "$model"; then
+    rc=0
+    echo "[agy] model=${model} result=ok" >&2
+  else
+    echo "[agy] model=${model} result=failed, asking CPA" >&2
+  fi
+  rm -rf -- "$tmp"
+  return "$rc"
+}
+
 # The Python owner supplies the physical attempt number and owns all waiting.
 MODEL_INDEX=0
 MODEL_LIMIT="$ATTEMPTS_PER_MODEL"
@@ -299,6 +321,7 @@ fi
 if [[ "$DEADLINE_HIT" == "1" ]]; then
   break
 fi
+if agy_first "$MODEL"; then exit 0; fi
 build_body "$MODEL"
 attempt=0
 while :; do

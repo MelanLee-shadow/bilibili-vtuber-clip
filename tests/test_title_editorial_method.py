@@ -2,12 +2,12 @@
 
 import hashlib
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+import title_skill_pin
 
 from src.autoslice import title_editorial_method, title_policy
 
@@ -182,38 +182,18 @@ def test_cover_text_is_section_five_alone():
     assert cover.startswith("## 五、") and "## 四、" not in cover and method.sections.endswith(cover)
 
 
-def _skill_source():
-    root = (Path(os.environ.get("AGENT_TOOLKIT_ROOT", "~/Project/agent-toolkit")).expanduser()
-            / "skills/lidousha-title-cover")
-    if not (root / "SKILL.md").is_file():
-        pytest.skip(f"the lidousha-title-cover skill source is not on this machine: {root}")
-    return root
-
-
-def test_the_deployed_projection_matches_the_skill_source_it_was_built_from():
-    """The projection is what every machine reads; it is only as current as its last build."""
-    root = _skill_source()
+def test_the_deployed_projection_matches_the_pinned_skill_it_was_built_from():
+    """The projection is what every machine reads, and the deploy installs the skill by the commit config/title_skill_source.json
+    pins (materialised by tests/title_skill_pin.py): a projection built from any other text would disagree with the skill
+    installed on the media host."""
+    root = title_skill_pin.require_skill_root()
     method = title_editorial_method.load_title_editorial_method()
     recorded = {s.path: s.sha256 for s in (*method.sources, method.judge_source, method.quality_source)}
-    current = {path: hashlib.sha256((root / path).read_bytes()).hexdigest() for path in recorded}
-    assert recorded == current, (
-        "技能改了要重新生成投影（skill changed: rebuild and commit the projection): "
-        f"python3 scripts/build_title_editorial_method.py --skill-root {root}")
-
-
-def test_the_pinned_skill_commit_holds_the_text_the_projection_was_built_from():
-    """The deploy installs the skill by the pinned commit; a projection built from another commit would disagree
-    with the installed skill on the media host."""
-    root = _skill_source()
-    top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    if top.returncode:
-        pytest.skip("the skill here is an installed copy, not the agent-toolkit repo (the test above compares it)")
-    pin = json.loads((REPO / "config/title_skill_source.json").read_text(encoding="utf-8"))["agent_toolkit_commit"]
-    method = title_editorial_method.load_title_editorial_method()
-    recorded = {s.path: s.sha256 for s in (*method.sources, method.judge_source, method.quality_source)}
-    pinned = {path: hashlib.sha256(subprocess.check_output(
-        ["git", "-C", str(root), "show", f"{pin}:./{path}"])).hexdigest() for path in recorded}
-    assert recorded == pinned, "config/title_skill_source.json 与投影不是同一版技能：重新生成投影（会一并改钉子）"
+    pinned = {path: hashlib.sha256((root / path).read_bytes()).hexdigest() for path in recorded}
+    assert recorded == pinned, (
+        "config/title_skill_source.json 与投影不是同一版技能：重新生成投影（会一并改钉子）"
+        f"（skill commit and projection differ: rebuild: python3 scripts/build_title_editorial_method.py --skill-root "
+        f"{title_skill_pin.toolkit_root() / title_skill_pin.SKILL_DIR})")
 
 
 def _git_skill(tmp_path):

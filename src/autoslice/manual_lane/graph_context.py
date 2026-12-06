@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict
 from urllib.parse import urlparse
 
 from src.autoslice import name_initials
-from src.autoslice.channel_profile import load_channel_profile
+from src.autoslice.profile.channel_profile import load_channel_profile
 from src.autoslice.knowledge_graph import EDGES_FILE, NODES_FILE, Edge, Graph, Node, Source, load_graph
 from src.autoslice.combined_knowledge_graph import load_layers
 from src.autoslice.crawl_window import CrawlWindow
@@ -154,16 +154,26 @@ def _spelled(surface: str, text: str, least: int, common: set[str]) -> bool:
     return re.search(rf"(?<![A-Za-z0-9]){re.escape(surface)}(?![A-Za-z0-9])", text, re.ASCII | re.IGNORECASE) is not None
 
 
-def mentions(graph: Graph, texts: Iterable[str]) -> list[Node]:
-    """The graph's accepted and candidate nodes with a spelling in the texts, in id order.  A node the proper-noun
-    table marks detection_name=false is left out, as it is from detection."""
+def named(graph: Graph, texts: Iterable[str]) -> list[tuple[Node, str]]:
+    """(node, the spelling of it that the texts carry) for the graph's accepted and candidate nodes with a spelling in
+    the texts, in id order.  A node the proper-noun table marks detection_name=false is left out, as it is from
+    detection."""
     text = "\n".join(texts)
     cfg = rules("detection")
     least = int(cfg.get("latin_min_letters") or 1)
     common = {w.lower() for w in cfg.get("latin_common_words") or []}
-    return [n for n in graph.nodes.values()
-            if n.status != "retired" and (n.subtitle or {}).get("detection_name") is not False
-            and any(_spelled(s, text, least, common) for s in dict.fromkeys(n.surfaces()))]
+    found: list[tuple[Node, str]] = []
+    for n in graph.nodes.values():
+        if n.status != "retired" and (n.subtitle or {}).get("detection_name") is not False:
+            spelled = next((s for s in dict.fromkeys(n.surfaces()) if _spelled(s, text, least, common)), None)
+            if spelled is not None:
+                found.append((n, spelled))
+    return found
+
+
+def mentions(graph: Graph, texts: Iterable[str]) -> list[Node]:
+    """The graph's accepted and candidate nodes with a spelling in the texts, in id order (see `named`)."""
+    return [n for n, _spelling in named(graph, texts)]
 
 
 def _clue(sources: Iterable[Source]) -> str:

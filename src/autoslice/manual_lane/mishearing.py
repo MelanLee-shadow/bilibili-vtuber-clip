@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 from . import channel
 
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonValue
+    from src.autoslice.base.cpa_gemini_client import JsonValue
 
 
 class PairScope(TypedDict, total=False):

@@ -175,7 +175,7 @@ def test_ssh_scripts_run_under_the_host_watchdog_and_pass_root_deadline(tmp_path
     assert b"MANUAL_LANE_ROOT_DEADLINE" in calls[0][2] and b"\nMANUAL_LANE_WATCHDOG=" in calls[0][2]
     assert b"export MANUAL_LANE_WATCHDOG" not in calls[0][2]            # a shell variable of the script, not in any child environment
     root = adapters.root_script("sleep 99", env=())
-    assert root.startswith('sudo -n /usr/bin/python3 -I -c "${MANUAL_LANE_WATCHDOG:?') and "MANUAL_LANE_ROOT_DEADLINE" in root
+    assert '\nsudo -n /usr/bin/python3 -I -c "${MANUAL_LANE_WATCHDOG:?' in root and "MANUAL_LANE_ROOT_DEADLINE" in root
     assert "timeout" not in root.replace("MANUAL_LANE_ROOT_DEADLINE", "")
 
 
@@ -408,12 +408,14 @@ def test_a_second_interrupt_arriving_while_the_term_is_sent_does_not_skip_it(mon
             proc.wait()
 
 
-def test_a_second_interrupt_during_the_wait_asks_the_watchdog_to_kill_at_once_not_the_group_first(monkeypatch):
+def test_a_second_interrupt_during_the_wait_asks_the_watchdog_to_kill_at_once_not_the_group_first(monkeypatch, tmp_path):
     calls = []
     real = adapters._signal_group
     monkeypatch.setattr(adapters, "_signal_group", lambda pgid, sig: (calls.append(sig), real(pgid, sig)))
-    proc = subprocess.Popen([sys.executable, "-c", "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
-                             "signal.signal(signal.SIGQUIT, lambda *a: __import__('os')._exit(0)); time.sleep(30)"],
+    ready = tmp_path / "handlers-installed"
+    proc = subprocess.Popen([sys.executable, "-c", "import pathlib,signal,sys,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+                             "signal.signal(signal.SIGQUIT, lambda *a: __import__('os')._exit(0)); "
+                             "pathlib.Path(sys.argv[1]).touch(); time.sleep(30)", str(ready)],
                             start_new_session=True)
     waits = []
 
@@ -424,7 +426,10 @@ def test_a_second_interrupt_during_the_wait_asks_the_watchdog_to_kill_at_once_no
         return _real(timeout=timeout)
 
     monkeypatch.setattr(proc, "wait", wait)
-    time.sleep(0.5)                                         # the stand-in has installed its handlers
+    give_up = time.monotonic() + 30                         # until the stand-in has installed its handlers
+    while not ready.exists():
+        assert time.monotonic() < give_up, "the stand-in never installed its handlers"
+        time.sleep(0.01)
     try:
         try:
             adapters._stop_group(proc, 10)
@@ -678,7 +683,7 @@ def test_ssh_cpa_judge_preserves_model_names_with_spaces_under_root_script(tmp_p
         "ap = argparse.ArgumentParser()\n"
         "ap.add_argument('prompt'); ap.add_argument('out'); ap.add_argument('--model'); ap.add_argument('--effort')\n"
         "ap.add_argument('--tries', type=int); ap.add_argument('--max-tokens', type=int, default=16000)\n"
-        "ap.add_argument('--stream', action='store_true'); ap.add_argument('--journal-dir'); ap.add_argument('--logical-id')\n"
+        "ap.add_argument('--stream', action='store_true'); ap.add_argument('--journal-dir'); ap.add_argument('--logical-id'); ap.add_argument('--source')\n"
         "a = ap.parse_args()\n"
         "psha = hashlib.sha256(pathlib.Path(a.prompt).read_bytes()).hexdigest()\n"
         "pathlib.Path(a.out).write_text(json.dumps({'model': a.model, 'effort': a.effort,\n"
@@ -690,6 +695,8 @@ def test_ssh_cpa_judge_preserves_model_names_with_spaces_under_root_script(tmp_p
     monkeypatch.setattr(adapters, "CPA_TEXT_SCRIPT", stub)
     monkeypatch.setattr(adapters, "_LAYOUT", SimpleNamespace(env_file=lambda _: str(cpa_env),
                                                              work_root=str(tmp_path), remote_user=os.environ.get("USER", "root")))
+    monkeypatch.setattr(adapters, "layout", lambda: SimpleNamespace(cpa_journal_dir=str(tmp_path / ".cpa-text-journal"),
+                                                                    work_root=str(tmp_path)))
     remote = adapters.LocalRemote(scripts_dir=str(tmp_path / "scripts"))
     res = SshCpaJudge(remote).ask(call_id="space-model", prompt_text="hello", model="Claude Sonnet 5.5",
                                   effort="high", remote_dir=str(tmp_path / "r"), max_output_tokens=16000)

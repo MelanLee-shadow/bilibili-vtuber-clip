@@ -172,7 +172,7 @@ class Composition:
         t = self.template
         if t is None:
             return {"layout": layout, "lines": lines}
-        out = {"layout": t["text"], "lines": [dict(r) for r in self.rows] if t["rows"] == "column" else lines}
+        out = {"layout": t["text"], "rows": t["rows"], "lines": [dict(r) for r in self.rows] if t["rows"] == "column" else lines}
         return out
 
     def record(self):

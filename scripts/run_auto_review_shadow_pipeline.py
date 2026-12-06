@@ -7,6 +7,6 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.autoslice.subtitle_rendering import _write_sapphire_ass_from_srt
+from src.autoslice.subtitle_rendering import _write_sapphire_ass_from_srt  # noqa: F401
 
 

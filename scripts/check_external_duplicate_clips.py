@@ -31,6 +31,7 @@ def main() -> int:
     parser.add_argument('--max-videos', type=int, default=20)
     parser.add_argument('--max-requests', type=int, default=100)
     parser.add_argument('--audio-work-dir', type=Path, help='Temporary public audio directory; audio is deleted after transcription')
+    parser.add_argument('--asr-cache-dir', type=Path, help='Transcripts of external audio kept by (bvid, cid, audio SHA-256); read before any recogniser is asked')
     parser.add_argument('--no-audio-asr', action='store_true', help='Disable the default bcut-first public audio fallback')
     parser.add_argument('--upload-account', choices=('required', 'if-configured'),
                         help="Add this host's upload account (lane_publish.json, its login) to own_uploader_mids; "
@@ -45,7 +46,7 @@ def main() -> int:
     client = BoundedHttpClient(allowed_hosts=frozenset({'bilibili.com', 'hdslb.com'}),
                                max_requests=args.max_requests, timeout_seconds=12, now=now)
     audio = None if args.no_audio_asr else PublicAudioASR(
-        work_dir=args.audio_work_dir,
+        work_dir=args.audio_work_dir, cache_dir=args.asr_cache_dir,
         evidence_dir=args.evidence_dir / 'audio-asr' if args.evidence_dir else None)
     candidate_id = args.package.stem
     try:

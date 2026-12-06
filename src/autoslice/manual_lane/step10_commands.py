@@ -99,7 +99,7 @@ def recheck(job: Job, package: Path, result: Path, *, manifest_sha256: str, max_
     return (f"mkdir -p {_q(work / 'evidence')} {_q(work / 'audio')}\n"
             + _tool(job, ("check_external_duplicate_clips.py",),
                     ["--package", package, "--output", result, "--evidence-dir", work / "evidence", "--audio-work-dir",
-                     work / "audio", "--upload-account", "required", "--progress", work / "progress.json",
+                     work / "audio", "--asr-cache-dir", layout().external_asr_cache_dir, "--upload-account", "required", "--progress", work / "progress.json",
                      "--manifest-sha256", manifest_sha256, "--max-seconds", f"{max_seconds:g}",
                      "--max-age-seconds", f"{max_age_seconds:g}"], _log(job, "dedup-final.log")))
 

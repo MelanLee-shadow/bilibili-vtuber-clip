@@ -22,9 +22,11 @@
 标题与封面字的规则：
 {title_rules}
 
+你写下或改动的人名、作品名、圈内词，只要不是知识图里已有的名字，就自报：在 fixes.subtitles 的那一条里加 noun_questions（数组，没有就省略）：[{"text": "改后字幕里逐字出现的那个词", "kind": "person、work、term 或 other", "why": "一句话说依据或为什么拿不准", "affects_meaning": false}]。这和字幕裁决（第 3 步）用的是同一套问题格式：affects_meaning 只有一个意思，说的到底是哪个对象不明（是这个人还是那个人、是这部作品还是那部）才写 true；确定是同一个对象、只是写法拿不准写 false。自报的词会在片末由代码按知识图和片内原文核对，核对不过的保留你写的字、列入待定；不要为了显得确定而编出处。
+
 所有改动必须写进 fixes 的对应字段；notes 只放说明，不能代替 fixes；review_md 只写判断和依据，不声称修改已采用或已进入成片包。区间仍只写 notes。
 所有序号都是下面「最终字幕」里的序号。只输出一个 JSON 对象：
-{"fixes": {"subtitles": [{"cue_id": 序号, "text": "改后的整条字幕文字（不带说话人标签）", "reason": "为什么这样改，依据是什么"}], "speakers": [{"cue_id": 序号, "speaker": "{host}、嘉宾的名字或 {guest}", "evidence": "自称 或 只能出自一方", "quote": "本句原文里作为证据的那几个字"}], "title": "改后的完整标题，不改为 null", {cover_fix}"tags": ["改后的完整标签列表"] 或 null}, "holds": [{"cue_id": 序号, "reason": "为什么上下文也定不了、为什么会改变意思", "candidates": ["完整候选句", "另一完整候选句"]}], "doubt_decisions": [{"id": "疑点表中的稳定 id", "confidence": "高 或 低", "affects_meaning": true 或 false, "reason": "针对当前或必要修改后文字的剩余不确定性及依据"}], "notes": [{"item": "1-5 之一", "cue_id": 序号（针对某一句时），"text": "其他发现与说明"}], "review_md": "给人看的复审说明全文：查了什么、怎么判的、证据在哪"}
+{"fixes": {"subtitles": [{"cue_id": 序号, "text": "改后的整条字幕文字（不带说话人标签）", "reason": "为什么这样改，依据是什么", "noun_questions": [{"text": "改后字幕里逐字出现的词", "kind": "person、work、term 或 other", "why": "依据或为什么拿不准", "affects_meaning": true 或 false}]（没有可省略）}], "speakers": [{"cue_id": 序号, "speaker": "{host}、嘉宾的名字或 {guest}", "evidence": "自称 或 只能出自一方", "quote": "本句原文里作为证据的那几个字"}], "title": "改后的完整标题，不改为 null", {cover_fix}"tags": ["改后的完整标签列表"] 或 null}, "holds": [{"cue_id": 序号, "reason": "为什么上下文也定不了、为什么会改变意思", "candidates": ["完整候选句", "另一完整候选句"]}], "doubt_decisions": [{"id": "疑点表中的稳定 id", "confidence": "高 或 低", "affects_meaning": true 或 false, "reason": "针对当前或必要修改后文字的剩余不确定性及依据"}], "notes": [{"item": "1-5 之一", "cue_id": 序号（针对某一句时），"text": "其他发现与说明"}], "review_md": "给人看的复审说明全文：查了什么、怎么判的、证据在哪"}
 
 逐项处置疑点表里现有 held=true 的疑点；没有要改或要判断的项写空数组或 null。
 

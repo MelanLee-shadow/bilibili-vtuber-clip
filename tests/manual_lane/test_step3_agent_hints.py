@@ -402,6 +402,8 @@ def test_an_imported_push_still_writes_the_clip_s_chat_for_the_later_steps(tmp_p
     ctx.state.data['imported'] = {'verbatim': False}
     monkeypatch.setattr(step, '_step3_decided', lambda _ctx: StepOutcome(ok=True))
     monkeypatch.setattr(writing_canon, 'settle_step3', lambda _ctx, outcome, verbatim: outcome)
+    monkeypatch.setattr(step.entity_settle, 'settle_step3', lambda _ctx, outcome, **_kw: outcome)      # no subs/final.srt here
+    monkeypatch.setattr(step.noun_settle, 'settle_step3', lambda _ctx, outcome, **_kw: outcome)
     assert step.step3_subtitles(ctx).ok
     assert '普通弹幕' in danmaku_pool(ctx.clip_dir)
 

@@ -19,7 +19,7 @@ from .publication_id import lineage
 from .state import ClipState, StateError, sha256_file
 
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonValue
+    from src.autoslice.base.cpa_gemini_client import JsonValue
 
     from .config import SessionConfig
     from .state import ClipInfo

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 
 from collections.abc import Mapping
-from .prompt_material_hash import EVIDENCE_BAGS, _json, prompt_material_view
+from .prompt_material_hash import EVIDENCE_BAGS, _json, prompt_material_view  # noqa: F401
 from .prompt_material_hash import canonical_materials as canonical_materials
 from .prompt_material_hash import prompt_material_sha256 as prompt_material_sha256
 

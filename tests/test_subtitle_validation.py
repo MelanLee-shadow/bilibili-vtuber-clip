@@ -188,7 +188,7 @@ def test_merge_release_grade_cues_absorbs_slivers_and_single_chars():
 def test_release_srt_preserves_standalone_puff_and_does_not_bridge_silence():
     """A one-second exhalation is not a shattered word or a missing sentence.
 
-    Timing comes from auto_133040_1407_1703, cues 117-119.  This only tests
+    Timing comes from auto_555809_0407_1703, cues 117-119.  This only tests
     release structure; existing semantic/audio evidence remains mandatory.
     """
     from src.autoslice.cue_split_hygiene import merge_release_grade_cues

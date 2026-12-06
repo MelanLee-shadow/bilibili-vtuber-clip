@@ -1,8 +1,10 @@
 """`auto`: one unattended round - discover, run every unfinished clip, leave a clip that keeps stopping at one place."""
 import json
+from datetime import datetime
 
 import pytest
 from fakes import SESSION
+from lane_registry import register
 from src.autoslice.manual_lane import auto_run as ar
 from src.autoslice.manual_lane.state import ClipState
 
@@ -320,7 +322,7 @@ def test_released_candidate_that_changes_before_clip_lock_is_skipped_without_cou
     assert "candidate" not in ledger["clips"]
 
 
-def test_the_media_of_a_clip_that_is_online_is_reclaimed_and_nothing_else_is(tmp_path):
+def test_the_media_of_a_clip_that_is_online_is_reclaimed_and_nothing_else_is(tmp_path, monkeypatch):
     import os
     import subprocess
 
@@ -341,15 +343,13 @@ def test_the_media_of_a_clip_that_is_online_is_reclaimed_and_nothing_else_is(tmp
             path = tmp_path / "host" / cid / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"0" * size)
-    online = tmp_path / "clips/online/upload/online.json"
-    online.parent.mkdir(parents=True)
-    online.write_text("{}")
+    register(monkeypatch, tmp_path, [{"cid": "online", "date": "2026-11-09", "reconciled_at": "2026-11-09T00:00:00+00:00"}])
 
     def host(name, body, remote):          # the media host runs the script for real, in this test's directory
         done = subprocess.run(["bash", "-c", body], capture_output=True, text=True)
         return RemoteResult(done.returncode, done.stdout, done.stderr)
     remote = FakeRemote(on_script=host)
-    now = online.stat().st_mtime
+    now = datetime.fromisoformat("2026-11-09T00:00:00+00:00").timestamp()     # the registry row's reconciled_at: the clock of the package's video
     first = ar.auto_round(tmp_path, discover_days=lambda: {}, run_clips=lambda cids: 0, upload=False, remote=remote, now=now + 3600)
     assert first["reclaimed"] == [{"cid": "online", "what": "intermediates", "local_files": 1}]
     left = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*") if p.is_file() and "online" in p.parts and p.suffix in (".mp4", ".wav"))
@@ -382,7 +382,7 @@ def test_a_stop_that_is_the_surroundings_doing_is_waited_out_too(tmp_path):
     assert rounds[-1][1] == [["limited", "redeployed", "witness"]]
 
 
-def test_a_clip_superseded_by_one_that_is_online_is_reclaimed_with_it(tmp_path):
+def test_a_clip_superseded_by_one_that_is_online_is_reclaimed_with_it(tmp_path, monkeypatch):
     # a trimmed or revised clip's original kept its media for ever
     from fakes import FakeRemote
     from src.autoslice.manual_lane.adapters import RemoteResult
@@ -397,11 +397,9 @@ def test_a_clip_superseded_by_one_that_is_online_is_reclaimed_with_it(tmp_path):
         media = tmp_path / "clips" / cid / "pkg/final.mp4"
         media.parent.mkdir(parents=True, exist_ok=True)
         media.write_bytes(b"0" * 2_000_000)
-    online = tmp_path / "clips/orig_trim/upload/online.json"
-    online.parent.mkdir(parents=True)
-    online.write_text("{}")
+    register(monkeypatch, tmp_path, [{"cid": "orig", "date": "2026-11-09"}])     # the manuscript's row: orig_trim, which finished its own upload, is published by it
     remote = FakeRemote(on_script=lambda name, body, remote: RemoteResult(0, "RECLAIMED\n", ""))
-    now = online.stat().st_mtime + 8 * 86400
+    now = datetime.fromisoformat("2026-11-09T00:00:00+00:00").timestamp() + 8 * 86400
     reclaimed = ar.auto_round(tmp_path, discover_days=lambda: {}, run_clips=lambda cids: 0, upload=False, remote=remote,
                               now=now)["reclaimed"]
     assert sorted((r["cid"], r["what"]) for r in reclaimed) == [("orig", "final"), ("orig", "intermediates"),
@@ -420,7 +418,25 @@ def test_a_stuck_clip_is_run_once_more_when_another_version_is_deployed(tmp_path
     monkeypatch.setattr(ar, "deployed_version", lambda: "v2")
     assert round_(tmp_path, run)[1] == [["bad"]]                       # the new version may hold the fix
     assert json.loads(ar.ledger_path(tmp_path).read_text())["clips"]["bad"]["stopped"] == {
-        "step": "package", "reason": "FMR_CHECK_FAILED", "times": 1, "version": "v2"}
+        "step": "package", "reason": "FMR_CHECK_FAILED", "times": ar.STUCK_AFTER, "version": "v2"}
+    # it did not; it is left alone again at once, not run STUCK_AFTER more rounds per deploy
+    result, ran = round_(tmp_path, run)
+    assert ran == [] and [s["cid"] for s in result["stuck"]] == ["bad"]
+
+
+def test_a_retried_clip_that_stops_elsewhere_on_the_new_version_counts_afresh(tmp_path, monkeypatch):
+    clip(tmp_path, "moved")
+    where = {"step": "package", "reason": "FMR_CHECK_FAILED"}
+    def run(cid):
+        state = ClipState.load(tmp_path / "state" / f"{cid}.json")
+        state.data["steps"] = {where["step"]: {"status": "STOPPED", "reason": where["reason"]}}
+        state.save()
+    monkeypatch.setattr(ar, "deployed_version", lambda: "v1")
+    for _ in range(4):
+        round_(tmp_path, run)
+    monkeypatch.setattr(ar, "deployed_version", lambda: "v2")
+    where.update(step="review", reason="TITLE_NOT_ACCEPTED")           # the fix worked; the clip got further
+    assert [round_(tmp_path, run)[1] for _ in range(4)] == [[["moved"]], [["moved"]], [["moved"]], []]
 
 
 def _days(tmp_path, statuses):
@@ -431,7 +447,7 @@ def _days(tmp_path, statuses):
     path.write_text(json.dumps({"schema": discover.LEDGER_SCHEMA, "days": {d: {"status": s} for d, s in statuses.items()}}))
 
 
-def test_a_days_recordings_are_released_once_its_clips_are_online_or_kept_back(tmp_path):
+def test_a_days_recordings_are_released_once_its_clips_are_online_or_kept_back(tmp_path, monkeypatch):
     # the channel's request
     for cid, date, steps in (("on", "2026-11-15", {"upload": {"status": "DONE"}}),
                              ("held", "2026-11-15", {"review": {"status": "DONE"}}),
@@ -439,15 +455,15 @@ def test_a_days_recordings_are_released_once_its_clips_are_online_or_kept_back(t
         state = clip(tmp_path, cid, steps)
         state.data["clip"]["recording_date"] = date
         state.save()
-    (tmp_path / "clips/on/upload").mkdir(parents=True)
-    (tmp_path / "clips/on/upload/online.json").write_text("{}")
+    register(monkeypatch, tmp_path, [{"cid": "on", "date": "2026-11-15"}])
     (tmp_path / "clips/held/upload/HOLD").parent.mkdir(parents=True)
     (tmp_path / "clips/held/upload/HOLD").write_text("kept")
     gap = {"recording_coverage": {"gaps": [{"status": "OPEN"}]}}
     days = {"2026-11-15": {"status": "COMPLETE", **gap}, "2026-11-16": {"status": "COMPLETE", **gap},
             "2026-11-17": {"status": "NO_CONTENT"}, "2026-11-18": {"status": "PARTIAL"},
             "2026-11-19": {"status": "COMPLETE"}}
-    assert ar.recordings_released(tmp_path, days, ar._states(tmp_path)) == ["2026-11-15", "2026-11-17", "2026-11-19"]
+    states = ar._states(tmp_path)
+    assert ar.recordings_released(tmp_path, days, states, ar._published(None, states)) == ["2026-11-15", "2026-11-17", "2026-11-19"]
 
 
 def test_recordings_of_a_reopened_day_can_be_reclaimed_again(tmp_path):
@@ -644,7 +660,6 @@ def test_discovery_outage_does_not_block_prepared_clips_or_reclaim_recordings(tm
 
     monkeypatch.setattr(ar, "reclaim", lambda *a, **kw: events.append(("clip_gc", [])) or [])
     monkeypatch.setattr(ar, "reclaim_recordings", lambda *a, **kw: pytest.fail("discovery inventory incomplete"))
-    monkeypatch.setattr(ar, "round_paid_warning", lambda *a: {})
     result = ar.auto_round(tmp_path, discover_days=discover, run_clips=run, upload=False, remote=FakeRemote())
     expected = ["newly_prepared", "prepared"] if partial else ["prepared"]
     assert events == [("clips", expected), ("clip_gc", [])]

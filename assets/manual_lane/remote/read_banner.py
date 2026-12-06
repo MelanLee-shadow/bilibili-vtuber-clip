@@ -67,7 +67,7 @@ def main(argv):
             answer = pick_frame.ask(base, key, image, question, max_tokens=MAX_TOKENS, kind="banner", t=t)
             call = pick_frame.CALLS[-1]
             doc = {k: call[k] for k in ("model", "usage", "elapsed_s", "rc", "fallback_from", "fallback_reason",
-                                        "fallback_note", "transport", "agy_model") if k in call}
+                                        "fallback_note", "transport", "agy_model", "route_attempts") if k in call}
             doc.update(source="vision", answer=answer)
         else:
             doc = {"source": "local_ocr", "ocr_model": "small", "answer": json.dumps(local, ensure_ascii=False)}

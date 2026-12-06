@@ -4,7 +4,8 @@ What these tests hold (each one fails on the serial code):
 
 - the same answers give the same products and the same records under parallel execution (results merge in input
   order, not completion order);
-- peak concurrency is above 1 and never above the provider's bound (lane_rules concurrency.<provider>.limit);
+- peak concurrency is above 1 and never above what the provider's gate allows (a resource's fixed places, an API's
+  adaptive allowance: test_api_concurrency_adapts.py);
 - a failing item fails the pass with the same outcome a serial pass gives, and the record list is the serial one;
 - concurrent cache writes do not overwrite each other (each answer lands in its own entry, and no half file is left).
 
@@ -32,7 +33,7 @@ BATCH = si.ADJUDICATE_BATCH
 
 # ----- the executor itself ------------------------------------------------------------------------------------
 def _limit(monkeypatch, provider: str, value: int) -> None:
-    monkeypatch.setattr(parallel, "limit", lambda name: value if name == provider else 1)
+    monkeypatch.setattr(parallel, "fixed_limit", lambda name: value if name == provider else 1)   # a gate of fixed places
 
 
 def test_results_come_back_in_input_order_whatever_finishes_first(monkeypatch):
@@ -108,7 +109,7 @@ def test_adjudication_batches_run_at_once_and_keep_their_own_doubts(tmp_path):
     assert sorted(rows) == sorted(d["id"] for d in doubts)
     batches = (len(doubts) + BATCH - 1) // BATCH
     assert len(calls) == batches
-    assert ctx.adapters.cpa.meter.peak > 1 and ctx.adapters.cpa.meter.peak <= parallel.limit("cpa")
+    assert ctx.adapters.cpa.meter.peak > 1 and ctx.adapters.cpa.meter.peak <= parallel.allowance("cpa")
     # each record carries the doubt ids of its own batch only (the prompts were built before the calls went out)
     for record in calls:
         assert record["call_id"] in {f"adjudicate-p1-{n}" for n in range(1, batches + 1)}
@@ -121,7 +122,7 @@ def test_a_failed_batch_reports_the_same_failure_and_records_as_a_serial_pass(tm
     in the list are the ones before it."""
     class FailingSecondBatch(IdCpa):
         def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
-            if call_id == "adjudicate-p1-2":
+            if call_id.startswith("adjudicate-p1-2"):      # the fallback model fails on it too
                 self.meter.__enter__()
                 try:
                     return {"call_id": call_id, "model": model, "effort": effort, "rc": 1, "elapsed_s": 0.1,
@@ -213,7 +214,7 @@ def test_work_lookups_of_one_pass_run_at_once(tmp_path, monkeypatch):
         time.sleep(0.05)
         with lock:
             open_now -= 1
-        return {"query": query, "source": "topic_entity_graph", "results": [], "layers": []}
+        return {"query": query, "status": "FOUND", "source": "topic_entity_graph", "results": [], "layers": []}
 
     monkeypatch.setattr(work_lookup, "lookup", fake_lookup)
     monkeypatch.setattr(step3_adjudicate, "load_topic_entity_graph", lambda _p: ({}, "sha"))
@@ -223,7 +224,7 @@ def test_work_lookups_of_one_pass_run_at_once(tmp_path, monkeypatch):
     adjudicated[doubts[1]["id"]]["work_query"] = "作品1"      # one repeated query
     cache: dict[str, dict] = {}
     fresh = si._attach_work_lookups(ctx, doubts, adjudicated, cache)
-    assert peak > 1 and peak <= parallel.limit("lookup")
+    assert peak > 1 and peak <= parallel.allowance("lookup")
     assert sorted(seen) == sorted({"作品0", "作品1", "作品2", "作品3", "作品4", "作品5"})
     assert len(cache) == 6 and len(fresh) == len(doubts)
     assert all(d["work_lookup"]["query"] for d in doubts)

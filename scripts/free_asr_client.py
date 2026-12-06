@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import contextvars
 import datetime
+import email.utils
 import hashlib
 import hmac
 import json
@@ -54,6 +55,8 @@ COOLDOWN_FIRST_S = 15.0
 COOLDOWN_MAX_S = 300.0
 BCUT_TASK_TRIES = 4             # a task that bcut itself reports failed (state 3) is submitted again
 COOLDOWN_FILE = Path(os.environ.get("FREE_ASR_COOLDOWN_DIR") or tempfile.gettempdir()) / "free-asr-bcut-cooldown.json"
+RETRY_AFTER_MAX_S = 900.0       # a provider's own Retry-After is believed up to this long (the profile's rate_limit_cooldown_s)
+ROUNDS_MAX = 3                  # a time-limited call goes through the chain at most this often (see `transcribe`)
 
 _sleep = time.sleep
 _now = time.time
@@ -93,48 +96,76 @@ def _pause(seconds: float) -> None:
     _sleep(seconds)
 
 
-def _read_cooldown() -> dict:
+def _cooldown_file(provider: str = "bcut") -> Path:
+    """The host's shared cooldown record of one provider (bcut's is COOLDOWN_FILE; the others sit beside it)."""
+    return COOLDOWN_FILE if provider == "bcut" else COOLDOWN_FILE.with_name(f"free-asr-{provider}-cooldown.json")
+
+
+def _retry_after(headers) -> float | None:
+    """Seconds a throttled answer's Retry-After asks for (delta-seconds or an HTTP date), None when it has none."""
+    value = (headers.get("Retry-After") if headers is not None else None) or ""
     try:
-        doc = json.loads(COOLDOWN_FILE.read_text(encoding="utf-8"))
+        return max(0.0, float(value))
+    except ValueError:
+        pass
+    try:
+        return max(0.0, email.utils.parsedate_to_datetime(value).timestamp() - _now())
+    except (TypeError, ValueError):
+        return None
+
+
+def _read_cooldown(provider: str = "bcut") -> dict:
+    try:
+        doc = json.loads(_cooldown_file(provider).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return doc if isinstance(doc, dict) else {}
 
 
-def _wait_cooldown() -> None:
-    """Sleep until the host's shared cooldown for bcut has passed (nothing to wait when none is set)."""
-    until = float(_read_cooldown().get("until") or 0.0)
-    left = until - _now()
+def _cooldown_left(provider: str = "bcut") -> float:
+    return float(_read_cooldown(provider).get("until") or 0.0) - _now()
+
+
+def _wait_cooldown(provider: str = "bcut") -> None:
+    """Sleep until the host's shared cooldown for the provider has passed (nothing to wait when none is set).  A call with a
+    time limit does not sleep on a throttle: it moves on to the next provider and `transcribe` waits once for the earliest."""
+    left = _cooldown_left(provider)
     if left > 0:
+        if _until.get() is not None:
+            raise AsrThrottled(f"{provider} is cooling down for {left:.0f}s more")
         _pause(left)
 
 
-def _note_throttled(reason: str) -> float:
-    """Lengthen the host's shared cooldown after a throttled answer and return how long it now lasts."""
-    doc = _read_cooldown()
+def _note_throttled(reason: str, provider: str = "bcut", retry_after: float | None = None) -> float:
+    """Lengthen the host's shared cooldown after a throttled answer and return how long it now lasts.  The provider's own
+    Retry-After, when it gave one, is the cooldown (up to RETRY_AFTER_MAX_S); otherwise the doubling table."""
+    doc, path = _read_cooldown(provider), _cooldown_file(provider)
     now = _now()
     last = float(doc.get("seconds") or 0.0) if float(doc.get("until") or 0.0) + COOLDOWN_MAX_S > now else 0.0
-    seconds = min(COOLDOWN_MAX_S, max(COOLDOWN_FIRST_S, last * 2))
-    seconds *= 1 + random.uniform(0, 0.2)       # callers that were throttled together do not all come back at once
+    if retry_after is not None:
+        seconds = min(RETRY_AFTER_MAX_S, retry_after)
+    else:
+        seconds = min(COOLDOWN_MAX_S, max(COOLDOWN_FIRST_S, last * 2))
+        seconds *= 1 + random.uniform(0, 0.2)   # callers that were throttled together do not all come back at once
     until = max(float(doc.get("until") or 0.0), now + seconds)
     try:
-        COOLDOWN_FILE.parent.mkdir(parents=True, exist_ok=True)
-        tmp = COOLDOWN_FILE.with_name(f"{COOLDOWN_FILE.name}.{os.getpid()}.tmp")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         tmp.write_text(json.dumps({"until": until, "seconds": seconds, "reason": reason[:200]}), encoding="utf-8")
-        os.replace(tmp, COOLDOWN_FILE)
+        os.replace(tmp, path)
     except OSError:
         pass                    # an unwritable cooldown only loses the sharing; this caller still waits below
     return max(0.0, until - now)
 
 
-def _note_answered() -> None:
+def _note_answered(provider: str = "bcut") -> None:
     """An answer that was not throttled ends the doubling (the cooldown file is left for its own time to pass)."""
-    doc = _read_cooldown()
+    doc, path = _read_cooldown(provider), _cooldown_file(provider)
     if doc.get("seconds") and float(doc.get("until") or 0.0) <= _now():
         try:
-            tmp = COOLDOWN_FILE.with_name(f"{COOLDOWN_FILE.name}.{os.getpid()}.tmp")
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
             tmp.write_text(json.dumps({"until": 0.0, "seconds": 0.0}), encoding="utf-8")
-            os.replace(tmp, COOLDOWN_FILE)
+            os.replace(tmp, path)
         except OSError:
             pass
 
@@ -208,7 +239,7 @@ def _bcut_api(url: str, *, form: dict | None = None, js: dict | None = None,
         except urllib.error.HTTPError as e:
             last_err = AsrError(f"HTTP {e.code} at {url}: {e.read()[:200]!r}")
             if e.code in THROTTLE_HTTP:
-                _throttled(str(last_err), deadline, last_err)
+                _throttled(str(last_err), deadline, last_err, _retry_after(e.headers))
                 continue
             if e.code in RETRYABLE_HTTP and failures + 1 < MAX_TRIES:
                 failures += 1
@@ -226,9 +257,12 @@ def _bcut_api(url: str, *, form: dict | None = None, js: dict | None = None,
         return payload["data"]
 
 
-def _throttled(reason: str, deadline: float, err: AsrError) -> None:
-    """Back off after a throttled answer, or give up when the call's waiting budget is spent."""
-    wait = _note_throttled(reason)
+def _throttled(reason: str, deadline: float, err: AsrError, retry_after: float | None = None) -> None:
+    """Back off after a throttled answer, or give up when the call's waiting budget is spent.  A call with a time limit does
+    not wait here: the cooldown is noted and this provider is left at once (see `transcribe`)."""
+    wait = _note_throttled(reason, "bcut", retry_after)
+    if _until.get() is not None:
+        raise AsrThrottled(f"bcut throttled (cooldown {wait:.0f}s noted): {reason}") from err
     if _now() + wait > deadline:
         raise AsrThrottled(f"bcut still throttled after {RATE_LIMIT_BUDGET_S:.0f}s of waiting: {reason}") from err
     _pause(wait)
@@ -489,30 +523,60 @@ PROVIDERS = {
 AUTO_CHAIN = ["bcut", "jianying"]
 
 
+def _throttle_wait(name: str, error: Exception) -> float | None:
+    """How long until provider `name` can be asked again when `error` (its failure) was a throttle or the time limit running out
+    while it was cooling down; None for any other failure, and for a throttle whose cooldown has already passed."""
+    if isinstance(error, urllib.error.HTTPError) and error.code in THROTTLE_HTTP:
+        _note_throttled(f"{name} HTTP {error.code}", name, _retry_after(error.headers))
+    elif not isinstance(error, (AsrThrottled, AsrBudgetExhausted)):
+        return None
+    left = _cooldown_left(name)
+    return left if left > 0 else None
+
+
 def transcribe(sound: bytes, provider: str = "auto", *,
                poll_interval: float = 3.0, poll_timeout: float = 900.0,
-               log=print, budget_s: float | None = None) -> dict:
-    """The first provider of the chain that answers.  `budget_s` gives each provider that many seconds in all (waiting out a
-    throttle included; default none: the lane's own clips wait a rate limit out); a provider that uses it up is failed over
-    from like any other, and when none answers and one of them ran out of time the error is `AsrBudgetExhausted`."""
+               log=print, budget_s: float | None = None, wait_budget_s: float = 0.0) -> dict:
+    """The first provider of the chain that answers.  `budget_s` gives each provider that many seconds in all (default none:
+    the lane's own clips wait a rate limit out); a call with a limit never sleeps on a throttle, it records the provider's
+    cooldown (its Retry-After, else the host's doubling table) and goes on to the next provider at once.  When no provider
+    answered and every failure was a throttle, the call waits for the earliest cooldown to end (up to `wait_budget_s` seconds
+    of waiting in all, at most ROUNDS_MAX passes through the chain) and asks the providers that were throttled again; only
+    when that does not fit is the error raised: `AsrBudgetExhausted` if any provider was throttled or ran out of time."""
     chain = AUTO_CHAIN if provider == "auto" else [provider]
-    errors = []
-    out_of_time = False
-    for name in chain:
-        token = _until.set(None if budget_s is None else _now() + budget_s)
-        try:
-            t0 = time.monotonic()
-            result = PROVIDERS[name](sound, poll_interval=poll_interval,
-                                     poll_timeout=poll_timeout, log=log)
-            result["provider"] = name
-            result["elapsed_s"] = round(time.monotonic() - t0, 1)
-            return result
-        except Exception as e:  # noqa: BLE001 - failover 后统一上报
-            out_of_time = out_of_time or isinstance(e, AsrBudgetExhausted)
-            errors.append(f"{name}: {type(e).__name__}: {e}")
-            log(f"[{name}] failed, trying next provider: {e}")
-        finally:
-            _until.reset(token)
+    errors: list[str] = []
+    out_of_time, waited = False, 0.0
+    for round_ in range(ROUNDS_MAX):
+        retry: list[str] = []
+        for name in chain:
+            token = _until.set(None if budget_s is None else _now() + budget_s)
+            try:
+                _wait_cooldown(name)
+                t0 = time.monotonic()
+                result = PROVIDERS[name](sound, poll_interval=poll_interval,
+                                         poll_timeout=poll_timeout, log=log)
+                _note_answered(name)
+                result["provider"] = name
+                result["elapsed_s"] = round(time.monotonic() - t0, 1)
+                result["waited_s"] = round(waited, 1)
+                result["failed_over"] = errors
+                return result
+            except Exception as e:  # noqa: BLE001 - failover 后统一上报
+                again = _throttle_wait(name, e)
+                if again is not None and budget_s is not None:
+                    retry.append(name)
+                out_of_time = out_of_time or isinstance(e, AsrBudgetExhausted) or (budget_s is not None and again is not None)
+                errors.append(f"{name}: {type(e).__name__}: {e}")
+                log(f"[{name}] failed, trying next provider: {e}")
+            finally:
+                _until.reset(token)
+        # every provider of this pass failed; those that were only throttled can be asked again once their cooldown has passed
+        pause = max(0.0, min((_cooldown_left(name) for name in retry), default=-1.0))
+        if not retry or round_ == ROUNDS_MAX - 1 or waited + pause > wait_budget_s:
+            break
+        _sleep(pause)
+        waited += pause
+        chain = [name for name in retry if _cooldown_left(name) <= 0]
     message = "all providers failed:\n  " + "\n  ".join(errors)
     raise (AsrBudgetExhausted if out_of_time else AsrError)(message)
 

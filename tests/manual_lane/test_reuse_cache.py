@@ -183,9 +183,10 @@ def test_a_level_nobody_answers_says_why_and_a_model_that_only_asked_to_wait_kee
 
 
 def test_a_level_with_one_model_is_still_asked_again_after_a_refusal(tmp_path, monkeypatch):
+    """... and, still refused, the window is 待听 on that model (no other model to move to)."""
     monkeypatch.setattr(lw.time, "sleep", lambda _s: None)
     gen = LevelGen({"M-A": 403})
-    assert dict(_run(tmp_path / "out", gen, models=MODELS[:1], windows=WINDOWS[:1])) == {"C000.aa.json": "ERROR"}
+    assert dict(_run(tmp_path / "out", gen, models=MODELS[:1], windows=WINDOWS[:1])) == {"C000.aa.json": "PENDING"}
     assert gen.calls == {"M-A": 3}
 
 

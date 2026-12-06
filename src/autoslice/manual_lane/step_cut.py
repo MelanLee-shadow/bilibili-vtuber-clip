@@ -20,6 +20,7 @@ from . import (
 from .adapters import PROFILE_ENV, REMOTE_PY, REMOTE_REPO, root_script
 from .clip_init import clip_entry
 from .discover_select import MUST_CUT, OWNER_MARK
+from .layout import layout
 from .runner import Ctx, StepOutcome
 from .source_read import (
     SourceMissing,
@@ -37,13 +38,14 @@ from .step_io import (
     _fail,
     _local,
     _log,
+    _outside_contract,
     _mac_bcut_cues,
     _render,
     _run_remote,
 )
 
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonValue
+    from src.autoslice.base.cpa_gemini_client import JsonValue
 
     from .state import ClipInfo, CpaEvent
 
@@ -280,33 +282,34 @@ def _extension(cues: Sequence[SrtCue], start_cue: int, end_cue: int, answer: _Ex
     return new_start, new_end, notes
 
 
-def _parse_boundary_answer(record: CpaEvent) -> tuple[_ParsedBoundary | None, str]:
-    try:
-        judged = _json_from_text(record["response_text"])
-    except ValueError:
-        return None, record["file"]
-    if not isinstance(judged, Mapping):
-        return None, f"{record['file']}: CPA answer is not a JSON object"
+def _call_failed(record: CpaEvent, records: list[CpaEvent], process: list[str]) -> StepOutcome:
+    """The step's stop for a call without a usable answer.  A call the model answered whole every time, outside the contract
+    (_boundary_problem, or no readable object), is marked `outside_contract`: it is the clip's stop, which auto_run counts
+    (STUCK_AFTER rounds, `CPA_TEXT_TRIES` asks each), not the provider's, which it asks again for ever."""
+    if _outside_contract(record):
+        record["outside_contract"] = True
+    return _fail("CPA_CALL_FAILED", record.get("stderr_tail", ""), cpa=records, process=process)
+
+
+def _boundary_problem(judged: Mapping[str, Any]) -> str:
+    """The one place that says whether a boundary answer (already one JSON object) is a verdict: "" or why not.  It is the
+    `accepts` of the call (step_io._ask_cpa), so an answer that fails it is asked again there and never reaches the reader."""
     verdict = judged.get("verdict")
     if not isinstance(verdict, str) or verdict.strip() not in BOUNDARY_VERDICTS:
-        return None, f"{record['file']}: unexpected verdict {verdict!r}"
+        return f"BOUNDARY_VERDICT_SHAPE (unexpected verdict {verdict!r})"
+    return ""
+
+
+def _parse_boundary_answer(record: CpaEvent) -> _ParsedBoundary:
+    """The verdict of an answer the call has accepted (_boundary_problem)."""
+    judged = _json_from_text(record["response_text"])
     return {
         "raw": dict(judged),
-        "verdict": verdict.strip(),
+        "verdict": judged["verdict"].strip(),
         "start_cue": _cue_int(judged.get("start_cue")),
         "end_cue": _cue_int(judged.get("end_cue")),
         "reason": str(judged.get("reason") or "").strip(),
-    }, ""
-
-
-def _parse_extend_answer(record: CpaEvent) -> tuple[_ExtendAnswer | None, str]:
-    try:
-        answer = _json_from_text(record["response_text"])
-    except ValueError:
-        return None, record["file"]
-    if not isinstance(answer, Mapping):
-        return None, f"{record['file']}: extend answer is not a JSON object"
-    return cast(_ExtendAnswer, answer), ""
+    }
 
 
 def _validate_boundary_correction(
@@ -382,13 +385,11 @@ def _judge_boundary(
     for round_no in range(BOUNDARY_MAX_RETRIES + 1):
         call_id = "boundary" if round_no == 0 else f"boundary-retry-{round_no}"
         prompt = _boundary_prompt(clip, cues, p_start, p_end, peaks, feedback=feedback, shown=shown)
-        record = _ask_cpa(ctx, call_id, prompt, purpose="boundary")
+        record = _ask_cpa(ctx, call_id, prompt, purpose="boundary", json_object=True, accepts=_boundary_problem)
         records.append(record)
         if not _cpa_ok(record):
-            return _fail("CPA_CALL_FAILED", record.get("stderr_tail", ""), cpa=records, process=process)
-        parsed, parse_err = _parse_boundary_answer(record)
-        if parsed is None:
-            return _fail("CPA_RESPONSE_UNPARSEABLE", parse_err, cpa=records, process=process)
+            return _call_failed(record, records, process)
+        parsed = _parse_boundary_answer(record)
         verdict, start_cue, end_cue, reason = (
             parsed["verdict"], parsed["start_cue"], parsed["end_cue"], parsed["reason"],
         )
@@ -445,13 +446,11 @@ def _maybe_extend_short_story(
     # 不足 60 秒的必切片) so that the first judgement of every clip is not pulled toward the minimum
     story_s = verdict.evidence["duration_s"]
     second = _ask_cpa(ctx, "boundary-extend", _extend_prompt(clip, cues, start_cue, end_cue, story_s, peaks),
-                      purpose="boundary")
+                      purpose="boundary", json_object=True)
     records.append(second)
     if not _cpa_ok(second):
-        return _fail("CPA_CALL_FAILED", second.get("stderr_tail", ""), cpa=records, process=process)
-    answer, ext_err = _parse_extend_answer(second)
-    if answer is None:
-        return _fail("CPA_RESPONSE_UNPARSEABLE", ext_err, cpa=records, process=process)
+        return _call_failed(second, records, process)
+    answer = cast(_ExtendAnswer, _json_from_text(second["response_text"]))     # one JSON object: the call asked for nothing else
     ext_start, ext_end, notes = _extension(cues, start_cue, end_cue, answer)
     if rejected_proposal is not None and (ext_start, ext_end) == rejected_proposal:
         notes.append(f"扩展后 {ext_start}–{ext_end} 退回被审查否决的原提议 {rejected_proposal[0]}–{rejected_proposal[1]}，不应用本次扩展")
@@ -519,8 +518,11 @@ def step1_boundary(ctx: Ctx) -> StepOutcome:
     if isinstance(extended, StepOutcome):
         return extended
     start_cue, end_cue, verdict, extend = extended
-    short = (verdict.reason_code == "BOUNDARY_LENGTH_UNREASONABLE"
-             and 0 < verdict.evidence["duration_s"] < gates.CLIP_MIN_SECONDS and _must_cut(clip))
+    too_short = (verdict.reason_code == "BOUNDARY_LENGTH_UNREASONABLE"
+                 and 0 < verdict.evidence["duration_s"] < gates.CLIP_MIN_SECONDS)
+    short = too_short and _must_cut(clip)
+    if too_short and not short:     # the rule's answer, not the model's failure (terminal.STOPS); over 10 min stays unreasonable
+        return _fail(gates.BOUNDARY_TOO_SHORT_NOT_MUST_CUT, verdict.detail, cpa=records, process=process)
     if not verdict.ok and not short:
         return _fail(verdict.reason_code, verdict.detail, cpa=records, process=process)
     if rejected_proposal is not None and (start_cue, end_cue) == rejected_proposal:
@@ -605,6 +607,7 @@ def step0_dedupe(ctx: Ctx) -> StepOutcome:
     cmd = (f"cd {REMOTE_REPO} && env {PROFILE_ENV} {REMOTE_PY} -B scripts/check_external_duplicate_clips.py "
            f"--package {rd}/dedup/package.json --output {rd}/dedup/result.json "
            f"--evidence-dir {rd}/dedup/evidence --audio-work-dir {rd}/dedup/audio --upload-account if-configured "
+           f"--asr-cache-dir {layout().external_asr_cache_dir} "
            f"> {rd}/dedup/run.log 2>&1")
     body = (f"mkdir -p {rd}/dedup/evidence {rd}/dedup/audio\n"
             + root_script(cmd.replace("'", "'\\''"), env=(), owned=f"{rd}/dedup", recursive=True))

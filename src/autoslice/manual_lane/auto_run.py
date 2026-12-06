@@ -9,7 +9,8 @@
    (with publishing paused, six reviewed clips of the day were finished for the round and never caught up).
 3. A clip that stopped at the same step for the same reason `STUCK_AFTER` rounds in a row is left alone and listed: someone
    has to look, and running it again would only spend the same calls - until another version is deployed: it may hold the
-   fix, so the clip is run once more (1084420 sat stuck after its step-8 fix went live).  A clip waiting for the platform (the upload still
+   fix, so the clip is run once more, and left alone again at once if it stops the same way there
+   (1084420 sat stuck after its step-8 fix went live).  A clip waiting for the platform (the upload still
    going live, the day's quota) did not fail: it is polled every round.  Neither did a clip whose step stopped because
    the model gave no answer (the account's quota or balance, the route, an outage) or something else outside the clip
    was in the way (a redeploy under the round, a recogniser's rate limit; `provider_failed`): the next round
@@ -27,7 +28,10 @@ With the switch open the normal automatic upload path is unchanged; a person's r
 4. At most one song attempt (song_day.py): the day's song is made up to a prepared package for review, never uploaded here.
 
 5. The media of clips that are online is reclaimed (`reclaim`; lane_rules `auto`), and so are a day's recordings once
-   its clips are all online or kept back and 115 has the recordings (`reclaim_recordings`).
+   its clips are all online or kept back and 115 has the recordings (`reclaim_recordings`).  Online is the registry's verified
+   publication row (`title_history.lane_published`, also runtime_gc's), not the clip's own online.json.  A finished day's discovery
+   media go once every clip of the day is online (`reclaim_discover`).
+   `python -m src.autoslice.manual_lane.auto_run --dry-run --task-dir <task>` lists, read-only, what the next round would delete (`reclaim_dry_run`).
 
 The ledger `<task>/auto/ledger.json` keeps, per clip, how often it was run and where it last stopped.  Two rounds never run
 at once (the second leaves at once; the timer's next tick takes over).
@@ -35,22 +39,26 @@ at once (the second leaves at once; the timer's next tick takes over).
 
 from __future__ import annotations
 
+import argparse
 import fcntl
+import copy
 import json
+import os
+import re
 import shlex
+import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, TypedDict
 
-from .adapters import Remote, root_script
-from .cost_summary import round_paid_warning
+from . import suspend
+from .adapters import LocalRemote, Remote, RemoteResult, root_script
 from .discover_media import DiscoverError, write_json
 from .gates import BOUNDARY_SHORT_QUEUED
 from .lane_rules import rules
 from .layout import TOPOLOGY_FILE, layout
-from .stages import STEPS
 from .state import CLIP_RUN_LOCK_BUSY, ClipState, StateError, inspect_clip_run_lock, utc_now
 from .step10_check import HOLD_FILE
 from .step10_route import FIRST
@@ -64,6 +72,9 @@ from .step10_run import (
     WAITING_QUOTA,
     human_release,
 )
+from .title_history import published_clips
+from . import terminal, undecidable as undecidable_module
+from .terminal import stopped_at
 
 LEDGER_SCHEMA = "manual-lane.auto-ledger.v1"
 STUCK_AFTER = 3
@@ -100,15 +111,6 @@ def _load(task: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"schema": LEDGER_SCHEMA, "clips": {}}
 
 
-def stopped_at(state: ClipState) -> tuple[str, str] | None:
-    """The first step of the clip that stopped, with its reason; None when nothing stopped."""
-    for step in STEPS:
-        rec = state.step(step.key)
-        if rec.get("status") == "STOPPED":
-            return step.key, str(rec.get("reason") or "")
-    return None
-
-
 # what a stopped step's note says when the stop is the surroundings' and not the clip's: the code was redeployed under
 # the running round (the tools refuse to mix two versions), a free recogniser turned the request away for its rate
 OUTSIDE_STOPS = ("RUNTIME_VERSION_CHANGED_WITHIN_TASK", "RATE_LIMITED", "AUDIO_WITNESS_UNAVAILABLE")      # the last: step 8, bcut gave no witness
@@ -119,14 +121,21 @@ def provider_failed(state: ClipState, step: str) -> bool:
     that came back without an answer after its tries (step_io._ask_cpa; with several runs of a step at once the failed
     call need not be the last one recorded), or one of OUTSIDE_STOPS in the step's note (the first
     unattended round: a redeploy and a recogniser's rate limit each stopped a clip).  A failed call the step went on
-    without (`tolerated`, step_io.ask_json) is not why it stopped."""
+    without (`tolerated`, step_io.ask_json) is not why it stopped, and neither is one the model answered every time outside
+    the caller's contract when the caller says so (`outside_contract`, step_cut: the boundary): that stop is the clip's and
+    is counted by STUCK_AFTER like any other, not asked again for ever."""
+    if step in suspend.suspended_steps(state):     # waiting for a model channel (suspend.py); after a live day an ordinary stop
+        return not suspend.expired(state, step)
     record = state.step(step)
-    return (any(call.get("rc") not in (0, None) and not call.get("tolerated") for call in record.get("cpa") or [])
+    return (any(call.get("rc") not in (0, None) and not call.get("tolerated") and not call.get("outside_contract")
+                for call in record.get("cpa") or [])
             or any(mark in str(record.get("note") or "") for mark in OUTSIDE_STOPS))
 
 
-def finished(state: ClipState, *, upload: bool) -> bool:
-    return state.step("upload" if upload else "review").get("status") == "DONE"
+def finished(state: ClipState, clip_dir: Path, *, upload: bool) -> bool:
+    """Nothing more for a round to do with the clip: its last step is DONE (the upload when the round uploads, else the review),
+    or it ended in an answer (`terminal.ends`: superseded, 「定不下」, 判定不做)."""
+    return terminal.ends(state, clip_dir) is not None or state.step("upload" if upload else "review").get("status") == "DONE"
 
 
 def pending(task: Path, ledger: dict[str, Any], *, upload: bool, version: str | None = None,
@@ -139,13 +148,15 @@ def pending(task: Path, ledger: dict[str, Any], *, upload: bool, version: str | 
     for path in sorted((task / "state").glob("*.json")):
         state = ClipState.load(path)
         cid = state.data["clip"]["cid"]
-        if state.data["clip"].get("status") == "SUPERSEDED":
-            continue
-        if (task / "clips" / cid / HOLD_FILE).is_file():
+        if terminal.ends(state, task / "clips" / cid) is not None:
+            continue                                  # an answer, not unfinished and not stuck (terminal.py): superseded, 「定不下」, or judged not to be made (他人已切)
+        if terminal.held(task / "clips" / cid):
             continue                                  # kept back by someone: not run on (clips held mid-way kept using models)
         if stopped_at(state) == ("boundary", BOUNDARY_SHORT_QUEUED):
             continue                                  # a short must-cut clip waits in the compilation queue (short_queue), not stuck
-        if finished(state, upload=upload):
+        if suspend.waiting_until(state) is not None:
+            continue                                  # a step waits for a model channel until its not_before (suspend.py): the others go on
+        if finished(state, task / "clips" / cid, upload=upload):
             if (stopped_at(state) != ("upload", RELEASE_STALE) and state.step("upload").get("status") != "DONE"
                     and state.data["session"].get("guest_evidence") is not None):
                 reviewed.append(cid)
@@ -206,9 +217,14 @@ def _record(task: Path, ledger: dict[str, Any], cids: Sequence[str]) -> list[str
             entry.pop("stopped", None)
         else:
             seen = entry.get("stopped") or {}
-            same = (seen.get("step"), seen.get("reason")) == stop
-            same = same and seen.get("version", "") == deployed_version()
-            entry["stopped"] = {"step": stop[0], "reason": stop[1], "times": seen["times"] + 1 if same else 1,
+            same_stop = (seen.get("step"), seen.get("reason")) == stop
+            same = same_stop and seen.get("version", "") == deployed_version()
+            # A clip stuck under the last version is run once on a new one (it may hold the fix); stopping there the
+            # same way means it did not, so it is stuck again at once instead of spending STUCK_AFTER more rounds
+            # (1533990, covered by another uploader's clip, ran 33 times - three after every deploy).
+            retried = same_stop and not same and seen.get("times", 0) >= _stuck_after(stop[1])
+            entry["stopped"] = {"step": stop[0], "reason": stop[1],
+                                "times": seen["times"] + 1 if same else _stuck_after(stop[1]) if retried else 1,
                                 "version": deployed_version()}
             if stop[1] == RECHECK_INCOMPLETE:
                 # Rounds count only while the comparison does not advance: more candidates or parts compared starts the count again.
@@ -220,52 +236,71 @@ def _record(task: Path, ledger: dict[str, Any], cids: Sequence[str]) -> list[str
     return waiting
 
 
+RECLAIM_SCRIPT = "auto-reclaim-"     # the name of every script that deletes (the three reclaims; a dry run refuses a deleting body under it)
 MEDIA = ("mp4", "mkv", "flv", "wav", "mp3", "m4a")
 
 
+def _media_files(directory: Path, least: int) -> list[Path]:
+    """The video and audio files of `least` bytes or more under a local directory (the criterion of `_delete_media`)."""
+    return [path for path in (sorted(directory.rglob("*")) if directory.is_dir() else ())
+            if path.is_file() and not path.is_symlink() and path.suffix.lstrip(".").lower() in MEDIA and path.stat().st_size >= least]
+
+
 def _delete_media(directory: Path, least: int) -> int:
-    """Delete the video and audio files of `least` bytes or more under a local directory; returns how many."""
-    gone = 0
-    for path in directory.rglob("*") if directory.is_dir() else ():
-        if path.is_file() and not path.is_symlink() and path.suffix.lstrip(".").lower() in MEDIA and path.stat().st_size >= least:
-            path.unlink()
-            gone += 1
-    return gone
+    """Delete `_media_files`; returns how many."""
+    files = _media_files(directory, least)
+    for path in files:
+        path.unlink()
+    return len(files)
+
+
+def _listed(paths: Sequence[str | Path]) -> list[dict[str, Any]]:
+    """What a dry run says of files it would delete: path and size."""
+    return [{"path": str(path), "bytes": Path(path).stat().st_size} for path in paths]
+
+
+def _media_find(directory: str, least: int) -> str:
+    """The `find` of the video and audio files of `least` bytes or more under a host directory (shell-quoted): the one criterion
+    every reclaim here deletes by."""
+    names = " -o ".join(f"-iname '*.{ext}'" for ext in MEDIA)
+    return f"find {directory} -type f \\( {names} \\) -size +{least - 1}c"
 
 
 def _states(task: Path) -> dict[str, ClipState]:
     return {p.stem: ClipState.load(p) for p in sorted((task / "state").glob("*.json"))} if (task / "state").is_dir() else {}
 
 
-def _online_of(task: Path, states: dict[str, ClipState], cid: str, seen: frozenset[str] = frozenset()) -> Path | None:
-    """The clip's online receipt, following a supersession (trim, revise) to the clip that replaced it; None if not online."""
-    state = states.get(cid)
-    if state is None or cid in seen:
-        return None
-    if (after := state.data["clip"].get("superseded_by")):
-        return _online_of(task, states, str(after), seen | {cid})
-    online = task / "clips" / cid / "upload" / "online.json"
-    return online if state.step("upload").get("status") == "DONE" and online.is_file() else None
+class RegistryUnread(Exception):
+    """The publication registry could not be read: nothing is known to be published, so nothing is reclaimed (the round says so)."""
 
 
-def recordings_released(task: Path, days: dict[str, Any], states: dict[str, ClipState]) -> list[str]:
-    """The recorded days the lane is done with: discovery finished the day, and every clip cut from it is online (or
-    replaced by one that is) or kept back (`upload/HOLD`; if it is released later it reads the recording from 115)."""
+def _published(remote: Remote, states: dict[str, ClipState]) -> dict[str, Any]:
+    try:
+        return published_clips(remote, states)
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise RegistryUnread(f"{type(exc).__name__}: {exc}") from exc
+
+
+def recordings_released(task: Path, days: dict[str, Any], states: dict[str, ClipState], published: dict[str, Any]) -> list[str]:
+    """The recorded days the lane is done with: discovery finished the day, and every clip cut from it is done with
+    (`terminal.day_done`: online or replaced, over in an answer, or kept back; if a held clip is released later it reads the
+    recording from 115).  Online is `title_history.lane_published` (the registry's verified row; `published` is its
+    `published_clips`), the one definition runtime_gc uses too: a day whose clips the registry does not show published is not released."""
     from .discover import FINISHED
 
     open_days = {str(state.data["clip"].get("recording_date")) for cid, state in states.items()
-                 if state.data["clip"].get("status") != "SUPERSEDED" and _online_of(task, states, cid) is None
-                 and not (task / "clips" / cid / HOLD_FILE).is_file()}
+                 if terminal.day_done(state, task / "clips" / cid, published) is None}
     return sorted(d for d, day in days.items() if day.get("status") in FINISHED and d not in open_days)
 
 
-def reclaim_recordings(task: Path, ledger: dict[str, Any], remote: Remote) -> list[dict[str, Any]]:
+def reclaim_recordings(task: Path, ledger: dict[str, Any], remote: Remote, *, dry_run: bool = False) -> list[dict[str, Any]]:
     """the channel's request.  For each day the lane is done with
     (`recordings_released`), the lane's copy of each of the day's videos (its ledger segments, a broadcast day's own files:
     `discover_media.broadcast_days`, U429; not its calendar directory, which may hold the small hours of the day before) is
     deleted when 115 has a file of the same name and size (the archive, layout `archive_room_dir`) and the recorder's spool
     no longer holds it (the spool mover lets go of a segment only after 115 and 123 both reported it finished).  Chat files stay (small, and
-    a released clip may still read them).  A day is noted in the ledger once nothing large of it is left."""
+    a released clip may still read them).  A day is noted in the ledger once nothing large of it is left.  `dry_run` runs the same
+    checks on the host without the `rm` (what it would delete is what it says `DELETED`), marks and writes nothing."""
     from .discover import load_ledger as discover_ledger
     from .discover import mark_recordings_reclaimed
     from .discover_media import archive_dir, direct_room
@@ -275,78 +310,231 @@ def reclaim_recordings(task: Path, ledger: dict[str, Any], remote: Remote) -> li
         return []
     spool = f"{json.loads(TOPOLOGY_FILE.read_text(encoding='utf-8'))['spool_root']}/{layout().room_id}"
     least = int(rules("auto")["media_min_bytes"])
-    reclaimed = ledger.setdefault("recordings_reclaimed", {})
+    reclaimed = ledger.get("recordings_reclaimed", {}) if dry_run else ledger.setdefault("recordings_reclaimed", {})
     done = []
     days = discover_ledger(task)["days"]
-    for date in recordings_released(task, days, _states(task)):
+    states = _states(task)
+    for date in recordings_released(task, days, states, _published(remote, states)):
         if date in reclaimed and days[date].get("recordings_reclaimed"):
             continue
         try:
-            mark_recordings_reclaimed(task, date)
+            if not dry_run:
+                mark_recordings_reclaimed(task, date)
         except StateError as exc:                    # a discover is running, or the day reopened: next round
             done.append({"date": date, "what": "recordings", "status": "DEFERRED", "detail": str(exc)})
             continue
         own = [PurePosixPath(str(s["path"])) for s in days[date].get("segments", [])
                if str(s.get("path", "")).startswith(room + "/") and str(s["path"]).endswith(".flv")]
+        remove = "" if dry_run else 'rm -f "$f" && '
         checks = "".join(
             f"f={shlex.quote(str(path))}; a={shlex.quote(archive_dir(path.parent.name) + '/' + path.name)}; "
             f"h={shlex.quote(f'{spool}/{path.parent.name}/{path.name}')}; "
             "if [ -f \"$f\" ]; then n=$(basename \"$f\"); s=$(stat -c %s \"$f\"); "
             "as=$(timeout 120 stat -c %s \"$a\" 2>/dev/null || echo MISSING); "
-            "if [ ! -e \"$h\" ] && [ \"$as\" = \"$s\" ] && ! fuser -s \"$f\" 2>/dev/null; then rm -f \"$f\" && echo DELETED $n $s; "
+            f"if [ ! -e \"$h\" ] && [ \"$as\" = \"$s\" ] && ! fuser -s \"$f\" 2>/dev/null; then {remove}echo DELETED $n $s $f; "
             f"else echo KEPT $n $s $as; [ \"$s\" -ge {least} ] && left=1; fi; fi; " for path in own)
         command = f"left=0; {checks}[ $left = 0 ] && echo RECLAIM_DONE; echo RECLAIM_OK"
-        result = remote.run_script(name=f"auto-reclaim-recordings-{date}", timeout=1800,
-                                   body=root_script(command.replace("'", "'\\''"), env=()))
+        result = remote.run_script(name=f"{RECLAIM_SCRIPT}recordings-{date}", timeout=1800,
+                                   body=command if dry_run else root_script(command.replace("'", "'\\''"), env=()))
         lines = result.stdout.splitlines()
         if result.rc != 0 or not {"RECLAIM_OK", "RECLAIM_DONE"} & set(lines):
             done.append({"date": date, "what": "recordings", "status": "FAILED", "detail": (result.stdout + result.stderr)[-300:]})
             continue
         entry = {"date": date, "what": "recordings", "deleted": [line.split()[1] for line in lines if line.startswith("DELETED ")],
                  "kept": [line.split(maxsplit=1)[1] for line in lines if line.startswith("KEPT ")]}
+        if dry_run:
+            done.append({**entry, "files": _listed([line.split(maxsplit=3)[3] for line in lines if line.startswith("DELETED ")])})
+            continue
         if "RECLAIM_DONE" in lines:
             reclaimed[date] = {"at": utc_now(), "deleted": entry["deleted"]}
         if entry["deleted"] or "RECLAIM_DONE" in lines:
             done.append(entry)
-    if done:
+    if done and not dry_run:
         write_json(ledger_path(task), ledger)
     return done
 
 
-def reclaim(task: Path, ledger: dict[str, Any], remote: Remote, *, now: float) -> list[dict[str, Any]]:
+def reclaim_discover(task: Path, ledger: dict[str, Any], remote: Remote, *, dry_run: bool = False, now: float | None = None) -> list[dict[str, Any]]:
+    """Whoever makes media reclaims it when it is done (admin ; `<work>/<date>/discover` grew about 1.28 GiB in 14 days and
+    nothing reclaimed it).  Once discovery finished a day (`discover.FINISHED`) and the day is done with every clip cut from it
+    (`terminal.day_done`, the one definition `recordings_released` uses too: published, over in an answer, or kept back) the day's discovery media
+    go by `reclaim`'s own criterion; text, subtitles and records stay.  A day also goes when its clips that are not done are all
+    `terminal.abandoned` (no write for `stale_days`, rebuildable from the recording by interval) and the host finds every
+    recording of the day on 115.  A day with a clip still on the way, a clip holding its run lock, or anything written under its discover
+    directory in the last 24 hours is left for a later round.  Noted in the ledger once, by day.  `dry_run` goes the same way,
+    lists the files instead of deleting them and writes nothing."""
+    from .discover import FINISHED
+    from .discover import load_ledger as discover_ledger
+    from .discover_media import archive_dir
+
+    least = int(rules("auto")["media_min_bytes"])
+    now = time.time() if now is None else now
+    states = _states(task)
+    published = _published(remote, states)
+    gone = ledger.get("discover_reclaimed", {}) if dry_run else ledger.setdefault("discover_reclaimed", {})
+    done = []
+    for date, day in discover_ledger(task)["days"].items():
+        mine = {cid: state for cid, state in states.items() if str(state.data["clip"].get("recording_date")) == date}
+        if date in gone or day.get("status") not in FINISHED or any(inspect_clip_run_lock(state.path).state != "FREE" for state in mine.values()):
+            continue
+        open_clips = [cid for cid, state in mine.items() if terminal.day_done(state, task / "clips" / cid, published) is None]
+        if any(not terminal.abandoned(mine[cid], task / "clips" / cid, now=now) for cid in open_clips):
+            continue
+        directory, found = shlex.quote(f"{layout().session_root(date)}/discover"), _media_find('"$d"', least)
+        on_115 = ""
+        if open_clips:         # clips given up for the day are rebuilt from the recording, so 115 must have all of it
+            archive = [str(PurePosixPath(archive_dir(PurePosixPath(str(s["path"])).parent.name)) / PurePosixPath(str(s["path"])).name)
+                       for s in [*day.get("segments", []), *day.get("reclaimed_segments", [])] if not s.get("stub")]
+            on_115 = "".join(f"[ \"$(timeout 120 stat -c %s {shlex.quote(path)} 2>/dev/null || echo 0)\" -gt 0 ] || {{ echo DISCOVER_NOT_ON_115; exit 0; }}\n"
+                             for path in archive)
+        body = (f"d={directory}\n[ -d \"$d\" ] || {{ echo DISCOVER_NONE; exit 0; }}\n"
+                "[ -z \"$(find \"$d\" -mmin -1440 | head -n 1)\" ] || { echo DISCOVER_RECENT; exit 0; }\n" + on_115
+                + (f"{found} -print; echo DISCOVER_RECLAIMED 0\n" if dry_run else
+                   f"n=$({found} -print -delete | wc -l); echo DISCOVER_RECLAIMED $n\n"))
+        result = remote.run_script(name=f"{RECLAIM_SCRIPT}discover-{date}", timeout=600, body=body)
+        lines = result.stdout.splitlines()
+        if result.rc != 0 or not any(line.startswith(("DISCOVER_RECLAIMED", "DISCOVER_NONE", "DISCOVER_RECENT", "DISCOVER_NOT_ON_115")) for line in lines):
+            done.append({"date": date, "what": "discover", "status": "FAILED", "detail": (result.stdout + result.stderr)[-300:]})
+        elif dry_run:
+            paths = [line for line in lines if not line.startswith("DISCOVER_")]
+            done.append({"date": date, "what": "discover", "files": _listed(paths),
+                         **({"status": "RECENT_WRITE"} if "DISCOVER_RECENT" in lines else {"status": "NOT_ON_115"} if "DISCOVER_NOT_ON_115" in lines else {})})
+        elif not {"DISCOVER_RECENT", "DISCOVER_NOT_ON_115"} & set(lines):
+            gone[date] = {"at": utc_now(), **({"abandoned": open_clips} if open_clips else {})}
+            files = int(next((line.split()[1] for line in lines if line.startswith("DISCOVER_RECLAIMED")), 0))
+            done.append({"date": date, "what": "discover", "files": files})
+    if done and not dry_run:
+        write_json(ledger_path(task), ledger)
+    return done
+
+
+def reclaim(task: Path, ledger: dict[str, Any], remote: Remote, *, now: float, dry_run: bool = False) -> list[dict[str, Any]]:
     """The media of clips that are online (lane_rules `auto`): the intermediates at once, the package's video after
     `final_keep_days`.  A clip superseded (trim, revise) by one that is online counts as online with it: nothing will
     read its media again (originals were never reclaimed).  Text, subtitles, covers and records stay.  What
-    was done is noted in the ledger, once."""
+    was done is noted in the ledger, once.  `dry_run` goes the same way and lists the files instead of deleting them
+    (and writes nothing, the ledger included)."""
     cfg = rules("auto")
     least, keep_s = int(cfg["media_min_bytes"]), float(cfg["final_keep_days"]) * 86400
     states = _states(task)
-
-    def online_of(cid: str) -> Path | None:
-        return _online_of(task, states, cid)
-
+    published = _published(remote, states)
     done = []
     for state in states.values():
         cid = state.data["clip"]["cid"]
-        if (online := online_of(cid)) is None:
+        if cid not in published:
             continue
-        entry = ledger["clips"].setdefault(cid, {"runs": 0})
+        entry = ledger["clips"].get(cid, {}) if dry_run else ledger["clips"].setdefault(cid, {"runs": 0})
         if "intermediates_deleted" not in entry:
             work = shlex.quote(str(state.data["clip"]["remote_dir"]))
-            names = " -o ".join(f"-iname '*.{ext}'" for ext in MEDIA)
-            result = remote.run_script(name=f"auto-reclaim-{cid}", timeout=600,
-                                       body=f"[ -d {work} ] && find {work} -type f \\( {names} \\) -size +{least - 1}c -delete; echo RECLAIMED\n")
+            action = "-print" if dry_run else "-delete"
+            result = remote.run_script(name=f"{RECLAIM_SCRIPT}{cid}", timeout=600,
+                                       body=f"[ -d {work} ] && {_media_find(work, least)} {action}; echo RECLAIMED\n")
             if "RECLAIMED" in result.stdout:
-                local = _delete_media(task / "clips" / cid / "fmr_source", least)
-                entry["intermediates_deleted"] = utc_now()
-                done.append({"cid": cid, "what": "intermediates", "local_files": local})
-        if "final_deleted" not in entry and now - online.stat().st_mtime >= keep_s:
-            files = sum(_delete_media(task / "clips" / cid / sub, least) for sub in ("pkg", "fmr"))
-            entry["final_deleted"] = utc_now()
-            done.append({"cid": cid, "what": "final", "local_files": files})
-    if done:
+                if dry_run:
+                    paths = [line for line in result.stdout.splitlines() if line != "RECLAIMED"]
+                    paths += map(str, _media_files(task / "clips" / cid / "fmr_source", least))
+                    done.append({"cid": cid, "what": "intermediates", "files": _listed(paths)})
+                else:
+                    local = _delete_media(task / "clips" / cid / "fmr_source", least)
+                    entry["intermediates_deleted"] = utc_now()
+                    done.append({"cid": cid, "what": "intermediates", "local_files": local})
+        if "final_deleted" not in entry and published[cid] is not None and now - published[cid] >= keep_s:
+            if dry_run:
+                done.append({"cid": cid, "what": "final", "files": _listed([p for sub in ("pkg", "fmr") for p in _media_files(task / "clips" / cid / sub, least)])})
+            else:
+                files = sum(_delete_media(task / "clips" / cid / sub, least) for sub in ("pkg", "fmr"))
+                entry["final_deleted"] = utc_now()
+                done.append({"cid": cid, "what": "final", "local_files": files})
+    if done and not dry_run:
         write_json(ledger_path(task), ledger)
     return done
+
+
+class _DryRemote(LocalRemote):
+    """Runs a dry run's scripts on this machine, and refuses a reclaim script (`RECLAIM_SCRIPT`) that would delete.  Other scripts
+    (the registry's root boundary, whose wrapper removes its own temp stamp) only read and run as they are."""
+
+    def run_script(self, *, name: str, body: str, timeout: int | None) -> RemoteResult:
+        if name.startswith(RECLAIM_SCRIPT) and re.search(r"-delete\b|(^|[\s;&|(])(rm|unlink|shred)\s", body):
+            raise AssertionError(f"a dry run may not delete: {name}")
+        return super().run_script(name=name, body=body, timeout=timeout)
+
+
+def _is_recording(stem: str) -> bool:
+    """Whether a file stem is named as the recorder names a recording (the lane's own criterion, `discover_media.started_at`)."""
+    from .discover_media import started_at
+
+    try:
+        started_at(stem)
+    except DiscoverError:
+        return False
+    return True
+
+
+def reclaim_dry_run(task: Path, *, now: float) -> dict[str, Any]:
+    """What the next round's three reclaims (`reclaim`'s intermediates and package videos, `reclaim_discover`, `reclaim_recordings`)
+    would delete, by clip and by day, with the files, their bytes and why; the same functions as the round, `dry_run=True`, on this
+    machine's files.  Writes nothing: not a file, not the ledger, not a state.  Each candidate carries three checks, and `flags`
+    names those that hold: `recording` (a full recording's file is among the files: named as the recorder names them, `discover_media.started_at`, or the clip's own
+    source recording), `day_open` (a clip of the day is not done with, `terminal.day_done`: not published, not over in an answer, not kept back with HOLD; `not_done` names them, `abandoned` those of them that `terminal.abandoned` lets the day go without, `hold` the kept-back ones, listed only), `final_in_retention` (a clip's package
+    video is still inside `final_keep_days`)."""
+    ledger = copy.deepcopy(_load(task))
+    keep_s = float(rules("auto")["final_keep_days"]) * 86400
+    states = _states(task)
+    with tempfile.TemporaryDirectory() as scratch:
+        remote = _DryRemote(scripts_dir=scratch)
+        published = _published(remote, states)
+        entries = [*reclaim(task, ledger, remote, now=now, dry_run=True), *reclaim_discover(task, ledger, remote, dry_run=True, now=now),
+                   *reclaim_recordings(task, ledger, remote, dry_run=True)]
+    sources = {str(Path(c["source_dir"]) / c["source_name"]) for c in (s.data["clip"] for s in states.values()) if c.get("source_dir") and c.get("source_name")}
+
+    def day_of(entry: dict[str, Any]) -> str:
+        return entry["date"] if "date" in entry else str(states[entry["cid"]].data["clip"].get("recording_date"))
+
+    for entry in entries:
+        day = day_of(entry)
+        mine = {cid: st for cid, st in states.items() if str(st.data["clip"].get("recording_date")) == day}
+        files = entry.get("files") if isinstance(entry.get("files"), list) else []
+        entry["file_count"], entry["bytes"] = len(files), sum(f["bytes"] for f in files)
+        entry["checks"] = {
+            "recording": [f["path"] for f in files if _is_recording(Path(f["path"]).stem) or f["path"] in sources],
+            "day_open": {"not_done": (not_done := sorted(c for c in mine if terminal.day_done(states[c], task / "clips" / c, published) is None)),
+                         "abandoned": [c for c in not_done if terminal.abandoned(states[c], task / "clips" / c, now=now)],
+                         "hold": sorted(c for c in mine if terminal.held(task / "clips" / c))},
+            "final_in_retention": sorted(c for c in mine if published.get(c) is not None and now - published[c] < keep_s)}
+        entry["flags"] = [k for k, v in entry["checks"].items() if (v if k != "day_open" else set(v["not_done"]) - set(v["abandoned"]))]
+        entry["reason"] = {
+            "intermediates": "registry-verified published (lane_published) and its intermediates are not noted in the ledger",
+            "final": "published, and `final_keep_days` have passed since the registry row's reconciled_at",
+            "discover": "discovery finished the day, every clip of it is done with (published, over in an answer, kept back; or given up after `stale_days` and on 115), none holds its run lock, the discover directory is quiet for 24 h",
+            "recordings": "every clip of the day is done with (published, over in an answer, kept back); deleted only where 115 has the same size, the spool let go and the file is not open"}[entry["what"]]
+    noted = {"intermediates": {c: e["intermediates_deleted"] for c, e in ledger["clips"].items() if "intermediates_deleted" in e},
+             "final": {c: e["final_deleted"] for c, e in ledger["clips"].items() if "final_deleted" in e},
+             "discover": ledger.get("discover_reclaimed", {}), "recordings": ledger.get("recordings_reclaimed", {})}
+    by_clip: dict[str, list[dict[str, Any]]] = {}
+    by_day: dict[str, list[dict[str, Any]]] = {}
+    for entry in entries:
+        (by_clip.setdefault(entry["cid"], []) if "cid" in entry else by_day.setdefault(entry["date"], [])).append(entry)
+    return {"schema": "manual-lane.reclaim-dry-run.v1", "dry_run": True, "task": str(task), "now": now, "by_clip": by_clip, "by_day": by_day,
+            "already_reclaimed_in_ledger": noted, "total_files": sum(e["file_count"] for e in entries), "total_bytes": sum(e["bytes"] for e in entries)}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="what the next unattended round would reclaim (read-only: deletes and writes nothing)")
+    parser.add_argument("--dry-run", action="store_true", required=True)
+    parser.add_argument("--task-dir", type=Path, required=True)
+    parser.add_argument("--registry", type=Path, help="the channel's static publication registry (default: the channel asset)")
+    parser.add_argument("--autoslice-base", type=Path, help="the runtime base whose state/ holds the registry's runtime overlay (default: AUTOSLICE_BASE)")
+    parser.add_argument("--now", type=float, help="epoch seconds (default: the clock)")
+    args = parser.parse_args(argv)
+    if args.registry:
+        from src.autoslice import publication_registry
+
+        publication_registry.DEFAULT_REGISTRY_PATH = args.registry
+    if args.autoslice_base:
+        os.environ["AUTOSLICE_BASE"] = str(args.autoslice_base)
+    print(json.dumps(reclaim_dry_run(args.task_dir, now=time.time() if args.now is None else args.now), ensure_ascii=False, indent=2))
+    return 0
 
 
 class SkippedBusyEntry(TypedDict):
@@ -470,7 +658,7 @@ def auto_round(task: Path, *, discover_days: Callable[[], dict[str, Any]],
             if (seen and seen["reason"] == RECHECK_INCOMPLETE and seen["times"] >= _stuck_after(seen["reason"])
                     and not any(row["cid"] == cid for row in stuck)):
                 stuck.append({"cid": cid, **seen})
-        done = [cid for cid in ran if finished(ClipState.load(task / "state" / f"{cid}.json"), upload=upload or cid in released)]
+        done = [cid for cid in ran if finished(ClipState.load(task / "state" / f"{cid}.json"), task / "clips" / cid, upload=upload or cid in released)]
         stale = [cid for cid, state in _states(task).items() if state.data["clip"].get("status") != "SUPERSEDED"
                  and stopped_at(state) == ("upload", RELEASE_STALE)]
         added_stale = False
@@ -486,13 +674,30 @@ def auto_round(task: Path, *, discover_days: Callable[[], dict[str, Any]],
         if added_stale:
             write_json(ledger_path(task), ledger)
         songs = run_songs() if run_songs is not None else []
-        reclaimed = reclaim(task, ledger, remote, now=time.time() if now is None else now) if remote is not None else []
-        if remote is not None and not discovery_incomplete:
-            reclaimed += reclaim_recordings(task, ledger, remote)
-        return {**round_paid_warning(task, remote), "status": "ROUND_DONE", "discover": found, "ran": ran, "skipped_busy": skipped_busy,
+        reclaimed, reclaim_skipped = [], ""
+        try:
+            reclaimed = reclaim(task, ledger, remote, now=time.time() if now is None else now) if remote is not None else []
+            if remote is not None and not discovery_incomplete:
+                reclaimed += reclaim_recordings(task, ledger, remote)
+                reclaimed += reclaim_discover(task, ledger, remote, now=now)
+        except RegistryUnread as exc:
+            reclaim_skipped = str(exc)
+        return {"status": "ROUND_DONE", "discover": found, "ran": ran,
+                "undecidable": {cid: [d["id"] for d in held] for cid, state in _states(task).items()
+                                if (held := undecidable_module.undecidable(state, task / "clips" / cid))},
+                "declined": {cid: end.code for cid, state in _states(task).items()
+                             if (end := terminal.ends(state, task / "clips" / cid)) is not None and end.kind == "DECLINED"},
+                "skipped_busy": skipped_busy,
                 "took_over": took_over, "finished": done, "stuck": stuck, "run_exit_code": code,
                 "reclaimed": reclaimed, "waiting_provider": waiting, "songs": songs,
+                "suspended": {cid: {step: rec["not_before"] for step, rec in suspend.suspended_steps(st).items()}
+                              for cid, st in _states(task).items() if suspend.waiting_until(st) is not None},
                 "continued_released": [cid for cid in released if cid in ran], "release_stale": stale,
                 "release_unreadable": unreadable,
+                **({"reclaim_skipped": f"REGISTRY_UNREADABLE: {reclaim_skipped}"} if reclaim_skipped else {}),
                 **({"recording_reclaim_skipped": "DISCOVERY_INCOMPLETE"} if remote is not None and discovery_incomplete else {}),
                 "skipped_released": [cid for cid in released if cid in skipped_released]}
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from itertools import pairwise
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
-from src.autoslice.branding_intro import CHANNEL_PROFILE
+from src.autoslice.profile.branding_intro import CHANNEL_PROFILE
 from . import text_overlap
 
 if TYPE_CHECKING:
@@ -83,6 +83,8 @@ class SpeakerDecision(MillisecondSpan, AcousticRow, total=False):
     watch_speech_source: str   # attribution of the displayed words, not of other speech in the cue
     watch_display: str
     watch_original_text: str
+    screen_scrap: str            # words left of a cue after the video's lines, too short and not singled out: undecided (screen_subtitle_display._doubt_scrap)
+    display_why: str             # why the screen's subtitle stands for this cue (screen_subtitle_display._omit_shown)
     interjections: list[dict[str, object]]      # a phrase said into another person's sentence (step4_speaker._adopt_interjections)
 
 
@@ -153,6 +155,7 @@ class AdoptedSpeaker(TypedDict):
     speaker: str
     how: str
     refused: NotRequired[str]
+    unshown: NotRequired[str]     # the words of the cue the verdict leaves to the host
 
 
 class SpeakerSplit(TypedDict, total=False):

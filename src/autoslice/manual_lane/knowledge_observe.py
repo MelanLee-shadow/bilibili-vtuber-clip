@@ -22,7 +22,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from src.autoslice.channel_profile import load_channel_profile
+from src.autoslice.profile.channel_profile import load_channel_profile
 from src.autoslice.knowledge_graph import NODE_KINDS, Graph, load_graph
 
 from . import persona_observe, text_overlap
@@ -36,7 +36,7 @@ from .step_io import _ask_cpa, _cpa_ok, _render
 FILE = "knowledge/observations.json"    # under the lane's task directory: every clip of the task adds to it
 MARK = "knowledge/observed.json"        # under the clip: this clip was read
 CALL = "knowledge-observe"
-ALIAS, ENTITY = "alias", "entity"
+ALIAS, ENTITY, FACT = "alias", "entity", "fact"      # FACT: an attribute of a known name found by a lookup (entity_lookup)
 
 
 def graph() -> Graph:
@@ -62,6 +62,8 @@ def _sessions(row: dict[str, Any]) -> int:
 
 
 def describe(row: dict[str, Any], g: Graph | None = None) -> str:
+    if row["type"] == FACT:
+        return f"「{row['name']}」的{row['attr']}是{row['value']}（出处：{row['evidence'].get('ref') or row['evidence'].get('kind')}）"
     if row["type"] == ALIAS:
         owner = g.name(row["of"], "display") if g is not None and row["of"] in g.nodes else row["of"].split(":", 1)[-1]
         return f"「{row['name']}」是「{owner}」的另一个叫法"
@@ -120,7 +122,48 @@ def _thanks_viewer(quote: str) -> bool:
 
 
 def _same(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    return a["type"] == b["type"] and a["name"] == b["name"] and a.get("of") == b.get("of")
+    return (a["type"] == b["type"] and a["name"] == b["name"] and a.get("of") == b.get("of")
+            and a.get("attr") == b.get("attr"))
+
+
+def fact(task: Path, name: str, attr: str) -> dict[str, Any] | None:
+    """The observed fact `attr` of `name` (an unreviewed lookup result kept with its source), or None."""
+    return next((r for r in load(task) if r.get("type") == FACT and r["name"] == name and r["attr"] == attr), None)
+
+
+def add_fact(task: Path, *, name: str, attr: str, value: str, evidence: dict[str, Any], witness: dict[str, Any],
+             of: str = "") -> None:
+    """Keep a looked-up fact with its source for the reviewer to commit into the graph (the accepted graph changes
+    only by a commit).  Another clip finding the same fact adds itself as a witness; a different value for the same
+    name and attribute is a row of its own, never an overwrite.  `of` is the graph node the fact belongs to, when the
+    name is one: the reviewer's commit then adds it to that node (its pronoun, with this evidence as a source)."""
+    rows = load(task)
+    new = {"type": FACT, "name": name, "attr": attr, "value": value, "evidence": evidence, **({"of": of} if of else {})}
+    row = next((r for r in rows if _same(r, new) and r["value"] == value), None)
+    if row is None:
+        row = {**new, "witnesses": []}
+        rows.append(row)
+    if all(w.get("cid") != witness.get("cid") for w in row["witnesses"]):
+        row["witnesses"].append(witness)
+    (task / FILE).parent.mkdir(parents=True, exist_ok=True)
+    (task / FILE).write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def add_observed(task: Path, items: list[dict[str, Any]], witness: dict[str, Any]) -> None:
+    """Add observed names (`alias` / `entity` items: type, name, of or kind, why, quotes[, evidence]) to the task's
+    observations for the reviewer to commit into the graph with their source.  The one way a name enters the file, for the
+    after-run reading (`after_run`) and for a noun the clip settled from a source (noun_settle): the same item found
+    again adds this clip as a witness, it is never written twice."""
+    rows = load(task)
+    for item in items:
+        row = next((r for r in rows if _same(r, item)), None)
+        if row is None:
+            row = {k: v for k, v in item.items() if k != "quotes"} | {"witnesses": []}
+            rows.append(row)
+        if all(w.get("cid") != witness.get("cid") for w in row["witnesses"]):
+            row["witnesses"].append({**witness, "quotes": item["quotes"]})
+    (task / FILE).parent.mkdir(parents=True, exist_ok=True)
+    (task / FILE).write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def after_run(ctx: Ctx) -> str:
@@ -137,26 +180,19 @@ def after_run(ctx: Ctx) -> str:
         texts = (text_overlap.letters(subtitles), *(text_overlap.letters(line) for line in said))
         record = _ask_cpa(ctx, CALL, _render("knowledge_observe.md", known=_known(g), lines=subtitles,
                                              chat="\n".join(said) or "（这条片没有弹幕记录）",
-                                             most=str(rules("knowledge_observe")["observe_max"])), purpose=CALL)
+                                             most=str(rules("knowledge_observe")["observe_max"])), purpose=CALL,
+                             json_object=True)
         found = _kept(_json_from_text(record["response_text"]), texts, g) if _cpa_ok(record) else None
     except Exception as exc:  # noqa: BLE001 - an observation is never a reason to fail a clip that is done
         return f"知识图观察：未完成（{type(exc).__name__}: {str(exc)[:120]}），下次运行再读"
     if found is None:
         return "知识图观察：模型没有回答，下次运行再读"
     task = persona_observe.task_of(ctx)
-    rows = load(task)
     cid = ctx.state.data["clip"]["cid"]
-    witness = {"cid": cid, "recording_date": ctx.session.get("recording_date")}
-    for item in found:
-        row = next((r for r in rows if _same(r, item)), None)
-        if row is None:
-            row = {k: v for k, v in item.items() if k != "quotes"} | {"witnesses": []}
-            rows.append(row)
-        if all(w.get("cid") != cid for w in row["witnesses"]):
-            row["witnesses"].append({**witness, "quotes": item["quotes"]})
-    for path, doc in ((task / FILE, rows), (mark, {"found": found, "model": record.get("model"), "effort": record.get("effort")})):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+    add_observed(task, found, {"cid": cid, "recording_date": ctx.session.get("recording_date")})
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.write_text(json.dumps({"found": found, "model": record.get("model"), "effort": record.get("effort")},
+                               ensure_ascii=False, indent=2), encoding="utf-8")
     offer_seeds([{"name": item["name"], "term": item["name"], "kind": f"knowledge_{item['type']}", "status": "observed",
                   "cid": cid, "seen": utc_now()} for item in found])
     return "知识图观察：" + ("；".join(describe(item, g) for item in found) if found else "这条片没有知识图里还没有的名字")

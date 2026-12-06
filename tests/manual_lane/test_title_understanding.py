@@ -459,7 +459,7 @@ def test_a_state_made_before_the_reason_was_stored_reads_it_from_its_selection_f
     old = {"cid": "semantictalk_1_2", "hook": "一句话", "selection_file": sel}             # no selection_reason key
     assert clip_init.selection_notes(old) == {"hook": "一句话", "reason": "最细的那段", "peaks": []}
     # a revision (revise_run copies the clip, `selection_file` too) and a revision of a trimmed clip: the file names the
-    # clip they were made from (11-24: semantictalk_583860_806500_11232100_r4 on the host)
+    # clip they were made from (11-24: semantictalk_083860_806500_11232100_r4 on the host)
     for successor in ("semantictalk_1_2_11231200_r4", "semantictalk_1_2_trim_r2"):
         assert clip_init.selection_notes(dict(old, cid=successor))["reason"] == "最细的那段"
     from src.autoslice.manual_lane.state import StateError

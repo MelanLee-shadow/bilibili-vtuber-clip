@@ -130,6 +130,46 @@ def cpa_text_failure_has_no_response(exc: BaseException) -> bool:
     return cpa_text_failure_category(exc) is not None
 
 
+_PROVIDER_DELAY_KEYS = frozenset({
+    'reset_seconds', 'provider_reset_seconds',
+    'retry_after_seconds', 'provider_retry_after_seconds'})
+
+
+def _provider_delay_values(value, depth=0):
+    """Yield every raw delay field in a nested mapping (bounded depth)."""
+    if not isinstance(value, Mapping) or depth > 4:
+        return
+    for key, item in value.items():
+        if key in _PROVIDER_DELAY_KEYS:
+            yield item
+        elif isinstance(item, Mapping):
+            yield from _provider_delay_values(item, depth + 1)
+
+
+def provider_body_delay_hint(body: bytes | str | None) -> float | None:
+    """Largest valid delay (seconds) in a JSON failure body, else ``None``.
+
+    The native direct transport must read the one-shot HTTPError body for error
+    classification, so it records this hint in its diagnostics: the body is
+    empty by the time the retry policy looks at the exception cause.
+    """
+    try:
+        document = json.loads(body or b'')
+    except ValueError:
+        return None
+    hints = []
+    for item in _provider_delay_values(document):
+        if isinstance(item, bool):
+            continue
+        try:
+            number = float(item)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(number) and number >= 0:
+            hints.append(number)
+    return max(hints, default=None)
+
+
 def _cpa_text_provider_delay(exc: BaseException) -> float:
     """Read delay hints without retaining response bodies or error text."""
     from email.utils import parsedate_to_datetime
@@ -147,15 +187,9 @@ def _cpa_text_provider_delay(exc: BaseException) -> float:
         if math.isfinite(number) and number >= 0:
             delays.append(number)
 
-    def fields(value, depth=0):
-        if not isinstance(value, Mapping) or depth > 4:
-            return
-        for key, item in value.items():
-            if key in {'reset_seconds', 'provider_reset_seconds',
-                       'retry_after_seconds', 'provider_retry_after_seconds'}:
-                seconds(item)
-            elif isinstance(item, Mapping):
-                fields(item, depth + 1)
+    def fields(value):
+        for item in _provider_delay_values(value):
+            seconds(item)
 
     diagnostics = getattr(exc, 'provider_diagnostics', {})
     if not isinstance(diagnostics, Mapping):

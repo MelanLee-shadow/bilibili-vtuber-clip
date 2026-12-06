@@ -76,7 +76,7 @@ def _evidence(cue, *_args):
 
 
 def test_prior_decisions_reach_later_parallel_and_lookup_prompts_without_changing_decisions(tmp_path, monkeypatch):
-    monkeypatch.setattr(parallel, "limit", lambda _provider: 2)
+    monkeypatch.setattr(parallel, "fixed_limit", lambda _provider: 2)
     monkeypatch.setattr(si, "_evidence_for_cue", _evidence)
     answers = _Answers()
     monkeypatch.setattr(step3_adjudicate, "_ask_cpa", answers.ask)

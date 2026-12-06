@@ -20,6 +20,17 @@ def _isolated_cover_history_root(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _every_api_gate_starts_fresh():
+    """An API provider's gate (parallel.py) learns from the pressure it meets and holds calls back for seconds; a test must
+    not inherit what an earlier test made it learn."""
+    from src.autoslice.manual_lane import parallel
+
+    parallel.forget_gates()
+    yield
+    parallel.forget_gates()
+
+
+@pytest.fixture(autouse=True)
 def _adjudicate_full_by_default(monkeypatch):
     monkeypatch.setenv("MANUAL_LANE_ADJUDICATE_MODE", "full")
     monkeypatch.setenv("MANUAL_LANE_LADDER", "gemini")
@@ -32,6 +43,14 @@ def _one_agent_run_by_default(monkeypatch):
     from src.autoslice.manual_lane import playbook_step3
 
     monkeypatch.setattr(playbook_step3, "samples", lambda: 1)
+
+
+@pytest.fixture(autouse=True)
+def _ordinary_subtitle_models_by_default(monkeypatch):
+    """The hybrid models (lane_rules subtitle_models mode hybrid: three Hydrogen drafts before the agents, three agent
+    runs) need drafts to hear that a test scripting one agent conversation does not have, so the suite runs the Sol path;
+    the tests that exercise the hybrid mode ask for it (MANUAL_LANE_SUBTITLE_HYBRID=1)."""
+    monkeypatch.setenv("MANUAL_LANE_SUBTITLE_HYBRID", "0")
 
 
 @pytest.fixture
@@ -83,15 +102,6 @@ def _no_voiceprint_answer_by_default(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_real_waiting_for_a_rate_limit(monkeypatch):
-    """A listening pass waits out a provider rate limit (step3_evidence._listen_pass); no test sleeps for real."""
-    from src.autoslice.manual_lane import step3_evidence
-
-    monkeypatch.setattr(step3_evidence, "_sleep", lambda _seconds: None)
-
-
-
-@pytest.fixture(autouse=True)
 def _no_reference_reading_by_default(request, monkeypatch):
     """The shipped lane reads the recognisers' draft for references before the subtitle agent starts (references.py: a
     model call and web searches); a test that scripts an agent conversation has neither, so the suite gives the agent
@@ -123,3 +133,13 @@ def _reference_seeds_in_a_temporary_place(tmp_path_factory, monkeypatch):
 
     place = tmp_path_factory.mktemp("reference-seeds") / "reference_seeds.json"
     monkeypatch.setattr(references, "seeds_path", lambda: place)
+
+
+@pytest.fixture(autouse=True)
+def _full_title_chain_by_default(monkeypatch):
+    """The shipped rules run the lean title chain (lane_rules title_pipeline.chain); the suite's scripted CPA answers the full
+    chain's calls (two readings, a merge, polish, pick, both judges), so it runs that chain unless a test asks for the lean one
+    (test_title_lean_chain.py sets title_chain itself)."""
+    from src.autoslice.manual_lane import lane_rules
+
+    monkeypatch.setattr(lane_rules, "title_chain", lambda: "full")

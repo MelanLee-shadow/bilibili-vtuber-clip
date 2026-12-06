@@ -11,7 +11,7 @@ from fakes import UNDERSTANDING_CALLS, FakeCpa, FakeRemote, IdCpa, fake_cover, m
 from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane import step_cut
 from src.autoslice.manual_lane import stage_package as sp
-from src.autoslice.manual_lane.adapters import RemoteResult
+from src.autoslice.manual_lane.adapters import CPA_TEXT_TRIES, RemoteResult
 from src.autoslice.manual_lane.srt_text import parse_srt
 
 RD = "/r/clip"
@@ -50,7 +50,19 @@ def test_boundary_cut_outside_the_segment_stops(tmp_path):
 def test_boundary_length_outside_range_stops(tmp_path):
     ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=FakeCpa([json.dumps(
         {"verdict": "ACCEPT", "start_cue": 6, "end_cue": 7, "reason": "x"}), NO_EXTENSION]))
-    assert si.step1_boundary(ctx).reason == "BOUNDARY_LENGTH_UNREASONABLE"
+    assert si.step1_boundary(ctx).reason == "BOUNDARY_TOO_SHORT_NOT_MUST_CUT"
+
+
+def test_a_story_over_ten_minutes_is_the_models_failure_not_an_answer(tmp_path):
+    from src.autoslice.manual_lane import terminal
+
+    cpa = FakeCpa([json.dumps({"verdict": "ACCEPT", "start_cue": 1, "end_cue": 400, "reason": "x"})])
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa, bcut_text=srt(400, step=2.0))
+    ctx.state.data["clip"].update(start_cue=1, end_cue=400, proposal={"start_cue": 1, "end_cue": 400})
+    ctx.state.save()
+    out = si.step1_boundary(ctx)
+    assert not out.ok and out.reason == "BOUNDARY_LENGTH_UNREASONABLE" and cpa.calls == ["boundary"]   # 800 s; no extension question
+    assert not terminal.is_terminal_stop(out.reason)
 
 
 def _seated(ctx, seat_reason, *, peaks=None):
@@ -139,7 +151,8 @@ def test_the_same_short_story_of_an_ordinary_candidate_still_stops(tmp_path):
     cpa = FakeCpa([json.dumps({"verdict": "REJECT", "start_cue": 10, "end_cue": 25, "reason": "x"}), NO_EXTENSION])
     ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
     _seated(ctx, "QUOTA")
-    assert si.step1_boundary(ctx).reason == "BOUNDARY_LENGTH_UNREASONABLE"
+    out = si.step1_boundary(ctx)
+    assert out.reason == "BOUNDARY_TOO_SHORT_NOT_MUST_CUT" and not (ctx.clip_dir / "boundary" / "decision.json").exists()
 
 
 def test_a_side_beyond_the_shown_lines_or_with_a_filler_link_is_not_taken():
@@ -155,10 +168,21 @@ def test_a_side_beyond_the_shown_lines_or_with_a_filler_link_is_not_taken():
 
 
 def test_boundary_cpa_failure_and_garbage_are_tool_failures(tmp_path):
-    ctx = make_ctx(tmp_path / "a", remote=FakeRemote(), cpa=FakeCpa([None]))
+    ctx = make_ctx(tmp_path / "a", remote=FakeRemote(), cpa=FakeCpa([None, None]))   # the primary and its fallback
     assert si.step1_boundary(ctx).reason == "CPA_CALL_FAILED"
-    ctx = make_ctx(tmp_path / "b", remote=FakeRemote(), cpa=FakeCpa(["没有 JSON"]))
-    assert si.step1_boundary(ctx).reason == "CPA_RESPONSE_UNPARSEABLE"
+    # an answer that is not JSON is asked again on the spot (the request asks for the JSON mode); only when every try is
+    # spent is it the failed call, and the next round goes on asking
+    good = json.dumps({"verdict": "ACCEPT", "start_cue": 6, "end_cue": 40, "reason": "完整"}, ensure_ascii=False)
+    cpa = FakeCpa(["没有 JSON"] * CPA_TEXT_TRIES)
+    ctx = make_ctx(tmp_path / "b", remote=FakeRemote(), cpa=cpa)
+    assert si.step1_boundary(ctx).reason == "CPA_CALL_FAILED"
+    assert cpa.calls == ["boundary", *(f"boundary--reply-{n}" for n in range(2, CPA_TEXT_TRIES + 1))]
+    assert not list((tmp_path / "b" / "cache" / "cpa").glob("*.json"))
+    cpa.responses.append(good)         # H104: the ten requests of this call are spent; a next run asks nothing
+    assert si.step1_boundary(ctx).reason == "CPA_CALL_FAILED" and len(cpa.calls) == CPA_TEXT_TRIES
+    cpa = FakeCpa(["没有 JSON", good])                                  # one bad answer: asked again in the same round
+    out = si.step1_boundary(make_ctx(tmp_path / "c", remote=FakeRemote(), cpa=cpa))
+    assert out.ok and cpa.calls == ["boundary", "boundary--reply-2"]
 
 
 def test_boundary_accept_unchanged_keeps_single_call_behavior(tmp_path):
@@ -302,19 +326,21 @@ def test_boundary_reject_budget_exhausted_stops_with_boundary_not_accepted(tmp_p
 
 def test_boundary_unparsable_verdict_non_object_and_extend_bad_json_fail_closed(tmp_path):
     maybe = json.dumps({"verdict": "MAYBE", "start_cue": 6, "end_cue": 40, "reason": "不确定"}, ensure_ascii=False)
-    ctx_unknown = make_ctx(tmp_path / "unknown", remote=FakeRemote(), cpa=FakeCpa([maybe]))
+    # an object that is not a verdict is asked again on the spot, like an answer that is not JSON: the tries spent, the failed call
+    ctx_unknown = make_ctx(tmp_path / "unknown", remote=FakeRemote(), cpa=FakeCpa([maybe] * CPA_TEXT_TRIES))
     out_unknown = si.step1_boundary(ctx_unknown)
-    assert not out_unknown.ok and out_unknown.reason == "CPA_RESPONSE_UNPARSEABLE"
+    assert not out_unknown.ok and out_unknown.reason == "CPA_CALL_FAILED" and "BOUNDARY_VERDICT_SHAPE" in out_unknown.note
     assert not (ctx_unknown.clip_dir / "boundary" / "decision.json").exists()
     assert not list((tmp_path / "unknown" / "cache" / "cpa").glob("*.json"))
-    assert len(list((ctx_unknown.clip_dir / "cpa").glob("boundary.rejected-*.completion.txt"))) == 1
+    assert len(list((ctx_unknown.clip_dir / "cpa").glob("boundary.rejected-*.completion.txt"))) == CPA_TEXT_TRIES
 
     missing = json.dumps({"start_cue": 6, "end_cue": 40, "reason": "漏了裁决"}, ensure_ascii=False)
-    ctx_missing = make_ctx(tmp_path / "missing", remote=FakeRemote(), cpa=FakeCpa([missing]))
-    assert si.step1_boundary(ctx_missing).reason == "CPA_RESPONSE_UNPARSEABLE"
+    cpa_missing = FakeCpa([missing, maybe, json.dumps({"verdict": "ACCEPT", "start_cue": 6, "end_cue": 40, "reason": "完整"}, ensure_ascii=False)])
+    ctx_missing = make_ctx(tmp_path / "missing", remote=FakeRemote(), cpa=cpa_missing)
+    assert si.step1_boundary(ctx_missing).ok and cpa_missing.calls == ["boundary", "boundary--reply-2", "boundary--reply-3"]   # asked again in the same run
 
-    ctx_arr = make_ctx(tmp_path / "arr", remote=FakeRemote(), cpa=FakeCpa(["[6, 40]"]))
-    assert si.step1_boundary(ctx_arr).reason == "CPA_RESPONSE_UNPARSEABLE"
+    ctx_arr = make_ctx(tmp_path / "arr", remote=FakeRemote(), cpa=FakeCpa(["[6, 40]"] * CPA_TEXT_TRIES))   # not an object: asked again, then the call failed
+    assert si.step1_boundary(ctx_arr).reason == "CPA_CALL_FAILED"
 
     ctx_bool = make_ctx(tmp_path / "bool", remote=FakeRemote(), cpa=FakeCpa([
         json.dumps({"verdict": "ACCEPT", "start_cue": True, "end_cue": 40, "reason": "x"}, ensure_ascii=False),
@@ -324,10 +350,10 @@ def test_boundary_unparsable_verdict_non_object_and_extend_bad_json_fail_closed(
     for name, bad_extend in (("extend-arr", "[]"), ("extend-null", "null")):
         ctx_ext = make_ctx(tmp_path / name, remote=FakeRemote(), cpa=FakeCpa([
             json.dumps({"verdict": "ACCEPT", "start_cue": 6, "end_cue": 7, "reason": "太短"}, ensure_ascii=False),
-            bad_extend,
+            *[bad_extend] * CPA_TEXT_TRIES,
         ]))
         out_ext = si.step1_boundary(ctx_ext)
-        assert not out_ext.ok and out_ext.reason == "CPA_RESPONSE_UNPARSEABLE"
+        assert not out_ext.ok and out_ext.reason == "CPA_CALL_FAILED"
 
 
 def test_boundary_extend_cannot_revert_to_rejected_proposal(tmp_path):
@@ -338,7 +364,7 @@ def test_boundary_extend_cannot_revert_to_rejected_proposal(tmp_path):
     ])
     ctx_ord = make_ctx(tmp_path / "ord", remote=FakeRemote(), cpa=cpa_ord)
     out_ord = si.step1_boundary(ctx_ord)
-    assert not out_ord.ok and out_ord.reason == "BOUNDARY_LENGTH_UNREASONABLE"
+    assert not out_ord.ok and out_ord.reason == "BOUNDARY_TOO_SHORT_NOT_MUST_CUT"
     assert not (ctx_ord.clip_dir / "boundary" / "decision.json").exists()
     assert any("被" in line and "6–40" in line for line in out_ord.process)
 
@@ -407,7 +433,8 @@ def test_boundary_refused_unparseable_advances_request_identity_with_real_cpa_jo
                 cid = name.removeprefix("cpa-")
                 wire = body.split("<<'MANUAL_LANE_PROMPT_EOF'\n", 1)[1].split("\nMANUAL_LANE_PROMPT_EOF", 1)[0] + "\n"
                 m_flags = re.search(
-                    r"--model\s+\S+\s+--effort\s+\S+\s+--tries\s+\d+(?:\s+--max-tokens\s+\d+)?\s+--stream", body
+                    r"--model\s+\S+\s+--effort\s+\S+\s+--tries\s+\d+(?:\s+--max-tokens\s+\d+)?(?:\s+--response-format\s+'[^']*')?\s+--stream",
+                    body.replace("'\\''", "'"),      # root_script quotes the command once more
                 )
                 m_lid = re.search(r"--logical-id\s+([0-9a-f]+)", body)
                 assert m_flags is not None and m_lid is not None
@@ -423,30 +450,41 @@ def test_boundary_refused_unparseable_advances_request_identity_with_real_cpa_jo
                 return RemoteResult(rc, "", "")
             return super().run_script(name=name, body=body, timeout=timeout)
 
-    # Case A: invalid verdict ("MAYBE") refused in 1 request on run 1 -> next run must get a new --logical-id and not replay terminal
+    # Case A: invalid verdict ("MAYBE") is asked again at once, every ask a new --logical-id; with the ten requests of the
+    # call spent the next run sends none (H104: the budget is not given back) and never replays a refused terminal
     bad_maybe = json.dumps({"verdict": "MAYBE", "start_cue": 6, "end_cue": 40, "reason": "不确定"}, ensure_ascii=False)
     good_accept = json.dumps({"verdict": "ACCEPT", "start_cue": 6, "end_cue": 40, "reason": "完整"}, ensure_ascii=False)
-    remote_a = _JournalRemote([bad_maybe, good_accept], journal_dir / "a")
+    tries = adapters.CPA_TEXT_TRIES
+    remote_a = _JournalRemote([bad_maybe] * tries + [good_accept], journal_dir / "a")
     ctx_a = make_ctx(tmp_path / "case-a", remote=remote_a, cpa=SshCpaJudge(remote_a))
     out_a1 = si.step1_boundary(ctx_a)
-    assert not out_a1.ok and out_a1.reason == "CPA_RESPONSE_UNPARSEABLE"
-    assert len(remote_a.http_requests) == 1
-    assert len(list((ctx_a.clip_dir / "cpa").glob("boundary.rejected-*.completion.txt"))) == 1
-    out_a2 = si.step1_boundary(ctx_a)
-    assert out_a2.ok, (out_a2.reason, out_a2.note)
-    assert [cid for cid, _lid in remote_a.logical_ids] == ["boundary", "boundary--reply-2"]
-    assert len({lid for _cid, lid in remote_a.logical_ids}) == 2
+    assert not out_a1.ok and out_a1.reason == "CPA_CALL_FAILED"
+    assert len(remote_a.http_requests) == tries
+    assert len(list((ctx_a.clip_dir / "cpa").glob("boundary.rejected-*.completion.txt"))) == tries
+    out_a2 = si.step1_boundary(ctx_a)          # H104: the ten requests are spent; a next run sends none
+    assert not out_a2.ok and out_a2.reason == "CPA_CALL_FAILED"
+    assert len(remote_a.http_requests) == tries
+    assert [cid for cid, _lid in remote_a.logical_ids] == ["boundary", *(f"boundary--reply-{n}" for n in range(2, tries + 1))]
+    assert len({lid for _cid, lid in remote_a.logical_ids}) == tries
 
-    # Case B: non-JSON prose ("没有 JSON") refused on run 1 -> next run must advance call_id + logical_id and recover
-    remote_b = _JournalRemote(["没有 JSON", good_accept], journal_dir / "b")
+    # Case B: non-JSON prose ("没有 JSON") is asked again at once, each ask a new call_id + logical_id; with every try spent
+    # the step stops as a failed call and the next run sends nothing (never replays a refused terminal)
+    remote_b = _JournalRemote(["没有 JSON"] * tries + [good_accept], journal_dir / "b")
     ctx_b = make_ctx(tmp_path / "case-b", remote=remote_b, cpa=SshCpaJudge(remote_b))
     out_b1 = si.step1_boundary(ctx_b)
-    assert not out_b1.ok and out_b1.reason == "CPA_RESPONSE_UNPARSEABLE"
-    assert len(list(Path(ctx_b.clip_dir / "cpa").glob("boundary.rejected-*.completion.txt"))) == 1
+    assert not out_b1.ok and out_b1.reason == "CPA_CALL_FAILED"
+    assert len(remote_b.http_requests) == tries
+    assert len(list(Path(ctx_b.clip_dir / "cpa").glob("boundary.rejected-*.completion.txt"))) == tries
     out_b2 = si.step1_boundary(ctx_b)
-    assert out_b2.ok, (out_b2.reason, out_b2.note)
-    assert [cid for cid, _lid in remote_b.logical_ids] == ["boundary", "boundary--reply-2"]
-    assert len({lid for _cid, lid in remote_b.logical_ids}) == 2
+    assert not out_b2.ok and out_b2.reason == "CPA_CALL_FAILED" and len(remote_b.http_requests) == tries
+    assert [cid for cid, _lid in remote_b.logical_ids] == ["boundary", *(f"boundary--reply-{n}" for n in range(2, tries + 1))]
+    assert len({lid for _cid, lid in remote_b.logical_ids}) == tries
+    # Case C: one bad answer, then a good one, in the same run
+    remote_c = _JournalRemote(["没有 JSON", good_accept], journal_dir / "c")
+    ctx_c = make_ctx(tmp_path / "case-c", remote=remote_c, cpa=SshCpaJudge(remote_c))
+    assert si.step1_boundary(ctx_c).ok
+    assert [cid for cid, _lid in remote_c.logical_ids] == ["boundary", "boundary--reply-2"]
+    assert len({lid for _cid, lid in remote_c.logical_ids}) == 2
 
 
 def test_boundary_retry_window_strictly_widens_sparse_cues_on_both_sides(tmp_path):
@@ -577,7 +615,7 @@ def test_boundary_reject_non_positive_duration_correction_is_rejected(tmp_path):
     assert not (ctx_zero.clip_dir / "boundary" / "decision.json").exists()
 
 
-def test_boundary_invalid_verdict_four_rounds_one_request_per_round_becomes_stuck_never_waiting_provider(tmp_path, monkeypatch):
+def test_boundary_invalid_verdict_is_asked_in_full_every_round_and_after_the_stuck_rounds_no_more(tmp_path, monkeypatch):
     import re
     import shlex
     from test_cpa_completeness import HEAD, _load, _message, _Resp, _sse
@@ -628,7 +666,8 @@ def test_boundary_invalid_verdict_four_rounds_one_request_per_round_becomes_stuc
                 cid = name.removeprefix("cpa-")
                 wire = body.split("<<'MANUAL_LANE_PROMPT_EOF'\n", 1)[1].split("\nMANUAL_LANE_PROMPT_EOF", 1)[0] + "\n"
                 m_flags = re.search(
-                    r"--model\s+\S+\s+--effort\s+\S+\s+--tries\s+\d+(?:\s+--max-tokens\s+\d+)?\s+--stream", body
+                    r"--model\s+\S+\s+--effort\s+\S+\s+--tries\s+\d+(?:\s+--max-tokens\s+\d+)?(?:\s+--response-format\s+'[^']*')?\s+--stream",
+                    body.replace("'\\''", "'"),      # root_script quotes the command once more
                 )
                 m_lid = re.search(r"--logical-id\s+([0-9a-f]+)", body)
                 assert m_flags is not None and m_lid is not None
@@ -659,16 +698,22 @@ def test_boundary_invalid_verdict_four_rounds_one_request_per_round_becomes_stuc
 
     rounds = [auto_run.auto_round(tmp_path, discover_days=lambda: {"days": []}, run_clips=_run_clips, upload=False)
               for _ in range(4)]
-    assert round_cids == [["clip"], ["clip"], ["clip"]]
-    assert [r["waiting_provider"] for r in rounds] == [[], [], [], []]
-    assert rounds[-1]["stuck"] == [{"cid": "clip", "step": "boundary", "reason": "CPA_RESPONSE_UNPARSEABLE",
-                                    "times": 3, "version": ""}]
-    assert len(remote.http_requests) == 3
-    assert [cid for cid, _lid in remote.logical_ids] == ["boundary", "boundary--reply-2", "boundary--reply-3"]
-    assert len({lid for _cid, lid in remote.logical_ids}) == 3
+    tries = adapters.CPA_TEXT_TRIES
+    # the answer that is not a verdict is asked again at once: `tries` requests in all, never more in a later round; the
+    # model answered every time, so it is the clip's stop, not the provider's: the rounds are counted as they always were
+    # (STUCK_AFTER), and after the last of them the clip is left alone and no request is sent
+    stuck_after = 3  # pinned to the old code: asked in rounds 1-3, listed stuck in round 4 with no request
+    assert round_cids == [["clip"]] * stuck_after
+    assert [r["waiting_provider"] for r in rounds] == [[]] * 4
+    assert [r["stuck"] for r in rounds[:stuck_after]] == [[]] * stuck_after        # the next round finds it stuck and leaves it alone
+    assert rounds[-1]["stuck"] == [{"cid": "clip", "step": "boundary", "reason": "CPA_CALL_FAILED", "times": stuck_after, "version": ""}]
+    # H104: the ten requests of the logical call are all it gets, whatever the round: later rounds send none
+    assert len(remote.http_requests) == tries
+    assert [cid for cid, _lid in remote.logical_ids] == ["boundary", *(f"boundary--reply-{n}" for n in range(2, tries + 1))]
+    assert len({lid for _cid, lid in remote.logical_ids}) == tries
 
 
-def test_boundary_fallback_model_non_object_root_is_cpa_response_unparseable(tmp_path):
+def test_boundary_fallback_model_non_object_root_is_asked_again_then_the_failed_call(tmp_path):
     class _QuotaFallbackCpa:
         def __init__(self, accept_first=False):
             self.calls = []
@@ -692,18 +737,20 @@ def test_boundary_fallback_model_non_object_root_is_cpa_response_unparseable(tmp
     cpa1 = _QuotaFallbackCpa(accept_first=False)
     ctx1 = make_ctx(tmp_path / "b1", remote=FakeRemote(), cpa=cpa1)
     out1 = si.step1_boundary(ctx1)
-    assert not out1.ok and out1.reason == "CPA_RESPONSE_UNPARSEABLE"
-    assert cpa1.calls == [("boundary", "gpt-6.2-sol"), ("boundary--fallback", "gemini-4-neon")]
+    assert not out1.ok and out1.reason == "CPA_CALL_FAILED"
+    assert cpa1.calls == [("boundary", "gpt-6.2-sol"), ("boundary--fallback", "gemini-4-neon"),
+                          *((f"boundary--fallback--reply-{n}", "gemini-4-neon") for n in range(2, CPA_TEXT_TRIES + 1))]
     assert not list((tmp_path / "b1" / "cache" / "cpa").glob("*.json"))
-    assert len(list((ctx1.clip_dir / "cpa").glob("boundary--fallback.rejected-*.completion.txt"))) == 1
+    assert len(list((ctx1.clip_dir / "cpa").glob("boundary--fallback.rejected-*.completion.txt"))) == CPA_TEXT_TRIES
 
     cpa2 = _QuotaFallbackCpa(accept_first=True)
     ctx2 = make_ctx(tmp_path / "ext", remote=FakeRemote(), cpa=cpa2)
     out2 = si.step1_boundary(ctx2)
-    assert not out2.ok and out2.reason == "CPA_RESPONSE_UNPARSEABLE"
+    assert not out2.ok and out2.reason == "CPA_CALL_FAILED"
     assert cpa2.calls == [("boundary", "gpt-6.2-sol"), ("boundary-extend", "gpt-6.2-sol"),
-                          ("boundary-extend--fallback", "gemini-4-neon")]
-    assert len(list((ctx2.clip_dir / "cpa").glob("boundary-extend--fallback.rejected-*.completion.txt"))) == 1
+                          ("boundary-extend--fallback", "gemini-4-neon"),
+                          *((f"boundary-extend--fallback--reply-{n}", "gemini-4-neon") for n in range(2, CPA_TEXT_TRIES + 1))]
+    assert len(list((ctx2.clip_dir / "cpa").glob("boundary-extend--fallback.rejected-*.completion.txt"))) == CPA_TEXT_TRIES
 
 
 def test_boundary_reject_non_positive_correction_rejected_before_peaks_widening(tmp_path):
@@ -731,7 +778,7 @@ def test_boundary_reject_non_positive_correction_rejected_before_peaks_widening(
     assert not (ctx.clip_dir / "boundary" / "decision.json").exists()
 
 
-def test_json_from_text_and_boundary_handle_oversized_bare_integer_as_unparseable(tmp_path):
+def test_json_from_text_and_boundary_handle_oversized_bare_integer_as_unreadable(tmp_path):
     import pytest
 
     from src.autoslice.manual_lane import srt_text, step_io
@@ -743,12 +790,12 @@ def test_json_from_text_and_boundary_handle_oversized_bare_integer_as_unparseabl
         srt_text._json_from_text(raw)
     assert step_io._answer_problem(raw, None) == ""
 
-    ctx = make_ctx(tmp_path / "bare-int", remote=FakeRemote(), cpa=FakeCpa([raw]))
+    ctx = make_ctx(tmp_path / "bare-int", remote=FakeRemote(), cpa=FakeCpa([raw] * CPA_TEXT_TRIES))   # unreadable: asked again, every try
     report = run_clip(ctx, [STEPS[0]])
-    assert report.stopped_at == 1 and report.reason == "CPA_RESPONSE_UNPARSEABLE"
+    assert report.stopped_at == 1 and report.reason == "CPA_CALL_FAILED"
     step_rec = ctx.state.data["steps"]["boundary"]
     assert len(step_rec["cpa"]) == 1
-    assert len(list((ctx.clip_dir / "cpa").glob("boundary.rejected-*.completion.txt"))) == 1
+    assert len(list((ctx.clip_dir / "cpa").glob("boundary.rejected-*.completion.txt"))) == CPA_TEXT_TRIES
     assert not list((tmp_path / "bare-int" / "cache" / "cpa").glob("*.json"))
 
 

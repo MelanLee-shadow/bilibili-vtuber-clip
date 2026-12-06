@@ -23,7 +23,7 @@ from pathlib import Path
 from cover_u608_fakes import fake_cover as fake_cover, fake_layout_mend
 
 from src.autoslice.manual_lane import stage_impl as si
-from src.autoslice.manual_lane.adapters import Adapters, LocalRemote, RemoteResult
+from src.autoslice.manual_lane.adapters import Adapters, LocalRemote, RemoteResult, _root_env_exports
 from src.autoslice.manual_lane.runner import Ctx
 from src.autoslice.manual_lane.state import ClipState
 from src.autoslice.manual_lane.step_io import vision_models
@@ -121,7 +121,8 @@ class InFlight:
 def root_commands(body: str) -> list[str]:
     """Commands inside the root watchdog, without its shell setup."""
     marker = " bash -c '"
-    prelude = 'set -a; set +a; export PYTHONDONTWRITEBYTECODE=1; '
+    # the switches root_script carries through sudo are those set when the script was made (the test's environment)
+    prelude = f'set -a; set +a; {_root_env_exports()}export PYTHONDONTWRITEBYTECODE=1; '
     return [line.split(marker, 1)[1][:-1].removeprefix(prelude).replace("'\\''", "'")
             for line in body.splitlines() if line.startswith("sudo -n /usr/bin/python3 ") and marker in line]
 
@@ -235,15 +236,28 @@ def context_answer(prompt_text: str, found=None) -> str:
 
 class FakeSearch:
     """The lookup adapter's web search (work_lookup.WebLookup.web), never configured unless a test says so.
-    `rows` maps a query to its results; any other query gets `default`; `raises` makes every query raise."""
+    `rows` maps a query to its results; any other query gets `default`; `raises` makes every query raise.
+    `bilibili` (work_lookup.WebLookup.bilibili) answers from `bilibili_rows` (a query to its rows; nothing otherwise) or
+    raises `bilibili_raises`; it needs no configuration, as in production."""
 
-    def __init__(self, *, configured: bool = False, rows=None, default=(), raises: Exception | None = None):
+    def __init__(self, *, configured: bool = False, rows=None, default=(), raises: Exception | None = None,
+                 bilibili_rows=None, bilibili_raises: Exception | None = None):
         self.web_configured = configured
         self.rows = dict(rows or {})
         self.default = list(default)
         self.raises = raises
+        self.bilibili_rows = dict(bilibili_rows or {})
+        self.bilibili_raises = bilibili_raises
+        self.bilibili_calls: list[str] = []
         self.calls: list[tuple[str, int]] = []
         self._lock = threading.Lock()
+
+    def bilibili(self, query, *, limit=8):
+        with self._lock:
+            self.bilibili_calls.append(query)
+        if self.bilibili_raises is not None:
+            raise self.bilibili_raises
+        return list(self.bilibili_rows.get(query, []))[:limit]
 
     def web(self, query, *, limit=5):
         with self._lock:
@@ -310,6 +324,14 @@ def default_blind_read_answer(prompt_text: str) -> str:
     return json.dumps({"readings": rows}, ensure_ascii=False)
 
 
+SPOILER_NONE = json.dumps({"spoiled": False, "reveals": "", "why": "fake: 没有说穿结尾"}, ensure_ascii=False)
+
+
+def spoiler_answer(reveals: str = "答案", why: str = "fake: 结尾才揭晓的被封面字说了") -> str:
+    """A cover-spoiler reading (prompts/cover_spoiler_read.md) that finds the cover text gives the ending away."""
+    return json.dumps({"spoiled": True, "reveals": reveals, "why": why}, ensure_ascii=False)
+
+
 def is_writing_canon(call_id: str) -> bool:
     return call_id.startswith("writing-canon")
 
@@ -320,6 +342,25 @@ def writing_canon_answer(prompt_text: str, same_word=()) -> str:
     rows = json.loads(prompt_text.split("待判的处：\n", 1)[1])
     return json.dumps([{"id": r["id"], "same_word": r["写法"] in same_word, "why": "fake"} for r in rows],
                       ensure_ascii=False)
+
+
+def is_entity_settle(call_id: str) -> bool:
+    return call_id.startswith("entity-settle")
+
+
+def entity_settle_answer(call_id: str, prompt_text: str) -> str:
+    """What a test that does not care about pronouns or nouns gets: every pronoun mark is no pronoun (nothing is rewritten),
+    every noun mark is unknown (the words stay, the place is open: noun_settle), and a lookup finds nothing.  Tests of the
+    settlement itself (test_entity_settle.py, test_noun_settle.py) script their own answers."""
+    if call_id.startswith("entity-settle-noun-lookup-"):
+        return json.dumps({"same": False, "why": "fake"})
+    if call_id.startswith("entity-settle-noun"):
+        marks = re.findall(r"^- (n\d{3,})（", prompt_text.split("## 要答的编号", 1)[1].split("## 知识图", 1)[0], re.M)
+        return json.dumps({"bindings": [{"id": m, "answer": "unknown", "why": "fake"} for m in marks]})
+    if "-lookup-" in call_id:
+        return json.dumps({"about": False, "gender": "U", "why": "fake"})
+    marks = re.findall(r"p\d{3,}", prompt_text.split("## 要答的编号", 1)[1].split("## 整片字幕", 1)[0])
+    return json.dumps({"objects": [], "bindings": [{"id": m, "object": "NOT_PRONOUN", "why": "fake"} for m in marks]})
 
 
 def judge_fail(*reasons, hit_rule: str = "invented_fact"):
@@ -443,12 +484,13 @@ class FakeCpa:
     scripted verdict, and the next judge call in the round takes the next one."""
 
     def __init__(self, responses, *, judge=(), delay: tuple[float, float] = (0.0, 0.0), readings=None, merges=None,
-                 pick=(), polish=(), blind_read=(), writing_canon=None, context=None, quality=()):
+                 pick=(), polish=(), blind_read=(), writing_canon=None, context=None, quality=(), spoiler=()):
         self.responses = list(responses)
         self.writing_canon = writing_canon   # a callable(prompt) -> answer text; every hit "not the same word" if None
         self.pick = list(pick)            # one ranking answer per title-pick call; the original order after they run out
         self.polish = list(polish)        # one polish answer per title-polish call; identity polish after they run out
         self.blind_read = list(blind_read)  # one blind-read answer per title-blind-read call; all-PASS after they run out
+        self.spoiler = list(spoiler)      # one answer per cover-spoiler-read call; "not spoiled" after they run out
         self.readings = readings if readings is not None else READING   # a text, or {run: text}
         self.merges = list(merges) if merges is not None else [MERGE]   # one per ask; the last repeats
         self.context = context            # the title-context answer: a text or a callable(prompt) -> text (None text = a failed call); all found false if unset
@@ -492,19 +534,26 @@ class FakeCpa:
                 self._judge_taken[group] = self.judge[index] if index < len(self.judge) else JUDGE_PASS
             return self._judge_taken[group]
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None, json_object=False, source=None):
+        down = "--fallback" in call_id      # the fallback model's route is down too unless an answer was scripted for it
         with self.meter:
             if is_judge(call_id):
                 text = self._judge_answer(call_id)
             elif is_polish(call_id):
                 with self._lock:
-                    text = self.polish.pop(0) if self.polish else default_polish_answer(prompt_text)
+                    text = self.polish.pop(0) if self.polish else None if down else default_polish_answer(prompt_text)
             elif is_blind_read(call_id):
                 with self._lock:
-                    text = self.blind_read.pop(0) if self.blind_read else default_blind_read_answer(prompt_text)
+                    text = (self.blind_read.pop(0) if self.blind_read else None if down
+                            else default_blind_read_answer(prompt_text))
             elif is_pick(call_id):
                 with self._lock:
-                    text = self.pick.pop(0) if self.pick else default_pick_answer(prompt_text)
+                    text = self.pick.pop(0) if self.pick else None if down else default_pick_answer(prompt_text)
+            elif call_id.startswith("cover-spoiler-read"):
+                with self._lock:
+                    text = self.spoiler.pop(0) if self.spoiler else None if down else SPOILER_NONE
+            elif is_entity_settle(call_id):
+                text = entity_settle_answer(call_id, prompt_text)
             elif is_writing_canon(call_id):
                 text = self.writing_canon(prompt_text) if callable(self.writing_canon) else writing_canon_answer(prompt_text)
             elif call_id.startswith("title-read-"):
@@ -521,7 +570,7 @@ class FakeCpa:
             else:
                 with self._lock:
                     text = (COVER_BRIEF if call_id == "cover-brief" else COVER_EMOTE if call_id == "cover-emote"
-                            else self.responses.pop(0))
+                            else None if down and not self.responses else self.responses.pop(0))
         with self._lock:
             self._rows.append((call_id, prompt_text))
         if text is None:
@@ -550,7 +599,7 @@ class IdCpa:
     def prompts(self) -> list[str]:
         return [prompt for _call_id, prompt in _parallel_key(self._rows)]
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None, source=None):
         ids = list(dict.fromkeys(re.findall(r'"id": "(d\d+|维护者\d+|k\d+)"', prompt_text)))
         if is_writing_canon(call_id):
             with self.meter, self._lock:
@@ -727,7 +776,7 @@ class SameDirRemote(LocalRemote):
         return self._scripted.run_script(name=name, body=body, timeout=timeout)
 
 
-ROOT_ONLY_CALLS = ("s10-registry-row", "s8-published-status", "s8-first-publication", "s8-first-digests", "s6-published-titles", "s7-online-tags", "s8-title-receipt", "s8-used-packages")
+ROOT_ONLY_CALLS = ("s10-registry-row", "s8-published-status", "s8-first-publication", "s8-first-digests", "s6-published-titles", "s7-online-tags", "s8-title-receipt", "s8-used-packages", "s5-online-intro")
 
 
 class RootOnlyRegistry:

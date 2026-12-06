@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, cast
 from . import cover_guests, cover_redo
 from .adapters import remote_python, root_script
 from .cover_emote_pick import pick_emote
-from .cover_pick import below_floor, candidate_record, choose_checked, rank
+from .cover_pick import below_floor, candidate_record, choose_checked, rank, source_host_box
 from .cover_redo import RedoLog, RetryBudget
 from .cover_run import (
     GroupRun,
@@ -49,7 +49,7 @@ from .step6_cover_types import CoverCandidate, CoverPlan, CoverRenderResult, Cov
 from .step_io import _local, _run_remote, raise_if_vision_unavailable, vision_cpa_event, vision_models
 
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonValue
+    from src.autoslice.base.cpa_gemini_client import JsonValue
 
     from .runner import Ctx
     from .state import CpaEvent
@@ -116,6 +116,10 @@ class Cover:
         for run in runs:
             self.calls.extend(cover_candidate_calls(run.result))
             for row in run.rows:
+                source = ((row.get("spec") or {}).get("live_host_blur") or {}).get("source_face")
+                if row.get("route") == "screenshot" and source and job.get("frame") == self.job.get("frame"):
+                    self.job["source_host_face"] = source
+                    self.job["source_host_face_frame"] = self.job["frame"]
                 fallback = str((row.get("cover_layout") or {}).get("fallback") or "")
                 target = job.get("layout_target")
                 if row.get("status") == "RENDERED" and (
@@ -158,6 +162,8 @@ class Cover:
         for row in rows:
             if row.get("cover_layout_note"):
                 self.process.append(f"{row['id']} {row['cover_layout_note']}")
+            if row.get("host_face_origin") in ("emote_no_live_host", "unknown"):
+                self.process.append(f"{row['id']} 主体脸来源：{row.get('host_face_reason')}")
         return rows
 
     def redo(self) -> None:
@@ -257,8 +263,9 @@ class Cover:
             state = source_guest_state(boxes_doc, roster, self.plan.get("participants") or (), frame_size=frame_size)
             moved.update(state)
             hosts = cast("list[list[int]]", state["source_person_boxes"])
-            if hosts:
-                moved["host_box"] = max(hosts, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+            prior_host = self.job.get("host_box")
+            if hosts and (prior_host or len(hosts) == 1 or len((boxes_doc or {}).get("face") or []) == 1):
+                moved["host_box"] = source_host_box(boxes_doc, cast("list[int]", prior_host or hosts[0]))
         else:
             moved["source_guest_boxes_unknown"] = False
         from .step6_title import _cover_regions
@@ -285,9 +292,7 @@ class Picked:
 
 
 class LayoutRetry(Exception):
-    """The free round's every candidate shows her face under the 25 % line: the composition is sent back (the caller
-    returns `result`, a COVER_LAYOUT_INAPPLICABLE refusal) so the next fresh composition is tried before this one is
-    taken as a soft candidate (cover_layout_feedback.settle) and before any generated picture."""
+    """Try the next composition while retaining the current small-face candidate for the last soft pass."""
 
     def __init__(self, result: CoverRenderResult) -> None:
         super().__init__(result.note)
@@ -298,18 +303,18 @@ def floor_px() -> int:
     return round(rules("cover")["face_floor_frac"] * 1080)
 
 
-def _face_retry(cv: Cover, ranked: Sequence[CoverCandidate]) -> None:
-    """U608 admin 12-02 (人物占主体): 只剩脸低于 25% 的候选时，回到换裁切或换构图那一步.  Only inside the
-    composition loop, not once its soft pass or the generated picture's pass has begun."""
-    rest = [row for row in ranked if not row.get("on_action")]
+def _face_retry(cv: Cover, ranked: Sequence[CoverCandidate], *, paid: bool = False) -> None:
+    """Try the remaining compositions before accepting an eligible face under the 25% reference line."""
+    rest = list(ranked)
     if not rest or not all(below_floor(row, floor_px()) for row in rest):
         return
     intent = getattr(getattr(cv, "ctx", None), "_cover_layout_intent", None) or {}
-    if not intent.get("templates") or intent.get("accept_soft") or intent.get("allow_paid_after_refusal"):
+    if not intent.get("templates") or intent.get("accept_small_face") or (intent.get("allow_paid_after_refusal") and not paid):
         return
-    best = max(cast("int", row["face_px"]) for row in rest)
+    live = [row for row in rest if row.get("face_source") != "emote_no_live_host"] or rest
+    best = max(cast("int", row.get("host_face_px") or row["face_px"]) for row in live)
     note = (f"face_below_floor: {best}px < {floor_px()}px（{'、'.join(row['id'] for row in rest)} 的脸都低于画面高 25%："
-            "先换构图，都不成再取它）")
+            "先按顺序试换帧、重裁、换构图及后续档位）")
     cv.process.append(f"免费候选的脸都低于 25% 参考线：{note}")
     raise LayoutRetry(CoverRenderResult(False, reason="COVER_LAYOUT_INAPPLICABLE", note=note, cpa=cv.calls,
                                         process=cv.process))
@@ -325,9 +330,24 @@ def pick_free(cv: Cover, cover_lines: Sequence[str], identity: str) -> Picked | 
     reason to generate a picture.  An eligible candidate whose thumbnail fails does not end the free stage."""
     ranked = rank(cv.log.rows, repeats=lambda r: bool(r.get("repeat") or r.get("look_repeat")),
                   target_px=round(rules("cover")["face_target_frac"] * 1080), floor_px=floor_px())
+    intent = getattr(getattr(cv, "ctx", None), "_cover_layout_intent", None) or {}
+    if intent.get("soft_paid") or (intent.get("allow_paid_after_refusal") and ranked
+                                  and all(below_floor(row, floor_px()) for row in ranked)):
+        cv.process.append("免费候选主播脸仍低于参考线，按第三档尝试 AI 图")
+        return None
     _face_retry(cv, ranked)
+    if intent.get("accept_small_face") and ranked:
+        live = [row for row in ranked if row.get("face_source") != "emote_no_live_host"] or ranked
+        for best in sorted(live, key=lambda row: row.get("host_face_px") or row.get("face_px") or 0, reverse=True):
+            thumb = cv.thumb(best["id"], cover_lines, identity)
+            if thumb.get("punch_legible") is not False:
+                subject = "确认源帧无主播的表情包例外" if best.get("face_source") == "emote_no_live_host" else "主播本人脸最大的软候选"
+                return Picked(best["id"], f"各档已尝试，取{subject}；缩略图 {thumb['status']}", {**cv.thumbs}, None, None)
+        cv.process.append("小脸软候选的缩略图字都无法读清；停片")
+        raise LayoutRetry(CoverRenderResult(False, reason="COVER_TEXT_UNREADABLE", note="所有小脸软候选缩略图的字都无法读清",
+                                            cpa=cv.calls, process=cv.process))
     matching_emote = any(r.get("route") == "emote" and r["score"].get("H") == 2 for r in ranked)
-    ranked.sort(key=lambda r: (below_floor(r, floor_px()),
+    ranked.sort(key=lambda r: (r.get("face_source") == "emote_no_live_host", below_floor(r, floor_px()), -(r.get("host_face_px") or r.get("face_px") or 0) if below_floor(r, floor_px()) else 0,
                                r.get("route") == "screenshot" and matching_emote and r["score"].get("H") == 0,
                                bool(r.get("repeat")), bool(r.get("look_repeat")), r.get("route") == "emote"))
     for position, row in enumerate(ranked):
@@ -348,6 +368,14 @@ def pick_cover(cv: Cover, cover_lines: Sequence[str], title: str, identity: str)
     ctx, rows, calls, process = cv.ctx, cv.log.rows, cv.calls, cv.process
     ranked = rank(rows, repeats=lambda r: bool(r.get("repeat") or r.get("look_repeat")),
                   target_px=round(rules("cover")["face_target_frac"] * 1080), floor_px=floor_px())
+    intent = getattr(ctx, "_cover_layout_intent", None) or {}
+    if intent.get("allow_paid_after_refusal"):
+        paid_ranked = [r for r in ranked if r.get("route") in COVER_AI_ROUTES]
+        if not paid_ranked and ranked and all(below_floor(r, floor_px()) for r in ranked):
+            return CoverRenderResult(False, reason="COVER_LAYOUT_INAPPLICABLE", note="AI 图没有合格候选，继续下一个构图", cpa=calls, process=process)
+        if paid_ranked:
+            _face_retry(cv, paid_ranked, paid=True)
+            ranked = paid_ranked
     if ranked:
         chosen, why, thumbs = choose_checked(ranked, lambda cid: cv.thumb(cid, cover_lines, identity))
         if thumbs and all(v.get("punch_legible") is False for v in thumbs.values()):

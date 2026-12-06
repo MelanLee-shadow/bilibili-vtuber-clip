@@ -332,7 +332,7 @@ def test_every_step_declares_its_dependencies_on_earlier_steps():
         assert all(dep in position and position[dep] < position[number] for dep in deps), (number, deps)
     assert set(GATES) <= set(numbers)
     for row in set(GATES.values()):
-        assert parallel.limit(row) >= 1
+        assert parallel.allowance(row) >= 1
     runner._needs(STEPS, DEPENDS)       # the runner accepts the table
 
 
@@ -347,7 +347,7 @@ def test_the_runner_refuses_a_table_that_misses_a_step_or_points_forward(tmp_pat
 
 # ----- bounds shared by every clip of the process --------------------------------------------------------------------
 def _limits(monkeypatch, **rows: int) -> None:
-    monkeypatch.setattr(parallel, "limit", lambda name: rows.get(name, 1))
+    monkeypatch.setattr(parallel, "fixed_limit", lambda name: rows.get(name, 1))   # gates of fixed places
 
 
 class Peak:
@@ -438,6 +438,8 @@ def test_the_host_cpu_steps_share_one_gate_row_and_the_rules_file_has_no_clip_ca
     assert HOST_ENCODE == "host_encode" and GATES == {2: HOST_ENCODE, 5: HOST_ENCODE}       # cut from the source, and burn
     row = json.loads((REPO / "assets/manual_lane/lane_rules.json").read_text(encoding="utf-8"))["concurrency"]
     assert "clips" not in row and "burn" not in row and row["host_encode"]["limit"] >= 1
+    for api in ("cpa", "lookup", "subtitle_agent"):    # U152: an API provider has no number of its own, only where it starts
+        assert "limit" not in row[api] and row[api]["start"] >= 1, api
     assert "clips" not in lane_rules.rules("concurrency")
 
 

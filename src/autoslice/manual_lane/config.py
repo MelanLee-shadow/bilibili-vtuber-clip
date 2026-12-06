@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonValue
+    from src.autoslice.base.cpa_gemini_client import JsonValue
 
 SPEAKER_RULE = "默认 uniform_host 不分色；只有手动开启的联动场次才分色。开启须有记录，否则不分色。"
 

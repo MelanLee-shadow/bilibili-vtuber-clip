@@ -15,6 +15,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from src.autoslice.publication_authority_store import same_binding
+
 from . import registry
 from .common import drift
 
@@ -62,7 +64,7 @@ def _source(binding: object) -> dict[str, Any]:
           "the registry row is another package's")
     projection = row.get("publication_reconciliation") or {}
     if projection.get("status") == "VERIFIED_PUBLIC":           # never repaired: the row binds this very receipt
-        _need(dict(projection.get("authority") or {}) == dict(binding), "the registry row binds another receipt")
+        _need(same_binding(projection.get("authority"), binding), "the registry row binds another receipt")
     return source
 
 

@@ -429,8 +429,10 @@ def carried_doubts(doubts: Sequence[OriginalDoubt], *, final_cues: Sequence[Time
                      "meaning_basis": f"片中剪除：沿用原片疑点 {doubt['id']} 的放行判定（{'阻止封存' if holds else '不阻止封存'}）"}
         if doubt.get("dropped"):
             row["dropped"] = True
-        if type(doubt.get("runs_same")) is int:     # the agreement that decided it (is_hold) goes with the wording
-            row["runs_same"] = doubt["runs_same"]
+        if type(doubt.get("runs_same")) is int and not holds:   # the agreement that decided it (is_hold) goes along;
+            row["runs_same"] = doubt["runs_same"]               # a held row's count did not decide it
+        if isinstance(doubt.get("readings"), dict):             # what each vendor wrote, for is_hold's vendor count
+            cast("dict[str, object]", row)["readings"] = copy.deepcopy(doubt["readings"])
         if spelling_doubts.vote_needs_audio(doubt):
             row["vote_pending"] = True
         if doubt.get("vote_conflicts"):

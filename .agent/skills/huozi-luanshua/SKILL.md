@@ -5,7 +5,7 @@ description: Build, repair, verify, or review the host's “活字乱刷” reco
 
 # 活字乱刷
 
-Use `src/autoslice/deployed_code_root.py` to locate committed code on the task host; its live cache and recordings are source authority. The Mac worktree is for code, tests, and review.
+Use `src/autoslice/models/deployed_code_root.py` to locate committed code on the task host; its live cache and recordings are source authority. The Mac worktree is for code, tests, and review.
 
 Use `scripts/huozi_luanshua.py`; do not replace its evidence and render gates with an ad-hoc concat script.
 

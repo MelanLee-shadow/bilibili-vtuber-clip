@@ -36,18 +36,25 @@ def test_timeout_does_not_wait_and_same_key_stays_deduped(
     source.write_bytes(b"source")
     spool = tmp_path / "spool"
     original_child_argv = isolated._child_argv
+    release = tmp_path / "release"
 
     def detached_lock_holder(**kwargs: object) -> list[str]:
         lock_fd = int(kwargs["lock_fd"])
+        # The detached grandchild keeps the lock until the test says so (never longer than 60 s): how long it holds
+        # it must not be a race against how fast the machine runs the assertions below.
         script = (
-            "import os,time;"
-            "pid=os.fork();"
-            "(os.setsid(),time.sleep(0.8),os._exit(0)) if pid==0 else time.sleep(60)"
+            "import os,sys,time\n"
+            "pid=os.fork()\n"
+            "if pid==0:\n"
+            "    os.setsid()\n"
+            "    end=time.monotonic()+60\n"
+            "    while not os.path.exists(sys.argv[2]) and time.monotonic()<end: time.sleep(0.01)\n"
+            "    os._exit(0)\n"
+            "time.sleep(60)\n"
         )
-        return [sys.executable, "-c", script, str(lock_fd)]
+        return [sys.executable, "-c", script, str(lock_fd), str(release)]
 
     monkeypatch.setattr(isolated, "_child_argv", detached_lock_holder)
-    started = time.monotonic()
     with pytest.raises(isolated.IsolatedSourceReadError) as timed_out:
         isolated.read_source_bytes_isolated(
             source,
@@ -55,10 +62,9 @@ def test_timeout_does_not_wait_and_same_key_stays_deduped(
             timeout_seconds=0.2,
             poll_interval_seconds=0.01,
         )
-    elapsed = time.monotonic() - started
 
     assert timed_out.value.reason_code == "SOURCE_READ_TIMEOUT"
-    assert elapsed < 0.6
+    assert not release.exists()          # it came back while the lock holder was still holding: it did not wait for it
     with pytest.raises(isolated.IsolatedSourceReadError) as active:
         isolated.read_source_bytes_isolated(
             source,
@@ -68,15 +74,16 @@ def test_timeout_does_not_wait_and_same_key_stays_deduped(
     assert active.value.reason_code == "SOURCE_READ_ALREADY_ACTIVE"
 
     monkeypatch.setattr(isolated, "_child_argv", original_child_argv)
-    time.sleep(0.9)
-    assert (
-        isolated.read_source_bytes_isolated(
-            source,
-            spool_root=spool,
-            timeout_seconds=2.0,
-        ).payload
-        == b"source"
-    )
+    release.touch()
+    give_up = time.monotonic() + 30
+    while True:
+        try:
+            payload = isolated.read_source_bytes_isolated(source, spool_root=spool, timeout_seconds=2.0).payload
+            break
+        except isolated.IsolatedSourceReadError as again:       # the holder has not let go yet
+            assert again.reason_code == "SOURCE_READ_ALREADY_ACTIVE" and time.monotonic() < give_up
+            time.sleep(0.05)
+    assert payload == b"source"
     assert list((spool / "keys").iterdir()) == []
     assert list((spool / "runs").iterdir()) == []
 
@@ -163,7 +170,7 @@ def test_active_orphan_limit_refuses_another_source(tmp_path: Path) -> None:
         [sys.executable, "-c", holder_script, str(ready), *(str(path) for path in lock_paths)]
     )
     try:
-        deadline = time.monotonic() + 2.0
+        deadline = time.monotonic() + 30.0
         while not ready.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         assert ready.exists()

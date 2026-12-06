@@ -1,20 +1,20 @@
-"""Read the manual lane's retained call evidence. Only alert delivery gets a receipt."""
+"""Read the manual lane's retained call evidence and price it. Nothing here notifies or blocks."""
 from __future__ import annotations
 
-import fcntl
 import json
 import logging
 import os
+import re
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
-from src.autoslice import runner_alerts
-from src.autoslice.cpa_gemini_client import JsonMap, JsonObject, JsonValue
+from src.autoslice.base.cpa_gemini_client import JsonMap, JsonObject, JsonValue
 from . import cost_receipts
 from .layout import layout
 from .state import ClipData
@@ -27,9 +27,12 @@ HEADING = "## 花费汇总（按用途 × 通道 × 模型）"
 END = "<!-- /manual-lane-cost-summary -->"
 ZERO = Decimal(0)
 MILLION = 1_000_000
-RELAY = {"paid_relay", "relay", "moeai"}
+RELAY = {"paid_relay", "relay", "moeai", "moeai_plus", "moeai_enterprise"}
 PAID_KEY = {"paid", "paid_backup", "paid_key"}
 SOL = ("gpt-6.2-sol", "gpt-6.1-sol")
+TABLE_FILE = Path(__file__).resolve().parents[3] / "assets/manual_lane/price_table.v1.json"
+TABLE_SCHEMA = "manual-lane-price-table.v1"
+MICRO = Decimal("0.000001")
 Payment = Literal["unknown", "zero", "estimated", "recorded"]
 PAYMENT_EVIDENCE: tuple[Payment, ...] = ("unknown", "zero", "estimated", "recorded")
 
@@ -116,7 +119,12 @@ def _billing(row: JsonMap, model: str, day: str, cutoff: str) -> tuple[str, bool
             return "cpa_gpt_unknown", None
         if free or subscription:
             return ("cpa_gpt_free" if free else "cpa_gpt_sub"), False
-        if relay or paid_key or (day and day > cutoff):
+        if relay and "moeai_plus" in tiers and "moeai_enterprise" not in tiers:
+            return "cpa_sol_plus", True
+        if paid_key and not relay:
+            return "cpa_sol_paid_key", True
+        if relay or (day and day > cutoff):
+            # An unrecorded pool is priced as the dearer enterprise pool.
             return "cpa_sol_paid", True
         return "cpa_gpt_unknown", None
     if model.startswith("gemini") or row.get("transport") == "cpa_gemini_native":
@@ -134,19 +142,109 @@ def _billing(row: JsonMap, model: str, day: str, cutoff: str) -> tuple[str, bool
     return "unknown", None
 
 
-def _price(model: str, tokens: Tokens, channel: str, usage: JsonObject) -> Decimal | None:
-    if channel == "local_ocr":
-        return ZERO
+@dataclass(frozen=True)
+class Rate:
+    currency: str
+    input: Decimal
+    cached: Decimal
+    output: Decimal
+
+
+@dataclass(frozen=True)
+class PriceTable:
+    usd_cny: Decimal
+    routes: dict[str, dict[str, Rate]]
+    channels: dict[str, str]
+    list_route: str
+
+
+@lru_cache(maxsize=1)
+def price_table() -> PriceTable:
+    """The lane's one price table (assets/manual_lane/price_table.v1.json), checked once where it enters."""
+    doc = _obj(json.loads(TABLE_FILE.read_text(encoding="utf-8")))
+    if doc.get("schema_version") != TABLE_SCHEMA:
+        raise ValueError(f"{TABLE_FILE}: schema_version must be {TABLE_SCHEMA}")
+    routes: dict[str, dict[str, Rate]] = {}
+    for name, block in _obj(doc.get("routes")).items():
+        currency = _obj(block).get("currency")
+        if currency not in ("CNY", "USD"):
+            raise ValueError(f"{TABLE_FILE}: route {name} needs currency CNY or USD")
+        rows = {family: row for family, row in _obj(block).items() if isinstance(row, list)}
+        routes[name] = {family: Rate(currency, *(Decimal(str(v)) for v in row)) for family, row in rows.items()}
+        if any(len(row) != 3 or min(map(Decimal, map(str, row))) < 0 for row in rows.values()):
+            raise ValueError(f"{TABLE_FILE}: route {name} rows are [input, cached, output], not negative")
+    channels = {str(k): str(v) for k, v in _obj(doc.get("channels")).items()}
+    list_route = str(doc.get("list_route"))
+    if not set(channels.values()) | {list_route} <= set(routes) or {r.currency for r in routes[list_route].values()} != {"USD"}:
+        raise ValueError(f"{TABLE_FILE}: every channel needs a known route and list_route must be priced in USD")
+    return PriceTable(Decimal(str(_obj(doc.get("fx")).get("usd_cny"))), routes, channels, list_route)
+
+
+def _family(model: str) -> str:
+    if model.startswith(SOL):
+        return "sol"
+    return next((f for f in ("hydrogen", "neon") if model.startswith("gemini-4-" + f)), "")
+
+
+def _rate(route: str, model: str) -> Rate | None:
+    rows = price_table().routes[route]
+    return rows.get(_family(model)) or rows.get("*")
+
+
+def _charge(rate: Rate, tokens: Tokens) -> Decimal | None:
+    """Amount in the rate's currency. Cached input is a part of input and has its own price."""
     if tokens.input is None or tokens.output is None:
         return None
-    if model.startswith(SOL):
-        cache_read = _n(_obj(usage.get("input_tokens_details")), "cached_tokens") or 0
-        cached = cache_read if channel != "agy" and cache_read <= tokens.input else 0
-        return (2 * (tokens.input - cached) + Decimal("0.10") * cached + 10 * tokens.output) / MILLION
-    for prefix, rate in (("gemini-4-hydrogen", Decimal("1.50")), ("gemini-4-neon", Decimal(3))):
-        if model.startswith(prefix):
-            return rate * (tokens.input + 5 * tokens.output) / MILLION
-    return None
+    cached = _valid_cached(tokens)
+    return ((tokens.input - cached) * rate.input + cached * rate.cached + tokens.output * rate.output) / MILLION
+
+
+def _valid_cached(tokens: Tokens) -> int:
+    # A counter above the input it belongs to is not trusted.
+    return tokens.cached if tokens.input is not None and tokens.cached <= tokens.input else 0
+
+
+def _price(model: str, tokens: Tokens, channel: str) -> Decimal | None:
+    """List price in USD, kept beside the cash for comparison."""
+    if channel == "local_ocr":
+        return ZERO
+    rate = _rate(price_table().list_route, model)
+    return _charge(rate, tokens) if rate else None
+
+
+def _cash(model: str, tokens: Tokens, channel: str) -> tuple[Decimal, Decimal] | None:
+    """(CNY, USD) the channel's route charges for these tokens; None without a route, a price or usage."""
+    table = price_table()
+    route = table.channels.get(channel)
+    rate = _rate(route, model) if route else None
+    amount = _charge(rate, tokens) if rate else None
+    if rate is None or amount is None:
+        return None
+    if rate.currency == "USD":
+        return amount * table.usd_cny, amount
+    return amount, (amount / table.usd_cny).quantize(MICRO)
+
+
+def list_rate(model: str) -> tuple[Decimal, Decimal] | None:
+    """(input, output) list price in USD per 1M tokens of the model (its wire name or a prefix of it), None unknown.
+
+    Read from the lane's one price table; the fallback rule (tests/test_fallback_never_dearer.py) compares with it."""
+    rate = _rate(price_table().list_route, model)
+    return (rate.input, rate.output) if rate else None
+
+
+def cash_rate(model: str) -> tuple[Decimal, Decimal] | None:
+    """(input, output) in CNY per 1M tokens of the route the model's paid calls really take once the free and
+    subscription channels are used up (维护者: the real channel's cash price is the yardstick). That is the
+    route of its unrecorded-pool channel in the table (cpa_gpt_unknown, cpa_gemini_unknown): the dearer pool when the
+    pool is not recorded. None for a model the table does not price this way."""
+    table = price_table()
+    channel = "cpa_gpt_unknown" if model.startswith("gpt-") else "cpa_gemini_unknown" if model.startswith("gemini") else ""
+    rate = _rate(table.channels[channel], model) if channel else None
+    if rate is None:
+        return None
+    scale = table.usd_cny if rate.currency == "USD" else Decimal(1)
+    return rate.input * scale, rate.output * scale
 
 
 @dataclass(frozen=True)
@@ -159,7 +257,9 @@ class Call:
     cost_usd: Decimal | None    # list-price equivalent
     paid_usd: Decimal | None    # recorded amount, estimated paid amount, or known zero
     payment: Payment
+    cash_cny: Decimal | None    # cash in CNY by the price table; for payment "unknown" the cap if its channel is priced
     request_id: str             # only provider-issued identities are shared across clips
+    step: str = ""              # the pipeline step (a state `steps` key) that made the call; call_budget counts per step
 
 
 @dataclass(frozen=True)
@@ -169,11 +269,13 @@ class Evidence:
     day: str
     origin: str
     scope: str = ""
+    step: str = ""
 
 
-def _events(block: JsonMap, purpose: str, origin: str, field: str = "cpa", day: str = "") -> Iterator[Evidence]:
+def _events(block: JsonMap, purpose: str, origin: str, field: str = "cpa", day: str = "",
+            step: str = "") -> Iterator[Evidence]:
     for index, row in enumerate(_rows(block.get(field))):
-        yield Evidence(row, purpose, _day(block) or day, f"{origin}/{field}/{index}", purpose)
+        yield Evidence(row, purpose, _day(block) or day, f"{origin}/{field}/{index}", purpose, step or purpose)
 
 
 def _state_events(state: JsonObject) -> Iterator[Evidence]:
@@ -191,28 +293,50 @@ def _state_events(state: JsonObject) -> Iterator[Evidence]:
         for field in ("cpa", "archived_cpa"):
             # The archive copies original rows verbatim. Archiving does not redetermine their billing date.
             block = attempt if field == "cpa" else {field: attempt.get(field)}
-            for event in _events(block, "retitle", origin, field):
+            for event in _events(block, "retitle", origin, field, step="title_cover"):
                 if event.row not in active.get(_name(event.row, "call_id"), ()):
                     yield event
 
 
-def _trace_events(clip_dir: Path, step_day: str) -> Iterator[Evidence]:
+# The agent's traces under subs/: one per run (`agent-trace[.b].json`), and the ones of conversations that were not gone on from
+# (`.stale-N`, step3_refused.archive).  Their payments are real and counted.  The copy taken when a run is taken up again
+# (`.pre-resume`) is the same events the run's own file carries on with: it only changes where they are kept, so it is not read.
+TRACE_FILE = re.compile(r"agent-trace(?:\.[a-z])?(?:\.(stale-\d+))?\.json")
+
+
+def _usage_key(row: JsonMap) -> str:
+    return json.dumps(row.get("usage"), sort_keys=True)
+
+
+def _trace_events(clip_dir: Path, step_day: str, in_state: dict[str, list[str]]) -> Iterator[Evidence]:
+    """The trace events the state does not already hold (`in_state`: the clip's state calls by call id -> their usage).  An
+    archived conversation reuses the call ids of the one after it, so its events count unless the state holds that very call."""
     for path in sorted((clip_dir / "subs").glob("agent-trace*.json")):
-        for index, event in enumerate(_rows(_read(path).get("events"))):
-            if _reused(event) or _reused(_obj(event.get("result"))):
+        if not (named := TRACE_FILE.fullmatch(path.name)):
+            continue
+        for e in _events_of_trace(path, step_day):
+            call = _name(e.row, "call_id")
+            if call in in_state and (not named.group(1) or _usage_key(e.row) in in_state[call]):
                 continue
-            day = _day(event) or step_day
-            origin = f"{path.name}/{index}"
-            if event.get("event") == "cpa_result":
-                yield Evidence(event, "subtitle-agent", day, origin, "subtitles")
-            elif event.get("event") == "tool_result" and _obj(event.get("request")).get("tool") == "frame":
-                yield from _events(_obj(event.get("result")), "subtitle-frame", origin, day=day)
-            elif event.get("event") == "work_context":
-                yield from _events(event, "work-context", origin, day=day)
-            elif event.get("event") == "listen_result":
-                result = _obj(event.get("result"))
-                if result.get("usage") and not result.get("shared_cache"):
-                    yield Evidence({**_obj(result.get("record")), **result}, "subtitle-listen", day, origin)
+            yield replace(e, scope=f"{e.scope}@{path.name}") if named.group(1) else e
+
+
+def _events_of_trace(path: Path, step_day: str) -> Iterator[Evidence]:
+    for index, event in enumerate(_rows(_read(path).get("events"))):
+        if _reused(event) or _reused(_obj(event.get("result"))):
+            continue
+        day = _day(event) or step_day
+        origin = f"{path.name}/{index}"
+        if event.get("event") == "cpa_result":
+            yield Evidence(event, "subtitle-agent", day, origin, "subtitles", "subtitles")
+        elif event.get("event") == "tool_result" and _obj(event.get("request")).get("tool") == "frame":
+            yield from _events(_obj(event.get("result")), "subtitle-frame", origin, day=day, step="subtitles")
+        elif event.get("event") == "work_context":
+            yield from _events(event, "work-context", origin, day=day, step="subtitles")
+        elif event.get("event") == "listen_result":
+            result = _obj(event.get("result"))
+            if result.get("usage") and not result.get("shared_cache"):
+                yield Evidence({**_obj(result.get("record")), **result}, "subtitle-listen", day, origin, step="subtitles")
 
 
 def _ocr_events(clip_dir: Path, steps: JsonMap) -> Iterator[Evidence]:
@@ -225,12 +349,12 @@ def _ocr_events(clip_dir: Path, steps: JsonMap) -> Iterator[Evidence]:
         for index, frame in enumerate(_rows(doc.get("frames"))):
             if frame.get("source") == "local_ocr":
                 yield Evidence({"model": doc.get("ocr_model"), **frame}, "subtitle-frame" if step == "subtitles"
-                               else "speaker-screen", day, f"{path.name}/{index}")
+                               else "speaker-screen", day, f"{path.name}/{index}", step=step)
     banner = clip_dir / "work/banner.json"
     if banner.is_file():
         doc = _read(banner)
         if doc.get("source") == "local_ocr":
-            yield Evidence(doc, "work-banner", _day(_obj(steps.get("subtitles"))), "work/banner.json")
+            yield Evidence(doc, "work-banner", _day(_obj(steps.get("subtitles"))), "work/banner.json", step="subtitles")
 
 
 def _receipt_name(row: JsonMap) -> str:
@@ -276,13 +400,16 @@ def _physical_replies(e: Evidence) -> Iterator[Evidence]:
             continue
         # Re-asks by the same model are separate physical replies, even with the same call_id.
         attempt = reply.get("attempt") or index
-        key = repr(_identity(e)) + f"/rejected/{attempt}"
+        # a reply the model the call fell back from spent names that model (step_io._ask_cpa)
+        before = f"@{reply['model']}" if reply.get("model") else ""
+        key = repr(_identity(e)) + f"/rejected/{attempt}{before}"
         retry: JsonObject = {**row, **reply, "call_id": key, "usage": reply.get("usage")}
         for field in ("request_id", "agy_conversation_id", "cost_usd", "billing_tier", "key_tier",
-                      "transport", "agy_model", "recorded_at", "timestamp_utc", "at", "timestamp", "completed_at"):
+                      "transport", "agy_model", "recorded_at", "timestamp_utc", "at", "timestamp", "completed_at",
+                      *(("wire_model", "identity_model", "requested_model", "response_model", "fallback_from") if before else ())):
             if field not in reply:
                 retry.pop(field, None)
-        yield Evidence(retry, e.purpose, e.day, key, e.scope)
+        yield Evidence(retry, e.purpose, e.day, key, e.scope, e.step)
 
 
 def _call(e: Evidence, cutoff: str) -> Call:
@@ -292,21 +419,24 @@ def _call(e: Evidence, cutoff: str) -> Call:
     slug = model.lower().replace(" ", "-")
     channel, paid = _billing(row, slug, day, cutoff)
     tokens = Tokens(0, 0, 0, 0, 0) if channel == "local_ocr" else _tokens(row)
-    price = _price(slug, tokens, channel, _obj(row.get("usage")))
+    price = _price(slug, tokens, channel)
+    cash = _cash(slug, tokens, channel)
     recorded = cost_receipts.usd(row.get("cost_usd"))
     payment: Payment
     if recorded is not None:
         # A billing amount remains evidence even when an older receipt omits the upstream tier.
-        cash, payment = recorded, "recorded"
+        paid_usd, payment, cny = recorded, "recorded", recorded * price_table().usd_cny
         if recorded > ZERO and paid is False and channel not in ("agy", "local_ocr"):
             channel = "cpa_gpt_unknown" if slug.startswith("gpt-") else "cpa_gemini_unknown"
     elif paid is False:
-        cash, payment = ZERO, "zero"
-    elif paid and price is not None:
-        cash, payment = price, "estimated"
+        paid_usd, payment, cny = ZERO, "zero", ZERO
+    elif paid and cash:
+        paid_usd, payment, cny = cash[1], "estimated", cash[0]
     else:
-        cash, payment = None, "unknown"
-    return Call(_name(row, "purpose") or e.purpose, channel, model, day, tokens, price, cash, payment, _ident(row))
+        # Unknown evidence is not cash, but a priced channel shows the most it could have cost.
+        paid_usd, payment, cny = None, "unknown", cash[0] if cash and paid is None else None
+    return Call(_name(row, "purpose") or e.purpose, channel, model, day, tokens, price, paid_usd, payment, cny, _ident(row),
+                e.step or e.purpose)
 
 
 def _receipt_ids(receipts: dict[str, JsonObject]) -> dict[str, str]:
@@ -329,7 +459,7 @@ def _with_receipt(item: Evidence, receipts: dict[str, JsonObject], ids: dict[str
     merged: JsonObject = {**row, **{k: v for k, v in raw.items() if v not in (None, "", "UNKNOWN")}, "receipt": name}
     if recorded := _day(raw):
         merged["recorded_at"] = recorded
-    return Evidence(merged, "subtitle-listen", item.day, item.origin, item.scope)
+    return Evidence(merged, "subtitle-listen", item.day, item.origin, item.scope, item.step)
 
 
 def _text_receipt_request(state: JsonObject, clip_dir: Path, root: Path, day: str = "") -> tuple[str, list[str]]:
@@ -367,44 +497,43 @@ def summarize_clip(state_data: ClipData | JsonMap, clip_dir: Path, *, remote: Re
     cutoff = date.fromisoformat(os.environ.get("MANUAL_LANE_SOL_PAID_AFTER", "2026-12-04")).isoformat()
     retained: dict[tuple[str, ...], Evidence] = {}
     # The trace drops some physical identity fields. Its text/frame results supplement missing state calls only.
-    in_state: set[str] = set()
+    in_state: dict[str, list[str]] = {}
 
     def add(e: Evidence) -> None:
         if _reused(e.row):
             return
         matched = cost_receipts.match_receipt(e.row, text_receipts)
-        event = Evidence(matched, e.purpose, e.day, e.origin, e.scope)
+        event = Evidence(matched, e.purpose, e.day, e.origin, e.scope, e.step)
         for item in _physical_replies(_with_receipt(event, receipts, by_id)):
             key = _identity(item)
             if prior := retained.get(key):
                 # Duplicates can be partial projections (e.g. review gained a tier or a timestamp).
                 fields = {**item.row, **{k: v for k, v in prior.row.items() if v not in (None, "", "UNKNOWN")}}
-                item = Evidence(fields, prior.purpose, prior.day or item.day, prior.origin, prior.scope)
+                item = Evidence(fields, prior.purpose, prior.day or item.day, prior.origin, prior.scope, prior.step or item.step)
             retained[key] = item
 
     for event in _state_events(state):
         add(event)
         if event.row.get("call_id") and not _reused(event.row):
-            in_state.add(_name(event.row, "call_id"))
-    for event in _trace_events(clip_dir, sub_day):
-        if _name(event.row, "call_id") not in in_state:
-            add(event)
+            in_state.setdefault(_name(event.row, "call_id"), []).append(_usage_key(event.row))
+    for event in _trace_events(clip_dir, sub_day, in_state):
+        add(event)
     for name, row in receipts.items():
-        add(Evidence({**row, "receipt": name}, "subtitle-listen", sub_day if name.startswith("AG") else "", name))
+        add(Evidence({**row, "receipt": name}, "subtitle-listen", sub_day if name.startswith("AG") else "", name, step="subtitles"))
     for event in _ocr_events(clip_dir, _obj(state.get("steps"))):
         add(event)
     return tuple(_call(e, cutoff) for e in retained.values())
 
 
-def _amount(values: Iterable[Decimal | int | None], *, money: bool = False) -> str:
+def _amount(values: Iterable[Decimal | int | None], *, money: bool = False, cny: bool = False) -> str:
     items = list(values)
     known = [v for v in items if v is not None]
     if not known and items:
         return "unknown"
     total = sum(known)
-    if money:
-        whole, _, fraction = format(Decimal(total), "f").partition(".")
-        text = f"${whole}.{fraction.rstrip('0').ljust(2, '0')}"
+    if money or cny:
+        whole, _, fraction = format(Decimal(total).quantize(MICRO), "f").partition(".")
+        text = f"{'¥' if cny else '$'}{whole}.{fraction.rstrip('0').ljust(2, '0')}"
     else:
         text = f"{total:,}"
     return text + (" + unknown" if len(known) != len(items) else "")
@@ -415,6 +544,7 @@ def _list_price(calls: Iterable[Call]) -> str:
 
 
 def _cash_totals(calls: Iterable[Call]) -> tuple[Decimal, Decimal, int]:
+    """USD the alert counts: recorded amounts and estimates at the cash price table, plus calls of unknown payment."""
     recorded, estimated, unknown = ZERO, ZERO, 0
     for call in calls:
         if call.payment == "recorded" and call.paid_usd is not None:
@@ -426,6 +556,26 @@ def _cash_totals(calls: Iterable[Call]) -> tuple[Decimal, Decimal, int]:
     return recorded, estimated, unknown
 
 
+def _cny(calls: Iterable[Call], *payments: Payment) -> list[Decimal | None]:
+    return [c.cash_cny for c in calls if c.payment in payments]
+
+
+def _hit_rate(calls: Iterable[Call]) -> str:
+    rows = [c.tokens for c in calls if c.tokens.input]
+    total = sum(t.input or 0 for t in rows)
+    return f"{100 * sum(_valid_cached(t) for t in rows) / total:.1f}%" if total else "-"
+
+
+def _by_channel(calls: Sequence[Call]) -> str:
+    parts = []
+    for channel in sorted({c.channel for c in calls}):
+        rows = [c for c in calls if c.channel == channel]
+        known, cap = _cny(rows, "recorded", "estimated", "zero"), _cny(rows, "unknown")
+        cash = _amount(known or [ZERO], cny=True)
+        parts.append(f"{channel} {len(rows)} 次 {cash}" + (f"（未知档上限 {_amount(cap, cny=True)}）" if cap else ""))
+    return "；".join(parts)
+
+
 def render_process_cost_section(calls: Sequence[Call]) -> str:
     groups: defaultdict[tuple[str, str, str], list[Call]] = defaultdict(list)
     for c in calls:
@@ -433,24 +583,34 @@ def render_process_cost_section(calls: Sequence[Call]) -> str:
     agy = [c for c in calls if c.channel == "agy"]
     gemini = [c for c in calls if c.channel == "cpa_gemini_unknown"]
     unknown_route = [c for c in calls if c.channel == "gemini_unknown_channel"]
-    recorded, estimated, unknown = _cash_totals(calls)
+    fx = price_table().usd_cny
     lines = [HEADING, "",
              f"共 {len(calls)} 次，{_amount(c.tokens.total for c in calls)} tokens。"
-             f"回执实付 {_amount([recorded], money=True)}，付费估算 {_amount([estimated], money=True)}，"
-             f"现金未知 {unknown} 次。agy 配额 {len(agy)} 次（牌价 {_list_price(agy)}），"
+             f"现金 {_amount(_cny(calls, 'recorded', 'estimated', 'zero'), cny=True)}"
+             f"（回执实付 {_amount(_cny(calls, 'recorded'), cny=True)}，付费估算 {_amount(_cny(calls, 'estimated'), cny=True)}），"
+             f"未知档按通道上限另计 {_amount(_cny(calls, 'unknown'), cny=True)}，"
+             f"缓存命中率 {_hit_rate(calls)}；美元牌价对照 {_list_price(calls)}（美元按 {fx} 折人民币，价表 price_table.v1）。", "",
+             f"按通道：{_by_channel(calls)}。", "",
+             f"agy 配额 {len(agy)} 次（牌价 {_list_price(agy)}），"
              f"CPA Gemini 未知档 {len(gemini)} 次（牌价 {_list_price(gemini)}），"
              f"Gemini 通道未知 {len(unknown_route)} 次（牌价 {_list_price(unknown_route)}）。"
              f"本地 OCR {sum(c.channel == 'local_ocr' for c in calls)} 次。", "",
-             "| 用途 | 通道 | 模型 | 调用 | 输入 | 缓存读 | 输出 | 牌价 USD | 回执实付 USD | 付费估算 USD | 现金未知次数 |",
-             "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+             "| 用途 | 通道 | 模型 | 调用 | 输入 | 缓存读 | 输出 | 缓存命中率 | 现金 CNY | 其中回执实付 CNY | 其中付费估算 CNY"
+             " | 未知档上限 CNY | 现金未知次数 | 牌价 USD |",
+             "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for key, rows in sorted(groups.items()):
-        recorded, estimated, unknown = _cash_totals(rows)
         cells = [s.replace("|", r"\|").replace("\n", " ") for s in key]
         cells.extend((str(len(rows)), _amount(c.tokens.input for c in rows), _amount(c.tokens.cached for c in rows),
-                      _amount(c.tokens.output for c in rows), _list_price(rows),
-                      _amount([recorded], money=True), _amount([estimated], money=True), str(unknown)))
+                      _amount(c.tokens.output for c in rows), _hit_rate(rows),
+                      _amount(_cny(rows, "recorded", "estimated", "zero") or [ZERO], cny=True),
+                      _amount(_cny(rows, "recorded") or [ZERO], cny=True),
+                      _amount(_cny(rows, "estimated") or [ZERO], cny=True),
+                      _amount(_cny(rows, "unknown") or [ZERO], cny=True),
+                      str(sum(c.payment == "unknown" for c in rows)), _list_price(rows)))
         lines.append("| " + " | ".join(cells) + " |")
-    return "\n".join([*lines, END, ""])
+    from . import call_budget    # call_budget reads Call from here
+
+    return "\n".join([*lines, "", *call_budget.process_lines(calls), END, ""])
 
 
 def refresh_process(state_path: Path, clip_dir: Path, *, remote: Remote | None = None) -> None:
@@ -475,10 +635,6 @@ def refresh_process(state_path: Path, clip_dir: Path, *, remote: Remote | None =
         LOG.warning("本片花费汇总未刷新 %s (%s)", clip_dir.name, type(exc).__name__)
 
 
-def _day_receipt(task: Path, day: str) -> Path:
-    return task / "auto" / f"paid-alert-{day}.json"
-
-
 def _daily_calls(task: Path, day: str, remote: Remote | None = None) -> Iterator[Call]:
     # A retained receipt copied between clips still represents one provider request.
     identified: dict[str, Call] = {}
@@ -498,64 +654,10 @@ def _daily_calls(task: Path, day: str, remote: Remote | None = None) -> Iterator
     yield from identified.values()
 
 
-def _deliver(receipt: Path, base: Path, day: str, recorded: Decimal, estimated: Decimal,
-             limit: Decimal, message: str) -> str | None:
-    from .step_io import _write_atomic
-
-    receipt.parent.mkdir(parents=True, exist_ok=True)
-    with (receipt.parent / ".paid-alert.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return None
-        if receipt.exists():
-            return None
-        name = f"paid-{day}"
-        report = base / "reports" / f"ALERT_{name}.txt"
-        # Repair a crash between the append-only sink and the atomic acknowledgement without appending twice.
-        if not report.is_file() or not any(f" {day} UTC " in line and line.endswith("生产继续。")
-                                           for line in report.read_text(encoding="utf-8").splitlines()):
-            runner_alerts.write_alert(base, name, message)
-        _write_atomic(receipt, json.dumps({"day_utc": day, "paid_usd": float(recorded + estimated),
-                                           "recorded_paid_usd": float(recorded), "estimated_paid_usd": float(estimated),
-                                           "threshold_usd": float(limit),
-                                           "message": message}, ensure_ascii=False) + "\n")
-    return message
-
-
-def check_daily_paid_alert(task_dir: Path, *, today_utc: str | None = None, threshold_usd: float = 2.0,
-                           alert_dir: Path | None = None, remote: Remote | None = None) -> str | None:
-    """First strictly over-threshold observation per UTC day; delivery failures are retryable warnings."""
-    try:
-        day = date.fromisoformat(today_utc).isoformat() if today_utc else datetime.now(timezone.utc).date().isoformat()
-        receipt = _day_receipt(task_dir, day)
-        if receipt.exists():
-            return None
-        calls = list(_daily_calls(task_dir, day, remote))
-        recorded, estimated, unknown = _cash_totals(calls)
-        paid = recorded + estimated
-        limit = Decimal(str(threshold_usd))
-        if paid <= limit:
-            return None
-        gemini = _list_price(c for c in calls if c.channel == "cpa_gemini_unknown")
-        message = (f"{day} UTC 付费合计 {_amount([paid], money=True)}，超过 {_amount([limit], money=True)}。"
-                   f"回执实付 {_amount([recorded], money=True)}，付费估算 {_amount([estimated], money=True)}，"
-                   f"现金未知 {unknown} 次，CPA Gemini 未知档牌价 {gemini}。生产继续。")
-        try:
-            return _deliver(receipt, alert_dir or task_dir / "auto/alerts", day, recorded, estimated, limit, message)
-        except OSError as exc:
-            return f"{message} 告警投递未完成（{type(exc).__name__}），下次重试。"
-    except Exception as exc:  # noqa: BLE001 - no accounting/notification failure may stop production
-        return f"每日付费告警检查未完成（{type(exc).__name__}），下次重试，生产继续。"
-
-
-def round_paid_warning(task: Path, remote: Remote | None = None) -> dict[str, str]:
-    day = datetime.now(timezone.utc).date().isoformat()
-    warning = check_daily_paid_alert(task, today_utc=day, remote=remote)
-    receipt = _day_receipt(task, day)
-    if not warning:
-        try:
-            warning = _name(_read(receipt), "message") if receipt.is_file() else None
-        except OSError as exc:
-            warning = f"当日付费告警回执无法读取（{type(exc).__name__}），生产继续。"
-    return {"paid_warning": warning} if warning else {}
+def daily_paid_line(task_dir: Path, *, today_utc: str | None = None, remote: Remote | None = None) -> str:
+    """One plain log line of a UTC day's recorded and estimated paid amount. It records; it never blocks or notifies."""
+    day = date.fromisoformat(today_utc).isoformat() if today_utc else datetime.now(timezone.utc).date().isoformat()
+    recorded, estimated, unknown = _cash_totals(_daily_calls(task_dir, day, remote))
+    return (f"{day} UTC 付费合计 {_amount([recorded + estimated], money=True)}"
+            f"（回执实付 {_amount([recorded], money=True)}，付费估算 {_amount([estimated], money=True)}，"
+            f"现金未知 {unknown} 次；按现金价表，美元按 {price_table().usd_cny} 折算）。")

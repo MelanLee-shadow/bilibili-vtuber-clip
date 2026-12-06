@@ -45,7 +45,7 @@ Score (higher is better), research-backed parts weighted highest:
   real    1 x C   C = 2 screenshot / official or fan emote, 1 cut-out by AI, 0 AI-drawn                    (no identity drift, no cost)
   fresh   1 x V   V = 1 if the route differs from the previous cover and the main emote is not among the last 5, else 0
 Repeats (ranked after every candidate that does not repeat, never dropped; the channel's request):
-  the renderer took a template of the recent covers (cover_layout recent_repeat_forced: the others did not fit this
+  the renderer took a template of the recent covers (cover_layout rotation_tier 2, or the legacy recent_repeat_forced: the others did not fit this
   picture or were all used lately; one person or several), or the route is the one the last route_run_max covers (the
   template table) all used.  A repeat that is the only good candidate is still chosen: no picture is generated for it.
 Gates (candidate dropped): fabricated, identity not ok, a layer that is not a clean whole figure, face < 25% of the height,
@@ -239,7 +239,7 @@ def main():
         layout = selection.get('cover_layout') or {}
         unfit = [x['template_id'] for x in layout.get('skipped') or [] if x['reason'].startswith(('does_not_fit', 'punch_below_floor'))]
         repeat = (f"构图样板 {layout.get('template_id')} 最近几张用过（{'、'.join(unfit) + ' 放不下' if unfit else '适用的样板最近都用过'}）"
-                  if 'recent_repeat_forced' in str(layout.get('fallback') or '') else
+                  if layout.get('rotation_tier') == 2 or 'recent_repeat_forced' in str(layout.get('fallback') or '') else
                   f"做法 {c['route']} 最近 {run_max} 张都用了" if c['route'] == route_run else None)
         r.update(status='OK', score=score, P=P, T=T, H=H, C=C, V=V, punch=punch, layout=rec[-1].get('layout'), img=path,
                  note=c.get('hook_note', ''), missing=sorted(set(parts) - present), template=layout.get('template_id'),

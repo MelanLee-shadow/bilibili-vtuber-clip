@@ -31,7 +31,7 @@ reference has no voice sample: the voice cannot name her, only say a line is one
 from __future__ import annotations
 
 
-from .types import Opinion, Person
+from .types import Opinion, Person  # noqa: F401
 
 __all__ = ["Line", "Opinion", "Person", "Said", "VoiceOpinion", "Window", "attribute", "bootstrap", "context_prompt",
            "decide", "read_context", "references"]

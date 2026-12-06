@@ -8,11 +8,17 @@ ever blocks a doubt.
 2. Bangumi public subject search.
 3. Chinese Wikipedia search.
 4. Baidu Baike lemma card, exact lemma only: the query itself first, then the formal names found by layers 2-3.
-5. Web search fallback, only when no result of layers 1-4 names the query itself (fuzzy engines return something for
+5. Bilibili in-site search (bilibili_lookup; PublicBilibili.search, newest uploads first), only when no result of layers
+   1-4 names the query itself.  Streamer duets, collabs and clips mostly exist only there.  Needs no configuration.
+6. Web search fallback, only when no result of layers 1-5 names the query itself (fuzzy engines return something for
    almost any keyword): the Search Router MCP, only when
    the profile's manual_lane.json sets search_mcp_url or MANUAL_LANE_SEARCH_MCP_URL does (the address is written once,
    in the profile's manual_lane.json).  CPA's /responses with a
    web_search tool was probed and did not search (no web_search_call, no cited URL), so it is not a layer.
+
+`LookupResult.status` is the conclusion: FOUND (some layer gave results), FAILED ("查询失败": nothing found and some layer
+raised or was rate limited, so absence is not shown) or NOT_FOUND ("没找到": nothing found, every layer that was asked
+answered, and the Bilibili layer was among them).  A consumer must not read FAILED as NOT_FOUND.
 
 Every network layer goes through `WebLookup` (adapters.lookup): a timeout and a User-Agent on every request.
 """
@@ -23,17 +29,18 @@ import http.client
 import json
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, cast
 
-from . import channel
+from . import bilibili_lookup, channel, parallel
 from . import text_overlap
 from .layout import layout
 
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonValue
+    from src.autoslice.base.cpa_gemini_client import JsonValue
 
 BANGUMI_SEARCH_URL = "https://api.bgm.tv/v0/search/subjects"
 BANGUMI_SUBJECT_URL = "https://api.bgm.tv/v0/subjects"
@@ -42,7 +49,9 @@ CHARACTER_RELATIONS = ("主角", "配角")
 CHARACTER_LIMIT = 12
 ZHWIKI_SEARCH_URL = "https://zh.wikipedia.org/w/api.php"
 BAIKE_CARD_URL = "https://baike.baidu.com/api/openapi/BaikeLemmaCardApi"
+FOUND, NOT_FOUND, FAILED = "FOUND", "NOT_FOUND", "FAILED"
 SEARCH_MCP_ENV = "MANUAL_LANE_SEARCH_MCP_URL"
+SNIPPET_MAX = 200                   # characters of a Search Router result kept by default
 USER_AGENT = "vtuber-slice-manual-lane/1.0 (subtitle doubt lookup)"
 TIMEOUT_S = 15.0
 PAGE_MAX = 200_000                   # characters kept of a page read through the router
@@ -114,6 +123,7 @@ class LayerSummary(TypedDict, total=False):
 
 class LookupResult(TypedDict):
     query: str
+    status: str                       # FOUND, NOT_FOUND or FAILED (module note)
     source: str
     results: list[LookupRow]
     layers: list[LayerSummary]
@@ -133,7 +143,8 @@ class LookupProvider(Protocol):
     def bangumi_characters(self, subject_id: int) -> list[CharacterRow]: ...
     def zhwiki(self, query: str) -> list[LookupRow]: ...
     def baike(self, query: str) -> list[LookupRow]: ...
-    def web(self, query: str) -> list[LookupRow]: ...
+    def bilibili(self, query: str) -> list[LookupRow]: ...
+    def web(self, query: str, *, limit: int = ..., snippet_max: int = ...) -> list[LookupRow]: ...
 
 
 def topic_hits(query: str, graph: TopicGraph) -> list[LookupRow]:
@@ -192,8 +203,10 @@ def spoken_names(characters: Sequence[SpokenNames]) -> list[str]:
 class WebLookup:
     """The network side of the lookup (adapters.lookup).  Each method raises on a network error; lookup() records it."""
 
-    def __init__(self, *, timeout: float = TIMEOUT_S, search_mcp_url: str | None = None) -> None:
+    def __init__(self, *, timeout: float = TIMEOUT_S, search_mcp_url: str | None = None,
+                 bilibili_client: bilibili_lookup.ClientFactory | None = None) -> None:
         self.timeout = timeout
+        self._bilibili = bilibili_lookup.BilibiliSearch(bilibili_client)
         self.search_mcp_url = search_mcp_url if search_mcp_url is not None else layout().search_mcp_url
 
     def _open(self, req: urllib.request.Request, *, timeout: float | None = None) -> tuple[http.client.HTTPMessage, str]:
@@ -201,8 +214,13 @@ class WebLookup:
         if effective <= 0:
             raise TimeoutError("search budget exhausted")
         req.add_header("User-Agent", USER_AGENT)
-        with urllib.request.urlopen(req, timeout=effective) as resp:
-            return resp.headers, resp.read().decode("utf-8", "replace")
+        try:
+            with urllib.request.urlopen(req, timeout=effective) as resp:
+                return resp.headers, resp.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as exc:
+            if exc.code in (408, 429) or exc.code >= 500:      # the public API is pushing back: the lookup gate slows down
+                parallel.note_pressure("lookup", parallel.retry_after_seconds(exc.headers.get("Retry-After")))
+            raise
 
     def bangumi(self, query: str, *, limit: int = 5) -> list[LookupRow]:
         body = json.dumps({"keyword": query, "sort": "match", "filter": {"type": [2, 1]}}).encode("utf-8")
@@ -244,9 +262,17 @@ class WebLookup:
             return []
         return [{"title": title, "abstract": str(data.get("abstract") or "")[:300], "url": data.get("url")}]
 
-    def web(self, query: str, *, limit: int = 5, timeout: float | None = None) -> list[LookupRow]:
-        """Search Router MCP free_search.  Only when configured; the caller checks `web_configured` first."""
-        return _mcp_results(self._tool("free_search", {"query": query}, timeout=timeout))[:limit]
+    def bilibili(self, query: str, *, limit: int = bilibili_lookup.ROWS_KEPT) -> list[LookupRow]:
+        """Bilibili's own search, newest uploads first (bilibili_lookup).  Needs no configuration; raises when the
+        public search is unavailable (the caller records that as a failed layer, never as an empty one)."""
+        return self._bilibili.search(query, limit=limit)
+
+    def web(self, query: str, *, limit: int = 5, timeout: float | None = None,
+            snippet_max: int = SNIPPET_MAX) -> list[LookupRow]:
+        """Search Router MCP free_search.  Only when configured; the caller checks `web_configured` first.  `snippet_max`:
+        how much of each result's text is kept (a caller that reads a fact out of the text needs more than a caller
+        that only sees which pages name a term)."""
+        return _mcp_results(self._tool("free_search", {"query": query}, timeout=timeout), snippet_max=snippet_max)[:limit]
 
     def page(self, url: str, about: str, *, timeout: float | None = None,
              allowed_hosts: Sequence[str] | None = None) -> str:
@@ -317,7 +343,7 @@ def _mcp_page(text: str, *, allowed_hosts: Sequence[str] | None = None) -> str:
     return ""
 
 
-def _mcp_results(text: str) -> list[LookupRow]:
+def _mcp_results(text: str, *, snippet_max: int = SNIPPET_MAX) -> list[LookupRow]:
     """The tools/call result, from a JSON body or an SSE stream: [{title, url, snippet}] where the tool gives them."""
     payloads = []
     for line in text.splitlines():
@@ -346,7 +372,7 @@ def _mcp_results(text: str) -> list[LookupRow]:
                     except ValueError:
                         rows = [{"snippet": item["text"][:300]}]
         return [{"title": r.get("title"), "url": r.get("url"), "snippet": str(r.get("snippet") or r.get("content")
-                                                                                 or "")[:200]}
+                                                                                 or "")[:snippet_max]}
                 for r in rows if isinstance(r, dict)]
     return []
 
@@ -387,16 +413,26 @@ def lookup(query: str, graph: TopicGraph, *, web: LookupProvider) -> LookupResul
                     break
         layers.append(baike)
         if not any(_mentions(query, row) for layer in layers for row in layer["results"]):
+            layers.append(_try("bilibili", query, lambda: web.bilibili(query)))
+        if not any(_mentions(query, row) for layer in layers for row in layer["results"]):
             if getattr(web, "web_configured", False):
                 layers.append(_try("search_router", query, lambda: web.web(query)))
             else:
                 layers.append({"layer": "search_router", "results": [], "skipped": f"{SEARCH_MCP_ENV} 未配置"})
     found = [layer for layer in layers if layer["results"]]
-    return {"query": query, "source": "+".join(layer["layer"] for layer in found) or "none",
+    return {"query": query, "status": _status(layers), "source": "+".join(layer["layer"] for layer in found) or "none",
             "results": [cast(LookupRow, dict(row, layer=layer["layer"]))
                         for layer in found for row in layer["results"]],
             "layers": [cast(LayerSummary, {k: v for k, v in layer.items() if k != "results"}
                             | {"n": len(layer["results"])}) for layer in layers]}
+
+
+def _status(layers: Sequence[LookupLayer]) -> str:
+    """FOUND when a layer gave results; else FAILED when any layer raised (absence is not shown); else NOT_FOUND, which
+    the layers' order makes mean that Bilibili was asked: nothing names the query, so the Bilibili layer ran."""
+    if any(layer["results"] for layer in layers):
+        return FOUND
+    return FAILED if any(layer.get("error") for layer in layers) else NOT_FOUND
 
 
 def _mentions(query: str, row: LookupRow) -> bool:

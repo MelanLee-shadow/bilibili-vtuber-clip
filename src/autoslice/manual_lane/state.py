@@ -131,14 +131,18 @@ class CpaEvent(TypedDict, total=False):
     rejected_answers: list[RejectedAnswer]
     requests: int
     tolerated: bool          # the step went on without this call's answer (step_io.ask_json goes_on=True)
+    outside_contract: bool   # every try was answered whole but outside the contract, and the caller counts that as the clip's own stop (step_cut)
     attempted_models: list[str] | None
     reported_model: str | None
     status: str | None
     fallback_from: str
     fallback_reason: str
     fallback_note: str
+    filtered_streak: int    # cpa_text.py ended the tries early: answers held back (filtered or empty) in a row
+    busy_window: dict[str, Any]   # started_inside/probed/refused/window_until of the model's shared busy window (cpa_busy_window.py)
     transport: str           # "agy_cli" when the official Antigravity CLI answered (no CPA request, not paid)
     agy_model: str
+    agy_failure: dict[str, Any]   # category/kind/rc/detail/at of the Antigravity run that gave nothing (CPA was asked next)
     agy_conversation_id: str
     request_id: str
     billing_tier: str
@@ -152,6 +156,7 @@ class RejectedAnswer(TypedDict):
     chars: int
     attempt: NotRequired[int]
     usage: NotRequired[JsonValue]
+    model: NotRequired[str]     # set when a model the call fell back from spent it (step_io._ask_cpa)
 
 
 class StoredStep(TypedDict, total=False):
@@ -179,6 +184,15 @@ class ReviewedTags(TypedDict):
     proper_noun_tags: NotRequired[list[str]]   # the kept tags that are proper nouns: evicted last on a re-run merge
 
 
+class SuspendedStep(TypedDict):
+    """A step waiting for a model channel (suspend.py): why, since when, and the earliest time to try again (epoch seconds)."""
+    cause: str
+    detail: str
+    since: float
+    not_before: float
+    attempts: int
+
+
 class ClipData(TypedDict, total=False):
     schema: str
     clip: ClipInfo
@@ -190,6 +204,7 @@ class ClipData(TypedDict, total=False):
     created_at: str
     updated_at: str
     rewind: RewindState
+    suspended: dict[str, SuspendedStep]
     imported: ImportRecord
     imported_cover: CoverRecord
     withdrawn_covers: list[JsonValue]      # imported covers taken back (cover_import.withdraw), oldest first
@@ -203,6 +218,7 @@ class ClipData(TypedDict, total=False):
     retitle_attempts: list[dict[str, Any]]
     retitle_sent_unverified: dict[str, Any]
     cover_text_recheck_pending: dict[str, str]
+    cover_retry: dict[str, Any]
 
 
 class StateError(RuntimeError):

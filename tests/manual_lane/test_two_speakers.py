@@ -13,6 +13,7 @@ from test_evidence_attach import BCUT, RD, ReviewCpa, _doubts, _remote, _srt
 from src.autoslice.manual_lane import speaker_v8
 from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane.adapters import RemoteResult
+from src.autoslice.manual_lane.layout import layout
 
 
 def _remote_with_chunks(host_probs, listen_records_by_label=None, scripts=None):
@@ -25,7 +26,7 @@ def _remote_with_chunks(host_probs, listen_records_by_label=None, scripts=None):
         if name == "s3-speaker-chunks":
             units = json.loads(remote.files[f"{RD}/speaker/chunks-units.json"])["units"]
             preds = [{"id": u["id"], "ok": True, "probs": {"李豆沙": host_probs.get(u["id"], 0.95)}} for u in units]
-            remote.files[f"{si.SPEAKER_V8_ROOT}/clip-chunks/out/pred.json"] = json.dumps({"predictions": preds}).encode()
+            remote.files[f"{layout().speaker_v8_root}/clip-chunks/out/pred.json"] = json.dumps({"predictions": preds}).encode()
             return RemoteResult(0, "SPEAKER_V8_DONE\n", "")
         if name.startswith("s3-listen-") and listen_records_by_label is not None:
             label = name[len("s3-listen-"):]

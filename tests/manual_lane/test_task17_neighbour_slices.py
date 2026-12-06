@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 
-from fakes import FakeRemote, make_ctx, rules_with
+from fakes import FakeRemote, entity_settle_answer, make_ctx, rules_with
 
 from src.autoslice.manual_lane import evidence_attach as ea
 from src.autoslice.manual_lane import score as sc
@@ -103,7 +103,8 @@ def test_step_3_shows_cpa_only_the_sentences_own_slice_of_a_whole_clip_segment(t
 
         def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
             self.prompts.append(prompt_text)
-            text = (json.dumps({"suspicious": [{"cue_id": 1, "reason": "读不通"}]}) if call_id == "review-c" else
+            text = (entity_settle_answer(call_id, prompt_text) if call_id.startswith("entity-settle") else
+                    json.dumps({"suspicious": [{"cue_id": 1, "reason": "读不通"}]}) if call_id == "review-c" else
                     json.dumps([{"id": "d001", "state": "KEEP", "final_text": "", "confidence": "高",
                                  "affects_meaning": False}]))
             return {"call_id": call_id, "model": model, "effort": effort, "rc": 0, "elapsed_s": 0.1,

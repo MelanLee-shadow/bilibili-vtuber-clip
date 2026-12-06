@@ -16,7 +16,7 @@ A picture is only scaled, placed and cut by its panel's edges: nothing is drawn 
 import math
 import os
 
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter
 
 import cover_text_fit as text_fit
 from cover_face_crop import CHEST, protect
@@ -109,20 +109,68 @@ def _blurred(picture, boxes, scale):
     return picture
 
 
-def ground(frame, blur):
+def host_free_window(size, crop, host):
+    """Largest 16:9 source window outside the live host, for a guest's blurred ground."""
+    width, height = size
+    x, y, w = crop or (0, 0, width)
+    bounds = (x, y, min(width, x + w), min(height, y + round(w * FRAME_H / FRAME_W)))
+    x0, y0, x1, y1 = bounds
+    candidates = [(x0, y0, min(x1, host[0]), y1), (max(x0, host[2]), y0, x1, y1),
+                  (x0, y0, x1, min(y1, host[1])), (x0, max(y0, host[3]), x1, y1)]
+    windows = []
+    for left, top, right, bottom in candidates:
+        span = min(right - left, math.floor((bottom - top) * FRAME_W / FRAME_H))
+        if span >= 2:
+            h = round(span * FRAME_H / FRAME_W)
+            windows.append([round((left + right - span) / 2), round((top + bottom - h) / 2), span])
+    return max(windows, key=lambda window: window[2]) if windows else None
+
+
+def ground(frame, blur, crop=None, *, blur_ground=True):
     """A guest's ground: the clip's own frame filling the canvas, its overlays blurred, then all of it blurred and dimmed."""
     with Image.open(frame) as im:
         picture = _blurred(im.convert("RGB"), blur or [], 1.0)
-    scale = max(FRAME_W / picture.width, FRAME_H / picture.height)
-    picture = picture.resize((math.ceil(picture.width * scale), math.ceil(picture.height * scale)), Image.LANCZOS)
-    left, top = (picture.width - FRAME_W) // 2, (picture.height - FRAME_H) // 2
-    picture = picture.crop((left, top, left + FRAME_W, top + FRAME_H)).filter(ImageFilter.GaussianBlur(GROUND_BLUR))
+    if crop:
+        x, y, width = crop
+        picture = picture.crop((x, y, x + width, y + round(width * FRAME_H / FRAME_W)))
+        picture = picture.resize((FRAME_W, FRAME_H), Image.LANCZOS)
+    else:
+        scale = max(FRAME_W / picture.width, FRAME_H / picture.height)
+        picture = picture.resize((math.ceil(picture.width * scale), math.ceil(picture.height * scale)), Image.LANCZOS)
+        left, top = (picture.width - FRAME_W) // 2, (picture.height - FRAME_H) // 2
+        picture = picture.crop((left, top, left + FRAME_W, top + FRAME_H))
+    if blur_ground:
+        picture = picture.filter(ImageFilter.GaussianBlur(GROUND_BLUR))
     return ImageEnhance.Brightness(picture).enhance(GROUND_DIM)
 
 
-def _frame_panel(person, place, renderer, blur):
+def background_recrop(run, template):
+    """Plan the same live-frame retry for the blurred guest panels without asking a model."""
+    from cover_side import frame_window, others, plan, read_frame_spec
+
+    if not template.get("_recrop") or not run.job.get("screenshot_spec"):
+        return None
+    source = read_frame_spec(run.job)
+    head = getattr(run, "_frame_head", (None, None))
+    face = getattr(run, "_background_face", None) or head[0] or next(iter(source.get("face_src") or []), None)
+    if not face:
+        return None
+    top = head[1] if len(head) > 1 and head[1] is not None else 0
+    keep = [*(source.get("keep") or []), *(run.job.get("guest_boxes") or [])]
+    with Image.open(run.frame) as image:
+        made, _ = plan(face, top, keep, run.rules, template, *image.size)
+    if not made:
+        return None
+    source["frame"] = run.frame
+    return frame_window(source, made["crop"], face, top, run.rules, keep, avoid_people=others(run.job, keep))
+
+
+def _frame_panel(person, place, renderer, blur, host_region=None):
     """Her live frame placed as `place` says, its blurred top (or bottom) rows carried on where the frame ends."""
     scale, dx, dy = place["scale"], place["dx"], place["dy"]
+    if host_region:
+        from cover_side import exclude_blur
+        blur = exclude_blur(blur or [], host_region, 30 / scale)
     with Image.open(person["src"]) as im:
         picture = im.convert("RGB")
     clean = place.get("clean") or person.get("clean")
@@ -147,6 +195,10 @@ def _frame_panel(person, place, renderer, blur):
         above = part.crop((0, 0, part.width, reach)).resize((part.width, top_y + reach)).filter(ImageFilter.GaussianBlur(40))
         content.paste(above, (left_x, 0))
         fade.paste(Image.linear_gradient("L").resize((part.width, reach)), (0, 0))
+    if host_region:
+        protected = [round((dx + host_region[i] * scale - left_x) if i % 2 == 0 else
+                           (dy + host_region[i] * scale - top_y)) for i in range(4)]
+        ImageDraw.Draw(fade).rectangle(protected, fill=255)
     content.paste(part, (left_x, top_y), fade)
     low = top_y + part.height
     if low < FRAME_H:      # the frame ends above the canvas's bottom: its own bottom rows, blurred, go on under the words
@@ -154,6 +206,10 @@ def _frame_panel(person, place, renderer, blur):
         tail = part.crop((0, part.height - reach, part.width, part.height)).resize((part.width, FRAME_H - low + reach))
         mask = Image.new("L", tail.size, 255)
         mask.paste(Image.linear_gradient("L").resize((part.width, reach)), (0, 0))
+        if host_region:
+            protected = [round((dx + host_region[i] * scale - left_x) if i % 2 == 0 else
+                               (dy + host_region[i] * scale - (low - reach))) for i in range(4)]
+            ImageDraw.Draw(mask).rectangle(protected, fill=0)
         content.paste(tail.filter(ImageFilter.GaussianBlur(40)), (left_x, low - reach), mask)
     return content
 
@@ -168,16 +224,17 @@ def sticker(person, place, tight):
             "h": round((crop[3] - crop[1]) * scale), "x": round(place["dx"] + crop[0] * scale), "y": round(place["dy"] + crop[1] * scale)}
 
 
-def paint(people, made, renderer, stickers, frame, blur, rules, out_path):
+def paint(people, made, renderer, stickers, frame, blur, rules, out_path, background_crop=None, host_region=None,
+          blur_ground=True):
     """Write the split screen to `out_path`.  `stickers`: {name: sticker} for the layer people; `frame`: the clip's live
     frame (every layer person's ground); `blur`: the boxes of the live frame to blur (frame pixels)."""
     canvas = Image.new("RGB", (FRAME_W, FRAME_H))
     backdrop = None
     for person, shape in zip(people, made["shapes"], strict=True):
         if person["kind"] == "frame":
-            content = _frame_panel(person, made["places"][person["name"]], renderer, blur)
+            content = _frame_panel(person, made["places"][person["name"]], renderer, blur, host_region)
         else:
-            backdrop = backdrop or ground(frame, blur)
+            backdrop = backdrop or ground(frame, blur, background_crop, blur_ground=blur_ground)
             layer = backdrop.convert("RGBA")
             renderer.paste_sticker(layer, stickers[person["name"]])
             content = layer.convert("RGB")
@@ -188,6 +245,54 @@ def paint(people, made, renderer, stickers, frame, blur, rules, out_path):
     for shape in made["shapes"][:-1]:
         draw.line([shape[1], shape[2]], fill=(255, 255, 255), width=rules["panel_rule_px"])
     canvas.save(out_path)
+
+
+def visible_ground_faces(run, route, people, made, stickers, crop=None, *, boxes=None, suffix="ground-face"):
+    """Keep only the portions of source faces actually visible through the guest panels and their foreground."""
+    from cover_side import read_frame_spec
+
+    source = read_frame_spec(run.job) if run.job.get("screenshot_spec") else {}
+    if boxes is None:
+        boxes = list(source.get("face_src") or [])
+        located = getattr(run, "_background_face", None) or getattr(run, "_frame_head", (None,))[0]
+        if located and located not in boxes:
+            boxes.append(located)
+    if not boxes:
+        return []
+    with Image.open(run.frame) as source:
+        sw, sh = source.size
+    if crop:
+        scale = FRAME_W / crop[2]
+        left, top = crop[0] * scale, crop[1] * scale
+    else:
+        scale = max(FRAME_W / sw, FRAME_H / sh)
+        left = (math.ceil(sw * scale) - FRAME_W) // 2
+        top = (math.ceil(sh * scale) - FRAME_H) // 2
+    visible = Image.new("L", (FRAME_W, FRAME_H))
+    for person, shape in zip(people, made["shapes"], strict=True):
+        if person["kind"] == "frame":
+            continue
+        panel = Image.new("L", (FRAME_W, FRAME_H))
+        ImageDraw.Draw(panel).polygon(shape, fill=255)
+        foreground = Image.new("RGBA", (FRAME_W, FRAME_H))
+        run.renderer.paste_sticker(foreground, stickers[person["name"]])
+        visible = ImageChops.lighter(visible, ImageChops.multiply(panel, ImageChops.invert(foreground.getchannel("A"))))
+    found = []
+    for i, box in enumerate(boxes):
+        if not isinstance(box, (list, tuple)) or len(box) != 4:
+            continue
+        mapped = [round(v * scale - (top if n % 2 else left)) for n, v in enumerate(box)]
+        x0, y0, x1, y1 = mapped
+        if x0 >= x1 or y0 >= y1:
+            continue
+        region = Image.new("L", (FRAME_W, FRAME_H))
+        ImageDraw.Draw(region).rectangle((x0 - 10, y0 - 10, x1 + 10, y1 + 10), fill=255)
+        region = ImageChops.multiply(region, visible)
+        if region.getbbox():
+            path = os.path.join(run.out, f"{route}.{suffix}-{i}.png")
+            region.save(path)
+            found.append({"path": path, "face": mapped})
+    return found
 
 
 def text_top(run):
@@ -264,16 +369,37 @@ def cover(run, route, host, note, main_emote, blur):
     stickers = {p["name"]: sticker(p, made["places"][p["name"]], lambda *a: pack.painted_box(*a, run.renderer))
                 for p in people if p["kind"] == "layer"}
     picture = os.path.join(run.out, f"{route}.panels.png")
-    paint(people, made, run.renderer, stickers, run.frame, blur, run.rules, picture)
+    from cover_side import checked_live_host, read_frame_spec
+    with Image.open(run.frame) as source_image:
+        state, _, host_region = checked_live_host(run, read_frame_spec(run.job) if run.job.get("screenshot_spec") else {}, *source_image.size)
+        source_size = source_image.size
+    background_crop = background_recrop(run, template)
+    if host_region:
+        background_crop = host_free_window(source_size, background_crop, host_region)
+        if background_crop is None:
+            from cover_side import exclude_blur
+            blur = exclude_blur(blur or [], host_region, 30)
+    elif state == "unknown" and blur:
+        return run.fail(route, "PIXEL_AUDIT_FAILED: LIVE_HOST_BLUR_COVERAGE_UNVERIFIED")
+    paint(people, made, run.renderer, stickers, run.frame, blur, run.rules, picture, background_crop, host_region,
+          blur_ground=state == "absent" or bool(state == "present" and host_region and background_crop))
     faces = {name: place["face"] for name, place in made["places"].items()}
     measured = [faces[name] for name in guests]
     run.people_faces[route], run.people_used[route] = faces, list(run.pack)
     run.sides[route] = "left" if row[0] == run.host_name else "right" if row[-1] == run.host_name else "middle"
     run.plans[route] = {"layout": "split", "face_px": made["face_px"], "face_top": made["face_top"], "row": row,
                         "row_why": run.row_why if row == run.row else f"{run.row_why}排不下（{why}），改排",
-                        **({"clean_crop": list(chosen_clean)} if chosen_clean else {})}
+                        **({"clean_crop": list(chosen_clean)} if chosen_clean else {}),
+                        **({"background_recrop": background_crop} if background_crop else {})}
     spec = {"id": route, "frame": picture, "crop": [0, 0, FRAME_W], "saturation": 1.0, "composition": "split_panels",
-            **run.column.text(route, run.lines), "face": protect(list(faces.values())), "keep": measured}
+            **run.column.text(route, run.lines), "face": protect(list(faces.values())), "keep": measured,
+            "background_face_coverage": "panel-source-masks-and-layers"}
+    spec["live_face_masks"] = visible_ground_faces(run, route, people, made, stickers, background_crop)
+    source = read_frame_spec(run.job) if run.job.get("screenshot_spec") else {}
+    if not source.get("guest_face_coverage"):
+        boxes = run.job.get("source_guest_boxes") or []
+        spec["unverified_face_masks"] = visible_ground_faces(run, route, people, made, stickers, background_crop,
+                                                            boxes=boxes, suffix="unverified-guest")
     spec["lines"] = pack.anchor(spec["lines"], run.speakers, faces, run.host_name)
     note += ("；嘉宾用素材包的官方图（只缩放、摆放、按格子裁边，没有改画）：" + "、".join(guests)
              + f"；分屏每人一格，从左到右 {'、'.join(row)}，各人脸同样大小；嘉宾格的底是本片直播截图的虚化，格子的斜边和白线是排版")

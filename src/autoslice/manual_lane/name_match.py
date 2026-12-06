@@ -25,13 +25,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, TypedDict, cast
 
 from ..acoustic_pinyin import phrase_words, text_pinyin_tokens, valid_syllables
-from ..channel_profile import ChannelProfileError
+from ..profile.channel_profile import ChannelProfileError
+from ..romaji_kana import romaji_to_hiragana
 from . import channel, syllable_confusion
 from .config import unknown_participant
 from .lane_rules import rules
 
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonValue
+    from src.autoslice.base.cpa_gemini_client import JsonValue
     from .lane_rules import DetectionRules
 
 
@@ -62,7 +63,8 @@ _MARKS = re.compile(r"[《》〈〉「」『』“”‘’\"']")      # marks t
 _LATIN = re.compile(r"[A-Za-z][A-Za-z0-9]*")
 # initials and finals that ASR and speech blur: zh/z, ch/c, sh/s, n/l; in/ing, en/eng
 _INITIALS = (("zh", "z"), ("ch", "c"), ("sh", "s"), ("n", "l"))
-_FINALS = (("ing", "in"), ("eng", "en"))
+# ü and i one blurred sound after l/n (lü/li, nü/ni; 0_290910: 小绿 for 小李, noun measurement), as n/l is
+_FINALS = (("ing", "in"), ("eng", "en"), ("ve", "ie"), ("v", "i"))
 # high-frequency function and basic characters (playbook_evidence reads this set: one definition)
 COMMON_CHARS = frozenset(
     "的地得了着过是不在有我你他她它们这那就都也还很吗呢吧啊呀哦嗯么什个一说要会能可到去来上下里看想没对好把被给让和跟与而又再才只人家大小多少"
@@ -623,12 +625,15 @@ def _latin_known(names: Sequence[tuple[str, tuple[str, ...]]]) -> set[str]:
 def unknown_latin(text: str, names: Sequence[tuple[str, tuple[str, ...]]]) -> list[str]:
     """Latin-letter words of the sentence that could be an unresolved name: at least lane_rules detection
     latin_min_letters letters, no name or alias of the table, not a common English short word (latin_common_words;
-    TASK-29 ruling 6: ok, no, get, my, oh ... were false doubts)."""
+    TASK-29 ruling 6: ok, no, get, my, oh ... were false doubts).  A lower-case word that is clearly romaji
+    (romaji_kana) is Japanese written in Latin letters, which REQUIREMENTS §6 does not count as a doubt; a capitalised
+    or upper-case one (Kaya, PUA) may still be a name or an abbreviation and stays one."""
     cfg = rules("detection")
     least = int(cfg.get("latin_min_letters") or 1)
     skip = _latin_known(names) | {str(w).lower() for w in cfg.get("latin_common_words") or []}
     return sorted({w for w in _LATIN.findall(text)
-                   if sum(ch.isalpha() for ch in w) >= least and w.lower() not in skip})
+                   if sum(ch.isalpha() for ch in w) >= least and w.lower() not in skip
+                   and not (w.islower() and romaji_to_hiragana(w))})
 
 
 def unknown_spellings(texts: Iterable[str], names: Sequence[tuple[str, tuple[str, ...]]],

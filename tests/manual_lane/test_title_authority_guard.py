@@ -10,13 +10,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
+import title_skill_pin
 from fakes import JUDGE_PASS, FakeCpa, FakeRemote, fake_cover, judge_fail, make_ctx, srt
 
 from src.autoslice.manual_lane import layout as layout_mod
@@ -38,12 +37,9 @@ CONTRARY = ("写出转折", "最好引她的原话")   # the lane's own rules th
 
 
 def _skill():
-    """The editable skill source, only to compare the deployed projection with (the title step itself never reads it)."""
-    root = (Path(os.environ.get("AGENT_TOOLKIT_ROOT", "~/Project/agent-toolkit")).expanduser()
-            / "skills/lidousha-title-cover")
-    if not (root / "SKILL.md").is_file():
-        pytest.skip(f"the lidousha-title-cover skill is not installed at {root}")
-    return root
+    """The skill at the commit the deploy installs (config/title_skill_source.json), only to compare the deployed projection
+    with (the title step itself never reads it)."""
+    return title_skill_pin.require_skill_root()
 
 
 def _sha(path):

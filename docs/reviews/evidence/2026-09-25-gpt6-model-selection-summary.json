@@ -130,7 +130,7 @@
   },
   "per_case": [
     {
-      "candidate_id": "auto_113022_354_496",
+      "candidate_id": "auto_502600_054_496",
       "model": "gpt-6-astra",
       "effort": "low",
       "dkeep": 31,
@@ -139,7 +139,7 @@
       "status": "COMPLETE"
     },
     {
-      "candidate_id": "auto_113022_354_496",
+      "candidate_id": "auto_502600_054_496",
       "model": "gpt-6-astra",
       "effort": "medium",
       "dkeep": 31,
@@ -148,7 +148,7 @@
       "status": "COMPLETE"
     },
     {
-      "candidate_id": "auto_113022_354_496",
+      "candidate_id": "auto_502600_054_496",
       "model": "gpt-6-luna",
       "effort": "high",
       "dkeep": 37,
@@ -160,7 +160,7 @@
       "explicit_exact": 0
     },
     {
-      "candidate_id": "auto_113022_354_496",
+      "candidate_id": "auto_502600_054_496",
       "model": "gpt-6-sol",
       "effort": "low",
       "dkeep": 32,
@@ -172,7 +172,7 @@
       "explicit_exact": 0
     },
     {
-      "candidate_id": "auto_113022_354_496",
+      "candidate_id": "auto_502600_054_496",
       "model": "gpt-6-sol",
       "effort": "medium",
       "dkeep": 31,
@@ -184,7 +184,7 @@
       "explicit_exact": 0
     },
     {
-      "candidate_id": "auto_113028_1602_1698",
+      "candidate_id": "auto_502613_0602_1698",
       "model": "gpt-6-astra",
       "effort": "low",
       "dkeep": 9,
@@ -193,7 +193,7 @@
       "status": "COMPLETE"
     },
     {
-      "candidate_id": "auto_113028_1602_1698",
+      "candidate_id": "auto_502613_0602_1698",
       "model": "gpt-6-astra",
       "effort": "medium",
       "dkeep": 9,
@@ -202,7 +202,7 @@
       "status": "COMPLETE"
     },
     {
-      "candidate_id": "auto_113028_1602_1698",
+      "candidate_id": "auto_502613_0602_1698",
       "model": "gpt-6-luna",
       "effort": "high",
       "dkeep": 11,
@@ -214,7 +214,7 @@
       "explicit_exact": 0
     },
     {
-      "candidate_id": "auto_113028_1602_1698",
+      "candidate_id": "auto_502613_0602_1698",
       "model": "gpt-6-sol",
       "effort": "low",
       "dkeep": 11,
@@ -226,7 +226,7 @@
       "explicit_exact": 0
     },
     {
-      "candidate_id": "auto_113028_1602_1698",
+      "candidate_id": "auto_502613_0602_1698",
       "model": "gpt-6-sol",
       "effort": "medium",
       "dkeep": 11,
@@ -238,7 +238,7 @@
       "explicit_exact": 0
     },
     {
-      "candidate_id": "auto_200130_1323_1603",
+      "candidate_id": "auto_735549_0323_1603",
       "model": "gpt-6-astra",
       "effort": "low",
       "dkeep": 209,
@@ -247,7 +247,7 @@
       "status": "COMPLETE"
     },
     {
-      "candidate_id": "auto_200130_1323_1603",
+      "candidate_id": "auto_735549_0323_1603",
       "model": "gpt-6-astra",
       "effort": "medium",
       "dkeep": 209,
@@ -256,7 +256,7 @@
       "status": "COMPLETE"
     },
     {
-      "candidate_id": "auto_200130_1323_1603",
+      "candidate_id": "auto_735549_0323_1603",
       "model": "gpt-6-luna",
       "effort": "high",
       "dkeep": 196,
@@ -268,7 +268,7 @@
       "explicit_exact": 0
     },
     {
-      "candidate_id": "auto_200130_1323_1603",
+      "candidate_id": "auto_735549_0323_1603",
       "model": "gpt-6-sol",
       "effort": "low",
       "dkeep": 195,
@@ -280,7 +280,7 @@
       "explicit_exact": 0
     },
     {
-      "candidate_id": "auto_200130_1323_1603",
+      "candidate_id": "auto_735549_0323_1603",
       "model": "gpt-6-sol",
       "effort": "medium",
       "dkeep": 198,
@@ -292,7 +292,7 @@
       "explicit_exact": 0
     },
     {
-      "candidate_id": "auto_203011_328_389",
+      "candidate_id": "auto_742430_028_389",
       "model": "gpt-6-astra",
       "effort": "low",
       "dkeep": 31,
@@ -301,7 +301,7 @@
       "status": "COMPLETE"
     },
     {
-      "candidate_id": "auto_203011_328_389",
+      "candidate_id": "auto_742430_028_389",
       "model": "gpt-6-astra",
       "effort": "medium",
       "dkeep": 31,
@@ -310,7 +310,7 @@
       "status": "COMPLETE"
     },
     {
-      "candidate_id": "auto_203011_328_389",
+      "candidate_id": "auto_742430_028_389",
       "model": "gpt-6-luna",
       "effort": "high",
       "dkeep": 33,
@@ -322,7 +322,7 @@
       "explicit_exact": 0
     },
     {
-      "candidate_id": "auto_203011_328_389",
+      "candidate_id": "auto_742430_028_389",
       "model": "gpt-6-sol",
       "effort": "low",
       "dkeep": 32,
@@ -334,7 +334,7 @@
       "explicit_exact": 0
     },
     {
-      "candidate_id": "auto_203011_328_389",
+      "candidate_id": "auto_742430_028_389",
       "model": "gpt-6-sol",
       "effort": "medium",
       "dkeep": 33,
@@ -346,7 +346,7 @@
       "explicit_exact": 0
     },
     {
-      "candidate_id": "auto_230125_1157_1229",
+      "candidate_id": "auto_800238_0157_1229",
       "model": "gpt-6-astra",
       "effort": "low",
       "dkeep": 35,
@@ -355,7 +355,7 @@
       "status": "COMPLETE"
     },
     {
-      "candidate_id": "auto_230125_1157_1229",
+      "candidate_id": "auto_800238_0157_1229",
       "model": "gpt-6-astra",
       "effort": "medium",
       "dkeep": 35,
@@ -364,7 +364,7 @@
       "status": "COMPLETE"
     },
     {
-      "candidate_id": "auto_230125_1157_1229",
+      "candidate_id": "auto_800238_0157_1229",
       "model": "gpt-6-luna",
       "effort": "high",
       "dkeep": 36,
@@ -376,7 +376,7 @@
       "explicit_exact": 0
     },
     {
-      "candidate_id": "auto_230125_1157_1229",
+      "candidate_id": "auto_800238_0157_1229",
       "model": "gpt-6-sol",
       "effort": "low",
       "dkeep": 34,
@@ -388,7 +388,7 @@
       "explicit_exact": 0
     },
     {
-      "candidate_id": "auto_230125_1157_1229",
+      "candidate_id": "auto_800238_0157_1229",
       "model": "gpt-6-sol",
       "effort": "medium",
       "dkeep": 34,
@@ -400,7 +400,7 @@
       "explicit_exact": 0
     },
     {
-      "candidate_id": "auto_230125_960_1072",
+      "candidate_id": "auto_800238_060_1072",
       "model": "gpt-6-astra",
       "effort": "low",
       "dkeep": 187,
@@ -409,7 +409,7 @@
       "status": "COMPLETE"
     },
     {
-      "candidate_id": "auto_230125_960_1072",
+      "candidate_id": "auto_800238_060_1072",
       "model": "gpt-6-astra",
       "effort": "medium",
       "dkeep": 187,
@@ -418,7 +418,7 @@
       "status": "COMPLETE"
     },
     {
-      "candidate_id": "auto_230125_960_1072",
+      "candidate_id": "auto_800238_060_1072",
       "model": "gpt-6-luna",
       "effort": "high",
       "dkeep": 188,
@@ -430,7 +430,7 @@
       "explicit_exact": 0
     },
     {
-      "candidate_id": "auto_230125_960_1072",
+      "candidate_id": "auto_800238_060_1072",
       "model": "gpt-6-sol",
       "effort": "low",
       "dkeep": 187,
@@ -442,7 +442,7 @@
       "explicit_exact": 0
     },
     {
-      "candidate_id": "auto_230125_960_1072",
+      "candidate_id": "auto_800238_060_1072",
       "model": "gpt-6-sol",
       "effort": "medium",
       "dkeep": 188,

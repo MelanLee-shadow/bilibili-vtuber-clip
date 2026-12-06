@@ -17,7 +17,10 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.autoslice.cpa_model_ladder import TOP_CPA_MODEL, cpa_call_timeout_seconds
-from src.autoslice.channel_profile import load_channel_profile
+from src.autoslice import crawl_degradation
+from src.autoslice.bilibili_search_router import router_search
+from src.autoslice.public_bilibili_search import search_for
+from src.autoslice.profile.channel_profile import load_channel_profile
 from src.autoslice.community_name_crawler import (
     CommunityNameError,
     RuntimeBudgetedLlmCall,
@@ -228,6 +231,7 @@ def main(argv: list[str] | None = None) -> int:
             llm_call = RuntimeBudgetedLlmCall(
                 llm_call, deadline=client.deadline, clock=time.monotonic
             )
+        search_for(client, now=now, router=router_search())  # the one supplementary web query when the search circuit opens
         result = crawl(
             client=client,
             registry=registry,
@@ -272,6 +276,7 @@ def main(argv: list[str] | None = None) -> int:
                     "comment_circuit": last_run["comment_circuit"],
                     "snapshot_changed": snapshot_changed,
                     "state_changed": state_changed,
+                    "ts": crawl_degradation.stamp(),
                 },
                 ensure_ascii=False,
                 sort_keys=True,

@@ -120,12 +120,41 @@ def fsync_dir(path: Path) -> None:
         os.close(fd)
 
 
-def fingerprint(path: Path) -> dict[str, int]:
+def fingerprint(path: Path, *, lane_linked: bool = False) -> dict[str, int]:
+    """lstat identity of a regular file; one name only, except a file the clip lane shares.
+
+    A row marked lane_linked (recording_spool_mover.Mover.link_to_lane) may carry the lane's second name
+    (st_nlink 2), or have lost it again (1): the lane removes its copy of a day when it is done with it.
+    """
     info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink not in ((1, 2) if lane_linked else (1,)):
         raise ArchiveError(f"not a single-link regular file: {path}")
     return {"size": info.st_size, "mtime_ns": info.st_mtime_ns,
             "ctime_ns": info.st_ctime_ns, "inode": info.st_ino, "device": info.st_dev}
+
+
+def _fingerprint_of(path: Path, lane_linked: bool) -> dict[str, int]:
+    return fingerprint(path, lane_linked=True) if lane_linked else fingerprint(path)
+
+
+def same_placement(current: dict[str, int], recorded: Any, *, lane_linked: bool = False) -> bool:
+    """Whether a fingerprint still describes the recorded placement.
+
+    Adding or dropping the lane's name changes the inode's ctime without touching the bytes, so a
+    lane_linked row is held to inode/device/size/mtime plus the SHA-256 every consumer rehashes.
+    """
+    if not isinstance(recorded, dict):
+        return False
+    skip = {"ctime_ns"} if lane_linked else set()
+    return ({k: v for k, v in current.items() if k not in skip}
+            == {k: v for k, v in recorded.items() if k not in skip})
+
+
+def local_placement_matches(path: Path, item: dict[str, Any]) -> bool:
+    """The local file of an archive row is the one recorded in it (raises if it is not a regular file)."""
+    lane_linked = bool(item.get("lane_linked"))
+    return same_placement(_fingerprint_of(path, lane_linked), item.get("local_fingerprint"),
+                          lane_linked=lane_linked)
 
 
 def sha256_file(path: Path) -> str:
@@ -147,18 +176,24 @@ def validate_artifact(path: Path, item: dict[str, Any], *,
     53 -> 878 with the same object id, size, mtime and ctime), so the archive
     placement is bound by its other fields plus the full rehash below.
     """
-    before = fingerprint(path)
+    lane_linked = fingerprint_key == "local_fingerprint" and bool(item.get("lane_linked"))
+    before = _fingerprint_of(path, lane_linked)
     recorded = item.get(fingerprint_key) if fingerprint_key is not None else None
     placement_only = {"inode"} if fingerprint_key == "archive_fingerprint" else set()
-    if before["size"] != item["size"] or (fingerprint_key is not None and (
-            not isinstance(recorded, dict)
-            or {k: v for k, v in before.items() if k not in placement_only}
-            != {k: v for k, v in recorded.items() if k not in placement_only})):
+    if fingerprint_key is None:
+        moved = False
+    elif lane_linked:
+        moved = not same_placement(before, recorded, lane_linked=True)
+    else:
+        moved = (not isinstance(recorded, dict)
+                 or {k: v for k, v in before.items() if k not in placement_only}
+                 != {k: v for k, v in recorded.items() if k not in placement_only})
+    if before["size"] != item["size"] or moved:
         raise ArchiveError(f"artifact fingerprint drifted: {path}")
     if (not re.fullmatch(r"[0-9a-f]{64}", str(item.get("sha256", "")))
             or sha256_file(path) != item["sha256"]):
         raise ArchiveError(f"artifact SHA-256 drifted: {path}")
-    if fingerprint(path) != before:
+    if not same_placement(_fingerprint_of(path, lane_linked), before, lane_linked=lane_linked):
         raise ArchiveError(f"artifact drifted while hashing: {path}")
     return before
 

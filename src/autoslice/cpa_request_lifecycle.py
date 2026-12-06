@@ -471,9 +471,9 @@ def completed_response_scope(raw: str, prompt: str) -> str | None:
 
 class TextRequest:
     def __init__(
-        self, root: Path | str, binding: RequestBinding, legacy: Sequence[object] = ()
+        self, root: Path | str, binding: RequestBinding, legacy: Sequence[object] = (), *, sleeper: Callable[[float], None] | None = None,
     ) -> None:
-        self.binding = binding
+        self.binding, self.sleeper = binding, sleeper  # sleeper: retry backoff wait, None = time.sleep at call time
         self.key = digest(binding)
         self.dispatch_key: str | None = None
         self.grant: RetryGrant | None = None
@@ -643,7 +643,7 @@ class TextRequest:
             if delay >= remaining:
                 refuse("CPA_TEXT_RETRY_NOT_DUE_WITHIN_BUDGET")
             if delay or self.state["reserved_attempts"]:
-                time.sleep(delay)
+                (self.sleeper or time.sleep)(delay)
             ordinal = self.state["reserved_attempts"] + 1
             self.state["reserved_attempts"] = ordinal
             event: StartedEvent = {
@@ -799,7 +799,7 @@ def persistent_text_call(
     managed: bool = False,
     provider: object = None,
     contract: object = None,
-    record: Callable[[TextRetryObservation], None] | None = None,
+    record: Callable[[TextRetryObservation], None] | None = None, sleeper: Callable[[float], None] | None = None,
 ) -> str:
     owner = TextRequest(
         root,
@@ -810,7 +810,7 @@ def persistent_text_call(
             provider or getattr(call, "provider_runtime_binding", {}),
             contract,
         ),
-        legacy,
+        legacy, sleeper=sleeper,
     )
     with owner.claim():
         return call(prompt) if managed else owner.physical(prompt, model, call, contract, record)

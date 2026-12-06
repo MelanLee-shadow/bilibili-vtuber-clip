@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from . import channel
-from .layout import layout
+from .layout import LANE_DIR, layout
 
 
 def shared_root(clip_dir: Path, remote: object = None) -> Path | None:
@@ -16,7 +16,7 @@ def shared_root(clip_dir: Path, remote: object = None) -> Path | None:
     from .adapters import LocalRemote
 
     task = Path(clip_dir).parent.parent
-    root = Path(layout().work_root) / "lane"
+    root = Path(layout().work_root) / LANE_DIR
     if task.parent.resolve() == root.resolve() or isinstance(remote, LocalRemote):
         if not root.is_dir():
             raise FileNotFoundError(f"the shared cover-history root does not exist: {root}")

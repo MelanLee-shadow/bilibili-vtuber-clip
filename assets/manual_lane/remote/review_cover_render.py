@@ -23,6 +23,16 @@ def main(path):
     renderer = cover_fast_text.fast_renderer(load(job["renderer"]))
     renderer.install_table(renderer.load_styles(job["styles"]))
     spec = job["spec"]
+    if source := job.get("source_frame_job"):
+        from cover_side import cached_source_host, read_frame_spec, register_background_faces
+        if spec.get("frame") == source["frame"]:
+            located = cached_source_host(source) if "live_faces" not in spec else None
+            if ("live_faces" not in spec and source.get("source_person_boxes")
+                    and not read_frame_spec(source).get("face_src") and not located):
+                raise ValueError("COVER_FACE_EVIDENCE_MISSING: 旧底图没有主播脸框，需重做封面")
+            register_background_faces(source, source["frame"], spec, located, source_guests=job.get("source_guest_faces") or [])
+        elif not spec.get("background_face_coverage"):
+            raise ValueError("COVER_FACE_EVIDENCE_MISSING: 旧拼接底图缺少人脸坐标，需重做封面")
     if job.get("target_layout"):
         spec["layout"] = job["target_layout"]
     if spec.get("layout") == "auto" and job.get("selected_layout"):
@@ -45,7 +55,14 @@ def main(path):
         if any(part in message for part in ("最多只能放到", "脸周围放不下文字", "压到脸或要保留的画面", "超过 9 字")):
             raise ValueError(f"COVER_TITLE_TOO_SMALL: RENDER_REFUSED: {message}") from exc
         raise
-    base, mask, audit = cover_pixel_audit.audit(renderer, spec, rows, job["font"], image)
+    try:
+        base, mask, audit = cover_pixel_audit.audit(renderer, spec, rows, job["font"], image)
+    except ValueError as exc:
+        if "GUEST_FACE_UNVERIFIED" in str(exc):
+            raise ValueError("COVER_FACE_EVIDENCE_MISSING: GUEST_FACE_UNVERIFIED") from exc
+        if "PIXEL_AUDIT_TEXT_ON_FACE" in str(exc):
+            raise ValueError("COVER_TITLE_TOO_SMALL: RENDER_REFUSED: 文字像素压到实测人脸") from exc
+        raise
     if audit["background_rgb_sha256"] != job["background_rgb_sha256"]:
         raise ValueError("selected cover background changed")
     if job.get("font_sha256") and audit["font_sha256"] != job["font_sha256"]:

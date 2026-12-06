@@ -87,3 +87,31 @@ def test_scorer_v3_drops_the_filler_words_on_both_sides_from_the_one_filler_list
     assert score.normalize("嗯，好的呀") == "好的呀"
     monkeypatch.setenv("MANUAL_LANE_SCORER", "v2")
     assert score.normalize("嗯，好的呀") == "嗯好的呀"
+
+
+def test_romaji_is_the_same_word_as_its_kana_in_the_score_not_an_error(monkeypatch):
+    # REQUIREMENTS §6 「罗马音也可不计错」: the product writes kimo, the truth きも / キモ: one word, no error
+    from src.autoslice.manual_lane import score
+
+    monkeypatch.delenv("MANUAL_LANE_SCORER", raising=False)
+    assert score.normalize("这个好kimo啊") == score.normalize("这个好きも啊") == score.normalize("这个好キモ啊")
+    rows = [{"id": "t", "abs_start_ms": 0, "abs_end_ms": 1000, "truth_text": "好きもsugoi", "pipe_text": "好kimoすごい",
+             "truth_speaker": None, "pred_speaker": None, "pipe_cues": []}]
+    assert score.score_rows(rows)["exact"] == 1
+
+
+def test_english_words_stay_as_they_are_and_a_letter_string_or_a_kanji_truth_still_counts(monkeypatch):
+    from src.autoslice.manual_lane import score
+
+    monkeypatch.delenv("MANUAL_LANE_SCORER", raising=False)
+    assert score.normalize("nice hello") == "nicehello"
+    assert score.normalize("好nice") != score.normalize("好きも")
+    assert score.edit_distance(score.normalize("xqzt"), score.normalize("きも")) == 4   # no syllables: still wrong
+    assert score.normalize("好kimochi") != score.normalize("好気持ち")                   # kanji truth: no reading, as before
+
+
+def test_scorer_v1_does_not_fold_romaji(monkeypatch):
+    from src.autoslice.manual_lane import score
+
+    monkeypatch.setenv("MANUAL_LANE_SCORER", "v1")
+    assert score.normalize("kimo") == "kimo"

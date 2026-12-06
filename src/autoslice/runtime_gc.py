@@ -13,7 +13,6 @@ import ctypes
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
 import hashlib
 import json
 import os
@@ -28,6 +27,10 @@ import time
 from src.autoslice.base_default import default_base
 from src.autoslice.batch_items import ItemBatch
 from src.autoslice import evidence_lease
+from src.autoslice.manual_lane.layout import LANE_DIR, configured_host_paths, profile_guard
+from src.autoslice.manual_lane.state import ClipState, inspect_clip_run_lock
+from src.autoslice.manual_lane.title_history import clip_facts, lane_published, package_id
+from src.autoslice.publication_registry import published_at, verified_publication
 
 DAY = 86400
 GIB = 1024**3
@@ -41,9 +44,9 @@ MEDIA = frozenset({
 MEDIA_ROLES = frozenset({"video", "audio", "cover", "cover_title_mask", "cover_pre_overlay", "cover_route_background"})
 ACTIVE = frozenset({"running", "processing", "in_progress", "producing", "rendering"})
 RECORDING = re.compile(r"\d+_\d{8}-\d{2}-\d{2}-\d{2}\.(mp4|flv|mkv|ts|m4s)$", re.I)
+BY_CID = frozenset({"out", "delivery", "manual-work"})  # <date>/<cid> workspaces; a lane work root's date dirs hold clips whose state is <root>/lane/task/state
 SKIP_DIRS = frozenset({"recording", "recordings", "source-recordings"})
 NO_MEDIA_DIRS = frozenset({".git", ".venv", "venv", "node_modules"})
-VERIFIED = frozenset({"VERIFIED_PUBLIC", "VERIFIED_SAME_BV", "VERIFIED_SAME_BV_COVER", "VERIFIED_SAME_BV_METADATA"})
 RUNTIME_REGISTRY = Path("state") / "publication_registry.runtime.v1.json"
 TERMINAL_DISCARD = frozenset({"candidate_rejected", "rejected", "abandoned", "superseded"})
 # A concluded operator run declares itself terminal; free-form RESULT statuses do not.
@@ -93,31 +96,18 @@ def under(path: Path, parent: Path) -> bool:
             path.parts[:len(parent.parts)] == parent.parts)
 
 
-def _published(row: dict) -> bool:
-    """Use the existing verified publication projection, without media hashing."""
-    proof = row.get("publication_reconciliation") or {}
-    coverage = (proof.get("content_coverage") or {}) if isinstance(proof, dict) else {}
-    if row.get("_registry"):
-        # A registry row is already the loader-validated publication authority.
-        return (row.get("status") == "published" and isinstance(proof, dict)
-                and proof.get("schema_version") == "publication-reconciliation.v1"
-                and proof.get("status") in VERIFIED and isinstance(proof.get("authority"), Mapping))
-    return bool(
-        isinstance(proof, dict)
-        and proof.get("schema_version") == "publication-reconciliation.v1"
-        and row.get("status") in {"published", "covered_by_publication"}
-        and proof.get("status") in VERIFIED
-        and proof.get("bvid") == row.get("bvid") and str(row.get("bvid", "")).startswith("BV")
-        and (proof.get("candidate_id") == row.get("candidate_id")
-             or isinstance(coverage, dict) and coverage.get("schema_version") == "publication-content-coverage.v1"
-             and row.get("candidate_id") in coverage.get("covered_candidate_ids", []))
-    )
-
-
-def _authority_path(row: dict) -> Path:
+def _authority_path(row: dict) -> Path | None:
     proof = row.get("publication_reconciliation")
-    authority = proof.get("authority") if isinstance(proof, dict) else None
-    return Path(str(authority.get("path") or "/")) if isinstance(authority, Mapping) else Path("/")
+    authority = proof.get("authority") if isinstance(proof, Mapping) else None
+    return Path(str(authority["path"])) if isinstance(authority, Mapping) and authority.get("path") else None
+
+
+def _published_manifest(row: dict) -> Path:
+    """The manifest the row's receipt was written for, from the receipt's content (not where it is stored)."""
+    path = _authority_path(row)
+    document = metadata_json(path) if path else {}
+    bound = document.get("manifest") or (document.get("evidence") or {}).get("manifest")
+    return Path(str(bound.get("path") or "/")) if isinstance(bound, Mapping) else Path("/")
 
 
 def state_rows(base: Path) -> dict[tuple[str, str], dict]:
@@ -188,12 +178,10 @@ def publications(base: Path, rows: dict, registry_path: Path | None = None) -> P
     published.extend((row, [cid]) for (_, cid), row in rows.items()
                      if row.get("status") in {"published", "covered_by_publication"})
     for row, ids in published:
-        proof = row.get("publication_reconciliation")
-        authority = proof.get("authority") if isinstance(proof, Mapping) else None
-        if not isinstance(authority, Mapping) or not authority.get("path"):
+        path = _authority_path(row)
+        if path is None:
             unresolved.update(ids)
             continue
-        path = Path(str(authority["path"]))
         files, complete = published_recall_inputs(path, ids, within=base)
         result.inputs |= files
         if not complete:
@@ -251,13 +239,10 @@ def activity(base: Path, proc: Path = Path("/proc")) -> Activity:
         for arg in args:
             if arg.startswith("/"):
                 result.paths.add(Path(arg))
-        if "--spec" in args:
-            position = args.index("--spec") + 1
-            if position < len(args):
-                spec = read_json(Path(args[position]))
-                cid = str(spec.get("candidate_id") or spec.get("cid") or "")
-                if cid:
-                    result.candidate_ids.add(cid)
+        for flag, value in zip(args, args[1:]):
+            spec = read_json(Path(value)) if flag == "--spec" else {}
+            if cid := str(spec.get("candidate_id") or spec.get("cid") or ""):
+                result.candidate_ids.add(cid)
     return result
 
 
@@ -334,6 +319,20 @@ def read_self_touch(base: Path) -> dict[str, dict[str, int]]:
         return {}
 
 
+def _write_json_atomic(target: Path, document: dict) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    try:
+        with temp.open("w", encoding="utf-8") as stream:
+            json.dump(document, stream, ensure_ascii=False, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def write_self_touch(base: Path, touched: dict[str, dict[str, int]]) -> None:
     """Merge, prune stale entries and atomically persist; never raises."""
     try:
@@ -345,15 +344,7 @@ def write_self_touch(base: Path, touched: dict[str, dict[str, int]]) -> None:
                     kept[name] = stamp
             except OSError:
                 continue
-        target = self_touch_path(base)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
-        try:
-            temp.write_text(json.dumps({"schema_version": SELF_TOUCH_SCHEMA, "dirs": kept}, sort_keys=True) + "\n",
-                            encoding="utf-8")
-            os.replace(temp, target)
-        finally:
-            temp.unlink(missing_ok=True)
+        _write_json_atomic(self_touch_path(base), {"schema_version": SELF_TOUCH_SCHEMA, "dirs": kept})
     except Exception:
         pass
 
@@ -382,6 +373,8 @@ class Group:
     declared: bool = False
     verified: bool = False
     commit_hints: set[str] = field(default_factory=set)
+    locked: bool = False
+    package: str = ""  # a lane clip's name in the registry
 
     def owns(self, path: Path) -> bool:
         if self.loose:
@@ -419,7 +412,7 @@ def commit_hints(metadata: dict, path: Path | None = None) -> set[str]:
     return {match for value in values for match in re.findall(r"\b[0-9a-f]{40}\b", value)}
 
 
-def roots(base: Path, home: Path, issues: ItemBatch | None = None) -> list[tuple[Path, str]]:
+def roots(base: Path, home: Path, issues: ItemBatch | None = None, work_roots: list[Path] = ()) -> list[tuple[Path, str]]:
     issues = issues if issues is not None else ItemBatch()
     found = [(base / name, name) for name in ("out", "private-runs", "reports", "candidates", ".prepared-deliveries")]
     # Existing delivery and the stable root used by versioned deployments.
@@ -429,6 +422,7 @@ def roots(base: Path, home: Path, issues: ItemBatch | None = None) -> list[tuple
     with issues.isolate(str(home)):
         if home.is_dir():
             found.extend((p, "old-clone") for p in home.glob("vtuber*"))
+        found.extend((day, "manual-work") for work in work_roots for day in work.glob("????-??-??"))
     result = []
     for path, category in found:
         with issues.isolate(str(path)):
@@ -464,9 +458,18 @@ def walk_entries(root: Path):
 
 
 def groups(base: Path, home: Path, rows: dict, candidate_ids: set[str] | None = None,
-           issues: ItemBatch | None = None) -> list[Group]:
+           issues: ItemBatch | None = None, work_roots: list[Path] = ()) -> list[Group]:
     result = []
     issues = issues if issues is not None else ItemBatch()
+    clips = {}  # clip workspace -> the lane's own state of the clip (the one reader: ClipState)
+    for work in work_roots:
+        with issues.isolate(str(work)):
+            clips.update({Path(str(s.data["clip"].get("remote_dir"))): s
+                         for s in map(ClipState.load, sorted((work / LANE_DIR / "task" / "state").glob("*.json")))})
+    facts = {s.data["clip"]["cid"]: clip_facts(s) for s in clips.values()}
+    entries = [row for row in rows.values() if row.get("_registry")]
+    recordings = {Path(c["source_dir"]) / c["source_name"] for c in (s.data["clip"] for s in clips.values())
+                  if c.get("source_dir") and c.get("source_name")}
     touched = read_self_touch(base)
     ids = sorted({cid for _, cid in rows}, key=len, reverse=True)
     owned_paths = {Path(value) for (_, cid), row in rows.items() if candidate_ids and cid in candidate_ids
@@ -482,7 +485,7 @@ def groups(base: Path, home: Path, rows: dict, candidate_ids: set[str] | None = 
         # An ambiguous historical run is subject to idle retention. A current
         # active candidate still wins even if its run omitted a date.
         active = next((row for row in matches if row.get("status") in ACTIVE), None)
-        return (active, True) if active else (metadata, False)
+        return (active, True) if active else ({"status": "running"}, True) if group.root in clips else (metadata, False)
     def children(path):
         found = []
         with issues.isolate(str(path)):
@@ -504,7 +507,7 @@ def groups(base: Path, home: Path, rows: dict, candidate_ids: set[str] | None = 
                     for lane in directories(root) for cid in directories(lane)
                     for generation in directories(cid)]
         result = []
-        parents = children(root) if category in {"out", "delivery"} else [root]
+        parents = children(root) if category in BY_CID - {"manual-work"} else [root]
         for parent in parents:
             with issues.isolate(str(parent)):
                 info = parent.lstat()
@@ -514,13 +517,13 @@ def groups(base: Path, home: Path, rows: dict, candidate_ids: set[str] | None = 
                 for child in children(parent):
                     cid = next((cid for cid in ids if child.name.startswith(cid + ".") or f"__{cid}." in child.name
                                 or child.name == f"spec_{cid}.json"), child.name)
-                    if category not in {"out", "delivery"}:
+                    if category not in BY_CID:
                         cid = child.name
                     before = len(issues.failures)
                     with issues.isolate(str(child)):
                         child_info = child.lstat()
                         if stat.S_ISDIR(child_info.st_mode):
-                            result.append(Group(child, category, child.name if category in {"out", "delivery"} else ""))
+                            result.append(Group(child, category, child.name if category in BY_CID else ""))
                         elif stat.S_ISREG(child_info.st_mode):
                             group = loose.setdefault(cid, Group(parent, category, cid, True))
                             group.last_write = max(group.last_write, activity_mtime(parent, info, touched), child_info.st_mtime)
@@ -531,10 +534,12 @@ def groups(base: Path, home: Path, rows: dict, candidate_ids: set[str] | None = 
                 result.extend(group for cid, group in loose.items() if cid not in incomplete)
         return result
 
-    for root, category in roots(base, home, issues):
+    for root, category in roots(base, home, issues, work_roots):
         containers = containers_for(root, category)
         for group in containers:
             with issues.isolate(str(group.root)):
+                if category == "manual-work" and group.root not in clips:
+                    continue  # only a dir the lane keeps state for is a clip workspace (not discover/, not strays)
                 if candidate_ids and group.cid not in candidate_ids and not any(cid in group.root.name for cid in candidate_ids):
                     if not any(group.owns(path) for path in owned_paths):
                         spec = metadata_json(group.root / "SPEC.json") or metadata_json(group.root / "spec.json")
@@ -542,30 +547,33 @@ def groups(base: Path, home: Path, rows: dict, candidate_ids: set[str] | None = 
                             continue
                 metadata = {}
                 for name in ("STATE.json", "state.json", "RESULT.json", "result.json", "SPEC.json", "spec.json", "prepared.json"):
-                    document = metadata_json(group.root / name) if not group.loose else {}
-                    metadata.update(document)
+                    metadata.update({} if group.loose else metadata_json(group.root / name))
                 declared = metadata_json(group.root / RUN_LIFECYCLE) if not group.loose else {}
                 run_status = str(declared.get("status") or "").lower() if declared.get("schema_version") == RUN_LIFECYCLE_SCHEMA else ""
                 run_status = run_status if run_status in TERMINAL_DISCARD else ""
                 own_cid = str(metadata.get("candidate_id") or metadata.get("cid") or "")
                 group.cid = group.cid or own_cid
-                group.run_scoped = (category in {"out", "delivery", ".prepared-deliveries"} or bool(run_status)
+                group.run_scoped = (category in BY_CID | {".prepared-deliveries"} or bool(run_status)
                                     or bool(group.cid) and group.cid == own_cid)
                 group.commit_hints = commit_hints(metadata)
 
-                def settle(row):
+                def settle():
+                    row, group.current_state = current_row(group, metadata)
+                    lane = clips.get(group.root)  # a lane clip is published by the lane's one definition (title_history.lane_published), not by a daily row
+                    proof = lane_published(entries, facts, lane.data["clip"]["cid"]) if lane else None
+                    group.package = package_id(lane.data["clip"]["cid"], str(lane.data["clip"].get("recording_date") or "")) if lane else ""
+                    row = proof or row
                     group.status = str(row.get("status") or "idle").lower()
                     if run_status and not group.current_state:
                         group.status = run_status  # the run's own terminal record outranks free-form notes
                     group.declared = bool(run_status)
-                    # A publication concludes the run that published it (the one holding its
-                    # authority), not later repair/recall runs on the same candidate.
-                    group.verified = _published(row)
-                    group.published = group.verified and under(_authority_path(row), group.root)
-                row, group.current_state = current_row(group, metadata)
-                settle(row)
-                typed_media = set()
-                finals = set()
+                    # A publication concludes the run holding its package manifest, not later repair/recall runs.
+                    group.verified = bool(proof) if lane else verified_publication(row)
+                    group.published = group.verified and (group.root in clips or under(_published_manifest(row), group.root))
+                    group.locked = group.root in clips and inspect_clip_run_lock(clips[group.root].path).state != "FREE"
+                    return row
+                row = settle()
+                typed_media, finals = set(), set()
                 if not group.loose:
                     files = list(walk_entries(group.root))
                     group.last_write = max(activity_mtime(path, info, touched) for path, info in files)
@@ -602,22 +610,15 @@ def groups(base: Path, home: Path, rows: dict, candidate_ids: set[str] | None = 
                         if (not NO_MEDIA_DIRS.intersection(path.relative_to(group.root).parts)
                                 and stat.S_ISREG(info.st_mode) and (path.suffix.lower() in MEDIA or path in typed_media)):
                             group.media.append((path, info, path in finals or path.name.endswith(".recut.burned-final-sapphire72.mp4")))
-                for key in ("video_path", "mp4_path", "delivery_path"):
-                    if isinstance(row.get(key), str):
-                        finals.add(Path(row[key]))
-                group.media = [(p, info, final or p in finals) for p, info, final in group.media]
+                finals.update(Path(row[key]) for key in ("video_path", "mp4_path", "delivery_path") if isinstance(row.get(key), str))
+                group.media = [(p, info, final or p in finals) for p, info, final in group.media if p not in recordings]
                 if not group.cid:
                     matched = {cid for p, _, _ in group.media for cid in ids if cid in p.name}
                     if len(matched) == 1:
                         group.cid = matched.pop()
-                        row, group.current_state = current_row(group, metadata)
-                        settle(row)
+                        row = settle()
                 if group.verified:
-                    stamp = (row.get("publication_reconciliation") or {}).get("reconciled_at")
-                    try:
-                        group.published_at = datetime.fromisoformat(str(stamp)).timestamp()
-                    except ValueError:
-                        pass
+                    group.published_at = published_at(row) or 0
                 if group.media or group.nonmedia:
                     result.append(group)
     return result
@@ -640,8 +641,12 @@ def _retention(group: Group, final: bool, pressure: bool, applies: bool = True) 
 def collect(base: Path, *, home: Path = Path("/home/user"), now: float | None = None,
             free_bytes: int | None = None, live: Activity | None = None,
             preserve: set[str] | None = None, candidate_ids: set[str] | None = None,
-            registry: Path | None = None, lease_base: Path | None = None) -> dict:
+            registry: Path | None = None, lease_base: Path | None = None,
+            configured: frozenset[str] | None = None) -> dict:
     base = base.absolute()
+    configured = configured_host_paths() | configured_host_paths(base / "current" / "repo" / "profiles") if configured is None else configured
+    profile_held = profile_guard(base, configured)
+    work_roots = [Path(path) for path in sorted(configured) if (Path(path) / LANE_DIR / "task" / "state").is_dir()]
     now = time.time() if now is None else now
     free_bytes = shutil.disk_usage(base).free if free_bytes is None else free_bytes
     live = activity(base) if live is None else live
@@ -680,31 +685,31 @@ def collect(base: Path, *, home: Path = Path("/home/user"), now: float | None = 
             bucket["logical_bytes"] += info.st_size
             bucket["allocated_bytes"] += entry["allocated_bytes"]
 
-    for group in groups(base, home, rows, candidate_ids, issues):
+    for group in groups(base, home, rows, candidate_ids, issues, work_roots):
         mark = len(deletes)
-        counters = [retained, retained_nonmedia, code_source]
-        snapshots = [counter.copy() for counter in counters]
-        summary_before = {key: dict(value) for key, value in summary.items()}
-        lifecycle_before = {key: dict(value) for key, value in by_lifecycle.items()}
+        counters = [retained, retained_nonmedia, code_source, summary, by_lifecycle]
+        snapshots = [{k: dict(v) if isinstance(v, dict) else v for k, v in counter.items()} for counter in counters]
         failures_before = len(issues.failures)
         with issues.isolate(str(group.root)):
             if candidate_ids and group.cid not in candidate_ids and not any(any(cid in p.name for cid in candidate_ids) for p, _, _ in group.media):
                 continue
-            busy = (group.cid in live.candidate_ids or any(group.owns(p) for p in live.paths)
+            busy = (group.cid in live.candidate_ids or group.locked or any(group.owns(p) for p in live.paths)
                     or group.category == "out" and live.runner_locked)
             last_media_write = max((info.st_mtime for _, info, _ in group.media), default=0)
             recent = max(last_media_write, group.last_write) > now - DAY
-            group_guard = pubs.guards_group(group.cid)
+            group_guard = pubs.guards_group(group.cid) or pubs.guards_group(group.package) or profile_held(group.root)
+
+            def active(info):
+                return ("process-or-lock" if busy or (info.st_dev, info.st_ino) in live.inodes else
+                        "recent-write" if recent else
+                        "in-progress" if group.current_state and group.status in ACTIVE else "")
             for path, info, final in group.media:
                 reason, seconds = _retention(group, final, pressure, group.lifecycle_applies(path))
                 protection = ("recording" if RECORDING.fullmatch(path.name) else
                               "explicit-preserve" if str(path) in keep else
                               "evidence-lease" if lease_index.covering(path) else
                               group_guard or pubs.guard(path))
-                protection = protection or (
-                    "process-or-lock" if busy or (info.st_dev, info.st_ino) in live.inodes else
-                    "recent-write" if recent else
-                    "in-progress" if group.current_state and group.status in ACTIVE else
+                protection = protection or active(info) or (
                     "publication-unverified" if reason == "publication-unverified" else
                     "retention" if now - (max(info.st_mtime, group.published_at) if reason == "published-final" else last_media_write) < seconds else ""
                 )
@@ -722,23 +727,16 @@ def collect(base: Path, *, home: Path = Path("/home/user"), now: float | None = 
                 if not group.lifecycle_applies(path):
                     continue
                 protection = ("explicit-preserve" if str(path) in keep else
-                              "evidence-lease" if lease_index.covering(path) else group_guard or pubs.guard(path)) or (
-                    "process-or-lock" if busy or (info.st_dev, info.st_ino) in live.inodes else
-                    "recent-write" if recent else
-                    "in-progress" if group.current_state and group.status in ACTIVE else "")
+                              "evidence-lease" if lease_index.covering(path) else group_guard or pubs.guard(path)) or active(info)
                 if protection:
                     retained_nonmedia[protection] += info.st_size
                 else:
                     add(group, path, info, "terminal-" + kind, kind)
         if len(issues.failures) != failures_before:
             del deletes[mark:]
-            for counter, snapshot in zip(counters, snapshots):
-                counter.clear()
-                counter.update(snapshot)
-            summary.clear()
-            summary.update(summary_before)
-            by_lifecycle.clear()
-            by_lifecycle.update(lifecycle_before)
+            for current, before in zip(counters, snapshots, strict=True):
+                current.clear()
+                current.update(before)
     return {"schema_version": SCHEMA, "base": str(base), "home": str(home), "created_at_epoch": now,
             "free_bytes_before": free_bytes, "pressure": pressure, "preserve": sorted(keep),
             "lease_base": str(lease_base) if lease_base else None, "evidence_leases": leases,
@@ -776,17 +774,7 @@ def write_code_sources(base: Path, rows: list[dict]) -> None:
                 raise RuntimeError(f"code copy changed while recording its source: {path}")
             files[str(path.relative_to(owner))] = {"git_blob_sha1": git_blob_sha1(data), "bytes": len(data)}
         commits = sorted(set(document.get("recorded_commits") or []).union(*(row.get("commit_hints", []) for row in owned)))
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
-        try:
-            with temp.open("w", encoding="utf-8") as stream:
-                json.dump({"schema_version": CODE_SOURCE_SCHEMA, "run": owner, "recorded_commits": commits,
-                           "files": files}, stream, ensure_ascii=False, sort_keys=True)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temp, target)
-        finally:
-            temp.unlink(missing_ok=True)
+        _write_json_atomic(target, {"schema_version": CODE_SOURCE_SCHEMA, "run": owner, "recorded_commits": commits, "files": files})
 
 
 def apply_plan(plan: dict) -> dict:
@@ -816,9 +804,8 @@ def apply_plan(plan: dict) -> dict:
                        for row in approved}
     hardlinked_inodes = {inode for inode, info in expected_inodes.items() if info["links"] > 1}
     inode_attributes = {}
-    removed, last_owner, live = [], None, None
+    removed, last_owner, live, lease_guard, failure = [], None, None, None, None
     self_touched: dict[str, dict[str, int]] = {}
-    lease_guard = None
     try:
         lease_guard = evidence_lease.SnapshotGuard(Path(plan.get("lease_base") or base), fresh["evidence_leases"])
         if not lease_guard.unchanged():
@@ -880,15 +867,15 @@ def apply_plan(plan: dict) -> dict:
                 if fd is not None:
                     os.close(fd)
     except Exception as exc:
-        write_self_touch(base, self_touched)
-        free_after = shutil.disk_usage(base).free
-        return {"status": "PARTIAL" if removed else "REFUSED", "removed": removed, "error": str(exc),
-                "free_bytes_after": free_after, "alert_below_10gib": free_after < 10 * GIB}
+        failure = exc
     finally:
         if lease_guard is not None:
             lease_guard.close()
     write_self_touch(base, self_touched)
     free_after = shutil.disk_usage(base).free
+    if failure is not None:
+        return {"status": "PARTIAL" if removed else "REFUSED", "removed": removed, "error": str(failure),
+                "free_bytes_after": free_after, "alert_below_10gib": free_after < 10 * GIB}
     return {"status": "APPLIED", "removed": removed, "free_bytes_before": fresh["free_bytes_before"],
             "free_bytes_after": free_after, "disk_delta_bytes": free_after - fresh["free_bytes_before"],
             "alert_below_10gib": free_after < 10 * GIB}

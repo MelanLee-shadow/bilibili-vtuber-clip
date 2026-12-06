@@ -100,7 +100,8 @@ def main(argv: list[str]) -> int:
     cut, asr_dir, state_dir = Path(argv[1]), Path(argv[2]), Path(argv[3])
     min_interval_s, cooldown_s, attempts, rl_attempts = float(argv[4]), float(argv[5]), int(argv[6]), int(argv[7])
     providers = argv[8:]
-    sys.path.insert(0, os.environ["MANUAL_LANE_REMOTE_REPO"])
+    if os.environ["MANUAL_LANE_REMOTE_REPO"] not in sys.path:     # once per process, not once per call
+        sys.path.insert(0, os.environ["MANUAL_LANE_REMOTE_REPO"])
     from scripts import (
         free_asr_client as fac,
     )

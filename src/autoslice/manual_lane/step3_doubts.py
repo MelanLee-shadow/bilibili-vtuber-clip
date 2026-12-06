@@ -17,7 +17,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, cast
 
-from . import doubt_policy, gates, normalize, overlap_join
+from . import doubt_policy, gates, near_sound_terms, normalize, overlap_join
 from .runner import Ctx, StepOutcome
 from .srt_text import SrtCue, TimedText, format_srt
 from .step3_adjudicate import CorrectedCue, _final_cues, hold_line, lone_char_line, record_lone
@@ -104,6 +104,7 @@ def decided_doubt(doubt: doubt_policy.FinalDoubt, decided: doubt_policy.Decision
                 dropped=bool(decided.get("dropped")), drop_refused_written=bool(decided.get("drop_refused_written")),
                 drop_routed=bool(decided.get("drop_routed")), drop_said=str(decided.get("drop_said") or ""),
                 **({"runs_same": decided["runs_same"]} if "runs_same" in decided else {}),
+                **({"noun_questions": row["noun_questions"]} if row.get("noun_questions") else {}),
                 **cast("Mapping[str, str]", between or {}),
                 other_speaker_text=str(row.get("other_speaker_text") or "").strip(),
                 other_first=bool(row.get("other_first")), **cast("Mapping[str, bool]", after or {})))
@@ -226,6 +227,7 @@ def write_subtitles(ctx: Ctx, bcut: Sequence[SrtCue], final_doubts: Sequence[dou
     out (playbook_step3: CPA gives every cue and all text conventions in one decision); they are written as given,
     only a line over the visual limit is cut, inside its own time (normalize.shape_decided_cues).  Returns (doubts
     path, final path, log)."""
+    near_sound_terms.mark(final_doubts)       # a near-sound spelling of the clip's own term is a doubt (held, never rewritten)
     trimmed = trim_neighbour_words(ctx, bcut, final_doubts)
     for original, row in zip(final_doubts, trimmed, strict=True):
         if isinstance(original, dict):

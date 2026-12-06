@@ -13,10 +13,11 @@ import os
 import shlex
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import PurePath
 
 from . import channel
 from .adapters import Remote
-from .layout import LAYOUT_FILE, REPO_ROOT, _profile_dir, layout
+from .layout import LAYOUT_FILE, PRODUCTION_HOST_ROOT, REPO_ROOT, _profile_dir, layout
 
 
 @dataclass
@@ -72,6 +73,7 @@ def local_checks(report: Report) -> bool:
     report.tried("title_style.md 的「## 标题」「## 封面文案」两节", "第 6 步",
                  lambda: title_authority._style_sections(title_authority.TITLE_STYLE.read_text(encoding="utf-8")))
     report.tried("频道主对标题的评语 title_owner_verdicts.v1.json（可以是空列表）", "第 6 步", title_verdicts.load_verdicts)
+    _thinly_measured_numbers(report)
     manifest = REPO_ROOT / branding_intro.BRANDING_INTRO_MANIFEST_RELPATH
     try:
         enabled = json.loads(manifest.read_text(encoding="utf-8")).get("enabled") is not False
@@ -83,6 +85,18 @@ def local_checks(report: Report) -> bool:
     else:
         report.note("片头清单写明不用片头（enabled: false）：第 5 步不加片头，第 8 步按没有片头检查成片")
     return enabled
+
+
+def _thinly_measured_numbers(report: Report) -> None:
+    """The lane_rules numbers that are starting values: `measured_on` names fewer than two clips for them.  A note, not a
+    problem: the pipeline runs on them, but a new channel or a new kind of watched video is where they are checked first."""
+    from .lane_rules import thinly_measured
+
+    thin = thinly_measured("other_voices")
+    if thin:
+        listed = "、".join(f"{key}（{'/'.join(clips) or '无'}）" for key, clips in thin.items())
+        report.note(f"lane_rules other_voices 有 {len(thin)} 个数量过的片不足 2 条（measured_on）：{listed}；"
+                    "遇到新频道或新的看视频片先核对这些")
 
 
 # identity keys the template fills with an explanation or a placeholder; its speaker labels (主播/嘉宾) are usable as they are
@@ -210,11 +224,22 @@ def _host_name_in_base_tags(report: Report, load: Callable[[], object]) -> None:
                     "第 7 步出的标签不会带主播名；要带就把它写进 base_tags 第一位")
 
 
+def _resolves_in_production(key: str, path: str) -> str:
+    """Shell test: `path` exists and, with its links followed, still lies under the production root (a venv's python is a
+    link to the system interpreter by design, so for it the venv directory is the one resolved)."""
+    target = str(PurePath(path).parent.parent) if key == "python" else path
+    return (f"test -e {shlex.quote(path)} && case \"$(readlink -f {shlex.quote(target)})\" in "
+            f"{shlex.quote(PRODUCTION_HOST_ROOT)}/*) ;; *) false ;; esac")
+
+
 def host_checks(report: Report, remote: Remote, *, intro: bool) -> None:
     """What the steps need on the media host, asked in one script."""
     lay = layout()
     q = shlex.quote
     voice = [v for v in lay.speaker_v8.values() if v]
+    for key in lay.speaker_v8_off_production():
+        report.problem(f"speaker_v8.{key}（{lay.speaker_v8[key]}）不在登记的生产根 {PRODUCTION_HOST_ROOT} 下：生产依赖不放在工作/实验目录里"
+                       "（会被清理），用 scripts/provision_oci3_speaker_env.sh 放到生产路径")
     rows = [
         ("sudo", "sudo -n true", "免密 sudo（需要密钥的命令在 root 子 shell 里跑）", True),
         ("python3", "test -x /usr/bin/python3", "/usr/bin/python3（脚本与 root 命令的超时看门狗、root 命令的截止时刻靠它）", True),
@@ -241,7 +266,8 @@ def host_checks(report: Report, remote: Remote, *, intro: bool) -> None:
     if intro:
         rows.append(("intro", f"test -n \"$(ls {q(lay.intro_dir)} 2>/dev/null)\"", f"片头素材目录 {lay.intro_dir}（第 5 步）", True))
     if voice:
-        rows.append(("voice", " && ".join(f"test -e {q(v)}" for v in voice), "声纹工作区（speaker_v8 的各路径）", True))
+        rows.append(("voice", " && ".join(_resolves_in_production(k, v) for k, v in lay.speaker_v8.items() if v),
+                     f"声纹工作区（speaker_v8 的各路径存在，且解掉软链后仍在 {PRODUCTION_HOST_ROOT} 下）", True))
     body = "".join(f"if ({cmd}) >/dev/null 2>&1; then echo PF {key} OK; else echo PF {key} MISSING; fi\n" for key, cmd, _t, _r in rows)
     result = remote.run_script(name="preflight", body=body, timeout=180)
     seen = dict(line.split()[1:3] for line in result.stdout.splitlines() if line.startswith("PF ") and len(line.split()) == 3)

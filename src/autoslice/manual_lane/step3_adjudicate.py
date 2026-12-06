@@ -248,7 +248,8 @@ def _lookup_process(cache: Mapping[str, work_lookup.LookupResult]) -> list[str]:
     for query, res in cache.items():
         layers = "；".join(f"{x['layer']} {x.get('n', 0)} 条" + (f"（失败：{x['error'][:60]}）" if x.get("error") else "")
                           + (f"（{x['skipped']}）" if x.get("skipped") else "") for x in res.get("layers", []))
-        out.append(f"作品查证「{query}」：{layers}；采用来源 {res.get('source')}")
+        verdict = {"FOUND": "", "NOT_FOUND": "；结论 没找到", "FAILED": "；结论 查询失败（不等于没有）"}[res["status"]]
+        out.append(f"作品查证「{query}」：{layers}；采用来源 {res.get('source')}{verdict}")
     return out
 
 

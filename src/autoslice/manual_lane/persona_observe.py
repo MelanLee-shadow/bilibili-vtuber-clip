@@ -92,7 +92,8 @@ def after_run(ctx: Ctx) -> str:
         text, own = host_text(ctx)
         known = "\n".join([channel_facts.spoken(), *(row["statement"] for row in load(task_of(ctx)))])
         record = _ask_cpa(ctx, CALL, _render("persona_observe.md", persona=known, lines=text,
-                                             most=str(rules("persona")["observe_max"])), purpose=CALL)
+                                             most=str(rules("persona")["observe_max"])), purpose=CALL,
+                             json_object=True)
         found = _kept(_json_from_text(record["response_text"]), own, channel_facts.spoken()) if _cpa_ok(record) else None
     except Exception as exc:  # noqa: BLE001 - an observation is never a reason to fail a clip that is done
         return f"人设观察：未完成（{type(exc).__name__}: {str(exc)[:120]}），下次运行再读"

@@ -44,17 +44,26 @@ _SLUG_RX = re.compile(
     r"^gemini-4-(hydrogen|neon|carbon)(?:-(low|medium|high|xhigh))?$",
     re.IGNORECASE,
 )
-_QUOTA_RX = re.compile(
-    r"(?:\b429\b|too\s+many\s+requests|rate\s+limit|usage\s+limit|"
-    r"(?:individual\s+)?quota\s+(?:(?:has\s+been|is)\s+)?(?:reached|exhausted|exceeded))",
-    re.IGNORECASE,
-)
 _RESETS_RX = re.compile(r"resets\s+in\s+((?:\d+\s*[dhms]\s*)+)", re.IGNORECASE)
-_AUTH_RX = re.compile(
-    r"(?:not\s+logged\s+in|authentication\s+(?:failed|required)|unauthorized|\b401\b|\b403\b|"
-    r"oauth.*(?:expired|invalid|revoked)|antigravity-oauth-token)",
-    re.IGNORECASE,
-)
+
+
+
+def _failure_class():
+    """provider_failure_class, the one definition of a call outcome: the copy uploaded next to the tool, else the deployed
+    repo's (the lane sets MANUAL_LANE_REMOTE_REPO; a checkout runs it in place)."""
+    try:
+        import provider_failure_class      # uploaded next to the tool (adapters.SshCpaJudge.ask): the same version as this file
+        return provider_failure_class
+    except ImportError:
+        pass
+    repo = os.environ.get("MANUAL_LANE_REMOTE_REPO") or str(Path(__file__).resolve().parents[3])
+    if repo not in sys.path:
+        sys.path.insert(0, repo)
+    from src.autoslice import provider_failure_class
+    return provider_failure_class
+
+
+pfc = _failure_class()
 
 _STATE_LOCK = threading.Lock()
 _SEMAPHORE_LOCK = threading.Lock()
@@ -65,9 +74,11 @@ _SEMAPHORE: threading.Semaphore | None = None
 class AgyFallbackError(RuntimeError):
     """Any clean reason to immediately fall back to CPA without damaging cached state."""
 
-    def __init__(self, category: str, detail: str = "") -> None:
+    def __init__(self, category: str, detail: str = "", rc: int | None = None, kind: str = "") -> None:
         self.category = category
+        self.rc = rc
         self.detail = detail[:300]
+        self.kind = kind     # the kind (provider_failure_class) of the whole diagnostic, which `detail` cuts short
         msg = f"{category}: {self.detail}" if self.detail else category
         super().__init__(msg)
 
@@ -331,34 +342,106 @@ def _extract_agy_json(stdout: str, stderr: str) -> dict[str, Any]:
     return doc
 
 
-def _classify_failure_text(diagnostic: str) -> str:
-    if _AUTH_RX.search(diagnostic):
-        return "auth"
-    if _QUOTA_RX.search(diagnostic):
-        return "quota"
-    if "timeout" in diagnostic.lower() or "timed out" in diagnostic.lower():
-        return "timeout"
-    return "subprocess_error"
+# agy's own names for the kinds it cools on (provider_failure_class has the one classification)
+_CATEGORY = {pfc.BALANCE: "auth", pfc.QUOTA: "quota", pfc.STALL: "timeout"}
+
+
+def failure_kind(diagnostic: str, seconds: float | None = None) -> str:
+    """The kind (provider_failure_class) of an agy run that gave no answer, from what it said and how long it ran."""
+    return pfc.classify_text(diagnostic, seconds=seconds)
+
+
+def clear_cooldown(cooldown_dir: str | Path | None, family: str) -> None:
+    """The family answers again: its entry leaves the table."""
+    path = _cooldown_path(cooldown_dir)
+    with _STATE_LOCK:
+        table = _read_cooldowns(path)
+        if path is not None and family in table:
+            del table[family]
+            _write_json_atomic(path, table)
+            os.chmod(path, 0o644)
+
+
+QUOTA_PROBE_PROMPT = "Reply with the single word OK."
+QUOTA_PROBE_TIMEOUT_S = 60
+
+
+def _quota_probe_key(family: str) -> str:
+    return f"agy-quota:{family}"
+
+
+def recovered_by_probe(cooldown_dir: str | Path | None, family: str, until: float, probe: Callable[[], Any], *,
+                       now: float | None = None) -> bool:
+    """A window is probed, not only waited out (REQUIREMENTS §8, U666/U337: the subscription comes back before the time the
+    provider named): when the family's window is longer than the ordinary 30 minutes, or carries probe memory (a refusal
+    that named no time, _after_stall), and its quiet interval is over, ONE caller sends the cheapest request (`probe`).  An
+    answer closes the window at once, so the subscription is used again first; a failure keeps it and doubles the interval
+    (up to 4 h), kept in provider_failure_class's backoff memory under the same directory.  A long window with no memory
+    yet (one opened before this) is probed at the first call; a short one with none simply ends."""
+    ts = time.time() if now is None else now
+    if not cooldown_dir or check_cooldown(cooldown_dir, "*", now=ts) > 0:
+        return False
+    root, key = Path(cooldown_dir), _quota_probe_key(family)
+    if until - ts <= DEFAULT_COOLDOWN_S and not pfc.backoff_state(root, key)["next_at"]:
+        return False
+    if not pfc.probe_claim(root, key, now=ts):
+        return False
+    try:
+        probe()
+    except AgyFallbackError:
+        pfc.backoff_failure(root, key, base=pfc.QUOTA_PROBE_BASE_S, cap=pfc.QUOTA_PROBE_MAX_S, now=ts)
+        return False
+    clear_cooldown(cooldown_dir, family)
+    pfc.backoff_success(root, key)
+    return True
+
+
+def _after_stall(probe: Callable[[], Any] | None, cooldown_dir: str | Path | None, family: str,
+                 owner: tuple[int, int] | None) -> None:
+    """A turn that gave no answer in its time fails THIS call only: it says the call was too long or agy slow, not that the
+    family is out (12-06: 30 of 37 print timeouts were neon-high still writing a 24-59k-token answer when the 240 s ran out,
+    each followed by 30 idle minutes of the whole family).  Whether the family itself is stuck is asked (U337): ONE caller
+    sends the cheapest request (`probe`, None when this call is the probe).  An answer leaves the family open; a refusal that
+    recorded no window of its own (quota, auth) opens one that recovered_by_probe asks again from 2 minutes on, doubling."""
+    if probe is None or not cooldown_dir:
+        return
+    root, key = Path(cooldown_dir), _quota_probe_key(family)
+    if not pfc.probe_claim(root, key):
+        return
+    try:
+        probe()
+    except AgyFallbackError:
+        if check_cooldown(cooldown_dir, family) <= 0:
+            record_cooldown(cooldown_dir, family, owner=owner)
+        pfc.backoff_failure(root, key, base=pfc.BUSY_WINDOW_BASE_S, cap=pfc.QUOTA_PROBE_MAX_S)
+        return
+    pfc.backoff_success(root, key)
 
 
 def _cool_for(cat: str, diag: str, cooldown_dir: str | Path | None, family: str,
-              owner: tuple[int, int] | None) -> None:
-    """quota: that family until agy's own `Resets in` time (30 min when it names none); auth: every family 30 min; a turn
-    that timed out: that family 30 min.  Other failures belong to the one request and cool nothing."""
+              owner: tuple[int, int] | None, probe: Callable[[], Any] | None = None) -> None:
+    """The one place a failure becomes a window.  quota: that family until agy's own `Resets in` time (30 min when it names
+    none); auth: every family 30 min; a turn that timed out: nothing until the probe says the family is stuck (_after_stall).
+    Other failures belong to the one request and cool nothing."""
     if cat == "quota":
         record_cooldown(cooldown_dir, family, quota_reset_seconds(diag) or DEFAULT_COOLDOWN_S, owner=owner)
+        if cooldown_dir:        # the first probe is due one interval after the refusal; a probe's own refusal doubles it
+            pfc.backoff_failure(Path(cooldown_dir), _quota_probe_key(family), base=pfc.QUOTA_PROBE_BASE_S,
+                                cap=pfc.QUOTA_PROBE_MAX_S)
     elif cat == "auth":
         record_cooldown(cooldown_dir, "*", owner=owner)
     elif cat == "timeout":
-        record_cooldown(cooldown_dir, family, owner=owner)
+        _after_stall(probe, cooldown_dir, family, owner)
 
 
 def _refuse(diag: str, head: str, other: str, cooldown_dir: str | Path | None, family: str,
-            owner: tuple[int, int] | None) -> None:
-    """A finished agy run that gave no answer: classify it, cool what the class says, and fall back."""
-    cat = _classify_failure_text(diag)
-    _cool_for(cat, diag, cooldown_dir, family, owner)
-    raise AgyFallbackError(other if cat == "subprocess_error" else cat, f"{head} {diag[:240]}")
+            owner: tuple[int, int] | None, rc: int | None = None, *, seconds: float | None = None,
+            probe: Callable[[], Any] | None = None) -> None:
+    """A finished agy run that gave no answer: classify it (with the wall time it took), cool what the class says, fall back."""
+    kind = failure_kind(diag, seconds)
+    cat = _CATEGORY.get(kind, "subprocess_error")
+    _cool_for(cat, diag, cooldown_dir, family, owner, probe)
+    raise AgyFallbackError(other if cat == "subprocess_error" else cat, f"{head} {diag[:240]}", rc, kind)
 
 
 def invoke_agy(
@@ -372,8 +455,10 @@ def invoke_agy(
     timeout: int = DEFAULT_TIMEOUT_S,
     runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
     env: Mapping[str, str] | None = None,
+    probing: bool = False,
 ) -> tuple[str, dict[str, Any]]:
-    """Execute one headless `agy -p --output-format json` call. Returns (response_text, receipt)."""
+    """Execute one headless `agy -p --output-format json` call. Returns (response_text, receipt).  `probing`: this call is
+    the quota probe (recovered_by_probe), so the family's own window does not stop it."""
     e = os.environ if env is None else env
     if not is_enabled(e):
         raise AgyFallbackError("disabled", "MANUAL_LANE_AGY_FIRST is off")
@@ -388,6 +473,11 @@ def invoke_agy(
         cooldown_dir = default_state_dir(binary, e)
     owner = _binary_owner(binary)
     cooldown_until = check_cooldown(cooldown_dir, family)
+    probe = None if probing else lambda: invoke_agy(
+        QUOTA_PROBE_PROMPT, model=model, effort="low", cooldown_dir=cooldown_dir, timeout=QUOTA_PROBE_TIMEOUT_S,
+        runner=runner, env=env, probing=True)
+    if probing or cooldown_until > 0 and recovered_by_probe(cooldown_dir, family, cooldown_until, probe):
+        cooldown_until = 0.0
     if cooldown_until > 0:
         raise AgyFallbackError("cooldown", f"{family} cooling until {int(cooldown_until)}")
 
@@ -443,21 +533,22 @@ def invoke_agy(
                     check=False,
                 )
         except subprocess.TimeoutExpired as exc:
-            # A turn that never ends (agy waiting out a quota or capacity error) must not cost every later call the
-            # same wait: cool the family like a quota refusal.
-            record_cooldown(cooldown_dir, family, owner=owner)
-            raise AgyFallbackError("timeout", f"agy timed out after {timeout_s}s") from exc
+            # A turn that never ends fails this call; _after_stall asks whether the family is stuck (it costs every later call
+            # the same wait) or only this call was too long.
+            _cool_for("timeout", "", cooldown_dir, family, owner, probe)
+            raise AgyFallbackError("timeout", f"agy timed out after {timeout_s}s", kind=pfc.STALL) from exc
         except OSError as exc:
             raise AgyFallbackError("subprocess_error", str(exc)) from exc
 
     elapsed = round(time.monotonic() - started, 3)
     if proc.returncode != 0:
         _refuse(f"{proc.stdout or ''}\n{proc.stderr or ''}".strip(), f"rc={proc.returncode}", "subprocess_error",
-                cooldown_dir, family, owner)
+                cooldown_dir, family, owner, proc.returncode, seconds=elapsed, probe=probe)
     doc = _extract_agy_json(proc.stdout or "", proc.stderr or "")
     status = str(doc.get("status") or "").upper()
     if status != "SUCCESS":
-        _refuse(json.dumps(doc, ensure_ascii=False), f"status={status}", "invalid_output", cooldown_dir, family, owner)
+        _refuse(json.dumps(doc, ensure_ascii=False), f"status={status}", "invalid_output", cooldown_dir, family, owner,
+                seconds=elapsed, probe=probe)
 
     response = doc.get("response")
     if not isinstance(response, str) or not response.strip():
@@ -626,6 +717,7 @@ def run_text_cli(
     ap.add_argument("--max-tokens", type=int, default=16000)
     ap.add_argument("--journal-dir")
     ap.add_argument("--logical-id")
+    ap.add_argument("--source", help="JSON: where this request came from (task, call, cid); relayed into the record, never read")
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_S)
     args = ap.parse_args(argv)
 
@@ -633,6 +725,8 @@ def run_text_cli(
     out_path = Path(args.out_json)
     journal_dir = Path(args.journal_dir) if args.journal_dir else None
     terminal_path = (journal_dir / f"{args.logical_id}.terminal.json") if (journal_dir and args.logical_id) else None
+    failure_path = Path(f"{out_path}.agy-failure.json")      # this run's reason, never an earlier run's
+    failure_path.unlink(missing_ok=True)
 
     for candidate in (terminal_path, out_path):
         if candidate is None:
@@ -661,6 +755,11 @@ def run_text_cli(
         )
     except AgyFallbackError as exc:
         print(f"AGY_FALLBACK_TO_CPA: {exc.category} {exc.detail}", file=sys.stderr, flush=True)
+        # The reason survives the process: the CPA client that runs next carries it into the answer (cpa_text.py), so the
+        # call's record says why Antigravity gave nothing (a spent quota looks like a 2-second failure otherwise).
+        with contextlib.suppress(OSError):
+            _write_json_atomic(failure_path, {"category": exc.category, "kind": exc.kind or failure_kind(exc.detail), "rc": exc.rc,
+                                              "detail": exc.detail[:200], "at": round(time.time())})
         return 1
 
     payload = {
@@ -691,6 +790,7 @@ def run_text_cli(
         "transport": "agy_cli",
         "agy_model": receipt["agy_model"],
         "agy_conversation_id": receipt["agy_conversation_id"],
+        **({"source": json.loads(args.source)} if args.source else {}),
     }
     if terminal_path is not None:
         # The CPA journal directory is root's; the lane user may not write there, and out_json alone is the answer.

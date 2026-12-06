@@ -122,7 +122,8 @@ def main(argv):
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(cut_video), "-vn", "-ac", "1",
                     "-ar", "16000", "-b:a", "64k", str(audio)], check=True)
     input_sha = hashlib.sha256(audio.read_bytes()).hexdigest()
-    sys.path.insert(0, os.environ[REPO_ENV])
+    if os.environ[REPO_ENV] not in sys.path:     # once per process, not once per call
+        sys.path.insert(0, os.environ[REPO_ENV])
     for name in ("moss", "mai"):
         if name in providers:
             record(name, provider_call(name), audio, outdir, duration_ms, input_sha)

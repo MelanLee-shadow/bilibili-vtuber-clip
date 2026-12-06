@@ -50,7 +50,7 @@ if TYPE_CHECKING:
 FROM_STEP_3 = ("boundary", "dedupe", "cut")       # the steps whose records and products the successor takes over
 COPIED = ("boundary", "dedup", "cut", "asr", compilation.WORK_DIR, compilation.MANIFEST_FILE)      # X's local files it needs
 STATUS_KEYS = ("status", "superseded_by", "superseded")      # what X is as a candidate, not as a cut
-NOT_CARRIED = ("review", "rewind", "revisions", "manual_import", "reviewed_tags", "imported", "upload", "steps")
+NOT_CARRIED = ("review", "rewind", "revisions", "cover_retry", "manual_import", "reviewed_tags", "imported", "upload", "steps")
 COPY_CUT_TIMEOUT_S = 1800
 
 
@@ -175,22 +175,23 @@ def title_online(clip_dir: Path, state: ClipState, edited: str | None = None) ->
     (upload/online.json).  A revision redoes the subtitles, the speakers, the picture; the title a published manuscript
     has is changed by its own road (the title edit and its receipt), and the same-BV repair refuses a second revision
     that arrives with another title .
-    None for a clip that is not such a successor, or when no predecessor's record can be read."""
+    None for a clip that is not such a successor, or when no predecessor went online (none has upload/online.json).
+    A record that is there and cannot be read stops the step (InputUnreadable): an older title is never taken for it."""
+    from .input_guard import InputUnreadable, optional_json
+
     task = clip_dir.parent.parent
     origin = state.data.get("revised_from")
     if edited and isinstance(origin, dict) and origin.get("cid"):
         return edited
     while isinstance(origin, dict) and origin.get("cid"):
-        try:
-            title = json.loads((task / "clips" / str(origin["cid"]) / "upload/online.json").read_text(encoding="utf-8")).get("title")
-            if isinstance(title, str) and title.strip():
-                return title.strip()
-        except (OSError, ValueError):
-            pass
+        online = optional_json(task / "clips" / str(origin["cid"]) / "upload/online.json", f"前身片 {origin['cid']} 的线上记录")
+        title = online.get("title") if isinstance(online, dict) else None
+        if isinstance(title, str) and title.strip():
+            return title.strip()
         try:
             origin = ClipState.load(task / "state" / f"{origin['cid']}.json").data.get("revised_from")
-        except (OSError, ValueError, StateError):
-            return None
+        except (OSError, ValueError, StateError) as exc:
+            raise InputUnreadable(f"前身片 {origin['cid']} 的状态", exc) from exc
     return None
 
 

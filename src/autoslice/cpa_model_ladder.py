@@ -17,6 +17,13 @@ import sys
 from collections.abc import Callable, Iterator, Mapping
 from typing import TYPE_CHECKING
 
+# Defined in provider_failure_class so the lane reads it without the LLM client.  scripts/llm_via_cpa.sh also runs
+# this file directly (no package; its own directory is on sys.path), so both import forms are needed.
+if __package__:
+    from .provider_failure_class import QUOTA_REFUSAL_CODES
+else:
+    from provider_failure_class import QUOTA_REFUSAL_CODES
+
 if TYPE_CHECKING:
     from .llm_client import LlmCall, LlmCallError, LlmConfig
 
@@ -35,14 +42,6 @@ RAW_AV_UNSUPPORTED_MODELS = frozenset(
 )
 DEFAULT_CPA_ATTEMPT_TIMEOUT_SECONDS = 150
 
-QUOTA_REFUSAL_CODES = frozenset({
-    "organization_spend_limit_exceeded",
-    "insufficient_quota",
-    "insufficient_user_quota",
-    "credit_balance_exhausted",
-    "billing_hard_limit_reached",
-    "usage_limit_reached",
-})
 QUOTA_REFUSAL_TYPES = frozenset({
     "insufficient_quota",
     "usage_limit_reached",

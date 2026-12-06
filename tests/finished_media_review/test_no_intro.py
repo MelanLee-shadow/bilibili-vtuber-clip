@@ -37,14 +37,18 @@ def test_any_other_receipt_without_a_positive_offset_is_refused(tmp_path, receip
 def test_a_no_intro_receipt_on_a_channel_whose_intro_is_on_fails_the_roster_check(monkeypatch):
     # a channel whose manifest is enabled: a clip that went out without its intro is not finished
     from src.autoslice import branding_intro
+    from src.autoslice.profile import branding_intro as branding_intro_home
 
     monkeypatch.setattr(branding_intro, "load_branding_intro_policy", lambda path: {"enabled": True, "intros": []})
+    monkeypatch.setattr(branding_intro_home, "load_branding_intro_policy", branding_intro.load_branding_intro_policy)  # 搬走的读者在新家
     problems = checks.intro_problems(NO_INTRO, video_duration_ms=None)
     assert "BRANDING_INTRO_BINDING_NOT_PREPENDED" in problems
 
 
 def test_a_channel_with_its_intro_off_has_no_roster_problem(monkeypatch):
     from src.autoslice import branding_intro
+    from src.autoslice.profile import branding_intro as branding_intro_home
 
     monkeypatch.setattr(branding_intro, "load_branding_intro_policy", lambda path: None)
+    monkeypatch.setattr(branding_intro_home, "load_branding_intro_policy", branding_intro.load_branding_intro_policy)  # 搬走的读者在新家
     assert checks.intro_problems(NO_INTRO, video_duration_ms=None) == []

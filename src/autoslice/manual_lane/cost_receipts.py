@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonMap, JsonObject, JsonValue
+    from src.autoslice.base.cpa_gemini_client import JsonMap, JsonObject, JsonValue
     from .adapters import Remote
 
 

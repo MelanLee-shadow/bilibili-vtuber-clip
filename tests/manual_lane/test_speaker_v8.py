@@ -11,9 +11,9 @@ from fakes import SESSION, FakeRemote, IdCpa, make_ctx, screen_remote, srt
 from src.autoslice.manual_lane import speaker_v8 as sv
 from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane.adapters import RemoteResult
+from src.autoslice.manual_lane.layout import layout
 
 RD = "/r/clip"
-WORKDIR = f"{si.SPEAKER_V8_ROOT}/clip"   # the layout's per-clip v8 workspace (make_ctx: cid "clip")
 
 
 def _row(uid, host, guest=0.0, ok=True):
@@ -43,7 +43,7 @@ def _linked_ctx(tmp_path, pred_rows, *, remote_ok=True):
         return RemoteResult(0, "", "")
     remote = FakeRemote(on_script=script)
     if pred_rows is not None:
-        remote.files[f"{WORKDIR}/out/pred.json"] = json.dumps({"predictions": pred_rows}, ensure_ascii=False).encode()
+        remote.files[f"{layout().speaker_v8_root}/clip/out/pred.json"] = json.dumps({"predictions": pred_rows}, ensure_ascii=False).encode()
     session = dict(SESSION, participants=[["李豆沙", "小李"], ["雾深Girimi", "雾深"]])
     ctx = make_ctx(tmp_path, remote=remote, cpa=IdCpa([]), session=session, bcut_text=srt(3, step=2.0))
     (ctx.clip_dir / "asr").mkdir(parents=True, exist_ok=True)

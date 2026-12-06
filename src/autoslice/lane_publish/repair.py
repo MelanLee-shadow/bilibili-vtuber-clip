@@ -22,6 +22,7 @@ from typing import Any
 
 from src.autoslice.manual_lane import receipt_chain
 from src.autoslice.upload_description import with_source_line, without_source_line
+from src.autoslice.publication_authority_store import same_binding, same_file
 
 from . import authority, bili, manifest, registry
 from .common import FAILED, GATE, NOT_YET, OK, REFUSED, Config, Publish, Refused, bind, drift, now, read_json, sha256, write_json
@@ -80,10 +81,10 @@ def plan(kind: str, *, manifest_path: Path, bvid: str, out: Path, journal: Path,
         chain = receipt_chain.resolve((rows[0].get("publication_reconciliation") or {}).get("authority"))
     except receipt_chain.ReceiptChainError as exc:
         raise Refused(GATE, f"{bvid} 的回执链走不通：{exc}") from exc
-    if str(chain.first_receipt) != str(auth["source_publication"]["path"]):
+    if not same_binding(bind(chain.first_receipt), auth["source_publication"]):
         raise Refused(GATE, "授权所依据的首发回执不是登记行回执链上的那一份")
     before_done = chain.predecessor_completed
-    if (str(before_done) if before_done else None) != (str(predecessor.absolute()) if predecessor else None):
+    if not same_file(before_done, predecessor):
         raise Refused(GATE, f"上一次换视频的完成回执是 {before_done}，这次给的是 {predecessor}：按最新的那次接着改")
     config = Config.load()
     creator = bili.SESSION(config).archive_view(bvid)

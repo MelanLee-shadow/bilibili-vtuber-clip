@@ -232,7 +232,15 @@ def collage(run, route, host, note, main_emote, blur, family):
                         **({"clean_crop": host["clean_used"]} if host.get("clean_used") else {})}
     spec = {"id": route, "frame": picture, "crop": [0, 0, FRAME_W], "saturation": 1.0,
             "composition": f"collab_{family}", **run.column.text(route, run.lines),
-            "face": face_map[run.host_name], "keep": measured, "free_text_zones": True}
+            "face": face_map[run.host_name], "keep": measured, "free_text_zones": True,
+            "background_face_coverage": "collage-source-and-layers"}
+    if host["kind"] != "frame":
+        from cover_side import register_background_faces
+        source = {"frame": run.frame}
+        register_background_faces(run.job, run.frame, source, getattr(run, "_background_face", None))
+        spec["live_faces"] = source.get("live_faces", [])
+        spec["keep"].extend(spec["live_faces"])
+        spec["unverified_face_regions"] = source.get("unverified_face_regions", [])
     spec["lines"] = anchor(spec["lines"], run.speakers, face_map, run.host_name)
     note += "；嘉宾用素材包的官方图：" + "、".join(guests)
     note += "；从左到右 " + "、".join(sorted(face_map, key=lambda name: sum(face_map[name][::2])))
@@ -269,7 +277,7 @@ def body_layer(run, person, center, face_height, layer_height=840, *, side_bound
 def body_cover(run, route, host, note, main_emote):
     from cover_compose import layouts
     from cover_face_crop import frame_face
-    from cover_side import frame_window
+    from cover_side import frame_window, protect_live_background
     if any(g.get("portrait_only") or g.get("kind") in ("avatar", "face") for g in run.pack):
         return run.fail(route, "GUESTS_DO_NOT_FIT:BODY_REQUIRED")
     if len(run.pack) > 2:
@@ -286,11 +294,14 @@ def body_cover(run, route, host, note, main_emote):
             return run.fail(route, "HEAD_TOP_UNMEASURED")
         guest_punch = bool(run.speakers and run.speakers[-1] in [g["name"] for g in run.pack])
         framing = dict(template["framing"], face_frac=.43 if template["text"]=="top" else .28, face_x_frac=.36 if guest_punch else .5, face_top_frac=.58 if template["text"]=="top" else .1)
+        if template.get("_recrop"):
+            framing.update(face_frac=template["framing"]["face_frac"], face_top_frac=template["framing"]["face_top_frac"])
         made, why = layouts.window(face, top, [], framing, chin_margin_frac=run.rules["frame_chin_margin_frac"])
         if not made:
             return run.fail(route, why)
         crop = frame_window(source, made["crop"], face, top, run.rules)
         source["crop"] = crop
+        protect_live_background(run, source)
         hf = frame_face(face, crop)
         if host.get("clean_rects"):
             # Keep the original host pixels inside the verified strip; extend only its outer edges
@@ -311,6 +322,7 @@ def body_cover(run, route, host, note, main_emote):
         host_ref = {"kind":"picture", "src":source["frame"], "face":face}
     else:
         source["crop"] = [0,0,FRAME_W]
+        protect_live_background(run, source)
         sticker, hf = body_layer(run, host, FRAME_W//2, 300, 840)
         figures.append(sticker)
         host_ref = {"kind":"layer", "src":host["src"], "crop":sticker["crop"], "face":host["face"]}
@@ -342,7 +354,8 @@ def body_cover(run, route, host, note, main_emote):
     run.plans[route] = {"row":ordered, "crop":source["crop"], "layout":"bodies",
                         **({"clean_crop":host["clean_rects"][0]} if host.get("clean_rects") else {})}
     spec = {**source, "id":route, "stickers":figures, "subdue_frame":False, "composition":"collab_bodies",
-            **run.column.text(route,run.lines), "face":hf, "keep":measured, "free_text_zones":True}
+            **run.column.text(route,run.lines), "face":hf, "keep":measured, "free_text_zones":True,
+            "background_face_coverage":"clean-source-and-layers"}
     spec["lines"] = anchor(spec["lines"],run.speakers,{n:faces[n] for n in ordered},run.host_name)
     run.specs.append((route,spec,note+"；嘉宾用素材包的官方图；从左到右 "+"、".join(ordered),main_emote,host_ref,measured))
 
