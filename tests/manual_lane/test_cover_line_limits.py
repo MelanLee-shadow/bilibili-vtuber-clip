@@ -49,7 +49,9 @@ def test_the_overflow_sentence_names_the_line_and_its_limit_and_is_empty_when_al
 def test_a_too_long_line_does_not_throw_out_the_rounds_titles_and_only_that_line_is_mended(tmp_path):
     """11-24 178410: a cover line one character over the limit failed all eight titles of the round, twice.  Now the
     line over the cap is mended in the title half (the other line kept), and nothing is shortened at the renderer."""
-    mended = json.dumps({"cover_lines": ["情境", "九个字的笑点行啊啊"]}, ensure_ascii=False)
+    mended = json.dumps({"cover_lines": ["情境", "九个字的笑点行啊啊"], "column_rows": [
+        {"text": "情境", "punch": False}, {"text": "九个字的", "punch": True},
+        {"text": "笑点行", "punch": True}, {"text": "啊啊", "punch": True}]}, ensure_ascii=False)
     ctx, cpa, _ = _ctx(tmp_path, [_answer(["情境", "这是十个字的笑点行啊"]), mended], frames={"chosen": None, "checked": []})
     out = si.step6_title_cover(ctx)
     assert out.ok, (out.reason, out.note)

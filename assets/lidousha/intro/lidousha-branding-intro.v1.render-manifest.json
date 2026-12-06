@@ -27,7 +27,7 @@
         4100
       ],
       "source_date": "2026-07-16",
-      "source_id": "solo-20260716-210002-zero-tail-4100-avatar-clean-selected-z1",
+      "source_id": "solo-24070725-745424-zero-tail-4100-avatar-clean-selected-z1",
       "source_interval_ms": [
         2230,
         4100
@@ -55,7 +55,7 @@
         "bcut+reviewer_exact_text+zero_tail_4100",
         "jianying+reviewer_exact_text+zero_tail_4100"
       ],
-      "utterance_id": "solo-20260716-210002-zero-tail-4100-avatar-clean-selected-z1:u00001",
+      "utterance_id": "solo-24070725-745424-zero-tail-4100-avatar-clean-selected-z1:u00001",
       "verification_evidence": {
         "evidence": [
           {
@@ -111,7 +111,7 @@
         1440
       ],
       "source_date": "2026-07-10",
-      "source_id": "solo-20260710-190017-budui-full-frame",
+      "source_id": "solo-24070211-715444-budui-full-frame",
       "source_interval_ms": [
         1100,
         1495
@@ -133,7 +133,7 @@
         "bcut",
         "jianying"
       ],
-      "utterance_id": "solo-20260710-190017-budui-full-frame:u00001",
+      "utterance_id": "solo-24070211-715444-budui-full-frame:u00001",
       "verification_evidence": {
         "evidence": [
           {
@@ -189,7 +189,7 @@
         12420
       ],
       "source_date": "2026-07-16",
-      "source_id": "solo-20260716-210002-zero-tail-4100-avatar-clean-selected-z1",
+      "source_id": "solo-24070725-745424-zero-tail-4100-avatar-clean-selected-z1",
       "source_interval_ms": [
         9630,
         12440
@@ -217,7 +217,7 @@
         "bcut+reviewer_exact_text+zero_tail_4100",
         "jianying+reviewer_exact_text+zero_tail_4100"
       ],
-      "utterance_id": "solo-20260716-210002-zero-tail-4100-avatar-clean-selected-z1:u00002",
+      "utterance_id": "solo-24070725-745424-zero-tail-4100-avatar-clean-selected-z1:u00002",
       "verification_evidence": {
         "evidence": [
           {

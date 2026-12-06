@@ -35,6 +35,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from src.autoslice.channel_profile import load_channel_profile
+from src.autoslice import crawl_degradation
 
 CHANNEL_PROFILE = load_channel_profile(REPO_ROOT)
 
@@ -276,12 +277,10 @@ def validate_timely_terms_payload(payload: object) -> dict[str, object]:
     """Validate and normalize one manually curated, source-backed snapshot."""
 
     document = _require_exact_fields(
-        payload,
-        required=frozenset(
-            {"schema_version", "generated_at", "expires_at", "status", "terms"}
-        ),
-        label="snapshot",
+        payload, required=frozenset({"schema_version", "generated_at", "expires_at", "status", "terms"}),
+        optional=frozenset({"degraded"}), label="snapshot",
     )
+    degraded = crawl_degradation.validate(document.get("degraded"), error=TimelyTermsValidationError)
     if document["schema_version"] != TIMELY_TERMS_SCHEMA:
         raise TimelyTermsValidationError("snapshot schema_version is unsupported")
     if document["status"] != "fresh":
@@ -401,6 +400,7 @@ def validate_timely_terms_payload(payload: object) -> dict[str, object]:
         "expires_at": str(document["expires_at"]),
         "status": "fresh",
         "terms": terms,
+        **({"degraded": degraded} if degraded else {}),
     }
 
 

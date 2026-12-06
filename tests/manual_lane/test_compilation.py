@@ -89,10 +89,10 @@ def _rows(selection):
 # discover joined three groups whose members share lines (members' own first/last cue, broadcast order);
 # every one stopped on COMPILATION_OVERLAP and stayed stopped, since the grouping answer is kept and reused
 @pytest.mark.parametrize("cues,members,union", [
-    (647, [(269, 294), (277, 308)], (269, 308)),                     # 12-00-37: semantictalk_895910_977680_12021200_m
-    (647, [(455, 564), (545, 630)], (455, 630)),                     # 12-00-37: semantictalk_1533470_1748520_12021200_m
+    (647, [(269, 294), (277, 308)], (269, 308)),                     # 51-56-24: semantictalk_095910_977680_12021200_m
+    (647, [(455, 564), (545, 630)], (455, 630)),                     # 51-56-24: semantictalk_0533470_1748520_12021200_m
     (647, [(455, 564), (545, 630), (574, 647)], (455, 647)),         # the same, with its third member (now within 10 min)
-    (728, [(325, 435), (401, 501)], (325, 501)),                     # 13-00-46: semantictalk_926880_1175880_12021300_m
+    (728, [(325, 435), (401, 501)], (325, 501)),                     # 53-58-21: semantictalk_026880_1175880_12021300_m
 ])
 def test_members_that_share_lines_are_cut_once_as_their_union(cues, members, union):
     chosen = comp.parse_selection(_answer(*[(1, a, b) for a, b in members]), [_cues(cues)])
@@ -551,7 +551,7 @@ def test_a_trim_clip_is_initialised_and_taken_by_steps_one_zero_and_two(tmp_path
 
 # ----- the segment encodes take the media host's encode gate -----------------------------------------------------------------
 def test_build_media_cuts_inside_the_host_encode_gate(monkeypatch):
-    monkeypatch.setattr(parallel, "limit", lambda name: 2 if name == source_read.HOST_ENCODE else 1)
+    monkeypatch.setattr(parallel, "fixed_limit", lambda name: 2 if name == source_read.HOST_ENCODE else 1)
     meter, cuts = {"now": 0, "peak": 0}, [comp.PieceCut("rec-a.flv", f"{SOURCES}/rec-a.flv", 1000, 11_000)]
     lock, both_in, third_in, release = threading.Lock(), threading.Event(), threading.Event(), threading.Event()
     remotes = []

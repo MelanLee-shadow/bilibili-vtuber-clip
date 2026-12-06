@@ -29,6 +29,7 @@ from . import (
     speaker_v8,
     step4_other_voices as ov,
 )
+from .input_guard import optional_json
 from .lane_rules import rules
 from .watch_speaker_display import adopt_video as _adopt_video, apply_watch_display, confirmed_solo
 from .screen_subtitle_display import (
@@ -90,7 +91,6 @@ def _reviewer_speaker_rows(ctx: Ctx) -> list[speaker_v8.MaintainerSpeakerLabel]:
             for k, v in labels.items() if str(k).startswith(cid + ":") and "speaker" in v]
 
 
-SPEAKER_V8_ROOT = layout().speaker_v8_root   # per-clip v8 workspaces on the media host (one directory per clip)
 # the frozen v8 workspace (code, classifier, CAM++ venv and model, scorer), handed to the shell tools by name; a linked
 # clip's voiceprint runs take session_voices.v8_env instead (the frozen v8, or its session's classifier)
 SPEAKER_V8_ENV = session_voices.env_line(layout().speaker_v8)
@@ -142,7 +142,7 @@ def voice_chunks(ctx: Ctx, bcut: Sequence[SrtCue]) -> tuple[dict[int, list[speak
         units_local.write_text(json.dumps(units_doc, ensure_ascii=False), encoding="utf-8")
         ctx.adapters.remote.put(units_local, f"{rd}/speaker/chunks-units.json")
         ctx.adapters.remote.put(SPEAKER_V8_SCRIPT, f"{rd}/speaker/speaker_v8_run.sh")
-        workdir = f"{SPEAKER_V8_ROOT}/{cid}-chunks"
+        workdir = f"{layout().speaker_v8_root}/{cid}-chunks"
         res = _run_remote(ctx, "s3-speaker-chunks",
                           f"{env}bash {rd}/speaker/speaker_v8_run.sh {cid} {rd}/cut/cut.mp4 "
                           f"{workdir} {rd}/speaker/chunks-units.json\n", timeout=3600)
@@ -218,7 +218,7 @@ def _v8_predictions(ctx: Ctx) -> tuple[Sequence[speaker_v8.SpeakerChunk], Mappin
     units_local.write_text(json.dumps({"units": units}, ensure_ascii=False), encoding="utf-8")
     ctx.adapters.remote.put(units_local, f"{rd}/speaker/units.json")
     ctx.adapters.remote.put(SPEAKER_V8_SCRIPT, f"{rd}/speaker/speaker_v8_run.sh")
-    workdir = f"{SPEAKER_V8_ROOT}/{cid}"
+    workdir = f"{layout().speaker_v8_root}/{cid}"
     body = (f"{env}bash {rd}/speaker/speaker_v8_run.sh {cid} {rd}/cut/cut.mp4 {workdir} "
             f"{rd}/speaker/units.json\n")
     res = _run_remote(ctx, "s4-speaker-v8", body, timeout=3600)
@@ -251,11 +251,7 @@ def _inclip_audio_sha(ctx: Ctx) -> str | None:
 
 def _inclip_witness(ctx: Ctx) -> tuple[speaker_inclip.AnonymousTrack | None, str | None]:
     """Read only the whole-clip MOSS witness and bind it to this cut's audio and clock."""
-    path = ctx.clip_dir / "witness/moss.json"
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None, None
+    doc = optional_json(ctx.clip_dir / "witness/moss.json", "整片 MOSS 分人证据 witness/moss.json")
     if not isinstance(doc, dict) or doc.get("status") != "OK":
         return None, None
     expected = doc.get("input_sha256")
@@ -560,7 +556,7 @@ def _moss_voiceprint_names(ctx: Ctx, segs: Sequence[speaker_v8.EngineSegment]) -
         for local, name in ((units_local, "moss-units.json"), (index_local, "moss-index.json"),
                             (SPEAKER_CLUSTER_SCRIPT, "speaker_cluster_cos.sh")):
             ctx.adapters.remote.put(local, f"{rd}/speaker/{name}")
-        workdir = f"{SPEAKER_V8_ROOT}/{cid}-moss"
+        workdir = f"{layout().speaker_v8_root}/{cid}-moss"
         res = _run_remote(ctx, "s4-moss-voiceprint",
                           f"{SPEAKER_V8_ENV}bash {rd}/speaker/speaker_cluster_cos.sh {cid} {rd}/cut/cut.mp4 "
                           f"{workdir} {rd}/speaker/moss-units.json {rd}/speaker/moss-index.json\n", timeout=3600)
@@ -619,11 +615,7 @@ def _witness_clusters(ctx: Ctx, final_cues: Sequence[SrtCue], cues: Sequence[spe
     if speaker_v8.people(ctx.session) > 2:     # the count the thresholds use: an unnamed guest (连线) is a person too
         cl.many_people = speaker_v8.people(ctx.session)
     for name in ("moss", "mai"):
-        path = _local(ctx, f"witness/{name}.json")
-        try:
-            doc = cast(WitnessDocument, json.loads(path.read_text(encoding="utf-8")))
-        except (OSError, ValueError):
-            continue
+        doc = cast(WitnessDocument, optional_json(_local(ctx, f"witness/{name}.json"), f"分人证据 witness/{name}.json") or {})
         segs = [s for s in doc.get("segments") or [] if s.get("speaker")] if doc.get("status") == "OK" else []
         if not segs:
             continue
@@ -1039,7 +1031,7 @@ def _speaker_video_review(ctx: Ctx, final_cues: Sequence[SrtCue], decided: Seque
         took = _adopt_video(fused[i], answer, plain_text_of(final_cues[i]["text"]), frames.get(i, []))
         said = str((answer or {}).get("speaker") or "").strip()
         changed += int(took["speaker"] != fused[i]["speaker"])
-        unsure += int(took["how"] == "拿不准，按嘉宾色")
+        unsure += int(took["how"].startswith("拿不准"))
         refused += int("refused" in took)
         by_screen += int(took["how"] == "画面字幕")
         fused[i]["speaker_acoustic"] = fused[i]["speaker"]
@@ -1050,8 +1042,8 @@ def _speaker_video_review(ctx: Ctx, final_cues: Sequence[SrtCue], decided: Seque
         fused[i]["speaker_cpa_reason"] = str((answer or {}).get("reason") or "")[:120]
         if "refused" in took:
             fused[i]["speaker_cpa_refused"] = took["refused"]
-        if fused[i].get("unshown") and took["speaker"] == speaker_v8.HOST:      # which of the unshown words are hers
-            fused[i]["unshown"] = ov.host_part(str(fused[i]["unshown"]), (answer or {}).get("host_part"))
+        if "unshown" in took or (fused[i].get("unshown") and took["speaker"] == speaker_v8.HOST):   # which of the unshown words are hers; on a tie, the ones the review's quote does not reach
+            fused[i]["unshown"] = took.get("unshown") or ov.host_part(str(fused[i]["unshown"]), (answer or {}).get("host_part"))
         if (answer or {}).get("split"):   # no engine hears a change inside a cue here: the existing rule cuts nowhere
             fused[i]["split_refused"] = "标签引擎在本句里没有换人时刻"
     process.append(f"CPA 逐句复核 {len(asked)} 句（声纹 + 被看视频画面字幕）：改动 {changed} 句，其中凭画面字幕 {by_screen} 句；"
@@ -1107,11 +1099,9 @@ GUESTS_HEARD_MODE = "guests_heard_v8"
 def guests_heard(ctx: Ctx) -> dict[str, object] | None:
     """Step 3's voiceprint answer (subs/voices.json) when it says, past lane_rules other_voices guests_min_share or
     guests_min_run, that people other than the host talk in a clip of a session that names no guest; else None.
-    U453 : such a clip was labelled all host, guests' lines and all."""
-    path = ctx.clip_dir / "subs/voices.json"
-    try:
-        heard = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    U453 : such a clip was labelled all host.  No file (an import): None; unreadable stops the step."""
+    heard = optional_json(ctx.clip_dir / "subs/voices.json", "第 3 步的声纹结论 subs/voices.json")
+    if not isinstance(heard, dict):
         return None
     cfg = rules("other_voices")
     share, run = heard.get("share"), heard.get("longest_run")

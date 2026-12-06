@@ -13,6 +13,9 @@ be good without quoting the transcript; word overlap cannot decide that.
 The ranking is advice, not a gate on the step: when it cannot be had (the call fails, or the answer never fits the
 contract) the round falls back to the model's own order, and says so.  A round with a single passing candidate has
 nothing to rank and is not asked.
+
+The lean chain does not ask: its writer ranks its own candidates in the answer that wrote them (`WriterPick`), and the
+ranking below takes that order and those grades, the blind read's rejections and everything after it unchanged.
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from . import channel, text_overlap
 from .runner import Ctx
@@ -30,6 +33,7 @@ if TYPE_CHECKING:
     from .state import CpaEvent
 
 PICK_PURPOSE = "title-pick"
+MISSED_GRADE = "还可以"       # the grade of a candidate the lean writer left out of its ranking (rank_round)
 # How the owner is called in the title skill's section 4 table of forms of address (the 称呼表): a title that ends on one
 # of these followed by words of the editor's own is the failure the owner rejects.
 EDITOR_NICKNAMES = tuple(str(n) for n in channel.text()["editor_nicknames"])   # what the editor, not she, calls her
@@ -81,6 +85,50 @@ class RoundPick:
     items: dict[int, PickItem] = field(default_factory=dict)
     call: PickCall | None = None        # None: no ranking was asked (fewer than two passing candidates)
     top_is_bad: bool = False            # the first-ranked candidate is predicted to be rejected
+
+
+def pick_rules() -> str:
+    """The ranking rules of prompts/title_pick.md (from 整体选择 up to the answer format) as they stand there: the lean
+    chain's writer ranks by the same text, so there is one definition of the owner's taste."""
+    return channel.prompt_section("title_pick.md", "## 整体选择", "只输出一个 JSON")
+
+
+@dataclass(frozen=True)
+class WriterPick:
+    """The ranking the lean chain's writer gave in the answer that wrote the candidates (prompts/title_lean_writer.md):
+    `order` is its `pick_order` and `picks` its `picks`, by label (o<k> the k-th draft of the answer, p<k> its polish);
+    `labels` says which label each candidate of the round carries."""
+    call_id: str                           # the writer's call
+    labels: Mapping[int, str]              # candidate index -> label
+    order: object                          # the answer's pick_order (a list of labels when it gave one)
+    picks: Mapping[str, object]
+
+
+def _writer_answer(writer: WriterPick, active_ids: Sequence[int]) -> tuple[dict[str, Any] | None, str]:
+    """The writer's ranking of the candidates in `active_ids`, in the shape of the ranking call's answer (title_pick.md):
+    (answer, "") or (None, why it gave none).  A candidate its pick_order does not list goes behind the listed ones in the
+    round's order, graded MISSED_GRADE and said so; one listed without a grade is graded the same."""
+    if not isinstance(writer.order, list):
+        return None, "写手的答案没有 pick_order 列表"
+    place: dict[str, int] = {}
+    for label in writer.order:
+        if isinstance(label, str) and label not in place:
+            place[label] = len(place)
+    labels = [writer.labels.get(i, "") for i in active_ids]
+    ranked = sorted(range(len(active_ids)), key=lambda k: (place.get(labels[k], len(place)), k))
+    predicted: list[dict[str, Any]] = []
+    for k, label in enumerate(labels):
+        item = writer.picks.get(label)
+        item = item if isinstance(item, Mapping) else {}
+        grade = str(item.get("grade") or "").strip()
+        if label not in place:
+            grade, why = MISSED_GRADE, "未被写手排到（它的 pick_order 没列这一条）"
+        elif not grade:
+            grade, why = MISSED_GRADE, "写手没有给这一条评级"
+        else:
+            why = str(item.get("why") or "")
+        predicted.append({"index": k, "grade": grade, "why": why, "research": item.get("research")})
+    return {"order": ranked, "predicted": predicted}, ""
 
 
 def last_clause(body: str) -> str:
@@ -194,14 +242,17 @@ def _landing_tag(landings: Sequence[object] | None, i: int) -> str:
 def rank_round(ctx: Ctx, call_id: str, basis: PickBasis, *, titles: Sequence[str], bodies: Sequence[str],
                passing: Sequence[bool], model_order: Sequence[int], cpa_calls: list[CpaEvent],
                blind_read: Mapping[int, Mapping[str, object]] | None = None,
-               landings: Sequence[object] | None = None, family_ids: Sequence[int] | None = None) -> RoundPick:
+               landings: Sequence[object] | None = None, family_ids: Sequence[int] | None = None,
+               writer_pick: WriterPick | None = None) -> RoundPick:
     """Order one round's candidates.  `titles`/`bodies` are each candidate's whole title and its body (after the prefix),
     `passing` whether it passed the deterministic checks, `model_order` the model's own order (its recommendation first).
     When Step 6C blind-read verdicts are supplied, unreadable (`REJECT`) candidates are eliminated behind surviving ones
     (unless all are rejected). `DOWNRANK` is shown to the editor as advice, not imposed after the editor ranks.
     `landings` is
     each candidate's `landing` (the 1-based number of the clip's landing it is written on); the ranking sees it, so it
-    can put the candidates on the clip's first (biggest) landing first."""
+    can put the candidates on the clip's first (biggest) landing first.  `writer_pick`: the lean chain's writer already
+    ranked its candidates (WriterPick); no ranking call is made and its order and grades stand in for the answer (an
+    answer without a pick_order falls back to the model's own order like a failed call)."""
     ranked_ids = [i for i in range(len(titles)) if passing[i]]
     model_ranked = [i for i in model_order if passing[i]]
     rest = [i for i in model_order if not passing[i]]
@@ -218,15 +269,19 @@ def rank_round(ctx: Ctx, call_id: str, basis: PickBasis, *, titles: Sequence[str
     n = len(active_ids)
     transcript_context = f"\n全片带说话人字幕（用于核对主看点、真实回应与情绪张力，不按句式淘汰）：\n{basis.transcript}" if basis.transcript else ""
     blind_read_context = _blind_read_block(active_ids, blind_read)
-    groups = {i: f"〔同稿组{family_ids[i] + 1}〕" if family_ids is not None else "" for i in active_ids}
-    prompt = _render("title_pick.md", corpus=basis.corpus, main_line=basis.main_line, punchline=basis.punchline,
-                     circle_context=f"\n{basis.circle}" if basis.circle else "",
-                     transcript_context=transcript_context,
-                     blind_read_context=blind_read_context,
-                     candidates="\n".join(f"{k} {_landing_tag(landings, i)}{groups[i]}{titles[i]}" for k, i in enumerate(active_ids)))
-    answer, reason = ask_json(ctx, call_id, prompt, purpose=PICK_PURPOSE, shape="TITLE_PICK_SHAPE", cpa_calls=cpa_calls,
-                              goes_on=True,
-                              problem=lambda value: answer_problem(value, n), unparseable="TITLE_PICK_UNPARSEABLE")
+    if writer_pick is not None:
+        call_id = writer_pick.call_id
+        answer, reason = _writer_answer(writer_pick, active_ids)
+    else:
+        groups = {i: f"〔同稿组{family_ids[i] + 1}〕" if family_ids is not None else "" for i in active_ids}
+        prompt = _render("title_pick.md", corpus=basis.corpus, main_line=basis.main_line, punchline=basis.punchline,
+                         circle_context=f"\n{basis.circle}" if basis.circle else "",
+                         transcript_context=transcript_context,
+                         blind_read_context=blind_read_context,
+                         candidates="\n".join(f"{k} {_landing_tag(landings, i)}{groups[i]}{titles[i]}" for k, i in enumerate(active_ids)))
+        answer, reason = ask_json(ctx, call_id, prompt, purpose=PICK_PURPOSE, shape="TITLE_PICK_SHAPE", cpa_calls=cpa_calls,
+                                  goes_on=True, json_object=True,
+                                  problem=lambda value: answer_problem(value, n), unparseable="TITLE_PICK_UNPARSEABLE")
     if reason or not isinstance(answer, dict):
         return RoundPick(order=[*active_model, *([] if all_blind_rejected else rejected_ids), *rest],
                          call=PickCall(call_id=call_id, fell_back=True, reason=reason or "no answer", first="",

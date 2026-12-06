@@ -152,11 +152,12 @@ def test_a_model_that_gives_no_answer_for_minutes_is_not_asked_again_and_the_nex
     assert listen_windows.one((second, level), outdir=tmp_path, prompt_tpl='test', state=state, generate=generate,
                               max_attempts=3, clock=lambda: now[0])[1] == 'OK'
     assert asked == ['slow', 'other', 'other']                     # the next window does not wait for it again
-    # a level with no other model waits for it like a quota, instead of spending three silent tries on every window
+    # a level with no other model records the stall as 待听 on that model (no quota, no ten-minute wait), within the
+    # window's budget (listen_windows STALL / PENDING,)
     alone, state2 = {'name': 'slow', 'slug': 'argon'}, {'exhausted': {}, 'lock': threading.Lock()}
     assert listen_windows.one((window, alone), outdir=tmp_path, prompt_tpl='test', state=state2, generate=generate,
-                              max_attempts=3, clock=lambda: now[0])[1] == 'QUOTA'
-    assert asked.count('slow') == 2 and state2['exhausted']['slow'] == now[0] + listen_windows.STALLED_S
+                              max_attempts=3, clock=lambda: now[0])[1] == 'PENDING'
+    assert asked.count('slow') == 2 and state2['exhausted'] == {}
     # a quick failure is still a transient error: retried as before
     quick = [RuntimeError('CPA_GEMINI_EMPTY_RESPONSE'), '{"lines": []}']
     def flaky(*_a):
@@ -197,7 +198,9 @@ def test_first_failure_asks_the_model_and_the_cheapest_model_a_one_line_question
     alone = {'name': 'm', 'slug': 'argon'}
     how = dict(outdir=tmp_path, prompt_tpl='test', generate=generate, max_attempts=3, clock=lambda: now[0],
                probe_ask=probe_ask, cheapest='lite')
-    assert listen_windows.one((window, alone), state=state, **how)[1] == 'QUOTA'
+    # a route that says the model has no service (not a quota, not a balance): 待听 on the same model, asked again
+    # after the probe's wait (never a QUOTA wait for this, never another model)
+    assert listen_windows.one((window, alone), state=state, **how)[1] == 'PENDING'
     assert asked == ['m'] and probed == ['m', 'lite']          # one try, not three; both one-line questions failed
     record = json.loads((tmp_path / 'AG0001.argon.json').read_text())
     assert said in record['error'] and record['retry_at'] == now[0] + listen_windows.WAIT_DOWN_S
@@ -315,6 +318,45 @@ def test_missing_audio_error_payload_is_unavailable_on_multi_model_and_never_ok_
     assert listen_windows.one((other, alone), outdir=tmp_path, prompt_tpl="test",
                               state={"exhausted": {}, "lock": threading.Lock()},
                               generate=lambda *_a: '{"error": "missing inline audio/mpeg"}',
-                              max_attempts=2)[1] == "ERROR"
+                              max_attempts=2)[1] == "PENDING"
     rec = json.loads((tmp_path / "AG0002.38m.json").read_text())
-    assert rec["status"] == "ERROR" and "missing-audio" in rec["error"]
+    assert rec["status"] == "PENDING" and "missing-audio" in rec["error"]      # never OK; asked again later
+
+
+def test_a_pending_window_lets_the_agent_go_on_and_is_heard_before_its_final_stands(tmp_path, monkeypatch):
+    """listen_windows PENDING (待听,): the agent gets the window back as not heard yet, with the other
+    recognisers, and goes on (no wait in its tool call); at its final the window is heard by the same model (the pass
+    now waits), the answer is handed to it, and it gives its final again, which stands."""
+    from src.autoslice.manual_lane import playbook_listen
+
+    cpa = AgentCpa([], answers=[{'action': 'plan', 'doubts': [], 'tools': [REQUEST]},
+                                {'action': 'draft', 'rows': row('草稿')},
+                                {'action': 'final', 'self_check': '待听窗还没结果，先按文字证据', 'rows': row('先定')},
+                                {'action': 'final', 'self_check': '按补听结果核对', 'rows': row('补听后')}])
+    ctx = context(tmp_path, monkeypatch, cpa)
+    deferred = []
+
+    def listen(_ctx, windows, model, _label, _on_wait=None, defer_pending=True):
+        deferred.append(defer_pending)
+        win = windows[0]['win']
+        if defer_pending:
+            return [{'win': win, 'model': model['name'], 'status': 'PENDING', 'lines': [], 'retry_at': 1.0,
+                     'listen_pending': '待听'}]
+        suffix = hashlib.sha256(model['name'].encode()).hexdigest()[:12]
+        ctx.adapters.remote.files[f'{ctx.remote_dir}/listen/out/audio/{win}.{suffix}.receipt.json'] = (
+            json.dumps({'usage': {'totalTokenCount': 12}}).encode())
+        return [{'win': win, 'model': model['name'], 'status': 'OK', 'lines': [{'start_s': 0.1, 'text': '补听'}]}]
+    monkeypatch.setattr(pb, '_listen', listen)
+    assert step._step3_body(ctx).ok
+    trace = trace_of(ctx)
+    kinds = [e['event'] for e in trace['events']]
+    assert deferred == [True, False]                     # the agent's own call did not wait; the final's did
+    first = next(e['result'] for e in trace['events'] if e['event'] == 'tool_result')
+    assert first['record']['status'] == 'PENDING' and 'other_recognisers' in first
+    assert kinds.index('listen_pending_settle') < kinds.index('pending_settled')
+    settled = next(e for e in trace['events'] if e['event'] == 'pending_settled')
+    assert settled['instruction'] == playbook_listen.PENDING_SETTLED
+    assert playbook_listen.PENDING_SETTLED in cpa.prompts[3]          # the agent was told before its second final
+    assert playbook_listen.pending_windows(trace['events']) == []
+    assert trace['status'] == 'COMPLETE' and '补听后' in (ctx.clip_dir / 'subs/final.srt').read_text()
+    assert trace['completed_listens'] and trace['total_tokens'] == 40 + 12

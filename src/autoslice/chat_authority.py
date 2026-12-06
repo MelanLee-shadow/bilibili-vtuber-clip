@@ -6,4 +6,4 @@ Implementation lives in the single-direction dependency chain
 
 from __future__ import annotations
 
-from src.autoslice.chat_evidence import load_referent_groups as load_referent_groups
+from src.autoslice.chat_evidence import load_referent_groups as load_referent_groups  # noqa: F401

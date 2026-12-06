@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from src.autoslice.manual_lane import receipt_chain
+from src.autoslice.publication_authority_store import same_binding
 from src.autoslice.manual_lane.title_history import same_clip
 from src.autoslice.upload_description import EXPECTED_SOURCE
 from src.autoslice.upload_tag_policy import apply_tag_policy
@@ -223,7 +224,7 @@ def _load_plan(path: Path, expect_sha256: str | None = None) -> dict[str, Any]:
 def _still_bound(value: dict[str, Any]) -> dict[str, Any]:
     """The registry row of the plan's BV, still the one the plan was made against (no other repair has moved it since)."""
     row = _row(bvid=value["bvid"], cid=None)
-    if dict(row["publication_reconciliation"]["authority"]) != value["registry_row"]["authority"]:
+    if not same_binding(row["publication_reconciliation"]["authority"], value["registry_row"]["authority"]):
         raise Refused(GATE, f"计划之后 {value['bvid']} 的登记行换了回执（别的修订已经上线）：按现在的线上重新建计划")
     return row
 
@@ -416,7 +417,7 @@ def verify_live(*, plan_path: Path, journal: Path, out: Path, retitle_plan_id: s
         done = read_json(out, "元数据修订完成回执")
         row = _row(bvid=value["bvid"], cid=None)
         if done.get("plan", {}).get("plan_id") == value["plan_id"] \
-                and dict(row["publication_reconciliation"]["authority"]) == bind(out):
+                and same_binding(row["publication_reconciliation"]["authority"], bind(out)):
             if sent is not None:
                 with registry.locked():
                     _close_verified(value, str(own))

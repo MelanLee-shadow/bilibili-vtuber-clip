@@ -132,10 +132,10 @@ def test_without_a_server_second_equal_events_within_two_seconds_are_one():
 def test_file_name_templates_do_not_decide_the_session():
     first = xml(0, dm(100, "第一段") + sc(1790, "尾"))
     second = xml(1800, dm(5, "第二段"))
-    names = {"录制-22966160-20261104-195933-917-毛绒毛绒.xml": first, "22966160_20261104-20-29-37.xml": second}
-    rows, unknown = se.load(Source(names), "d", "22966160_20261104-20-29-37", second)
+    names = {"录制-22966160-24161127-195933-917-毛绒毛绒.xml": first, "22966160_24161127-74-23-56.xml": second}
+    rows, unknown = se.load(Source(names), "d", "22966160_24161127-74-23-56", second)
     assert unknown == [] and texts(rows) == ["尾", "第一段", "第二段"]
-    rows, _ = se.load(Source(names), "d", "录制-22966160-20261104-195933-917-毛绒毛绒", first)
+    rows, _ = se.load(Source(names), "d", "录制-22966160-24161127-195933-917-毛绒毛绒", first)
     assert texts(rows) == ["尾", "第一段", "第二段"]
 
 

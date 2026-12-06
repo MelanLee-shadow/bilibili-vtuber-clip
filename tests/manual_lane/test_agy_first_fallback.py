@@ -367,7 +367,7 @@ def test_text_judge_agy_quota_falls_back_to_cpa_answer_then_skips_agy(tmp_path: 
     monkeypatch.setenv("MANUAL_LANE_AGY_BIN", str(fake))
     monkeypatch.setenv("MANUAL_LANE_AGY_STATE_DIR", str(state_dir))
     monkeypatch.setattr(adapters, "REMOTE_SYSTEM_PY", sys.executable)
-    monkeypatch.setattr(adapters, "_LAYOUT", types.SimpleNamespace(work_root=str(tmp_path / "work")))
+    monkeypatch.setattr(adapters, "layout", lambda: types.SimpleNamespace(cpa_journal_dir=str(tmp_path / "work" / ".cpa-text-journal")))
     # The root wrapper needs sudo and the host's cpa.env; here the CPA step runs as a plain shell command.
     monkeypatch.setattr(adapters, "root_script", lambda cmd, *, env, owned=None, **_kw: f"bash -c '{cmd}'\n")
     fake_cpa = tmp_path / "fake_cpa_text.py"
@@ -501,9 +501,9 @@ def _logging_agy(tmp_path: Path, log: Path) -> Path:
 
 
 def test_text_model_fallback_comes_only_after_every_channel_of_the_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """U600 + REQUIREMENTS §8: a text purpose on Hydrogen asks Antigravity's Hydrogen, then CPA's Hydrogen; only when
-    CPA refuses that on quota does lane_rules `cpa.fallback_model` (Neon) take over, and Neon again starts on
-    Antigravity before CPA.  Runs step_io._ask_cpa over the real SshCpaJudge body in local bash."""
+    """U600 + REQUIREMENTS §8: a text purpose on Hydrogen asks Antigravity's Hydrogen, then CPA's Hydrogen.  Its
+    non-listening fallback is Sol (维护者, lane_rules `cpa.fallback_models`), so when CPA refuses Hydrogen too
+    the call moves to Sol and Neon is never asked.  Runs step_io._ask_cpa over the real SshCpaJudge body in local bash."""
     import types
 
     from src.autoslice.manual_lane.step_io import _ask_cpa, _cpa_settings_of
@@ -516,7 +516,7 @@ def test_text_model_fallback_comes_only_after_every_channel_of_the_model(tmp_pat
     monkeypatch.setenv("MANUAL_LANE_AGY_BIN", str(_logging_agy(tmp_path, log)))
     monkeypatch.setenv("MANUAL_LANE_AGY_STATE_DIR", str(tmp_path / "agy-state"))
     monkeypatch.setattr(adapters, "REMOTE_SYSTEM_PY", sys.executable)
-    monkeypatch.setattr(adapters, "_LAYOUT", types.SimpleNamespace(work_root=str(tmp_path / "work")))
+    monkeypatch.setattr(adapters, "layout", lambda: types.SimpleNamespace(cpa_journal_dir=str(tmp_path / "work" / ".cpa-text-journal")))
     monkeypatch.setattr(adapters, "root_script", lambda cmd, *, env, owned=None, **_kw: f"bash -c '{cmd}'\n")
     fake_cpa = tmp_path / "fake_cpa_text.py"
     fake_cpa.write_text(
@@ -545,10 +545,8 @@ def test_text_model_fallback_comes_only_after_every_channel_of_the_model(tmp_pat
     ctx = make_ctx(tmp_path / "tasks" / "clips" / "c1", remote=FakeRemote(), cpa=SshCpaJudge(LocalRemote()),
                    remote_dir=str(tmp_path / "remote-clip"))
     rec = _ask_cpa(ctx, "blind", "盲读这个标题", purpose="title-blind-read")
-    assert rec["model"] == "gemini-4-neon" and rec["fallback_from"] == "gemini-4-hydrogen"
-    assert log.read_text().splitlines() == [
-        f"agy gemini-4-hydrogen-{effort}", "cpa gemini-4-hydrogen",
-        f"agy gemini-4-neon-{rec['effort']}", "cpa gemini-4-neon"]
+    assert rec["model"] == "gpt-6.2-sol" and rec["fallback_from"] == "gemini-4-hydrogen" and rec.get("complete")
+    assert log.read_text().splitlines() == [f"agy gemini-4-hydrogen-{effort}", "cpa gemini-4-hydrogen", "cpa gpt-6.2-sol"]
 
 
 def test_cover_model_fallback_comes_only_after_every_channel_of_the_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

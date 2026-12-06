@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.autoslice.channel_profile import load_channel_profile
+from src.autoslice.profile.channel_profile import load_channel_profile
 from scripts.gemini_slice_jingting import load_validated_timely_terms_snapshot
 from src.autoslice.timely_term_crawler import BoundedHttpClient, CrawlError, HttpCache
 from src.autoslice.topic_entity_crawler import (

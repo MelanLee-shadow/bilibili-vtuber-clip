@@ -56,10 +56,14 @@ SPEC (pixel values are in the 1920x1080 output unless noted):
   "inset": {"src": [1040, 440, 240, 240], "dst": [1440, 600, 420]},   # optional: her face from the SOURCE, placed at dst x,y,width
   "face": [1100, 300, 1600, 760],         # REQUIRED: face box in OUTPUT pixels, eyebrows to chin, cheek to cheek
                                           # (hair and ears may be covered by text, the face may not)
+  "main_face": [1100, 300, 1600, 760],    # optional: the host's face when "face" is a different text-avoidance box;
+                                          # the actual layout (where the ink landed relative to it) is measured on it
   "keep": [[400, 500, 900, 1000]],        # optional: other boxes the text may not cover (the other person, the event)
   "tilt": 4                                # optional, degrees (-4 -3 -2 2 3 4). Written tilt overrides the style.
 }
 Hand-written line "color", line "size" and top-level "tilt" always win over the style. Rotation never overrides them.
+The text's actual place relative to the host's face is measured after layout (cover-actual-layout.v1) and recorded as
+cover_layout.actual_layout / family; a written "layout" the ink did not land on exits COVER_LAYOUT_MISMATCH.
 """
 import argparse
 import hashlib
@@ -89,6 +93,7 @@ LAYOUTS, LAYOUT = None, None    # the composition template table and its selecto
 # The template table this renderer lays out (full-frame compositions).
 # vtuber-slice step 6 checks it before it sends this renderer to the media host (an older renderer has no bottom layout).
 LAYOUT_SCHEMA = 'cover-layout-templates.v3'
+ACTUAL_LAYOUT_SCHEMA = 'cover-actual-layout.v1'
 FIGURE_CUT = 'FIGURE_CUT_ENDS_ABOVE_FRAME_BOTTOM'   # a ranked taste penalty, never a hard refusal
 
 def _fail(code):
@@ -681,6 +686,23 @@ def _check_lines(spec):
     if 'tilt' in spec and (isinstance(spec['tilt'], bool) or spec['tilt'] not in ALLOWED_TILTS):
         raise SystemExit(f'tilt {spec["tilt"]} 不在 {list(ALLOWED_TILTS)} 之内')
 
+def actual_layout(spec, record):
+    """Classify the final stroke-inclusive ink boxes relative to the host's face on the canvas."""
+    fx0, fy0, fx1, fy1 = spec.get('main_face') or spec['face']
+    x0 = min(row['x'] for row in record)
+    y0 = min(row['y'] for row in record)
+    x1 = max(row['x'] + row['w'] for row in record)
+    y1 = max(row['y'] + row['h'] for row in record)
+    # A clean vertical band wins even if the text starts off to one side (including speaker-anchored lines).
+    if len(record) == 2 and record[0]['y'] + record[0]['h'] <= fy0 and record[1]['y'] >= fy1:
+        if record[1]['y'] - record[0]['y'] - record[0]['h'] > int(record[0]['size'] * 0.02):
+            return {'text': 'diagonal', 'rows': 'lines'}
+    gaps = {'top': fy0 - y1, 'bottom': y0 - fy1, 'left': fx0 - x1, 'right': x0 - fx1}
+    # If the measured edges touch or overlap a little, use the pair of edges closest to separating the boxes.
+    direction = next((side for side, gap in gaps.items() if gap >= 0), max(gaps, key=gaps.get))
+    rows = spec.get('rows') or ('column' if len(record) > 2 else 'lines')
+    return {'text': direction, 'rows': rows if direction in ('left', 'right') else 'lines'}
+
 def _styled(spec, font, recent_style_ids, sha):
     """Lay the spec out in the rotated text style: (attempt result, style selection). Exits when no style fits."""
     _check_lines(spec)
@@ -700,6 +722,11 @@ def _styled(spec, font, recent_style_ids, sha):
     else:
         table = TABLE
     res, selection = select_style(table, sha, lambda style: _attempt(spec, lines, font, base, spec_bg, style), recent_style_ids)
+    actual = actual_layout(spec, res['record'])
+    requested = spec.get('layout', 'auto')
+    if requested not in ('auto', actual['text']):
+        raise SystemExit(f'COVER_LAYOUT_MISMATCH: requested={requested} actual={actual["text"]}')
+    selection['actual_layout'] = actual
     if forced is not None:
         selection['selection'] = 'spec_style_id'
     return res, selection
@@ -743,7 +770,7 @@ def template_spec(spec, template):
     her face in the source (`face_src` on the frame or on one sticker), the window of the frame or the place of the
     sticker that frames her as the template says. Raises the selector's TemplateRefused when the frame has no such window."""
     out = json.loads(json.dumps(spec))
-    out['layout'] = template['text']
+    out.update(layout=template['text'], rows=template['rows'])
     if template['rows'] == 'column':
         out['lines'] = [dict(r) for r in spec['column_rows']]
     framing = template['framing']
@@ -796,11 +823,11 @@ def render_templated(spec, font, recent_style_ids=(), content_sha256=None, templ
     """Return (cover RGB, record, selection, the spec as laid out). Without a written "layout" the composition comes
     from the channel's template table (load_layouts) through the repo's selector: the templates that apply, the recent
     ones last, each tried until one fits with its punchline at the table's floor; selection['cover_layout'] says which
-    and why the others were passed over."""
+    and why the others were passed over, and the actual layout the ink landed on (actual_layout, family)."""
     sha = content_sha256 or default_content_sha256(spec)
     if spec.get('layout'):
         res, selection = _styled(spec, font, recent_style_ids, sha)
-        selection['cover_layout'] = {'selection': 'spec_layout', 'layout': spec['layout']}
+        layout_selection = {'selection': 'spec_layout', 'layout': selection['actual_layout']['text']}
         final = spec
     else:
         if LAYOUTS is None:
@@ -845,8 +872,12 @@ def render_templated(spec, font, recent_style_ids=(), content_sha256=None, templ
         res, selection, final = made['res'], made['selection'], made['spec']
         if spec.get('template'):
             layout_selection['selection'] = 'spec_template'
-        selection['cover_layout'] = layout_selection
         print(LAYOUT.describe(layout_selection), file=sys.stderr)
+    if actual := selection.get('actual_layout'):
+        actual = LAYOUT.measured_layout(actual, final.get('composition')) if LAYOUT is not None else actual
+        family = LAYOUT.layout_family(actual) if LAYOUT is not None else f'{actual["text"]}-{actual["rows"]}'
+        layout_selection.update(actual_layout=actual, family=family)
+    selection['cover_layout'] = layout_selection
     for message in res['warnings']:
         print(message, file=sys.stderr)
     print(f'layout={res["layout"]} punch={res.get("punch")}px style={selection["style_id"]}', file=sys.stderr)
@@ -907,6 +938,7 @@ def main():
     phone.save(base + '.phone.png')
     phone.resize((540, 303), Image.NEAREST).save(base + '.phone-x3.png')
     layout_selection = selection.pop('cover_layout')
+    selection.pop('actual_layout')
     latin = {'latin_font': latin_font(a.font), 'latin_font_sha256': hashlib.sha256(Path(latin_font(a.font)).read_bytes()).hexdigest()} \
         if latin_used(laid['lines']) else {}
     record = dict(spec=laid, font=a.font, font_sha256=hashlib.sha256(Path(a.font).read_bytes()).hexdigest(), **latin, lines=rec, size=[W, H],

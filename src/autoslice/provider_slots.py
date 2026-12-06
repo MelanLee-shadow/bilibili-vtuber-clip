@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     pass
 
 from src.autoslice.base_default import PRODUCTION_BASE
-from src.autoslice.deployed_code_root import deployed_code_root
+from src.autoslice.models.deployed_code_root import deployed_code_root
 
 
 class ProviderSlotError(RuntimeError):

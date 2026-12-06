@@ -15,6 +15,7 @@ import pytest
 
 from src.autoslice import bilibili_member_api
 from src.autoslice import publication_registry
+from src.autoslice.publication_authority_store import same_binding, same_file
 from src.autoslice.lane_publish import audit, authority, bili, cover_rotation, first, manifest, metadata, registry, repair
 from src.autoslice.publication_registry import load_publication_registry
 from src.autoslice.lane_publish.cli import main
@@ -143,13 +144,13 @@ REPOST_SOURCE = "https://live.bilibili.com/"     # the source of the archives pu
 
 
 def package(root: Path, *, video: bytes = b"video-1", cover: bytes = PNG, title: str = TITLE, extra: dict | None = None,
-            name: str = "fm-20261114-clip-a", description: str = "简介第一行\n第二行\n") -> Path:
+            name: str = "fm-24171230-clip-a", description: str = "简介第一行\n第二行\n") -> Path:
     """A package as step 9 seals it: the files, review_manifest.json binding them, the finished-media review receipt."""
     pkg = root / name
     pkg.mkdir(parents=True)
     files = {"video": (f"{name}.mp4", video), "cover": (f"{name}.cover.png", cover), "ass_path": (f"{name}.ass", b"ass"),
              "subtitle_srt": (f"{name}.srt", b"srt"), "speaker_srt": (f"{name}.speaker.srt", b"spk"),
-             "review": ("REVIEW.md", b"review"),
+             "review": ("REVIEW.md", b"review"), "intro_receipt": (f"{name}.intro-receipt.json", json.dumps({"status": "PREPENDED", "intro_id": "Z4", "intro_offset_ms": 1000}).encode()),
              "receipt": (f"{name}.finished-media-review.json", json.dumps({"verdict": "PASS"}).encode()),
              "record": (f"{name}.record.json", json.dumps({"recording_date": "2026-11-14", "upload_tags": {
                  "final_tags": ["虚拟主播", "切片"]}, **(extra or {})}, ensure_ascii=False).encode())}
@@ -193,7 +194,9 @@ def test_a_first_publication_is_one_bv_in_the_collection_with_a_receipt_the_lane
     seen = [r for r in load_publication_registry(runtime_path=registry.path())["entries"] if r.get("bvid") == receipt["bvid"]]
     assert [(r["candidate_id"], r["publication_reconciliation"]["status"]) for r in seen] == [(pkg.name, "VERIFIED_PUBLIC")]
     chain = receipt_chain.resolve(rows[0]["publication_reconciliation"]["authority"])
-    assert chain.first_receipt == first.receipt_path(tmp_path / "upload1/authorized-upload-manifest.json")
+    # the row binds the receipt at the registry's durable store (same bytes as the one the tool wrote beside the manifest)
+    assert same_file(chain.first_receipt, first.receipt_path(tmp_path / "upload1/authorized-upload-manifest.json"))
+    assert chain.first_receipt.parent == registry.path().parent / "publication-authority"
     assert receipt_chain.used_packages(chain)[0]["package_root"] == str(pkg)
     assert receipt_chain.first_manifest_meta(chain.first_receipt) == (("虚拟主播", "切片"), "简介第一行\n第二行")
     # posted without a declared type: copyright 3, no source given, and the description has no source line
@@ -241,7 +244,7 @@ def test_a_bv_online_with_another_declared_type_than_the_rule_is_not_registered_
     capsys.readouterr()
     # no other new BV while that one has not been looked at
     host.stored_type, host.public_without = None, ()
-    other = package(tmp_path / "pkg2", name="fm-20261114-clip-b")
+    other = package(tmp_path / "pkg2", name="fm-24171230-clip-b")
     (out / "b.json").write_text(json.dumps(audit.audit(other)))
     man2 = out / "m2.json"
     manifest.make(video=other / f"{other.name}.mp4", cover=other / f"{other.name}.cover.png", package_audit=out / "b.json",
@@ -262,7 +265,7 @@ def _repost_rule(monkeypatch) -> None:
     monkeypatch.setattr(Publish, "load", classmethod(lambda _cls: before))
 
 
-def _made(host, tmp_path, name: str = "fm-20261114-clip-a") -> Path:
+def _made(host, tmp_path, name: str = "fm-24171230-clip-a") -> Path:
     pkg = package(tmp_path / f"pkg-{name}", name=name)
     out = tmp_path / f"upload-{name}"
     out.mkdir()
@@ -302,7 +305,7 @@ def test_a_bv_sent_as_a_repost_before_the_rule_changed_is_checked_for_what_it_wa
     assert (receipt["bvid"], receipt["public"]["copyright"]) == (bvid, 2)
     assert [r for r in registry.ledger_rows() if r["event"] == first.TYPE_MISMATCH] == []
     capsys.readouterr()
-    assert main(["upload", "--manifest", str(_made(host, tmp_path, "fm-20261114-clip-b"))]) == 0 and len(host.runs) == 2
+    assert main(["upload", "--manifest", str(_made(host, tmp_path, "fm-24171230-clip-b"))]) == 0 and len(host.runs) == 2
 
 
 def test_a_manifest_made_under_the_repost_rule_and_not_sent_is_refused_before_anything_is_sent(host, tmp_path, capsys,
@@ -314,7 +317,7 @@ def test_a_manifest_made_under_the_repost_rule_and_not_sent_is_refused_before_an
     assert first.STALE_POLICY in capsys.readouterr().err
     assert host.runs == [] and [r for r in registry.ledger_rows() if r.get("manifest_sha256") == _sha(man)] == []
     # made again under the rule as it is: posted as 3, and the dispatch row says what was sent
-    again = _made(host, tmp_path, "fm-20261114-clip-b")
+    again = _made(host, tmp_path, "fm-24171230-clip-b")
     assert main(["upload", "--manifest", str(again)]) == 0
     sent = host.runs[0]
     assert sent[sent.index("--copyright") + 1] == "3" and "--source" not in sent
@@ -393,7 +396,7 @@ def test_pack_cover_is_checked_against_the_last_actual_lane_publication(host, tm
 
     def make_clip(name, template):
         clip = tmp_path / "task" / "clips" / name
-        pkg = package(clip / "fmr", name=f"fm-20261114-{name}", video=name.encode())
+        pkg = package(clip / "fmr", name=f"fm-24171230-{name}", video=name.encode())
         (clip / "title").mkdir(parents=True)
         (clip / "cover").mkdir()
         (clip / "cover" / "cover.png").write_bytes((pkg / f"{pkg.name}.cover.png").read_bytes())
@@ -429,7 +432,7 @@ def test_pack_cover_is_checked_against_the_last_actual_lane_publication(host, tm
     assert "sha256 不符" in capsys.readouterr().err
     first_candidate.write_text(original)
     assert main(["upload", "--manifest", str(second_man)]) == 3
-    assert "都是 collab-portraits" in capsys.readouterr().err and len(host.runs) == 1
+    assert "都是 portraits-top-lines" in capsys.readouterr().err and len(host.runs) == 1
     data = json.loads(candidate.read_text())
     data["cover_route"]["chosen"]["template_id"] = "collab-stacked"
     candidate.write_text(json.dumps(data), encoding="utf-8")
@@ -456,7 +459,7 @@ def test_pack_cover_refuses_forced_repeats_and_tampered_records(host, tmp_path, 
 
     def make_clip(name, template, *, fallback=None, record_layout=None):
         clip = tmp_path / "task" / "clips" / name
-        pkg = package(clip / "fmr", name=f"fm-20261114-{name}", video=name.encode())
+        pkg = package(clip / "fmr", name=f"fm-24171230-{name}", video=name.encode())
         (clip / "title").mkdir(parents=True)
         (clip / "cover").mkdir()
         (clip / "cover" / "cover.png").write_bytes((pkg / f"{pkg.name}.cover.png").read_bytes())
@@ -488,7 +491,7 @@ def test_pack_cover_refuses_forced_repeats_and_tampered_records(host, tmp_path, 
     for tag, fb in (("unforced", None), ("below", "punch_below_floor")):
         bad_man, bad_choice = make_clip(f"clip-2-{tag}", "collab-portraits", fallback=fb)
         assert main(["upload", "--manifest", str(bad_man)]) == 3 and len(host.runs) == 1
-        assert "都是 collab-portraits" in capsys.readouterr().err
+        assert "都是 portraits-top-lines" in capsys.readouterr().err
         if tag == "unforced":
             # Tampering choose.json after freezing without re-freezing must fail hash verification.
             tampered = json.loads(bad_choice.read_text(encoding="utf-8"))
@@ -533,7 +536,7 @@ def test_a_cover_published_with_a_since_retired_template_repeats_no_family_but_a
 
     def make_clip(name, template):
         clip = tmp_path / "task" / "clips" / name
-        pkg = package(clip / "fmr", name=f"fm-20261114-{name}", video=name.encode())
+        pkg = package(clip / "fmr", name=f"fm-24171230-{name}", video=name.encode())
         (clip / "title").mkdir(parents=True)
         (clip / "cover").mkdir()
         (clip / "cover" / "cover.png").write_bytes((pkg / f"{pkg.name}.cover.png").read_bytes())
@@ -793,7 +796,7 @@ def test_the_collection_is_read_where_every_uploader_reads_it_and_a_channel_with
 
 
 def _successor(host, tmp_path, capsys, *, first_receipt: Path, video: bytes, cover: bytes, n: int) -> tuple[Path, Path]:
-    auth = authority.build(first_receipt, candidate_id="fm-20261114-clip-a", title=TITLE)
+    auth = authority.build(first_receipt, candidate_id="fm-24171230-clip-a", title=TITLE)
     pkg = package(tmp_path / f"pkg{n}", video=video, cover=cover, extra={"recovery_publication_authority": auth})
     name, out = pkg.name, tmp_path / f"upload{n}"
     out.mkdir()
@@ -845,7 +848,7 @@ def test_a_video_then_a_cover_replacement_on_the_same_bv(host, tmp_path, capsys,
     assert host.archives[bvid]["tag"] == "虚拟主播,切片"
     row = registry.rows_for(registry.load()["entries"], bvid=bvid)[0]
     chain = receipt_chain.resolve(row["publication_reconciliation"]["authority"])
-    assert chain.first_receipt == first_receipt and chain.predecessor_completed == done
+    assert chain.first_receipt == first_receipt and same_file(chain.predecessor_completed, done)
     assert chain.predecessor_new_cid == completed["new_cid"] and chain.online_video_sha256 == _sha(pkg / f"{pkg.name}.mp4")
     assert authority.replay_first(authority.build(first_receipt, candidate_id=pkg.name, title=TITLE))["video"]["sha256"] \
         == _sha(tmp_path / "pkg1" / pkg.name / f"{pkg.name}.mp4")
@@ -871,7 +874,7 @@ def test_a_video_then_a_cover_replacement_on_the_same_bv(host, tmp_path, capsys,
     assert len(host.appends) == 1 and json.loads(done4.read_text())["unchanged_cid"] == completed["new_cid"]
     row = registry.rows_for(registry.load()["entries"], bvid=bvid)[0]
     chain = receipt_chain.resolve(row["publication_reconciliation"]["authority"])
-    assert chain.bound == done4 and chain.predecessor_completed == done and chain.predecessor_new_cid == completed["new_cid"]
+    assert same_file(chain.bound, done4) and same_file(chain.predecessor_completed, done) and chain.predecessor_new_cid == completed["new_cid"]
     assert chain.online_cover_sha256 == _sha(pkg3 / f"{pkg3.name}.cover.png") and chain.online_tags == ("虚拟主播", "切片", "嗦面")
     assert {p["package_root"] for p in receipt_chain.used_packages(chain)} == {str(tmp_path / f"pkg{n}" / pkg.name) for n in (1, 2, 3)}
 
@@ -942,7 +945,7 @@ def test_a_bv_the_older_upload_tool_registered_is_repaired_in_the_same_one_regis
     """B8: one registry.  A BV published and reconciled by the older tool (its manifest v3, its first receipt, its runtime row
     written as that tool writes it) takes a cover repair from this tool; after it the channel's reader sees one row for the BV,
     bound to this tool's completion receipt, and the receipt chain still starts at the older tool's first receipt."""
-    name, bvid, cid, aid = "fm-20261114-clip-old", "BV1oldtool001", 4242, 9090
+    name, bvid, cid, aid = "fm-24171230-clip-old", "BV1oldtool001", 4242, 9090
     old = tmp_path / "old"
     old.mkdir()
     media = {k: old / f"{name}.{ext}" for k, ext in (("video", "mp4"), ("cover", "cover.png"))}
@@ -1036,9 +1039,11 @@ def test_a_metadata_edit_changes_only_the_title_tags_and_description_by_the_regi
     assert row["publication_reconciliation"]["status"] == metadata.ROW_STATUS == "VERIFIED_SAME_BV_METADATA"
     assert row["publication_reconciliation"]["title"] == "【主播】哭着说的测试标题"
     seen = [r for r in load_publication_registry(runtime_path=registry.path())["entries"] if r.get("bvid") == bvid]
-    assert [r["publication_reconciliation"]["authority"]["path"] for r in seen] == [str(done)]
+    assert [(r["publication_reconciliation"]["authority"]["sha256"], r["publication_reconciliation"]["authority"]["bytes"])
+            for r in seen] == [(_sha(done), done.stat().st_size)]
+    assert Path(seen[0]["publication_reconciliation"]["authority"]["path"]).parent == registry.path().parent / "publication-authority"
     chain = receipt_chain.resolve(row["publication_reconciliation"]["authority"])
-    assert chain.first_receipt == first_receipt and chain.predecessor_completed is None and chain.completions == ()
+    assert same_file(chain.first_receipt, first_receipt) and chain.predecessor_completed is None and chain.completions == ()
     assert (chain.online_tags, chain.online_desc) == (("虚拟主播", "切片", "嗦面"), src + "简介第一行\n第二行")
     # a stop and a run again: no second edit, the same receipt
     walk = ["--plan", str(done.parent / "plan.json"), "--journal", str(done.parent / "journal.jsonl")]
@@ -1047,8 +1052,8 @@ def test_a_metadata_edit_changes_only_the_title_tags_and_description_by_the_regi
     # a second edit on top: the chain walks both back to the first publication
     done2 = _metadata_edit(tmp_path, bvid, "--tags", "虚拟主播,嗦面", n=2)
     chain = receipt_chain.resolve(registry.rows_for(registry.load()["entries"], bvid=bvid)[0]["publication_reconciliation"]["authority"])
-    assert chain.bound == done2 and chain.first_receipt == first_receipt and chain.online_tags == ("虚拟主播", "嗦面")
-    assert host.archives[bvid]["title"] == "【主播】哭着说的测试标题" and json.loads(done2.read_text())["previous"] == bind_of(done)
+    assert same_file(chain.bound, done2) and same_file(chain.first_receipt, first_receipt) and chain.online_tags == ("虚拟主播", "嗦面")
+    assert host.archives[bvid]["title"] == "【主播】哭着说的测试标题" and same_binding(json.loads(done2.read_text())["previous"], bind_of(done))
 
 
 def bind_of(path: Path) -> dict:

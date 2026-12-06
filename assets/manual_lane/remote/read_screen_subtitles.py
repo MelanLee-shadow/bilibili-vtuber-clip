@@ -34,6 +34,9 @@ QUESTION = ("这是直播切片的一帧。video_playing 表示是否正在播�
             "并排、人物各自出字、混合、字幕有遮挡或无法判断时填 null。"
             "subtitle_regions 只圈当前真实对白文字，逐行/逐列返回 {text, box}，box 是全帧归一化坐标；左右两列分开，遮住或不确定的部分不猜。"
             '只输出 JSON 对象，字段为 video_playing（布尔值）、video_subtitle、subtitle_language、video_box、ocr_language、has_burned_subtitles、subtitle_layout、subtitle_regions。')
+# A dispatch that left no answer (the run stopped mid-request) may have been paid for; it is asked again at most this
+# many times in all, counted in the frame's journal across runs and directories, then the frame is reported failed.
+UNCONFIRMED_RESENDS = 2
 
 
 def read_answer(text):
@@ -98,13 +101,16 @@ def _write_journal(path, record):
 
 
 def _remembered_frame(directory, doc, item, read):
-    """Reuse a successful answer and hold uncertain dispatches across resumes."""
+    """Reuse a successful answer.  A dispatch a stopped run left unconfirmed is asked again (every frame must end with
+    a reading: spatial_reading.settle), at most UNCONFIRMED_RESENDS times in all; the row counts the unconfirmed
+    dispatches, since each may have been paid for."""
     if not doc.get("stamp") or not doc.get("run"):
         return read(item)
     key = hashlib.sha256(json.dumps([doc["stamp"], item["id"]]).encode()).hexdigest()
     path = directory / (key + ".json")
     with path.with_suffix(".lock").open("a", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        unconfirmed, lost = False, 0
         if path.is_file():
             try:
                 saved = json.loads(path.read_bytes())
@@ -112,27 +118,35 @@ def _remembered_frame(directory, doc, item, read):
                 return dict(item, ok=False, source="vision", error="representative_journal_invalid")
             if not isinstance(saved, dict) or saved.get("state") not in {"pending", "complete", "failed"}:
                 return dict(item, ok=False, source="vision", error="representative_journal_invalid")
-            if saved["state"] == "pending":
-                return spatial_reading.unresolved(item, "representative_dispatch_unconfirmed")
-            if not isinstance(saved.get("row"), dict):
+            unconfirmed = saved["state"] == "pending"
+            lost = int(saved.get("unconfirmed") or 0) + unconfirmed
+            if not unconfirmed and not isinstance(saved.get("row"), dict):
                 return dict(item, ok=False, source="vision", error="representative_journal_invalid")
-            if (saved["state"] == "complete" and not saved.get("fallback")) or saved.get("run") == doc["run"]:
+            if not unconfirmed and ((saved["state"] == "complete" and not saved.get("fallback"))
+                                    or saved.get("run") == doc["run"] or lost > UNCONFIRMED_RESENDS):
                 return saved["row"]
-        _write_journal(path, {"state": "pending", "run": doc["run"]})
+            if lost > UNCONFIRMED_RESENDS:
+                row = dict(item, ok=False, source="vision", error="unconfirmed_dispatch_limit", unconfirmed_dispatches=lost)
+                _write_journal(path, {"state": "failed", "run": doc["run"], "row": row, "unconfirmed": lost})
+                return row
+        _write_journal(path, {"state": "pending", "run": doc["run"], "unconfirmed": lost})
         try:
             row = read(item)
         except RuntimeError as exc:
             if str(exc).startswith(("CPA_QUOTA_REFUSED:", "CPA_FALLBACK_FAILED:")):
                 error = str(exc).split(":", 1)[0]
-                _write_journal(path, {"state": "failed", "run": doc["run"],
+                _write_journal(path, {"state": "failed", "run": doc["run"], "unconfirmed": lost,
                                       "row": dict(item, ok=False, source="vision", error=error)})
             raise
         fallback = next((c["fallback_from"] for c in list(pick_frame.CALLS)
                          if c.get("t") == item["t"] and c.get("fallback_from")), None)
         if fallback:
             row["fallback_from"] = fallback
+        if lost:
+            row["asked_again_after_unconfirmed_dispatch"] = True
+            row["unconfirmed_dispatches"] = lost
         _write_journal(path, {"state": "complete" if row["ok"] else "failed", "run": doc["run"],
-                              "row": row, "fallback": fallback})
+                              "row": row, "fallback": fallback, "unconfirmed": lost})
     return row
 
 
@@ -145,7 +159,7 @@ def _cue_pass(cut, frame_dir, doc, out_json):
                                    spatial_reading.plan(frames, refs, lines, doc.get("cue_texts", {}), pictures))
     journal = Path(frame_dir) / ".representatives"
     journal.mkdir(exist_ok=True)
-    lookup, locks, complete = {}, [], {}
+    lookup, locks, scenes = {}, [], {}
     for index, window in enumerate(plan["windows"]):
         locks.append(threading.Lock())
         lookup.update((row["id"], index) for row in window["rows"])
@@ -154,20 +168,23 @@ def _cue_pass(cut, frame_dir, doc, out_json):
     def representative(item):
         return read_frame(cut, frame_dir, item, prepared=True)
 
+    def confirm(key):
+        return _remembered_frame(journal, doc, items[key], representative)
+
     def read(item):
+        # The window's scene (its OCR and probes) is worked out once; each frame then settles on its own, so a long
+        # window keeps its rows as they come and a round's budget stops between frames (926880_r2, 2026-12-06).
         fid = item["id"]
         if fid in plan["failures"]:
             return plan["failures"][fid]
         index = lookup[fid]
         with locks[index]:
-            if index not in complete:
+            if index not in scenes:
                 window = plan["windows"][index]
                 initial = {row["id"]: plan["local"][row["id"]] for row in window["rows"] if row["id"] in plan["local"]}
-                def confirm(key):
-                    return _remembered_frame(journal, doc, items[key], representative)
-                complete[index] = spatial_reading.read_scene(window, initial, lines, confirm,
-                                                              jpeg_dir=Path(frame_dir), model=plan["model"])
-        return complete[index][fid]
+                scenes[index] = spatial_reading.scene(window, initial, lines, confirm, jpeg_dir=Path(frame_dir),
+                                                      model=plan["model"])
+        return spatial_reading.settle({fid: scenes[index][fid]}, confirm)[fid]
 
     frame_batch.run(doc, out_json, read, WORKERS, {"question": QUESTION, "ocr_model": plan["model"],
                                                   "windows": len(plan["windows"])})

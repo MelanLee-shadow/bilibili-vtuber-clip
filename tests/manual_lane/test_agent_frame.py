@@ -79,6 +79,16 @@ def test_the_agent_sees_what_the_picture_shows_and_the_reading_is_paid_like_its_
     assert sent == {"frames": [{"id": "f0", "t": 1.0}], "question": "她头上戴着什么"}
 
 
+def test_hybrid_agent_frame_sends_hydrogen_to_the_remote_consumer(tmp_path, monkeypatch):
+    monkeypatch.setenv("MANUAL_LANE_SUBTITLE_HYBRID", "1")  # the hybrid mode
+    remote = look_remote()
+    ctx = agent_ctx(tmp_path, remote, AgentCpa(rows()), monkeypatch)
+    result = agent_frame.look(ctx, ASK, 2., "", lambda _call: None)
+    body = next(body for name, body in remote.scripts if name.startswith("s4-screen-look"))
+    assert result["frames"][0]["seen"]
+    assert "export MANUAL_LANE_VISION_MODEL=gemini-4-hydrogen MANUAL_LANE_FALLBACK_MODEL=gpt-6.2-sol;" in body   # Hydrogen's non-listening fallback: Sol
+
+
 def test_a_resumed_conversation_counts_the_reading_again_and_does_not_look_twice(tmp_path, monkeypatch):
     original = pb._Agent.finish
     remote = look_remote()

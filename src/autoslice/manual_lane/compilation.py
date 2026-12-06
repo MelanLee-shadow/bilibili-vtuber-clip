@@ -594,11 +594,12 @@ def _ask_selection(ctx: Ctx, theme: str, cues_by_segment: Sequence[Sequence[SrtC
     def parse(text: str) -> Selection:
         return parse_selection(text, cues_by_segment)
 
-    record = _ask_cpa(ctx, SELECT_PURPOSE, prompt, purpose=SELECT_PURPOSE, answer_parser=parse, max_attempts=1)
+    record = _ask_cpa(ctx, SELECT_PURPOSE, prompt, purpose=SELECT_PURPOSE, answer_parser=parse, max_attempts=1, json_object=True)
     if not _cpa_ok(record) and record.get("rejected_answers"):
         problem = str(record["rejected_answers"][-1]["reason"])
         again = _render("compilation_select_again.md", problem=problem, previous=prompt)
-        record = _ask_cpa(ctx, f"{SELECT_PURPOSE}-again", again, purpose=SELECT_PURPOSE, answer_parser=parse, max_attempts=1)
+        record = _ask_cpa(ctx, f"{SELECT_PURPOSE}-again", again, purpose=SELECT_PURPOSE, answer_parser=parse, max_attempts=1,
+                          json_object=True)
     if not _cpa_ok(record):
         raise CompilationError("CPA_CALL_FAILED", str(record.get("stderr_tail", "")))
     return record

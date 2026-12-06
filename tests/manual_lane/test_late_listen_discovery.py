@@ -131,7 +131,7 @@ def test_lookup_response_can_request_a_cue_and_prior_request_is_preserved(tmp_pa
         for doubt in doubts:
             query = rows[doubt["id"]].get("work_query")
             if query and query not in cache:
-                cache[query] = {"query": query, "source": "synthetic", "results": [], "layers": []}
+                cache[query] = {"query": query, "status": "NOT_FOUND", "source": "synthetic", "results": [], "layers": []}
                 doubt["work_lookup"] = cache[query]
                 fresh.append(doubt["id"])
         return fresh
@@ -153,7 +153,7 @@ def test_lookup_response_can_request_a_cue_and_prior_request_is_preserved(tmp_pa
 
 
 def test_requests_from_separate_adjudication_batches_are_both_recorded(tmp_path, monkeypatch):
-    monkeypatch.setattr(parallel, "limit", lambda _provider: 1)
+    monkeypatch.setattr(parallel, "fixed_limit", lambda _provider: 1)
     batch1 = [_answer(cid) for cid in range(1, 11)]
     batch1[0]["listen_requests"] = [{"cue_id": 12, "reason": "首批发现"}]
     batch2 = [_answer(11, requests=[{"cue_id": 12, "reason": "另一批重复"},
@@ -179,10 +179,14 @@ def test_error_and_quota_records_are_not_listening_evidence(tmp_path, monkeypatc
     answers = [[_answer(1, requests=[req])], [_answer(2, text="假定写法")],
                [_answer(2, text="假定写法", confidence="低")]]
     ctx, cpa, calls = _scenario(tmp_path, monkeypatch, answers, statuses={"C-L1-b2": "ERROR", "C-L2": "QUOTA"})
-    from src.autoslice.manual_lane import step3_evidence
+    from src.autoslice.manual_lane import suspend
+    from src.autoslice.manual_lane.subtitle_models import running
 
-    monkeypatch.setattr(step3_evidence, "QUOTA_WAITS", 0)          # a limit that never clears: nothing to wait for
-    out = si.step3_subtitles(ctx)
+    # a limit that never cleared in a live day: the step has waited long enough, the gap is recorded
+    ctx.state.data["suspended"] = {"subtitles": {"cause": "quota", "detail": "x", "attempts": 9, "not_before": 0,
+                                                 "since": __import__("time").time() - suspend.MAX_S - 5}}
+    with running("subtitles"):
+        out = si.step3_subtitles(ctx)
     assert out.ok and calls == ["C-L1", "C-L1-b2", "C-L2"]
     d2 = next(d for d in json.loads((ctx.clip_dir / "subs/doubts.json").read_text()) if d["cue_id"] == 2)
     assert not any(key.startswith("audio:") for key in d2["readings"])

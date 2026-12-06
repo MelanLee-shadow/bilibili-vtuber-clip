@@ -1,0 +1,88 @@
+{
+  "schema_version": "manual-lane-price-table.v1",
+  "_doc": "The one price table of the lane's model calls (cost_summary reads it). Each route gives [input, cached input, output] per 1M tokens in its currency; a channel (cost_summary._billing) names its route. Thinking tokens are part of output. A price changes in this file only: the guards (tests/test_fallback_never_dearer.py) and the cost summary both read it from here.",
+  "fx": {
+    "usd_cny": "7.2",
+    "as_of": "2026-12-05",
+    "source": "rate the subtitle-diffonly-1205 spend estimate used (USD list price x 7.2); a planning rate, not a quote"
+  },
+  "routes": {
+    "zero": {
+      "currency": "CNY",
+      "source": "公开规则",
+      "*": [
+        "0",
+        "0",
+        "0"
+      ]
+    },
+    "moeai_enterprise": {
+      "currency": "CNY",
+      "source": "公开规则",
+      "sol": [
+        "0.5",
+        "0.025",
+        "2.5"
+      ]
+    },
+    "moeai_plus": {
+      "currency": "CNY",
+      "source": "公开规则",
+      "sol": [
+        "0.2",
+        "0.01",
+        "1"
+      ]
+    },
+    "relay": {
+      "currency": "CNY",
+      "source": "公开规则",
+      "hydrogen": [
+        "0.75",
+        "0.0375",
+        "3.75"
+      ],
+      "neon": [
+        "1.5",
+        "0.075",
+        "7.5"
+      ]
+    },
+    "official": {
+      "currency": "USD",
+      "source": "USD list price taken 2026-12-05 (the former _price); Gemini lists no cached discount here, so cached = input",
+      "sol": [
+        "2",
+        "0.10",
+        "10"
+      ],
+      "hydrogen": [
+        "1.5",
+        "1.5",
+        "7.5"
+      ],
+      "neon": [
+        "3",
+        "3",
+        "15"
+      ]
+    }
+  },
+  "channels": {
+    "local_ocr": "zero",
+    "agy": "zero",
+    "cpa_gpt_sub": "zero",
+    "cpa_gpt_free": "zero",
+    "cpa_gemini_sub": "zero",
+    "cpa_gemini_free": "zero",
+    "cpa_sol_paid": "moeai_enterprise",
+    "cpa_sol_plus": "moeai_plus",
+    "cpa_sol_paid_key": "official",
+    "cpa_gemini_relay": "relay",
+    "cpa_gemini_paid_key": "official",
+    "cpa_gpt_unknown": "moeai_enterprise",
+    "cpa_gemini_unknown": "relay",
+    "gemini_unknown_channel": "relay"
+  },
+  "list_route": "official"
+}

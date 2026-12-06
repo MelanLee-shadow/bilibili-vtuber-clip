@@ -42,8 +42,8 @@
   漂移都继续阻断，不能把这条门当成“人工标题永远正确”。fresh ASR 重建出的 clip-context
   只作为 diagnostic 另记 SHA；它不得替换、伪装或否决已经封存并绑定原 FAILED receipt 的裁决
   prompt。
-- `auto_123655_1613_1676` 的 operator exact title/source-fact projection 只可消费
-  `assets/lidousha/authorities/auto_123655_1613_1676.operator-exact-title-source-fact-authority.v1.json`。
+- `auto_530853_0613_1676` 的 operator exact title/source-fact projection 只可消费
+  `assets/lidousha/authorities/auto_530853_0613_1676.operator-exact-title-source-fact-authority.v1.json`。
  它逐字绑定 公开规则的 Claude JSONL 身份、line、时间和原话，及 exact title；并重放当前 SRT、
   final-review、chat、boundary、source media、StoryContract/context/scorecard 与完整 FAILED
   source-fact receipt。它只产生 `OPERATOR_EXACT_TITLE_WITH_RECORDED_SOURCE_FACT_DISSENT`：

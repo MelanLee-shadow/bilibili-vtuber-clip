@@ -23,7 +23,8 @@ def test_the_frame_ui_reading_asks_for_picture_overlays_and_a_new_question_is_a_
     for kind in ("表情包", "漫画格", "贴纸", "装饰图", "图片小窗"):
         assert kind in ui, kind
     assert "有没有字都算" in ui and "整张图" in ui
-    assert pick.BOX_QUESTION in pick.READING_KEY      # an older text-only reading is not reused for the new question
+    assert pick.LEGACY_BOX_QUESTION in pick.READING_KEY  # existing frame caches remain usable without new calls
+    assert pick.BOX_QUESTION.startswith(pick.LEGACY_BOX_QUESTION) and "guest_faces" in pick.BOX_QUESTION
 
 
 def test_the_cover_judge_counts_a_leftover_overlay_as_unclean():

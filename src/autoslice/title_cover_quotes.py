@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from .title_quote_check import QUOTES as QUOTES
-from .title_quote_check import check_title_quotes as check_title_quotes
+from .title_quote_check import check_title_quotes as check_title_quotes  # noqa: F401
 from .title_quote_check import final_cues as final_cues, find_quote as find_quote
 
 

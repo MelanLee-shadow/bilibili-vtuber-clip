@@ -72,10 +72,15 @@ def test_a_column_template_places_her_on_the_other_side_and_takes_the_rows(monke
     _, box, plan = comp.place(_Run(), "emote", {}, [0, 0, 1, 1], 555, "right", None, None)
     assert plan["template_id"] == "column-left" and box[0] > 1100                    # she stands on the right
     assert asked[-1] == {"need_top": None, "centre_frac": 0.72, "face_frac": 0.36, "face_top": None}
-    assert comp.text("emote", [{"text": x} for x in LINES]) == {"layout": "left", "lines": rows}
-    mirrored, _ = _composition(monkeypatch, layout, {"column_rows": rows}, t["column-right"])
+    assert comp.text("emote", [{"text": x} for x in LINES]) == {"layout": "left", "rows": "column", "lines": rows}
+    two_rows = [_row("打针", False), _row("不哭", True)]
+    assert cover_column.rows_of(["打针", "不哭"], two_rows, COVER) == two_rows
+    mirrored, _ = _composition(monkeypatch, layout, {"column_rows": two_rows}, t["column-right"])
     _, box, _ = mirrored.place(_Run(), "emote", {}, [0, 0, 1, 1], 555, "right", None, None)
-    assert box[2] < 820 and mirrored.text("emote", [])["layout"] == "right"           # and on the left for a right column
+    assert box[2] < 820                                                           # and on the left for a right column
+    assert mirrored.text("emote", [dict(text=row["text"]) for row in two_rows]) == {
+        "layout": "right", "rows": "column", "lines": two_rows,
+    }
 
 
 def test_a_guest_keeps_her_place_and_only_the_words_change(monkeypatch):
@@ -84,11 +89,11 @@ def test_a_guest_keeps_her_place_and_only_the_words_change(monkeypatch):
     comp, asked = _composition(monkeypatch, layout, {"column_rows": []}, t["bottom"])
     _, _, plan = comp.place(_Run(), "emote", {}, [0, 0, 1, 1], 555, "right", None, {"src": "g"})   # another person
     assert plan["need_top"] == 555 and asked[-1]["centre_frac"] is None
-    assert comp.text("emote", lines) == {"layout": "bottom", "lines": lines}
+    assert comp.text("emote", lines) == {"layout": "bottom", "rows": "lines", "lines": lines}
     top, asked = _composition(monkeypatch, layout, {"column_rows": []}, t["top-two"])           # the approved framing
     _, _, plan = top.place(_Run(), "cutout", {}, [0, 0, 1, 1], 555, "right", None, None)
     assert plan["need_top"] == 555 and asked[-1]["face_frac"] == 0.43
-    assert top.text("cutout", lines) == {"layout": "top", "lines": lines}
+    assert top.text("cutout", lines) == {"layout": "top", "rows": "lines", "lines": lines}
     none, _ = _composition(monkeypatch, layout, {}, None)                                       # no template: the caller's own
     assert none.text("screenshot", lines, "auto") == {"layout": "auto", "lines": lines}
 

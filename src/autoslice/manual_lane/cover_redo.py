@@ -61,6 +61,32 @@ class RetryBudget:
         return self.used
 
 
+class ClipRetryBudget(RetryBudget):
+    """The existing cover retry budget, persisted across automatic review rewinds."""
+
+    def __init__(self, ctx, limit, *, fresh=False):
+        self.ctx = ctx
+        with ctx.state.lock:
+            record = ctx.state.data.setdefault("cover_retry", {})
+            if fresh and not record.get("active"):
+                # a step-6 run outside an automatic rewind chain starts its own budget, as before the rewind existed:
+                # only the rebuilds a review asked for share what the earlier passes of that chain spent
+                record["used"] = 0
+            used = record.get("used", 0)
+            if not isinstance(used, int) or not 0 <= used <= limit:
+                raise ValueError("COVER_RETRY_STATE_INVALID")
+            super().__init__(limit, used)
+
+    def spend(self):
+        if self.left() <= 0:
+            raise ValueError("COVER_RETRY_BUDGET_EXHAUSTED")
+        with self.ctx.state.lock:
+            used = super().spend()
+            self.ctx.state.data["cover_retry"]["used"] = used
+            self.ctx.state.save()
+        return used
+
+
 def vetoes_of(row: Mapping[str, object]) -> list[str]:
     return list(cast("Mapping[str, list[str]]", row["score"]).get("vetoes") or [])
 

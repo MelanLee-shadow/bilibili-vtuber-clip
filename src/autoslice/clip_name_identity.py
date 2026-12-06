@@ -1,6 +1,6 @@
 """Whose name it is: the names the clips used and nobody could place, looked up by the daily crawler.
 
-Owner (name_initials.py has the words): a clip said 「香蕉牛奶」 of a person, the lane's lookup and this crawler
+the channel's request of a person, the lane's lookup and this crawler
 both answered with pages about a drink, and the encyclopedia page of 咲间妮娜 lists it under 别名 all along.  The
 crawler's judge reads results for events; a seed that is a name needs the other question: whose name is this?
 

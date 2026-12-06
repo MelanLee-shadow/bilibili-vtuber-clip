@@ -109,9 +109,11 @@ def test_a_face_under_the_line_ranks_last_and_sends_the_round_to_the_next_compos
         pick_free(_Cover([_row("screenshot", 15, floor - 40), _row("emote", 9, floor - 60)], intent), ["a"], "id")
     assert caught.value.result.reason == "COVER_LAYOUT_INAPPLICABLE"
     assert f"face_below_floor: {floor - 40}px" in caught.value.result.note
-    # the soft pass (every fresh composition tried) and the generated picture's pass take it instead of a new picture
-    for late in ({**intent, "accept_soft": True}, {**intent, "allow_paid_after_refusal": True}):
-        assert pick_free(_Cover([_row("screenshot", 15, floor - 40)], late), ["a"], "id").chosen == "screenshot"
+    # A font-size concession alone does not skip the remaining face-size search; third tier tries the AI picture.
+    with pytest.raises(LayoutRetry):
+        pick_free(_Cover([_row("screenshot", 15, floor - 40)], {**intent, "accept_soft": True}), ["a"], "id")
+    assert pick_free(_Cover([_row("screenshot", 15, floor - 40)], {**intent, "allow_paid_after_refusal": True}), ["a"], "id") is None
+    assert pick_free(_Cover([_row("screenshot", 15, floor - 40)], {**intent, "accept_small_face": True}), ["a"], "id").chosen == "screenshot"
 
 
 def test_the_frame_behind_a_drawn_sticker_is_cropped_off_the_chat_like_the_screenshot(tmp_path):
@@ -134,10 +136,10 @@ def test_the_frame_behind_a_drawn_sticker_is_cropped_off_the_chat_like_the_scree
     assert side.background_window(job, str(frame)) is None      # no measured face: the whole frame, as before
 
 
-def test_a_composition_only_other_streams_used_lately_comes_before_a_generated_picture_not_the_one_just_before():
+def test_other_streams_recent_compositions_come_first_but_all_remain_available():
     """895910 (U608 admin 12-03): top-two fitted the free screenshot but was among the last three covers (of other
     streams), so the clip went to an AI sticker.  The second tier takes such compositions with the free pictures before
-    any generated one; this stream's last two and the channel's cover just before stay out."""
+    any generated one; this stream's recent and adjacent text layouts are ranked after them."""
     from src.autoslice.manual_lane import cover_layout_feedback as feedback
     from src.autoslice.manual_lane.step6_cover import cover_layout_table
 
@@ -152,13 +154,14 @@ def test_a_composition_only_other_streams_used_lately_comes_before_a_generated_p
     covers = [{"template_id": h, "recording_date": d} for h, d in zip(history, dates)]
     taken = {t["template_id"] for t in fresh}
     second = feedback.cross_stream_recent(table, covers, "12-02", recent, taken)
-    assert [t["template_id"] for t in second] == ["top-two"]     # side-left/right: this stream; diagonal: just before
-    # the same composition three covers back in THIS stream is not a cross-stream one
+    assert second[0]["template_id"] == "top-two"
+    assert {t["template_id"] for t in second} == {t["template_id"] for t in recent}
+    # The same composition three covers back in THIS stream is still available, but ranked later.
     covers[5]["recording_date"] = "12-02"
     session = [c["template_id"] for c in covers if c["recording_date"] == "12-02"]
     fresh, recent, _ = rotation.order(table, facts, history, session, "0" * 16)
     second = feedback.cross_stream_recent(table, covers, "12-02", recent, {t["template_id"] for t in fresh})
-    assert "top-two" not in [t["template_id"] for t in second]
+    assert "top-two" in [t["template_id"] for t in second]
 
 
 def test_the_second_tier_is_tried_free_and_the_generated_picture_keeps_to_fresh_compositions(tmp_path):

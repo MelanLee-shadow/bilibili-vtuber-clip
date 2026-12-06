@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from . import channel
+from .srt_text import _json_object_from_text
 from .discover_media import write_json
 
 SCHEMA = "manual-lane.discover-topics.v1"
@@ -64,10 +65,9 @@ def prompt(candidates: Sequence[Mapping[str, Any]]) -> str:
 
 
 def parse(raw: str, count: int) -> list[dict[str, Any]]:
-    match = re.search(r"\{.*\}", raw, re.S)
     try:
-        doc = json.loads(match.group(0) if match else raw)
-    except json.JSONDecodeError as exc:
+        doc = _json_object_from_text(raw)
+    except ValueError as exc:
         raise TopicsError(f"not JSON: {exc}") from exc
     rows = doc.get("groups") if isinstance(doc, dict) else None
     if not isinstance(rows, list):

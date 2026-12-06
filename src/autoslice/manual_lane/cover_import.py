@@ -30,7 +30,7 @@ from .state import ClipState, StateError, utc_now
 from .step_io import _local
 
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonValue
+    from src.autoslice.base.cpa_gemini_client import JsonValue
 
 IMPORT_DIR = "import_cover"
 DECIDED_BY = ("owner", "push")

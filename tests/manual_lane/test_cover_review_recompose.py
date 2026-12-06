@@ -236,7 +236,8 @@ def test_staged_launcher_rejects_frame_or_official_asset_digest_drift(tmp_path, 
     assert source.read_bytes() == b"changed source"
 
 
-def test_launcher_recomposes_real_collaboration_pixels_without_network(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("target", "composition"), [("collab-stacked", "collab_stacked"), ("panels-top", "split_panels")])
+def test_launcher_recomposes_real_collaboration_pixels_without_network(tmp_path, monkeypatch, target, composition):
     from src.autoslice.manual_lane.lane_rules import rules
 
     font = Path(os.environ.get("LIDOUSHA_COVER_FONT") or Path.home() / ".local/share/fonts/lidousha/RuiZiZhenYan.ttf")
@@ -248,17 +249,18 @@ def test_launcher_recomposes_real_collaboration_pixels_without_network(tmp_path,
     original.mkdir(parents=True)
     stage = recompose._tools()
     for relative, source in stage.items():
-        target = original / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
+        destination = original / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
     original_font = original / "fonts" / Path(recompose.step6_cover.COVER_FONT_REMOTE).name
     shutil.copyfile(font, original_font)
-    host_face = [670, 550, 805, 740]
+    host_face = [810, 750, 990, 918] if target == "panels-top" else [670, 550, 805, 740]
+    host_head_top = 600 if target == "panels-top" else 520
     frame = original / "frame.png"
     scene = Image.new("RGB", (1920, 1080), "#404047")
     draw = ImageDraw.Draw(scene)
     draw.rectangle((990, 380, 1919, 1079), fill="#655d83")
-    draw.ellipse((650, 520, 825, 780), fill="#e6b783")
+    draw.ellipse((host_face[0] - 20, host_head_top, host_face[2] + 20, host_face[3] + 40), fill="#e6b783")
     scene.save(frame)
     frame_sha = recompose._sha(frame.read_bytes())
     spec = original / "spec.json"
@@ -291,7 +293,7 @@ def test_launcher_recomposes_real_collaboration_pixels_without_network(tmp_path,
         assert recompose._sha(Path(images[-1][0]).read_bytes()) == frame_sha
         calls.append({"kind": "vision", "candidate": name, "model": "offline-vision", "rc": 0})
         if name == "locate-screenshot-head":
-            answer = {"host_face": host_face, "host_head_top": 520, "game_screen": True}
+            answer = {"host_face": host_face, "host_head_top": host_head_top, "game_screen": True}
         elif name == "screenshot.judge":
             assert Path(images[0][0]).is_file()
             answer = cover_verdict(people=tuple(PEOPLE), face=(625, 580, 810, 860))
@@ -348,7 +350,8 @@ def test_launcher_recomposes_real_collaboration_pixels_without_network(tmp_path,
     picked = original / "cand"
     job = {"frame": str(frame), "screenshot_spec": str(spec), "guest_assets": assets, "needed_on_cover": GUESTS,
            "routes": ["screenshot"], "guest_boxes": [], "source_guest_boxes": [], "source_guest_boxes_unknown": False,
-           "source_person_boxes": [[650, 510, 850, 800]], "font": str(original_font), "host_name": HOST,
+           "source_person_boxes": [[host_face[0] - 20, host_head_top, host_face[2] + 20, min(1080, host_face[3] + 40)]],
+           "font": str(original_font), "host_name": HOST,
            "content_sha256": "a"*64, "judge_model": "offline-vision", "fallback_model": "", "fallback_effort": "low",
            "rules": rules("cover"), "identity": "合成主播图", "peers": False, "peer_names": [], "lines": ["太难"],
            "line_speakers": [HOST], "host_box": host_face, "brief": {}, "game_screen": True,
@@ -374,11 +377,11 @@ def test_launcher_recomposes_real_collaboration_pixels_without_network(tmp_path,
     for path, data in originals.items():
         path.write_bytes(data)
     table = cover_layout_rotation.load_table(stage["layouts.json"])
-    template = next(row for row in table["templates"] if row["template_id"] == "collab-stacked")
+    template = next(row for row in table["templates"] if row["template_id"] == target)
     calls = []
     result = recompose.render(ctx, choice=choose, row=row, template=template, table=table, lines=["不行"],
                               title="【李豆沙】测试真实合成", column_rows=None, history=[], session_history=[], cpa_calls=calls)
-    assert result.rendered["spec"]["composition"] == "collab_stacked"
+    assert result.rendered["spec"]["composition"] == composition
     assert result.evidence["frame_sha256"] == source_result["frame_sha256"] == frame_sha
     audit = result.rendered["pixel_audit"]
     assert audit["status"] == "PASS"

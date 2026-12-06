@@ -58,7 +58,7 @@ def _detect(tmp_path, monkeypatch, bcut, jianying, response):
         chunk_inputs.append(deepcopy(cues))
         return {}, ""
 
-    def review(_ctx, call_id, prompt, *, purpose):
+    def review(_ctx, call_id, prompt, *, purpose, json_object=False):
         calls.append((call_id, purpose, prompt))
         return {"call_id": call_id, "rc": 0,
                 "response_text": json.dumps(response, ensure_ascii=False), "file": "fake-review"}

@@ -15,9 +15,9 @@ from src.autoslice.manual_lane import speaker_v8 as sv
 from src.autoslice.manual_lane import step4_other_voices as ov
 from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane.adapters import RemoteResult
+from src.autoslice.manual_lane.layout import layout
 
 H, G = sv.HOST, sv.GUEST_LABEL
-WORKDIR = f"{si.SPEAKER_V8_ROOT}/clip"
 TEXTS = ["大家好呀", "不行不行", "这动画好奇怪", "谢谢你呀"]
 SINGLE = dict(SESSION, participants=[["李豆沙"]])
 
@@ -54,7 +54,7 @@ def _ctx(tmp_path, *, host_probs=(0.95, 0.95, 0.95, 0.42), answers=(), subtitles
 
     remote = screen_remote(subtitles=subtitles if subtitles is not None else {1: "不行不行 だめだめ", 3: "谢谢你 ありがとう"},
                            on_other=other, **screen)
-    remote.files[f"{WORKDIR}/out/pred.json"] = json.dumps({"predictions": _v8(host_probs)}).encode()
+    remote.files[f"{layout().speaker_v8_root}/clip/out/pred.json"] = json.dumps({"predictions": _v8(host_probs)}).encode()
     cpa = Cpa(list(answers), rc=cpa_rc)
     ctx = make_ctx(tmp_path, remote=remote, cpa=cpa, session=SINGLE, bcut_text=_srt(TEXTS))
     (ctx.clip_dir / "asr").mkdir(parents=True, exist_ok=True)
@@ -142,9 +142,9 @@ def test_the_paid_calls_are_all_recorded_with_their_tier(tmp_path):
 
 
 @pytest.mark.parametrize("answer, host_probs, cue, label, refused", [
-    # the voiceprint says host; a quote that is not in this cue's frames cannot overturn it (the cue is the video's all
-    # the same: its words are on the screen, _already_on_screen)
-    ({"n": 2, "speaker": G, "evidence": "画面字幕", "quote": "完全没有的字幕", "reason": "x"}, (0.95, 0.95, 0.95, 0.95), 1, G,
+    # the voiceprint says host; a quote that is not in this cue's frames cannot overturn it (its words are on the screen,
+    # so no subtitle of ours is burned for the cue, but the speaker stays the one the review ended on)
+    ({"n": 2, "speaker": G, "evidence": "画面字幕", "quote": "完全没有的字幕", "reason": "x"}, (0.95, 0.95, 0.95, 0.95), 1, H,
      "摘抄的画面字幕不在本句取到的帧里"),
     # a cue with no screen subtitle at all
     ({"n": 3, "speaker": G, "evidence": "画面字幕", "quote": "这动画", "reason": "x"}, (0.95, 0.95, 0.95, 0.95), 2, H,
@@ -170,8 +170,9 @@ def test_on_a_voiceprint_tie_the_review_decides_and_a_missing_answer_keeps_the_v
     assert si.step4_speaker(ctx).ok
     rows = _rows(ctx)
     assert rows[3]["speaker"] == G and rows[3]["speaker_how"] == "声纹打平，按画面字幕与语境"
-    assert [r["speaker_how"] for r in rows[:3]] == ["CPA 未答，按声音证据", "画面上已有这句的字幕", "CPA 未答，按声音证据"]
-    assert _labels(ctx) == [H, G, H, G]
+    assert [r["speaker_how"] for r in rows[:3]] == ["CPA 未答，按声音证据"] * 3     # the screen check leaves this alone
+    assert rows[1]["watch_display"] == "omit"                                         # ...it only keeps the shown line unburned
+    assert _labels(ctx) == [H, H, H, G]
 
 
 def test_a_cue_is_never_cut_because_no_engine_hears_a_switch_inside_it(tmp_path):
@@ -267,12 +268,16 @@ def test_words_the_video_already_shows_are_the_videos_line_and_its_lines_are_not
     ctx, _, _ = _ctx(tmp_path, host_probs=(0.95, 0.95, 0.95, 0.95))     # her voice on every cue: she reads one line along
     assert si.step4_speaker(ctx).ok
     rows = _rows(ctx)
-    assert [r["speaker"] for r in rows] == [H, G, H, H] and rows[1]["speaker_how"] == "画面上已有这句的字幕"
+    # she reads the line along: the voice is hers (the review's exit), its words are the screen's, so it is not burned
+    assert [r["speaker"] for r in rows] == [H, H, H, H] and rows[1]["watch_display"] == "omit"
     assert rows[1]["on_screen"] == 1.0 and rows[3]["on_screen"] < 0.8           # 谢谢你呀: one character is not on the screen
+    # 谢谢你呀: what the screen does not show is one letter, a scrap the review did not single out: undecided, not burned
+    assert [r.get("watch_display") == "omit" for r in rows] == [False, True, False, True]
+    assert rows[3]["keep_screen_uncertain"] and rows[3]["screen_scrap"] == "呀"
     decision = json.loads((ctx.clip_dir / "speaker/decision.json").read_text(encoding="utf-8"))
     assert decision["video_subtitled"] is True
     burned = step5_burn._burned_lines(ctx).read_text(encoding="utf-8")
-    assert "不行不行" not in burned and burned.count(f"[{H}]") == 3
+    assert "不行不行" not in burned and burned.count(f"[{H}]") == 2
     assert "不行不行" in (ctx.clip_dir / "speaker/speaker.srt").read_text(encoding="utf-8")      # the cue list is whole
 
 
@@ -287,7 +292,7 @@ def test_a_video_without_its_own_subtitles_is_labelled_and_burned_as_before(tmp_
 
 def test_a_sentence_is_compared_with_the_frames_around_it_too():
     frames = [{"id": "c0-0", "t": 1.0, "ok": True, "video_playing": True, "video_subtitle": "最后没有称皇帝"},
-              {"id": "c1-0", "t": 5.0, "ok": True, "video_playing": True, "video_subtitle": "就是他忘不掉 那双眼睛"},
+              {"id": "c1-0", "t": 4.5, "ok": True, "video_playing": True, "video_subtitle": "就是他忘不掉 那双眼睛"},
               {"id": "c2-0", "t": 30.0, "ok": True, "video_playing": True, "video_subtitle": "很久以后的一句"}]
     assert ov.shown_on_screen("就是他忘不掉那双眼睛", 2.0, 4.0, frames) == 1.0      # its words are on the next cue's frame
     assert ov.shown_on_screen("很久以后的一句", 2.0, 4.0, frames) == 0.0            # too far away in time
@@ -317,12 +322,12 @@ def test_words_a_self_subtitled_video_does_not_show_are_decided_by_what_is_said_
     assert "3 [?] 这动画好奇怪" in prompt and "本句不在画面字幕里的字：「这动画好奇怪」" in prompt
     evidence = next(line for line in prompt.splitlines() if line.startswith("3「"))
     assert "声纹被视频的声音盖住，不给方向" in evidence and "0.10" not in evidence        # no number to follow
-    # the review may as well leave it with the video, or be unsure: then it is not hers
-    for answer, how in (({"n": 3, "speaker": G, "evidence": "语境", "quote": "", "reason": "x"}, "画面字幕里没有，按内容"),
-                        ({"n": 3, "speaker": "不确定", "evidence": "无", "quote": "", "reason": "x"}, "拿不准，按本句显示证据处理")):
+    # the review may say the video clearly: then it is not hers.  Unsure is not strong evidence for the video: hers
+    for answer, speaker, how in (({"n": 3, "speaker": G, "evidence": "语境", "quote": "", "reason": "x"}, G, "画面字幕里没有，按内容"),
+                                 ({"n": 3, "speaker": "不确定", "evidence": "无", "quote": "", "reason": "x"}, H, "拿不准，画面字幕里没有，默认主播")):
         ctx, _, _ = _ctx(tmp_path / how, host_probs=(0.95, 0.95, 0.10, 0.95), answers=[answer])
         assert si.step4_speaker(ctx).ok
-        assert _rows(ctx)[2]["speaker"] == G and _rows(ctx)[2]["speaker_how"] == how
+        assert _rows(ctx)[2]["speaker"] == speaker and _rows(ctx)[2]["speaker_how"] == how
 
 
 def test_a_video_without_its_own_subtitles_keeps_the_voiceprint_on_words_the_screen_does_not_show(tmp_path):
@@ -352,9 +357,9 @@ def test_a_burned_line_stands_where_its_own_words_were_said(tmp_path):
     heard = [cue(0.2, 1.8, "大家好呀"), cue(2.0, 3.4, "不行不行"), cue(3.0, 4.6, "这动画好奇怪"), cue(6.1, 7.9, "谢谢你呀")]
     (ctx.clip_dir / "asr/jianying.srt").write_text(si.format_srt(heard), encoding="utf-8")
     burned = si.parse_srt(step5_burn._burned_lines(ctx).read_text(encoding="utf-8"))
-    # the last line burns only the syllable the screen does not show: too little to look for, it keeps its time
-    assert [c["text"] for c in burned] == [f"[{H}] 大家好呀", f"[{H}] 这动画好奇怪", f"[{H}] 呀"]
-    assert [(c["start_s"], c["end_s"]) for c in burned] == [(0.2, 1.8), (3.0, 4.6), (6.0, 8.0)]
+    # the last line is only the syllable the screen does not show, a scrap nobody singled out: not burned, undecided
+    assert [c["text"] for c in burned] == [f"[{H}] 大家好呀", f"[{H}] 这动画好奇怪"]
+    assert [(c["start_s"], c["end_s"]) for c in burned] == [(0.2, 1.8), (3.0, 4.6)]
 
 
 def test_of_the_unshown_words_only_the_part_the_review_gives_the_host_is_burned():
@@ -398,6 +403,16 @@ def test_a_clip_whose_voiceprint_hears_guests_separates_them_although_the_sessio
     assert _labels(ctx) == [H, G, H, G]
     decision = json.loads((ctx.clip_dir / "speaker/decision.json").read_text(encoding="utf-8"))
     assert decision["mode"] == "guests_heard_v8" and decision["heard"]["share"] == 0.728
+
+
+def test_a_voiceprint_answer_that_cannot_be_read_stops_step_4_instead_of_meaning_nobody_else_talks(tmp_path):
+    """an unreadable subs/voices.json was taken for "no other voices" and the clip labelled all host."""
+    from src.autoslice.manual_lane.input_guard import InputUnreadable
+
+    ctx, _, _ = _ctx(tmp_path, playing=False, host_probs=(0.95, 0.05, 0.95, 0.05))
+    (ctx.clip_dir / "subs/voices.json").write_text('{"others": tr', encoding="utf-8")
+    with pytest.raises(InputUnreadable, match="subs/voices.json"):
+        si.step4_speaker(ctx)
 
 
 def test_the_guests_the_day_already_knows_are_named_before_the_speakers_are_told_apart(tmp_path):
@@ -451,17 +466,26 @@ def test_uncertain_screen_preserves_host_tail_and_keeps_ambiguous_line_visible()
             {"start_ms": 4000, "end_ms": 5000, "speaker": G, "speaker_cpa": "不确定"},
             {"start_ms": 6000, "end_ms": 7000, "speaker": H}]
     frames = [{"id": "c0-0", "t": 3., "ok": True, "source": "local_ocr", "video_playing": True, "video_subtitle": "山下有座白桥"},
-              {"id": "c1-0", "t": 4., "ok": False, "source": "unresolved", "error": "spatial_unresolved"}]
+              {"id": "c1-0", "t": 4., "ok": False, "source": "unresolved", "error": "spatial_unresolved"},
+              {"id": "c2-0", "t": 6.5, "ok": True, "source": "local_ocr", "video_playing": True, "video_subtitle": "山下有座白桥"}]
     step4_speaker._unshown(rows, cues, frames)
     assert "unshown" not in rows[1]
     step4_speaker._already_on_screen(rows, cues, frames)
     assert rows[0]["speaker"] == H and rows[0]["burned_text"] == "哇！"
-    assert rows[2]["speaker"] == G
-    rule = burn_rule({"video_subtitled": True, "cues": rows})
-    labelled = [dict(c, text=f"[{r['speaker']}] {c['text']}") for c, r in zip(cues, rows, strict=True)]
+    assert rows[2]["speaker"] == H and rows[2]["watch_display"] == "omit"      # shown line for line: not burned, still hers
+    # a decision written before the screen check kept the speaker out of it: the shown line was handed to the video
+    old_rows = [dict(r) for r in rows]
+    old_rows[2].pop("watch_display"), old_rows[2].update(speaker=G)
+    rule = burn_rule({"video_subtitled": True, "cues": old_rows})
+    labelled = [dict(c, text=f"[{r['speaker']}] {c['text']}") for c, r in zip(cues, old_rows, strict=True)]
     # Identical guest words at a later time must not acquire this interval's exemption.
     labelled.append({"start_s": 8., "end_s": 9., "text": f"[{G}] 你看呀"})
     assert burned_selection(labelled, rule, host=H, guest=G) == [dict(labelled[0], text=f"[{H}] 哇！"), labelled[1]]
+    # a new decision: the same lines, the shown one left out by its display and not by a speaker rewrite
+    rule = burn_rule({"mode": "other_voices_video", "video_subtitled": True, "cues": rows})
+    labelled = [dict(c, text=f"[{r['speaker']}] {c['text']}") for c, r in zip(cues, rows, strict=True)]
+    assert burned_selection(labelled, rule, host=H, guest=G) == [dict(labelled[0], text=f"[{H}] 哇！"),
+                                                                  dict(labelled[1], text="你看呀")]
 
 
 @pytest.mark.parametrize(("changes", "trimmed"), [
@@ -547,16 +571,16 @@ def test_complete_same_cue_evidence_requires_every_distinct_requested_sample(rep
     assert "unshown" not in rows[1]
 
 
-@pytest.mark.parametrize(("visual_lines", "tail", "show_later", "burned", "speaker"), [
-    (["山下有座白桥", ""], "，哇！", False, "哇！", H),
-    (["山下有座白桥", ""], "。然后再去！", True, "然后再去！", H),
-    (["山下有座白桥", "山下有座白桥"], "。", False, None, G),
-    (["山下有座", "白桥等你"], "等你。", False, None, G),
-    (["白桥等你", "山下有座"], "等你。", False, None, H),
-    (["山下有座 白桥等你", ""], "等你。", False, None, H),
+@pytest.mark.parametrize(("visual_lines", "tail", "show_later", "burned", "omitted"), [
+    (["山下有座白桥", ""], "，哇！", False, "哇！", False),
+    (["山下有座白桥", ""], "。然后再去！", True, "然后再去！", False),
+    (["山下有座白桥", "山下有座白桥"], "。", False, None, True),
+    (["山下有座", "白桥等你"], "等你。", False, None, True),
+    (["白桥等你", "山下有座"], "等你。", False, None, False),
+    (["山下有座 白桥等你", ""], "等你。", False, None, False),
 ])
 def test_complete_same_cue_keeps_residuals_and_omits_only_a_whole_exact_caption(
-    visual_lines, tail, show_later, burned, speaker,
+    visual_lines, tail, show_later, burned, omitted,
 ):
     from src.autoslice.manual_lane import step4_speaker
 
@@ -575,7 +599,7 @@ def test_complete_same_cue_keeps_residuals_and_omits_only_a_whole_exact_caption(
     step4_speaker._unshown(rows, cues, frames)
     assert rows[0].get("unshown") == burned
     step4_speaker._already_on_screen(rows, cues, frames)
-    assert (rows[0]["speaker"], rows[0].get("burned_text")) == (speaker, burned)
+    assert (rows[0]["speaker"], rows[0].get("burned_text"), rows[0].get("watch_display") == "omit") == (H, burned, omitted)
 
 
 @pytest.mark.parametrize(("box", "tail"), [

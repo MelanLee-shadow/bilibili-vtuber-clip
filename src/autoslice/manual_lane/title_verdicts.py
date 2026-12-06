@@ -54,8 +54,7 @@ class VerdictCandidate(TypedDict):
 class VerdictClip(TypedDict):
     """One clip the owner went through.  `approved_title_body` / `approved_evidence` are present only when he picked the
     title body for this clip himself (the body without the prefix, and his words): he said to use it as the title.  A
-    sentence he says while naming the draw or faulting a title is the draw, not a picked title (owner "这个是
-    说看点，不是说标题…可以直接用，也可以按照这个围绕看点再起一个新的"): it goes in main_line/punchline with his words as
+    sentence he says while naming the draw or faulting a title is the draw, not a picked title (the channel's request: it goes in main_line/punchline with his words as
     `retitle_evidence`, and the title step writes the title from it."""
     no: int
     cid: str
@@ -330,6 +329,17 @@ class OwnerVerdicts:
         if approved is None:
             return block
         return block + "\n\n" + _render("title_approved.md", approved_title_body=approved["title_body"]).strip()
+
+
+def required(load: Callable[[], OwnerVerdicts] | None = None) -> OwnerVerdicts:
+    """load_verdicts (or `load`) for a check that rests on them (the owner's pick, a moment he refused, his reading): an
+    asset that cannot be read or is malformed stops the step as INPUT_UNREADABLE, never "he decided nothing" ."""
+    from .input_guard import InputUnreadable
+
+    try:
+        return (load or load_verdicts)()
+    except (AuthorityError, OSError, UnicodeError) as exc:
+        raise InputUnreadable("频道主裁定（title_owner_verdicts）", exc) from exc
 
 
 def load_verdicts() -> OwnerVerdicts:

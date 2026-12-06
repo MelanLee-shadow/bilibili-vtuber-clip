@@ -49,7 +49,9 @@ def _attempt(failures=None):
         mode = failures.get(style["style_id"])
         if mode == "layout":
             raise SystemExit("layout does not fit")
-        return {"canvas": Image.new("RGBA", (1, 1)), "record": [{"size": 180}], "layout": "left",
+        # geometry of the ink box: above the spec face, as the written "top" layout says
+        return {"canvas": Image.new("RGBA", (1, 1)), "record": [{"size": 180, "x": 1100, "y": 50, "w": 400, "h": 180}],
+                "layout": "left",
                 "low_contrast": mode == "contrast", "warnings": [], "overridden": []}
     return attempt
 

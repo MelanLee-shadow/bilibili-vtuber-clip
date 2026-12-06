@@ -57,7 +57,7 @@ def _source_manifest(tmp_path, utterances, **overrides):
     speaker_two = tmp_path / "speaker-acoustic.json"
     speaker_two.write_text('{"authority":"acoustic"}\n', encoding="utf-8")
     source = {
-        "source_id": "solo-20260710",
+        "source_id": "solo-24070211",
         "source_date": "2026-07-10",
         "media_path": str(media),
         "media_sha256": hashlib.sha256(media.read_bytes()).hexdigest(),

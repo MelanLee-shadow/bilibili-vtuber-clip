@@ -13,25 +13,21 @@ from .. import cover_layout_rotation, cover_style_rotation
 from ..cover_style_rotation import REPO_TABLE as COVER_STYLE_TABLE
 from .adapters import REMOTE_REPO, remote_python, root_script
 from . import channel, cover_column, cover_guests, cover_scope
-from .cover_pick import ROW_FACTS, face_view
+from .cover_pick import ROW_FACTS, actual_template, face_view, source_host_box
 from .cover_redo import RetryBudget
 from .cover_run import TEXT_TOO_LONG_RC
 from .cover_thumb import ThumbVerdict, check_thumb
+from .input_guard import optional_json
 from .lane_rules import rules
 from .layout import REPO_ROOT, layout
 from .runner import Ctx
 from .srt_text import SrtCue, _context_lines, _json_from_text
 from .step6_cover_types import (
-    BaseAvoid as BaseAvoid,
-    BaseFrame as BaseFrame,
-    CoverBrief as CoverBrief,
-    CoverCandidate as CoverCandidate,
-    CoverCandidateCall as CoverCandidateCall,
-    CoverCandidateResult as CoverCandidateResult,
-    CoverChoice as CoverChoice,
-    CoverEmote as CoverEmote,
-    CoverPeers as CoverPeers,
-    CoverPeople as CoverPeople,
+    BaseAvoid as BaseAvoid, BaseFrame as BaseFrame,
+    CoverBrief as CoverBrief, CoverCandidate as CoverCandidate,
+    CoverCandidateCall as CoverCandidateCall, CoverCandidateResult as CoverCandidateResult,
+    CoverChoice as CoverChoice, CoverEmote as CoverEmote,
+    CoverPeers as CoverPeers, CoverPeople as CoverPeople,
     CoverAction as CoverAction,
     CoverPlan as CoverPlan,
     CoverProducts as CoverProducts,
@@ -52,7 +48,7 @@ from .step_io import (CpaVisionUnavailable, REMOTE_TOOLS, _ask_cpa, _clip, _cpa_
                       _run_remote, _write_atomic, linked_session, put_pick_frame, raise_if_vision_unavailable,
                       superseded, vision_cpa_event, vision_models, vision_route)
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonValue
+    from src.autoslice.base.cpa_gemini_client import JsonValue
     from .state import CpaEvent
 
 COVER_RENDERER = layout().cover_skill_scripts / "render_cover.py"
@@ -69,7 +65,7 @@ SKILL_PIN = REPO_ROOT / "config" / "title_skill_source.json"   # the title-cover
 
 def cover_layout_table() -> Path:
     """The active channel's composition template table (profile asset cover_layout_templates)."""
-    from src.autoslice.cover_profile_assets import CHANNEL_PROFILE, ROOT
+    from src.autoslice.profile.cover_profile_assets import CHANNEL_PROFILE, ROOT
     return CHANNEL_PROFILE.asset_file("cover_layout_templates", repo_root=ROOT)
 
 
@@ -77,9 +73,13 @@ def renderer_outdated(renderer: Path) -> str | None:
     """Why the installed title-cover skill renderer cannot lay out this lane's template table, or None.  The renderer is
     the skill's (a separate repository, installed on its own): one older than the table has no bottom layout and stops
     the media-host tool with a KeyError at the first bottom template, so it is checked before anything is sent."""
-    found = re.search(r"^LAYOUT_SCHEMA\s*=\s*['\"]([^'\"]+)['\"]", renderer.read_text(encoding="utf-8"), re.M)
-    if found and found.group(1) == cover_layout_rotation.SCHEMA:
+    source = renderer.read_text(encoding="utf-8")
+    found = re.search(r"^LAYOUT_SCHEMA\s*=\s*['\"]([^'\"]+)['\"]", source, re.M)
+    actual = re.search(r"^ACTUAL_LAYOUT_SCHEMA\s*=\s*['\"]([^'\"]+)['\"]", source, re.M)
+    if found and found.group(1) == cover_layout_rotation.SCHEMA and actual and actual.group(1) == "cover-actual-layout.v1":
         return None
+    if found and found.group(1) == cover_layout_rotation.SCHEMA:
+        return f"{renderer} 没有实际版式回写能力：" + skill_install_advice()
     return (f"{renderer} 的 LAYOUT_SCHEMA 是 {found.group(1) if found else '（没有）'}，样板表要 {cover_layout_rotation.SCHEMA}："
             + skill_install_advice())
 
@@ -331,8 +331,9 @@ def _pick_cover_frame(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[st
     vision_model, _fb_model, _fb_effort = vision_models()
     try:   # the same frames asked the same question on the primary vision model already: nothing is asked again
         earlier = json.loads(local.read_text(encoding="utf-8"))
-        reuse = (earlier.get("times") == times and earlier.get("question") == _reading_key() and "chosen" in earlier
+        reuse = (earlier.get("times") == times and earlier.get("question") in (_reading_key(), _reading_key(True)) and "chosen" in earlier
                  and earlier.get("avoid") == avoid and earlier.get("model") in (None, vision_model)
+                 and not (earlier.get("question") == _reading_key(True) and any(b[3] - b[1] < rules("cover")["face_floor_frac"] * _doc_frame_size(earlier)[1] for b in (_checked_box_list((earlier.get("boxes") or {}).get("face"), _doc_frame_size(earlier)) or [])))
                  and ("far_times" not in earlier or earlier["far_times"] == far_times)   # a record of before the far search stays usable
                  and not any(isinstance(c, Mapping) and c.get("fallback_from") for c in (earlier.get("calls") or [])))
     except (OSError, ValueError):
@@ -349,8 +350,8 @@ def _pick_cover_frame(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[st
             + root_script(remote_python(f"{rd}/cover/pick_frame.py {rd}/cut/cut.mp4 {rd}/cover/frames "
                                         f"{rd}/cover/frames.json {','.join(str(t) for t in times)} {rd}/cover/avoid.json{far_arg}"),
                           env=["cpa"], owned=f"{rd}/cover", recursive=True))
-    # a far frame gets up to three readings (page, face, boxes) of at most FRAME_READ_TIMEOUT_S each
-    res = _run_remote(ctx, "s6-frame", body, timeout=1200 + 3 * FRAME_READ_TIMEOUT_S * min(FAR_FRAMES_MAX, len(far_times or [])))
+    # Small-face search can inspect each remaining near frame; far frames can need three readings each.
+    res = _run_remote(ctx, "s6-frame", body, timeout=1200 + 3 * FRAME_READ_TIMEOUT_S * (max(0, len(times) - 1) + min(FAR_FRAMES_MAX, len(far_times or []))))
     raise_if_vision_unavailable(res.stdout + "\n" + res.stderr)
     try:
         ctx.adapters.remote.get(f"{rd}/cover/frames.json", local)
@@ -360,8 +361,7 @@ def _pick_cover_frame(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[st
         return t0, f"封面帧探测不可用，保持 {t0:.2f}s，弹幕框用本场固定位置", None
     return _frame_choice(doc, t0, times)
 
-
-def _reading_key() -> str:
+def _reading_key(legacy: bool = False) -> str:
     """pick_frame.py's questions, read from the tool itself (a reading made with other questions is not reused)."""
     import importlib.abc
     import importlib.machinery
@@ -371,13 +371,14 @@ def _reading_key() -> str:
                 importlib.util.spec_from_file_location("manual_lane_pick_frame", REMOTE_TOOLS / "pick_frame.py"))
     module = importlib.util.module_from_spec(spec)
     cast(importlib.abc.Loader, spec.loader).exec_module(module)
-    return cast(str, module.READING_KEY)
-
+    return cast(str, module.LEGACY_READING_KEY if legacy else module.READING_KEY)
 
 def _frame_choice(doc: FrameDocument, t0: float, times: Sequence[float], *, reused: bool = False
                   ) -> tuple[float, str, dict[str, list[list[int]] | None] | None]:
     tail = (_action_note(doc) + _repeat_note(doc)
-            + ("（沿用上次同一批候选帧的判读，未再调用）" if reused else ""))
+            + ("（沿用旧协议的同批选帧判读，未再调用）" if reused and doc.get("question") == _reading_key(True) else "（沿用上次同一批候选帧的判读，未再调用）" if reused else ""))
+    if host_search := doc.get("host_face_search"):
+        tail += f"；主播换帧 {host_search.get('status')}：{host_search.get('reason')}；候选 {host_search.get('candidates', [])}"
     if search := doc.get("far_search"):
         found = search.get("found")
         tail += f"；远帧查看 {search['looked']} 张，" + (f"取 {found:.2f}s" + ("（脸与近期封面相近，没有别的不遮脸帧）" if search.get("repeat_forced") else "")
@@ -387,18 +388,19 @@ def _frame_choice(doc: FrameDocument, t0: float, times: Sequence[float], *, reus
         fs = _doc_frame_size(doc)
         boxes: dict[str, list[list[int]] | None] | None = {
             "danmaku": _valid_boxes(cast("JsonValue", raw_boxes.get("danmaku")), fs),
-            "face": _valid_boxes(cast("JsonValue", raw_boxes.get("face")), fs),
+            "face": _checked_box_list(raw_boxes.get("face"), fs),
             "person": _checked_box_list(raw_boxes.get("person"), fs),
-            "guest": _checked_box_list(raw_boxes.get("guest"), fs),
+            "guest": _checked_box_list(raw_boxes.get("guest"), fs), **({"guest_faces": _checked_box_list(raw_boxes.get("guest_faces"), fs)} if "guest_faces" in raw_boxes else {}),
         }
     else:
         boxes = None
+    if boxes is not None and (doc.get("host_face_search") or {}).get("status") == "HOST_ABSENT":
+        boxes["host_absent"] = []
     if doc.get("chosen") is not None:
         note = f"CPA 看图选帧 {float(cast(float, doc['chosen'])):.2f}s（无无关页面）"
         return (float(cast(float, doc["chosen"])), note + ("，弹幕框与人物框由 CPA 给出" if boxes else "，框坐标未给出，用固定位置") + tail,
                 boxes)
     return t0, f"{len(times)} 个候选帧都有无关页面或未判出，保持 {t0:.2f}s（记录）" + tail, None
-
 
 def _repeat_note(doc: FrameDocument) -> str:
     """The PROCESS words on the frames passed over for repeating a cover of this stream (70-cover-layout 同场不重复底帧)."""
@@ -485,7 +487,7 @@ def _cover_brief(ctx: Ctx, cues: Sequence[SrtCue], title: str, cover_lines: Sequ
                                                   rows_max=str(cover_rules["column_rows_max"]),
                                                   punch_row_max=str(cover_rules["column_punch_row_max_chars"]),
                                                   context_row_max=str(cover_rules["column_context_row_max_chars"])),
-                      purpose="cover-brief")
+                      purpose="cover-brief", json_object=True)
     if not _cpa_ok(record):
         return {"_cpa": _log(record), "_failed": "CPA_CALL_FAILED", "_detail": record.get("stderr_tail", "")}
     try:
@@ -523,11 +525,10 @@ def _lane_covers(ctx: Ctx) -> list[RecentCover]:
         candidates.append((path, True))
     inputs: list[tuple[str, str, CoverRoute, int, bool]] = []
     for path, other_task in candidates:
-        try:
-            route = cast(CoverRoute, json.loads(path.read_text(encoding="utf-8")).get("cover_route") or {})
-            mtime = path.stat().st_mtime_ns
-        except (OSError, ValueError):
+        data = optional_json(path, f"近期封面记录 {path}（避开重复版式的依据）")
+        if data is None:  # removed since the glob
             continue
+        route, mtime = cast(CoverRoute, cast("dict[str, object]", data).get("cover_route") or {}), path.stat().st_mtime_ns
         inputs.append((str(path.parents[3].resolve()), path.parent.parent.name, route, mtime, other_task))
     for item in cover_scope.recent(ctx):
         if not superseded(Path(item["task"]), item["cid"]):
@@ -543,7 +544,7 @@ def _lane_covers(ctx: Ctx) -> list[RecentCover]:
                         "main_emote": chosen.get("main_emote"), "recording_date": route.get("recording_date"),
                         "style_id": chosen.get("style_id"), "host_side": chosen.get("host_side"), "layout": chosen.get("layout"),
                         "composition_key": chosen.get("composition_key"), "background_id": chosen.get("background_id"),
-                        "template_id": chosen.get("template_id") or legacy_template(chosen),
+                        "template_id": actual_template(chosen) or chosen.get("template_id") or legacy_template(chosen),
                         "base_frame": route.get("base_frame"),
                         "guest_assets": {str(g["name"]): str(g["asset_id"])
                                          for g in cast("list[object]", (route.get("guests") or {}).get("on_cover", []))
@@ -579,7 +580,7 @@ def cover_peers(ctx: Ctx) -> CoverPeers:
     recording date and file name): a CONFIRMED live collaboration makes its participants peers; any other state does
     not.  A recording the ledger does not list falls back to the session's own participant list (two or more is a
     linked session, U110).  Returns {peers, names (session names, host first), source}; an unreadable ledger raises."""
-    from src.autoslice.cover_profile_assets import CHANNEL_PROFILE, ROOT
+    from src.autoslice.profile.cover_profile_assets import CHANNEL_PROFILE, ROOT
     from src.autoslice.session_relation_authority import resolve_session_relation
 
     from .config import participant_names
@@ -599,11 +600,10 @@ def cover_host_side(plan: CoverPlan, boxes: Mapping[str, list[list[int]] | None]
     """Which side the host stands on.  The source frame decides (the host's box right of the guest's), except for
     equal participants: who stands left is not the story's, so it rotates, the other side from the previous cover
     (U98: 风格都应该变一变).  Returns (side, reason)."""
-    hosts = [list(b) for b in ((boxes or {}).get("person") or [])]
     guests = [list(b) for b in ((boxes or {}).get("guest") or [])]
-    host = max(hosts, key=lambda b: (b[2] - b[0]) * (b[3] - b[1])) if hosts else COVER_PERSON_FALLBACK[0]
+    host = source_host_box(boxes, COVER_PERSON_FALLBACK[0])
     guest = max(guests, key=lambda b: (b[2] - b[0]) * (b[3] - b[1])) if guests else None
-    frame_side = "right" if guest is None or host[0] + host[2] >= guest[0] + guest[2] else "left"
+    frame_side = "right" if host[0] + host[2] >= (guest[0] + guest[2] if guest else COVER_FRAME_W) else "left"
     previous = (plan.get("rotation") or {}).get("previous_host_side")
     roster = plan.get("roster")
     beside = guest is not None or bool(roster and roster.get("layers"))     # in the frame, or from the pack
@@ -693,8 +693,8 @@ def on_action(row: CoverCandidate, plan: CoverPlan, frame_t: float | None) -> bo
 def cover_repeats(row: CoverCandidate, plan: CoverPlan) -> str | None:
     """Why this candidate repeats the covers before it, or None (70-cover-layout 构图样板, owner):
     its composition template is one the last covers or this stream's last covers used and the media-host tool took it
-    only because the other templates did not fit this picture (cover_layout_rotation `recent_repeat_forced` or
-    `adjacent_repeat_forced`; a cover of several people too: its split screen or its people side by side repeat as much
+    only because the other templates did not fit this picture (rotation tier 2 or legacy forced-repeat markers; a cover
+    of several people too: its split screen or its people side by side repeat as much
     as a solo cover does); or its route is the one the last covers all used (`route_run`, the table's route_run_max).
     Such a candidate ranks behind every candidate that does not repeat, in the free stage and in the paid stage; it still
     passes the free stage when no free candidate that does not repeat passes (U138: 免费合格即选，都不合格才生 1 张; a repeat
@@ -710,7 +710,7 @@ def cover_repeats(row: CoverCandidate, plan: CoverPlan) -> str | None:
     if "adjacent_repeat_forced" in fallback:
         why = f"{'、'.join(unfit)} 这张放不下" if unfit else "其他适用的样板家族都放不下"
         return f"构图样板 {tid} 沿用上一张家族（{why}）"
-    if "recent_repeat_forced" in fallback:
+    if "recent_repeat_forced" in fallback or layout_.get("rotation_tier") == 2:
         why = f"{'、'.join(unfit)} 这张放不下" if unfit else "适用的样板最近几张都用过"
         return f"构图样板 {tid} 最近几张用过（{why}）"
     if row["route"] == (plan.get("rotation") or {}).get("route_run"):
@@ -749,7 +749,7 @@ def _scored_rows(result_rows: Sequence[CoverCandidate], plan: CoverPlan
                    "face_measured": row.get("face_measured"), "face_method": row.get("face_method"),
                    "final_path": f"{row['id']}.jpg", "face_status": cast(str, view["face_status"]),
                    "face_source": cast("str | None", view["face_source"]), "face_px": cast("int | None", view["face_px"]),
-                   "face_frac": cast("float | None", view["face_frac"])}
+                   "face_frac": cast("float | None", view["face_frac"]), "host_face_px": cast("int | None", view["host_face_px"])}
         current.update({k: row[k] for k in ROW_FACTS if k in row})      # type: ignore[typeddict-item]
         current["guest_face_measured"] = row.get("guest_face_measured")
         if "guest_faces_measured" in row:
@@ -837,7 +837,6 @@ def _cover_job(ctx: Ctx, cover_lines: Sequence[str], plan: CoverPlan,
     """The job every route's tool run starts from (cover_candidates.py reads it; each run adds its own routes, work dir and
     result name).  `rules` are lane_rules `cover` (the numbers carry their sources there)."""
     rd = ctx.remote_dir
-    hosts = [list(b) for b in ((boxes or {}).get("person") or [])]
     roster = plan.get("roster")
     # the frame's other streamers are the cover's guests only when the roster takes them from the frame: when it takes
     # the pack's pictures (the frame shows fewer than the session), the tool lays out the pack's split screen
@@ -853,7 +852,7 @@ def _cover_job(ctx: Ctx, cover_lines: Sequence[str], plan: CoverPlan,
             "host_asset": cast("JsonValue", cover_guests.host_layer(host_name) if (roster and roster.get("source") == "pack") else None),
             **source_guest_state(boxes, roster, names),
             "needed_on_cover": cast("JsonValue", (roster.get("required") if roster else None) or []),
-            "wordy": bool(plan.get("wordy")), "host_name": host_name, "layout_target": plan.get("layout_target"), "layout_accept_soft": bool(plan.get("layout_accept_soft")),
+            "wordy": bool(plan.get("wordy")), "host_name": host_name, "layout_target": plan.get("layout_target"), "layout_accept_soft": bool(plan.get("layout_accept_soft")), "locate_missing_guest_faces": bool(plan.get("locate_missing_guest_faces")),
             "line_speakers": cast("JsonValue", (roster.get("line_speakers") if roster else None) or []),
             "column_rows": cast("JsonValue", rows or []), "layouts": f"{rd}/cover/layouts.json",
             "template_history": cast("JsonValue", list(rotation.get("template_history") or [])),
@@ -862,7 +861,7 @@ def _cover_job(ctx: Ctx, cover_lines: Sequence[str], plan: CoverPlan,
             "lines": list(cover_lines), "font": f"{rd}/cover/fonts/{Path(COVER_FONT_REMOTE).name}",
             "styles": f"{rd}/cover/styles.json", "renderer": f"{rd}/cover/render_cover.py",
             "redraw": f"{rd}/cover/redraw_background.py", "repo": REMOTE_REPO, "rules": cast("JsonValue", cover_rules),
-            "host_box": max(hosts, key=lambda b: (b[2] - b[0]) * (b[3] - b[1])) if hosts else COVER_PERSON_FALLBACK[0],
+            "host_box": source_host_box(boxes, COVER_PERSON_FALLBACK[0]),
             "guest_box": max(guests, key=lambda b: (b[2] - b[0]) * (b[3] - b[1])) if guests and len(names) > 1 else None,
             "guest_boxes": guests if len(names) > 1 else [], "routes": list(routes),
             "brief": {k: v for k, v in (plan.get("brief") or {}).items()}, "emote": plan.get("emote"),
@@ -894,10 +893,10 @@ def frame_ui_spec(boxes, blur, *, frame_size=(1920, 1080)):
                 if not matched:
                     avoid.append(bar)
                     pieces = [bar]
-                    for face in (boxes or {}).get("face") or []:
+                    for face in [*((boxes or {}).get("face") or []), *((boxes or {}).get("guest_faces") or [])]:
                         pieces = [part for piece in pieces for part in subtract_rect(piece, face)]
                     masks.extend(pieces)
-    result = {"avoid_src": avoid, "room_bars_src": bars, "blur_src": masks, "face_src": (boxes or {}).get("face") or []}
+    result = {"avoid_src": avoid, "room_bars_src": bars, "blur_src": masks, "face_src": [*((boxes or {}).get("face") or []), *((boxes or {}).get("guest_faces") or [])], "host_faces_src": (boxes or {}).get("face"), "host_presence": "absent" if boxes is not None and "host_absent" in boxes and boxes.get("face") == [] and boxes.get("person") == [] else "unknown", "guest_face_coverage": (boxes or {}).get("guest_faces") is not None}
     if room and not bars:
         result["room_layout"] = room
     return result
@@ -915,7 +914,7 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
     candidate) within `budget`, before the vetoed-candidates fallback.  Relations of the brief: routes together (cover_run.run_all), measured face (cover_pick.face_view), crop and
     text fit (the media-host tool), emote by sense (cover_emote_pick), thumbnail (cover_thumb), same-batch variety
     (cover_repeats in the ranking)."""
-    from src.autoslice.cover_profile_assets import profile_asset_text
+    from src.autoslice.profile.cover_profile_assets import profile_asset_text
 
     from .step6_cover_round import Cover, LayoutRetry, pick_cover, pick_free, record_cover      # imports this one: load after it
     started = time.monotonic()
@@ -947,7 +946,7 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
                           (COVER_ROTATION, "cover/cover_style_rotation.py"), (COVER_CANDIDATES_TOOL, "cover/cover_candidates.py"),
                           (cover_layout_table(), "cover/layouts.json"), (COVER_LAYOUT_ROTATION, "cover/cover_layout_rotation.py"),
                           (COVER_LATIN_FONT, f"cover/fonts/{COVER_LATIN_FONT.name}"),
-                          *((REMOTE_TOOLS / m, f"cover/{m}") for m in ("pick_frame.py", "cover_vision.py", "agy_cli.py", "cover_face_crop.py", "cover_text_fit.py", "cover_layout.py", "cover_clock.py", "cover_fast_text.py", "veto.py", "cover_confirm.py", "cover_emote_layer.py", "cover_dead_panel.py", "cover_side.py", "cover_pack_guests.py", "cover_split.py", "cover_collab_layouts.py", "cover_pixel_audit.py", "cover_capacity.py", "cover_compose.py"))):
+                          *((REMOTE_TOOLS / m, f"cover/{m}") for m in ("pick_frame.py", "cover_host_frame_search.py", "cover_vision.py", "agy_cli.py", "cover_face_crop.py", "cover_text_fit.py", "cover_layout.py", "cover_clock.py", "cover_fast_text.py", "veto.py", "cover_confirm.py", "cover_emote_layer.py", "cover_dead_panel.py", "cover_side.py", "cover_pack_guests.py", "cover_split.py", "cover_collab_layouts.py", "cover_pixel_audit.py", "cover_capacity.py", "cover_compose.py"))):
         ctx.adapters.remote.put(local, f"{rd}/{remote}")
     prep = _run_remote(ctx, "s6-cover-frame",
                        f"mkdir -p {rd}/cover/fonts {rd}/cover/cand\ncp {COVER_FONT_REMOTE} {rd}/cover/fonts/{Path(COVER_FONT_REMOTE).name}\n"
@@ -993,6 +992,8 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
             _runs, raw_paid, infeasible_paid = cv.make(job, paid, {})
             if failure := pack_failure(raw_paid):
                 return failure
+            if failure := free_failure(cv, raw_paid):
+                return failure
             cv.log.add_round(len(cv.log.rounds) + 1, t, paid, cv.score(raw_paid, t), raw_paid, infeasible=infeasible_paid, stage="paid")
             cv.redo()                   # the one picture came out wrong (not the person, not the source): drawn again, same budget
             if failure := pack_failure(cv.log.raw):
@@ -1017,7 +1018,6 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
     except (CpaVisionUnavailable, LayoutRetry) as exc:     # LayoutRetry: every free face under 25 %, next composition
         return getattr(exc, "result", None) or CoverRenderResult(False, reason="CPA_CALL_FAILED", note=str(exc), cpa=cv.calls, process=cv.process)
     return record_cover(cv, picked, cover_lines, boxes, frame_s=frame_s, thumb_s=thumb_s, started=started)
-
 
 def _frame_times(t0: float, cut_len: float) -> list[float]:
     """The frames around the default cover moment that the frame step looks at (nearest first)."""

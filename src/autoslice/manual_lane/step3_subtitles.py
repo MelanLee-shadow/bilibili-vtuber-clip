@@ -11,17 +11,22 @@ import functools
 import json
 import shlex
 from collections.abc import Callable, Mapping, Sequence
+import contextvars
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, TypedDict, cast
 
 from . import text_overlap
 from . import (
     doubt_policy,
+    entity_lookup,
+    entity_settle,
     evidence_attach,
     game_sound,
     gates,
+    knowledge_observe,
     lane_lines,
     name_consistency,
+    noun_settle,
     parallel,
     read_aloud_copy,
     sound_events,
@@ -91,17 +96,24 @@ class SortedCues(TypedDict):
 def step3_subtitles(ctx: Ctx) -> StepOutcome:
     """Step 3 for every adjudication mode, then the words of subs/final.srt written in the table's canonical form
     (writing_canon: an imported push too; a verbatim push takes over its source clip's verdicts).  Before that, on the
-    lane's own subtitles, the read-aloud records copied (read_aloud_copy) and the game's or the software's own words
-    taken out (game_sound, U469).  Last, the sounds worth watching that are no words (sound_events)."""
+    lane's own subtitles, each reading of a chat record made its own sentence and copied as the record has it
+    (read_aloud_copy) and the game's or the software's own words taken out (game_sound, U469).  Then every pronoun settled
+    (entity_settle: a glyph is written only for one specific object whose gender has a source; the sentences a person decided
+    in an import keep their own), and the sounds worth watching that are no words last (sound_events)."""
     rec = imported(ctx)
     outcome = _step3_decided(ctx)
     if outcome.ok:
         _chat_product(ctx, outcome.process)
     if outcome.ok and not rec:      # an imported push is its own authority
-        read_aloud_copy.settle(ctx.clip_dir, outcome.process)
+        from . import arrival      # its letter times cut a reading from her own words (read_aloud_copy.own_sentences)
+
+        read_aloud_copy.settle(ctx.clip_dir, outcome.process, lambda: arrival.clip_letters(ctx)[0])
         stop = game_sound.settle(ctx, outcome.process)
         if stop is not None:
             return dataclasses.replace(outcome, ok=False, reason=stop[0], note=stop[1])
+    outcome = entity_settle.settle_step3(ctx, outcome, imported=rec, graph=knowledge_observe.graph(),
+                                         lookup=entity_lookup.make(ctx))      # who each pronoun is: a glyph only with a source
+    outcome = noun_settle.settle_step3(ctx, outcome, graph=knowledge_observe.graph())     # the nouns the agents were unsure of
     outcome = writing_canon.settle_step3(ctx, outcome, verbatim=bool(rec and rec.get("verbatim")))
     if outcome.ok and (why := transcript_cut_mismatch(ctx.clip_dir)):
         return dataclasses.replace(outcome, ok=False, reason=TRANSCRIPT_CUT_MISMATCH, note=why)
@@ -311,12 +323,13 @@ def _step3_body(ctx: Ctx) -> StepOutcome:
 
 
 def parallel_line() -> str:
-    """PROCESS: what the step's parallel calls actually did — each provider's calls, its bound and its peak, and the
+    """PROCESS: what the step's parallel calls actually did — each provider's calls, its allowance and its peak, and the
     wait (TASK-31: the speed test and any rerun read this line, not a claim)."""
     snap = parallel.snapshot()
-    rows = "；".join(f"{name} 调用 {row['calls']}，上限 {row['limit']}，峰值并发 {row['peak']}"
+    rows = "；".join(f"{name} 调用 {row['calls']}，放行 {row['limit']}，峰值并发 {row['peak']}，限流降档 {row['drops']} 次"
                     for name, row in sorted(snap["providers"].items()))
-    return f"并行执行：{rows or '无 provider 调用'}（上限见 lane_rules concurrency；provider 的 429/配额由 adapters 自己的重试处理）"
+    return (f"并行执行：{rows or '无 provider 调用'}（API 并发按提供方的真实限流自适应，起步值见 lane_rules concurrency；"
+            f"429/配额的重试由 adapters 自己处理）")
 
 
 def _full_listening(ctx: Ctx, bcut: Sequence[SrtCue], jianying: Sequence[SrtCue],
@@ -335,7 +348,7 @@ def _full_listening(ctx: Ctx, bcut: Sequence[SrtCue], jianying: Sequence[SrtCue]
     upload_listen_tools(ctx)
     listen_stats: dict[str, dict[str, int]] = {}
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix="lane-listen") as pool:
-        witness_job = pool.submit(_asr_witnesses, ctx)
+        witness_job = pool.submit(contextvars.copy_context().run, _asr_witnesses, ctx)
         records = _listen_pass(ctx, "L2", base, [M38], stats=listen_stats.setdefault("L2", {}), prepared=True)
         argon_records = None if records is None else _listen_pass(
             ctx, "L4", base, [ARGON], stats=listen_stats.setdefault("L4", {}), prepared=True)

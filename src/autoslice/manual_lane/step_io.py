@@ -8,7 +8,6 @@ Split out of stage_impl.py (TASK-13); stage_impl re-exports every name, so calle
 from __future__ import annotations
 
 import hashlib
-import inspect
 import json
 import os
 import threading
@@ -16,19 +15,19 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from src.autoslice import provider_failure_class as pfc
 from src.autoslice.channel_profile import load_channel_profile
 from src.autoslice.knowledge_graph import NODES_FILE, load_graph
+from src.autoslice.principles_markers import strip_markers
 
-from . import channel
-from . import (
-    doubt_policy,
-)
+from . import channel, doubt_policy, entity_pronoun, fallback_trace, subtitle_models
+from .cpa_ask_support import _accepts_kwarg, _answer_problem, _names_kwarg, note_cpa_pressure
 from .adapters import CPA_JUDGE_EFFORT, CPA_JUDGE_MODEL, CPA_TEXT_TRIES, REMOTE_REPO, RemoteResult
 from .lane_rules import rules
 from .layout import layout
 from .reselect import load_cues
 from .runner import Ctx, StepOutcome
-from .srt_text import JSONMalformed, JSONNotFound, JSONTruncated, SrtCue, _json_from_text
+from .srt_text import SrtCue, _json_from_text, _json_object_from_text
 from .state import CpaEvent, RejectedAnswer, bcut_source_zero_ms
 
 if TYPE_CHECKING:
@@ -120,31 +119,48 @@ def _cpa_settings_of(purpose: str | None) -> tuple[str, str, int | None, str]:
         section = {}
     purposes = section.get("purposes") or {}
     default = str(section.get("default") or CPA_JUDGE_EFFORT)
+    subtitle = subtitle_models.active()
     if purpose and purpose in purposes:
         entry = purposes[purpose] or {}
         override = _pure_gemini_title_override(purpose)
         model = str((override or {}).get("model") or entry.get("model") or default_model)
         effort = str((override or {}).get("effort") or entry.get("effort") or default)
         max_tok = (override or {}).get("max_output_tokens", entry.get("max_output_tokens"))
-        return model, effort, max_tok, ""
+        return (subtitle["judge_model"] if subtitle else model), effort, max_tok, ""
+    if subtitle:
+        default_model = subtitle["judge_model"]
     named = f"用途 `{purpose}`" if purpose else "调用没有写用途"
     return default_model, default, None, (f"{named}没有在 lane_rules effort.purposes 登记，这次按默认档位 {default} 调用"
                                           f"（U168：请给这个用途定档并登记，别让它悄悄留在默认档）")
 
 
-def _cpa_fallback_of(primary_model: str, primary_effort: str) -> tuple[str, str, int | None] | None:
-    """The configured quota-fallback (model, effort, min_output_tokens) from lane_rules `cpa`, or None."""
+def fallback_model_of(primary_model: str) -> str:
+    """The model a call `primary_model` did not answer moves to (lane_rules `cpa.fallback_models[primary]`, else
+    `cpa.fallback_model`), or "" when there is none other than the primary itself.  A primary listed with "" has no
+    fallback.  Never a dearer model (维护者), but Sol for Neon and, for Hydrogen's non-listening uses, Sol:
+    listening never asks this (it keeps Hydrogen and goes 待听)."""
     try:
         cpa_sec = rules("cpa")
     except KeyError:
+        return ""
+    per = cpa_sec.get("fallback_models")
+    if isinstance(per, Mapping) and primary_model in per:
+        fb = str(per[primary_model] or "").strip()
+    else:
+        fb = str(cpa_sec.get("fallback_model") or "").strip()
+    return "" if fb == primary_model else fb
+
+
+def _cpa_fallback_of(primary_model: str, primary_effort: str) -> tuple[str, str, int | None] | None:
+    """The fallback (model, effort, min_output_tokens) from lane_rules `cpa` for a call the primary did not answer."""
+    fb_model = fallback_model_of(primary_model)
+    if not fb_model:
         return None
-    fb_model = str(cpa_sec.get("fallback_model") or "").strip()
-    if not fb_model or fb_model == primary_model:
-        return None
+    cpa_sec = rules("cpa")
     efforts = cpa_sec.get("fallback_efforts")
     fb_effort = str(efforts.get(primary_effort) or primary_effort) if isinstance(efforts, Mapping) else primary_effort
     min_tok_raw = cpa_sec.get("fallback_min_output_tokens")
-    fb_min_tok = int(min_tok_raw) if isinstance(min_tok_raw, int) and min_tok_raw > 0 else None
+    fb_min_tok = int(min_tok_raw) if isinstance(min_tok_raw, int) and min_tok_raw > 0 and "gemini" in fb_model.lower() else None
     return fb_model, fb_effort, fb_min_tok
 
 
@@ -163,6 +179,10 @@ def _pure_gemini_enabled() -> tuple[bool, Mapping[str, Any]]:
 
 def vision_models() -> tuple[str, str, str]:
     """(vision_model, fallback_model, fallback_low_effort) from lane_rules (`title_pipeline` when pure_gemini, else `cpa`)."""
+    if subtitle := subtitle_models.active():
+        primary = subtitle["vision_model"]
+        efforts = rules("cpa").get("fallback_efforts")
+        return primary, fallback_model_of(primary), str(efforts.get("low") or "low") if isinstance(efforts, Mapping) else "low"
     pg_on, tp = _pure_gemini_enabled()
     if pg_on and "MANUAL_LANE_VISION_MODEL" not in os.environ and tp.get("cover_vision_model"):
         primary = str(tp["cover_vision_model"])
@@ -173,17 +193,61 @@ def vision_models() -> tuple[str, str, str]:
     except KeyError:
         return CPA_JUDGE_MODEL, "", "low"
     primary = str(cpa_sec.get("vision_model") or cpa_sec.get("model") or CPA_JUDGE_MODEL)
-    fb_model = str(cpa_sec.get("fallback_model") or "").strip()
-    if fb_model == primary:
-        fb_model = ""
+    fb_model = fallback_model_of(primary)
     efforts = cpa_sec.get("fallback_efforts")
     fb_low = str(efforts.get("low") or "low") if isinstance(efforts, Mapping) else "low"
     return primary, fb_model, fb_low
 
 
+def _outside_contract(record: Mapping[str, object]) -> bool:
+    """The model answered whole every time, but outside the caller's contract (its `accepts` or `answer_parser`):
+    not a failure to answer, so no fallback model (41 lists quota, empty, filtered, cut, timeout, 5xx).  A cut answer
+    (CPA_ANSWER_INCOMPLETE) still falls back."""
+    return (bool(record.get("rejected_answers")) and record.get("reason") != "CPA_ANSWER_INCOMPLETE"
+            and str(record.get("stderr_tail") or "").startswith("CPA_ANSWER_INCOMPLETE:"))
+
+
 def _is_quota_refused(record: Mapping[str, object]) -> bool:
-    """True only when a failed CPA call ended on a definite quota refusal (cpa_text.py's CPA_QUOTA_REFUSED)."""
+    """True only when a failed CPA call ended on a definite quota refusal (cpa_text.py's CPA_QUOTA_REFUSED); names the
+    fallback's reason ("额度不足" or "没答成"), it does not decide whether there is one."""
     return not _cpa_ok(cast("CpaEvent", record)) and str(record.get("reason") or "").startswith("CPA_QUOTA_REFUSED")
+
+
+def _refused_for_balance(record: Mapping[str, object]) -> bool:
+    """A failed call whose words say the account refuses (balance, spend limit, quota): provider_failure_class BALANCE or
+    QUOTA.  The call may then move on to the next model of its chain, which has its own account and channels."""
+    if _cpa_ok(cast("CpaEvent", record)):
+        return False
+    words = f"{record.get('reason') or ''} {record.get('stderr_tail') or ''}"
+    return pfc.classify_text(words) in (pfc.BALANCE, pfc.QUOTA)
+
+
+def next_fallback_model(first_model: str, model: str, tried: set[str]) -> str:
+    """The model a call asked first on `first_model` moves to when `model` (the last it asked) did not answer, "" when none:
+    the table's fallback of `model` (fallback_model_of), not one already asked, and from the second move on none that costs
+    more than the first model (cash price).  The one definition of the chain: _ask_cpa walks it, the guard checks it."""
+    nxt = fallback_model_of(model)
+    if not nxt or nxt in tried or (len(tried) > 1 and not _no_dearer_than(first_model, nxt)):
+        return ""
+    return nxt
+
+
+def fallback_chain(primary: str) -> list[str]:
+    """Every model a call asked first on `primary` may move through, in order (when each refuses in turn)."""
+    tried, chain, model = {primary}, [], primary
+    while nxt := next_fallback_model(primary, model, tried):
+        chain.append(nxt)
+        tried.add(nxt)
+        model = nxt
+    return chain
+
+
+def _no_dearer_than(origin: str, model: str) -> bool:
+    """`model` costs no more than `origin` on the route each really pays on (cost_summary.cash_rate, the one price table):
+    the second and later moves of a call may not climb above the model it was first asked on."""
+    from .cost_summary import cash_rate
+    mine, theirs = cash_rate(model), cash_rate(origin)
+    return mine is not None and theirs is not None and mine[0] <= theirs[0] and mine[1] <= theirs[1]
 
 
 def _effort_of(purpose: str | None) -> tuple[str, str]:
@@ -205,7 +269,7 @@ def _write_atomic(path: Path, text: str) -> None:
 
 
 def _cache_cpa_answer(path: Path, answer: CpaEvent, *, keep_http_log: bool = False) -> None:
-    omitted = {"call_id", "fallback_from", "fallback_reason", "fallback_note"}
+    omitted = {"call_id", "fallback_from", "fallback_reason", "fallback_note", "agy_failure"}
     if not keep_http_log:
         omitted.add("http_log")
     _write_atomic(path, json.dumps({k: v for k, v in answer.items() if k not in omitted}, ensure_ascii=False))
@@ -228,43 +292,11 @@ def _record_cpa_files(ctx: Ctx, call_id: str, prompt_text: str, record: CpaEvent
     return record
 
 
-def _answer_problem(text: str, accepts: Callable[[Any], str] | None,
-                    answer_parser: Callable[[str], Any] | None = None) -> str:
-    """Why a whole-looking answer is not usable, or "" when it is.
-
-    TASK-35: a cut answer raises JSONTruncated — it is asked again.  A first value that closes but does not parse
-    (JSONMalformed) and an answer with no JSON at all (JSONNotFound) are different failure classes and are left to
-    the caller's own read, as before: re-sending the same prompt does not turn broken JSON or prose into JSON, and
-    the caller already names those (CPA_RESPONSE_UNPARSEABLE).  `accepts` is the caller's own contract on the parsed
-    value (the adjudication's batch ids)."""
-    if answer_parser is not None:
-        try:
-            value = answer_parser(text)
-        except ValueError as exc:
-            return f"CPA_ANSWER_UNPARSEABLE ({exc})"
-        return accepts(value) if accepts else ""
-    try:
-        value = _json_from_text(text)
-    except JSONTruncated as exc:
-        return f"CPA_ANSWER_INCOMPLETE ({exc})"
-    except (JSONMalformed, JSONNotFound):
-        return ""
-    return accepts(value) if accepts else ""
-
-
-def _accepts_kwarg(fn: Callable[..., Any], name: str) -> bool:
-    """True when `fn` accepts keyword argument `name` or `**kwargs`."""
-    try:
-        params = inspect.signature(fn).parameters.values()
-    except (TypeError, ValueError):
-        return True
-    return any(p.name == name or p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
-
-
 def _ask_cpa_model(
     ctx: Ctx, call_id: str, prompt_text: str, *, active_model: str, active_effort: str, run: int,
     max_output_tokens: int | None, accepts: Callable[[Any], str] | None, max_attempts: int,
     transport_tries: int | None, answer_parser: Callable[[str], Any] | None, suffix: str = "", cache_key: str | None = None,
+    json_object: bool = False,
 ) -> tuple[CpaEvent, Path, float, int]:
     active_cache = _cpa_cache_path(ctx, prompt_text, run, active_effort, active_model, max_output_tokens)
     active_rel = f"cpa/{call_id}{suffix}"
@@ -272,11 +304,19 @@ def _ask_cpa_model(
     chosen: CpaEvent | None = None
     elapsed = 0.0
     reqs = 0       # every HTTP request this model made, across the provider's tries and the re-asks below
+    # REQUIREMENTS §8 (H31/H32, H104): one logical call is at most CPA_TEXT_TRIES HTTP requests in all — the provider's
+    # own tries and the re-asks of an answer outside the contract share that one budget, and it is not given back by
+    # a new process, a rerun or a reordered prompt.  What earlier runs spent is read from disk: each answer turned
+    # down then (`.rejected-N`) cost at least one request, so it is counted here as exactly one.
     # the answers an earlier run already turned down for this call: the media host gives a request id its finished
     # answer again (cpa_text.py, REUSED), so the asking goes on after them instead of being turned the same answers
     # down every run (a labelling answer outside the contract left its recording failing for good, selection-bursts 5.1)
     before = len(list((ctx.clip_dir / "cpa").glob(f"{call_id}{suffix}.rejected-*.completion.txt")))
+    spent_http = before
     for attempt in range(before + 1, before + max_attempts + 1):
+        left = CPA_TEXT_TRIES - spent_http
+        if left <= 0:
+            break
         cached = active_cache.exists()
         if cached:
             answer = cast(CpaEvent, dict(json.loads(active_cache.read_text(encoding="utf-8")),
@@ -284,15 +324,22 @@ def _ask_cpa_model(
         else:
             base_id = f"{call_id}{suffix}"
             reply_id = base_id if attempt == 1 else f"{base_id}--reply-{attempt}"
-            extra: dict[str, Any] = {"tries": transport_tries} if transport_tries is not None else {}
+            tries = min(transport_tries if transport_tries is not None else CPA_TEXT_TRIES, left)
+            extra: dict[str, Any] = {"tries": tries} if transport_tries is not None or tries < CPA_TEXT_TRIES else {}
             if max_output_tokens is not None and _accepts_kwarg(ctx.adapters.cpa.ask, "max_output_tokens"):
                 extra["max_output_tokens"] = max_output_tokens
             if cache_key is not None and _accepts_kwarg(ctx.adapters.cpa.ask, "cache_key"):
                 extra["cache_key"] = cache_key
+            if _names_kwarg(ctx.adapters.cpa.ask, "source"):
+                extra["source"] = {"cid": str(ctx.state.data["clip"]["cid"])}
+            if json_object and _accepts_kwarg(ctx.adapters.cpa.ask, "json_object"):
+                extra["json_object"] = True
             answer = cast(CpaEvent, ctx.adapters.cpa.ask(call_id=reply_id, prompt_text=prompt_text,
                                                          model=active_model, effort=active_effort,
                                                          remote_dir=ctx.remote_dir, **extra))
             answer["call_id"] = call_id
+            note_cpa_pressure(answer)
+            spent_http += max(1, answer.get("attempts") or 1)
         elapsed += float(answer.get("elapsed_s") or 0.0)
         reqs += 1 if cached else max(1, answer.get("attempts") or 1)
         if not _cpa_ok(answer):
@@ -309,6 +356,10 @@ def _ask_cpa_model(
                          "chars": len(answer.get("response_text", "")), "usage": answer.get("usage")})
         if cached:
             Path(active_cache).unlink(missing_ok=True)   # void: no rerun may read this answer again
+    if chosen is None and not rejected and not suffix and not any((ctx.clip_dir / "cpa").glob(f"{call_id}--fallback*")):
+        # the budget was spent by earlier runs on answers outside the contract, and no run ever moved this call to the
+        # fallback model (an answer outside the contract is not a failure to answer): nothing is asked, and it stays so
+        rejected.append({"attempt": before, "reason": "CPA_ANSWER_BUDGET_SPENT", "chars": 0, "usage": None})
     if chosen is None:
         last = rejected[-1] if rejected else {"reason": "CPA_ANSWER_INCOMPLETE", "chars": 0}
         why = last["reason"].split(" (", 1)[0]
@@ -317,6 +368,7 @@ def _ask_cpa_model(
                   "response_text": "", "rejected_answers": rejected,
                   "stderr_tail": (f"CPA_ANSWER_INCOMPLETE: {len(rejected)} answers in a row were not whole "
                                   f"(last: {last['chars']} chars, {last['reason']}); "
+                                  f"{spent_http} of the {CPA_TEXT_TRIES} requests one call may make are spent; "
                                   f"originals under {active_rel}.rejected-*.completion.txt")}
     elif rejected:
         chosen = cast(CpaEvent, dict(chosen, rejected_answers=rejected))
@@ -326,7 +378,7 @@ def _ask_cpa_model(
 def _ask_cpa(ctx: Ctx, call_id: str, prompt_text: str, *, run: int = 0, purpose: str | None = None,
              accepts: Callable[[Any], str] | None = None, max_attempts: int = CPA_TEXT_TRIES,
              transport_tries: int | None = None, answer_parser: Callable[[str], Any] | None = None,
-             cache_key: str | None = None) -> CpaEvent:
+             cache_key: str | None = None, json_object: bool = False) -> CpaEvent:
     """Full record (with response_text) for parsing; _log() strips it before it reaches the state file.
     The prompt and the completion are kept under clip_dir/cpa/ as the record of what CPA was asked and said.
     A successful answer to an identical prompt is read from the cache: no CPA call.
@@ -348,40 +400,72 @@ def _ask_cpa(ctx: Ctx, call_id: str, prompt_text: str, *, run: int = 0, purpose:
     reason leading stderr_tail), so every caller stops on it as on any other tool failure instead of reading half an
     answer as a smaller answer.  `accepts` is the caller's contract on a whole answer (the adjudication requires
     every doubt id of its batch); an answer that breaks it is asked again exactly like a cut one. A caller with
-    its own `answer_parser` also treats a ValueError from that parser as a rejected answer.
+    its own `answer_parser` also treats a ValueError from that parser as a rejected answer.  `json_object` marks a call
+    whose answer is one JSON object: the request carries the provider's JSON mode (adapters.SshCpaJudge.ask), and an answer
+    `_json_object_from_text` cannot read (a quote left unescaped inside a string) is asked again, not cached, unless the
+    caller reads it with a parser of its own.  The cache key stays what it was.
 
-    A call that failed at the provider (rc != 0) is not asked again here: the adapter's own tries already ran.
+    A call that failed at the provider (rc != 0) is not asked again on the same model here: the adapter's own tries
+    already walked that model's channels (Antigravity -> CPA).  Any such failure -- a definite quota refusal, an empty
+    or filtered answer, a cut one, a timeout -- then moves the call to the purpose's fallback model (fallback_model_of),
+    which walks its channels again; only when both fail does the call fail (REQUIREMENTS §8/§3, 1493180).
+    Whole answers outside the caller's contract are answers, not failures to answer: they stay on the model
+    (_outside_contract).  What the model spent before the fallback stays in rejected_answers under its name.
     """
     model, effort, max_output_tokens, effort_note = _cpa_settings_of(purpose)
+    answer_parser = answer_parser or (_json_object_from_text if json_object else None)
     record, cache, spent, requests = _ask_cpa_model(
         ctx, call_id, prompt_text, active_model=model, active_effort=effort, run=run,
         max_output_tokens=max_output_tokens, accepts=accepts, max_attempts=max_attempts,
         transport_tries=transport_tries, answer_parser=answer_parser, cache_key=cache_key,
+        json_object=json_object,
     )
-    fallback = _cpa_fallback_of(model, effort) if _is_quota_refused(record) else None
-    if fallback is not None:
+    tried, first_model, first_reason, notes, own = {model}, model, "", [], (requests, spent)   # own: what the model asked now spent
+    while True:
+        fallback = None if _cpa_ok(record) or _outside_contract(record) else _cpa_fallback_of(model, effort)
+        if fallback is None or fallback[0] != next_fallback_model(first_model, model, tried) or (
+                len(tried) > 1 and not _refused_for_balance(record)):
+            break      # no model left; a further move only for an account that refuses (balance/quota), never above the first
         orig_model = model
-        orig_reason = str(record.get("reason") or "CPA_QUOTA_REFUSED")
+        orig_reason = failure_line(record) + fallback_trace.spent_line(*own, record)
+        if record.get("filtered_streak"):
+            orig_reason += f"，连续 {record['filtered_streak']} 次被过滤或空答，提前换模型"
+        failed = "额度不足" if _is_quota_refused(record) else "没答成"
         fb_model, fb_effort, fb_min_tok = fallback
         fb_max_tokens = max(max_output_tokens or 0, fb_min_tok) if fb_min_tok else max_output_tokens
         fb_record, fb_cache, fb_spent, fb_requests = _ask_cpa_model(
             ctx, call_id, prompt_text, active_model=fb_model, active_effort=fb_effort, run=run,
             max_output_tokens=fb_max_tokens, accepts=accepts, max_attempts=max_attempts,
             transport_tries=transport_tries, answer_parser=answer_parser, suffix="--fallback", cache_key=cache_key,
+            json_object=json_object,
         )
-        spent += fb_spent
-        requests += fb_requests
+        tried.add(fb_model)
+        own, spent, requests = (fb_requests, fb_spent), spent + fb_spent, requests + fb_requests
         model, effort, max_output_tokens, cache = fb_model, fb_effort, fb_max_tokens, fb_cache
         fb_record["elapsed_s"] = round(spent, 1)
-        fb_record["fallback_from"] = orig_model
-        fb_record["fallback_reason"] = orig_reason
+        # what the model spent before the fallback stays charged: its turned-down answers and its own failed
+        # answer, each under that model (step 3's budget and cost_summary read rejected_answers)
+        spent_before = [*(record.get("rejected_answers") or []),
+                        *([{"reason": str(record.get("reason") or "CPA_CALL_FAILED"), "chars": 0, "usage": record["usage"]}]
+                          if record.get("usage") is not None else [])]
+        if spent_before:
+            fb_record["rejected_answers"] = [*({**r, "model": orig_model} for r in spent_before),
+                                             *(fb_record.get("rejected_answers") or [])]
+        first_reason = first_reason or orig_reason
+        fb_record["fallback_from"] = first_model
+        fb_record["fallback_reason"] = first_reason
+        notes.append(f"原模型 {orig_model} {failed}（{orig_reason}），改用 {fb_model}" if not notes
+                     else f"再改用 {fb_model}")
         if _cpa_ok(fb_record):
-            fb_record["fallback_note"] = f"原模型 {orig_model} 额度不足（{orig_reason}），改用 {fb_model}"
+            fb_record["fallback_note"] = "；".join(notes) if len(notes) > 1 else notes[0]
         else:
             fb_why = failure_line(fb_record)
-            dual = f"CPA_FALLBACK_FAILED: 原模型 {orig_model} 额度不足（{orig_reason}）；回退模型 {fb_model} 也不可用（{fb_why}）"
-            fb_record["fallback_note"] = f"原模型 {orig_model} 额度不足（{orig_reason}），改用 {fb_model} 仍失败（{fb_why}）"
-            fb_record["reason"] = dual
+            notes[-1] += f" 仍失败（{fb_why}）"
+            dual = (f"CPA_FALLBACK_FAILED: 原模型 {first_model} {failed if len(notes) == 1 else '没答成'}（{first_reason}）；"
+                    f"回退模型 {fb_model} 也不可用（{fb_why}）")
+            fb_record["fallback_note"] = "；".join(notes)
+            # `reason` stays the fallback's own failure kind: callers tell a missing row, an answer outside the
+            # contract or a quota refusal apart by it, whichever model gave it; both routes are in stderr_tail
             fb_record["stderr_tail"] = f"{dual}\n{fb_record.get('stderr_tail') or ''}".strip()[:800]
         record = fb_record
     # the model and tier this call was actually answered at (a cached answer kept its own model/tier)
@@ -412,17 +496,19 @@ def failure_line(record: CpaEvent) -> str:
 
 
 def ask_json(ctx: Ctx, call_id: str, prompt_text: str, *, purpose: str, problem: Callable[[Any], str], shape: str,
-             cpa_calls: list[CpaEvent], goes_on: bool, unparseable: str = "CPA_RESPONSE_UNPARSEABLE") -> tuple[Any, str]:
+             cpa_calls: list[CpaEvent], goes_on: bool, unparseable: str = "CPA_RESPONSE_UNPARSEABLE",
+             json_object: bool = False) -> tuple[Any, str]:
     """One model call whose answer must be a JSON value `problem` has nothing against (`problem` returns "" for a usable
     value, else what is wrong with it).  Returns (value, "") or (None, why there is no value).  An answer outside the
     contract is asked again while the tries last (the `accepts` of _ask_cpa; the failure then begins with `shape`).  The
-    call's record is appended to cpa_calls whether or not it gave a value.
+    call's record is appended to cpa_calls whether or not it gave a value.  `json_object`: the answer is one JSON object
+    (not a list), so the request asks for the provider's JSON mode and an unreadable answer is asked again (_ask_cpa).
 
     `goes_on` (no default: every caller says it): True when the step carries on without the answer.  The record is then
     marked `tolerated`, so a later stop of the step for a reason of its own (step 6's TITLE_NOT_ACCEPTED) is not read by
     auto_run.provider_failed as waiting for the provider: a clip stopped that way was run again every round and never
     listed as stuck (review)."""
-    record = _ask_cpa(ctx, call_id, prompt_text, purpose=purpose,
+    record = _ask_cpa(ctx, call_id, prompt_text, purpose=purpose, json_object=json_object,
                       accepts=lambda value: f"{shape} ({found})" if (found := problem(value)) else "")
     logged = _log(record)
     if goes_on:
@@ -442,7 +528,7 @@ def json_asker(ctx: Ctx, calls: list[CpaEvent], *, purpose: str = "title") -> Ca
     """A CPA ask for a step's helpers (collab_guests, guest_identity): ask(call_id, prompt) gives the parsed JSON object,
     None when the call or its answer failed; each call's record is appended to `calls`."""
     def ask(call_id: str, prompt: str) -> dict[str, Any] | None:
-        record = _ask_cpa(ctx, call_id, prompt, purpose=purpose)
+        record = _ask_cpa(ctx, call_id, prompt, purpose=purpose, json_object=True)
         calls.append(_log(record))
         if not _cpa_ok(record):
             return None
@@ -461,13 +547,13 @@ def _principle_section(heading: str, what: str) -> str:
     body, end, _ = section.partition("\n## ")
     if not found or not end or not body.strip() or heading in section:
         raise ValueError(f"{path}: missing or invalid {what} section")
-    return heading + body.rstrip()
+    return strip_markers(heading + body.rstrip())
 
 
 def _pronoun_rule() -> str:
     """The channel's pronoun section, then the people whose pronoun the channel knowledge graph records (accepted
     nodes with `pronoun`): one fact for every writer of the subtitles (agent, adjudication, review)."""
-    rule = _principle_section("## 六、代词与指代对象一致", "pronoun")
+    rule = _principle_section(entity_pronoun.HEADING, "pronoun")
     root = load_channel_profile(PKG_ROOT).asset_root
     if not (root / NODES_FILE).is_file():
         return rule
@@ -652,7 +738,7 @@ def vision_cpa_event(call_id: str, call: Mapping[str, Any], default_model: str |
 
 def put_pick_frame(ctx: Ctx, remote_dir: str) -> None:
     """Upload pick_frame.py with agy_cli.py beside it: every pick_frame call asks Antigravity before CPA."""
-    for name in ("pick_frame.py", "agy_cli.py"):
+    for name in ("pick_frame.py", "cover_host_frame_search.py", "agy_cli.py"):
         ctx.adapters.remote.put(REMOTE_TOOLS / name, f"{remote_dir}/{name}")
 
 
@@ -673,6 +759,22 @@ def focused_route_valid(ctx: Ctx, event: Mapping[str, Any], prompt: str, cache_p
     }
     return (orig_model == primary_model and (bool(event.get("fallback_from")) or event.get("effort") == effort)
             and event.get("stream") is True and cache_path in expected)
+
+
+def set_aside_focused_call(ctx: Ctx, record: Any, event: CpaEvent, target_key: str) -> list[str]:
+    """A prepared focused review call that has no terminal answer and whose route (the model, the effort, the prompt) is no
+    longer the deployed one is not the request the lane would make now, and nothing was said that it could resume: its record
+    and its saved question and answer are kept as `<call_id>.stale-N` (the naming of step3_refused.archive), and the targets it
+    was prepared for are returned, for the call to be prepared and asked afresh.  A terminal answer is reused, never put aside."""
+    cpa, call_id = ctx.clip_dir / "cpa", str(event["call_id"])
+    stale = f"{call_id}.stale-{1 + len(list(cpa.glob(f'{call_id}.stale-*.prompt.txt')))}"
+    at = next(i for i, c in enumerate(record["cpa"]) if c is event)
+    record["cpa"][at] = {**event, "call_id": stale, **({"file": str(cpa / stale)} if "file" in event else {})}
+    ctx.state.save()          # the record first: a crash after it finds the saved question and prepares from it again
+    for kind in ("prompt", "completion"):
+        if (cpa / f"{call_id}.{kind}.txt").exists():
+            os.replace(cpa / f"{call_id}.{kind}.txt", cpa / f"{stale}.{kind}.txt")
+    return list(record[target_key])
 
 
 def judge_run_fallback(cid: str, record: CpaEvent, fallback_models: list[str]) -> dict[str, object]:

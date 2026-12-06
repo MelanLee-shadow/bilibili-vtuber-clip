@@ -1,5 +1,5 @@
 """A CP / group name is written with its members' own characters, never as a common word that sounds the same (U602,
-12-02 semantictalk_1542160_1710440_12021330_m wrote 安晚 × 李豆沙's 晚豆沙 as the food 豌豆沙 in its
+12-02 semantictalk_0542160_1710440_12021330_m wrote 安晚 × 李豆沙's 晚豆沙 as the food 豌豆沙 in its
 subtitles 14 and 18, and the title's correct 晚豆沙 was then judged a typo).  The CP name is one knowledge-graph node
 with `pairing_of` edges to its members; the subtitles, the title and the cover read its writing through the proper-noun
 table (writing_canon asks, per place, whether the CP is meant), and the upload tags read the same node.  Every case
@@ -14,7 +14,7 @@ from fakes import FakeCpa, make_ctx, push_dir, writing_canon_answer
 
 from scripts.build_knowledge_graph import project_text
 from src.autoslice import community_name_crawler, community_name_graph
-from src.autoslice.knowledge_graph import EDGE_TYPES, load_graph
+from src.autoslice.knowledge_graph import EDGE_TYPES, Graph, load_graph
 from src.autoslice.manual_lane import graph_context as gc
 from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane import subtitle_track as st
@@ -46,14 +46,16 @@ def test_the_witness_cp_name_is_one_graph_node_of_its_two_members_and_its_table_
 
 
 def test_every_cp_name_is_spelled_with_a_character_of_each_member():
-    """The guard for CP names that do not exist yet: a pairing node whose name holds no character of one of its
-    members is a sound-alike word, not the CP name."""
+    """The guard for CP names that do not exist yet: a pairing node none of whose spellings holds a character of each
+    of its members is a sound-alike word, not the CP name.  A pun CP name passes only through a recorded spelling made
+    of the members' own characters: 幽默小轴 (悠亚 × 轴伊, 维护者) is also tagged 悠磨小轴."""
     graph, members = _pairings()
+    assert "悠磨小轴" in graph.nodes["term:幽默小轴"].aliases
     for node_id, people in members.items():
-        name = graph.nodes[node_id].names["display"]
-        for person in people:
-            spellings = "".join(graph.nodes[person].surfaces())
-            assert set(name) & set(spellings), f"{name} holds no character of {person}"
+        node = graph.nodes[node_id]
+        held = [s for s in node.surfaces()
+                if all(set(s) & set("".join(graph.nodes[person].surfaces())) for person in people)]
+        assert held, f"no spelling of {node.names['display']} holds a character of each of {people}"
 
 
 def test_only_the_sound_alike_food_word_is_a_place_to_judge_in_the_witness_subtitles():
@@ -159,7 +161,10 @@ def test_a_cp_partner_the_graph_lacks_enters_from_the_crawler_registry_with_the_
               {"entity_id": "bilibili:61639371", "canonical": "轴伊Joi", "official_surfaces": ["轴伊", "轴伊Joi"],
                "aliases": []}]
     rels = [_rel("李豆沙", "悠豆沙", "2025-12-28"), _rel("李豆沙", "轴豆沙"), _rel("李豆沙", "伊豆沙")]
-    graph = load_graph(PROFILE)
+    now = load_graph(PROFILE)
+    gone = {"person:悠亚", "person:轴伊"}   # the graph as it stood on 12-02; both entered on 12-04 (1533470)
+    graph = Graph([n for n in now.nodes.values() if n.id not in gone],
+                  [e for e in now.edges if not {e.from_id, e.to_id} & gone])
     (nodes, edges), report = community_name_graph.fold(rels, {}, graph, at="2026-12-02T07:00:00Z", people=people)
     members = {(e.from_id, e.to_id) for e in edges.values() if e.type == "pairing_of"}
     assert members == {("term:悠豆沙", "person:李豆沙"), ("term:悠豆沙", "person:悠亚Yua"),
@@ -173,3 +178,8 @@ def test_a_cp_partner_the_graph_lacks_enters_from_the_crawler_registry_with_the_
     (_, edges), report = community_name_graph.fold(rels, {}, graph, at="2026-12-02T07:00:00Z")
     assert {e.from_id for e in edges.values() if e.type == "pairing_of"} == {"term:伊豆沙"}   # graph alone: 伊索尔
     assert {o["name"] for o in report["cp_not_folded"]} == {"悠豆沙", "轴豆沙"}
+    (nodes, edges), _ = community_name_graph.fold(rels[:2], {}, now, at="2026-12-02T07:00:00Z", people=people)
+    assert {(e.from_id, e.to_id) for e in edges.values() if e.type == "pairing_of"} == {
+        ("term:悠豆沙", "person:李豆沙"), ("term:悠豆沙", "person:悠亚"),
+        ("term:轴豆沙", "person:李豆沙"), ("term:轴豆沙", "person:轴伊")}   # once in the graph, no second person
+    assert not {"person:悠亚Yua", "person:轴伊Joi"} & set(nodes)

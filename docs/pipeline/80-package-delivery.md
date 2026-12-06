@@ -34,14 +34,6 @@ BCUT→CPA 与按需局部听证、文字/边界/声源/标题封面门负责；
 短句或大幅改写句仍须保留为可调查对象。复查先不提示错误位置或答案，使用原音轨、当前
 字幕和来源上下文发现疑点，再对具体窗口盲听证，回到 CPA 文字裁决；不恢复默认全片 AGY。
 
-`scripts/diagnose_subtitle_audio_disagreements.py` 是显式、只读的辅助入口：先复用现有
-correspondence 的原媒体/见证 SHA 和时间域校验，然后为全部 cue 列出实际时间重叠的见证，
-以最大时间重叠选择比较对象，而不是寻找词面最像的句子。短句、无重叠、并列重叠与未入选
-时间锚点的句子不消失；分歧只列为审查候选，旧时间状态原样保留。ASR 错字、同音字、
-拆合句都可能产生分歧，一致也不能证明正确；相似度不是置信度或自动修订阈值。
-
-该入口始终 `DIAGNOSTIC_ONLY`、`text_correctness_status=UNASSESSED`、不授予改字或发布。
-它不签发或替代 package audit，不改现有 receipt，也不被自动批量 runner 默认调用。
 实际修订仍须有当前输入绑定的 CPA 决定和必要局部音频，保留旧稿及未影响字幕，重新验证
 对应实际视频、片头与音轨。诊断、修订预览、生产接纳及公开交付分别记账。
 
@@ -83,7 +75,7 @@ private package、`review_ready`、canonical audit 或 publication 混成同一�
 字幕样式按 [40](40-subtitle-text.md) 的当前默认执行。
 
 谈话成片烧录完成后，必须从**这份最终 MP4 的实际音轨**取得独立 BCUT 时间见证，并运行
-`final_subtitle_audio_gate.py` / `check_subtitle_audio_correspondence.py`。检查自行重算媒体、
+`final_subtitle_audio_gate.py`。检查自行重算媒体、
 交付 SRT、见证 SRT 和 provenance 哈希，按 record 中实际片头长度只加一次偏移；至少三条
 足够长且唯一的语句覆盖首、中、尾。整体错位、局部漂移、输入漂移或锚点不足都阻断交付。
 最终声文捕获的FFmpeg音频提取必须同时使用`-nostdin`和子进程`stdin=DEVNULL`，
@@ -132,35 +124,11 @@ source-reference字节/哈希全部一致；随后create-only生成目标candida
 不得退回“再抽一次”绕过失败。`scripts/project_title_cover_qc_locator_successor.py`只暴露同一
 机制供有界恢复；它不调用provider、不改原模型回答，也不授予上传。其他发布门保持不变。
 
-## 增量审计与最新记录重绑定
-
-小改动不得再把整套交付物粗暴视为一个不可分的审计对象，但这只改变**复核范围**，不改变发布门。`src/autoslice/incremental_artifact_audit.py` 与
-`scripts/build_incremental_artifact_audit.py` 负责为最新真实 record/media 生成
-`incremental-artifact-audit.v2` plan/receipt；package/preparation 的增量入口必须调用该 CLI，
-并在 review results 齐全时用 `--review-results --sealed-by --receipt-out` 同步完成 seal 和
-current snapshot validation，不能只靠人工记得另跑一步。它分别记录 `video`、`subtitle`、`cover`、
-`boundary`、`title` 的 raw/canonical hash、父 authority、当前 record 和实际差异：
-
-- 字幕只变动部分 cue 时，自动生成 changed cue/window；换行等 canonical 不变只记
-  `FORMAT_ONLY`，不触发语义复核。
-- 封面变动时必须计算实际像素 bbox；声明的文字/图像 ROI 覆盖 bbox 才能使用
-  `PIXEL_ROI`，越界立即 fail closed；没有 ROI 或画布改变则回退整张封面复核。
-- 视频变动必须带 producer 的精确 edit-window map，并同时绑定 parent/current video raw hash 和
-  operation id；只有窗口、没有双 hash 绑定时仍回退整段视频复核。
-- boundary/title 任何 canonical 变化都回退对应整组件复核；可直接从 record 的
-  `boundary_audit`/`publish_staging.title` projection 取值，若显式 component 文件和 record
-  projection 都缺失则不能生成完成 receipt。
-- 新 receipt 以最新真实 record/media 为 current，旧 authority 只作为
-  `parent_authority_id` 历史 lineage，不覆盖、不修改、不续期旧 receipt；receipt 的
-  `parent_authority_validation=DELEGATED_TO_EXISTING_RELEASE_GATES` 明确不自行宣称旧 authority
-  有效，既有 gates 必须现场验证它；current snapshot 漂移时现场拒绝。CLI 可用 `--run-id`
-  绑定具体 package/preparation run，缺省 run id 由 current record hash 派生。
-
-### 产物角色与时间优先级
+## 产物角色与时间优先级
 
 同一 candidate 的每套 video/subtitle/cover/boundary/title/record 必须显式声明产物角色，不能只按
 文件修改时间决定发布资格。角色和完整 ancestor record hash 闭包必须写入并纳入 record 本身，
-CLI 的角色参数只是声明，不能替代 record/manifest 的绑定：
+角色声明不能替代 record/manifest 的绑定：
 
 - `RELEASE_CANDIDATE` 是可能进入既有发布门的当前候选，但仍必须通过 package audit、最终复核、
   标题/封面质检、manifest 与授权上传门。
@@ -169,18 +137,12 @@ CLI 的角色参数只是声明，不能替代 record/manifest 的绑定：
 - `HISTORICAL_EVIDENCE` 是不可变历史依据，只能作为 parent，不能充当 current 发布产物。
 
 因此“最新”只在**同一角色、同一 lineage** 内按时间选择；较晚生成的诊断样本不会取代较早但已
-完成修复的发布候选。CLI 必须显式传入 `--parent-artifact-role` 与 `--current-artifact-role`，
-receipt 也会封存角色合同；旧诊断样本先保留为训练/测试证据，只有完成无引用扫描、封存与独立
+完成修复的发布候选。旧诊断样本先保留为训练/测试证据，只有完成无引用扫描、封存与独立
 清理授权后才能删除。
 
 修改点范围以 [40](40-subtitle-text.md) 为准，由 `operator_correction_policy.py` 解析；
 明确穷尽或非穷尽声明都优先于问题数量；机器修改数不是人审覆盖率。错误签发的完整冻结
 基线不得作为压掉终审疑点的依据，按 [40](40-subtitle-text.md) 保留历史并撤出当前发现。
-CLI 的 `--change-point` 对应
-`COMPONENT:START_MS:END_MS`、`cover:X:Y:WIDTH:HEIGHT` 或 `COMPONENT:full`，必须逐一覆盖
-所有 changed cue/window/ROI。范围 receipt 不替代最终 SRT、boundary、package audit、
-title-cover QC、authorized manifest 或 upload gate。增量入口缺 receipt、过期或校验失败时
-阻断该增量路径，或明确转入适用审核路径；不得按“没有 receipt 就没有变化”处理。
 
 ## Qixi public-surface 的固定模式与 readiness
 
@@ -227,12 +189,7 @@ prepare 工作。一个被阻候选不得阻断其它候选。
 - 某一候选需要按 维护者 的有限逐 cue 指令重烧时，唯一可把 branding context 交给上述 transaction 的程序入口必须是该候选的 deploy-sealed `sealed-subtitle-correction-authority.v1` runner。它只接受 `--dry-run` 或 `--apply`，不得接收 candidate、路径、标题或字幕文本参数；先逐一核 record/publish/main/SRT/ASS/burn/cover/chat/timing 与 delivery mirrors 的 regular-file metadata/hash、现有 intro binding、完整 cue preimage、unchanged assertions 和唯一 post-SRT hash，才可调用既有 staged transaction。authority 固定的 replacement 以外的 cue 文本及所有 cue timing 均不可变；dry-run 零写，apply 仍须先由调用方持有 runner lock，且成功只表示本地成品修复，绝不授权 package、provider、B站 API 或上传。
 - 候选专属的 post-correction title/source-fact/cover public-surface closure 同样只接受固定 authority 的 `--plan`、`--diagnose`、`--full-dry-run` 或 `--apply`，没有 candidate、路径、标题、upload 或 provider 参数。PLAN/DIAGNOSE 不调用 provider、不写 target/journal/state；FULL_DRY_RUN 只构造并清理 private after-image，失败时可留下上述 sanitized diagnostic receipt；只有 APPLY 才能写 journal/target/state，成功仍不授权 upload。
 - Qixi public-surface 的新 projection artifact basename 必须以 ASCII 字母或数字起始；不得把
-  private/staging dotfile 当作 package cover 路径。已提交的旧 dotfile namespace 只能由
-  `scripts/recover_qixi_post_correction_public_artifact_basename.py --apply` 处理：它固定到该
-  candidate，先重放原 COMMITTED journal 与 final receipt，逐字比对 record/delivery/publish/state
-  前像，再 create-only 投影同一已封存封面字节和仅 locator 的 successor mirrors。journal 缺失、
-  receipt/source drift、目标碰撞异字节或任何非 locator 变化都必须拒绝；它不渲染、不调用 provider、
-  不改变媒体/字幕/封面 hash，也不授权上传。
+  private/staging dotfile 当作 package cover 路径。
 - 终态跨面校验：`producer_text_finalization.py::verify_chat_authority_final_surfaces`。
   所有 `required=true`、projection-bound 且通过 final-owner verification 的 source truth
   owner，与未被更高权威覆盖的 reviewed baseline mapping，必须在最终 clean SRT 和 speaker
@@ -256,24 +213,6 @@ prepare 工作。一个被阻候选不得阻断其它候选。
   `review_package_ass_audit.uniform_host_fallback_declared` 的 record/chat 绑定，不能仅凭
   模式字符串豁免。显式分离模式才使用独立 speaker SRT/ASS。所有路径仍为 package-relative
   regular file，禁止越界、缺文件或 symlink；song lane 不进入 talk speaker gate。
-- 已在一个 host 完整冻结、随后复制到另一 host 的 talk 包，只能用
-  `scripts/relocate_slice_package.py` 投影运行时 locator。调用方必须显式给出且物理核对
-  source/destination package、candidate evidence root 与 deployed repo root；更具体的 package
-  root 映射优先于 candidate root。工具只可改 record/publish/speaker 中明列的 locator 与由此
-  必须更新的 standalone hash，禁止改分析、标题、封面、决策或其他 provenance。chat/context
-  原始字节必须保持不变；chat 内 speaker hash 绑定迁移前 manifest，journal 显式证明
-  before→after speaker 谱系。迁移前后都要重验 record/publish 全镜像、全部已声明 artifact
-  hash、regular/non-symlink 路径和 embedded/standalone speaker 图；严格 journal 只接受固定
-  document/evidence 集、allowed changed pointers 与
-  `chat → context → pre-relocation speaker/publish/record → speaker → publish → record`
-  提交顺序，并以 fsync/原子替换向前恢复。三份迁移前 JSON 原字节必须先作为 package 内
-  preimage 固化；speaker preimage 还须等于 chat 内绑定的迁移前 manifest hash，恢复或
-  `COMMITTED` 重放必须从这些 preimage 重新计算完整投影、changed pointers 与 after hash，
-  不信 journal 自报。locator 另按字段绑定物理 root role：媒体/字幕/烧录/封面与 recut audit
-  只能在 package，最终 filler audit 只能在 candidate，voiceprint profile 只能在 deployed
-  repo；允许 candidate/repo 双来源的 speaker authority 也必须保留 preimage 的原 root，
-  同 hash 副本不得跨 root 重绑。candidate evidence root 必须物理等于 package parent。
-  禁止手改 JSON 路径、伪造 journal，或为凑审计器改产物名。
 - reviewed baseline 执行 exact interval replay 时，必须在 mapping 中 hash-bound 保留每个
   重叠输入 cue 的 replay 前文本、时间和 current cue index。最终权威若撤回较早的
   correction/owner，只有从这些去重后的 pre-replay cue 能重建出旧文本、且 replay 后文本
@@ -287,9 +226,6 @@ prepare 工作。一个被阻候选不得阻断其它候选。
   相等，缺失/非法 Dialogue 或任一投影漂移都阻断。
   `uniform_host` 重放 `Default` 主播样式及 clean SRT；显式分离才重放 LDS/GUEST，不能把
   后者的双人呈现合同强加给单色交付。
-- 维护者 报告成片字幕问题时，`scripts/plan_operator_subtitle_correction.py` 按
-  [40](40-subtitle-text.md) 固化范围；显式 `--explicitly-exhaustive` / `--only-these-errors`
-  对任意数量的已列问题生效。计划只决定复核范围，不放宽最终 package、same-BV 或上传门。
 - 定点修复是**发布真值轨**，不是对 autoslice 的覆盖式“纠正历史”。同一候选必须同时保存：
   (a) 独立、对人工真值盲的完整流水线 SRT，(b) 用于上传的人工真值 SRT，及 (c) hash-bound
   的逐 cue diff receipt；它们用于定位流水线失误，诊断轨不得回写发布真值，也不得把真值反哺
@@ -406,7 +342,7 @@ prepare 工作。一个被阻候选不得阻断其它候选。
   最终 SRT、speaker evidence 与当前 deploy-sealed authority 重新验证。确定性 50 字标题例外只在
   上述 receipt 深验通过时有效；authorized-upload 仍从 hash-bound record 重建同一判断，不能靠
   手写 manifest、只改 receipt self-hash 或 package 外文件绕过。
-- 对 `auto_123655_771_844` 的 2026-08-17 定点字幕修复后，公共 title/source-fact/cover
+- 对 `auto_530853_071_844` 的 2026-08-17 定点字幕修复后，公共 title/source-fact/cover
   闭包只能经 `scripts/finalize_qixi_post_correction_public_surface.py` 的候选专属、
   deploy-sealed authority 执行。CLI 没有 candidate、路径、标题、upload 或 provider 参数；
   `--dry-run` 只重放 sealed input，零写且不调用 provider，`--apply` 才能在全量 preflight
@@ -678,19 +614,6 @@ prepare 工作。一个被阻候选不得阻断其它候选。
 - 新 BV 与 exact same-BV repair 的两条发布 lane、权限边界、正式 receipt schema、live
   验收和执行顺序只读 [90-publish.md](90-publish.md)。打包步骤不得复制、放宽或自行推导发布
   准入，也不得把 package audit、pending-human manifest 或任意旧版/手写 receipt 当成授权。
-- **七夕人工 Z2 corrected package 窄门**：只可运行
-  `scripts/finalize_qixi_corrected_package.py`，固定消费部署/仓库封存的
-  `qixi_corrected_package_finalization_authority.v1` 所列 current release bytes、ASS-repair
-  receipt 与 sealed terminal subtitle projection；后者只以 current 62-cue operator-reviewed truth
-  为发布 authority，并把 superseded 54-cue preimage bytes 仅用于重放当前 correction，绝不把它
-  当作历史 baseline authority；随后经既有 redelivery/chat final-surface helpers 验证。它不调用
-  ffmpeg、ASR/provider、选片、标题或封面 provider。默认仅 dry-run，`--apply` 只在新的
-  create-only candidate root 写入 `replacement_recuts`，并在最终 JSON/hash 闭包后写
-  `qixi-corrected-package-finalization.json`。任何 source/evidence/target symlink、重叠、旧
-  publish 漂移、未知 locator 或 receipt replay 不通过都拒绝。manual builder 必须先按 record
-  `artifact_hashes` 用既有 candidate→package portable sync 将 candidate-root chat/clip 的 regular
-  exact bytes 物化到包内；review manifest、canonical auditor 与 final-human 必须重读该 typed
-  receipt 的 filename/SHA 和 sealed replay。该门只生成待审包，不授权上传或 same-BV 操作。
 - **七夕 terminal source-fact preservation 窄门**：仅在上述 typed Qixi finalization receipt
   已重放通过时，才可消费同一 candidate 的仓库/部署封存
   `qixi_source_fact_terminal_preservation` authority，生成
@@ -701,23 +624,6 @@ prepare 工作。一个被阻候选不得阻断其它候选。
   pass，不得调用 provider/ASR/ffmpeg，也不得改变 media、SRT、ASS、边界、标题或封面。manual
   builder、canonical auditor 和 final-human 均须重新读取并验证该 receipt；任一 sealed asset、
   terminal text、文本面或 finalization binding 漂移即拒绝。
-- **七夕 current-terminal audit closure**：同一 finalizer 还必须消费由 finalization authority
-  单向绑定的 `qixi_current_terminal_audit_closure` asset。它只允许把已经通过的历史
-  `final-review-audit.v2` 的 reviewed-SRT、delivery cue-grid 与 endpoint 用 sealed 54-cue
-  terminal projection 重算；历史 source-truth、frozen boundary owner、source boundary、review
-  flags 仍须逐字哈希绑定，并由既有 final-surface verifier 重放最终 owner receipt。record 的
-  `final_delivery_boundary_semantic_review`、StoryContract boundary review 与 chat final-review
-  必须是该同一派生产物；story transcript 和唯一 subtitle input audit 必须同步为 terminal
-  transcript。不得把旧 review 的 `CLEAN/PASS` 字段直接搬运、重跑 provider/ASR/ffmpeg，或更改
-  media、SRT、ASS、封面、title、source boundary；任一历史 audit、owner、terminal grid 或
-  final SRT 漂移均拒绝。
-- **女友感 terminal-evidence refresh 窄门**：`scripts/refresh_qixi_terminal_evidence.py`
-  固定只处理 `auto_123655_771_844`。它先重放 sealed `c5df→a172` 四条人类字幕修复、当前
-  SRT/ASS/burn/chat/record/publish/state preimage，随后才在 private stage 调用既有 final-review
-  与 final-delivery boundary provider，产出新的 hash-bound receipt。`--full-dry-run` 不写正式
-  target；`--apply` 只以 CAS journal 投影 chat、record/delivery、publish/state 的 final evidence
-  mirrors。不得重标旧 receipt，亦不得改变字幕、timing、媒体、标题或封面；任一未列 cue、grid、
-  artifact 或 preimage 漂移均拒绝，且不授权上传。
 - 已发布 same-BV 的字幕修复如显式使用 `--project-single-published-repair
   --preserve-published-cover`，只能消费候选专属、部署封存的
   `daily_same_bv_published_cover_carry_authority.v1`。该 sealed asset 只固定候选、哈希和

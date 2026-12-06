@@ -151,23 +151,55 @@ def _name_conflict(texts: Sequence[str], contexts: Sequence[Sequence[str]], star
     return None
 
 
-def mark_doubt(doubt: Row, row: Mapping[str, Any]) -> Row:
-    """Carry vote conflicts into the existing doubt, without turning repetitions into independent votes."""
+def union_noun_questions(rows: list[Row], samples: Sequence[Sequence[Row]]) -> None:
+    """Every run's `noun_questions` on the rows of the result, unioned (deduplicated by place - the row id - and the
+    spelling).  The questions are not votes: a run whose wording lost the vote may still have heard a noun the others
+    did not, and the settlement at the end of step 3 decides.  A question whose spelling does not stand in the row's final
+    text is that run's hearing of a place the final text spells otherwise (154540: 小琳琳 and 小何琳娜 beside the final
+    小琳; noun measurement): it is never dropped silently.  With exactly one standing question of its kind on
+    the row it is that question's place - its spelling joins `candidates` and its `affects_meaning` counts; otherwise it
+    stays as it was, and noun_settle.collect lists it among the rejected questions (not a quote of the sentence)."""
+    for row in rows:
+        final = str(row.get("final_text"))
+        merged: dict[str, Any] = {}
+        for q in [*(row.get("noun_questions") or []), *(q for sample in samples for other in sample
+                                                        if other.get("id") == row.get("id") for q in other.get("noun_questions") or [])]:
+            merged.setdefault(str(q.get("text") if isinstance(q, dict) else q), q)
+        standing = {t: dict(q) for t, q in merged.items() if isinstance(q, dict) and t in final}
+        loose = []
+        for text, q in merged.items():
+            if text in standing:
+                continue
+            hosts = [h for h in standing.values() if isinstance(q, dict) and h.get("kind") == q.get("kind")]
+            if len(hosts) != 1:
+                loose.append(q)
+                continue
+            hosts[0]["candidates"] = list(dict.fromkeys([*(hosts[0].get("candidates") or []), text]))
+            hosts[0]["affects_meaning"] = hosts[0].get("affects_meaning") is True or q.get("affects_meaning") is True
+        if merged:
+            row["noun_questions"] = [*standing.values(), *loose]
+
+
+def mark_doubt(doubt: Row, row: Mapping[str, Any], *, why: str = "") -> Row:
+    """Carry vote conflicts into the existing doubt, without turning repetitions into independent votes.  A conflict the
+    doubt already has is not added twice; `why` is the reason line of a conflict that did not come from the runs' votes
+    (near_sound_terms)."""
     from . import spelling_doubts
 
-    conflicts = row.get("vote_conflicts") or []
-    if not conflicts:
+    known = doubt.get("vote_conflicts") or []
+    fresh = [c for c in row.get("vote_conflicts") or [] if c not in known]
+    if not fresh:
         return doubt
-    doubt["vote_conflicts"] = copy.deepcopy(conflicts)
+    doubt["vote_conflicts"] = copy.deepcopy([*known, *fresh])
     pending = not spelling_doubts.vote_is_homophone(doubt)
     if pending:
         doubt["vote_pending"] = True
     else:
         doubt.pop("vote_pending", None)
-    for term in dict.fromkeys(term for conflict in conflicts for term in conflict["candidates"]):
+    for term in dict.fromkeys(term for conflict in fresh for term in conflict["candidates"]):
         doubt["candidates"].append({"text": term, "source": "multi_run", "sources": ["multi_run"]})
-    doubt["reasons"] = [*doubt.get("reasons", []), "多遍写法与同片专名近音分歧，须复听裁决" if pending
-                        else "多遍同音写法分歧，按规范写法、念读原文和全片上下文裁决"]
+    doubt["reasons"] = [*doubt.get("reasons", []), why or ("多遍写法与同片专名近音分歧，须复听裁决" if pending
+                        else "多遍同音写法分歧，按规范写法、念读原文和全片上下文裁决")]
     return doubt
 
 
@@ -275,6 +307,7 @@ def _merge(samples: Sequence[Sequence[Row]], *, check_names: bool) -> tuple[list
     record: dict[str, Any] = {"samples": len(samples), "lead": lead, "closeness": [round(c, 4) for c in closeness],
                               "applied": [], "unapplied": []}
     if len(samples) < 3:
+        union_noun_questions(rows, samples)
         return rows, record
     votes: dict[tuple[int, int], Counter[str]] = {}
     witnesses: dict[tuple[int, int, str], list[tuple[str, list[int], int, int]]] = {}
@@ -336,6 +369,7 @@ def _merge(samples: Sequence[Sequence[Row]], *, check_names: bool) -> tuple[list
             why = _patch(row, i1 - starts[index], i2 - starts[index], new)
         (record["unapplied"] if why else record["applied"]).append(dict(place, **({"why": why} if why else {"id": row["id"]})))
     _count_agreement(rows, said)
+    union_noun_questions(rows, samples)
     return rows, record
 
 

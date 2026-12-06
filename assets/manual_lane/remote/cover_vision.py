@@ -6,12 +6,11 @@ import io
 import json
 import os
 import time
-import urllib.error
 import urllib.request
 
 from PIL import Image
 
-from pick_frame import _definite_quota_error
+from pick_frame import _definite_quota_error, fallback_failed, pfc, primary_failure
 
 
 def sha(path):
@@ -71,29 +70,19 @@ def _validate_vision_payload(payload, call):
 
 
 def _load_agy_cli():
-    """agy_cli.py, uploaded next to this tool by the same step; without it the call goes to CPA as before."""
-    try:
-        import agy_cli
-    except ImportError:
-        return None
-    return agy_cli
+    return pfc.load_agy_cli()
 
 
 def _agy_vision(question, images, model, effort, raw_path, key_path, key, calls, call_extra, also_cache=()):
-    """Ask `model` through the official `agy` CLI; on success cache and record it and return the text, else None.
-
-    Every model is asked on Antigravity before CPA (U600): the primary model, and the fallback model again after
-    CPA refused the primary on quota."""
+    """Ask `model` through the official `agy` CLI; on success cache and record it and return the text.  None when
+    Antigravity does not apply, an exception when it failed: pfc.agy_first, the one order of the channels, goes on to CPA
+    on both.  Every model is asked on Antigravity before CPA (U600): the primary model, and the fallback model again
+    after CPA refused the primary."""
     agy = _load_agy_cli()
-    if agy is None or not agy.is_enabled() or agy.map_model(model, effort) is None:
+    if not pfc.agy_usable(agy, model, effort):
         return None
     started = time.monotonic()
-    try:
-        agy_text, agy_receipt = agy.ask_vision(question, images, model, effort=effort, timeout=240)
-    except Exception as exc:  # noqa: BLE001 - any agy failure goes on to CPA with the same model
-        import sys
-        print(f"AGY_VISION_FALLBACK_TO_CPA {model}: {str(exc)[:180]}", file=sys.stderr, flush=True)
-        return None
+    agy_text, agy_receipt = agy.ask_vision(question, images, model, effort=effort, timeout=240)
     agy_payload = {"status": "completed", "output_text": agy_text, "usage": agy_receipt.get("usage") or {},
                    "transport": "agy_cli", "agy_model": agy_receipt.get("agy_model")}
     for p_raw, p_key in ((raw_path, key_path), *also_cache):
@@ -108,8 +97,10 @@ def _agy_vision(question, images, model, effort, raw_path, key_path, key, calls,
 
 
 def vision(job, name, question, images, out_dir, *, calls):
-    """Per model, official `agy` CLI first -> CPA; only a definite CPA quota refusal of the primary model moves to the
-    fallback model, which again goes agy first -> CPA (model-isolated cache). Returns (answer text, reused)."""
+    """Per model, official `agy` CLI first -> CPA; any failure of the primary model there (quota, error, incomplete or
+    empty answer, timeout: pick_frame.primary_failure) moves to the fallback model, which again goes agy first -> CPA
+    (model-isolated cache).  The order is pfc.ask_with_fallback / pfc.agy_first, the same as every other client's.
+    Returns (answer text, reused)."""
     primary_model = job["judge_model"]
     fb_model = str(job.get("fallback_model", "gemini-4-neon") or "").strip()
     fb_effort = str(job.get("fallback_effort") or "low")
@@ -121,86 +112,66 @@ def vision(job, name, question, images, out_dir, *, calls):
     cached_text = _read_cached_vision(raw_path, key_path, key)
     if cached_text is not None:
         return cached_text, True
-    agy_text = _agy_vision(question, images, primary_model, "low", raw_path, key_path, key, calls,
-                           {"candidate": name})
-    if agy_text is not None:
-        return agy_text, False
-    base = os.environ.get("CPA_BASE_URL", "").strip().rstrip("/")
-    api_key = os.environ.get("CPA_API_KEY", "")
-    content = [{"type": "input_text", "text": question}] + [
-        {"type": "input_image", "image_url": "data:image/jpeg;base64," + b64_jpeg(p, w)} for p, w in images]
+    fb_key = {"question": q_sha, "images": img_shas, "model": fb_model}
+    fb_raw_path = os.path.join(out_dir, f"{name}.{fb_model}.response.json")
+    fb_key_path = fb_raw_path + ".key.json"
+    if job.get("_recrop_cache_only"):
+        cached_text = (_read_cached_vision(fb_raw_path, fb_key_path, fb_key)
+                       or _read_cached_vision(raw_path, key_path, fb_key)) if fb_model else None
+        if cached_text is not None:
+            return cached_text, True
+        raise ValueError("COVER_RECROP_LOCATE_CACHE_MISS")
     call = {"kind": "vision", "candidate": name, "model": primary_model, "effort": "low", "rc": 1}
-    calls.append(call)
+    said = {}          # what the primary's failure said, for the fallback's record
     started = time.monotonic()
-    quota_reason = None
-    try:
-        try:
-            prim_min_tokens = int(job.get("fallback_min_output_tokens") or 32768) if "gemini" in primary_model.lower() else 1600
-            payload = _send_vision_payload(base, api_key, primary_model, "low", content, max(1600, prim_min_tokens))
-            quota = _definite_quota_error(payload.get("error")) if isinstance(payload, dict) else None
+
+    def ask_model(model, effort, is_fallback):
+        """One model's channels in the one order (pfc.agy_first): Antigravity, then CPA with the same model."""
+        def agy_leg():
+            if not is_fallback:
+                return _agy_vision(question, images, model, effort, raw_path, key_path, key, calls, {"candidate": name})
+            return _agy_vision(question, images, model, effort, fb_raw_path, fb_key_path, fb_key, calls,
+                               {"candidate": name, "fallback_from": primary_model, "fallback_reason": said["reason"],
+                                "fallback_note": f"{said['first']}，改用 {model}"}, also_cache=((raw_path, key_path),))
+
+        def cpa_leg():
+            calls.append(call)
+            if is_fallback:
+                call.update(model=model, effort=effort, fallback_from=primary_model)
+            content = [{"type": "input_text", "text": question}] + [
+                {"type": "input_image", "image_url": "data:image/jpeg;base64," + b64_jpeg(p, w)} for p, w in images]
+            min_tokens = int(job.get("fallback_min_output_tokens") or 32768) if "gemini" in model.lower() else (0 if is_fallback else 1600)
+            payload = _send_vision_payload(os.environ.get("CPA_BASE_URL", "").strip().rstrip("/"),
+                                           os.environ.get("CPA_API_KEY", ""), model, effort, content, max(1600, min_tokens))
+            quota = None if is_fallback else _definite_quota_error(payload.get("error")) if isinstance(payload, dict) else None
             if quota:
-                quota_reason = f"200 {quota}"
-            else:
-                _validate_vision_payload(payload, call)
-                call["rc"] = 0
-                with open(raw_path, "w", encoding="utf-8") as fh:
+                raise RuntimeError(f"CPA_QUOTA_REFUSED: 200 {quota}")
+            _validate_vision_payload(payload, call)
+            call["rc"] = 0
+            for p_raw, p_key in ((fb_raw_path, fb_key_path), (raw_path, key_path)) if is_fallback else ((raw_path, key_path),):
+                with open(p_raw, "w", encoding="utf-8") as fh:
                     json.dump(payload, fh, ensure_ascii=False)
-                with open(key_path, "w", encoding="utf-8") as fh:
-                    json.dump(key, fh)
-                return output_text(payload), False
-        except urllib.error.HTTPError as exc:
-            err_bytes = exc.read()
-            quota = _definite_quota_error(err_bytes)
-            if not quota:
-                raise urllib.error.HTTPError(exc.url, exc.code, exc.msg, exc.hdrs, io.BytesIO(err_bytes)) from None
-            quota_reason = f"HTTP {exc.code} {quota}"
-        if not fb_model or fb_model == primary_model:
-            raise RuntimeError(f"CPA_QUOTA_REFUSED: {quota_reason}")
-        fb_key = {"question": q_sha, "images": img_shas, "model": fb_model}
-        fb_raw_path = os.path.join(out_dir, f"{name}.{fb_model}.response.json")
-        fb_key_path = fb_raw_path + ".key.json"
-        fb_cached = _read_cached_vision(fb_raw_path, fb_key_path, fb_key) or _read_cached_vision(raw_path, key_path, fb_key)
-        if fb_cached is not None:
-            calls.pop()
-            return fb_cached, True
-        call["fallback_reason"] = f"CPA_QUOTA_REFUSED: {quota_reason}"
-        calls.remove(call)   # the agy answer below stands for this call, like a cached fallback answer
-        fb_agy = _agy_vision(question, images, fb_model, fb_effort, fb_raw_path, fb_key_path, fb_key, calls,
-                             {"candidate": name, "fallback_from": primary_model,
-                              "fallback_reason": call["fallback_reason"],
-                              "fallback_note": f"原模型 {primary_model} 额度不足（{quota_reason}），改用 {fb_model}"},
-                             also_cache=((raw_path, key_path),))
-        if fb_agy is not None:
-            return fb_agy, False
-        calls.append(call)
-        call["model"] = fb_model
-        call["effort"] = fb_effort
-        call["fallback_from"] = primary_model
-        fb_min_tokens = int(job.get("fallback_min_output_tokens") or 32768)
-        try:
-            fb_payload = _send_vision_payload(base, api_key, fb_model, fb_effort, content, max(1600, fb_min_tokens))
-            _validate_vision_payload(fb_payload, call)
-        except urllib.error.HTTPError as fb_exc:
-            fb_body = fb_exc.read()
-            fb_code = _definite_quota_error(fb_body) or f"HTTP {fb_exc.code}"
-            call["fallback_note"] = f"原模型 {primary_model} 额度不足（{quota_reason}），改用 {fb_model} 仍失败（{fb_code}）"
-            raise RuntimeError(
-                f"CPA_FALLBACK_FAILED: 原模型 {primary_model} 额度不足（{quota_reason}）；回退模型 {fb_model} 也不可用（{fb_code}）"
-            ) from fb_exc
-        except Exception as fb_exc:
-            fb_why = f"{type(fb_exc).__name__}: {str(fb_exc)[:120]}"
-            call["fallback_note"] = f"原模型 {primary_model} 额度不足（{quota_reason}），改用 {fb_model} 仍失败（{fb_why}）"
-            raise RuntimeError(
-                f"CPA_FALLBACK_FAILED: 原模型 {primary_model} 额度不足（{quota_reason}）；回退模型 {fb_model} 也不可用（{fb_why}）"
-            ) from fb_exc
-        call["fallback_note"] = f"原模型 {primary_model} 额度不足（{quota_reason}），改用 {fb_model}"
-        call["rc"] = 0
-        for p_raw, p_key in ((fb_raw_path, fb_key_path), (raw_path, key_path)):
-            with open(p_raw, "w", encoding="utf-8") as fh:
-                json.dump(fb_payload, fh, ensure_ascii=False)
-            with open(p_key, "w", encoding="utf-8") as fh:
-                json.dump(fb_key, fh)
-        return output_text(fb_payload), False
+                with open(p_key, "w", encoding="utf-8") as fh:
+                    json.dump(fb_key if is_fallback else key, fh)
+            return output_text(payload)
+
+        return pfc.agy_first(agy_leg, cpa_leg, label=model, tag="AGY_VISION_FALLBACK_TO_CPA"), False
+
+    def before_fallback(reason, first):
+        said.update(reason=reason, first=first)
+        call["fallback_reason"] = reason
+        calls.remove(call)   # the answer below, agy's or a stored one, stands for this call
+        cached = _read_cached_vision(fb_raw_path, fb_key_path, fb_key) or _read_cached_vision(raw_path, key_path, fb_key)
+        return None if cached is None else (cached, True)
+
+    try:
+        result, first = pfc.ask_with_fallback(
+            primary_model, fb_model, lambda model, fb: ask_model(model, fb_effort if fb else "low", fb),
+            primary_failure=primary_failure, before_fallback=before_fallback,
+            fallback_failure=lambda first, exc: fallback_failed(call, first, fb_model, exc))
+        if first and call in calls:
+            call["fallback_note"] = f"{first}，改用 {fb_model}"
+        return result
     finally:
         if call in calls:
             call["elapsed_s"] = round(time.monotonic() - started, 1)

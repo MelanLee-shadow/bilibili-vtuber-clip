@@ -27,12 +27,13 @@
 - involved：少了名字这条标题就会被读歪的其他人，用标题里的写法（话是谁说的、冲谁说的、说的是谁；顺口提到的不算；没有就写空数组）。标题里要有他们的名字；
 - situation：这段属于哪种情况（单人杂谈、撒娇/养/声线艺能、和别人互动、她看别人的内容、和 {fans_name} 互动、转述过去或设想、游戏……）；
 - punchline：这一下反常或情绪直球在哪，一句话；punchline_source：来源类别（编辑方法第四节列出的几类之一）；
+- exaggeration_support：标题正文里用了夸张的叫法或外号（如「暴力女」）时必填，写出字幕里支撑它的那一句（序号＋原句或那个举动的一句描述），按编辑方法里「夸张的边界」；没用夸张叫法就写空字符串 ""；
 - why_click：没看过的人读到这条会想问什么（或被什么情绪/画面吸引）；
 - rationale：这条和其他候选比，取舍理由。
 再给 cover_lines：封面字 1–2 行（按编辑方法第五节），配推荐的那条；标题只放一句话时，封面字要让人看得出是谁对谁说的。第二行是笑点行，最多 {punch_max} 个字；第一行最多 {first_max} 个字（渲染器每行只收这么多字，超过的要回头改短）。
 
 只输出一个 JSON 对象：
-{"candidates": [{"landing": 1, "archetype": "母型类别", "title_body": "不带频道前缀的标题正文", "click_reason": "点击理由", "on_stage": ["出场的参与者正式名"], "involved": ["少了名字会读歪的人"], "situation": "情况", "punchline": "反常或情绪直球在哪", "punchline_source": "来源类别", "why_click": "读到会想问什么", "rationale": "取舍理由"}], "recommended": 推荐候选的序号（从 0 起）, "cover_lines": ["第一行", "第二行"]}
+{"candidates": [{"landing": 1, "archetype": "母型类别", "title_body": "不带频道前缀的标题正文", "click_reason": "点击理由", "on_stage": ["出场的参与者正式名"], "involved": ["少了名字会读歪的人"], "situation": "情况", "punchline": "反常或情绪直球在哪", "punchline_source": "来源类别", "exaggeration_support": "字幕里支撑夸张叫法的那一句，没用夸张叫法填空字符串", "why_click": "读到会想问什么", "rationale": "取舍理由"}], "recommended": 推荐候选的序号（从 0 起）, "cover_lines": ["第一行", "第二行"]}
 
 {feedback}
 

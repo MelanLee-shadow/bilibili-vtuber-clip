@@ -45,7 +45,8 @@ def _sha(path):
 
 
 def _provider_fn(name):
-    sys.path.insert(0, os.environ[REPO_ENV])
+    if os.environ[REPO_ENV] not in sys.path:     # once per process, not once per call
+        sys.path.insert(0, os.environ[REPO_ENV])
     if name == "mai":
         from src.autoslice.mai_transcription import (
             transcribe_mai_evidence as fn,

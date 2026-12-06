@@ -21,11 +21,14 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.autoslice import community_name_graph
+from src.autoslice import community_name_graph, crawl_degradation
+from src.autoslice.bilibili_search_router import router_search
+from src.autoslice.public_bilibili_search import DEFAULT_BREAKER_THRESHOLD, search_for
+from src.autoslice.public_bilibili_search import RouterSearch as SearchRouterFn
 from src.autoslice.community_comment_discovery import fetch_wbi_mixin_key
 from src.autoslice.community_name_crawler import load_config as load_name_sources
 from src.autoslice.timely_term_crawler import BoundedHttpClient, HttpCache
-from src.autoslice.channel_profile import load_channel_profile
+from src.autoslice.profile.channel_profile import load_channel_profile
 from src.autoslice.cpa_model_ladder import TOP_CPA_MODEL, cpa_call_timeout_seconds
 from src.autoslice.llm_client import LlmConfig, build_llm_call
 from src.autoslice.manual_lane.work_lookup import WebLookup
@@ -111,10 +114,11 @@ def read_peer_posts(notes: list[str]) -> dict[str, list[dict[str, str]]] | None:
 
 
 class NameVideos:
-    """Bilibili video search for one community name, paced like the community-name crawler (its sources config:
-    hosts, request cap, interval); the public WBI signing key is fetched once, on first use."""
+    """Bilibili video search for one community name through the shared search (public_bilibili_search), paced like the
+    community-name crawler (its sources config: hosts, request cap, interval); the public WBI signing key is fetched once,
+    on first use."""
 
-    def __init__(self, cache_dir: Path, now: dt.datetime, limit: int) -> None:
+    def __init__(self, cache_dir: Path, now: dt.datetime, limit: int, router: SearchRouterFn | None = None) -> None:
         config = load_name_sources(PROFILE.asset_file("community_name_sources"))
         self.endpoint, self.nav = str(config["search_endpoint"]), str(config["wbi_nav_endpoint"])
         self.max_results, self.interval = int(config["max_results"]), float(config["request_interval_seconds"])
@@ -125,7 +129,7 @@ class NameVideos:
             cache=HttpCache(cache_dir, max_body_bytes=512 * 1024, max_entries=256, max_total_bytes=64 * 1024 * 1024),
             cache_ttl=dt.timedelta(hours=18), stale_if_error=dt.timedelta(days=7), now=now)
         self.key: str | None = None
-        self.last = 0.0
+        self.router = router
 
     def __call__(self, name: str) -> list:  # noqa: ANN204
         if self.key is None:
@@ -133,15 +137,14 @@ class NameVideos:
             if not fresh:
                 self.key = None
                 raise RuntimeError("Bilibili WBI bootstrap used a stale fallback")
-        wait = self.interval - (time.monotonic() - self.last)
-        if wait > 0:
-            time.sleep(wait)
-        try:
-            return community_name_graph.probe_videos(self.client, endpoint=self.endpoint,
-                                                     max_results=self.max_results, query=name,
-                                                     mixin_key=self.key, now=self.now)
-        finally:
-            self.last = time.monotonic()
+        search_for(self.client, now=self.now, mixin=self.key, min_interval_seconds=self.interval,
+                   breaker_threshold=DEFAULT_BREAKER_THRESHOLD, router=self.router)
+        return community_name_graph.probe_videos(self.client, endpoint=self.endpoint,
+                                                 max_results=self.max_results, query=name,
+                                                 mixin_key=self.key, now=self.now)
+
+    def report(self) -> dict[str, object]:
+        return dict(search_for(self.client, now=self.now).report())
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -167,10 +170,11 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError) as exc:  # the news part still runs; the log says the names were not folded
             notes.append(f"community names unavailable: {type(exc).__name__}: {str(exc)[:200]}")
     name_videos = None
+    lookup = WebLookup()
     if community is not None:
         try:
             name_videos = NameVideos(args.community_cache or args.write_root.parent.parent / "cache/community-name-origins",
-                                     now, args.origin_limit)
+                                     now, args.origin_limit, router_search(lookup))
         except Exception as exc:  # noqa: BLE001 - the names are still folded and looked up on the web, without dates
             notes.append(f"bilibili name search unavailable: {type(exc).__name__}: {str(exc)[:200]}")
     try:
@@ -188,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
             registry=registry,
             dynamics=dynamics,
             peer_posts=peer_posts,
-            search=RouterSearch(WebLookup(), deadline=time.monotonic() + args.max_runtime_seconds),
+            search=RouterSearch(lookup, deadline=time.monotonic() + args.max_runtime_seconds),
             llm_call=llm_call,
             now=now,
             max_seeds=args.max_seeds,
@@ -211,8 +215,11 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps({
         "seeds": len(report.seeds), "search": dict(report.search), "cpa": dict(report.cpa),
         "candidates": report.candidates, "new_nodes": len(report.new_nodes), "new_edges": len(report.new_edges),
-        "errors": len(report.errors)}, ensure_ascii=False, sort_keys=True), file=sys.stderr)
-    return 0
+        "errors": len(report.errors), "bilibili_search": name_videos.report() if name_videos else None,
+        "ts": crawl_degradation.stamp()}, ensure_ascii=False, sort_keys=True), file=sys.stderr)
+    # The Bilibili name search lost its circuit: the graph was written without those dates, and the unit says so.
+    return crawl_degradation.exit_code(
+        adapter_errors=False, degraded=[name_videos] if name_videos and name_videos.report()["circuit_open"] else [])
 
 
 if __name__ == "__main__":

@@ -160,25 +160,13 @@ timeline 上重放已绑定的 semantic verdict；第 8 阶段直接物化 autho
 未列文字、编号与时间戳逐字保留。已确认正确的原词不得被后继机器稿或同音“规范”替换。
 广泛的“自行修小错”许可不等于用户逐句提供了 exact text；定点上下文修复与 公开规则逐字裁定分别记账。
 
-`prepare_fastlane_original_patch.py` 从候选 canonical `.original-fastlane-patch.v1.json` 及其
-仓库封存原稿进行确定性补丁，不调用模型、不重做诊断。配方明确列出每项 before/after/cue/time/
-证据；其余字节必须不变。candidate 有该原稿绑定时，canonical package auditor 独立重新加载并
+candidate 有该原稿绑定时，canonical package auditor 独立重新加载并
 逐字核最终 SRT，不能以 record 未配置 baseline 或另有机器 PASS 取消绑定。
 
 原稿逻辑上的“就地修正”仍以保留不可变前像、私有 staging 和既有原子提交保护实际文件；
-本工具仅产字幕准备件，不取消必要的烧录、实际声文检查或同 BV 发布步骤。既有原稿保留
+字幕准备件不取消必要的烧录、实际声文检查或同 BV 发布步骤。既有原稿保留
 不依赖新模型诊断先成功；普通流水线的诊断输出另存为非发布产物，独立找错、改机制、验证。
 若标题/封面未被点名，不借字幕修复重做；点名标题修改仍按60/70，公开修改仍按90。
-
-### 原稿快车道的独立接续入口（2026-09-09）
-
-`prepare_fastlane_original_patch.py --candidate <id> --out <new-dir>`继续只准备
-仓库封存原稿+局部补丁；显式`--reuse-existing`只接受同一目录完整的两份同字节输出，
-不覆盖partial、外来文件或不同配方。其成功不授予上传许可，也不重新转写/烧录。
-`--check-package <existing-package>`是互斥的只读入口：只接受同candidate的
-`original-reviewed-fastlane-package.v1`，先重放原稿绑定，再调用当前canonical package
-审计，实际验证现存视频/音轨/ASS/片头与全部既有证据。普通新稿、源范围已改变或未注册原稿
-不能自动落到这个快车道；必须保留其现有处理路径，不合成审批、不重新要求公开规则看片。
 
 ### 修改点完整性与增量复核
 
@@ -252,12 +240,6 @@ FLAGGED/失效 receipt。最终 materialize 后仍必须重算 exact-final SRT�
   provider 的整段或词级时间真正落在 cue 内才生成 `cue_spans`；未覆盖语音只能披露 alignment gap，
   不得按序号、长度或语义猜测塞进邻句。secondary 失败不能取代 BCUT；这些接口本身没有
   mutation authority，也不构成新的生产 correction mode。
-- `secondary_audio_observer.build_secondary_audio_observer` 只消费现行
-  `subtitle-span-acoustic-witness-request.v1` 的 candidate-free 几何，并复用与 blind-pinyin
-  相同的 source offset 与目标±400ms裁窗；请求中出现候选/当前句/提案/上下文文字即在裁剪前
-  拒绝。MOSS/MAI 原生 segment 只平移回同一 source timeline，另列真正与 target 相交的观察；
-  receipt 固定 `EVIDENCE_ONLY / mutation_authorized=false`。该 seam 只是供后续 text-first
-  `needs_audio=true` 路线显式调用的能力，本身不让普通 producer 自动增加第二 provider。
 - 补证调用只有在上游已经形成**具体疑点窗口**时才允许。共享
   `supplement_audio_budget` 默认最多 3 个不同窗口、每窗 20 秒、总提交 60 秒。预算在 provider
   client 的 `before_request`、也就是实际 HTTP dispatch 前扣除；provider 失败、timeout 或切换
@@ -760,7 +742,7 @@ FLAGGED/失效 receipt。最终 materialize 后仍必须重算 exact-final SRT�
   `src/autoslice/speaker_host_evidence.py` 的代码默认里，未写回共享
   `voiceprint_profile.v1.json`——该文件被多份历史 session anchor 按 sha256 绑定，写回
   会级联使那些锚点document 的 `profile_sha256` 失配，需要单独一轮迁移；实测本机麦克风
-  更响的经验假设在 auto_203735_555_680 一场未成立，margin 因此保守校准到基本不触发，等
+  更响的经验假设在 auto_743154_055_680 一场未成立，margin 因此保守校准到基本不触发，等
   更强的单人响度特征）。语义（整段 whole-clip context judge）不是独立证据：只有 CAM++
   `margin-threshold` 位于 HOST 侧半个临界带（`0 <= delta < ambiguity_band`）时，语义才可
   佐证 HOST；声学缺席或 delta 位于 GUEST 侧时，语义 HOST 票不得反向翻案。语义仍可确认
@@ -864,7 +846,7 @@ source、action、CPA请求/完成/裁决，最终字幕必须等于投影原始
 
 依据line947及2026-08-24/09-08的明确穷尽范围，C9要求是移除被观看视频的台词，未点名的
 原主播词面须保持。不能一边在原稿门禁止改字，一边要求这些同音猜测必须定案才准发布。
-`scope_original_fastlane_review.py`复用已验证66→37来源投影，只对RETAIN_HOST且原文/时段
+已删的原稿快车道复核脚本复用已验证66→37来源投影，只对RETAIN_HOST且原文/时段
 精确未变的context phonetic建议生成`original-preserved-final-review.v1`；scope builder与
 `final_review_contract`的实际消费都独立重验repo-sealed原稿/action/原授权及原始诊断hash。
 

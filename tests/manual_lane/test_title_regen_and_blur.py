@@ -132,7 +132,7 @@ def test_a_passing_first_round_is_not_regenerated(tmp_path):
     ctx, cpa, _ = _ctx(tmp_path, [_answer([_cand("【李豆沙】她半分钟后真的破防了")])], frames={"chosen": None, "checked": []})
     out = si.step6_title_cover(ctx)
     assert out.ok and cpa.calls == [*UNDERSTANDING_CALLS, "title", "title-judge-r0-1",
-                                    "title-judge-r0-q1", "title-judge-r0-q2", "cover-brief", "cover-emote"]
+                                    "title-judge-r0-q1", "title-judge-r0-q2", "cover-spoiler-read-1", "cover-brief", "cover-emote"]
     cands = json.loads((ctx.clip_dir / "title" / "candidates.json").read_text(encoding="utf-8"))
     assert cands["forced"] is False
 

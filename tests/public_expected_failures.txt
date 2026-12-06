@@ -9,6 +9,7 @@ tests/test_recording_local_first_deployment.py | the installer of the private re
 tests/manual_lane/test_wide_listen_level.py::test_ordinary_step3_ladder_windows_and_cache_keys_equal_base | compares against a commit of the private history
 tests/test_visible_subtitle_developer_markers.py::test_uploader_fixed_public_description_has_no_internal_markers | reads the upload tool, which is part of the publication chain
 tests/test_title_editorial_method.py::test_the_pinned_skill_commit_holds_the_text_the_projection_was_built_from | checks a pinned commit of the private skill repository
+tests/test_title_editorial_method.py::test_the_deployed_projection_matches_the_skill_source_it_was_built_from | compares the projection with the working copy of the private skill repository (not part of this tree), which moves ahead of the pin
 tests/manual_lane/test_prompts_and_witnesses.py::test_no_versioned_prompt_files_remain | pins an older list of prompt files (stale in the private repository as well)
 tests/manual_lane/test_pronoun_rule_authority.py::test_no_second_pronoun_rule_is_stated_in_lane_sources | the export's sanitised wording of one prompt trips the detector
 tests/manual_lane/test_task11_speaker_clusters.py::test_the_session_keyword_reaches_the_adjudicator_with_its_context_note_and_is_not_a_person | reads an example-channel asset whose wording the export rewrites
@@ -30,5 +31,6 @@ tests/manual_lane/test_title_frame_retitle.py::test_reviewer_title_that_fails_on
 tests/manual_lane/test_title_frame_retitle.py::test_reviewer_rerun_does_not_attribute_a_canonicalized_different_title | builds on a helper test module that reads private title verdicts and is not part of this tree
 tests/manual_lane/test_title_frame_retitle.py::test_fresh_title_explicitly_releases_reviewer_decision | builds on a helper test module that reads private title verdicts and is not part of this tree
 tests/manual_lane/test_title_frame_retitle.py::test_channel_projections_and_review_and_writer_receive_the_rule | reads the title methods of channels whose assets are private
-tests/manual_lane/test_circle_context.py::test_the_model_is_asked_in_the_high_tier_for_the_registered_purpose | fails at 3013261fa in the private repository as well (expects the high tier, gets low); to be removed when fixed there
-tests/manual_lane/test_compilation_steps.py::test_step6_passes_compilation_facts_to_both_prompts_and_preserves_ordinary_bytes | fails at 3013261fa in the private repository as well (title.md byte pin not followed after 383a56b25); to be removed when fixed there
+tests/manual_lane/test_cover_rotation_peers.py::test_the_ledger_decides_who_is_equal_for_a_recording_it_lists | reads the channel's session relation ledger, an operating record: the public asset lists no sessions
+tests/manual_lane/test_owner_edited_replay_index.py::test_every_replay_of_an_owner_edited_clip_still_exists[Mujica | indexes replay tests of the owner's own clips that the export withholds as private (tests/manual_lane/test_writing_canon.py trips its privacy scan)
+tests/manual_lane/test_owner_edited_replay_index.py::test_every_replay_of_an_owner_edited_clip_still_exists[kmx | indexes replay tests of the owner's own clips that the export withholds as private (tests/manual_lane/test_writing_canon.py trips its privacy scan)

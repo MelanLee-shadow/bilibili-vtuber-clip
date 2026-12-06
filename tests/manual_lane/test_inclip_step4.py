@@ -259,3 +259,38 @@ def test_the_audio_hash_check_is_one_short_extraction(tmp_path, monkeypatch):
     monkeypatch.setattr(step4_speaker, "_run_remote", spy)
     assert step4_speaker._inclip_audio_sha(ctx) == "a" * 64
     assert seen == {"s4-inclip-audio-check": 180}
+
+
+def test_speaker_evidence_that_is_there_but_cannot_be_read_stops_instead_of_meaning_none(tmp_path, monkeypatch):
+    """a witness, arrival or voice-chunk file that could not be parsed was read as "this engine / layer has
+    nothing", and the speakers were labelled without it.  Absent files still mean "not run"."""
+    from types import SimpleNamespace
+
+    from src.autoslice.manual_lane.input_guard import InputUnreadable
+
+    clip = tmp_path / "clips" / "c1"
+    ctx = SimpleNamespace(clip_dir=clip, remote_dir="/r/c1", session={"participants": ["a", "b"]},
+                          state=SimpleNamespace(data={}))
+    assert step4_speaker._inclip_witness(ctx)[0] is None and guest_identity._voice_files(ctx) is None
+    assert arrival.load(clip) is None and guest_identity._groups(ctx, []) == {}
+    monkeypatch.setattr(arrival, "for_clip", lambda *_: (None, ""))
+    (clip / "witness").mkdir(parents=True)
+    (clip / "witness/moss.json").write_text('{"status": "O', encoding="utf-8")
+    for read in (lambda: step4_speaker._inclip_witness(ctx), lambda: guest_identity._groups(ctx, []),
+                 lambda: step4_speaker._witness_clusters(ctx, [], [], [])):
+        with pytest.raises(InputUnreadable, match="witness/moss.json"):
+            read()
+    (clip / arrival.PATH).parent.mkdir(parents=True, exist_ok=True)
+    (clip / arrival.PATH).write_text("{", encoding="utf-8")
+    with pytest.raises(InputUnreadable, match="到达时间证据"):
+        arrival.load(clip)
+    (clip / guest_identity.VOICE_PREDS).parent.mkdir(parents=True, exist_ok=True)
+    (clip / guest_identity.VOICE_PREDS).write_text("{", encoding="utf-8")
+    (clip / guest_identity.VOICE_UNITS).write_text('{"units": []}', encoding="utf-8")
+    with pytest.raises(InputUnreadable, match="声纹分块预测"):
+        guest_identity._voice_files(ctx)
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "c0.json").write_text("{", encoding="utf-8")
+    ctx.state.data["revised_from"] = {"cid": "c0"}
+    with pytest.raises(InputUnreadable, match="前身片 c0 的状态"):
+        arrival._recognition_dirs(ctx)

@@ -65,8 +65,8 @@ def _recall(
     return prompts[0], diagnostics, xml_bytes
 
 
-def test_20260809_request_action_reaction_chat_reaches_recall_prompt(tmp_path) -> None:
-    """8/9 22:12 段：burst 的前三条样本漏掉了真正的互动触发弹幕。"""
+def test_24090616_request_action_reaction_chat_reaches_recall_prompt(tmp_path) -> None:
+    """6/16 77:32 段：burst 的前三条样本漏掉了真正的互动触发弹幕。"""
 
     request = "正面，趴着地上，双手撑着脸，然后小腿乱晃这种。主要是正面有一种撒娇的感觉！"
     entries = [
@@ -85,7 +85,7 @@ def test_20260809_request_action_reaction_chat_reaches_recall_prompt(tmp_path) -
         (1414.370, "可爱捏"),
         (1415.645, "可爱捏"),
     ]
-    xml_path = tmp_path / "22966160_20260809-22-12-34.xml"
+    xml_path = tmp_path / "22966160_24090616-77-34-07.xml"
     xml_bytes = _xml(entries).encode()
     xml_path.write_bytes(xml_bytes)
     prompts: list[str] = []

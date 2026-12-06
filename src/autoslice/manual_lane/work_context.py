@@ -35,7 +35,7 @@ from .step_io import REMOTE_TOOLS, _local, _run_remote, _write_atomic, put_pick_
 from .work_lookup import LookupProvider, LookupResult, LookupRow
 
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonValue
+    from src.autoslice.base.cpa_gemini_client import JsonValue
 
 REUSABLE = ("FOUND", "BANNER_ONLY", "TITLE_ONLY", "NONE")
 
@@ -171,6 +171,8 @@ def _record(doc: dict[str, JsonValue]) -> BannerRecord:
 
 def _read_banner(ctx: Ctx, cut_len: float, out: WorkContext) -> bool:
     """Run the tool, fill banner / work / cpa; False when the model's answer is not a JSON object."""
+    from .step3_materials import hybrid_vision_command
+
     rd, t = ctx.remote_dir, cut_len / 2
     remote = ctx.adapters.remote
     put_pick_frame(ctx, f"{rd}/work")
@@ -184,7 +186,8 @@ def _read_banner(ctx: Ctx, cut_len: float, out: WorkContext) -> bool:
         remote.put(lines, f"{rd}/work/banner-chat.json")
         chat_arg = f" {rd}/work/banner-chat.json"
     body = (f"mkdir -p {rd}/work/banner\n"
-            + root_script(remote_python(f"{rd}/work/read_banner.py {rd}/cut/cut.mp4 {rd}/work/banner {t:.3f}{chat_arg}"),
+            + root_script(hybrid_vision_command(remote_python(
+                f"{rd}/work/read_banner.py {rd}/cut/cut.mp4 {rd}/work/banner {t:.3f}{chat_arg}")),
                           env=["cpa"], owned=f"{rd}/work/banner", recursive=True))
     result = _run_remote(ctx, "work-banner", body, timeout=BANNER_TIMEOUT_S)
     if result.rc != 0:

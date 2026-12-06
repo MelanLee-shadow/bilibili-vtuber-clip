@@ -1,0 +1,272 @@
+{
+ "schema": "gen1-move-table.v1",
+ "batch": "base",
+ "draft": "new_file 沿用旧文件名，执行者改文件名和拆分后再提交；本文件是搬迁的账",
+ "moves": [
+  {
+   "old_module": "base_default",
+   "old_name": "DEFAULT_BASE_ENV",
+   "new_file": "src/autoslice/base/base_default.py",
+   "new_name": "DEFAULT_BASE_ENV",
+   "kind": "const"
+  },
+  {
+   "old_module": "base_default",
+   "old_name": "PRODUCTION_BASE",
+   "new_file": "src/autoslice/base/base_default.py",
+   "new_name": "PRODUCTION_BASE",
+   "kind": "const"
+  },
+  {
+   "old_module": "base_default",
+   "old_name": "default_base",
+   "new_file": "src/autoslice/base/base_default.py",
+   "new_name": "default_base",
+   "kind": "function"
+  },
+  {
+   "old_module": "contract_rejection",
+   "old_name": "ContractRejection",
+   "new_file": "src/autoslice/base/contract_rejection.py",
+   "new_name": "ContractRejection",
+   "kind": "class"
+  },
+  {
+   "old_module": "cpa_gemini_client",
+   "old_name": "JsonValue",
+   "new_file": "src/autoslice/base/cpa_gemini_client.py",
+   "new_name": "JsonValue",
+   "kind": "const"
+  },
+  {
+   "old_module": "cpa_gemini_client",
+   "old_name": "JsonObject",
+   "new_file": "src/autoslice/base/cpa_gemini_client.py",
+   "new_name": "JsonObject",
+   "kind": "const"
+  },
+  {
+   "old_module": "cpa_gemini_client",
+   "old_name": "JsonMap",
+   "new_file": "src/autoslice/base/cpa_gemini_client.py",
+   "new_name": "JsonMap",
+   "kind": "const"
+  },
+  {
+   "old_module": "discovery_evidence_presentation",
+   "old_name": "SCHEMA",
+   "new_file": "src/autoslice/base/discovery_evidence_presentation.py",
+   "new_name": "SCHEMA",
+   "kind": "const"
+  },
+  {
+   "old_module": "discovery_evidence_presentation",
+   "old_name": "RULE",
+   "new_file": "src/autoslice/base/discovery_evidence_presentation.py",
+   "new_name": "RULE",
+   "kind": "const"
+  },
+  {
+   "old_module": "discovery_evidence_presentation",
+   "old_name": "_json",
+   "new_file": "src/autoslice/base/discovery_evidence_presentation.py",
+   "new_name": "_json",
+   "kind": "function"
+  },
+  {
+   "old_module": "discovery_evidence_presentation",
+   "old_name": "expand_source_context",
+   "new_file": "src/autoslice/base/discovery_evidence_presentation.py",
+   "new_name": "expand_source_context",
+   "kind": "function"
+  },
+  {
+   "old_module": "evidence_identity",
+   "old_name": "_HashMemoEntry",
+   "new_file": "src/autoslice/base/evidence_identity.py",
+   "new_name": "_HashMemoEntry",
+   "kind": "class"
+  },
+  {
+   "old_module": "evidence_identity",
+   "old_name": "_RACY_WINDOW_NS",
+   "new_file": "src/autoslice/base/evidence_identity.py",
+   "new_name": "_RACY_WINDOW_NS",
+   "kind": "const"
+  },
+  {
+   "old_module": "evidence_identity",
+   "old_name": "_MEMO",
+   "new_file": "src/autoslice/base/evidence_identity.py",
+   "new_name": "_MEMO",
+   "kind": "const"
+  },
+  {
+   "old_module": "evidence_identity",
+   "old_name": "_MEMO_LOCK",
+   "new_file": "src/autoslice/base/evidence_identity.py",
+   "new_name": "_MEMO_LOCK",
+   "kind": "const"
+  },
+  {
+   "old_module": "evidence_identity",
+   "old_name": "_PLACEMENT_LOCKS",
+   "new_file": "src/autoslice/base/evidence_identity.py",
+   "new_name": "_PLACEMENT_LOCKS",
+   "kind": "const"
+  },
+  {
+   "old_module": "evidence_identity",
+   "old_name": "_placement",
+   "new_file": "src/autoslice/base/evidence_identity.py",
+   "new_name": "_placement",
+   "kind": "function"
+  },
+  {
+   "old_module": "evidence_identity",
+   "old_name": "regular_file_sha256",
+   "new_file": "src/autoslice/base/evidence_identity.py",
+   "new_name": "regular_file_sha256",
+   "kind": "function"
+  },
+  {
+   "old_module": "evidence_identity",
+   "old_name": "EvidenceFileChangedError",
+   "new_file": "src/autoslice/base/evidence_identity.py",
+   "new_name": "EvidenceFileChangedError",
+   "kind": "class"
+  },
+  {
+   "old_module": "evidence_identity",
+   "old_name": "file_sha256",
+   "new_file": "src/autoslice/base/evidence_identity.py",
+   "new_name": "file_sha256",
+   "kind": "function"
+  },
+  {
+   "old_module": "principles_markers",
+   "old_name": "MARKER_RE",
+   "new_file": "src/autoslice/base/principles_markers.py",
+   "new_name": "MARKER_RE",
+   "kind": "const"
+  },
+  {
+   "old_module": "principles_markers",
+   "old_name": "strip_markers",
+   "new_file": "src/autoslice/base/principles_markers.py",
+   "new_name": "strip_markers",
+   "kind": "function"
+  },
+  {
+   "old_module": "principles_markers",
+   "old_name": "markers",
+   "new_file": "src/autoslice/base/principles_markers.py",
+   "new_name": "markers",
+   "kind": "function"
+  },
+  {
+   "old_module": "prompt_material_hash",
+   "old_name": "EVIDENCE_BAGS",
+   "new_file": "src/autoslice/base/prompt_material_hash.py",
+   "new_name": "EVIDENCE_BAGS",
+   "kind": "const"
+  },
+  {
+   "old_module": "prompt_material_hash",
+   "old_name": "_json",
+   "new_file": "src/autoslice/base/prompt_material_hash.py",
+   "new_name": "_json",
+   "kind": "function"
+  },
+  {
+   "old_module": "prompt_material_hash",
+   "old_name": "material_multiset",
+   "new_file": "src/autoslice/base/prompt_material_hash.py",
+   "new_name": "material_multiset",
+   "kind": "function"
+  },
+  {
+   "old_module": "prompt_material_hash",
+   "old_name": "canonical_materials",
+   "new_file": "src/autoslice/base/prompt_material_hash.py",
+   "new_name": "canonical_materials",
+   "kind": "function"
+  },
+  {
+   "old_module": "prompt_material_hash",
+   "old_name": "prompt_material_view",
+   "new_file": "src/autoslice/base/prompt_material_hash.py",
+   "new_name": "prompt_material_view",
+   "kind": "function"
+  },
+  {
+   "old_module": "prompt_material_hash",
+   "old_name": "prompt_material_sha256",
+   "new_file": "src/autoslice/base/prompt_material_hash.py",
+   "new_name": "prompt_material_sha256",
+   "kind": "function"
+  },
+  {
+   "old_module": "response_format",
+   "old_name": "JSON_OBJECT",
+   "new_file": "src/autoslice/base/response_format.py",
+   "new_name": "JSON_OBJECT",
+   "kind": "const"
+  },
+  {
+   "old_module": "response_format",
+   "old_name": "guard_json_object",
+   "new_file": "src/autoslice/base/response_format.py",
+   "new_name": "guard_json_object",
+   "kind": "function"
+  },
+  {
+   "old_module": "retained_json_graph",
+   "old_name": "JsonValue",
+   "new_file": "src/autoslice/base/retained_json_graph.py",
+   "new_name": "JsonValue",
+   "kind": "const"
+  },
+  {
+   "old_module": "validation_memo",
+   "old_name": "Dependency",
+   "new_file": "src/autoslice/base/validation_memo.py",
+   "new_name": "Dependency",
+   "kind": "class"
+  },
+  {
+   "old_module": "validation_memo",
+   "old_name": "_CAPTURE",
+   "new_file": "src/autoslice/base/validation_memo.py",
+   "new_name": "_CAPTURE",
+   "kind": "const"
+  },
+  {
+   "old_module": "validation_memo",
+   "old_name": "_placement",
+   "new_file": "src/autoslice/base/validation_memo.py",
+   "new_name": "_placement",
+   "kind": "function"
+  },
+  {
+   "old_module": "validation_memo",
+   "old_name": "_remember",
+   "new_file": "src/autoslice/base/validation_memo.py",
+   "new_name": "_remember",
+   "kind": "function"
+  },
+  {
+   "old_module": "validation_memo",
+   "old_name": "note_hashed_file",
+   "new_file": "src/autoslice/base/validation_memo.py",
+   "new_name": "note_hashed_file",
+   "kind": "function"
+  }
+ ],
+ "_summary": {
+  "names": 37,
+  "rename_required": 0,
+  "passthrough_skipped": 0,
+  "closure_modules_without_package": []
+ }
+}

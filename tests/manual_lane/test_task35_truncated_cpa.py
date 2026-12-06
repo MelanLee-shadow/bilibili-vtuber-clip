@@ -226,8 +226,11 @@ def test_step3_stops_as_a_tool_failure_when_every_answer_is_cut(tmp_path):
     assert "CPA_ANSWER_INCOMPLETE" in out.note
     assert not (ctx.clip_dir / "subs/doubts.json").exists(), "a cut answer produced subtitles"
     assert not list((tmp_path / "cache" / "cpa").glob("*.json")), "a cut answer was cached"
-    asked = sum(1 for call in cpa.calls if call.startswith("adjudicate-p1-1"))
-    assert asked == getattr(adapters, "CPA_TEXT_TRIES", TRIES), f"{asked} calls; the retry count is cpa_text.py's"
+    tries = getattr(adapters, "CPA_TEXT_TRIES", TRIES)
+    asked = sum(1 for call in cpa.calls if call.startswith("adjudicate-p1-1") and "--fallback" not in call)
+    assert asked == tries, f"{asked} calls; the retry count is cpa_text.py's"
+    # a cut answer is not answering: the fallback model is asked the same way (41 §换模型兜底), and is cut too
+    assert sum(1 for call in cpa.calls if call.startswith("adjudicate-p1-1--fallback")) == tries
     assert not any("UNRESOLVED" in line for line in out.process)
 
 
@@ -245,7 +248,7 @@ def test_step3_decides_on_the_whole_answer_after_one_cut_answer(tmp_path):
 
 def test_a_call_the_provider_failed_is_not_asked_again_here(tmp_path):
     """The adapter's own tries already ran for a failed call; the retry count lives in one place, so _ask_cpa sends
-    it once.  Control for the new loop."""
+    it once on the model, then once on the fallback model (41 §换模型兜底).  Control for the new loop."""
     class Failing(IdCpa):
         def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
             with self._lock:
@@ -258,4 +261,4 @@ def test_a_call_the_provider_failed_is_not_asked_again_here(tmp_path):
     calls: list[dict] = []
     rows, failure = si._adjudicate_all(ctx, _doubts(3), "上下文", calls, tag="p1")
     assert rows == {} and failure is not None
-    assert failure.reason == "CPA_CALL_FAILED" and len(cpa.calls) == 1
+    assert failure.reason == "CPA_CALL_FAILED" and cpa.calls == ["adjudicate-p1-1", "adjudicate-p1-1--fallback"]

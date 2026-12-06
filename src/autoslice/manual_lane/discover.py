@@ -193,7 +193,10 @@ def _ask_in(directory: Path, name: str, remote_dir: str, adapters: Adapters, *, 
             answer_parser: Callable[[str], Any] | None = None) -> core_draws.Ask:
     """A model call of the selection whose record is kept under `directory`: the lane's CPA call (cached by prompt, effort
     by purpose), under the process's shared `cpa` bound; a failed call raises.  `accepts` is the caller's contract on the
-    answer (step_io._ask_cpa): an answer outside it is not cached and is asked again."""
+    answer (step_io._ask_cpa): an answer outside it is not cached and is asked again.  Every selection answer is one JSON
+    object; without a parser of the caller's own, one that step_io's reader cannot read (a quote left unescaped inside a
+    string) is asked again the same way instead of being cached and read as an unusable answer.  The request itself asks
+    for the provider's JSON mode (`json_object`), so the model is held to JSON before the reading is."""
     from .parallel import slot
 
     state = ClipState(directory / f"{call}.state.json", cast(ClipData, {"schema": STATE_SCHEMA, "clip": {"cid": name}, "steps": {}}))
@@ -202,7 +205,7 @@ def _ask_in(directory: Path, name: str, remote_dir: str, adapters: Adapters, *, 
     def ask(prompt: str, accepts: Callable[[Any], str] | None = None) -> str:
         with slot("cpa"):
             record = _ask_cpa(ctx, f"{call}-{hashlib.sha256(prompt.encode('utf-8')).hexdigest()[:16]}", prompt, purpose=purpose,
-                              accepts=accepts, answer_parser=answer_parser)
+                              accepts=accepts, answer_parser=answer_parser, json_object=True)
         if not _cpa_ok(record):
             raise RecallCallError(str(record.get("stderr_tail") or record.get("reason") or "CPA call failed"))
         return record["response_text"]

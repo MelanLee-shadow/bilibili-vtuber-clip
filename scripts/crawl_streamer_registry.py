@@ -20,15 +20,17 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.autoslice.channel_profile import load_channel_profile
+from src.autoslice.profile.channel_profile import load_channel_profile
+from src.autoslice import crawl_degradation
+from src.autoslice.bilibili_search_router import router_search
 from src.autoslice.psplive_roster_crawler import load_source_config as load_psplive_config
-from src.autoslice.streamer_registry_crawler import (
-    SNAPSHOT_TTL,
-    StreamerRegistryError,
-    build_snapshot,
-    load_source_config,
-    snapshot_json,
+from src.autoslice.public_bilibili_search import (
+    DEFAULT_BREAKER_THRESHOLD,
+    DEFAULT_INTERVAL_SECONDS,
+    search_for,
 )
+from src.autoslice.streamer_registry_crawler import SNAPSHOT_TTL, build_snapshot, snapshot_json
+from src.autoslice.profile.streamer_registry_crawler import StreamerRegistryError, load_source_config
 from src.autoslice.timely_term_crawler import (
     BILIBILI_USER_AGENT,
     BoundedHttpClient,
@@ -145,22 +147,27 @@ def _fetch_source_payload(
     collected: list[Any] = []
     page = 1
     total_pages: int | None = None
+    # The one shared Bilibili video search (public_bilibili_search): both routes, spacing, typed failures.
+    search = search_for(
+        client,
+        now=getattr(client, "now", None) or dt.datetime.now(dt.timezone.utc),
+        min_interval_seconds=DEFAULT_INTERVAL_SECONDS,
+        breaker_threshold=DEFAULT_BREAKER_THRESHOLD,
+        sleep=sleep,
+        router=router_search(),
+    )
     while total_pages is None or page <= total_pages:
-        response = _fetch_with_retries(client, source, page=page, sleep=sleep)
-        body = json.loads(response.body)
-        data = body.get("data") if isinstance(body, Mapping) else None
-        if not isinstance(body, Mapping) or body.get("code") != 0 or not isinstance(data, Mapping):
-            raise StreamerRegistryError("VirtuaReal announcement search was not successful")
+        data = search.search_data(
+            str(source["query"]), page, order="pubdate",
+            page_size=int(source["page_size"]), require_result_list=True,
+        )
         total_pages = int(data.get("numPages") or 0)
         if total_pages > MAX_ANNOUNCEMENT_PAGES:
             raise StreamerRegistryError(
                 f"VirtuaReal announcement search has {total_pages} pages, "
                 f"over the {MAX_ANNOUNCEMENT_PAGES}-page budget"
             )
-        rows = data.get("result")
-        if not isinstance(rows, list):
-            raise StreamerRegistryError("VirtuaReal announcement search result is malformed")
-        collected.extend(rows)
+        collected.extend(data["result"])
         page += 1
     previous_rows: list[Any] = []
     if isinstance(previous_payload, Mapping):
@@ -307,13 +314,16 @@ def main(argv: list[str] | None = None) -> int:
                         str(row["source_id"]): row["status"] for row in snapshot["sources"]
                     },
                     "source_failures": failures,
+                    "degraded_sources": sorted(failures),
+                    "ts": crawl_degradation.stamp(),
                 },
                 ensure_ascii=False,
                 sort_keys=True,
             ),
             file=sys.stderr,
         )
-        return 0
+        # A source that fell back to its last-good payload still wrote a snapshot, but the unit must not look clean.
+        return crawl_degradation.exit_code(adapter_errors=False, degraded=failures)
     except (OSError, ValueError, KeyError, json.JSONDecodeError, CrawlError,
             StreamerRegistryError) as exc:
         print(f"streamer registry crawler failed: {type(exc).__name__}: {exc}", file=sys.stderr)

@@ -8,7 +8,6 @@ ambiguous repeated dialogue, speed changes and uncertain timing stay UNKNOWN.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 import datetime as dt
 from difflib import SequenceMatcher
@@ -21,25 +20,22 @@ import importlib
 import statistics
 from pathlib import Path
 import re
-import signal
 import subprocess
 import time
 import tempfile
-from typing import Iterator, Literal, TypeAlias, cast
+from typing import Literal, TypeAlias, cast
 import unicodedata
 import urllib.parse
 from zoneinfo import ZoneInfo
 
 from src.autoslice.acoustic_pinyin import text_pinyin_tokens
-from src.autoslice.bilibili_wbi import signed_params
 from src.autoslice.chat_event_timing import recording_start_epoch_ms
-from src.autoslice.community_comment_discovery import fetch_wbi_mixin_key
-from src.autoslice.timely_term_crawler import BILIBILI_USER_AGENT, WHOLE_RANGE, BoundedHttpClient, CrawlError
+from src.autoslice.external_asr_cache import ExternalAsrCache
+from src.autoslice.bounded_http import BILIBILI_USER_AGENT, WHOLE_RANGE, BoundedHttpClient, CrawlError
+from src.autoslice.public_bilibili_search import API, Json, JsonMap, PublicBilibiliSearch, obj
+from src.autoslice.recheck_budget import SYSTEM_CLOCK, Clock, RecheckDeadline as _RecheckDeadline, within_budget as _within_budget
 
-Json: TypeAlias = 'None | bool | int | float | str | list[Json] | dict[str, Json]'
-JsonMap: TypeAlias = dict[str, Json]
 Decision: TypeAlias = Literal['FULL_DUPLICATE', 'HAS_EXTRA', 'NONE_FOUND', 'UNKNOWN']
-API = 'https://api.bilibili.com'
 _BVID = re.compile(r'BV[0-9A-Za-z]{10}\Z')
 _TIME = re.compile(r'(\d{2,}):(\d{2}):(\d{2})[,.](\d{3})')
 MAX_EXTERNAL_SPEED = 1.5
@@ -89,9 +85,8 @@ RECOGNISER_SECONDS = 120.0
 class PublicAudioASR:
     """Bounded audio-only download; retain receipts/transcript, never media bytes."""
 
-    def __init__(self, *, work_dir: Path | None = None, evidence_dir: Path | None = None) -> None:
-        self.work_dir = work_dir
-        self.evidence_dir = evidence_dir
+    def __init__(self, *, work_dir: Path | None = None, evidence_dir: Path | None = None, cache_dir: Path | None = None) -> None:
+        self.work_dir, self.evidence_dir, self.asr_cache = work_dir, evidence_dir, ExternalAsrCache(cache_dir)
         self.cache: dict[tuple[str, int], tuple[list[Cue], JsonMap]] = {}
 
     def transcribe(self, api: PublicBilibili, bvid: str, cid: int) -> tuple[list[Cue], JsonMap]:
@@ -119,30 +114,30 @@ class PublicAudioASR:
                             'content_type': response.content_type, 'fetched_at': response.fetched_at.isoformat()})
             if self.work_dir is not None:
                 self.work_dir.mkdir(parents=True, exist_ok=True)
+            kept, receipt['asr_cache'] = self.asr_cache.load(bvid, cid, str(receipt['sha256']))
             with tempfile.TemporaryDirectory(prefix='external-audio-', dir=self.work_dir) as temporary:
                 temporary_path = Path(temporary)
-                media = Path(temporary) / 'audio.m4s'
-                media.write_bytes(sound)
-                # Pipe conversion output: ffmpeg has no network input or retained MP3.
-                converted = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin',
-                                            '-protocol_whitelist', 'file,pipe', '-i', str(media), '-vn',
-                                            '-ac', '1', '-ar', '16000', '-c:a', 'libmp3lame', '-b:a', '64k',
-                                            '-f', 'mp3', 'pipe:1'], capture_output=True, check=True, timeout=120).stdout
-                receipt['asr_input_sha256'] = hashlib.sha256(converted).hexdigest()
-                # Existing auto chain is bcut first, then jianying; no credentials.
-                result = obj(cast(Json, free_asr.transcribe(converted, 'auto', poll_timeout=180, budget_s=RECOGNISER_SECONDS,
-                                                          log=lambda _message: None)), 'ASR result')
-                utterances = result.get('utterances')
-                if not isinstance(utterances, list):
+                result: JsonMap = kept or {}
+                if kept is None:   # ffmpeg reads the file only, no network input; the chain is bcut, then jianying, no credentials
+                    media = Path(temporary) / 'audio.m4s'
+                    media.write_bytes(sound)
+                    converted = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-protocol_whitelist',
+                                                'file,pipe', '-i', str(media), '-vn', '-ac', '1', '-ar', '16000', '-c:a',
+                                                'libmp3lame', '-b:a', '64k', '-f', 'mp3', 'pipe:1'],
+                                               capture_output=True, check=True, timeout=120).stdout
+                    receipt['asr_input_sha256'] = hashlib.sha256(converted).hexdigest()
+                    result = obj(cast(Json, free_asr.transcribe(converted, 'auto', poll_timeout=180, budget_s=RECOGNISER_SECONDS,
+                                                              wait_budget_s=free_asr.COOLDOWN_MAX_S, log=lambda _message: None)), 'ASR result')
+                if not isinstance(utterances := result.get('utterances'), list):
                     raise ValueError('ASR utterances unavailable')
-                cues = []
-                for value in utterances:
-                    segment = obj(value, 'ASR segment')
-                    cues.append(Cue(number(segment.get('start_time')) / 1000,
-                                    number(segment.get('end_time')) / 1000, string(segment.get('transcript'))))
+                cues = [Cue(number(s.get('start_time')) / 1000, number(s.get('end_time')) / 1000, string(s.get('transcript')))
+                        for s in (obj(v, 'ASR segment') for v in utterances)]
                 validate_cues(cues)
                 receipt.update({'status': 'TRANSCRIBED', 'provider': result.get('provider'),
-                                'elapsed_s': result.get('elapsed_s'), 'utterances': utterances})
+                                'elapsed_s': result.get('elapsed_s'), 'utterances': utterances,
+                                'waited_s': result.get('waited_s'), 'failed_over': result.get('failed_over')})
+                if kept is None:   # only a complete, successful transcription is kept; UNFINISHED and failures never are
+                    receipt['asr_cache_store'] = self.asr_cache.store(bvid, cid, str(receipt['sha256']), result, api.now)
         except free_asr.AsrBudgetExhausted as exc:
             # Neither recogniser answered in its time: not a finding about this clip, so not an UNKNOWN verdict either.
             cues = []
@@ -171,12 +166,6 @@ def plain(value: str) -> str:
 def key(value: str) -> str:
     return ''.join(c for c in unicodedata.normalize('NFKC', plain(value)).casefold()
                    if unicodedata.category(c)[0] in {'L', 'N'})
-
-
-def obj(value: Json, label: str) -> JsonMap:
-    if not isinstance(value, dict):
-        raise ValueError(f'{label}: expected object')
-    return value
 
 
 def number(value: Json) -> float:
@@ -621,69 +610,7 @@ def queries(package: Package) -> list[str]:
     return list(dict.fromkeys(result))[:8]
 
 
-class PublicBilibili:
-    def __init__(self, client: BoundedHttpClient, *, now: dt.datetime, evidence_dir: Path | None = None) -> None:
-        self.client = client
-        self.now = now
-        self.evidence_dir = evidence_dir
-        self.mixin = ''
-        self.search_attempts: list[Json] = []
-
-    def get(self, url: str) -> JsonMap:
-        response = self.client.fetch(url, headers={'User-Agent': BILIBILI_USER_AGENT, 'Referer': 'https://www.bilibili.com/'})
-        if response.stale:
-            raise CrawlError('STALE_RESPONSE')
-        if self.evidence_dir is not None:
-            self.evidence_dir.mkdir(parents=True, exist_ok=True)
-            name = hashlib.sha256(url.encode()).hexdigest()
-            (self.evidence_dir / f'{name}.json').write_text(json.dumps({
-                'url': url, 'fetched_at': response.fetched_at.isoformat(),
-                'body': response.body.decode('utf-8'), 'content_type': response.content_type,
-            }, ensure_ascii=False), encoding='utf-8')
-        data = obj(cast(Json, json.loads(response.body)), 'response')
-        if 'code' in data and data['code'] != 0:
-            raise CrawlError(f'BILIBILI_CODE_{data["code"]}')
-        return data
-
-    def signed_get(self, endpoint: str, params: JsonMap) -> JsonMap:
-        if not self.mixin:
-            self.mixin, fresh = fetch_wbi_mixin_key(self.client, endpoint=API + '/x/web-interface/nav')
-            if not fresh:
-                raise CrawlError('STALE_WBI_BOOTSTRAP')
-        return self.get(API + endpoint + '?' + urllib.parse.urlencode(signed_params(params, mixin_key=self.mixin, signed_at=self.now)))
-
-    def search(self, query: str, page: int = 1) -> list[JsonMap]:
-        params: JsonMap = {
-            'search_type': 'video', 'keyword': query, 'page': page, 'page_size': 20,
-            'order': 'pubdate', 'platform': 'pc', 'web_location': 1430654,
-        }
-        self.search_attempts = []
-        # The WBI endpoint can return code=0 with only data.v_voucher.
-        # Use the other public search endpoint, never solve a challenge or login.
-        for route in ('public_wbi_api', 'public_search_api'):
-            attempt: JsonMap = {'route': route}
-            self.search_attempts.append(attempt)
-            try:
-                payload = (self.signed_get('/x/web-interface/wbi/search/type', params)
-                           if route == 'public_wbi_api' else self.get(
-                               API + '/x/web-interface/search/type?' + urllib.parse.urlencode(params)))
-                data = obj(payload.get('data'), 'search data')
-                attempt.update({'code': payload.get('code'), 'data_fields': sorted(data)})
-                if data.get('v_voucher'):
-                    raise CrawlError('BILIBILI_SEARCH_VERIFICATION_REQUIRED: data.v_voucher')
-                rows = data.get('result')
-                if rows is None and data.get('numResults') == 0:
-                    rows = []
-                if not isinstance(rows, list):
-                    raise ValueError('invalid search results')
-                result = [obj(row, 'search row') for row in rows]
-                attempt['count'] = len(result)
-                return result
-            except (OSError, ValueError, CrawlError) as exc:
-                attempt['error'] = str(exc)
-        raise CrawlError('PUBLIC_SEARCH_UNAVAILABLE: ' + '; '.join(
-            str(obj(attempt, 'search attempt')['error']) for attempt in self.search_attempts))
-
+class PublicBilibili(PublicBilibiliSearch):
     def view(self, bvid: str) -> JsonMap:
         return obj(self.get(API + '/x/web-interface/view?' + urllib.parse.urlencode({'bvid': bvid})).get('data'), 'video')
 
@@ -827,40 +754,12 @@ def overlap_summary(package: Package, videos: list[Json], *, search_complete: bo
     return {'verdict': verdict, 'largest': largest, 'undetermined': cast(list[Json], undetermined)}
 
 
-class _RecheckDeadline(BaseException):
-    """A budget expiration is not an audio/ASR failure and must bypass provider failover."""
-
-
 class _AudioUnfinished(Exception):
     """No recogniser answered for one part in its time: this candidate is left for the next run, the others go on."""
 
     def __init__(self, bvid: str, cid: int, part: int, reason: str) -> None:
         super().__init__(reason)
         self.entry: JsonMap = {'bvid': bvid, 'cid': cid, 'part': part, 'reason': reason}
-
-
-@contextmanager
-def _within_budget(deadline: float | None) -> Iterator[None]:
-    if deadline is None:
-        yield
-        return
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise _RecheckDeadline
-    if signal.getitimer(signal.ITIMER_REAL)[0]:
-        raise RuntimeError('recheck cannot replace an existing alarm')
-    previous = signal.getsignal(signal.SIGALRM)
-
-    def expired(_signum: int, _frame: object) -> None:
-        raise _RecheckDeadline
-
-    signal.signal(signal.SIGALRM, expired)
-    try:
-        signal.setitimer(signal.ITIMER_REAL, remaining)
-        yield
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous)
 
 
 PROGRESS_SCHEMA = 'external-recheck-progress.v2'
@@ -1064,14 +963,14 @@ def _unfinished(package: Package, progress: _Progress, *, search_status: str, co
 def check(package: Package, api: PublicBilibili, *, max_videos: int = 20,
           audio_asr: PublicAudioASR | None = None, progress_path: Path | None = None,
           manifest_sha256: str | None = None, budget_seconds: float | None = None,
-          max_age_seconds: float | None = None) -> JsonMap:
+          max_age_seconds: float | None = None, clock: Clock = SYSTEM_CLOCK) -> JsonMap:
     if not 1 <= max_videos <= 50:
         raise ValueError('max_videos must be 1..50')
     if budget_seconds is not None and (not math.isfinite(budget_seconds) or budget_seconds <= 0):
         raise ValueError('budget_seconds must be positive and finite')
-    deadline = time.monotonic() + budget_seconds if budget_seconds is not None else None
+    deadline = clock.monotonic() + budget_seconds if budget_seconds is not None else None
     try:
-        with _within_budget(deadline):
+        with _within_budget(deadline, clock):
             progress = _progress(progress_path, manifest_sha256, max_age_seconds)
     except _RecheckDeadline:
         return {'candidate_id': package.candidate_id, 'search_status': 'INCOMPLETE', 'decision': 'INCOMPLETE',
@@ -1087,7 +986,7 @@ def check(package: Package, api: PublicBilibili, *, max_videos: int = 20,
         pages = NAME_QUERY_PAGES if query == package.participants[0][0] else 1
         for page in range(1, pages + 1):
             try:
-                with _within_budget(deadline):
+                with _within_budget(deadline, clock):
                     rows = api.search(query, page)
                 searches.append({'query': query, 'page': page, 'count': len(rows), 'attempts': api.search_attempts})
             except _RecheckDeadline:
@@ -1100,7 +999,7 @@ def check(package: Package, api: PublicBilibili, *, max_videos: int = 20,
                 bvid = str(row.get('bvid', ''))
                 if not _BVID.fullmatch(bvid) or number(row.get('pubdate')) < earliest:
                     continue
-                # Search matches words apart (「花礼 20261118」 brought 朱一龙工作室): a clip of this host names her, in its
+                # Search matches words apart (「花礼 24180625」 brought 朱一龙工作室): a clip of this host names her, in its
                 # title or its tags (11-24: three clips of the stream carried her only in the tags, their titles a group name).
                 if not any(k in key(plain(f"{row.get('title', '')} {row.get('tag', '')}")) for k in host_keys):
                     off_topic += bvid not in discovered
@@ -1262,7 +1161,7 @@ def check(package: Package, api: PublicBilibili, *, max_videos: int = 20,
     for bvid, row, is_earlier in pending:
         if bvid not in progress.videos:
             try:
-                with _within_budget(deadline):
+                with _within_budget(deadline, clock):
                     if is_earlier and row.get('mid') in package.own_uploader_mids:
                         item = {**listed(bvid, row), 'reason': 'EXCLUDED_OLD_OR_OWN_UPLOAD', 'excluded': True}
                     elif is_earlier:

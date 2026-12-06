@@ -184,8 +184,7 @@ def test_real_step3_carries_vote_candidates_into_the_doubt_table(tmp_path, monke
     monkeypatch.setattr(pb._Agent, "execute", fake_execute)
     if fallback:
         monkeypatch.setattr(pb._Agent, "unreleasable", lambda _self, _rows: [{"why": "synthetic layout failure"}])
-    original_limit = pb.parallel.limit
-    monkeypatch.setattr(pb.parallel, "limit", lambda provider: min(2, original_limit(provider)))
+    monkeypatch.setattr(pb.parallel, "fixed_limit", lambda _provider: 2)
     outcome = step3_subtitles._step3_body(ctx)
     assert outcome.ok, (outcome.reason, outcome.note)
     doubts = json.loads((ctx.clip_dir / "subs/doubts.json").read_text(encoding="utf-8"))

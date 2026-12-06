@@ -8,9 +8,9 @@ containers, including between two occurrences of the same private graph node.
 from __future__ import annotations
 
 import json
-from typing import TypeAlias, cast
+from typing import cast
 
-JsonValue: TypeAlias = None | bool | int | float | str | list['JsonValue'] | dict[str, 'JsonValue']
+from .base.retained_json_graph import JsonValue as JsonValue
 
 
 class CanonicalStorage:
