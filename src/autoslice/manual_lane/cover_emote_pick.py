@@ -64,7 +64,7 @@ def pick_emote(ctx: Ctx, plan: CoverPlan, cover_lines: Sequence[str]) -> tuple[C
     prompt = _render("cover_emote.md", lines=" / ".join(cover_lines), quotes=" / ".join(brief.get("quotes") or []) or "（无）",
                      expression=str(brief.get("expression") or ""), action=str(brief.get("action") or ""),
                      entries="\n".join(_entry_line(e) for e in entries))
-    record = _ask_cpa(ctx, "cover-emote", prompt, purpose="cover-emote")
+    record = _ask_cpa(ctx, "cover-emote", prompt, purpose="cover-emote", json_object=True)
     calls = [_log(record)]
     pick: EmotePick = {"excluded": excluded, "call": record.get("call_id"), "elapsed_s": record.get("elapsed_s")}
     answer = None

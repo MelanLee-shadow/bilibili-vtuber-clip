@@ -234,7 +234,7 @@ def _ask_twice(ctx: Ctx, task: Path, prompts: Sequence[str], n_cues: int, decisi
     answers = decision.setdefault("answers", [])
     records = decision.setdefault("calls", [])
     for number, prompt in enumerate(prompts, 1):
-        record = _ask_cpa(asking, f"trim-{number}", prompt, purpose=PURPOSE)
+        record = _ask_cpa(asking, f"trim-{number}", prompt, purpose=PURPOSE, json_object=True)
         records.append(_log(record).copy())
         (out / f"prompt-{number}.txt").write_text(prompt, encoding="utf-8")
         if not _cpa_ok(record):

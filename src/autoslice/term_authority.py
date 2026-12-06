@@ -19,6 +19,7 @@ import re
 from typing import Mapping
 
 from src.autoslice.channel_profile import CanonicalSurfaceRule, load_channel_profile
+from src.autoslice.principles_markers import strip_markers
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -330,7 +331,7 @@ def _pronoun_policy_prompt_context(text: str) -> str:
     match = re.search(r"^##[^\n]*代词[^\n]*\n.*?(?=^## |\Z)", policy, flags=re.MULTILINE | re.DOTALL)
     if match is None:
         return ""
-    section = match.group(0).strip()
+    section = strip_markers(match.group(0)).strip()
     return (
         "## 当前项目代词书写规则（实际资产，非声学证词）\n"
         f"policy_sha256=sha256:{hashlib.sha256(policy.encode('utf-8')).hexdigest()}\n"

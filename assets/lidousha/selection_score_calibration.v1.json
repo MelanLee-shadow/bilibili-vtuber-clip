@@ -3,7 +3,7 @@
   "authority": "Channel editorial preference under selection-scorecard-admission.v5 (v4 without the self_contained>=3 threshold of Tier 1): Tier remains hard admission, Tier 1 requires the common quality/content gate; a clear self-contained cute moment can qualify by itself without a relationship, escalation or reversal chain. Reviewed anchors, weights and penalties remain unchanged. Relationship topics compete with strong personal/event and cute candidates; this is editorial calibration, not an estimated causal or predictive model of views; each strong dimension requires its own content reason.",
   "anchors": [
     {
-      "candidate_id": "auto_193450_3573_3665",
+      "candidate_id": "auto_730418_0573_3665",
       "label": "金发有角妹妹像礼墨Sumi，看到男性角色又改口不熟",
       "expected_tier": 1,
       "effective_score_min": 75,
@@ -21,7 +21,7 @@
       "fatigue_penalty": 2
     },
     {
-      "candidate_id": "auto_193450_5341_5459",
+      "candidate_id": "auto_730418_0341_5459",
       "label": "下播没人挽留之争，坦白挽留只因东西没下好",
       "expected_tier": 2,
       "effective_score_min": 50,
@@ -41,8 +41,8 @@
   ],
   "ordering_constraints": [
     {
-      "higher_candidate_id": "auto_193450_3573_3665",
-      "lower_candidate_id": "auto_193450_5341_5459",
+      "higher_candidate_id": "auto_730418_0573_3665",
+      "lower_candidate_id": "auto_730418_0341_5459",
       "reason": "This reviewed example has a Tier 1 relationship/preference reversal with complete in-window payoff, so it outranks the named Tier 2 sign-off example regardless of recall confidence; this concrete anchor does not establish a permanent relationship-category priority."
     }
   ]

@@ -20,7 +20,7 @@ import subprocess
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from difflib import SequenceMatcher
+from difflib import Match, SequenceMatcher
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
@@ -193,7 +193,7 @@ def read_frames(ctx: Ctx, mode: str, requests: Sequence[FrameRequest], *, script
     except (OSError, ValueError):
         earlier = None
     vision_model = models[0]
-    if (earlier and earlier.get("stamp") == stamp and all(f["ok"] or (mode == "cue" and is_unresolved(f)) for f in earlier["frames"])
+    if (earlier and earlier.get("stamp") == stamp and all(f["ok"] for f in earlier["frames"])
             and earlier.get("model") in (None, vision_model)
             and not any(isinstance(c, dict) and c.get("fallback_from") for c in (earlier.get("calls") or []))):
         return Readings(cast("list[FrameReading]", earlier["frames"]), [],
@@ -208,8 +208,10 @@ def read_frames(ctx: Ctx, mode: str, requests: Sequence[FrameRequest], *, script
     for tool_path in tools:
         ctx.adapters.remote.put(tool_path, f"{rd}/speaker/{tool_path.name}")
     ctx.adapters.remote.put(frames_local, f"{rd}/speaker/{mode}-frames.json")
-    run = (root_script(remote_python(f"{rd}/speaker/{script.name} {rd}/cut/cut.mp4 "
-                                     f"{rd}/speaker/{mode}-frames {rd}/speaker/{mode}-frames.json {out_remote}"),
+    from .step3_materials import hybrid_vision_command
+
+    run = (root_script(hybrid_vision_command(remote_python(f"{rd}/speaker/{script.name} {rd}/cut/cut.mp4 "
+                                     f"{rd}/speaker/{mode}-frames {rd}/speaker/{mode}-frames.json {out_remote}")),
                        env=["cpa"], owned=f"{rd}/speaker/{mode}-frames {out_remote} {out_remote}.rows.jsonl",
                        recursive=True))
     calls: list[dict[str, Any]] = []
@@ -245,7 +247,11 @@ def read_frames(ctx: Ctx, mode: str, requests: Sequence[FrameRequest], *, script
             + _sources(mode, frames) + (f"，分 {rounds} 轮读完" if rounds > 1 else "") + f"）：可读 {ok} 帧"
             + (f"，失败 {len(frames) - ok} 帧（{'、'.join(sorted({str(f.get('error')) for f in frames if not f['ok']}))}）"
                if ok < len(frames) else "") + "".join(f"；{n}" for n in notes))
-    if not ok and (mode != "cue" or not any(is_unresolved(f) for f in frames)):
+    if mode == "cue" and ok < len(frames):
+        # every cue frame is read (its text, or confirmed no subtitle): spatial_reading.settle; the rest is a failure
+        return Readings(frames, calls, line, error=f"看图（cue）{len(frames) - ok} 帧没有结论（每帧须读出画面字幕或确认无字幕，"
+                                                   f"重跑只补读这些帧）：{line}")
+    if not ok:
         return Readings(frames, calls, line, error=f"看图（{mode}）{len(frames)} 帧一帧都没读出来：{line}")
     return Readings(frames, calls, line)
 
@@ -254,6 +260,8 @@ DEFERRED = "deferred"   # frame_batch.py: a frame not started within the round's
 
 
 def is_unresolved(frame: FrameReading) -> bool:
+    """A frame left without a reading.  Only readings recorded before carry it: the reader now sends such a
+    frame to vision (spatial_reading.settle) and read_frames refuses a cue reading that still has one."""
     return frame.get("source") == "unresolved" and frame.get("error") == "spatial_unresolved"
 
 
@@ -298,7 +306,7 @@ def _kept_rows(ctx: Ctx, remote: str, stamp: str, run_id: str) -> int:
         except ValueError:
             continue
         if (isinstance(rec, dict) and rec.get("stamp") == stamp and isinstance(rec.get("row"), dict)
-                and (rec.get("run") == run_id or ((rec["row"].get("ok") is True or is_unresolved(rec["row"])) and not rec.get("fallback")))):
+                and (rec.get("run") == run_id or (rec["row"].get("ok") is True and not rec.get("fallback")))):
             ids.add(str(rec["row"].get("id")))
     return len(ids)
 
@@ -426,36 +434,157 @@ def positioned_short_dialogue(frames: Sequence[FrameReading], readings: Sequence
     return located
 
 
-def _near(start_s: float, end_s: float, frames: Sequence[FrameReading]) -> list[str]:
-    """The spoken lines the video's own subtitles show within `screen_window_s` of a cue.  A sentence and the frames
-    that show its words seldom share a boundary, so the neighbouring frames are read with the cue's own."""
-    window = float(rules("other_voices")["screen_window_s"])
-    return [line for t, lines in _spoken_lines(frames) if start_s - window <= t <= end_s + window for line in lines]
+def _display_runs(frames: Sequence[FrameReading]) -> list[tuple[str, float, float]]:
+    """(line, first, last): every stretch over which one line of the watched video's own subtitle was read on a row of
+    frames in a row (a frame that does not show it, or does not show the video, ends the stretch).  The line was on the
+    screen from about `first` to about `last`: the frames only sample it."""
+    reads = {t: lines for t, lines in _spoken_lines(frames)}
+    out: list[tuple[str, float, float]] = []
+    open_: dict[str, list[float]] = {}
+    for frame in sorted(frames, key=lambda f: f["t"]):
+        now = reads.get(float(frame["t"]), []) if frame["ok"] and frame.get("video_playing") else []
+        for line in [line for line in open_ if line not in now]:
+            out.append((line, *open_.pop(line)))
+        for line in now:
+            open_.setdefault(line, [float(frame["t"])] * 2)[1] = float(frame["t"])
+    out.extend((line, *times) for line, times in open_.items())
+    return out
 
 
-def shown_on_screen(cue_text: str, start_s: float, end_s: float, frames: Sequence[FrameReading]) -> float:
-    """The share of the cue's letters that the watched video's own subtitles show around the cue: runs of two or more
-    letters found in the lines read there, or the whole of a one-letter cue."""
-    text, lines = text_overlap.letters(cue_text), _near(start_s, end_s, frames)
-    if not text or not lines:
+def _on_screen_during(run: tuple[str, float, float], start_s: float, end_s: float) -> bool:
+    """The line was on the screen at some moment of [start_s, end_s]: its stretch, widened by `display_slack_s` for the
+    sampling of the frames and the recogniser's times, meets it."""
+    slack = float(rules("other_voices")["display_slack_s"])
+    return run[1] - slack <= end_s and start_s <= run[2] + slack
+
+
+def _lines_during(start_s: float, end_s: float, frames: Sequence[FrameReading]) -> list[tuple[str, float, float]]:
+    """The lines of the video's own subtitles that were on the screen while the cue was spoken (the cue's own time:
+    926880 「我不想和你谈恋爱」, a line gone from the screen before she said it again, is not 'on the screen' then)."""
+    return [run for run in _display_runs(frames) if len(run[0]) >= 2 and _on_screen_during(run, start_s, end_s)]
+
+
+def _when(start_s: float, end_s: float, size: int, a: int, b: int) -> tuple[float, float]:
+    """When letters a..b of a cue of `size` letters were said: spread over the cue's own time by position."""
+    return start_s + (end_s - start_s) * a / size, start_s + (end_s - start_s) * b / size
+
+
+def _in_line(text: str, line: str) -> list[Match]:
+    """The runs of two letters or more of `text` found, in order, in one line."""
+    return [m for m in SequenceMatcher(None, text, line, autojunk=False).get_matching_blocks() if m.size >= 2]
+
+
+def _cut_head(text: str, line: str, before: str, start_s: float, end_s: float, run: tuple[str, float, float]) -> int:
+    """How many letters at the front of the cue are the end of `line`, a line whose front is the end of the cue
+    before (a recogniser splits the video's sentence where the host's voice breaks in: 926880 「那那有点太恐怖了这件事情」,
+    the cue after her 「那，那有点太恐怖了」 begins 「这件事情」, and her 「为什么」 follows); 0 when it is not."""
+    cfg = rules("other_voices")
+    least, longest = float(cfg["on_screen_min"]), int(cfg["unshown_min_letters"])
+    for k in range(min(len(line) - 1, len(text)), longest - 1, -1):
+        if text[:k] != line[-k:]:
+            continue
+        front = line[:-k]
+        held = sum(m.size for m in _in_line(before[-(len(front) + 2):], front))
+        if len(front) >= 2 and held >= least * len(front) and _on_screen_during(run, *_when(start_s, end_s, len(text), 0, k)):
+            return k
+    return 0
+
+
+def _shown(cue_text: str, start_s: float, end_s: float, frames: Sequence[FrameReading],
+           before: str = "") -> tuple[str, list[bool], float]:
+    """(the cue's letters, which of them the watched video's own subtitles show while they were said, the most of the
+    cue any one line holds).  Every line of the video is compared with the cue by itself (runs of two letters or more,
+    in order); pieces of different lines are never added up (926880: 「这件事情。为什么？」 was 100% 'on the screen'
+    from the tail of one line and the middle of another, and her own 「为什么」 went with it).  A run of the cue is the
+    video's only if that line was on the screen when the run was said (`_when`, `_on_screen_during`): a line already
+    gone from the screen and said again is her own saying (926880: 「我不想和你谈恋爱」 repeated 2 s after the line
+    left).  A line shows its words in the cue when the cue holds nearly all of the line (`on_screen_min`; as many
+    times as the cue holds it whole); what is left of the cue, in runs of `unshown_min_letters` letters or more, is
+    shown when nearly all of such a run is in one line (a recogniser drops a letter of a line: 851360 「那双忧郁的眼睛」
+    for the line 「那一双忧郁的眼睛」).  The front of the cue is also the video's when it is the end of a line whose
+    front is the end of `before`, the cue before (`_cut_head`)."""
+    cfg = rules("other_voices")
+    text = text_overlap.letters(cue_text)
+    shown, best = [False] * len(text), 0.0
+    least, longest = float(cfg["on_screen_min"]), int(cfg["unshown_min_letters"])
+    runs = _lines_during(start_s, end_s, frames)
+    lines = list(dict.fromkeys(run[0] for run in runs))
+
+    def during(line: str, a: int, b: int) -> bool:
+        when = _when(start_s, end_s, max(len(text), 1), a, b)
+        return any(_on_screen_during(run, *when) for run in runs if run[0] == line)
+
+    for line in lines:
+        rest = list(text)                                         # the letters this line has not yet been found in
+        while True:
+            blocks = [m for m in _in_line("".join(rest), line) if during(line, m.a, m.a + m.size)]
+            found = sum(m.size for m in blocks)
+            best = max(best, (rest.count("\0") + found) / len(text))
+            if found < least * len(line):
+                break
+            for m in blocks:
+                shown[m.a:m.a + m.size] = [True] * m.size
+                rest[m.a:m.a + m.size] = ["\0"] * m.size
+            for at, edge in ((blocks[0].a - 1, blocks[0].b), (blocks[-1].a + blocks[-1].size,
+                                                               len(line) - blocks[-1].b - blocks[-1].size)):
+                if edge and 0 <= at < len(text) and not shown[at]:      # a letter the recogniser put where the line has its own
+                    shown[at], rest[at] = True, "\0"                    # edge letters (926880: 「我感觉」 for the line 「怎么感觉」)
+    prior = text_overlap.letters(before)
+    for run in runs:
+        k = _cut_head(text, run[0], prior, start_s, end_s, run) if prior and not any(shown[:longest]) else 0
+        if k:
+            shown[:k] = [True] * k
+            best = max(best, sum(shown) / len(text))
+    at = 0
+    while at < len(text):                                       # what is left, a run at a time, against one line each
+        if shown[at]:
+            at += 1
+            continue
+        end = next((k for k in range(at, len(text)) if shown[k]), len(text))
+        if end - at >= longest:
+            for line in lines:
+                blocks = [m for m in _in_line(text[at:end], line) if during(line, at + m.a, at + m.a + m.size)]
+                if sum(m.size for m in blocks) >= least * (end - at):
+                    for m in blocks:
+                        shown[at + m.a:at + m.a + m.size] = [True] * m.size
+                    break
+        at = end
+    return text, shown, best
+
+
+def shown_on_screen(cue_text: str, start_s: float, end_s: float, frames: Sequence[FrameReading],
+                    before: str = "") -> float:
+    """The share of the cue's letters that the watched video's own subtitles show while they were said: the most that
+    one line of the video holds (`_shown`), or for a one-letter cue whether that letter is a whole line."""
+    text, shown, best = _shown(cue_text, start_s, end_s, frames, before)
+    if not text:
         return 0.0
     if len(text) < 2:
-        return float(text in lines)
-    return text_overlap.share(text, " ".join(lines), min_run=2)
+        return float(any(run[0] == text and _on_screen_during(run, start_s, end_s) for run in _display_runs(frames)))
+    return max(best, sum(shown) / len(text))
 
 
-def without_shown(cue_text: str, start_s: float, end_s: float, frames: Sequence[FrameReading]) -> str:
-    """The cue's text without the lines the video's own subtitles show (what is left is what only the host said).  A
-    line is taken out only when the cue holds nearly all of it (`on_screen_min` of its letters): two letters a sentence
-    happens to share with another line of the video stay.  Punctuation left at the front goes with what was removed."""
+def without_shown(cue_text: str, start_s: float, end_s: float, frames: Sequence[FrameReading],
+                  before: str = "") -> str:
+    """The cue's text without the lines the video's own subtitles show (what is left is what only the host said): the
+    letters `_shown` marks, so two letters a sentence happens to share with another line stay."""
+    return _without(cue_text, _shown(cue_text, start_s, end_s, frames, before)[1])
+
+
+def without_lines(cue_text: str, lines: Sequence[str]) -> str:
+    """The cue's text without the words of the given screen lines (the lines the review quoted): the letters of the
+    cue that sit in one of them, in order (`_in_line`).  What is left is what no quoted line covers."""
     text = text_overlap.letters(cue_text)
     gone = [False] * len(text)
-    least = float(rules("other_voices")["on_screen_min"])
-    for line in dict.fromkeys(_near(start_s, end_s, frames)):
-        blocks = [m for m in SequenceMatcher(None, text, line, autojunk=False).get_matching_blocks() if m.size >= 2]
-        if len(line) >= 2 and sum(m.size for m in blocks) >= least * len(line):
-            for m in blocks:
-                gone[m.a:m.a + m.size] = [True] * m.size
+    for line in lines:
+        for m in _in_line(text, text_overlap.letters(line)):
+            gone[m.a:m.a + m.size] = [True] * m.size
+    return _without(cue_text, gone)
+
+
+def _without(cue_text: str, gone: Sequence[bool]) -> str:
+    """The cue's text without the letters marked in `gone` (one flag per letter).  Punctuation left at the front goes
+    with what was removed."""
     out, at = [], 0                               # `at`: how many letters of the cue have been passed
     for ch in cue_text:
         if ch.isalnum():

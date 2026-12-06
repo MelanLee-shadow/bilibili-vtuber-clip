@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Callable, Mapping
 
 from src.autoslice.cpa_model_ladder import TOP_CPA_MODEL, classify_http_error_code, cpa_call_timeout_seconds, quota_fallback_action
-from src.autoslice.cpa_model_ladder import model_ladder, resolve_models, attempt_timeout_seconds, chain_deadline_seconds
+from src.autoslice.cpa_model_ladder import model_ladder, resolve_models, attempt_timeout_seconds, chain_deadline_seconds, CPA_DEFER_QUOTA_FALLBACK_ENV, defer_quota_fallback_active
 from src.autoslice.provider_slots import ProviderSlotError, ProviderSlotTimeout, runtime_provider_slot
 from src.autoslice.cpa_runtime import observed_cpa_request, observed_model_request, observation_environment, record_cpa_event
 from src.autoslice.cpa_runtime import CPA_RESPONSE_LOCAL_FAILURE
@@ -85,7 +85,7 @@ _PROVIDER_DIAGNOSTIC_KEYS = frozenset(
         "provider_http_status",
         "provider_error_code",
         "provider_error_message",
-        "provider_retry_after_seconds",
+        "provider_retry_after_seconds", "provider_reset_seconds",
         "provider_answering_model",
     }
 )
@@ -132,7 +132,7 @@ def sanitize_provider_diagnostics(
                 continue
             result[key] = value
             continue
-        if key == "provider_retry_after_seconds":
+        if key in {"provider_retry_after_seconds", "provider_reset_seconds"}:
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 continue
             if value < 0 or not math.isfinite(float(value)):
@@ -922,7 +922,8 @@ def _call_direct_once(prompt: str, config: LlmConfig) -> str:
         except (OSError, TypeError, AttributeError):
             body = b""
         err_code = classify_http_error_code(int(exc.code), body)
-        diagnostics = sanitize_provider_diagnostics({"provider_http_status": int(exc.code), "provider_error_code": err_code,
+        from .infra_retry_policy import provider_body_delay_hint  # the body is one-shot: keep CPA's reset hint
+        diagnostics = sanitize_provider_diagnostics({"provider_http_status": int(exc.code), "provider_error_code": err_code, "provider_reset_seconds": provider_body_delay_hint(body),
                                                      "provider_error_message": f"HTTP Error {int(exc.code)}", "provider_retry_after_seconds": retry_after})
         raise LlmCallError(f"direct LLM call failed: HTTPError: HTTP Error {int(exc.code)}",
                            provider_diagnostics=diagnostics, response_received=True) from exc
@@ -1118,11 +1119,8 @@ def _call_command(prompt: str, config: LlmConfig) -> str:
             child_env = {**(child_env if child_env is not None else os.environ), **observation}
         from .infra_retry_policy import cpa_text_attempt_environment, terminal_retry_state, CPA_TEXT_MAX_ATTEMPTS, CPA_TEXT_RETRY_EXHAUSTED
         budget = cpa_text_attempt_environment()
-        from .cpa_model_ladder import CPA_DEFER_QUOTA_FALLBACK_ENV, defer_quota_fallback_active
         from .cpa_request_lifecycle import request_environment
         budget.update(request_environment())
-        if defer_quota_fallback_active(child_env):
-            budget[CPA_DEFER_QUOTA_FALLBACK_ENV] = "1"
         if _cpa_cache_identity(config) is not None:
             terminal = terminal_retry_state()
             if not budget and terminal is not None:
@@ -1132,6 +1130,8 @@ def _call_command(prompt: str, config: LlmConfig) -> str:
                         provider_diagnostics={'provider_error_code': CPA_TEXT_RETRY_EXHAUSTED})
                 terminal['cpa_bridge_attempts'] = used + 1
                 budget = {'AUTOSLICE_CPA_TEXT_ATTEMPT': str(used + 1)}
+        if defer_quota_fallback_active(child_env):  # a routing flag, added after the terminal attempt count above
+            budget[CPA_DEFER_QUOTA_FALLBACK_ENV] = "1"
         if budget:
             child_env = {**(child_env if child_env is not None else os.environ), **budget}
         try:

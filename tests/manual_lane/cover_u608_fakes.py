@@ -79,5 +79,5 @@ def stub_cover_scripts(stubs: Path, monkeypatch) -> None:
     stubs.mkdir(parents=True, exist_ok=True)
     for name in ("COVER_RENDERER", "COVER_REDRAW"):
         stub = stubs / f"{name}.py"
-        stub.write_text(f"# stub\nLAYOUT_SCHEMA = {cover_layout_rotation.SCHEMA!r}\n", encoding="utf-8")  # the table it reads
+        stub.write_text(f"# stub\nLAYOUT_SCHEMA = {cover_layout_rotation.SCHEMA!r}\nACTUAL_LAYOUT_SCHEMA = 'cover-actual-layout.v1'\n", encoding="utf-8")  # the fake host never runs it
         monkeypatch.setattr(step6_cover, name, stub)

@@ -61,7 +61,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from . import text_overlap
+from . import peer_clips, text_overlap
 from .lane_rules import rules
 from .speaker_v8 import GUEST_LABEL, HOST
 
@@ -89,17 +89,17 @@ def streamers(ctx: Ctx) -> dict[str, list[str]]:
     is a registry name (the title prefix needs that), else the node's official/display name; nodes with the same formal
     name are one person (person:安晚 and person:安晚awa).  Every spelling of a group that shares one with the host's
     names is the host's (李豆沙: 豆沙, lds, 小李 ...), and any group with one of those is left out."""
-    from src.autoslice.channel_envelope import HOST_NAMES, load_related_streamers
+    from src.autoslice.profile.channel_envelope import HOST_NAMES, load_related_streamers
 
     from . import graph_context
+    from .input_guard import InputUnreadable
 
-    graph = graph_context.load(ctx).graph
-    if graph is None:
-        return {}
+    if (graph := (loaded := graph_context.load(ctx)).graph) is None:  # no names: the day's record would hold no guest
+        raise InputUnreadable("知识图（当天联动嘉宾的名单）", loaded.reason)
     try:
         registry = set(load_related_streamers())
-    except Exception:  # noqa: BLE001 - an unreadable registry only loses the formal spelling
-        registry = set()
+    except Exception as exc:  # noqa: BLE001 - without it a guest's formal spelling (the title prefix) silently changes
+        raise InputUnreadable("联动主播登记（嘉宾正式名）", exc) from exc
     # accepted persons only, detection_name=false ones too: that flag keeps a short name out of subtitle name detection,
     # and the chat writing 安晚 or 礼墨 is valid evidence; candidate persons and candidate aliases never name streamers
     accepted = {nid: n for nid, n in graph.nodes.items() if n.kind == "person" and n.status == "accepted"}
@@ -175,7 +175,7 @@ def room_title(clip_dir: Path) -> str:
 
 def accounts() -> dict[str, int]:
     """The reviewed streamer registry's people (the names a title prefix may use) -> the uid of their homepage."""
-    from src.autoslice.channel_envelope import load_related_streamers
+    from src.autoslice.profile.channel_envelope import load_related_streamers
 
     out = {}
     for name, row in load_related_streamers().items():
@@ -223,7 +223,7 @@ def _pairs(texts: Sequence[str]) -> set[str]:
 
 
 def _host_spellings() -> set[str]:
-    from src.autoslice.channel_envelope import HOST_NAMES
+    from src.autoslice.profile.channel_envelope import HOST_NAMES
 
     return {HOST, *HOST_NAMES}
 
@@ -302,7 +302,6 @@ LINKED = "linked"                                              # a dynamics or r
 CHAT = "chat"                                                  # the judge's answer on the chat and the dynamics
 VOICE_PREDS = "speaker/chunks-pred.json"       # the frozen classifier's probabilities of every class for each chunk
 VOICE_UNITS = "speaker/chunks-units.json"      # where each chunk lies in the clip
-PEER_VIDEOS = "dedup/result.json"              # step 0: other uploaders' clips of the session
 _BRACKET = re.compile(r"【([^【】]*)】")
 
 
@@ -380,14 +379,14 @@ def peer_titles(clip_dir: Path, known: Mapping[str, Sequence[str]]) -> dict[str,
     """{bvid: {"title", "names"}} for the other uploaders' videos step 0 confirmed as this session's
     (external_duplicate_check.same_session: the title or description carries the day) whose title has a 【】 that
     names the host and, in the same 【】, known people: a clipper's own list of who is in the clip (11-24
-    「玩的有点大的女大组三人【礼墨&安晚&李豆沙】」; a name outside the 【】 is only talked about, 11-23 「【礼墨×李豆沙×安晚】
-    今晚联动怎么有南町nightin啊」)."""
-    path = clip_dir / PEER_VIDEOS
-    if not path.exists():
+    「玩的有点大的联盟三人【礼墨&安晚&李豆沙】」; a name outside the 【】 is only talked about, 11-23 「【礼墨×李豆沙×安晚】
+    今晚联动怎么有夜町nightin啊」)."""
+    videos = peer_clips.videos(clip_dir)
+    if not videos:
         return {}
     writes, host = _detector(), sorted(_host_spellings())
     out: dict[str, dict[str, Any]] = {}
-    for video in json.loads(path.read_text(encoding="utf-8")).get("videos") or []:
+    for video in videos:
         title = str(video.get("title") or "")
         names = sorted({name for part in _BRACKET.findall(title) if writes(part, host)
                         for name, spellings in known.items() if writes(part, spellings)})

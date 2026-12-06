@@ -14,12 +14,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, TypedDict, cast
 from src.autoslice.channel_envelope import ENVELOPE_OPENER, EnvelopeError, parse_talk_title
 from src.autoslice.finished_media_review.common import AUTO_CHECKS_NAME, EVIDENCE_DIR
-from src.autoslice.title_editorial_method import AuthorityError
 from src.autoslice.upload_description import description_for_title
-from . import (channel, compilation, cover_import, dissent_register, doubt_policy, focused_retry, gates, guest_identity, normalize,
+from . import (call_budget, channel, compilation, cover_import, dissent_register, doubt_policy, focused_retry, gates, guest_identity, normalize,
                package_guards, person_colours, playbook_vote, publication_id, read_aloud_copy, review_cover, review_owner, review_reach,
-               revision_authority, speaker_v8, spelling_doubts, spelling_evidence,
-               step5_burn, step10_run, step_io, subtitle_track, title_authority, writing_canon)
+               prelisten_dispatch, revision_authority, speaker_v8, spelling_doubts, spelling_evidence,
+               settle_review, step5_burn, step10_run, step_io, subtitle_track, title_authority, writing_canon)
 from .adapters import recover_cpa_terminal
 from .compilation import MemberPiece
 from .config import participant_description, participant_names, placeholder_as_person
@@ -31,8 +30,9 @@ from .review_reach import ReviewApplied, ReviewCounts, ReviewRecord
 from .state import bcut_source_zero_ms
 from .step_import import owner_decided
 from .step7_tags import review_tags
-from .step_io import _cache_cpa_answer, _cpa_cache_path, _cpa_settings_of, _record_cpa_files, _write_atomic, focused_route_valid
-from .stage_impl import _ask_cpa, _cpa_ok, _fail, _json_from_text, _log, _render, linked_session, parse_srt
+from .step_io import _cache_cpa_answer, _cpa_cache_path, _cpa_settings_of, _record_cpa_files, _write_atomic, focused_route_valid, set_aside_focused_call
+from .srt_text import _json_object_from_text
+from .stage_impl import _ask_cpa, _cpa_ok, _fail, _log, _render, linked_session, parse_srt
 if TYPE_CHECKING:
     from src.autoslice.cpa_gemini_client import JsonValue
     from .state import ClipState, CpaEvent
@@ -542,7 +542,7 @@ def _review_materials(ctx: Ctx) -> tuple[str, str, str]:
         "## 简介\n" + (pkg / "description.txt").read_text(encoding="utf-8"),
         "## 标签\n" + review_tags(json.loads((pkg / "tags.json").read_text(encoding="utf-8"))),
         "## 字幕疑点（final_cues 是最终字幕里的序号）\n" + json.dumps(_review_doubts(doubts, numbers), ensure_ascii=False, indent=1)
-        + spelling_evidence.for_review(ctx, doubts, numbers, track),
+        + spelling_evidence.for_review(ctx, doubts, numbers, track) + prelisten_dispatch.review_note(ctx),
         "## 最终字幕（序号 时间 " + ("[说话人] " if linked else "") + "文字）\n" + _track_lines(track, labels),
     ])
     return session_line, speaker_item, materials
@@ -607,7 +607,7 @@ def apply_fixes(ctx: Ctx, review: ReviewAnswer, *, audio_doubt_ids: Set[str] = f
     if read_aloud:
         changed["read_aloud"] = read_aloud
     reviewed = frozenset(spelling_doubts.reviewed_cues(edited, track, current_doubts(ctx)))
-    edited = writing_canon.settle_edits(ctx, edited, track, changed, reviewed_cues=reviewed)
+    edited = settle_review.settle_edits(ctx, edited, track, changed, reviewed_cues=reviewed)
     if linked and has_speakers:
         changed["speakers"] = _speaker_edits(fixes.get("speakers") or [], track, edited, changed["skipped"],
                                              guest_identity.speaker_names(ctx.clip_dir, track),
@@ -707,11 +707,7 @@ def _title_fix(ctx: Ctx, title: str, skipped: list[str], cpa_calls: list[CpaEven
         skipped.append("review title not applied: the named reviewer chose this title")
         return False
     cid = str(ctx.state.data["clip"].get("cid") or "")
-    try:
-        approved = title_verdicts.load_verdicts().approved(cid) if receipt.get("by") != "owner" else None
-    except (AuthorityError, OSError) as exc:
-        skipped.append(f"频道主裁定资产读不到，按没有选定标题、没有否掉的那一下处理：{exc}"[:200])
-        approved = None
+    approved = title_verdicts.required().approved(cid) if receipt.get("by") != "owner" else None
     if receipt.get("by") == "owner" or approved:
         skipped.append("review title not applied: the channel owner chose this title")
         return False
@@ -744,7 +740,7 @@ def _title_fix(ctx: Ctx, title: str, skipped: list[str], cpa_calls: list[CpaEven
     cover = cover_override if cover_override is not None else cover_lines_on_cover(ctx)
     imported = cover_import.imported_cover(ctx)
     shown_lines = imported["lines"] if imported is not None else (cover or [])
-    judged = title_judge(ctx, call_id, lines, canon_title, shown_lines, cpa_calls)
+    judged = title_judge(ctx, call_id, lines, canon_title, shown_lines, cpa_calls, exaggeration_support=title_acceptance.support_of_receipt(receipt, canon_title))
     if isinstance(judged, StepOutcome):
         skipped.append(f"review title not judged (CPA call failed): {judged.note}"[:200])
         return False
@@ -987,7 +983,7 @@ def _write_review_md(ctx: Ctx, review: ReviewAnswer, record: ReviewRecord,
         *(f"- 未采用：{s}" for s in record["skipped"]),
         *(f"- {s}" for s in review_reach.note_warnings(ctx, record["notes"], applied)),
         f"- {doubt_policy.hold_label(held)}：{len(held)} 句" + ("" if not held else "：" + doubt_policy.held_summary(held, numbers)),
-        *doubt_policy.overruled_review_lines(doubts, held),
+        *doubt_policy.overruled_review_lines(doubts, held), *(f"- {line}" for line in call_budget.review_note(ctx.state.data, record, ctx.clip_dir)),
         *(f"- 最终疑点判断 {d['id']}：confidence={d.get('confidence')}，affects_meaning={d.get('affects_meaning')}；{d.get('review_note')}"
           for d in doubts if str(d.get("review_note") or "").startswith("复审最终判断：")),
         *(f"- 记录：{n.get('item', '')} 第 {n.get('cue_id', '-')} 句 {n.get('text', '')}" for n in record["notes"])]
@@ -1028,10 +1024,10 @@ def forget_review(state: ClipState, clip_dir: Path) -> int:
     withdrawn): its state keys, and what it would otherwise resume from on disk -- the post-review listening rounds
     (wide_held.ROOT: its snapshot and each round's listening are read back from their files) and the focused calls'
     saved questions.  Returns the number of files deleted.  The state is not saved here."""
-    from . import wide_held
-
+    from . import cover_rewind, wide_held
     for key in REVIEW_STATE_KEYS:
         cast("MutableMapping[str, object]", state.data).pop(key, None)
+    cover_rewind.forget_review(state)
     shutil.rmtree(clip_dir / wide_held.ROOT, ignore_errors=True)
     root, deleted = clip_dir.resolve(), 0
     for pattern in FOCUSED_CALL_FILES:
@@ -1109,8 +1105,8 @@ def _focused_terminal(ctx: Ctx, record: ReviewRecord, held_ids: list[str], *, ca
     if not prompt_path.is_file():
         return _fail("CPA_CALL_FAILED", "prepared focused review prompt is missing", cpa=[event])
     prompt, (primary_model, effort, _, _note) = prompt_path.read_bytes().decode("utf-8"), _cpa_settings_of("review")
-    if not focused_route_valid(ctx, event, prompt, cache_path, primary_model, effort):
-        return _fail("CPA_CALL_FAILED", "prepared focused review prompt or route changed", cpa=[event])
+    if not focused_route_valid(ctx, event, prompt, cache_path, primary_model, effort):    # a deploy changed the route: another request
+        return _focused_terminal(ctx, record, set_aside_focused_call(ctx, record, event, target_key), call_id=call_id, target_key=target_key, addition=addition)
     if recovering_request and "rc" not in event:
         try:
             recovered = recover_cpa_terminal(ctx.adapters.remote, call_id=call_id, prompt_text=prompt,
@@ -1125,7 +1121,7 @@ def _focused_terminal(ctx: Ctx, record: ReviewRecord, held_ids: list[str], *, ca
                 return answer
         except (OSError, ValueError, RuntimeError) as exc:
             return _fail("CPA_CALL_FAILED", f"focused terminal recovery failed: {exc}", cpa=[event])
-    result = _ask_cpa(ctx, call_id, prompt, purpose="review")
+    result = _ask_cpa(ctx, call_id, prompt, purpose="review", json_object=True)
     index = next(i for i, c in enumerate(record["cpa"]) if c.get("call_id") == call_id)
     record["cpa"][index] = _log(result)
     ctx.state.save()
@@ -1137,9 +1133,7 @@ def _focused_terminal(ctx: Ctx, record: ReviewRecord, held_ids: list[str], *, ca
 
 def _review_answer(call: CpaEvent, *, saved: bool) -> ReviewAnswer | StepOutcome:
     try:
-        answer = cast(ReviewAnswer, _json_from_text(call["response_text"]))
-        if not isinstance(answer, dict):
-            raise ValueError("not an object")
+        answer = cast(ReviewAnswer, _json_object_from_text(call["response_text"]))
     except ValueError:
         if saved:
             # _fail removes unparseable caches; recorded terminals must remain intact.
@@ -1307,7 +1301,7 @@ def _finish_or_wide(ctx: Ctx, record: ReviewRecord, process: list[str]) -> StepO
     if not (_pkg(ctx) / "REVIEW.md").exists():
         _write_wide_review(ctx, wide)
     row: WideRound
-    while held and (len(wide["rounds"]) < 2 or wide["rounds"][-1].get("phase") != "applied"):
+    while held and (len(wide["rounds"]) < wide_held.MAX_ROUNDS or wide["rounds"][-1].get("phase") != "applied"):
         if wide["rounds"] and wide["rounds"][-1].get("phase") != "applied":
             row = wide["rounds"][-1]
             number = len(wide["rounds"])
@@ -1402,7 +1396,7 @@ def _step9_review_locked(ctx: Ctx) -> StepOutcome:
                                    rewind=tuple(wide["pending_rewind"]), note="恢复宽窗复审后的重建")
             return _finish_or_wide(ctx, record, ["恢复复审后宽窗的已有进度"])
     recovering = bool(record)
-    rec = _saved_review(record) if record else review_cover.resumed_review(ctx) or _ask_cpa(ctx, "review", review_prompt(ctx), purpose="review")
+    rec = _saved_review(record) if record else review_cover.resumed_review(ctx) or _ask_cpa(ctx, "review", review_prompt(ctx), purpose="review", json_object=True)
     if isinstance(rec, StepOutcome):
         return rec
     if not _cpa_ok(rec):

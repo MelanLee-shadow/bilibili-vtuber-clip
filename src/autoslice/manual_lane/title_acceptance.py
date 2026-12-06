@@ -21,6 +21,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import lane_rules
+
 RECEIPT = "title/accepted.json"
 BY = ("step6", "online", "online_kept", "review", "reviewer", "owner")
 UNJUDGED = ("owner", "online_kept")      # no judge's verdict decides these: not judged again, not refused for one
@@ -80,7 +82,24 @@ def _judge_shape_error(judge: dict[str, object]) -> str:
     advice = judge.get("advice")
     if advice is not None and not _str_list(advice):
         return f"{RECEIPT} 的 judge.advice 必须是字符串列表"
+    support = judge.get("exaggeration_support")
+    if support is not None and not isinstance(support, str):
+        return f"{RECEIPT} 的 judge.exaggeration_support 必须是字符串"
     return ""
+
+
+def support_of_receipt(receipt: Mapping[str, object] | None, title: str) -> str:
+    """The `exaggeration_support` the fact judge was shown when it passed `title` (step6_title.title_judge records it in
+    the judge's verdict, so every writer of the receipt stores it with the judge): what any later fact-judge run on the
+    same title is given, the one definition of that line for a title that has a receipt.  "" for a receipt that has none
+    (a title judged before it was recorded, an owner's own title), for a receipt of another title, and for no receipt."""
+    if not receipt or str(receipt.get("title") or "").strip() != title.strip():
+        return ""
+    judge = receipt.get("judge")
+    if not isinstance(judge, Mapping):
+        return ""
+    support = judge.get("exaggeration_support")
+    return support.strip() if isinstance(support, str) else ""
 
 
 def write(clip_dir: Path, title: str, by: str, judge: Mapping[str, object] | None, *,
@@ -176,7 +195,7 @@ def load_receipt(clip_dir: Path) -> ReceiptLoad:
     quality = judge.get("quality")
     if not isinstance(quality, list):
         return ReceiptLoad(None, "corrupt", f"{RECEIPT} 的 judge.quality 必须是列表")
-    if not writing_passed(quality):
+    if writing_required(quality) and not writing_passed(quality):
         return ReceiptLoad(None, "unaccepted", f"{RECEIPT} 未通过写法判官")
     return ReceiptLoad(raw, "ok", "")
 
@@ -200,6 +219,13 @@ def writing_passed(quality: Sequence[object]) -> bool:
     """The writing judge's runs pass the title: more than half of them say PASS (two runs: both; a third is asked when
     the two differ, step6_title.title_judge).  No run is no pass."""
     return sum(1 for r in quality if isinstance(r, Mapping) and r.get("overall") == "PASS") * 2 > len(quality)
+
+
+def writing_required(quality: Sequence[object]) -> bool:
+    """Whether the receipt needs the writing judge's pass: always under the "full" title chain; under "lean" (lane_rules
+    title_chain) that judge is no part of the chain, so a receipt with no writing run is complete, while one that has runs
+    still has to pass them."""
+    return bool(quality) or lane_rules.title_chain() == "full"
 
 
 def stale(clip_dir: Path, current: Sequence[Mapping[str, object]]) -> dict[str, object] | None:
@@ -266,6 +292,6 @@ def problem(clip_dir: Path, *, title: str | None = None) -> str:
     if isinstance(cover, dict) and cover.get("overall") != "PASS":
         return f"标题「{title}」的封面字没过事实判官（skill 第八节第 3 条）：从第 6 步重做"
     quality = judge.get("quality")
-    if not isinstance(quality, list) or not writing_passed(quality):
+    if not isinstance(quality, list) or (writing_required(quality) and not writing_passed(quality)):
         return f"标题「{title}」没过写法判官（skill 第八节第 4 条，按第四节验收）：从第 6 步重做"
     return ""

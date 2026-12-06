@@ -3,15 +3,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import re
 import threading
 import time
 
 from . import (agent_frame, channel, doubt_policy, evidence_attach, mishearing, name_match, normalize, parallel,
-               playbook_evidence as pe, playbook_vote, references, step3_materials,
-               step3_read_time, step3_text_classes, subtitle_shape, work_context, work_lookup)
+               playbook_evidence as pe, playbook_listen, playbook_vote, prelisten_dispatch, references, step3_materials,
+               step3_read_time, step3_refused, step3_text_classes, subtitle_shape, work_context, work_lookup)
 from .lane_rules import rules
+from .prelisten_dispatch import requested_range as _range
 from .srt_text import _json_from_text
 from .step3_doubts import decided_cues, decided_doubt, doubt_entry, gated_outcome, lone_and_holds, write_subtitles
 from .step3_evidence import ARGON, M38, _asr_window_pass, _asr_witnesses, _listen_pass, upload_listen_tools
@@ -41,14 +41,12 @@ SEGMENTS_NOTE = ('这些同场录像分段读取失败或无法对齐时钟，�
 SELF_CHECK_INSTRUCTION = ('交叉核对全部证据；需要时再请求工具，然后修订。附上的 hints 是流水线已算好的逐句机械候选，'
                           '可能有误，由你核对后决定。凡命中 readout_candidate 的句，若最终文字与原记录不同，'
                           '须在 self_check 里逐句写明偏离了哪些字、意思是否改变；意思改变的视为听错，改按原记录。')
-
 def _save(ctx, name, obj):
     path = _local(ctx, name)
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding='utf-8')
     return path
 
-
-def _listen(ctx, windows, model, label, on_quota_wait=None):
+def _listen(ctx, windows, model, label, on_quota_wait=None, defer_pending=True):
     """Dispatch only windows selected by CPA; keep each exact request."""
     template = channel.fill((PROMPTS / 'listen_single.md').read_text(encoding='utf-8'))
     for window in windows:
@@ -59,15 +57,13 @@ def _listen(ctx, windows, model, label, on_quota_wait=None):
               {'model': model, 'prompt': prompt, 'audio': window['audio'],
                'core': window['core'], 'tempo': window['tempo'], 'triggers': window['triggers']})
     return _listen_pass(ctx, label, windows, [model], prompt='listen_single.md', prepared=True,
-                        on_quota_wait=on_quota_wait)
-
+                        on_quota_wait=on_quota_wait, defer_pending=defer_pending)
 
 def _decision(doubt, row):
     decision_row = dict(row)
     if row.get('state') == 'UNRESOLVED' and row.get('drop') is True:
         decision_row.update(state='ADOPT', confidence='低')
     return playbook_vote.mark_doubt(decided_doubt(doubt, doubt_policy.decide(decision_row, doubt['current'], maintained=False), row), row)
-
 
 def _token_count(usage):
     if not isinstance(usage, dict):
@@ -78,14 +74,12 @@ def _token_count(usage):
             return value
     return None
 
-
 def _agent_action(response):
     try:
         value = _json_from_text(response)
     except ValueError:
         return None
     return value.get('action') if isinstance(value, dict) else None
-
 
 def _content(text):
     return ''.join(ch for ch in text if not ch.isspace())
@@ -137,14 +131,6 @@ def _row_problem(rows, bcut):
     return ''
 
 
-def _range(req, duration, *, before=False):
-    a, b = req.get('start'), req.get('end')
-    low, high = (-math.inf, duration + 30) if before else (0, duration)   # paid events reach back to the session start
-    if type(a) not in (int, float) or type(b) not in (int, float) or not low <= a < b <= high:
-        raise ValueError('invalid requested time range')
-    return float(a), float(b)
-
-
 _CLIP_LOCKS: dict[tuple[str, str], threading.Lock] = {}
 _CLIP_LOCKS_GUARD = threading.Lock()
 
@@ -157,11 +143,11 @@ def _clip_lock(ctx, what):
 
 
 class _Agent:
-    def __init__(self, ctx, bcut, jianying, clip, cut_len, tag='', others=None):
+    def __init__(self, ctx, bcut, jianying, clip, cut_len, tag='', others=None, screen=(), screen_prompt='', observed=None):
         """`tag` names one of several independent runs on the same clip ('' for the first, then a letter): its trace,
         its CPA call ids and its listening windows carry the tag, so the runs never share a file."""
         self.ctx, self.bcut, self.jianying, self.clip, self.cut_len = ctx, bcut, jianying, clip, cut_len
-        self.tag = tag
+        self.tag, self.observed = tag, observed      # observed: the task's names the run began with (step3_refused.FROZEN)
         self.others = others or {}          # whole-clip readings of the other recognisers: {'mai': [...], 'moss': [...]}
         self.started = time.monotonic()
         self.calls = []
@@ -177,19 +163,23 @@ class _Agent:
                                        retry_unavailable=not _local(ctx, 'subs/agent-trace.json').exists()) if work_context.enabled() else dict(work_context.OFF)
         self.refs = references.for_subtitles(ctx, bcut)      # what the draft refers to outside itself (a lead; never fails)
         self.base_prompt = step3_materials.base_prompt(bcut, jianying, self.others, cut_len, clip, self.work, self.refs,
-                                                       ctx.clip_dir.parent.parent)
+                                                       ctx.clip_dir.parent.parent, observed) + screen_prompt
+        self.screen = screen
         identity = json.dumps([self.base_prompt, clip, ctx.session], sort_keys=True, ensure_ascii=False)
         self.identity = hashlib.sha256(identity.encode()).hexdigest()
         self.path = _local(ctx, f"subs/agent-trace{'.' + tag if tag else ''}.json")
         self.trace = {'input_sha256': self.identity, 'events': [], 'text_calls': 0, 'tool_calls': 0,
                       'listening_calls': {'38m': 0, 'argon': 0}, 'total_tokens': 0, 'status': 'RUNNING',
-                      'limits': {'text_calls': MAX_TEXT_CALLS, 'listening_calls': MAX_LISTEN_CALLS,
+                      'frozen': {'others': self.others, 'observed': observed}, 'limits': {'text_calls': MAX_TEXT_CALLS, 'listening_calls': MAX_LISTEN_CALLS,
                                  'tool_calls': MAX_TOOL_CALLS, 'total_tokens': MAX_TOTAL_TOKENS}}
         for call in [*self.work['cpa'], *self.refs['cpa']]:   # the picture reading and the reference lookup are paid
             self.calls.append(call)
             self.charge(call.get('usage'))      # unknown usage here never refuses the clip: it is a lead, not evidence
         self.trace['events'].append({'event': 'work_context', 'status': self.work['status'], 'cpa': self.work['cpa'],
                                      'references': self.refs['line'], **({'run': tag} if tag else {})})
+        if screen:
+            self.trace['prelisten'] = screen
+            self.trace['prelisten_prompt_chars'] = len(screen_prompt)
 
     def save(self):
         self.trace['wall_seconds'] = round(time.monotonic() - self.started, 3)
@@ -233,39 +223,25 @@ class _Agent:
         with _clip_lock(self.ctx, 'chat'):
             return pe.danmaku_evidence(self.ctx, self.cut_len)
 
-    def _window_request(self, req):
-        """A checked listening request: (start, end, core, cue ids, model)."""
-        a, b = _range(req, self.cut_len)
-        core = req.get('core', [a, b])
-        if (not isinstance(core, list) or len(core) != 2 or any(type(x) not in (int, float) for x in core)
-                or not a <= core[0] < core[1] <= b):
-            raise ValueError('core must be inside the requested window')
-        ids = req.get('cue_ids')
-        valid_ids = {c['id'] for c in self.bcut}
-        if not isinstance(ids, list) or not ids or any(type(i) is not int or i not in valid_ids for i in ids):
-            raise ValueError('cue_ids must identify input cues')
-        if not isinstance(req.get('reason'), str) or not req['reason'].strip():
-            raise ValueError('listening request needs a reason')
-        slug = req.get('model')
-        if slug not in ('38m', 'argon'):
-            raise ValueError('model must be 38m or argon')
-        if slug == 'argon' and self.argon_down:
-            raise ValueError('argon cannot be heard now; decide this from the other evidence')
-        if slug == 'argon' and not any(r['model'] == '38m' and r['start'] < b and a < r['end']
-                                       for r in self.trace.get('completed_listens', [])):
-            raise ValueError('argon requires an overlapping completed 3.8 observation first')
-        return a, b, list(core), ids, slug
-
-    def _hear(self, window, model, slug):
-        """One Gemini listening pass of one window (a rate limit is waited out inside the pass, step3_evidence)."""
+    def _hear(self, window, model, slug, wait=False):
+        """One Gemini listening pass of one window (a rate limit is waited out inside the pass, step3_evidence; a
+        PENDING window only with `wait`, at the final: playbook_listen)."""
         with _clip_lock(self.ctx, 'listen'):
-            return _listen(self.ctx, [window], model, window['win'],
-                           lambda seconds, _n: self.event('listen_quota_wait', window=window['win'], model=slug,
-                                                          seconds=round(seconds)))
+            call = (self.ctx, [window], model, window['win'],
+                    lambda seconds, _n: self.event('listen_quota_wait', window=window['win'], model=slug,
+                                                   seconds=round(seconds)))
+            return _listen(*call, False) if wait else _listen(*call)    # 6th: defer_pending (default: defer)
 
     def listening(self, req):
-        a, b, core, ids, slug = self._window_request(req)
-        window = {'audio': [a, b], 'core': core, 'cue_ids': ids, 'tempo': 1.,
+        a, b, core, ids, slug = prelisten_dispatch.window_request(req, self.cut_len, self.bcut, self.argon_down,
+                                                               self.trace.get('completed_listens', []))
+        audio = [a, b]
+        audit = prelisten_dispatch.resolve(req, audio, core, self.screen, self.bcut, self.jianying)
+        if audit and audit['sent_audio'] is None:
+            return {'record': {'status': 'SCREEN_TEXT_ALREADY_VERIFIED'}, 'prelisten': audit}, ''
+        if audit:
+            audio, core = audit['sent_audio'], audit['sent_core']
+        window = {'audio': audio, 'core': core, 'cue_ids': ids, 'tempo': 1.,
                   'triggers': [{'reason': req['reason'], 'cue_ids': ids}]}
         if sum(self.trace['listening_calls'].values()) >= MAX_LISTEN_CALLS:
             return None, 'CPA_AGENT_CALL_CAP'
@@ -276,54 +252,9 @@ class _Agent:
             upload_listen_tools(self.ctx, 'listen_single.md')
             self.uploaded = True
         self.trace['listening_calls'][slug] += 1
-        self.event('listen_dispatch', window=window, model=slug)
+        self.event('listen_dispatch', window=window, model=slug, **({'prelisten': audit} if audit else {}))
         records = self._hear(window, model, slug)
-        if records is None or len(records) != 1:
-            self.event('listen_failed', records=records)
-            return None, 'CPA_AGENT_USAGE_UNKNOWN'
-        suffix = hashlib.sha256(records[0].get('model', model['name']).encode()).hexdigest()[:12]
-        remote = f"{self.ctx.remote_dir}/listen/out/audio/{window['win']}.{suffix}.receipt.json"
-        local = _local(self.ctx, f"listen/receipts/{window['win']}.{slug}.json")
-        try:
-            self.ctx.adapters.remote.get(remote, local)
-            receipt = json.loads(local.read_text(encoding='utf-8'))
-        except (OSError, ValueError, RuntimeError) as exc:
-            self.event('listen_receipt_missing', error=str(exc))
-            if records[0].get('status') == 'OK':    # an answer was used but its spend is unknown: a real gap
-                return None, 'CPA_AGENT_USAGE_UNKNOWN'
-            # A provider failure (empty answer, quota ...) leaves no receipt and no usage figure in the listening
-            # layer: hand the failure to CPA as a tool result; CPA decides whether to retry, move or go on.
-            result = {'window': window, 'record': records[0], 'usage': None, 'usage_unavailable_on_error': True}
-            if records[0].get('status') in ('QUOTA', 'UNAVAILABLE'):    # cannot be heard now: not left unheard
-                result['other_recognisers'] = self.other_recognisers(window)
-                self.argon_down = self.argon_down or (slug, records[0]['status']) == ('argon', 'UNAVAILABLE')
-            self.event('listen_result', result=result)
-            return result, ''
-        problem = self.charge(receipt.get('usage'))
-        result = {'window': window, 'record': records[0], 'usage': receipt.get('usage'),
-                  'receipt': str(local)}
-        earlier = records[0].get('attempts')
-        if type(earlier) is int and earlier > 1:    # the receipt is the last try's; earlier failed tries have none
-            result['earlier_failed_attempts_without_receipt'] = earlier - 1
-        if records[0].get('status') == 'OK':
-            self.trace.setdefault('completed_listens', []).append({'start': a, 'end': b, 'model': slug})
-        else:
-            raw_remote = f"{self.ctx.remote_dir}/listen/out/{window['win']}.{slug}.raw.txt"
-            raw_local = _local(self.ctx, f"listen/raw/{window['win']}.{slug}.txt")
-            try:
-                self.ctx.adapters.remote.get(raw_remote, raw_local)
-                raw = raw_local.read_text(encoding='utf-8')
-            except (OSError, ValueError, RuntimeError) as exc:
-                self.event('listen_raw_missing', error=str(exc))
-                self.event('listen_result', result=result)
-                return None, 'LISTEN_TOOL_FAILED'
-            if hashlib.sha256(raw.encode('utf-8')).hexdigest() != receipt.get('text_sha256'):
-                self.event('listen_raw_mismatch', path=str(raw_local))
-                self.event('listen_result', result=result)
-                return None, 'LISTEN_TOOL_FAILED'
-            result['raw_response'] = raw
-        self.event('listen_result', result=result)
-        return result, problem
+        return playbook_listen.heard(self, window, model, slug, records)
 
     def hints(self, ids=None):
         """The pipeline's own mechanical per-cue candidates (same functions and inputs as the evidence path);
@@ -470,7 +401,7 @@ class _Agent:
         if self.trace['text_calls'] >= MAX_TEXT_CALLS:
             return None, 'CPA_AGENT_CALL_CAP'
         call_id = f"agent{self.tag}-{self.trace['text_calls'] + 1:03d}"
-        prompt = self.base_prompt + '\n此前代理和工具轨迹：\n' + json.dumps(self.trace['events'], ensure_ascii=False)
+        prompt = self.base_prompt + '\n此前代理和工具轨迹：\n' + prelisten_dispatch.prompt_events(self.trace['events'])
         self.trace['text_calls'] += 1
         self.event('cpa_dispatch', call_id=call_id)
         call = _ask_cpa(self.ctx, call_id, prompt, purpose='subtitle-agent', cache_key=f'vtuber-s3-{self.identity[:24]}')
@@ -481,15 +412,14 @@ class _Agent:
                    rc=call.get('rc'), attempts=call.get('attempts'), requests=call['requests'],
                    rejected_answers=rejected, cached=call.get('cached', False),
                    purpose=call.get('purpose'), model=call.get('model'), effort=call.get('effort'),
-                   max_output_tokens=call.get('max_output_tokens'), elapsed_s=call.get('elapsed_s'))
+                   max_output_tokens=call.get('max_output_tokens'), elapsed_s=call.get('elapsed_s'), **step3_refused.wait_of(call))
         problem = ''
         for usage in [r.get('usage') for r in rejected] + ([call.get('usage')] if _cpa_ok(call) else []):
             found = self.charge(usage)                  # a whole-but-rejected answer still spent its tokens
             problem = problem or found
-        if not _cpa_ok(call):
-            self.save()
-            return None, 'CPA_CALL_FAILED'
         self.save()
+        if not _cpa_ok(call):
+            return None, 'CPA_CALL_FAILED'
         if problem:
             return None, problem
         try:
@@ -519,7 +449,7 @@ class _Agent:
                 pending_call = event.get('call_id')
                 if not isinstance(pending_call, str) or not re.fullmatch(rf'agent{re.escape(self.tag)}-\d{{3,}}', pending_call):
                     return False
-                prompt = self.base_prompt + '\n此前代理和工具轨迹：\n' + json.dumps(events[:i], ensure_ascii=False)
+                prompt = self.base_prompt + '\n此前代理和工具轨迹：\n' + prelisten_dispatch.prompt_events(events[:i])
                 path = self.ctx.clip_dir / f'cpa/{pending_call}.prompt.txt'
                 if not path.is_file() or path.read_text(encoding='utf-8') != prompt:
                     return False
@@ -559,7 +489,8 @@ class _Agent:
                 pending_tool = event.get('request')
                 tool_count += 1
             elif kind == 'tool_result':
-                if pending_tool is None or event.get('request') != pending_tool:
+                if (pending_tool is None or event.get('request') != pending_tool
+                        or not prelisten_dispatch.valid_replay(pending_tool, event.get('result'), self)):
                     return False
                 if pending_tool.get('tool') == 'words' and isinstance(event.get('result'), dict):
                     current = self.word_rows()
@@ -577,7 +508,8 @@ class _Agent:
                 pending_tool = None
             elif kind == 'listen_dispatch':
                 model = event.get('model')
-                if pending_tool is None or not isinstance(model, str) or model not in listen_counts:
+                if (pending_tool is None or not isinstance(model, str) or model not in listen_counts
+                        or not prelisten_dispatch.valid_replay(pending_tool, event, self)):
                     return False
                 listen_counts[model] += 1
             elif kind == 'listen_result':
@@ -595,7 +527,7 @@ class _Agent:
                 or sum(listen_counts.values()) > MAX_LISTEN_CALLS or tool_count > MAX_TOOL_CALLS
                 or tokens >= MAX_TOTAL_TOKENS):
             return False
-        self.trace, self.calls = old, calls
+        self.trace, self.calls = {'frozen': self.trace['frozen'], **old}, calls     # a trace of before they were kept
         self.started = time.monotonic() - float(old.get('wall_seconds', 0))
         return True
 
@@ -762,17 +694,17 @@ class _Agent:
             del self.trace['final_rows']                  # would refuse them: the conversation goes on from the note
             self.save()
             return None, True, True
-        if not self.resume(old):
+        if step3_refused.restart(self, old):      # another input (a deploy, a late recogniser): a new conversation
+            return None, False, False
+        if not self.resume(old) and not step3_refused.rewind(self, old):      # rewind: the trace of a channel that gave nothing
             return _fail('CPA_AGENT_EXISTING_TRACE',
-                         'existing trace retained; input differs, result is complete, or a dispatch is unknown'), False, False
-        snapshot = _local(self.ctx, f"subs/agent-trace{'.' + self.tag if self.tag else ''}.pre-resume.json")
-        if not snapshot.exists():
-            _write_atomic(snapshot, self.path.read_text(encoding='utf-8'))
+                         'existing trace retained; result is complete, or a dispatch is unknown'), False, False
+        step3_refused.snapshot(self)
         planned = any(e['event'] == 'cpa_result' and _agent_action(e['response']) == 'plan'
                       for e in self.trace['events'])
         drafted = any(e['event'] == 'draft_recorded' for e in self.trace['events'])
         if 'final_rows' not in self.trace:
-            return None, planned, drafted
+            return step3_refused.replay(self), planned, drafted      # the lookups a refused attempt was cut off from, if any
         last = next(e for e in reversed(self.trace['events']) if e['event'] == 'cpa_result')
         answer = _json_from_text(last['response'])
         if (not drafted or not isinstance(answer, dict) or answer.get('action') != 'final'
@@ -828,7 +760,10 @@ class _Agent:
                         self.event('draft_recorded', instruction=SELF_CHECK_INSTRUCTION,
                                    hints=self.self_check_hints())
                     continue
-                if not self.final_stands(answer['rows'], answer.get('not_subtitled')):
+                again, problem = playbook_listen.settle_pending(self)     # 待听 windows: heard before it stands
+                if problem:
+                    return self.refuse(problem, 'a pending listening window could not be settled')
+                if again or not self.final_stands(answer['rows'], answer.get('not_subtitled')):
                     continue
                 self.trace['final_rows'] = answer['rows']
                 self.save()
@@ -881,17 +816,28 @@ def other_recognitions(ctx):
 
 def run(ctx, *, bcut, jianying, clip, cut_len):
     count = samples()
-    others = other_recognitions(ctx)
+    hybrid = step3_materials.hybrid_enabled()
+    if hybrid and count != 3:
+        return _fail('HYBRID_DRAFT_COUNT', 'hybrid needs three independent drafts')
+    agent_type = step3_materials.hybrid_agent(_Agent) if hybrid else _Agent
+    tags = ('', *'bcdefgh'[:count - 1])
+    paths = [ctx.clip_dir / f"subs/agent-trace{'.' + tag if tag else ''}.json" for tag in tags]
+    inputs = step3_refused.inputs(ctx, paths, other_recognitions)      # a run that began keeps its readings and names
+    screen = prelisten_dispatch.prepare(ctx, bcut, jianying, clip, cut_len, paths, others=inputs['others'])
+    screen_prompt = prelisten_dispatch.prompt_addendum(screen, (PROMPTS / 'subtitle_prelisten.md').read_text(encoding='utf-8')) if screen else ''
+    inputs.update(screen=screen, screen_prompt=screen_prompt)
     if count == 1:
-        return _Agent(ctx, bcut, jianying, clip, cut_len, others=others).execute()
-    agents = [_Agent(ctx, bcut, jianying, clip, cut_len, tag=tag, others=others) for tag in ('', *'bcdefgh'[:count - 1])]
+        return prelisten_dispatch.account(_Agent(ctx, bcut, jianying, clip, cut_len, **inputs).execute(), ctx)
+    agents = [agent_type(ctx, bcut, jianying, clip, cut_len, tag=tag, **inputs) for tag in tags]
+    if hybrid and (problem := step3_materials.prepare_hybrid(agents)):
+        return _fail('HYBRID_DRAFT_FAILED', problem)
     upload_listen_tools(ctx, 'listen_single.md')          # once, before the runs start
     for agent in agents:
         agent.uploaded = True
     results = parallel.run(agents, lambda agent: agent.execute(finish=False), provider='subtitle_agent')
     done = [(agent, rows) for agent, rows in zip(agents, results, strict=True) if isinstance(rows, list)]
     if not done:
-        return results[0]                                  # every run failed: the first run's failure
+        return prelisten_dispatch.account(results[0], ctx)  # every run failed: the first run's failure
     rows, record = playbook_vote.merge([r for _agent, r in done])
     lead = done[record['lead']][0]
     try:
@@ -917,4 +863,4 @@ def run(ctx, *, bcut, jianying, clip, cut_len):
                            f"{len(record['applied'])} 处改按多数写法、{len(record['unapplied'])} 处多数写法未能写入"
                            + ('；改后排不进分句，沿用底稿' if 'fallback_to_lead' in record else ''))
     outcome.process.extend(filter(None, [*playbook_vote.risk_lines(rows), lead.refs['line']]))
-    return outcome
+    return prelisten_dispatch.account(outcome, ctx)

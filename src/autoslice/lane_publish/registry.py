@@ -27,6 +27,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from src.autoslice.publication_authority_store import with_durable_authority
 from src.autoslice.publication_registry import load_publication_registry
 from src.autoslice.publication_state_projection import (
     RECONCILIATION_SCHEMA,
@@ -65,6 +66,8 @@ def _write_row(row: dict[str, Any]) -> None:
     """Put `row` into the runtime overlay (replacing the row of its candidate and date), validated as every reader validates
     it; under the reconciliation lock the older upload tool also takes."""
     try:
+        # The receipt the row binds is stored in the registry's own durable store first (publication_authority_store).
+        row = {**row, "publication_reconciliation": with_durable_authority(base(), row["publication_reconciliation"])}
         validate_runtime_registry_entry(row)
     except ValueError as exc:
         raise Refused(GATE, f"出版登记行不合格，没有写入：{exc}") from exc
@@ -76,6 +79,7 @@ def _write_row(row: dict[str, Any]) -> None:
         key = (row["candidate_id"], row["recording_date"])
         doc["entries"] = [r for r in doc["entries"] if (r.get("candidate_id"), r.get("recording_date")) != key] + [row]
         write_json(file, doc)
+        file.chmod(file.stat().st_mode & 0o777 | 0o644)      # the pipeline user (not root) reads it; a service umask must not hide it
 
 
 def _projection(*, status: str, candidate_id: str, recording_date: str, bvid: str, aid: int, cid: int, title: str,

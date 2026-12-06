@@ -506,8 +506,15 @@ def resolve(window, initial, confirmed, lines, *, jpeg_dir=None, model=None):
     return resolved
 
 
-def read_scene(window, initial, lines, confirm, *, jpeg_dir=None, model=None):
-    """Read the proven position locally before spending a scene confirmation."""
+def settle(resolved, confirm):
+    """The reader's exit: a frame its own OCR could not read goes to the vision reading (`confirm`), so every frame
+    leaves the reader as a reading (text, or confirmed no subtitle) or as a failed request; none stays unresolved."""
+    return {fid: confirm(fid) if row.get("source") == "unresolved" else row for fid, row in resolved.items()}
+
+
+def scene(window, initial, lines, confirm, *, jpeg_dir=None, model=None):
+    """Read the proven position locally before spending a scene confirmation.  Frames OCR cannot read are left for
+    `settle`, which the pass applies frame by frame, so a long window keeps its readings as they come."""
     planned = window["ask"]
     preliminary = None
     if window["seed"] and planned:
@@ -530,3 +537,8 @@ def read_scene(window, initial, lines, confirm, *, jpeg_dir=None, model=None):
                                      for box in _window_anchors(window, confirmed, lines)):
         initial = {fid: row for fid, row in preliminary.items() if row["ok"]}
     return resolve(window, initial, confirmed, lines, jpeg_dir=jpeg_dir, model=model)
+
+
+def read_scene(window, initial, lines, confirm, *, jpeg_dir=None, model=None):
+    """A whole window read: its scene, then every frame settled."""
+    return settle(scene(window, initial, lines, confirm, jpeg_dir=jpeg_dir, model=model), confirm)

@@ -25,7 +25,7 @@ from .step3_adjudicate import hold_line, lone_char_line, record_lone
 from .step_io import _ask_cpa, _cpa_ok, _fail, _local, _log, _render, linked_session
 
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonValue
+    from src.autoslice.base.cpa_gemini_client import JsonValue
     from .state import ClipState, CpaEvent
 
 # ----- imported subtitles (U130: the training pair is pushed by hand; the push is a formal input of step 3) --------

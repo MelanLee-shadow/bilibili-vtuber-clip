@@ -28,11 +28,16 @@ def _file(path: Path, minutes_ago: float, data: bytes = b"x" * 64) -> None:
 
 
 def _run(tmp_path: Path) -> tuple[Path, Path]:
+    day, lane, _ = _run_out(tmp_path)
+    return day, lane
+
+
+def _run_out(tmp_path: Path) -> tuple[Path, Path, str]:
     owner = f"{pwd.getpwuid(os.getuid()).pw_name}:{grp.getgrgid(os.getgid()).gr_name}"
     spool, lane = tmp_path / "spool", tmp_path / "lane"
-    subprocess.run(["bash", str(SCRIPT), str(spool), str(lane), owner], check=True, capture_output=True,
-                   env={**os.environ, "RESERVE_KB": "1"})
-    return spool / DAY, lane / DAY
+    done = subprocess.run(["bash", str(SCRIPT), str(spool), str(lane), owner], check=True, capture_output=True,
+                          text=True, env={**os.environ, "RESERVE_KB": "1"})
+    return spool / DAY, lane / DAY, done.stdout
 
 
 def _spool_day(tmp_path: Path) -> Path:
@@ -70,3 +75,36 @@ def test_a_handed_over_video_is_not_copied_again(tmp_path):
     _file(lane / "a.flv", 120)                    # renamed in by the mover; the spool has no a.flv any more
     _run(tmp_path)
     assert sorted(p.name for p in lane.iterdir()) == [".copy_pending", ".source", "a.flv", "a.xml"]
+
+
+def test_a_video_the_mover_linked_is_neither_copied_nor_pending(tmp_path):
+    # recording_spool_mover.link_to_lane gave the lane a second name for the sealed video: one inode, no copy.
+    day = _spool_day(tmp_path)
+    _file(day / "a.flv", 120)
+    _file(day / "a.xml", 120)
+    _file(day / "b.flv", 0)                       # being recorded
+    lane = tmp_path / "lane" / DAY
+    lane.mkdir(parents=True)
+    os.link(day / "a.flv", lane / "a.flv")
+    _, lane, out = _run_out(tmp_path)
+    assert (lane / "a.flv").stat().st_ino == (day / "a.flv").stat().st_ino
+    assert "LANE_SPOOL_COPY_FALLBACK" not in out
+    assert (lane / ".copy_pending").is_file()     # b.flv is still being recorded
+
+
+def test_a_video_copied_on_the_spool_file_system_is_reported_as_the_fallback(tmp_path):
+    # What the mover cannot link (a stub it never seals, bytes a disposition binds) is still copied, and says so.
+    day = _spool_day(tmp_path)
+    _file(day / "a.flv", 120)
+    _file(day / "a.xml", 120)
+    _, lane, out = _run_out(tmp_path)
+    assert (lane / "a.flv").read_bytes() == (day / "a.flv").read_bytes()
+    assert "LANE_SPOOL_COPY_FALLBACK day=" + DAY + " videos=1 same_device=1" in out
+
+
+def test_chat_only_copies_are_not_a_video_fallback(tmp_path):
+    day = _spool_day(tmp_path)
+    _file(day / "a.xml", 120)
+    _file(day / "b.flv", 0)
+    _, lane, out = _run_out(tmp_path)
+    assert (lane / "a.xml").is_file() and "LANE_SPOOL_COPY_FALLBACK" not in out

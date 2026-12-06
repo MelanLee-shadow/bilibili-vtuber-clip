@@ -1,0 +1,5 @@
+{
+ "_doc": "The http_log shape of a CPA text call that stuck on one overloaded backend (12-05 23:36-00:03Z, hn arm, gemini-4-neon): nine finished attempts, every one HTTP 200 whose stream ends in an `error` event 503 upstream_overloaded (CPA's session affinity only rebinds when the quota is spent, never on overload), the same backend each time.  Rebuilt from the recorded shape (status code, error body, duration class, the fields cpa_text.py writes); no key, auth value, request id or wire hash is in it.  Seconds are chosen to cover both classes the classifier gives such a row: a quick refusal (UPSTREAM_BUSY) and a sweep past 120 s (STALL).",
+ "error": {"code": 503, "message": "upstream_overloaded，上游服务暂时繁忙或不可用，请稍后重试。", "status": "UNAVAILABLE"},
+ "seconds": [3.4, 154.0, 2.9, 131.5, 4.1, 3.0, 3.7, 3.2, 3.5]
+}

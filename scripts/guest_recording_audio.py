@@ -50,7 +50,7 @@ def minutes(value: object) -> float:
 
 
 def title_dates(title: str) -> set[str]:
-    """The dates a title writes out, as YYYYMMDD (2026.11.23,, 20261123)."""
+    """The dates a title writes out, as YYYYMMDD (2026.11.23,, 24190122)."""
     return {f"{y}{int(m):02d}{int(d):02d}" for y, m, d in re.findall(r"(20\d\d)[.\-/年]?(\d{1,2})[.\-/月]?(\d{1,2})", title)}
 
 

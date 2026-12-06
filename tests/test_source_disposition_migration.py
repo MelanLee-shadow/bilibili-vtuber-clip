@@ -78,8 +78,8 @@ def _fixture(tmp_path: Path) -> tuple[dict, Path, Path]:
     replacement_paths = {
         "source": "2026-08-18/22966160_20260818-19-00-30.flv",
         "xml": "2026-08-18/22966160_20260818-19-00-30.xml",
-        "successor_source": "2026-08-18/22966160_20260818-19-00-32.flv",
-        "successor_mp4": "2026-08-18/22966160_20260818-19-00-32.mp4",
+        "successor_source": "2026-08-18/22966160_24100404-71-55-08.flv",
+        "successor_mp4": "2026-08-18/22966160_24100404-71-55-08.mp4",
     }
     contents = {
         "source": b"replacement-source-0e1ca21d",

@@ -186,51 +186,63 @@ def test_cpa_receives_malformed_listening_then_selects_retry(tmp_path, monkeypat
     assert len(trace['completed_listens']) == 1
 
 
-def test_a_rate_limited_listening_window_is_waited_out_and_listened_to_again(tmp_path, monkeypatch):
-    from src.autoslice.manual_lane import step3_evidence as si
+def test_a_rate_limited_listening_window_suspends_the_step_and_the_next_run_listens_again(tmp_path, monkeypatch):
+    """No sleeping in the process: the pass raises StepSuspended with the tool's retry time (suspend.py); a later run of the step
+    hears the window.  (Old code slept until retry_at inside the step, QUOTA_WAITS times.)"""
+    import time
+
+    from src.autoslice.manual_lane import step3_evidence as si, suspend
+    from src.autoslice.manual_lane.subtitle_models import running
 
     request = {'tool': 'listen', 'start': 0, 'end': 2, 'cue_ids': [1], 'reason': '核实读音', 'model': '38m'}
     answers = [{'action': 'plan', 'doubts': [], 'tools': [request]}, {'action': 'draft', 'rows': row('结果')},
                {'action': 'final', 'self_check': '核对完毕', 'rows': row('结果')}]
-    cpa = AgentCpa([], answers=answers)
-    ctx = context(tmp_path, monkeypatch, cpa)
-    calls, slept = [], []
+    calls = []
 
-    def once(_ctx, label, windows, models, **_kw):
+    def once(ctx, label, windows, models, **_kw):
         win = windows[0]['win']
         calls.append(win)
-        if len(calls) < 3:                              # refused twice, then answered
-            return [{'win': win, 'status': 'QUOTA', 'retry_at': si.time.time() + 40, 'lines': [], 'error': '429 on attempt 1'}]
+        if len(calls) < 2:                              # refused once, then answered
+            return [{'win': win, 'status': 'QUOTA', 'retry_at': time.time() + 40, 'lines': [], 'error': '429 on attempt 1'}]
         suffix = hashlib.sha256(models[0]['name'].encode()).hexdigest()[:12]
         ctx.adapters.remote.files[f'{ctx.remote_dir}/listen/out/audio/{win}.{suffix}.receipt.json'] = (
             json.dumps({'usage': {'totalTokenCount': 12}}).encode())
         return [{'win': win, 'status': 'OK', 'lines': [{'start_s': 0.0, 'text': '结果'}]}]
 
-    monkeypatch.setattr(si, '_listen_once', once)
-    monkeypatch.setattr(si, '_sleep', slept.append)
+    monkeypatch.setattr(si, '_listen_once', lambda ctx, *a, **k: once(ctx, *a, **k))
     monkeypatch.setattr(pb, 'upload_listen_tools', lambda *_args: None)
-    assert step._step3_body(ctx).ok and len(calls) == 3 and len(slept) == 2 and all(35 < s < 45 for s in slept)
+    ctx = context(tmp_path / 'first', monkeypatch, AgentCpa([], answers=answers))
+    with running('subtitles'), pytest.raises(suspend.StepSuspended) as caught:
+        step._step3_body(ctx)
+    assert caught.value.cause == 'quota' and 35 < caught.value.not_before - time.time() < 45 and len(calls) == 1
+    ctx = context(tmp_path / 'second', monkeypatch, AgentCpa([], answers=answers))
+    with running('subtitles'):
+        assert step._step3_body(ctx).ok
+    assert len(calls) == 2
     trace = json.loads((ctx.clip_dir / 'subs/agent-trace.json').read_text())
-    assert [e['event'] for e in trace['events'] if e['event'].startswith('listen_')] == [
-        'listen_dispatch', 'listen_quota_wait', 'listen_quota_wait', 'listen_result']
     assert trace['listening_calls'] == {'38m': 1, 'argon': 0} and len(trace['completed_listens']) == 1
 
 
-def test_a_rate_limit_that_does_not_clear_is_handed_to_cpa_with_the_other_recognisers(tmp_path, monkeypatch):
+def test_a_rate_limit_that_does_not_clear_for_a_live_day_is_handed_to_cpa_with_the_other_recognisers(tmp_path, monkeypatch):
     from src.autoslice.manual_lane import step3_evidence as si
 
     request = {'tool': 'listen', 'start': 0, 'end': 2, 'cue_ids': [1], 'reason': '核实读音', 'model': '38m'}
     answers = [{'action': 'plan', 'doubts': [], 'tools': [request]}, {'action': 'draft', 'rows': row('结果')},
                {'action': 'final', 'self_check': '核对完毕', 'rows': row('结果')}]
+    from src.autoslice.manual_lane import suspend
+    from src.autoslice.manual_lane.subtitle_models import running
+
     ctx = context(tmp_path, monkeypatch, AgentCpa([], answers=answers))
-    slept = []
+    # the step has been suspended for a live day already: the gap is recorded and the step goes on without the hearing
+    ctx.state.data['suspended'] = {'subtitles': {'cause': 'quota', 'detail': 'x', 'attempts': 9,
+                                                 'since': si.time.time() - suspend.MAX_S - 5, 'not_before': 0}}
     monkeypatch.setattr(si, '_listen_once', lambda _c, _l, windows, _m, **_k: [
         {'win': windows[0]['win'], 'status': 'QUOTA', 'retry_at': si.time.time() + 9999, 'lines': [], 'error': 'skipped: waiting'}])
-    monkeypatch.setattr(si, '_sleep', slept.append)
     monkeypatch.setattr(pb, 'upload_listen_tools', lambda *_args: None)
     monkeypatch.setattr(pb, '_asr_window_pass', lambda _c, label, _w, _p, **_k: [
         {'win': label, 'provider': 'mai', 'status': 'OK', 'segments': [{'text': '结果'}]}])
-    assert step._step3_body(ctx).ok and len(slept) == si.QUOTA_WAITS and max(slept) <= si.QUOTA_WAIT_MAX_S + 2
+    with running('subtitles'):
+        assert step._step3_body(ctx).ok
     trace = json.loads((ctx.clip_dir / 'subs/agent-trace.json').read_text())
     result = next(e['result'] for e in trace['events'] if e['event'] == 'listen_result')
     assert result['record']['status'] == 'QUOTA' and result['usage_unavailable_on_error'] is True
@@ -259,7 +271,6 @@ def test_a_second_hearing_nobody_can_give_is_handed_over_once_and_not_asked_agai
         return [{'win': win, 'model': models[0]['name'], 'status': 'OK', 'lines': [{'start_s': 0.0, 'text': '结果'}]}]
 
     monkeypatch.setattr(si, '_listen_once', once)
-    monkeypatch.setattr(si, '_sleep', lambda _s: pytest.fail('an unavailable level is not waited for'))
     monkeypatch.setattr(pb, 'upload_listen_tools', lambda *_args: None)
     monkeypatch.setattr(pb, '_asr_window_pass', lambda _c, label, _w, _p, **_k: [
         {'win': label, 'provider': 'mai', 'status': 'OK', 'segments': [{'text': '结果'}]}])
@@ -272,26 +283,24 @@ def test_a_second_hearing_nobody_can_give_is_handed_over_once_and_not_asked_agai
     assert len(si.ARGON['then']) >= 1 and si.M38['slug'] == '38m'
 
 
-def test_every_listening_path_waits_out_a_rate_limit_and_reuse_only_never_waits(tmp_path, monkeypatch):
-    from src.autoslice.manual_lane import step3_evidence as si
+def test_every_listening_path_suspends_on_a_rate_limit_and_reuse_only_never_waits(tmp_path, monkeypatch):
+    from src.autoslice.manual_lane import step3_evidence as si, suspend
 
     ctx = context(tmp_path, monkeypatch, AgentCpa([]))
-    calls, slept, told = [], [], []
+    calls, told = [], []
 
     def once(_ctx, label, windows, models, **kw):
         calls.append((label, kw.get('prepared')))
-        status = 'QUOTA' if len(calls) == 1 else 'OK'
-        return [{'win': w['win'], 'model': models[0]['name'], 'status': status, 'retry_at': si.time.time() + 30} for w in windows]
+        return [{'win': w['win'], 'model': models[0]['name'], 'status': 'QUOTA', 'retry_at': si.time.time() + 30} for w in windows]
 
     monkeypatch.setattr(si, '_listen_once', once)
-    monkeypatch.setattr(si, '_sleep', slept.append)
-    got = si._listen_pass(ctx, 'L2', [{'win': 'C000'}, {'win': 'C001'}], [si.M38], on_quota_wait=lambda s, n: told.append(n))
-    assert [r['status'] for r in got] == ['OK', 'OK'] and calls == [('L2', False), ('L2', True)]
-    assert len(slept) == 1 and told == [2]
-    calls.clear(); slept.clear()
+    with pytest.raises(suspend.StepSuspended) as caught:
+        si._listen_pass(ctx, 'L2', [{'win': 'C000'}, {'win': 'C001'}], [si.M38], on_quota_wait=lambda s, n: told.append(n))
+    assert calls == [('L2', False)] and told == [2] and caught.value.cause == 'quota'
+    calls.clear()
     monkeypatch.setenv('MANUAL_LANE_REUSE_ONLY', '1')
     monkeypatch.setattr(si, '_listen_once', lambda *_a, **_k: [{'win': 'C000', 'status': 'QUOTA', 'retry_at': 0}])
-    assert si._listen_pass(ctx, 'L2', [{'win': 'C000'}], [si.M38])[0]['status'] == 'QUOTA' and slept == []
+    assert si._listen_pass(ctx, 'L2', [{'win': 'C000'}], [si.M38])[0]['status'] == 'QUOTA'
 
 
 def test_unknown_listening_usage_refuses_without_asking_cpa_again(tmp_path, monkeypatch):
@@ -326,8 +335,9 @@ def test_malformed_listening_response_is_preserved_without_redispatch(tmp_path):
     assert len(calls) == 1
 
 
-@pytest.mark.parametrize(('attempts', 'waits'), [(1, []), (3, [45, 90, 135])])
-def test_listening_failure_waits_keep_legacy_default(tmp_path, monkeypatch, attempts, waits):
+@pytest.mark.parametrize(('attempts', 'waits', 'status'), [(1, [], 'ERROR'), (3, [45, 90, 135], 'PENDING')])
+def test_listening_failure_waits_keep_legacy_default(tmp_path, monkeypatch, attempts, waits, status):
+    """Same short backoff as before; a one-model level that still has no answer is 待听 (asked again later)."""
     import threading
     from assets.manual_lane.remote import listen_windows
 
@@ -341,7 +351,7 @@ def test_listening_failure_waits_keep_legacy_default(tmp_path, monkeypatch, atte
         raise OSError('synthetic failure')
 
     assert listen_windows.one((window, model), outdir=tmp_path, prompt_tpl='test', state=state,
-                              generate=fail, max_attempts=attempts)[1] == 'ERROR'
+                              generate=fail, max_attempts=attempts)[1] == status
     assert seen == waits
 
 
@@ -430,8 +440,9 @@ def test_overloaded_through_every_try_still_refuses_by_name_and_keeps_the_eviden
     outcome = step._step3_body(ctx)
     trace = trace_of(ctx)
     assert outcome.reason == 'CPA_CALL_FAILED' and trace['refusal'] == 'CPA_CALL_FAILED'
-    assert cpa.tries_seen == [CPA_TEXT_TRIES] and cpa.requests == CPA_TEXT_TRIES
-    assert trace['text_calls'] == CPA_TEXT_TRIES and trace['events'][-1]['rc'] == 1
+    # the model, then the fallback model (41 §换模型兜底), each through its own tries
+    assert cpa.tries_seen == [CPA_TEXT_TRIES] * 2 and cpa.requests == 2 * CPA_TEXT_TRIES
+    assert trace['text_calls'] == 2 * CPA_TEXT_TRIES and trace['events'][-1]['rc'] == 1
     assert not (ctx.clip_dir / 'subs/final.srt').exists()
 
 
@@ -442,10 +453,14 @@ def test_cut_through_every_ask_still_refuses_by_name_and_keeps_every_original(tm
     trace = trace_of(ctx)
     last = trace['events'][-1]
     assert outcome.reason == 'CPA_CALL_FAILED' and trace['refusal'] == 'CPA_CALL_FAILED'
-    assert last['rc'] == 1 and len(last['rejected_answers']) == CPA_TEXT_TRIES == last['requests']
-    assert trace['text_calls'] == CPA_TEXT_TRIES and trace['total_tokens'] == 7 * CPA_TEXT_TRIES
+    # a cut answer is not answering: the fallback model is asked the same way (41 §换模型兜底), and is cut too
+    # every cut answer of both models is kept and charged, the model's under its name
+    assert last['rc'] == 1 and len(last['rejected_answers']) == 2 * CPA_TEXT_TRIES == last['requests']
+    assert [r.get('model') for r in last['rejected_answers']].count(None) == CPA_TEXT_TRIES
+    assert trace['text_calls'] == 2 * CPA_TEXT_TRIES and trace['total_tokens'] == 2 * 7 * CPA_TEXT_TRIES
     for attempt in range(1, CPA_TEXT_TRIES + 1):
-        assert (ctx.clip_dir / f'cpa/agent-001.rejected-{attempt}.completion.txt').is_file()
+        for route in ('agent-001', 'agent-001--fallback'):
+            assert (ctx.clip_dir / f'cpa/{route}.rejected-{attempt}.completion.txt').is_file()
 
 
 def test_call_cap_counts_the_retried_requests_not_only_the_turns(tmp_path, monkeypatch):
@@ -567,7 +582,7 @@ def test_a_finished_run_that_named_its_stretch_stands_when_taken_up_again(tmp_pa
     assert again.execute(finish=False) == rows and not cpa.calls
 
 
-# semantictalk_1621740_1804080_11242159, cut down: she imitates answering a professor in Japanese; the
+# semantictalk_0621740_1804080_11242159, cut down: she imitates answering a professor in Japanese; the
 # recogniser wrote the Japanese of cues 5-6 as Chinese-sounding nonsense, and far from it stands a 「对」 by itself
 ANSWERED = ('1\n00:00:00,000 --> 00:00:01,500\n这是真情实感\n\n2\n00:00:02,000 --> 00:00:02,680\n对\n\n'
             '3\n00:00:03,020 --> 00:00:05,800\n一边用来应付教授\n\n4\n00:00:05,800 --> 00:00:09,190\n他在那呱呱呱呱叫我说嗨嗨\n\n'
@@ -719,7 +734,7 @@ def test_words_the_parts_moved_to_a_neighbour_are_not_lost_when_the_release_shap
     assert [(c['start_s'], c['end_s'], c['text']) for c in final] == [(2.0, 4.0, '今晚要喝奶茶')]
 
 
-# semantictalk_298620_487180_11242159, cut down: the lead run wrote a title in 《》 of 21 characters; a
+# semantictalk_098620_487180_11242159, cut down: the lead run wrote a title in 《》 of 21 characters; a
 # subtitle line holds 18 and a bracketed title is never cut, so writing final.srt threw ValueError and step 3 stopped
 TITLED = '1\n00:00:00,000 --> 00:00:02,000\n你们知道吗\n\n2\n00:00:02,000 --> 00:00:04,000\nLoveLive Sunshine吗\n'
 

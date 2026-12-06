@@ -15,6 +15,8 @@ import shlex
 import sys
 import tempfile
 import unicodedata
+from collections.abc import Mapping
+from types import SimpleNamespace
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict
@@ -22,8 +24,8 @@ from typing import TYPE_CHECKING, Any, TypedDict
 if __name__ == "__main__":
     sys.path.insert(0, sys.argv[2])
 
-from src.autoslice.manual_lane.publication_id import publication_cid
-from src.autoslice.publication_registry import load_publication_registry
+from src.autoslice.manual_lane.publication_id import lineage_ending, publication_cid
+from src.autoslice.publication_registry import load_publication_registry, published_at, verified_publication
 from src.autoslice.channel_envelope import parse_talk_title
 from src.autoslice.manual_lane import channel
 
@@ -48,7 +50,8 @@ class HistoryRequest(TypedDict):
     title) its same-BV repair authority, or with `first_digests` (an authority built before) the sha256 of the video and the
     cover online now and the latest completion that changed the video, or with `online_tags` the final tags online now, or with `used_packages` the packages that went online for it (receipt_chain.used_packages), or with `title_receipt` (the receipt's path, the package name and the title it
     must give) the full replay of that title-only receipt against the manuscript's first publication (`verify_title_receipt`), or with
-    `registry_row` the published row of the manuscript as `published_row` projects it."""
+    `registry_row` the published row of the manuscript as `published_row` projects it, or with `lane_published` (clip_facts of
+    the lane's clips) which of them are published and when (`published_clips`)."""
     candidate_id: str
     limit: NotRequired[int]
     check_published: NotRequired[bool]
@@ -58,6 +61,8 @@ class HistoryRequest(TypedDict):
     used_packages: NotRequired[bool]
     title_receipt: NotRequired[dict[str, str]]
     registry_row: NotRequired[bool]
+    lane_published: NotRequired[dict[str, dict[str, Any]]]
+    online_intro: NotRequired[bool]      # the intro the published version attests (intro_attestation.online_intro)
 
 
 @dataclass(frozen=True)
@@ -88,6 +93,11 @@ def same_clip(registry_id: str, candidate_id: str) -> bool:
     return registry_id == candidate_id or re.fullmatch(rf"fm-\d{{8}}-{slug}", registry_id) is not None
 
 
+def package_id(cid: str, recording_date: str) -> str:
+    """The registry's name (`fm-<YYYYMMDD>-<slug>`, as stage_package.package_dir names it) of the package of lane clip `cid`."""
+    return f"fm-{recording_date.replace('-', '')}-{publication_cid(cid).lower().replace('_', '-')}"
+
+
 def published_titles(candidate_id: str, *, limit: int = 12) -> tuple[list[str], str]:
     """Read only published titles, excluding this candidate; no other registry fields leave this process."""
     published: list[tuple[str, int, str]] = []
@@ -106,6 +116,9 @@ def published_titles(candidate_id: str, *, limit: int = 12) -> tuple[list[str], 
     return [t for _, _, t in sorted(published)], f"已发标题：可读 {len(published)} 条，登记缺标题 {missing} 条"
 
 
+STDERR_KEPT = 2000      # characters of the root reader's stderr kept in the error (its last line is the cause; 300 cut it off)
+
+
 def _remote_read(ctx: Ctx, request_data: HistoryRequest, call: str) -> object:
     """Run this file on the media host with the lane's root boundary, on `request_data`; returns the JSON it printed."""
     from .adapters import PROFILE_ENV, REMOTE_PY, REMOTE_REPO, root_script
@@ -121,7 +134,8 @@ def _remote_read(ctx: Ctx, request_data: HistoryRequest, call: str) -> object:
     command = f"env {PROFILE_ENV} " + " ".join(shlex.quote(part) for part in (REMOTE_PY, "-B", script, request, REMOTE_REPO))
     result = _run_remote(ctx, call, root_script(command.replace("'", "'\\''"), env=()), timeout=120)
     if result.rc:
-        raise RuntimeError(f"registry projection failed: rc={result.rc}: {result.stderr[-300:]}")
+        # the root reader's traceback ends with the exception that says which registry row / file broke: keep enough of it
+        raise RuntimeError(f"registry projection failed: rc={result.rc}: {result.stderr[-STDERR_KEPT:]}")
     return json.loads(result.stdout)
 
 
@@ -172,10 +186,48 @@ def _titles(data: object) -> tuple[list[str], str]:
 
 
 def is_published(candidate_id: str) -> bool:
-    """Whether the registry holds a `published` row for this manuscript (same_clip); the only thing it answers.  Raises
+    """Whether the registry holds a `published` row for this manuscript (same_clip), verified or not: ours is uploaded, which is what
+    the duplicate check asks (`verified_publication` with `require_verified=False`; `lane_published` asks it verified).  Raises
     when the registry cannot be read."""
-    return any(row["status"] == "published" and same_clip(str(row["candidate_id"]), candidate_id)
+    return any(verified_publication(row, require_verified=False) and same_clip(str(row["candidate_id"]), candidate_id)
                for row in load_publication_registry()["entries"])
+
+
+def clip_facts(state: Any) -> dict[str, Any]:
+    """What `lane_published` needs of a lane clip (a ClipState): small, and the same wherever the question is answered."""
+    clip = state.data["clip"]
+    return {"recording_date": str(clip.get("recording_date") or ""), "superseded_by": clip.get("superseded_by") or None,
+            "uploaded": state.step("upload").get("status") == "DONE"}
+
+
+def lane_published(entries: list[Mapping[str, Any]], facts: Mapping[str, Mapping[str, Any]], cid: str,
+                   seen: frozenset[str] = frozenset()) -> Mapping[str, Any] | None:
+    """The verified registry row that makes lane clip `cid` published, else None: the one answer for the lane's reclaim
+    (`published_clips`) and runtime_gc; the lane's own online.json is not consulted.  The registry names a manuscript's package
+    `fm-<date>-<slug>` (`same_clip`) and a trim/revise successor shares its original's row, so a successor must also have its own upload
+    DONE; a superseded clip follows its replacement.  A row of another recording date is not the clip's."""
+    clip = facts.get(cid)
+    if clip is None or cid in seen:
+        return None
+    if clip.get("superseded_by"):
+        return lane_published(entries, facts, str(clip["superseded_by"]), seen | {cid})
+    if lineage_ending(cid) and not clip.get("uploaded"):
+        return None
+    day = str(clip.get("recording_date") or "")
+    return next((row for row in entries if same_clip(str(row.get("candidate_id")), cid) and day in ("", str(row.get("recording_date") or ""))
+                 and verified_publication({**row, "_registry": True})), None)
+
+
+def published_clips(remote: Any, states: Mapping[str, Any]) -> dict[str, float | None]:
+    """{cid: when its row was reconciled (None: the row says none)} of the lane clips (ClipStates by cid) that are published, read where
+    the registry is readable (`through_boundary`; OSError / ValueError / RuntimeError when it cannot be read: not 'none')."""
+    ctx = SimpleNamespace(adapters=SimpleNamespace(remote=remote), remote_dir=getattr(remote, "scripts_dir", ""))
+    facts = {cid: clip_facts(state) for cid, state in states.items()}
+    data = through_boundary(ctx, {"candidate_id": "", "lane_published": facts}, "s11-lane-published")  # type: ignore[arg-type]
+    answer = data.get("published") if isinstance(data, dict) else None
+    if not isinstance(answer, dict) or not all(isinstance(v, dict) and (v.get("at") is None or isinstance(v["at"], float)) for v in answer.values()):
+        raise ValueError("LANE_PUBLISHED_PROJECTION_INVALID")
+    return {cid: v["at"] for cid, v in answer.items()}
 
 
 def published_status(ctx: Ctx, candidate_id: str) -> bool:
@@ -200,7 +252,7 @@ def published_row(ctx: Ctx, manuscript: str) -> dict[str, Any] | None:
 
 def _row_projection(manuscript: str) -> dict[str, Any] | None:
     rows = [r for r in load_publication_registry()["entries"]
-            if r["status"] == "published" and same_clip(str(r["candidate_id"]), manuscript)]
+            if verified_publication(r, require_verified=False) and same_clip(str(r["candidate_id"]), manuscript)]
     if len(rows) > 1:
         raise ValueError(f"the registry holds {len(rows)} published rows for {manuscript} (登记里要有且只有一条)")
     if not rows:
@@ -229,7 +281,7 @@ def bound_receipt(manuscript: str) -> dict[str, Any]:
     """The {path, sha256, bytes} binding of the receipt the registry row of the published manuscript carries: the
     first-publication receipt, or after a repair the completion receipt of the latest one (receipt_chain walks back from it)."""
     rows = [r for r in load_publication_registry()["entries"]
-            if r["status"] == "published" and same_clip(str(r["candidate_id"]), manuscript)]
+            if verified_publication(r, require_verified=False) and same_clip(str(r["candidate_id"]), manuscript)]
     if len(rows) != 1:
         raise ValueError(f"the registry holds {len(rows)} published rows for {manuscript} (登记里要有且只有一条)")
     binding = (rows[0].get("publication_reconciliation") or {}).get("authority")
@@ -371,6 +423,10 @@ def serve(request_data: HistoryRequest) -> dict[str, Any]:
     """Answer one `HistoryRequest` from the registry and the receipt: the only place they are read for the lane, in this
     process or, as a script, on the media host."""
     manuscript = request_data["candidate_id"]
+    if "lane_published" in request_data:
+        facts, entries = request_data["lane_published"], load_publication_registry()["entries"]
+        rows = {cid: lane_published(entries, facts, cid) for cid in facts}
+        return {"published": {cid: {"at": published_at(row)} for cid, row in rows.items() if row}}
     if request_data.get("check_published"):
         return {"published": is_published(manuscript)}
     if request_data.get("registry_row"):
@@ -388,6 +444,10 @@ def serve(request_data: HistoryRequest) -> dict[str, Any]:
         return {"packages": used_packages(resolve(bound_receipt(manuscript)))}
     if "title_receipt" in request_data:
         return _title_receipt_answer(manuscript, request_data["title_receipt"])
+    if request_data.get("online_intro"):
+        from src.autoslice.manual_lane.intro_attestation import online_intro
+
+        return {"intro_id": online_intro(manuscript)}
     if request_data.get("online_tags"):
         from src.autoslice.manual_lane.receipt_chain import resolve
 
@@ -412,7 +472,8 @@ def serve(request_data: HistoryRequest) -> dict[str, Any]:
 
 def recent_titles(state_path: Path, clip_dir: Path, candidate_id: str, *, limit: int = 12,
                   ctx: Ctx | None = None) -> TitleHistory:
-    from .reselect import SUPERSEDED   # lazy: this file also runs as a script on the media host
+    from .input_guard import InputUnreadable    # lazy, as below: this file also runs as a script on the media host
+    from .reselect import SUPERSEDED
 
     notes: list[str] = []
     titles: list[str] = []
@@ -422,8 +483,8 @@ def recent_titles(state_path: Path, clip_dir: Path, candidate_id: str, *, limit:
         else:
             titles, note = _titles(through_boundary(ctx, {"candidate_id": candidate_id, "limit": limit}, "s6-published-titles"))
         notes.append(note)
-    except (OSError, ValueError, RuntimeError) as exc:
-        notes.append(f"已发标题读取不可用：{type(exc).__name__}: {exc}；继续按本批历史起标题")
+    except (OSError, ValueError, RuntimeError) as exc:      # the duplicate check against them would be blind
+        raise InputUnreadable("已发标题（出版登记）", exc) from exc
     batch: list[tuple[int, str, str]] = []
     # The ordinary batch boundary is the state directory, matching the lane's clip directory layout.
     for other in state_path.parent.glob("*.json"):
@@ -437,8 +498,8 @@ def recent_titles(state_path: Path, clip_dir: Path, candidate_id: str, *, limit:
             title_path = clip_dir.parent / cid / "title/title.txt"
             if title_path.is_file():
                 batch.append((title_path.stat().st_mtime_ns, cid, title_path.read_text(encoding="utf-8").strip()))
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            notes.append(f"本批标题读取不可用 {other.name}：{type(exc).__name__}: {exc}")
+        except (OSError, ValueError, KeyError, TypeError) as exc:      # the batch-opener check would miss it
+            raise InputUnreadable(f"本批标题 {other.name}", exc) from exc
     # Historical facts and wording never enter the generation prompt; only the names do.
     names = tuple("、".join(title_names(title)) or "不写名" for title in titles[-limit:])
     return TitleHistory(names, tuple(t for _, _, t in sorted(batch)[-limit:]), tuple(notes), tuple(titles))

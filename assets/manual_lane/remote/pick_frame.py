@@ -3,10 +3,11 @@
 
 Cover frame choice (skill 7, and the 692 review).  For each candidate time, extract one full-resolution frame (the cut
 is 1920x1080, so boxes read from it are in that space) and ask the CPA vision route whether the picture shows an
-unrelated page or UI.  The first frame answered CLEAN is chosen.  Then the same frame is read once more for boxes:
+unrelated page or UI.  The first suitable CLEAN frame is read once more for boxes:
 every block of viewers' text wherever it sits (to blur), the host's face (the only thing the blur keeps off), the host's body (to keep clear of the blur, and the reference of the cover's
 generated layers) and the guest's body (the guest's layer of a composed cover).  The host is identified from the
 frame and nameplate, allowing the headwear actually shown instead of assuming her ears are visible.
+When its measured host face is below the cover size preference, the remaining near times are also checked.
 
 A frame that looks like the base frame of a cover this stream already has (AVOID.json, step6_cover.base_avoid: the
 same recording within SAME_TIME_S seconds, or her face's 16x16 dHash within SAME_FACE_BITS of that cover's) is passed
@@ -35,15 +36,13 @@ import time
 import urllib.error
 import urllib.request
 
-QUOTA_CODES = frozenset({
-    "organization_spend_limit_exceeded",
-    "insufficient_quota",
-    "insufficient_user_quota",
-    "credit_balance_exhausted",
-    "billing_hard_limit_reached",
-    "usage_limit_reached",
-})
-QUOTA_TYPES = frozenset({"insufficient_quota", "usage_limit_reached"})
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+
+
+# the one definition of a call outcome and of channel windows, shared with cpa_text.py, listen_windows.py and agy_cli.py
+sys.path.insert(0, os.environ.get("MANUAL_LANE_REMOTE_REPO") or os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
+from src.autoslice import provider_failure_class as pfc
 
 
 def _models():
@@ -52,7 +51,6 @@ def _models():
     fallback = os.environ.get("MANUAL_LANE_FALLBACK_MODEL")
     effort, min_tokens = "low", 32768
     try:
-        sys.path.insert(0, os.environ.get("MANUAL_LANE_REMOTE_REPO") or os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
         from src.autoslice.manual_lane.lane_rules import rules
         sec = rules("cpa")
         tp = {}
@@ -68,50 +66,39 @@ def _models():
             else:
                 primary = str(sec.get("vision_model") or sec.get("model") or primary)
         if fallback is None:
-            if pg_on and tp.get("cover_vision_fallback_model"):
+            if pg_on and tp.get("cover_vision_fallback_model") and primary == tp.get("cover_vision_model"):
                 fallback = str(tp["cover_vision_fallback_model"])
             else:
-                fallback = str(sec.get("fallback_model") or "")
+                per = sec.get("fallback_models")      # a primary listed with "" has none (step_io.fallback_model_of)
+                fallback = str((per[primary] if isinstance(per, dict) and primary in per else sec.get("fallback_model")) or "")
         efforts = sec.get("fallback_efforts")
         if isinstance(efforts, dict):
             effort = str(efforts.get("low") or "low")
         min_tokens = int(sec.get("fallback_min_output_tokens") or min_tokens)
     except (ImportError, KeyError, ValueError, OSError):
-        if fallback is None:
-            fallback = "gemini-4-neon"
+        if fallback is None:     # rules unreadable: as lane_rules says (Sol -> Neon, Hydrogen -> Sol), never a dearer one
+            fallback = "gpt-6.2-sol" if primary.startswith("gemini-4-hydrogen") else "gemini-4-neon"
     return primary, (fallback if fallback != primary else ""), effort, min_tokens
 
 
 MODEL, FALLBACK_MODEL, FALLBACK_EFFORT, FALLBACK_MIN_TOKENS = _models()
 
 
+def failure_kind(http, body=b"", seconds=None, text=""):
+    """The kind (provider_failure_class) of one failed vision request: its HTTP status (None: no response), the error body,
+    how long it ran, and what the client said."""
+    return pfc.classify_failure(http, seconds, False, pfc.error_codes(body), text)
+
+
 def _definite_quota_error(raw):
     """Return a short quota reason when `raw` (JSON text/bytes or error dict) is a definite quota refusal, else None."""
-    if isinstance(raw, (bytes, str)):
-        text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
-        try:
-            parsed = json.loads(text)
-        except ValueError:
-            return None
-        err = parsed.get("error", parsed) if isinstance(parsed, dict) else None
-    elif isinstance(raw, dict):
-        err = raw.get("error", raw) if "error" in raw and isinstance(raw.get("error"), dict) else raw
-    else:
-        return None
-    if not isinstance(err, dict):
-        return None
-    if err.get("code") in QUOTA_CODES:
-        return str(err["code"])
-    if err.get("type") in QUOTA_TYPES:
-        return str(err["type"])
-    return None
+    return pfc.definite_refusal_code(pfc.error_codes(raw))
 
 
 def _channel():
     """The host's name and how to tell her in a picture, from the channel profile of the deployed repo (the lane names
     the repo, adapters.remote_python; read in place, the tool's own repo); a nameless host when there is no repo."""
     try:
-        sys.path.insert(0, os.environ.get("MANUAL_LANE_REMOTE_REPO") or os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
         from src.autoslice.manual_lane import channel
         doc = channel.text()
         return channel.HOST, str(doc.get("picture_body_hint") or ""), str(doc.get("picture_face_hint") or "")
@@ -122,7 +109,7 @@ def _channel():
 HOST, BODY_HINT, FACE_HINT = _channel()
 QUESTION = ("这是直播切片的一帧（1920x1080）。画面里是否出现与本段直播内容无关的页面、测试页或界面（例如和直播无关的网页、"
             "测试用的页面标题、系统界面）？如果有，只回答 DIRTY；如果画面干净，只回答 CLEAN。只回答这一个词。")
-BOX_QUESTION = ("这是直播画面（1920x1080 像素）。请给出四类矩形，坐标是整幅画面的像素，格式 [x0,y0,x1,y1]：\n"
+LEGACY_BOX_QUESTION = ("这是直播画面（1920x1080 像素）。请给出四类矩形，坐标是整幅画面的像素，格式 [x0,y0,x1,y1]：\n"
                 "danmaku：画面上每一块叠在直播画面上的界面文字区域：能读出观众文字的（弹幕框、评论列表、礼物栏、SC、点歌单等），"
                 "以及直播间叠加的标题牌、装饰字牌（如 SONG LIST、歌单牌、角落标语）和烧录在画面上的字幕条（哪怕只露出半截字）；"
                 "还有叠在直播画面上的图片小窗和贴图：表情包、漫画格、Q 版贴纸、装饰图（如角落的食物、礼物图）、数据卡片、"
@@ -138,8 +125,6 @@ BOX_QUESTION = ("这是直播画面（1920x1080 像素）。请给出四类矩�
                 "只输出一个 JSON 对象：{\"danmaku\": [[x0,y0,x1,y1]], \"person\": [[x0,y0,x1,y1]], \"face\": [[x0,y0,x1,y1]], "
                 "\"guest\": [[x0,y0,x1,y1]]}；"
                 "找不到的类别写空数组，不要编造。")
-
-
 ACTION_STEP_S = 2.0
 ACTION_CELLS = (5, 4)              # columns, rows of one sheet
 ACTION_CELL_PX = (384, 216)
@@ -149,11 +134,28 @@ ACTION_QUESTION = ("这是一段直播切片按时间顺序抽出的若干帧，
                    "只输出一个 JSON 对象：{\"cell\": 编号, \"what\": \"动作的简短描述\"}；没有这样的格就输出 {\"cell\": null}。")
 ACTION_PICK = ("这几格是同一段直播切片里不同时刻、主播" + HOST + "做出标志性动作的画面，格子左上角是编号。哪一格的动作最完整、"
                "最能一眼认出、最适合当视频封面？只输出一个 JSON 对象：{\"cell\": 编号, \"what\": \"动作的简短描述\"}。")
-FACE_QUESTION = ("这是直播切片的一帧（1920x1080）。画面里能不能看清主播" + HOST + "本人的脸"
+LEGACY_FACE_QUESTION = ("这是直播切片的一帧（1920x1080）。画面里能不能看清主播" + HOST + "本人的脸"
                  + (f"（{FACE_HINT.strip('，')}）" if FACE_HINT else "") + "？镜头只拍到腿、脚、身体别的部分，脸在画面外，"
                  "或者只有角落里很小的头像、图标、表情贴图，都算看不清。看得清就给出她的脸的像素框 [x0,y0,x1,y1]"
                  "（只框眉毛到下巴、两颊之间，不含头发、耳朵、发饰），只输出一个 JSON 对象 {\"face\": [x0,y0,x1,y1]}；"
                  "看不清只输出 {\"face\": null}。")
+HOST_IDENTITY_RULE = (
+    "只认这一刻正在直播的角色模型或镜头中的本人；主播可能在左、右或任意位置。"
+    "画中屏幕、视频、截图、静态立绘、头像和贴纸里的人，即使与主播长得相同或更大，也不是当前主播或嘉宾。"
+    "本人在场时即使脸很小也量她的脸；脸框仅含眉毛到下巴与两颊。"
+)
+FACE_QUESTION = (
+    f"这是 1920x1080 的直播画面，定位主播 {HOST}。{HOST_IDENTITY_RULE}"
+    f"辨认时参考当场名牌和造型（{FACE_HINT.strip('，；。') or '按画面辨认'}）。"
+    '只输出 JSON {"face": [x0,y0,x1,y1]}；未能量脸时输出 {"face": null, "host_state": "..."}，'
+    "host_state 取 HOST_ABSENT（确认本人不在画面）、FACE_HIDDEN（本人在但脸不可见）、HOST_UNVERIFIED（无法辨认）。"
+)
+BOX_QUESTION = (
+    LEGACY_BOX_QUESTION + "\n同一个 JSON 另加 guest_faces：画面里每位其他参与者可见的脸，"
+    "只框眉毛到下巴和两颊；哪怕脸在背景也要列出，看不到脸就给空数组，不要编造。\n" + HOST_IDENTITY_RULE
+    + "主播本人不在时 person 和 face 都给空数组，另写 host_state=HOST_ABSENT；"
+    "本人在但脸不可见写 FACE_HIDDEN；无法辨认写 HOST_UNVERIFIED；能量出本人脸写 HOST_VISIBLE。"
+)
 # 2026-11-25 calibration (84 same-stream pairs of the 11-23..11-25 cover frames, labelled by eye: same expression and
 # pose or not): the 16x16 dHash of each frame's own face box, in 64ths, at most 13 marked 13 of 18 alike pairs and 4 of
 # 21 unlike ones on 11-24/25, and 1 of 12 alike, 0 of 33 unlike on 11-23 (her face small in a corner); the person box's
@@ -162,8 +164,9 @@ SAME_FACE_BITS = 13
 SAME_TIME_S = 15      # the same recording within 15 s: the same moment (the plan's starting point; 2 of 3 such pairs alike)
 FACE_COVERED_FRAC = 0.1
 FAR_FRAMES_MAX = 6
-READING_KEY = (BOX_QUESTION + "\n" + ACTION_QUESTION + "\n" + ACTION_PICK + "\n" + FACE_QUESTION)   # a reading made
-#                                                                     with other questions is not reused
+# Ordinary cached choices can still use the old protocol; only the current key claims the stronger identity read.
+LEGACY_READING_KEY = "\n".join((LEGACY_BOX_QUESTION, ACTION_QUESTION, ACTION_PICK, LEGACY_FACE_QUESTION))
+READING_KEY = "\n".join((BOX_QUESTION, ACTION_QUESTION, ACTION_PICK, FACE_QUESTION))
 
 
 def duration(cut):
@@ -313,41 +316,35 @@ def answered_model():
 
 
 def _load_agy_cli():
-    """agy_cli.py, uploaded next to this tool by the same step; without it the call goes to CPA as before."""
-    try:
-        import agy_cli
-    except ImportError:
-        return None
-    return agy_cli
+    return pfc.load_agy_cli()
 
 
 def _agy_ask(image_b64, question, model, effort, call):
     """`model` through the official `agy` CLI (U600: each model asks Antigravity before CPA), with the same cooldown
-    table and concurrency limit as the other tools; the answer text, or None to go on to CPA with the same model."""
+    table and concurrency limit as the other tools; the answer text, None when Antigravity does not apply, and an
+    exception when it failed or gave nothing: pfc.agy_first, the one order of the channels, goes on to CPA on both."""
     agy = _load_agy_cli()
-    if agy is None or not agy.is_enabled() or agy.map_model(model, effort) is None:
+    if not pfc.agy_usable(agy, model, effort):
         return None
     import tempfile
 
     started = time.monotonic()
-    try:
-        with tempfile.TemporaryDirectory(prefix="pick-frame-agy-") as tmp:
-            path = os.path.join(tmp, "frame.jpg")
-            with open(path, "wb") as fh:
-                fh.write(base64.b64decode(image_b64))
-            text, receipt = agy.ask_vision(question, [(path, 0)], model, effort=effort, timeout=240)
-    except Exception as exc:  # noqa: BLE001 - any agy failure goes on to CPA with the same model
-        print(f"AGY_VISION_FALLBACK_TO_CPA {model}: {str(exc)[:180]}", file=sys.stderr, flush=True)
-        return None
+    with tempfile.TemporaryDirectory(prefix="pick-frame-agy-") as tmp:
+        path = os.path.join(tmp, "frame.jpg")
+        with open(path, "wb") as fh:
+            fh.write(base64.b64decode(image_b64))
+        text, receipt = agy.ask_vision(question, [(path, 0)], model, effort=effort, timeout=240)
     if not str(text or "").strip():
-        print(f"AGY_VISION_FALLBACK_TO_CPA {model}: empty answer", file=sys.stderr, flush=True)
-        return None
+        raise ValueError("empty answer")
     call.update(model=model, effort=effort, rc=0, transport="agy_cli", agy_model=receipt.get("agy_model"),
                 usage=receipt.get("usage") or {}, agy_elapsed_s=round(time.monotonic() - started, 1))
     return str(text).strip()
 
 
-def _send_vision(base, key, model, effort, image_b64, question, max_tokens):
+def _send_vision(base, key, model, effort, image_b64, question, max_tokens, *, route_call=None):
+    window = pfc.channel_window("cpa", model)
+    if window:       # refused earlier: not asked again until the window ends (2026-12-05: 444 repeats of a 403 in an hour)
+        raise RuntimeError(f"CPA_QUOTA_REFUSED: channel window open ({window.get('kind')} {window.get('code') or '-'}), not asked")
     body = {"model": model, "reasoning": {"effort": effort}, "max_output_tokens": max_tokens,
             "input": [{"role": "user", "content": [
                 {"type": "input_text", "text": question},
@@ -355,8 +352,33 @@ def _send_vision(base, key, model, effort, image_b64, question, max_tokens):
     req = urllib.request.Request(f"{base}/responses", data=json.dumps(body).encode(), method="POST", headers={
         "Authorization": f"Bearer {key}", "Content-Type": "application/json",
         "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"})
-    with urllib.request.urlopen(req, timeout=240) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    capture = route_call is not None
+    index, status = 'UNKNOWN', None
+    try:
+        with urllib.request.urlopen(req, timeout=240) as resp:
+            status = getattr(resp, 'status', None)
+            if capture:
+                parts = str(getattr(resp, 'headers', {}).get('X-CPA-TRACE-ID', '')).split('-')
+                if len(parts) >= 3 and re.fullmatch(r'[a-fA-F0-9]{16}', parts[1]):
+                    index = parts[1]
+            payload = json.loads(resp.read().decode("utf-8"))
+        if capture:
+            reported = payload.get('model') if isinstance(payload, dict) else None
+            if not isinstance(reported, str) or not re.fullmatch(r'[A-Za-z0-9_.:/-]{1,128}', reported):
+                reported = 'UNKNOWN'
+            route_call.setdefault('route_attempts', []).append({'model': model, 'auth_index': index,
+                'http_status': status, 'reported_model': reported})
+        return payload
+    except Exception as exc:
+        if capture:
+            if isinstance(exc, urllib.error.HTTPError):
+                status = exc.code
+                parts = str((exc.headers or {}).get('X-CPA-TRACE-ID', '')).split('-')
+                if len(parts) >= 3 and re.fullmatch(r'[a-fA-F0-9]{16}', parts[1]):
+                    index = parts[1]
+            route_call.setdefault('route_attempts', []).append({'model': model, 'auth_index': index,
+                'http_status': status, 'error_type': type(exc).__name__})
+        raise
 
 
 def _extract_complete_text(payload, call):
@@ -374,61 +396,75 @@ def _extract_complete_text(payload, call):
     return text.strip()
 
 
+def primary_failure(exc):
+    """(reason, how the primary failed in Chinese, the exception to raise when there is no fallback model) for a vision
+    request the primary model did not answer.  Any failure moves the call to the fallback model (lane_rules
+    cpa._doc, REQUIREMENTS §8): a definite quota refusal, a non-quota HTTP error, an incomplete or empty answer, a
+    timeout."""
+    if isinstance(exc, urllib.error.HTTPError):
+        body = exc.read()
+        quota = _definite_quota_error(body)
+        kind = failure_kind(exc.code, body)
+        if quota or kind == pfc.BALANCE:
+            pfc.close_channel("cpa", MODEL, pfc.BALANCE if kind == pfc.BALANCE else kind, quota or "")
+            why = f"CPA_QUOTA_REFUSED: HTTP {exc.code} {quota or kind}"
+            return why, "额度不足", RuntimeError(why)
+        again = urllib.error.HTTPError(exc.url, exc.code, exc.msg, exc.hdrs, io.BytesIO(body))
+        return f"HTTP {exc.code} {body[:120].decode('utf-8', 'replace')}", "没答成", again
+    if isinstance(exc, RuntimeError) and str(exc).startswith("CPA_QUOTA_REFUSED"):
+        if not pfc.channel_window("cpa", MODEL):       # a 200 payload that carries a quota refusal: close the channel too
+            pfc.close_channel("cpa", MODEL, pfc.QUOTA, str(exc).rsplit(" ", 1)[-1])
+        return str(exc), "额度不足", exc
+    return f"{type(exc).__name__}: {str(exc)[:160]}", "没答成", exc
+
+
+def fallback_failed(call, first, model, fb_exc):
+    """The exception a vision call raises when its fallback model did not answer either (the call's note says so too).  The
+    failure keeps the fallback's own kind, as step_io._ask_cpa's `reason` does: a cut or unusable answer (ValueError) stays
+    one for the caller, which reads it as before."""
+    if isinstance(fb_exc, urllib.error.HTTPError):
+        fb_body = fb_exc.read()
+        fb_code = _definite_quota_error(fb_body) or f"HTTP {fb_exc.code}"
+        if failure_kind(fb_exc.code, fb_body) == pfc.BALANCE:
+            pfc.close_channel("cpa", model, pfc.BALANCE, _definite_quota_error(fb_body) or "")
+        call["fallback_note"] = f"{first}，改用 {model} 仍失败（{fb_code}）"
+        return RuntimeError(f"CPA_FALLBACK_FAILED: {first}；回退模型 {model} 也不可用（{fb_code}）")
+    fb_why = f"{type(fb_exc).__name__}: {str(fb_exc)[:120]}"
+    call["fallback_note"] = f"{first}，改用 {model} 仍失败（{fb_why}）"
+    kind = ValueError if isinstance(fb_exc, ValueError) else RuntimeError
+    return kind(f"CPA_FALLBACK_FAILED: {first}；回退模型 {model} 也不可用（{fb_why}）")
+
+
 def ask(base, key, image_b64, question, max_tokens=64, kind="clean", t=None):
     call = {"kind": kind, "t": t, "model": MODEL, "effort": "low", "rc": 1}
     CALLS.append(call)
+    route_args = {'route_call': call} if os.environ.get('MANUAL_LANE_SUBTITLE_HYBRID') == '1' else {}
     started = time.monotonic()
-    quota_reason = None
-    try:
-        text = _agy_ask(image_b64, question, MODEL, "low", call)
-        if text is not None:
-            return text
-        try:
-            prim_tokens = max(max_tokens, FALLBACK_MIN_TOKENS) if "gemini" in MODEL.lower() else max_tokens
-            payload = _send_vision(base, key, MODEL, "low", image_b64, question, prim_tokens)
-            quota = _definite_quota_error(payload.get("error")) if isinstance(payload, dict) else None
+
+    def ask_model(model, effort, is_fallback):
+        """One model's channels in the one order (pfc.agy_first): Antigravity, then CPA with the same model."""
+        def cpa_leg():
+            payload = _send_vision(base, key, model, effort, image_b64, question,
+                                   max(max_tokens, FALLBACK_MIN_TOKENS) if "gemini" in model.lower() else max_tokens, **route_args)
+            quota = None if is_fallback else _definite_quota_error(payload.get("error")) if isinstance(payload, dict) else None
             if quota:
-                quota_reason = f"200 {quota}"
-            else:
-                text = _extract_complete_text(payload, call)
-                call["rc"] = 0
-                return text
-        except urllib.error.HTTPError as exc:
-            err_bytes = exc.read()
-            quota = _definite_quota_error(err_bytes)
-            if not quota:
-                raise urllib.error.HTTPError(exc.url, exc.code, exc.msg, exc.hdrs, io.BytesIO(err_bytes)) from None
-            quota_reason = f"HTTP {exc.code} {quota}"
-        if not FALLBACK_MODEL or FALLBACK_MODEL == MODEL:
-            raise RuntimeError(f"CPA_QUOTA_REFUSED: {quota_reason}")
-        orig_model = MODEL
-        call["model"] = FALLBACK_MODEL
-        call["effort"] = FALLBACK_EFFORT
-        call["fallback_from"] = orig_model
-        call["fallback_reason"] = f"CPA_QUOTA_REFUSED: {quota_reason}"
-        text = _agy_ask(image_b64, question, FALLBACK_MODEL, FALLBACK_EFFORT, call)
-        if text is not None:
-            call["fallback_note"] = f"原模型 {orig_model} 额度不足（{quota_reason}），改用 {FALLBACK_MODEL}"
+                raise RuntimeError(f"CPA_QUOTA_REFUSED: 200 {quota}")
+            text = _extract_complete_text(payload, call)
+            call["rc"] = 0
             return text
-        try:
-            fb_payload = _send_vision(base, key, FALLBACK_MODEL, FALLBACK_EFFORT, image_b64, question,
-                                      max(max_tokens, FALLBACK_MIN_TOKENS))
-            text = _extract_complete_text(fb_payload, call)
-        except urllib.error.HTTPError as fb_exc:
-            fb_body = fb_exc.read()
-            fb_code = _definite_quota_error(fb_body) or f"HTTP {fb_exc.code}"
-            call["fallback_note"] = f"原模型 {orig_model} 额度不足（{quota_reason}），改用 {FALLBACK_MODEL} 仍失败（{fb_code}）"
-            raise RuntimeError(
-                f"CPA_FALLBACK_FAILED: 原模型 {orig_model} 额度不足（{quota_reason}）；回退模型 {FALLBACK_MODEL} 也不可用（{fb_code}）"
-            ) from fb_exc
-        except Exception as fb_exc:
-            fb_why = f"{type(fb_exc).__name__}: {str(fb_exc)[:120]}"
-            call["fallback_note"] = f"原模型 {orig_model} 额度不足（{quota_reason}），改用 {FALLBACK_MODEL} 仍失败（{fb_why}）"
-            raise RuntimeError(
-                f"CPA_FALLBACK_FAILED: 原模型 {orig_model} 额度不足（{quota_reason}）；回退模型 {FALLBACK_MODEL} 也不可用（{fb_why}）"
-            ) from fb_exc
-        call["fallback_note"] = f"原模型 {orig_model} 额度不足（{quota_reason}），改用 {FALLBACK_MODEL}"
-        call["rc"] = 0
+        return pfc.agy_first(lambda: _agy_ask(image_b64, question, model, effort, call), cpa_leg, label=model,
+                             tag="AGY_VISION_FALLBACK_TO_CPA")
+
+    def before_fallback(reason, first):
+        call.update(model=FALLBACK_MODEL, effort=FALLBACK_EFFORT, fallback_from=MODEL, fallback_reason=reason)
+
+    try:
+        text, first = pfc.ask_with_fallback(
+            MODEL, FALLBACK_MODEL, lambda model, fb: ask_model(model, FALLBACK_EFFORT if fb else "low", fb),
+            primary_failure=primary_failure, before_fallback=before_fallback,
+            fallback_failure=lambda first, exc: fallback_failed(call, first, FALLBACK_MODEL, exc))
+        if first:
+            call["fallback_note"] = f"{first}，改用 {FALLBACK_MODEL}"
         return text
     finally:
         call["elapsed_s"] = round(time.monotonic() - started, 1)
@@ -465,16 +501,22 @@ def repeat_of(t, dhash, avoid):
 
 
 def read_face(text):
+    box = (read_object(text) or {}).get("face")
+    if (isinstance(box, list) and len(box) == 4
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in box)):
+        x0, y0, x1, y1 = box
+        if 0 <= x0 < x1 <= BOX_VIEW_W and 0 <= y0 < y1 <= BOX_VIEW_H:
+            return to_source_box([int(v) for v in box])
+    return None
+
+
+def read_object(text):
     match = re.search(r"\{.*\}", text, re.DOTALL)
     try:
-        box = json.loads(match.group(0)).get("face") if match else None
-    except (ValueError, AttributeError):
+        raw = json.loads(match.group(0)) if match else None
+    except ValueError:
         return None
-    if isinstance(box, list) and len(box) == 4 and all(isinstance(v, (int, float)) for v in box):
-        x0, y0, x1, y1 = (int(v) for v in box)
-        if 0 <= x0 < x1 <= 1920 and 0 <= y0 < y1 <= 1080:
-            return [x0, y0, x1, y1]
-    return None
+    return raw if isinstance(raw, dict) else None
 
 
 def read_boxes(text, frame_size=(BOX_VIEW_W, BOX_VIEW_H)):
@@ -483,18 +525,14 @@ def read_boxes(text, frame_size=(BOX_VIEW_W, BOX_VIEW_H)):
     Strict keys (`person`, `guest`): missing key, null, non-list, or any invalid/out-of-frame box yields `None`
     so callers keep unknown distinct from an explicit empty `[]`.
     """
-    match = re.search(r"\{.*\}", text, re.DOTALL)
-    if not match:
-        return None
-    try:
-        raw = json.loads(match.group(0))
-    except ValueError:
-        return None
-    if not isinstance(raw, dict):
+    raw = read_object(text)
+    if raw is None:
         return None
     src_w, src_h = frame_size
     out = {}
-    for key in ("person", "guest"):
+    for key in ("person", "guest", "guest_faces"):
+        if key == "guest_faces" and key not in raw:
+            continue                 # old cached readings remain valid but do not prove guest-face coverage
         val = raw.get(key)
         if not isinstance(val, list):
             out[key] = None
@@ -536,12 +574,16 @@ def look_at_face(row, path, image, t, base_url, key, avoid):
     """(her face box, its hash) when the frame at `t` shows her face, else None; the row records the answer and whether
     the frame repeats a cover of this stream."""
     try:                     # 1645880 (2026-11-15): the cover line fell where the camera showed only her shoes
-        face = read_face(ask(base_url, key, image, FACE_QUESTION, max_tokens=80, kind="face", t=t))
+        text = ask(base_url, key, image, FACE_QUESTION, max_tokens=80, kind="face", t=t)
+        state = missing_host_state(text)
+        face = read_face(text) if state == "HOST_UNVERIFIED" else None
     except (urllib.error.URLError, OSError, ValueError) as exc:
         row["face"] = f"ERROR {type(exc).__name__}"
         return None
     row["face"] = "FACE" if face else "NOFACE"
     if not face:
+        if state != "HOST_UNVERIFIED":
+            row["host_state"] = state
         return None
     try:
         dhash = face_hash(path, face)
@@ -549,6 +591,79 @@ def look_at_face(row, path, image, t, base_url, key, avoid):
         dhash, row["dhash_error"] = None, type(exc).__name__
     row.update(face_box=face, repeat=repeat_of(t, dhash, avoid))
     return face, dhash
+
+
+def missing_host_state(text):
+    state = (read_object(text) or {}).get("host_state")
+    if state in ("HOST_ABSENT", "FACE_HIDDEN"):
+        return state
+    return "HOST_UNVERIFIED"
+
+
+def look_at_clean(cut, path, t, base_url, key):
+    try:
+        image = extract(cut, t, path)
+        text = ask(base_url, key, image, QUESTION, kind="clean", t=t)
+    except (subprocess.CalledProcessError, urllib.error.URLError, OSError, ValueError) as exc:
+        return {"t": t, "verdict": "ERROR", "text": type(exc).__name__}, None
+    verdict = "CLEAN" if "CLEAN" in text.upper() and "DIRTY" not in text.upper() else "NOT_CLEAN"
+    return {"t": t, "verdict": verdict, "text": text[:40]}, image
+
+
+def look_at_boxes(image, t, base_url, key, frame_size):
+    try:
+        text = ask(base_url, key, image, BOX_QUESTION, max_tokens=400, kind="boxes", t=t)
+    except (urllib.error.URLError, OSError, ValueError):
+        return None, "HOST_UNVERIFIED"
+    boxes = read_boxes(text, frame_size)
+    state = missing_host_state(text)
+    if boxes is not None and state in ("HOST_ABSENT", "FACE_HIDDEN"):
+        boxes["face"] = []
+        if state == "HOST_ABSENT":
+            boxes["person"] = []
+    return boxes, state
+
+
+def host_face(boxes):
+    faces = (boxes or {}).get("face") or []
+    return faces[0] if len(faces) == 1 else None
+
+def face_height_frac(face, frame_size):
+    return (face[3] - face[1]) / frame_size[1] if face else None
+
+def source_face_floor():
+    from src.autoslice.manual_lane.lane_rules import rules
+
+    return rules("cover")["face_floor_frac"]
+
+def search_host_face(cut, frame_dir, times, checked, chosen, base, boxes, frame_size, base_url, key, avoid,
+                     *, has_guests):
+    from cover_host_frame_search import search_host_face as search
+
+    return search(cut, frame_dir, times, checked, chosen, base, boxes, frame_size, base_url, key, avoid,
+                  has_guests=has_guests, ops=globals())
+
+
+def host_search_receipt(receipt, chosen, boxes, checked, frame_size):
+    """Bind the search to the selected frame and expose source-pixel evidence without changing legacy row geometry."""
+    face = host_face(boxes)
+    receipt.update(selected_t=chosen, face_box=face, face_height_frac=face_height_frac(face, frame_size))
+    receipt["candidates"] = []
+    for row in checked:
+        t = row["t"]
+        if t == chosen:
+            candidate_face = face
+        elif t == receipt["start_t"]:
+            candidate_face = receipt.get("start_face_box")
+        else:
+            candidate_face = to_source_box(row.get("face_box"), *frame_size)
+        receipt["candidates"].append({
+            "t": t, "verdict": row["verdict"],
+            "host_state": row.get("host_state") or ("HOST_VISIBLE" if candidate_face else None),
+            "face_box": candidate_face, "face_height_frac": face_height_frac(candidate_face, frame_size),
+            "repeat": row.get("repeat"), "face_covered": row.get("face_covered"), "skipped": row.get("host_search_skip"),
+        })
+    return receipt
 
 
 def fallback(first_repeat, first_clean, image):
@@ -577,11 +692,7 @@ def main(argv):
             buf = io.BytesIO()
             rgb.save(buf, format="JPEG", quality=88)
         image_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-        try:
-            boxes = read_boxes(ask(base_url, key, image_b64, BOX_QUESTION, max_tokens=400, kind="boxes"),
-                               frame_size=frame_size)
-        except (urllib.error.URLError, OSError, ValueError):
-            boxes = None
+        boxes, _ = look_at_boxes(image_b64, None, base_url, key, frame_size)
         with open(out_json, "w", encoding="utf-8") as fh:
             json.dump({"boxes": boxes, "frame_size": list(frame_size), "calls": CALLS,
                        "question": BOX_QUESTION, "model": answered_model()},
@@ -615,16 +726,9 @@ def main(argv):
     base = {}                    # the chosen frame's face and its hash (the next covers of the stream avoid it)
     for index, t in enumerate(times):
         path = os.path.join(frame_dir, f"frame-{index}.jpg")
-        try:
-            image = extract(cut, t, path)
-            text = ask(base_url, key, image, QUESTION, kind="clean", t=t)
-        except (subprocess.CalledProcessError, urllib.error.URLError, OSError, ValueError) as exc:
-            checked.append({"t": t, "verdict": "ERROR", "text": type(exc).__name__})
-            continue
-        verdict = "CLEAN" if "CLEAN" in text.upper() and "DIRTY" not in text.upper() else "NOT_CLEAN"
-        row = {"t": t, "verdict": verdict, "text": text[:40]}
+        row, image = look_at_clean(cut, path, t, base_url, key)
         checked.append(row)
-        if verdict != "CLEAN":
+        if row["verdict"] != "CLEAN":
             continue
         first_clean = first_clean or (t, image)
         if action.get("t") is not None and abs(t - action["t"]) < 0.01:
@@ -641,13 +745,21 @@ def main(argv):
             first_repeat = first_repeat or (t, image, *seen)
     if chosen is None:
         chosen, base, image = fallback(first_repeat, first_clean, image)
+    extra, host_search = {}, None
     if chosen is not None:
-        try:
-            boxes = read_boxes(ask(base_url, key, image, BOX_QUESTION, max_tokens=400, kind="boxes", t=chosen),
-                               frame_size=frame_size)
-        except (urllib.error.URLError, OSError, ValueError):
-            boxes = None
-    extra = {}
+        on_action = action.get("t") is not None and abs(chosen - action["t"]) < 0.01
+        boxes, state = look_at_boxes(image, chosen, base_url, key, frame_size)
+        start_face = host_face(boxes)
+        if start_face and face_height_frac(start_face, frame_size) < source_face_floor():
+            chosen, base, boxes, host_search = search_host_face(
+                cut, frame_dir, times, checked, chosen, base, boxes, frame_size, base_url, key, avoid,
+                has_guests=far_times is not None,
+            )
+            host_search["start_face_box"] = start_face
+        elif not on_action and not base.get("face") and not start_face:
+            reason = {"HOST_ABSENT": "NO_LIVE_HOST_IN_SELECTED_FRAME", "FACE_HIDDEN": "LIVE_HOST_FACE_HIDDEN"}
+            host_search = {"searched": True, "start_t": chosen, "found": None, "status": state,
+                           "reason": reason.get(state, "NO_CONFIRMED_SOURCE_FACE")}
     if far_times is not None:
         extra["far_times"] = far_times
         if chosen is not None:
@@ -676,11 +788,7 @@ def main(argv):
                     seen = look_at_face(row, path, far_image, t, base_url, key, avoid)
                     if not seen or (row["repeat"] and far_repeat is not None):
                         continue
-                    try:
-                        far_boxes = read_boxes(ask(base_url, key, far_image, BOX_QUESTION, max_tokens=400, kind="boxes", t=t),
-                                               frame_size=frame_size)
-                    except (urllib.error.URLError, OSError, ValueError):
-                        far_boxes = None
+                    far_boxes, _ = look_at_boxes(far_image, t, base_url, key, frame_size)
                     row["face_covered"] = face_covered(far_boxes)
                     if row["face_covered"] is False and row["repeat"]:
                         far_repeat = (t, seen, far_boxes)     # as the near frames' repeat_forced: better than a covered face
@@ -692,6 +800,8 @@ def main(argv):
                     t, seen, boxes = far_repeat
                     chosen, base = t, {"t": t, "face": seen[0], "dhash": seen[1], "repeat_forced": True}
                     search["found"], search["repeat_forced"] = t, True
+    if host_search is not None:
+        extra["host_face_search"] = host_search_receipt(host_search, chosen, boxes, checked, frame_size)
     with open(out_json, "w", encoding="utf-8") as fh:
         json.dump({"chosen": chosen, "checked": checked, "boxes": boxes, "frame_size": list(frame_size),
                    "calls": CALLS, "times": asked, "question": READING_KEY,

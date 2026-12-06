@@ -16,6 +16,7 @@ from src.autoslice.upload_tag_policy import apply_tag_policy
 
 from . import revision_authority
 from .adapters import remote_python, root_script
+from .input_guard import optional_json
 from .runner import Ctx, StepOutcome
 from .step_io import REMOTE_TOOLS, _fail, _local, _run_remote
 
@@ -31,12 +32,8 @@ def _proper_noun_tags(data: dict[str, Any]) -> list[str]:
 
 
 def _prior_proper_noun_tags(path: Path) -> list[str]:
-    if not path.is_file():
-        return []
-    try:
-        old = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+    """Which kept tags the earlier run marked as proper nouns; a file there but unreadable stops, never "none were"."""
+    old = optional_json(path, f"上一轮的标签记录 {path.name}（哪些保留标签是专名）")
     return _proper_noun_tags(old) if isinstance(old, dict) else []
 
 
@@ -127,8 +124,8 @@ def step7_tags(ctx: Ctx) -> StepOutcome:
     try:
         online = revision_authority.online_tags(ctx)
     except (OSError, ValueError, KeyError, RuntimeError) as exc:
-        return _fail("ONLINE_TAGS_UNREADABLE", f"{ctx.state.data['clip']['cid']} 是已发布稿件的后继片，读不到线上那一版的标签，"
-                     f"不重新生成：{type(exc).__name__}: {exc!s:.600}")
+        return _fail("ONLINE_TAGS_UNREADABLE", f"{ctx.state.data['clip']['cid']} 是后继片（_trim/_rN），要读发布登记才知道底稿是否已发布、线上标签是什么；"
+                     f"登记读不到，不重新生成：{type(exc).__name__}: {exc!s:.2600}")
     if online is not None:
         return _keep_online_tags(ctx, online)
     reviewed = ctx.state.data.get("reviewed_tags")

@@ -86,6 +86,6 @@ def observed(task: Path | None) -> str:
     return "\n".join([OBSERVED_HEAD, *rows]) if rows else ""
 
 
-def for_subtitles(task: Path | None = None) -> str:
-    """The block the subtitle agent reads (step 3)."""
-    return "\n".join(filter(None, [SUBTITLE_NOTE, spoken(), observed(task)]))
+def for_subtitles(task: Path | None = None, seen: str | None = None) -> str:
+    """The block the subtitle agent reads (step 3).  `seen`: the `observed` block a run that started earlier read."""
+    return "\n".join(filter(None, [SUBTITLE_NOTE, spoken(), observed(task) if seen is None else seen]))

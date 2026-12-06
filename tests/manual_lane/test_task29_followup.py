@@ -13,6 +13,7 @@ from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane import suspicion
 from src.autoslice.manual_lane.adapters import RemoteResult
 from src.autoslice.manual_lane.step3_evidence import whole_witnesses
+from src.autoslice.manual_lane.layout import layout
 
 
 # ----- ruling 1: the production defaults stay those of ed5428bb1 (TASK-11) --------------------------------------------
@@ -109,7 +110,7 @@ def _pred(uid, host):
 
 def _mid_review(tmp_path):
     """A two-person clip without MOSS/MAI clusters: v8 alone, cue 2 at host probability 0.55 (the mid band)."""
-    workdir = f"{si.SPEAKER_V8_ROOT}/clip"
+    workdir = f"{layout().speaker_v8_root}/clip"
 
     def script(name, body, remote):
         if name == "s4-speaker-v8":
@@ -154,3 +155,7 @@ def test_short_or_common_english_letters_are_no_unknown_name():
     assert name_match.unknown_latin("ok OK no get S my oh B站", names) == []
     assert name_match.unknown_latin("这就是PUA吧，OK", names) == ["PUA"]
     assert name_match.detection_reasons("好的 ok 我 get 了", names, cfg) == []
+    # REQUIREMENTS §6: a lower-case word that is clearly romaji is Japanese, no doubt; a letter string still is one
+    assert name_match.unknown_latin("这个好kimo又kawaii啊", names) == []
+    assert name_match.unknown_latin("这个好xqzt啊 Kaya", names) == ["Kaya", "xqzt"]
+    assert name_match.detection_reasons("这个好kimo啊", names, cfg) == []

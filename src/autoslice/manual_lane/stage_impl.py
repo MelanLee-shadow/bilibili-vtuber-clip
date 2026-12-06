@@ -104,7 +104,6 @@ from .step4_speaker import (
     PERSONA as PERSONA,
     SPEAKER_CLUSTER_SCRIPT as SPEAKER_CLUSTER_SCRIPT,
     SPEAKER_V8_ENV as SPEAKER_V8_ENV,
-    SPEAKER_V8_ROOT as SPEAKER_V8_ROOT,
     SPEAKER_V8_SCRIPT as SPEAKER_V8_SCRIPT,
     _reviewer_speaker_rows as _reviewer_speaker_rows,
     _label_host_lines as _label_host_lines,

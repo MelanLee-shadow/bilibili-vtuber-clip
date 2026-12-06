@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonValue
+    from src.autoslice.base.cpa_gemini_client import JsonValue
 
     from .cover_guests import CoverRoster
     from .cover_thumb import ThumbVerdict
@@ -62,6 +62,7 @@ class FrameDocument(TypedDict, total=False):
     reused: bool
     calls: list[FrameCall]
     checked: list[FrameCall]
+    host_face_search: dict[str, JsonValue]
     avoid: BaseAvoid
     base: dict[str, JsonValue]  # the chosen frame: t, face, dhash (repeat_forced when every frame repeated a cover)
 
@@ -140,6 +141,7 @@ class Generation(TypedDict, total=False):
 
 
 class CoverCandidate(TypedDict, total=False):
+    spec: dict[str, JsonValue]
     id: str
     route: str
     status: str
@@ -158,12 +160,15 @@ class CoverCandidate(TypedDict, total=False):
     guests_on_cover: list[dict[str, JsonValue]]       # the pack's guests the tool put on this candidate (cover_pack_guests.py)
     guest_assets_dropped: list[dict[str, str]]        # pack pictures the media host could not use: name, why, code, src
     face_method: JsonValue
+    host_face_origin: str
+    host_face_reason: str
     final_path: str
     score: CoverScore
     generation: dict[str, Generation]
     face_status: str                 # MEASURED | UNMEASURED (cover_pick.face_view)
     face_source: str | None
     face_px: int | None
+    host_face_px: int | None
     face_frac: float | None
     punch_ink_h: int | None
     pixel_audit: dict[str, JsonValue] | None     # local glyph/mask/background replay; not portable-package acceptance
@@ -290,6 +295,7 @@ class CoverPlan(TypedDict, total=False):
     brief: CoverBrief
     layout_target: str | None
     layout_accept_soft: bool
+    locate_missing_guest_faces: bool
     rotation: CoverRotation
     peers: CoverPeers
     action_frame: CoverAction | None   # the cover frame is the host's signature move (step6_cover.chosen_action)

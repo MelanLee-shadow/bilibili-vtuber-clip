@@ -15,7 +15,8 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
-from . import channel
+from .. import provider_failure_class as pfc
+from . import channel, suspend
 from . import text_overlap
 from . import (
     evidence_attach,
@@ -31,6 +32,7 @@ from . import session_events
 from .chat_archive import session_chat
 from . import voices
 from .step_io import REMOTE_TOOLS, _clip, _local, _run_remote
+from .subtitle_models import LANE_STEP
 
 if TYPE_CHECKING:
     from src.autoslice.cpa_gemini_client import JsonValue
@@ -48,6 +50,7 @@ class ListeningModel(TypedDict):
     name: str
     slug: str
     then: NotRequired[list[str]]
+    off: NotRequired[bool]     # the level is switched off (lane_rules listening.off_levels): listen_windows asks nothing for it
 
 
 class ListeningLine(TypedDict, total=False):
@@ -65,8 +68,12 @@ class ListeningRecord(TypedDict, total=False):
 
 
 def _level(slug: str) -> ListeningModel:
-    first, *then = rules("listening")["models"][slug]
-    return {"name": first, "slug": slug, "then": then} if then else {"name": first, "slug": slug}
+    listening = rules("listening")
+    first, *then = listening["models"][slug]
+    level: ListeningModel = {"name": first, "slug": slug, "then": then} if then else {"name": first, "slug": slug}
+    if slug in listening.get("off_levels", []):      # the one place that says which levels are off
+        level["off"] = True
+    return level
 
 
 LISTEN_MODELS: tuple[ListeningModel, ...] = (_level("38m"), _level("argon"))
@@ -225,35 +232,34 @@ def _parse_listen_counts(stdout: str) -> dict[str, int]:
     return {}
 
 
-QUOTA_WAITS = 4            # times a listening pass waits out a provider rate limit before its windows are left unheard
-QUOTA_WAIT_MAX_S = 1800.0
-_sleep = time.sleep
-
-
 def _listen_pass(ctx: Ctx, label: str, windows: Sequence[ListeningWindow],
                  models: Sequence[ListeningModel], *, prompt: str = "listen_blind.md",
                  stats: dict[str, int] | None = None, prepared: bool = False,
-                 one_attempt: bool = False,
+                 one_attempt: bool = False, defer_pending: bool = False,
                  on_quota_wait: Callable[[float, int], None] | None = None) -> list[ListeningRecord] | None:
-    """A remote listening pass whose rate-limited windows are waited out and heard again (维护者: 429 就等): while some
-    window of the pass came back QUOTA, wait until the tool's retry time and run the pass again (answered windows are
-    reused), at most QUOTA_WAITS times.  Without this one 429 left every later window of the clip unheard for the
-    tool's whole wait and the step went on without the evidence.  `on_quota_wait(seconds, windows waiting)` is told
-    before each wait.  With MANUAL_LANE_REUSE_ONLY no model is called and nothing is waited for."""
+    """A remote listening pass.  A window the model did not answer for now -- QUOTA (a 429 or a spent balance: the tool's
+    retry_at) or PENDING (待听: no answer, listen_windows STALL / PENDING; not waited for when `defer_pending`, the subtitle
+    agent goes on with its other work and waits only at its final) -- is not slept on: the step is SUSPENDED (suspend.py,
+    StepSuspended) until the earliest retry time, the round goes on with the other clips, and a later round runs the step
+    again; answered windows are reused by their key.  After a live day of that (suspend.expired) the pass returns the records
+    as they are and the windows count as unheard (听音缺失).  `on_quota_wait(seconds, windows waiting)` is told before the
+    step is suspended.  With MANUAL_LANE_REUSE_ONLY no model is called and nothing is waited for."""
     records = _listen_once(ctx, label, windows, models, prompt=prompt, stats=stats, prepared=prepared,
                            one_attempt=one_attempt)
-    for _ in range(0 if os.environ.get("MANUAL_LANE_REUSE_ONLY") == "1" else QUOTA_WAITS):
-        waiting = [r for r in records or [] if r.get("status") == "QUOTA"]
-        if not waiting:
-            break
-        latest = max(float(r.get("retry_at") or 0) for r in waiting)
-        pause = min(max(latest - time.time(), 5.0), QUOTA_WAIT_MAX_S) + 2
-        if on_quota_wait is not None:
-            on_quota_wait(pause, len(waiting))
-        _sleep(pause)
-        records = _listen_once(ctx, label, windows, models, prompt=prompt, stats=stats, prepared=True,
-                               one_attempt=one_attempt)
-    return records
+    if os.environ.get("MANUAL_LANE_REUSE_ONLY") == "1":
+        return records
+    quota = [r for r in records or [] if r.get("status") == "QUOTA"]
+    pending = [] if defer_pending else [r for r in records or [] if r.get("status") == "PENDING"]
+    waiting = quota + pending
+    step = LANE_STEP.get()
+    if not waiting or (step is not None and suspend.expired(ctx.state, step)):
+        return records
+    latest = min(float(r.get("retry_at") or 0) for r in waiting)
+    if on_quota_wait is not None:
+        on_quota_wait(max(latest - time.time(), 0.0), len(waiting))
+    raise suspend.StepSuspended(pfc.QUOTA if quota else pfc.STALL,
+                                f"listening pass {label}: {len(waiting)} windows not heard ({models[0]['name']})",
+                                not_before=latest if latest > time.time() else None)
 
 
 def _listen_once(ctx: Ctx, label: str, windows: Sequence[ListeningWindow],
@@ -292,7 +298,8 @@ def _listen_once(ctx: Ctx, label: str, windows: Sequence[ListeningWindow],
     res = _run_remote(ctx, f"s3-listen-{label}", body, timeout=5400)
     counts = _parse_listen_counts(res.stdout)
     this_pass = {"requested": len(windows) * len(models), "reused": counts.get("reused", 0),
-                 "new": sum(counts.get(k, 0) for k in ("OK", "ERROR", "QUOTA", "UNAVAILABLE")), **counts}
+                 "new": sum(counts.get(k, 0) for k in ("OK", "ERROR", "QUOTA", "UNAVAILABLE", "STALL", "PENDING")),
+                 **counts}
     (LAST_LISTEN_STATS if stats is None else stats).clear()
     (LAST_LISTEN_STATS if stats is None else stats).update(this_pass)
     if res.rc != 0 or "LISTEN_DONE" not in res.stdout:

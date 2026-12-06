@@ -4,7 +4,7 @@ Only doubts that are UNRESOLVED and affect meaning enter the queue.  Each item c
 clip's cut.mp4 (cut on OCI3, fetched as a small file), the current subtitle, three cues either side, every
 source's reading, and candidate texts.  The page is one static index.html: audio is muted and never autoplays.
 
-The export keeps the family of live-20261030-pilot/review: {"labels": {...}, "exported_at", "cues_version"}.
+The export keeps the family of live-24160717-pilot/review: {"labels": {...}, "exported_at", "cues_version"}.
 Keys are "<cid>:<doubt_id>" because doubt ids are only unique within a clip.  Import validates every label
 against the clip's doubts.json (cue id and current text) and writes nothing unless all labels are valid.
 Stage 3 re-checks the anchors before using a label, so a renumbered cue fails closed.

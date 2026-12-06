@@ -9,12 +9,10 @@ import re
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
-from src.autoslice.cover_image_models import (
-    PRIMARY_MODEL as _COVER_PRIMARY_MODEL,
-    COMPATIBILITY_MODEL as _COVER_COMPATIBILITY_MODEL,
-)
+from src.autoslice.cover_image_models import DEFAULT_CANDIDATES as _COVER_DEFAULT_CANDIDATES, PRIMARY_MODEL as _COVER_PRIMARY_MODEL
 from src.autoslice.provider_slots import provider_transport
 from src.autoslice.cpa_image_edit import perform_image_edit
+from src.autoslice.cover_profile_assets import CHANNEL_PROFILE, ROOT  # noqa: F401
 from src.autoslice.cover_canvas import _COVER_CANVAS, _COVER_REQUEST_SIZE
 
 
@@ -28,7 +26,7 @@ def _cpa_image_model_candidates() -> tuple[str, ...]:
     if not preferred:
         preferred = _COVER_PRIMARY_MODEL
     if preferred == _COVER_PRIMARY_MODEL:
-        return (_COVER_PRIMARY_MODEL, _COVER_COMPATIBILITY_MODEL)
+        return _COVER_DEFAULT_CANDIDATES      # the one chain, defined in cover_image_models
     return (preferred,)
 
 

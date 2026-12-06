@@ -1,7 +1,7 @@
 {
  "name": "kuaile_shouzhang_v01",
  "provenance": {
-  "receipt": "kl/song_repair/agy_audio_lrc/variant-01/seededsong_120000_349590-u_xnyv1_/alignment.canonical.json",
+  "receipt": "kl/song_repair/agy_audio_lrc/variant-01/seededsong_020000_349590-u_xnyv1_/alignment.canonical.json",
   "canonical_sha256": "f1f2f6ffebb799fa51f42cad64b8a04b3f7b8bd21183858fa12003b21c3788d6",
   "lrc_sha256": "b512c54ff62d6d9ef347296d39cf1cbcd1103e82cbbd0195813982b7b940e195",
   "derivation": "real clocks/heard pattern/host speech; lyric text replaced by placeholders shared across this song's LRC variants; metadata rows verbatim",
@@ -833,7 +833,7 @@
    "live_end_ms": 350000,
    "live_start_ms": 345000,
    "lrc_index": 55,
-   "lrc_time_ms": 224710,
+   "lrc_time_ms": 791659,
    "lyric_vocal_subject": "LIDOUSHA",
    "other_singer_or_harmony_audible": false,
    "recorded_or_playback_vocal_audible": false,

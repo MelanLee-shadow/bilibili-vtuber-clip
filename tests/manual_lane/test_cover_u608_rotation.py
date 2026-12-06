@@ -1,8 +1,6 @@
-"""U608: a composition is planned before its text; a forced repeat is a failure."""
+"""U608: plan a composition before its text, ranking recent layouts behind alternatives."""
 
 from pathlib import Path
-
-import pytest
 
 from src.autoslice import cover_layout_rotation as rotation
 
@@ -19,7 +17,7 @@ def _facts(lines, **extra):
             "fans_emote": False, "watching": False, **extra}
 
 
-def test_forced_repeat_after_side_refusal_is_failure():
+def test_recent_layout_after_side_refusal_is_still_available():
     table = _table("side-left", "top-two")
 
     def attempt(template):
@@ -27,8 +25,8 @@ def test_forced_repeat_after_side_refusal_is_failure():
             raise rotation.TemplateRefused("RENDER_REFUSED: 最多 58px（下限 120px）")
         return {"punch": 200}
 
-    with pytest.raises(rotation.TemplateRefused, match="RECENT_REPEAT_FORCED"):
-        rotation.select(table, _facts(["小李当小不可以吗"]), attempt=attempt, history=["top-two"])
+    _, selection = rotation.select(table, _facts(["小李当小不可以吗"]), attempt=attempt, history=["top-two"])
+    assert selection["template_id"] == "top-two" and selection["rotation_tier"] == 2
 
 
 def test_planning_does_not_exclude_diagonal_or_column_for_unwritten_text():

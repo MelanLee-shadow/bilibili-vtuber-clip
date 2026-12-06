@@ -19,8 +19,7 @@ from collections.abc import Callable, Sequence
 from functools import partial
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
-from src.autoslice.title_editorial_method import AuthorityError
-from src.autoslice.channel_envelope import parse_talk_title
+from src.autoslice.profile.channel_envelope import parse_talk_title
 
 from . import cover_import, normalize, owner_edits, subtitle_track, title_verdicts
 from .runner import Ctx
@@ -65,7 +64,8 @@ def subtitle_edits(fixes: Sequence[ReviewFix | None], track: Sequence[subtitle_t
             skipped.append(f"subtitle fix not applied (no such cue or empty text): {fix!r}"[:160])
             continue
         if subtitle_track.plain_text(track[n - 1]["text"]) != text:
-            edited[n] = cast(subtitle_track.TrackCue, dict(track[n - 1], text=text))
+            asked = (fix or {}).get("noun_questions")          # the names it wrote that are not the graph's (noun_review settles them)
+            edited[n] = cast(subtitle_track.TrackCue, dict(track[n - 1], text=text, **({"noun_questions": asked} if isinstance(asked, list) else {})))
         else:
             edited.pop(n, None)   # a later valid choice of the current text cancels an earlier proposed edit
     return edited
@@ -74,13 +74,9 @@ def subtitle_edits(fixes: Sequence[ReviewFix | None], track: Sequence[subtitle_t
 def _title_picked(ctx: Ctx, skipped: list[str]) -> bool:
     """Whether the owner picked this clip's title body, or asked for a new title and named the draw it is written from
     (step 6's lookups: the review rewrote the 1305990 retitle back to the draw he had said was not the point,
-).  An asset that cannot be read counts as no pick, and the reason goes to `skipped` (PROCESS)."""
-    try:
-        verdicts, cid = title_verdicts.load_verdicts(), str(ctx.state.data["clip"].get("cid") or "")
-        return verdicts.approved(cid) is not None or verdicts.retitle(cid) is not None
-    except (AuthorityError, OSError) as exc:
-        skipped.append(f"选定标题资产读不到，按没有选定标题处理：{exc}"[:200])
-        return False
+).  An asset that cannot be read stops the step (title_verdicts.required), never "no pick"."""
+    verdicts, cid = title_verdicts.required(), str(ctx.state.data["clip"].get("cid") or "")
+    return verdicts.approved(cid) is not None or verdicts.retitle(cid) is not None
 
 
 def _owner_numbers(ctx: Ctx, track: Sequence[subtitle_track.TrackCue]) -> set[int] | None:

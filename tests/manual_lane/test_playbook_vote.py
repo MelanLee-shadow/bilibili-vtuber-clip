@@ -95,8 +95,7 @@ class _TaggedCpa(AgentCpa):
 
 def _clip(tmp_path, monkeypatch, cpa):
     ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
-    limit = pb.parallel.limit
-    monkeypatch.setattr(pb.parallel, "limit", lambda provider: min(2, limit(provider)))  # local fake calls only
+    monkeypatch.setattr(pb.parallel, "fixed_limit", lambda _provider: 2)  # local fake calls only: two places each
     ctx.session["participants"] = [["single speaker"]]
     for name, text in [("bcut", "原句"), ("jianying", "另一句")]:
         path = ctx.clip_dir / f"asr/{name}.srt"
@@ -182,7 +181,7 @@ def test_a_run_that_fails_does_not_stop_the_clip(tmp_path, monkeypatch):
 
 
 def test_the_shipped_rules_run_several_samples():
-    assert int(rules("subtitle_agent")["samples"]) >= 3 and int(rules("concurrency")["subtitle_agent"]["limit"]) >= 3
+    assert int(rules("subtitle_agent")["samples"]) >= 3 and int(rules("concurrency")["subtitle_agent"]["start"]) >= 3
 
 
 def test_every_sentence_carries_how_many_runs_wrote_it_and_the_riskiest_are_listed():

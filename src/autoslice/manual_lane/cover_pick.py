@@ -1,33 +1,71 @@
 """Step 6 cover: scoring on the measured face, ranking all routes together, and the thumbnail-checked choice.
 
-All routes' candidates are compared at once.  The 25 % face floor reads the face box MEASURED on the picture the host comes
-from (cover_candidates.py: one vision reading of the source picture, carried through the layout's own geometry), never a
-number written into a spec and never the fixed default box.  A candidate whose face could not be measured is degraded, not
-vetoed: it keeps the judge's own reading of the finished picture (a vision reading, marked `judge`) for the score and
-ranks behind every candidate whose face was measured.
+All routes' candidates are compared at once. The 25 % reference reads the live host's face carried through the actual
+crop. An emote supplies that face only when the host is explicitly absent from the frame. An unmeasured legacy candidate
+keeps the judge's reading, marked `judge`, and ranks behind candidates whose host face was measured.
 
-Ranking (best first): the host's face at least at the 25 % reference line (lane_rules cover.face_floor_frac; U608 admin
-12-02: 人物占主体, a face below it ranks after every other; on a collaboration cover with official guests the smallest
-of all their faces, U608 admin 12-03), not repeating this session's look, total score, the realism
-axis C, then the face height up to the target; a candidate without a measured face is left out while a measured one is
-eligible.  The first candidate whose 180 px thumbnail passes is chosen; when none passes, the best by that
-ranking is chosen and the thumbnail verdicts are recorded (non-blocking)."""
+Ranking puts the live host ahead of the confirmed-absence emote exception; faces under the reference line follow larger
+ones and are ordered by the host's measured height. Collaboration scoring retains the smallest-participant check.
+The thumbnail verdict is recorded; the final small-face fallback keeps the largest eligible live-host face."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, cast
 
+from src.autoslice.cover_layout_rotation import measured_layout
+
 from .cover_thumb import ThumbVerdict
 from .step6_cover_types import CoverCandidate, CoverVerdict
 
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonValue
+    from src.autoslice.base.cpa_gemini_client import JsonValue
 
 FRAME_W, FRAME_H = 1920, 1080
 # the measured facts the remote tool leaves on a row, carried into the scored row and choose.json unchanged
 ROW_FACTS = ("punch_ink_h", "punch_floor_px", "punch_below_floor", "text_plan", "crop_plan", "render_s", "phases_s", "background",
-             "cover_layout", "cover_layout_note", "pixel_audit")
+             "cover_layout", "cover_layout_note", "pixel_audit", "host_face_origin", "host_face_reason", "render")
+
+
+def actual_template(chosen: Mapping[str, object]) -> str | None:
+    """Canonical history entry for the actual text and people on the rendered cover."""
+    layout = chosen.get("cover_layout")
+    actual = layout.get("actual_layout") if isinstance(layout, Mapping) else None
+    if not isinstance(actual, Mapping):
+        return None
+    text, rows = actual.get("text"), actual.get("rows")
+    if not isinstance(text, str):
+        return None
+    if text in ("left", "right") and rows in ("lines", "column"):
+        return f"{'column' if rows == 'column' else 'side'}-{text}"
+    if rows != "lines":
+        return None
+    pack = actual.get("pack_layout")
+    if pack is None:
+        render, composition_key = chosen.get("render"), chosen.get("composition_key")
+        composition = render.get("composition") if isinstance(render, Mapping) else None
+        if composition is None and isinstance(composition_key, list) and len(composition_key) == 3 and composition_key[0] in ("screenshot", "cutout"):
+            composition = composition_key[-1]
+        pack = measured_layout(actual, composition if isinstance(composition, str) else None).get("pack_layout")
+    if pack == "split" and text in ("top", "bottom", "diagonal"):
+        return f"panels-{text}"
+    if pack == "bodies" and text in ("top", "bottom"):
+        return f"collab-bodies-{text}"
+    if pack in ("portraits", "stacked") and text == "top":
+        return f"collab-{pack}"
+    return {"top": "top-two", "bottom": "bottom", "diagonal": "diagonal"}.get(text)
+
+
+def source_host_box(boxes: Mapping | None, fallback: Sequence[int]) -> list[int]:
+    """Use the body containing the selected live-host face, never the largest unrelated picture."""
+    persons = list((boxes or {}).get("person") or [])
+    faces = list((boxes or {}).get("face") or [])
+    if len(faces) == 1:
+        face = faces[0]
+        cx, cy = (face[0] + face[2]) / 2, (face[1] + face[3]) / 2
+        matches = [box for box in persons if box[0] <= cx <= box[2] and box[1] <= cy <= box[3]]
+        return list(min(matches, key=lambda box: (box[2] - box[0]) * (box[3] - box[1])) if matches else face)
+    return list(persons[0] if len(persons) == 1 else fallback)
 
 
 def valid_box(box: object) -> bool:
@@ -41,8 +79,10 @@ def face_view(row: Mapping[str, object]) -> dict[str, object]:
     verdict = row.get("verdict")
     verdict = dict(cast("Mapping[str, JsonValue]", verdict)) if isinstance(verdict, Mapping) else None
     measured, judged = row.get("face_measured"), (verdict or {}).get("face")
+    if row.get("host_face_origin") == "unknown":
+        measured, judged = None, None  # the judge may have seen the sticker; it cannot establish a live host face
     if valid_box(measured):
-        status, source, face = "MEASURED", "source_picture", cast("list[int]", measured)
+        status, source, face = "MEASURED", str(row.get("host_face_origin") or "source_picture"), cast("list[int]", measured)
     else:
         status, source, face = "UNMEASURED", ("judge" if valid_box(judged) else None), (judged if valid_box(judged) else None)
     if verdict is not None and status == "MEASURED":
@@ -56,6 +96,7 @@ def face_view(row: Mapping[str, object]) -> dict[str, object]:
                 kept.append(guest)
         verdict["keep"] = kept
     px = cast("list[int]", face)[3] - cast("list[int]", face)[1] if face else None
+    host_px = px
     # a collaboration cover's official guests are protagonists as much as the host (REQUIREMENTS §6 「联动带上嘉宾，同等地位
     # 同大」, U608 行政 round portraits whose faces fall under the 25 % line rank last): the smallest face counts
     on_cover = row.get("guests_on_cover")
@@ -63,7 +104,7 @@ def face_view(row: Mapping[str, object]) -> dict[str, object]:
         if isinstance(on_cover, list) else []
     if px is not None and guest_px:
         px = min(px, *guest_px)
-    return {"face_status": status, "face_source": source, "face_px": px,
+    return {"face_status": status, "face_source": source, "face_px": px, "host_face_px": host_px,
             "face_frac": round(px / FRAME_H, 3) if px else None, "verdict": cast("CoverVerdict | None", verdict)}
 
 
@@ -75,19 +116,18 @@ def below_floor(row: CoverCandidate, floor_px: int) -> bool:
 def rank(rows: Sequence[CoverCandidate], *, repeats: Callable[[CoverCandidate], bool], target_px: int, floor_px: int = 0
          ) -> list[CoverCandidate]:
     """The eligible candidates of every route, best first (see the module doc)."""
-    def key(row: CoverCandidate) -> tuple[bool, bool, bool, bool, int, int, int]:
+    def key(row: CoverCandidate) -> tuple[bool, bool, int, bool, bool, bool, int, int, int]:
         score = row["score"]
-        return (not below_floor(row, floor_px), not repeats(row), row.get("face_status") == "MEASURED",
-                not bool(score.get("advice")), score["total"], score["C"], min(cast("int", row.get("face_px") or 0), target_px))
+        return (row.get("face_source") != "emote_no_live_host", not below_floor(row, floor_px),
+                cast("int", row.get("host_face_px") or row.get("face_px") or 0) if below_floor(row, floor_px) else 0,
+                bool(row.get("on_action")), not repeats(row), not bool(score.get("advice")),
+                score["total"], score["C"], min(cast("int", row.get("face_px") or 0), target_px))
     eligible = [r for r in rows if r["score"]["status"] == "ELIGIBLE"]
-    # a screenshot of the host's signature move goes first when it passed (owner 片中有经典动作优先截它);
-    # her hands may cover the face there, so it is not held to a measured face
-    first = [r for r in eligible if r.get("on_action")]
-    # a candidate whose host face could not be measured (no face in the picture to lay out or to judge) is not chosen
-    # while any candidate with a measured face is eligible
-    rest = [r for r in eligible if not r.get("on_action")]
-    pool = [r for r in rest if r.get("face_status") == "MEASURED"] or rest
-    return first + sorted(pool, key=key, reverse=True)
+    # Preserve already-produced action records, which predate the live-host origin field; new candidates rank by subject.
+    legacy_action = [r for r in eligible if r.get("on_action") and "host_face_origin" not in r and r.get("face_status") != "MEASURED"]
+    remaining = [r for r in eligible if r not in legacy_action]
+    pool = [r for r in remaining if r.get("face_status") == "MEASURED"] or remaining
+    return legacy_action + sorted(pool, key=key, reverse=True)
 
 
 def choose_checked(ranked: Sequence[CoverCandidate], check: Callable[[str], ThumbVerdict]
@@ -112,7 +152,7 @@ def candidate_record(row: CoverCandidate) -> dict[str, object]:
     record: dict[str, object] = {"id": row["id"], "route": row["route"], "status": row["status"],
                                  "face_status": row.get("face_status"), "face_source": row.get("face_source"),
                                  "face_measured": row.get("face_measured"), "face_px": row.get("face_px"),
-                                 "face_frac": row.get("face_frac"), "punch_px": row.get("punch_font_size"),
+                                 "face_frac": row.get("face_frac"), "host_face_px": row.get("host_face_px"), "punch_px": row.get("punch_font_size"),
                                  "score": row["score"], "thumb": row.get("thumb"), "repeat": row.get("repeat"), "look_repeat": row.get("look_repeat"),
                                  "failure": row.get("failure")}
     record.update({k: row[k] for k in ROW_FACTS if k in row})      # type: ignore[literal-required]

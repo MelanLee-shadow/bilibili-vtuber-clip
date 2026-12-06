@@ -7,7 +7,7 @@ from pathlib import Path
 import stat
 import tempfile
 
-from .argon_escalation_contract import require, sha, stat_identity, valid_sha
+from .argon_escalation_contract import require, sha, stat_identity, valid_sha  # noqa: F401
 
 MAX_ARTIFACT_BYTES = 32_000_000
 

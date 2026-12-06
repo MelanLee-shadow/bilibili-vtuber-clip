@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, NotRequired, TypeVar, TypedDict, cast
 from . import text_overlap
 
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonValue
+    from src.autoslice.base.cpa_gemini_client import JsonValue
     from .evidence_attach import SourcedSpeakerSegment
     from .name_consistency import NameFix
     from .overlap_join import OverlapInfo
@@ -106,6 +106,7 @@ class FinalDoubt(Decision, total=False):
     settled_at_level: str
     unsettled: bool
     name_fix: list[NameFix]
+    noun_questions: list[dict[str, str]]     # nouns the agent was unsure of, settled at the end of step 3 (noun_settle)
 
 
 class CpaAnswer(TypedDict, total=False):
@@ -123,6 +124,7 @@ class CpaAnswer(TypedDict, total=False):
     other_speaker_text: JsonValue
     other_first: JsonValue
     work_query: JsonValue
+    noun_questions: JsonValue
     listen_requests: JsonValue
 
 
@@ -432,7 +434,11 @@ HOLD_RULE = ("定不下且影响意思（常规不放行情况）：结合全片
              "（频道主：发音近似的专名写法都可以接受），按写法表的写法采用。"
              "同音不同写法是写法疑点，音频无法区分：按知识图和写法表（含出处）、念读原文及全片上下文定。"
              "读音不同的多遍专名分歧须经音频见证裁决；无有效听写或未明确裁决时继续 hold。"
+             "复审结合全片判为定不下且影响意思的，同一流水线多遍、同一厂家多窗都只算一家，"
+             "只有两家不同厂家的听音来源写法一致（标点、空白、全半角、语气词不计）才放行。"
              "其余疑点（包括低把握但不影响意思的）按选定的写法直接采用。")
+# A review's own verdict on a row (_apply_doubt_decisions, _add_review_holds); "复审改写" is a rewrite, not a verdict.
+REVIEW_VERDICT = ("复审最终判断：", "复审：")
 
 
 def is_hold(doubt: DecisionView) -> bool:
@@ -443,7 +449,13 @@ def is_hold(doubt: DecisionView) -> bool:
     confidence the writing run stated: on the clips with the owner's final text the stated confidence alone held 24 of 82
     clips and the held sentence was wrong in 9; with no two runs agreeing as well it held 4, wrong in 3 (
     calib.py; the owner on three sentences held by the old rule: all three were fine).  A sentence with no wording at
-    all (UNRESOLVED) and a row that carries no count (one run, an import, the review's own hold) are held as before."""
+    all (UNRESOLVED) and a row that carries no count (one run, an import, the review's own hold) are held as before.
+
+    The count never overrules the review: once the review, with the whole clip, judges a row low confidence and
+    meaning-changing (REVIEW_VERDICT), runs of one pipeline and windows of one vendor are one source, and only two
+    vendors writing exactly the chosen wording (`agreeing_vendors`) release it (REQUIREMENTS §6; 0_290910_trim d065:
+    three runs, all from one Gemini listening, had released it).  Otherwise it stays held for step 9's wide-window
+    arbitration (other vendors' ASR in front of a focused review)."""
     from . import spelling_doubts
 
     if spelling_doubts.vote_needs_audio(doubt):
@@ -452,8 +464,24 @@ def is_hold(doubt: DecisionView) -> bool:
         return doubt.get("affects_meaning") is not False
     if str(doubt.get("final_text") or "").strip() and spelling_doubts.is_homophone(doubt):
         return False
+    low = str(doubt.get("confidence") or "") == "低" and doubt.get("affects_meaning") is not False
+    if low and str(cast("Mapping[str, object]", doubt).get("review_note") or "").startswith(REVIEW_VERDICT):
+        return len(agreeing_vendors(doubt)) < MIN_INDEPENDENT_FAMILIES
     agreed = type(doubt.get("runs_same")) is int and cast(int, doubt.get("runs_same")) >= 2
-    return str(doubt.get("confidence") or "") == "低" and not agreed and doubt.get("affects_meaning") is not False
+    return low and not agreed
+
+
+def agreeing_vendors(doubt: DecisionView) -> set[str]:
+    """Vendors (witness_family, deduplicated; the current text is its own) whose reading is the final wording once
+    punctuation, spacing, width and fillers are set aside, as the true-error score sets them aside (score.normalize,
+    the one definition: vendors never agree on punctuation, and §3 does not correct fillers); other characters differ."""
+    from .score import normalize
+
+    row = cast("Mapping[str, object]", doubt)
+    final, readings = normalize(str(row.get("final_text") or "")), row.get("readings")
+    by_source = {str(k): str(v) for k, v in readings.items()} if isinstance(readings, Mapping) else {}
+    return {family for c in clusters(by_source, str(row.get("current") or "")) if final and normalize(c["key"]) == final
+            for family in c["families"]}
 
 
 def holds(doubts: Sequence[_DecisionRow]) -> list[_DecisionRow]:
@@ -506,14 +534,15 @@ def is_concatenation(final_text: str, candidate_texts: Sequence[str]) -> bool:
 
 def overruled_review_lines(doubts: Sequence[Mapping[str, object]], held: Sequence[object]) -> list[str]:
     """The reviewer's own text may say "not released" for a doubt it judged low confidence and meaning-changing that
-    HOLD_RULE (is_hold) still counts as decided (independent runs wrote the same wording): one line per such doubt, so the
+    HOLD_RULE (is_hold) still counts as decided (two vendors wrote the same wording): one line per such doubt, so the
     report says plainly that the clip was not held for it and why."""
     out = []
     for d in doubts:
-        if (d in held or not str(d.get("review_note") or "").startswith("复审最终判断：")
+        if (d in held or not str(d.get("review_note") or "").startswith(REVIEW_VERDICT)
                 or d.get("confidence") != "低" or d.get("affects_meaning") is False):
             continue
-        out.append(f"- 复审判 {d['id']} 低把握且影响意思，但不拦：{d.get('runs_same')} 遍独立写法一致"
-                   f"（「{d.get('final_text')}」），按拦截规则（is_hold：两遍一致即定）算已定；复审正文里的"
+        vendors = "、".join(sorted(agreeing_vendors(cast(DecisionView, d))))
+        out.append(f"- 复审判 {d['id']} 低把握且影响意思，但不拦：不同厂家的听音来源（{vendors}）写法一致"
+                   f"（「{d.get('final_text')}」），按拦截规则（is_hold：两家不同厂家一致即定）算已定；复审正文里的"
                    "“不放行”对这一句不生效")
     return out

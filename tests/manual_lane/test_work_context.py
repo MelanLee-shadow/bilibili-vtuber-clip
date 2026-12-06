@@ -73,6 +73,16 @@ def banner_scripts(remote):
     return [name for name, _ in remote.scripts if name == "work-banner"]
 
 
+def test_hybrid_banner_sends_hydrogen_to_the_remote_consumer(tmp_path, monkeypatch):
+    monkeypatch.setenv("MANUAL_LANE_SUBTITLE_HYBRID", "1")  # the hybrid mode
+    remote = banner_remote()
+    ctx = build_ctx(tmp_path, monkeypatch, remote, http=False)
+    out = {"cpa": []}
+    assert wc._read_banner(ctx, 100., out)
+    body = next(body for name, body in remote.scripts if name == "work-banner")
+    assert "export MANUAL_LANE_VISION_MODEL=gemini-4-hydrogen MANUAL_LANE_FALLBACK_MODEL=gpt-6.2-sol;" in body   # Hydrogen's non-listening fallback: Sol
+
+
 def build_ctx(tmp_path, monkeypatch, remote, *, http=None, cpa=None):
     ctx = make_ctx(tmp_path, remote=remote, cpa=cpa or AgentCpa([]))
     if http is not False:
@@ -329,6 +339,7 @@ def test_the_shipped_rules_read_the_picture_and_a_rules_file_can_switch_it_off(t
     monkeypatch.undo()
     assert wc.enabled() is True                         # lane_rules.json as shipped
     monkeypatch.setattr(pb, "samples", lambda: 1)       # the undo also dropped the suite's one-run default
+    monkeypatch.setenv("MANUAL_LANE_SUBTITLE_HYBRID", "0")  # ... and its Sol-path default (one scripted agent run)
     from src.autoslice.manual_lane import references    # ... and its "no reference reading" default
 
     monkeypatch.setattr(references, "for_subtitles", lambda _ctx, _draft: {"leads": [], "cpa": [], "line": ""})

@@ -40,7 +40,7 @@ from .lane_rules import rules
 from .srt_text import _json_from_text
 
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonValue
+    from src.autoslice.base.cpa_gemini_client import JsonValue
     from .doubt_policy import FinalDoubt
     from .runner import Ctx
     from .state import CpaEvent

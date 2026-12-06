@@ -10,7 +10,6 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import wraps
@@ -23,56 +22,14 @@ import sys
 from threading import RLock
 from typing import Generic, ParamSpec, TypeVar
 
+from .base.validation_memo import Dependency as Dependency, _CAPTURE as _CAPTURE, _placement as _placement, _remember as _remember, note_hashed_file as note_hashed_file
+
 _P = ParamSpec('_P')
 _R = TypeVar('_R')
 
 
-@dataclass(frozen=True)
-class Dependency:
-    path: Path
-    placement: tuple[int, ...]
-    digest: str | None
-    directory_membership: bool = True
-
-
-_CAPTURE: ContextVar[dict[Path, Dependency] | None] = ContextVar('validation_dependencies', default=None)
-
-
-def _placement(path: Path) -> tuple[int, ...]:
-    info = path.lstat()
-    return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
-            info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-
-
 def capturing_validation() -> bool:
     return _CAPTURE.get() is not None
-
-
-def _remember(capture: dict[Path, Dependency], current: Dependency) -> None:
-    previous = capture.get(current.path)
-    if previous is not None and previous != current:
-        current = Dependency(current.path, (), current.digest)
-    capture[current.path] = current
-
-
-def note_hashed_file(path: Path, digest: str) -> None:
-    """Called only after the original reader/hash owner accepted this file."""
-    capture = _CAPTURE.get()
-    if capture is None:
-        return
-    target = Path(path).absolute()
-    try:
-        for item in (target, *target.parents):
-            placement = _placement(item)
-            # Permitted source aliases are placement dependencies; the hash
-            # owner's resolved regular target is captured independently.
-            expected = digest if item == target and not stat.S_ISLNK(placement[2]) else None
-            current = Dependency(item, placement, expected)
-            # A mixed snapshot cannot be blessed by a later nested cache hit.
-            _remember(capture, current)
-    except OSError:
-        # A publication race disables reuse, never replaces the original read.
-        capture[target] = Dependency(target, (), digest)
 
 
 def _valid(dependencies: tuple[Dependency, ...]) -> bool:

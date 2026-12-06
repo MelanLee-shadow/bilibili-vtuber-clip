@@ -216,7 +216,7 @@ def test_the_last_round_judges_the_others_when_its_first_ranked_is_predicted_bad
 
 
 def test_a_candidate_the_writing_judge_fails_is_not_taken_and_the_next_ranked_is_judged(tmp_path):
-    """Owner (U471): the fact judge alone passed 「游戏结算问完怎么没拿第一和MVP，自己接出…」, a 流水账 section
+    """the channel's request, a 流水账 section
     四 rejects.  Now each judged candidate also goes to the writing judge (skill 八.4); the old code asked the fact judge
     only and took the first ranked candidate it passed."""
     ctx, cpa, picked = _run(tmp_path, [_answer(*map(_cand, BODIES))], pick=[pick_answer([0, 1, 2])],
@@ -250,7 +250,7 @@ def test_at_most_three_candidates_of_a_round_are_judged_before_it_is_rewritten(t
 # ----- a ranking that cannot be had ---------------------------------------------------------------------------------
 @pytest.mark.parametrize("answers,reason", [
     ([None], "CPA_HTTP_ERROR"),
-    (["not json at all"], "TITLE_PICK_UNPARSEABLE"),
+    (["not json at all"] * 10, "CPA_ANSWER_UNPARSEABLE"),      # asked again at once (the JSON mode); every try of the ten is the failure
     ([json.dumps({"order": [0, 1, 2]})] * 10, "TITLE_PICK_SHAPE"),
     ([json.dumps({"order": "0,1,2", "predicted": []})] * 10, "TITLE_PICK_SHAPE"),
     ([json.dumps({"order": [0, 1, 2], "predicted": [{"index": 0, "grade": "x", "why": "y"}] * 3})] * 10,
@@ -270,7 +270,7 @@ def test_a_ranking_that_fails_or_never_fits_falls_back_to_the_models_recommendat
     assert all("pick" not in c for c in _record(ctx)["candidates"])
     assert len(_judged_titles(cpa)) == 1 and BODIES[1] in _judged_titles(cpa)[0]
     # the step went on without the ranking: its record says so, and no mandatory call's record is tolerated (auto_run.provider_failed)
-    assert {c["call_id"].startswith(("title-pick", "title-polish", "title-blind-read"))
+    assert {c["call_id"].startswith(("title-pick", "title-polish", "title-blind-read", "cover-spoiler-read"))
             for c in picked[3] if c.get("tolerated")} == {True}
     assert any(c["call_id"].startswith("title-pick") and c.get("tolerated") for c in picked[3])
 

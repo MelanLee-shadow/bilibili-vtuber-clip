@@ -291,7 +291,7 @@ def load(cid):
 
 
 def test_real_clip_1529440_agreed_and_guarded_spans_are_exactly_what_reviewer_deleted_and_the_clock_stays_consistent():
-    clip = load('semantictalk_1529440_1694570')
+    clip = load('semantictalk_0529440_1694570')
     lines, n = clip['cues'], len(clip['cues'])
     first, second = (trim.parse_answer(clip['answers'][k], n) for k in ('P1', 'P2'))
     spans, vetoed = trim.guard(trim.agreed(first, second), lines, thanks_words=THANKS,
@@ -419,6 +419,18 @@ def test_carried_doubt_keeps_the_run_agreement_so_a_later_regrade_does_not_hold_
     row = carry([agreed, doubt('b', (12.1, 13.9))])
     assert row[0]['runs_same'] == 3 and 'runs_same' not in row[1]
     assert not doubt_policy.is_hold(dict(row[0], confidence='低', affects_meaning=True))   # the review's regrade
+
+
+def test_carried_review_hold_stays_held_and_keeps_what_each_vendor_wrote():
+    """A row the original's review held (its runs agreeing, one vendor) stays held in the trim, also once the trim's
+    own review judges it again; the readings go along for is_hold's vendor count."""
+    readings = {'audio:38m@w1': 'fin', 'audio:38m@w2': 'fin', 'jianying': '别的'}
+    held = doubt('a', (3.1, 4.9), confidence='低', affects_meaning=True, runs_same=3, readings=readings,
+                 review_note='复审最终判断：上下文定不了')
+    assert doubt_policy.is_hold(held)
+    row = carry([held])[0]
+    assert doubt_policy.is_hold(row) and 'runs_same' not in row and row['readings'] == readings
+    assert doubt_policy.is_hold(dict(row, review_note='复审最终判断：仍定不了'))
 
 
 def test_carried_vote_conflict_keeps_its_hold_and_both_candidates():

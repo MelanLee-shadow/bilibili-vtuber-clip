@@ -33,9 +33,7 @@ DEFERRED = "deferred"
 def reusable(rec, stamp, run):
     """Whether a kept record answers this run (see the module note)."""
     return (isinstance(rec, dict) and rec.get("stamp") == stamp and isinstance(rec.get("row"), dict)
-            and (rec.get("run") == run or (not rec.get("fallback") and
-                 (rec["row"].get("ok") is True or
-                  (rec["row"].get("source") == "unresolved" and rec["row"].get("error") == "spatial_unresolved")))))
+            and (rec.get("run") == run or (not rec.get("fallback") and rec["row"].get("ok") is True)))
 
 
 def _done_rows(partial, stamp, run, ids):

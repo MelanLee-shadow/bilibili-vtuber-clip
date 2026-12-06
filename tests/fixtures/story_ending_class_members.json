@@ -2,14 +2,14 @@
  "schema": "story-ending-class-member-fixture.v1",
  "provenance": {
   "source": "OCI3 read-only scan 2026-10-21 of *.review-flags.json .boundary_semantic_review (status BLOCK, topic-continuation / missing topic-witness reasons); cue text replaced by placeholders, only index/start/end and the stored scope are real",
-  "semantictalk_712160_967140": "c20-fresh-source-20261012-221533 stage41-current-exact-v09 v09-normal-output (source_full_window, grid = source-boundary-context.srt)",
+  "semantictalk_012160_967140": "c20-fresh-source-24150105-221533 stage41-current-exact-v09 v09-normal-output (source_full_window, grid = source-boundary-context.srt)",
   "talk_20260925_461260_599910_conservative": "fresh-monthcake-20261002 output-rescue-20261003 (source_full_window, grid = padded.fresh.srt)",
-  "auto_222823_1076_1325": "out/2026-08-22 (source_full_window, grid = padded.fresh.srt)",
-  "auto_213023_57_333": "out/2026-08-20 (source_full_window, grid = padded.fresh.srt)",
-  "auto_133040_1735_1804": "out/2026-08-21 (source_full_window, cap 60000, grid = padded.fresh.srt)"
+  "auto_782059_0076_1325": "out/2026-08-22 (source_full_window, grid = padded.fresh.srt)",
+  "auto_755503_07_333": "out/2026-08-20 (source_full_window, grid = padded.fresh.srt)",
+  "auto_555809_0735_1804": "out/2026-08-21 (source_full_window, cap 60000, grid = padded.fresh.srt)"
  },
  "cases": {
-  "semantictalk_712160_967140": {
+  "semantictalk_012160_967140": {
    "target_ms": 265720,
    "max_forward_ms": 30000,
    "cue_grid_sha256_real_text": "sha256:556b5182ce1ddcd5491ef417ff8283e1bd60299a3dae928504bd50263129e7b1",
@@ -869,7 +869,7 @@
     "summary": "第65句完整收束，但其后没有可见的换题见证，尚不能确认安全切点。"
    }
   },
-  "auto_222823_1076_1325": {
+  "auto_782059_0076_1325": {
    "target_ms": 258980,
    "max_forward_ms": 30000,
    "cue_grid_sha256_real_text": "sha256:296178a9d9681c1bfeffd1cefd5699e85205ed2e48f9abf47f4cc6cd3fbbed4b",
@@ -1301,7 +1301,7 @@
     [
      80,
      221830,
-     223750
+     784850
     ],
     [
      81,
@@ -1456,7 +1456,7 @@
     "summary": "切到97句法完整且已覆盖索要地址寄礼物的包袱，但98至99仍延续“大果/寄礼物”互动，当前窗口内未形成可证的故事闭环与换题边界。"
    }
   },
-  "auto_213023_57_333": {
+  "auto_755503_07_333": {
    "target_ms": 285930,
    "max_forward_ms": 30000,
    "cue_grid_sha256_real_text": "sha256:c95319c6bd7931e90ad35b9318d3b7f4eef84f96220fd89d047d26d688277d2f",
@@ -2158,7 +2158,7 @@
     "summary": "最晚候选120句法完整且已覆盖内容锚点，但121至122仍在回应此前的年龄与万舰话题，故事尚未彻底收束，也没有可证的换题边界。"
    }
   },
-  "auto_133040_1735_1804": {
+  "auto_555809_0735_1804": {
    "target_ms": 78630,
    "max_forward_ms": 60000,
    "cue_grid_sha256_real_text": "sha256:ec27a0e88bebd7839db869c0945b5abab2c1d7a64b5ef815e4758dab5be9e106",

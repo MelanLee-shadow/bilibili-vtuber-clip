@@ -47,14 +47,14 @@ class Recomposition:
 
 
 _ROUTE = "screenshot"
-_FAMILIES = {"bodies", "portraits", "stacked"}
+_FAMILIES = {"bodies", "portraits", "stacked", "split"}
 _FILES = {"cover.png": "png", "cover.jpg": "jpg", "pre-overlay.png": "pre-overlay.png",
           "title-mask.png": "title-mask.png"}
 _GUEST_KEYS = ("name", "asset_id", "sha256", "source_url")
 _MODULES = ("cover_candidates.py", "pick_frame.py", "cover_vision.py", "agy_cli.py", "cover_face_crop.py",
             "cover_text_fit.py", "cover_layout.py", "cover_clock.py", "cover_fast_text.py", "veto.py",
             "cover_confirm.py", "cover_emote_layer.py", "cover_dead_panel.py", "cover_side.py",
-            "cover_pack_guests.py", "cover_collab_layouts.py", "cover_pixel_audit.py", "cover_capacity.py",
+            "cover_pack_guests.py", "cover_split.py", "cover_collab_layouts.py", "cover_pixel_audit.py", "cover_capacity.py",
             "cover_compose.py")
 _GEOMETRY_REFUSALS = {
     "COLLAB_CLEAN_CROP_TOO_SMALL", "COLLAB_LAYOUT_REQUIRES_TWO_GUESTS", "PANEL_FRAME_TOO_SMALL_FOR_PANEL",
@@ -259,8 +259,9 @@ def _build_request(ctx, job, doc, origin, source_sha, current_row, template, tab
         raise RecompositionError("REVIEW_RECOMPOSE_TEMPLATE_UNKNOWN")
     old_composition = current_row["spec"]["composition"]
     family = template["pack_layout"]
-    if (old_composition not in {f"collab_{kind}" for kind in _FAMILIES}
-            or family not in _FAMILIES or old_composition == f"collab_{family}"):
+    old_family = "split" if old_composition == "split_panels" else old_composition.removeprefix("collab_")
+    if (old_composition != "split_panels" and old_composition not in {f"collab_{kind}" for kind in _FAMILIES}
+            or old_family not in _FAMILIES or family not in _FAMILIES or old_family == family):
         raise RecompositionError("REVIEW_RECOMPOSE_PACK_LAYOUT_UNCHANGED_OR_UNKNOWN")
     content_sha = _sha((ctx.clip_dir / "subs/final.srt").read_bytes())
     facts = {**origin["cover_layout"]["facts"], "lines": [], "before_cover_text": True}
@@ -287,7 +288,7 @@ def _build_request(ctx, job, doc, origin, source_sha, current_row, template, tab
         "prior_background_rgb_sha256": _digest(old_audit["background_rgb_sha256"]),
         "source_frame": job["frame"], "frame_sha256": frame_sha, "source_spec_sha256": spec_sha,
         "font_sha256": font_sha, "tools": {**checks, "launcher.py": _sha(_LAUNCHER.encode())},
-        "original_pack_layout": old_composition.removeprefix("collab_"), "pack_layout": family, "template_id": target,
+        "original_pack_layout": old_family, "pack_layout": family, "template_id": target,
         "title": title, "lines": list(lines), "column_rows": column_rows, "content_sha256": content_sha,
         "history": list(history), "session_history": list(session_history), "allow_soft": bool(allow_soft),
         "guests": assets, "original_job_sha256": _sha(_json(job)), "line_speakers": roster["line_speakers"],
@@ -392,10 +393,12 @@ def _match_row(doc, request):
         prefix, _, detail = failure.partition(f": {target}: ")
         detail = detail.removeprefix("GUESTS_DO_NOT_FIT:")
         below_preferred = re.fullmatch(r"punch_below_floor: (\d+)px < (\d+)px", detail)
-        text_fit = below_preferred or (
+        text_fit = below_preferred or "PIXEL_AUDIT_TEXT_ON_FACE" in detail or (
             detail.startswith("RENDER_REFUSED:") and
             (re.fullmatch(r"RENDER_REFUSED: \d+px < \d+px", detail)
              or any(message in detail for message in ("最多只能放到", "脸周围放不下文字", "压到脸或要保留的画面", "超过 9 字"))))
+        if prefix == "LAYOUT_INAPPLICABLE" and "COVER_LAYOUT_MISMATCH: " in detail:
+            raise LayoutRefused(row["failure"])  # the renderer's ink-position verdict: this template does not apply
         if ((prefix == "LAYOUT_TEXT_REFUSED" and (detail.startswith(("字数：", "封面字没有拆成竖列")) or text_fit))
                 or (prefix == "LAYOUT_INAPPLICABLE" and (detail in _GEOMETRY_REFUSALS
                     or detail.startswith(("人物：", "做法：", "底图未确认为主播小窗或缺席的游戏画面",
@@ -409,12 +412,19 @@ def _match_row(doc, request):
         if (spec["frame"] not in (job["frame"], f"{job['work']}/clean-frame.png")
                 or {layer["src"] for layer in spec["stickers"]} != {asset["src"] for asset in job["guest_assets"]}):
             raise RecompositionError("REVIEW_RECOMPOSE_LAYER_INPUT_MISMATCH")
-    elif spec["frame"] != f"{job['work']}/screenshot.{family}.png":
+    elif spec["frame"] != f"{job['work']}/screenshot.{'panels' if family == 'split' else family}.png":
         raise RecompositionError("REVIEW_RECOMPOSE_LAYOUT_BACKGROUND_MISMATCH")
-    if (doc["layouts"][_ROUTE] != layout or layout["tried"] != [target]
+    tried = layout["tried"]
+    recrops = layout.get("recrop_attempts") or []
+    valid_tries = (tried == [target] and not layout.get("recropped")) or (
+        len(tried) > 1 and all(tid == target for tid in tried) and layout.get("recropped")
+        and len(recrops) == len(tried) and recrops[-1].get("result") == "通过"
+        and recrops[-1].get("framing") == layout.get("framing"))
+    if (doc["layouts"][_ROUTE] != layout or not valid_tries
             or layout["template_id"] != target or render["template_id"] != target
             or layout["table_sha256"] != request["tools"]["layouts.json"]
-            or spec["composition"] != f"collab_{family}" or render["composition"] != spec["composition"]
+            or spec["composition"] != ("split_panels" if family == "split" else f"collab_{family}")
+            or render["composition"] != spec["composition"]
             or row["crop_plan"]["layout"] != family
             or render["layout"] != layout["text"]
             or "游戏截图与官方头像" in row["note"]):

@@ -153,13 +153,27 @@ def _equal_diameter(person, face_height):
 
 def build(run, route, host, family, blur):
     """Place the measured people on the same live scene, with each anchored line clear of the faces."""
+    from cover_side import checked_live_host, exclude_blur, read_frame_spec
+
+    with Image.open(run.frame) as source_image:
+        source = read_frame_spec(run.job) if run.job.get("screenshot_spec") else {}
+        state, _, region = checked_live_host(run, source, *source_image.size)
+    region = region or (host.get("face") if host["kind"] == "frame" else None)
+    if region:
+        blur = exclude_blur(blur or [], region, 30)
+    elif state != "absent" and blur:
+        raise ValueError("PIXEL_AUDIT_FAILED: LIVE_HOST_BLUR_COVERAGE_UNVERIFIED")
     guests = run.pack
     if family not in ("portraits", "stacked"):
         raise ValueError("UNKNOWN_GAME_PORTRAIT_LAYOUT")
     if len(guests) != 2:
         raise ValueError("COLLAB_LAYOUT_REQUIRES_TWO_GUESTS")
     if host["kind"] == "frame":
-        canvas, hf = frame_background(host, 720, 570, 310, blur)
+        template = run.column.template
+        framing = template["framing"]
+        top = round(framing["face_top_frac"] * H) if template.get("_recrop") else 570
+        height = round(framing["face_frac"] * H) if template.get("_recrop") else 310
+        canvas, hf = frame_background(host, 720, top, height, blur)
     else:
         canvas = run.renderer.background({"frame":run.frame, "blur_src":blur or []})
         hf = portrait(canvas, host, (720, 725), _equal_diameter(host, 310), renderer=run.renderer)

@@ -1,0 +1,47 @@
+{
+  "schema_version": "manual-lane-step-call-budgets.v1",
+  "_doc": "Per-step call budgets of the manual lane (call_budget.py). budget = nearest-rank P90 of the per-clip physical call counts (cost_summary.summarize_clip, local OCR excluded) of the clips named in basis. Rebuild with `python -m src.autoslice.manual_lane.pipeline_metrics budgets --task-dir <task> --write`; an over-budget step is reported, never stopped.",
+  "basis": {
+    "rule": "nearest-rank P90 of per-clip call counts, zero where a clip made none in the step",
+    "clips": [
+      "semantictalk_0621740_1804080_11242159",
+      "semantictalk_020110_1077360_11252030",
+      "semantictalk_051510_337540_11252000",
+      "semantictalk_098620_487180_11242159",
+      "semantictalk_0542160_1710440_12021330_m",
+      "semantictalk_095910_977680_12021200_m",
+      "semantictalk_026880_1175880_12021300_m",
+      "semantictalk_026880_1175880_12021300_m_r2",
+      "semantictalk_0_090910_12052208_trim",
+      "semantictalk_042750_937220_12052208"
+    ],
+    "built_at": "2026-12-06T03:58:44Z"
+  },
+  "steps": {
+    "boundary": {
+      "budget": 1,
+      "median": 0,
+      "max": 1
+    },
+    "review": {
+      "budget": 5,
+      "median": 1,
+      "max": 7
+    },
+    "speaker": {
+      "budget": 351,
+      "median": 6,
+      "max": 459
+    },
+    "subtitles": {
+      "budget": 148,
+      "median": 70,
+      "max": 160
+    },
+    "title_cover": {
+      "budget": 38,
+      "median": 30,
+      "max": 44
+    }
+  }
+}

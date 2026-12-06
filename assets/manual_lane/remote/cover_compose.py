@@ -8,6 +8,7 @@ chosen before writing; this module reports its refusal and capacity to the calle
 The taken candidate is measured and judged; its row carries the selection
 ("cover_layout") and the PROCESS line ("cover_layout_note").
 """
+from contextlib import contextmanager
 import importlib.util
 import os
 
@@ -85,18 +86,66 @@ def facts(run, route):
                                               or any(s != run.host_name for s in run.speakers)))}
 
 
-def recrops(route, template, rules):
-    """The template's own framing, then (a screenshot beside the face only) tighter windows that let the face move to
-    its side of the cover: a recrop costs no model call, so it comes before rewriting the words (U608)."""
-    yield template
-    if route != "screenshot" or template["text"] not in ("left", "right"):
+def recrops(route, template, rules, *, enlarge=False):
+    """Try bounded, template-directed windows with the same source pictures."""
+    if not enlarge:
+        yield template
+    if route not in ("screenshot", "emote", "cutout", "ai_sticker"):
         return
-    for frac in rules.get("side_recrop_face_frac") or ():
-        if frac > template["framing"]["face_frac"]:
-            yield {**template, "framing": {**template["framing"], "face_frac": frac}}
+    framing, text = template["framing"], template["text"]
+    if enlarge:
+        if text in ("top", "bottom", "diagonal"):
+            top = framing.get("face_top_frac")
+            if top is None:
+                top = {"top": 0.55, "bottom": 0.02, "diagonal": 0.30}[text]
+            for frac in rules.get("side_recrop_face_frac") or ():
+                if frac > framing["face_frac"]:
+                    yield {**template, "_recrop": True, "framing": {**framing, "face_frac": frac, "face_top_frac": top}}
+    elif text in ("left", "right"):
+        for frac in rules.get("side_recrop_face_frac") or ():
+            if frac > framing["face_frac"]:
+                yield {**template, "_recrop": True, "framing": {**framing, "face_frac": frac}}
+    elif text in ("top", "bottom", "diagonal"):
+        for factor, top in ((0.75, 0.55 if text == "top" else 0.02 if text == "bottom" else 0.30),
+                            (0.55, 0.68 if text == "top" else 0.0 if text == "bottom" else 0.36)):
+            yield {**template, "_recrop": True, "framing": {**framing, "face_frac": framing["face_frac"] * factor,
+                                                             "face_top_frac": top}}
 
 
-def compose(run, route, make):
+@contextmanager
+def reuse_recrop(job, enabled):
+    """A layered recrop may reuse prior pictures and readings, never buy another one."""
+    keys = ("layout_reuse_only", "_recrop_cache_only")
+    previous = {key: job[key] for key in keys if key in job}
+    if enabled:
+        job.update({key: True for key in keys})
+    try:
+        yield
+    finally:
+        if enabled:
+            for key in keys:
+                job.pop(key, None)
+            job.update(previous)
+
+
+def host_face_height(row):
+    """The visible host face already mapped by draw, before the one candidate judgement."""
+    box = row["spec"].get("main_face")
+    if box and 0 <= box[0] < box[2] <= layouts.FRAME_W and 0 <= box[1] < box[3] <= layouts.FRAME_H:
+        return box[3] - box[1]
+    return None
+
+
+def record_actual_layout(selection, row):
+    render = row.get("render") or {}
+    actual = render.get("actual_layout") or render.get("style_selection", {}).get("actual_layout")
+    if actual is not None:
+        actual = layouts.measured_layout(actual, render.get("composition"))
+        render["actual_layout"] = actual
+        selection.update(actual_layout=actual, family=layouts.layout_family(actual))
+
+
+def compose(run, route, make, *, reframe_small_face=True):
     """Make `route`'s candidate in the first template that fits; append its judged row to run.rows, or record why
     none could be made (a renderer refusal in every template keeps status RENDER_FAILED: the caller shortens the words)."""
     tried = []
@@ -104,23 +153,36 @@ def compose(run, route, make):
     draw_failed = [False]
     last_row = [{}]
 
-    def attempt(template):
+    def attempt(template, *, reuse_only=False):
         run.column.template = template
         if route == "cutout":                          # the cut-out's layers are made again (the sticker reads them)
             run.group_failed, run.group_failure = False, None
         tried.append(template["template_id"])
         n_specs, n_failed = len(run.specs), len(run.failed)
-        make()
-        if len(run.specs) > n_specs:
-            item = run.specs.pop()
-            row = run.draw(*item)
-            last_row[0] = row
-            if row.get("status") != "RENDERED":
-                draw_failed[0] = True
-                reason = row.get("failure") or "RENDER_FAILED"
+        cached = template.get("_recrop") and (reframe_small_face or route != "screenshot")
+        with reuse_recrop(run.job, bool(cached or reuse_only)):
+            try:
+                make()
+                if len(run.specs) > n_specs:
+                    item = run.specs.pop()
+                    row = run.draw(*item)
+                    last_row[0] = row
+                    if row.get("status") != "RENDERED":
+                        draw_failed[0] = True
+                        reason = row.get("failure") or "RENDER_FAILED"
+                        attempts.append(reason)
+                        if reason.startswith("COVER_RENDERER_OUTDATED"):
+                            raise RouteFailed(reason)
+                        raise layouts.TemplateRefused(reason)
+                    return {"punch": row["punch_font_size"], "row": row, "item": item}
+            except ValueError as exc:
+                if str(exc).startswith("GUEST_FACE_LOOKUP_FAILED"):
+                    raise RouteFailed(str(exc)) from exc
+                if str(exc) != "COVER_RECROP_LOCATE_CACHE_MISS":
+                    raise
+                reason = f"RENDER_REFUSED: {exc}"
                 attempts.append(reason)
-                raise layouts.TemplateRefused(reason)
-            return {"punch": row["punch_font_size"], "row": row, "item": item}
+                raise layouts.TemplateRefused(reason) from exc
         failure = run.failed.pop()["failure"] if len(run.failed) > n_failed else "NO_CANDIDATE"
         if failure.startswith(ROUTE_FAILURES) and not any(t in failure for t in TEMPLATE_FAILURES):
             raise RouteFailed(failure)
@@ -143,14 +205,36 @@ def compose(run, route, make):
             run.layouts[route] = {"failure": run.failed[-1]["failure"], "tried": [target]}
             return
         floor = layouts.punch_floor(run.table, template, known)
-        refusals, result = [], None
-        for framed in recrops(route, template, run.rules):
+        refusals, crop_attempts, result = [], [], None
+        best_small = None
+        initial = template
+
+        def variants():
+            yield from recrops(route, initial, run.rules)
+            if best_small is not None:
+                yield from recrops(route, initial, run.rules, enlarge=True)
+
+        for framed in variants():
             try:
                 made = attempt(framed)
                 if int(made["punch"]) < run.renderer.MIN_PUNCH:
                     raise layouts.TemplateRefused(f"RENDER_REFUSED: {made['punch']}px < {run.renderer.MIN_PUNCH}px")
                 if int(made["punch"]) < floor and not run.job.get("layout_accept_soft"):
                     raise layouts.TemplateRefused(f"punch_below_floor: {made['punch']}px < {floor}px")
+                face = host_face_height(made["row"]) if reframe_small_face else None
+                if face is not None and face < (face_floor := round(run.rules["face_floor_frac"] * layouts.FRAME_H)):
+                    crop_attempts.append({"framing": dict(framed["framing"]), "face_px": face,
+                                          "result": f"face_below_floor: {face}px < {face_floor}px，保留作软候选"})
+                    if best_small is None or face > best_small[0]:
+                        best_small = face, made, framed
+                    continue
+                if face is None and best_small is not None:
+                    crop_attempts.append({"framing": dict(framed["framing"]), "result": "通过，主播脸未测，无法比较大小"})
+                    continue
+                passed = {"framing": dict(framed["framing"]), "result": "通过"}
+                if face is not None:
+                    passed["face_px"] = face
+                crop_attempts.append(passed)
                 result, template = made, framed
                 break
             except layouts.TemplateRefused as exc:
@@ -158,19 +242,35 @@ def compose(run, route, make):
                 capacity = cover_capacity.capacity(run.renderer, run.table, framed, run.rules, spec,
                                                      run.job.get("recent_style_ids") or ())
                 refusals.append((exc, capacity, framed))
-                if not ("RENDER_REFUSED" in str(exc) or "punch_below_floor" in str(exc)):
+                crop_attempts.append({"framing": dict(framed["framing"]), "result": str(exc)})
+                if "COVER_LAYOUT_MISMATCH" in str(exc) and best_small is None:
+                    break  # A different actual layout is not a request to rewrite the text.
+                if best_small is None and not any(code in str(exc) for code in ("RENDER_REFUSED", "punch_below_floor", "PIXEL_AUDIT_TEXT_ON_FACE")):
                     break                       # not the words: another crop would not change it
             except RouteFailed as exc:
                 refusals = [(exc, None, framed)]
+                crop_attempts.append({"framing": dict(framed["framing"]), "result": str(exc)})
                 break
+        if result is None and best_small is not None:
+            face, result, template = best_small
+            if framed is not template:
+                # Each draw writes the route's PNG, JPEG and audit layers at the same paths.
+                result = attempt(template, reuse_only=True)
+                crop_attempts.append({"framing": dict(template["framing"]), "face_px": face,
+                                      "result": f"保留同一构图最大主播脸 {face}px，重渲复用图和看图结果"})
+            if len(crop_attempts) == 1:
+                crop_attempts[0]["result"] += "，没有适用的重裁窗口"
         if result is None:
             run.column.template = None
             exc, capacity, framed = max(refusals, key=lambda item: (item[1] or {}).get("zone_limits", {}).get("punch_chars", -1))
             if capacity is None:
                 capacity = cover_capacity.capacity(run.renderer, run.table, framed, run.rules)
-            text_related = "RENDER_REFUSED" in str(exc) or "punch_below_floor" in str(exc)
+            text_related = "COVER_LAYOUT_MISMATCH" not in str(exc) and any(code in str(exc) for code in ("RENDER_REFUSED", "punch_below_floor", "PIXEL_AUDIT_TEXT_ON_FACE"))
             code = "LAYOUT_TEXT_REFUSED" if text_related else "LAYOUT_INAPPLICABLE"
-            crops = f"（试过裁切：脸高 {'、'.join(str(f['framing']['face_frac']) for _, _, f in refusals)}）" if len(refusals) > 1 else ""
+            crops = (f"（试过裁切：脸高 {'、'.join(str(f['framing']['face_frac']) for _, _, f in refusals)}；"
+                     f"脸顶位置 {'、'.join(str(f['framing'].get('face_top_frac')) for _, _, f in refusals)}；"
+                     f"脸横向位置 {'、'.join(str(f['framing'].get('face_x_frac')) for _, _, f in refusals)}）"
+                     if len(refusals) > 1 else "")
             failure = (f"{code}: {target}: {exc}{crops}；{cover_capacity.describe(capacity)}"
                        if not isinstance(exc, RouteFailed) else str(exc))
             run.fail(route, failure)
@@ -178,8 +278,12 @@ def compose(run, route, make):
             if text_related:
                 run.failed[-1]["status"] = "RENDER_FAILED"
             run.layouts[route] = {"failure": failure, "tried": tried}
+            if reframe_small_face and len(crop_attempts) > 1:
+                run.layouts[route]["recrop_attempts"] = crop_attempts
+                run.failed[-1]["cover_layout_note"] = "重裁参数：" + "；".join(
+                    f"{item['framing']}：{item['result']}" for item in crop_attempts)
             return
-        recropped = template["framing"] != next(item for item in run.table["templates"] if item["template_id"] == target)["framing"]
+        recropped = template["framing"] != initial["framing"]
         selection = {"template_id": target, "text": template["text"], "rows": template["rows"], "recropped": recropped,
                      "framing": dict(template["framing"]), "table_sha256": run.table.get("table_sha256"),
                      "facts": {key: value for key, value in known.items() if key != "lines"},
@@ -189,10 +293,16 @@ def compose(run, route, make):
                      "fallback": "punch_below_floor" if int(result["punch"]) < floor else None}
         run.column.template = None
         selection["tried"] = tried
-        run.layouts[route] = selection
+        if recropped or best_small is not None:
+            selection["recrop_attempts"] = crop_attempts
         row = result["row"]
+        if reframe_small_face:
+            record_actual_layout(selection, row)
+        run.layouts[route] = selection
+        crop_note = (f"；实际版式 {selection['family']}" if selection.get("family") else "") + ("；重裁参数：" + "；".join(f"{item['framing']}：{item['result']}" for item in selection["recrop_attempts"])
+                     if "recrop_attempts" in selection else "")
         row.update(punch_floor_px=floor, punch_below_floor=int(result["punch"]) < floor, cover_layout=selection,
-                   cover_layout_note=layouts.describe(selection))
+                   cover_layout_note=layouts.describe(selection) + crop_note)
         run.rows.append(run.judge_row(row, *result["item"]))
         return
     try:
@@ -217,10 +327,12 @@ def compose(run, route, make):
         result = attempt(template)
     run.column.template = None
     selection["tried"] = tried
-    run.layouts[route] = selection
     row = result["row"]
+    if reframe_small_face:
+        record_actual_layout(selection, row)
+    run.layouts[route] = selection
     row["punch_floor_px"] = layouts.punch_floor(run.table, template, known)   # this template's floor
     row["punch_below_floor"] = row["punch_font_size"] < row["punch_floor_px"]
     row["cover_layout"] = selection
-    row["cover_layout_note"] = layouts.describe(selection)
+    row["cover_layout_note"] = layouts.describe(selection) + (f"；实际版式 {selection['family']}" if selection.get("family") else "")
     run.rows.append(run.judge_row(row, *result["item"]))

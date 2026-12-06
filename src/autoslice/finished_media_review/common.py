@@ -39,7 +39,7 @@ def is_sha(value: object) -> bool:
 
 
 def sha256_hex(path: str | Path) -> str:
-    from src.autoslice.evidence_identity import file_sha256
+    from src.autoslice.base.evidence_identity import file_sha256
 
     return file_sha256(Path(path))
 

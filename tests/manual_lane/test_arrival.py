@@ -355,14 +355,14 @@ def test_lag_groups_are_histogram_peaks_and_a_wide_stretch_s_groups_are_moved_on
 def test_a_guest_s_recording_is_one_published_after_the_broadcast_day_began_that_names_her_and_no_other_date():
     tool = _script("guest_recording_audio")
     day = 1795377600.0       # any start
-    row = {"title": "【录播】【礼墨】黄金矿工三人组！【2026.11.23-20:00】", "author": "礼墨录播组", "pubdate": day + 20 * 3600,
+    row = {"title": "【录播】【礼墨】黄金矿工三人组！【2419.01.22-73:54】", "author": "礼墨录播组", "pubdate": day + 20 * 3600,
            "duration": "274:25"}
     names = ("礼墨Sumi", tool.short_name("礼墨Sumi"))
-    assert names[1] == "礼墨" and tool.wanted(row, names, day, "20261123")
-    assert not tool.wanted(dict(row, title="【录播】【礼墨】双倍杂谈！【2026.11.24-19:01】"), names, day, "20261123")
-    assert not tool.wanted(dict(row, duration="12:00"), names, day, "20261123")              # a clip, not a recording
-    assert not tool.wanted(dict(row, pubdate=day - 3600), names, day, "20261123")           # before the day began
-    assert not tool.wanted(dict(row, title="【录播】【别人】", author="别人录播组"), names, day, "20261123")
+    assert names[1] == "礼墨" and tool.wanted(row, names, day, "24190122")
+    assert not tool.wanted(dict(row, title="【录播】【礼墨】双倍杂谈！【2026.11.24-19:01】"), names, day, "24190122")
+    assert not tool.wanted(dict(row, duration="12:00"), names, day, "24190122")              # a clip, not a recording
+    assert not tool.wanted(dict(row, pubdate=day - 3600), names, day, "24190122")           # before the day began
+    assert not tool.wanted(dict(row, title="【录播】【别人】", author="别人录播组"), names, day, "24190122")
 
 
 # ----- who says a line, by where its words fall (arrival.line_words) -------------------------------------------------

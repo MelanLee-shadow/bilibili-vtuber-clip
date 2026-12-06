@@ -8,11 +8,5 @@ publication registry, receipts and lock files)."""
 
 from __future__ import annotations
 
-import os
 
-DEFAULT_BASE_ENV = "AUTOSLICE_DEFAULT_BASE"
-PRODUCTION_BASE = "/opt/bilive/autoslice"
-
-
-def default_base() -> str:
-    return os.environ.get(DEFAULT_BASE_ENV) or PRODUCTION_BASE
+from .base.base_default import PRODUCTION_BASE as PRODUCTION_BASE, default_base as default_base  # noqa: F401

@@ -6,10 +6,9 @@ table; neither keeps its own list of layouts.  A template fixes where the words 
 bottom), how they are broken (two lines, or a column of 3-4 short rows) and how the person is framed (face height, where
 the face centre stands, how high the face sits).  Its ``applies`` says for which covers it can be made.
 
-Selection (``select``): the applicable templates excluding those used by the last ``recent_covers`` covers and the last
-``session_recent_covers`` covers of the same stream, by the template's ``rank`` (default 0, lower first), then least
-recently used first (ties by the content hash).  The caller's
-``attempt`` renders each; a forced recent repeat is an explicit failure, never a successful selection.
+Selection (``select``): try applicable templates not used by recent covers first, then the remaining applicable
+templates. Within each group use the template's ``rank`` and least-recently-used family (ties by content hash).
+The caller's ``attempt`` renders each; rotation changes the order, not whether a drawable template may be used.
 The frame geometry a template asks for (``window``) is here too, so the skill and the lane crop a live frame the same way.
 """
 
@@ -27,6 +26,8 @@ ROWS = ("lines", "column")
 PEOPLE = ("solo", "together", "panels")
 NEEDS = ("column_rows", "fans_emote", "watching", "small_game_host")
 FRAME_W, FRAME_H = 1920, 1080
+PACK_COMPOSITIONS = {"split_panels": "split", "collab_bodies": "bodies",
+                     "collab_portraits": "portraits", "collab_stacked": "stacked"}
 
 
 class CoverLayoutTableError(ValueError):
@@ -160,6 +161,35 @@ def not_applicable(template: Mapping, facts: Mapping) -> str | None:
     return None
 
 
+def text_layout_key(layout: Mapping) -> str | None:
+    """The visible text arrangement used for adjacent covers, independent of the portraits or panels."""
+    text, rows = layout.get("text"), layout.get("rows")
+    return f"{text}-{rows}" if text in TEXTS and rows in ROWS else None
+
+
+def measured_layout(actual: Mapping, composition: str | None) -> dict:
+    """Keep the text geometry and the arrangement actually drawn by the collaboration compositor."""
+    pack_layout = PACK_COMPOSITIONS.get(composition)
+    return {**actual, "pack_layout": pack_layout} if pack_layout else dict(actual)
+
+
+def layout_family(layout: Mapping) -> str | None:
+    text = text_layout_key(layout)
+    pack = layout.get("pack_layout")
+    return f"{pack}-{text}" if text and pack in PACK_COMPOSITIONS.values() else text
+
+
+def adjacent_text_layouts(table: Mapping, history: Sequence[str | None],
+                          session_history: Sequence[str | None]) -> dict[str, str]:
+    """The previous channel and session covers each reserve their actual text arrangement."""
+    templates = {t["template_id"]: t for t in table["templates"]}
+    blocked = {}
+    for previous, reason in ((history, "adjacent_channel_layout"), (session_history, "adjacent_session_layout")):
+        if previous and previous[-1] in templates and (key := text_layout_key(templates[previous[-1]])):
+            blocked.setdefault(key, reason)
+    return blocked
+
+
 def order(table: Mapping, facts: Mapping, history: Sequence[str | None] = (), session_history: Sequence[str | None] = (),
           content_sha256: str = "0" * 16) -> tuple[list[dict], list[dict], list[dict]]:
     """(fresh, recent, skipped): the applicable templates in the order they are tried, the applicable ones the recent
@@ -175,21 +205,24 @@ def order(table: Mapping, facts: Mapping, history: Sequence[str | None] = (), se
     window = {family[h]: "recent_used" for h in (hist[-n:] if n else [])}
     for h in sess[-m:] if m else []:
         window.setdefault(family[h], "session_used")
+    adjacent = adjacent_text_layouts(table, history, session_history)
     last = {family[h]: i for i, h in enumerate(hist)}
     base = int(content_sha256[:16], 16) % len(templates) if len(content_sha256) >= 16 else 0
     rank = {t["template_id"]: (i - base) % len(templates) for i, t in enumerate(templates)}
     fresh, recent, skipped = [], [], []
+    excluded = {}
     for t in templates:
         why = not_applicable(t, facts)
         if why:
             skipped.append({"template_id": t["template_id"], "reason": "not_applicable: " + why})
-        elif family[t["template_id"]] in window:
+        elif reason := window.get(family[t["template_id"]]) or adjacent.get(text_layout_key(t)):
             recent.append(t)
+            excluded[t["template_id"]] = reason
         else:
             fresh.append(t)
     fresh.sort(key=lambda t: (t.get("rank", 0), last.get(family[t["template_id"]], -1), rank[t["template_id"]]))
     recent.sort(key=lambda t: (t.get("rank", 0), last.get(family[t["template_id"]], -1), rank[t["template_id"]]))
-    skipped += [{"template_id": t["template_id"], "reason": window[family[t["template_id"]]]} for t in recent]
+    skipped += [{"template_id": t["template_id"], "reason": excluded[t["template_id"]]} for t in recent]
     return fresh, recent, skipped
 
 
@@ -198,13 +231,13 @@ def select(table: Mapping, facts: Mapping, *, attempt: Callable[[Mapping], Mappi
     """Return ``(attempt_result, selection)`` for the first template that fits.
 
     ``attempt(template)`` lays out and renders a template. Below the table's preferred size it is ranked behind
-    fresh templates reaching it; the renderer separately enforces its actual hard minimum. Raises ``TemplateRefused``
-    if no fresh composition can be made, including when a recent composition is the only remaining choice."""
+    fresh templates reaching it; the renderer separately enforces its actual hard minimum. Recent templates are tried
+    only when no fresh template can be rendered. Raises ``TemplateRefused`` if no applicable composition can be made."""
     fresh, recent, skipped = order(table, facts, history, session_history, content_sha256)
     skipped = list(skipped)
-    below: list[tuple[int, int, dict, Mapping, str | None]] = []
 
-    def finish(template: Mapping, result: Mapping, fallback: str | None, *, punch: int, floor: int) -> tuple[dict, dict]:
+    def finish(template: Mapping, result: Mapping, fallback: str | None, *, punch: int, floor: int,
+               tier: int) -> tuple[dict, dict]:
         tid = template["template_id"]
         selection = {"template_id": tid, "text": template["text"], "rows": template["rows"],
                      "framing": dict(template["framing"]), "table_sha256": table.get("table_sha256"),
@@ -213,25 +246,28 @@ def select(table: Mapping, facts: Mapping, *, attempt: Callable[[Mapping], Mappi
                      "session_history": [h for h in session_history][-max(int(table["session_recent_covers"]), 1):],
                      "punch_px": punch, "punch_floor_px": floor,
                      "skipped": [s for s in skipped if s["template_id"] != tid], "fallback": fallback}
+        if tier == 2:
+            selection["rotation_tier"] = tier
         return {**dict(result), "template": dict(template)}, selection
 
-    for template in fresh:
-        try:
-            result = attempt(template)
-        except (TemplateRefused, ValueError, SystemExit) as exc:
-            skipped.append({"template_id": template["template_id"], "reason": "does_not_fit: " + str(exc)[:160]})
-            continue
-        punch, floor = int(result["punch"]), punch_floor(table, template, facts)
-        if punch < floor:
-            skipped.append({"template_id": template["template_id"], "reason": f"punch_below_floor: {punch}px < {floor}px"})
-            below.append((punch, floor, dict(template), result, None))
-            continue
-        return finish(template, result, None, punch=punch, floor=floor)
-    if below:
-        punch, floor, template, result, forced = max(below, key=lambda b: (b[0], b[4] is None))
-        return finish(template, result, "punch_below_floor" + (f"+{forced}" if forced else ""), punch=punch, floor=floor)
-    code = "RECENT_REPEAT_FORCED" if recent else "NO_TEMPLATE_FITS"
-    raise TemplateRefused(code + ": " + "; ".join(f"{s['template_id']} {s['reason']}" for s in skipped))
+    for tier, templates in enumerate((fresh, recent), 1):
+        below: list[tuple[int, int, dict, Mapping]] = []
+        for template in templates:
+            try:
+                result = attempt(template)
+            except (TemplateRefused, ValueError, SystemExit) as exc:
+                skipped.append({"template_id": template["template_id"], "reason": "does_not_fit: " + str(exc)[:160]})
+                continue
+            punch, floor = int(result["punch"]), punch_floor(table, template, facts)
+            if punch < floor:
+                skipped.append({"template_id": template["template_id"], "reason": f"punch_below_floor: {punch}px < {floor}px"})
+                below.append((punch, floor, dict(template), result))
+                continue
+            return finish(template, result, None, punch=punch, floor=floor, tier=tier)
+        if below:
+            punch, floor, template, result = max(below, key=lambda b: b[0])
+            return finish(template, result, "punch_below_floor", punch=punch, floor=floor, tier=tier)
+    raise TemplateRefused("NO_TEMPLATE_FITS: " + "; ".join(f"{s['template_id']} {s['reason']}" for s in skipped))
 
 
 def window(face: Sequence[int], head_top: int | None, keep: Sequence[Sequence[int]], framing: Mapping, *,

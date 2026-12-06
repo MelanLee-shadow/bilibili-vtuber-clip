@@ -22,6 +22,7 @@ from . import (
     spoken_time,
 )
 from .adapters import remote_python
+from .intro_attestation import IntroNotAttested
 from .lane_rules import rules
 from .layout import layout
 from .runner import Ctx, StepOutcome
@@ -30,14 +31,36 @@ from .step_io import REMOTE_FONTS, REMOTE_LANE_FONTS, REMOTE_TOOLS, _fail, _loca
 from .watch_speaker_display import confirmed_solo
 
 
-def _manuscript_intro(ctx: Ctx, manuscript: str) -> str | None:
-    """The intro the manuscript's own clip was burned with (its burn/intro_result.json): what its published package carries.
-    None when the manuscript's clip has no readable receipt."""
+def _burned_intro_of(ctx: Ctx, manuscript: str) -> str | None:
+    """The intro an UNPUBLISHED manuscript's own clip was burned with (its burn/intro_result.json): nothing is online yet, so that
+    receipt is all there is.  None when it has no readable receipt (the one-shot intro is then asked for under the manuscript's id)."""
     try:
         intro_id = json.loads((ctx.clip_dir.parent / manuscript / "burn/intro_result.json").read_text(encoding="utf-8")).get("intro_id")
     except (OSError, ValueError):
         return None
     return intro_id if isinstance(intro_id, str) and intro_id else None
+
+
+def _manuscript_intro(ctx: Ctx, manuscript: str) -> tuple[str | None, bool]:
+    """The intro the manuscript's version online carries, as that version's upload manifest attests it: asked of the receipt chain
+    where the registry and the receipts are readable (title_history.through_boundary, intro_attestation.online_intro), never the
+    working directory of the original clip, which may be gone.  IntroNotAttested when it cannot be read, or says none was attested
+    (None: it attests the version has no intro).  A manuscript that is not published has no version online: `_burned_intro_of`.
+    Returns (intro id or None, whether a version is online)."""
+    from . import title_history
+
+    try:
+        if not title_history.published_status(ctx, manuscript):
+            return _burned_intro_of(ctx, manuscript), False
+        data = title_history.through_boundary(ctx, {"candidate_id": manuscript, "online_intro": True}, "s5-online-intro")
+    except IntroNotAttested:
+        raise
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise IntroNotAttested(f"读不到「{manuscript}」线上那版的片头记录：{type(exc).__name__}: {str(exc)[-600:]}") from exc
+    intro_id = data.get("intro_id", 0) if isinstance(data, dict) else 0
+    if intro_id != 0 and (intro_id is None or (isinstance(intro_id, str) and intro_id)):
+        return intro_id, True
+    raise IntroNotAttested(f"「{manuscript}」线上那版的片头记录读回来的形状不对：{str(data)[:200]}")
 
 
 
@@ -104,9 +127,9 @@ def _burned_lines(ctx: Ctx, *, rule: dict[str, Any] | None = None) -> Path:
             if identity in disputed and len(tracks) == 2:
                 # The words can be located even while the voice label remains uncertain.
                 text = cue["text"].removeprefix(guest)
-                a, b = (spoken_time.spoken_span(text, [track], lo, hi) for track in tracks)
+                a, b = (spoken_time.spoken_span(text, [track], lo, hi, near=spans[i]) for track in tracks)
                 if (a and b and max(a[0], b[0], lo) < min(a[1], b[1], hi)
-                        and (chosen := spoken_time.spoken_span(text, tracks, lo, hi))):
+                        and (chosen := spoken_time.spoken_span(text, tracks, lo, hi, near=spans[i]))):
                     cue["start_s"], cue["end_s"] = max(lo, chosen[0]), min(hi, chosen[1])
             continue
         if not rule["video_subtitled"] and cue["text"] == original_text[cue["id"]]:
@@ -118,12 +141,12 @@ def _burned_lines(ctx: Ctx, *, rule: dict[str, Any] | None = None) -> Path:
             if earlier_lo < lo and previous["text"] != original_text[previous["id"]]:
                 # Both recognisers must find earlier text in the released time. A recognition
                 # that already straddled the old bound does not corroborate a newly found lead-in.
-                heard = [spoken_time.spoken_span(text, [track], earlier_lo, hi) for track in tracks]
-                bounded = [spoken_time.spoken_span(text, [track], lo, hi) for track in tracks]
+                heard = [spoken_time.spoken_span(text, [track], earlier_lo, hi, near=spans[i]) for track in tracks]
+                bounded = [spoken_time.spoken_span(text, [track], lo, hi, near=spans[i]) for track in tracks]
                 if all(span is not None and span[0] < lo and (old is None or span[0] < old[0])
                        for span, old in zip(heard, bounded, strict=True)):
                     lo = earlier_lo
-        said = spoken_time.spoken_span(text, tracks, lo, hi)
+        said = spoken_time.spoken_span(text, tracks, lo, hi, near=spans[i])
         if said is not None:
             cue["start_s"], cue["end_s"] = max(said[0], lo), min(said[1], hi)
     out = _local(ctx, "burn/speaker.burned.srt")
@@ -184,7 +207,10 @@ def step5_burn(ctx: Ctx) -> StepOutcome:
     # clip that is not a successor is its own manuscript: nothing changes for it.
     manuscript = publication_id.publication_cid(clip["cid"])
     identity_args = f"{shlex.quote(recording_date)} {shlex.quote(manuscript)}"
-    pinned = _manuscript_intro(ctx, manuscript) if manuscript != clip["cid"] else None
+    try:
+        pinned, online = _manuscript_intro(ctx, manuscript) if manuscript != clip["cid"] else (None, False)
+    except IntroNotAttested as exc:
+        return _fail("INTRO_NOT_ATTESTED", f"后继片要用线上那版的片头，但上传清单里读不到：{exc}")
     pin_env = f"MANUAL_LANE_PIN_INTRO={shlex.quote(pinned)} " if pinned else ""
     rule = _burn_rule(ctx)
     burned = _burned_lines(ctx, rule=rule)
@@ -232,12 +258,15 @@ def step5_burn(ctx: Ctx) -> StepOutcome:
     if verdict.evidence.get("intro_id") is None:
         process = [f"不加片头：本频道的片头清单写明不用片头（{intro.get('reason')}）"]
     elif manuscript != clip["cid"]:
-        if pinned is None:
-            process.append(f"后继片的片头：无法确认「{manuscript}」线上那版用的片头（它的 burn/intro_result.json 读不到），按稿件 id 取片头")
+        where = "线上那版" if online else "原片"
+        if pinned is None and online:
+            process.append(f"后继片的片头：「{manuscript}」线上那版的上传清单记的是没有片头，本片按当前频道的片头清单加了 {verdict.evidence.get('intro_id')}")
+        elif pinned is None:
+            process.append(f"后继片的片头：「{manuscript}」还没发布，它的 burn/intro_result.json 也读不到，按稿件 id 取片头")
         elif pinned != verdict.evidence.get("intro_id"):
-            process.append(f"后继片的片头：线上那版用的是 {pinned}，它已不在当前可选的片头里，改用了 {verdict.evidence.get('intro_id')}")
+            process.append(f"后继片的片头：{where}用的是 {pinned}，它已不在当前可选的片头里，改用了 {verdict.evidence.get('intro_id')}")
         else:
-            process.append(f"后继片的片头：与「{manuscript}」线上那版相同（{pinned}）")
+            process.append(f"后继片的片头：与「{manuscript}」{where}相同（{pinned}）")
     if colour_line:
         process.append(colour_line)
     return StepOutcome(True, products=products,

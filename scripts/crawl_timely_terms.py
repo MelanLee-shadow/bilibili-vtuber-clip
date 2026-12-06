@@ -13,7 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.autoslice.channel_profile import load_channel_profile
+from src.autoslice import crawl_degradation
+from src.autoslice.bilibili_search_router import router_search
+from src.autoslice.profile.channel_profile import load_channel_profile
 from src.autoslice.timely_term_crawler import (
     BoundedHttpClient,
     CrawlError,
@@ -92,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
             lookahead_months=args.lookahead_months,
         )
         anilist, manga, bangumi, rss, bilibili = load_source_config(args.config)
+        bilibili.router = router_search()
         cache = HttpCache(args.cache_dir, max_body_bytes=args.max_response_bytes)
         client = BoundedHttpClient(
             max_requests=args.max_requests,
@@ -118,6 +121,9 @@ def main(argv: list[str] | None = None) -> int:
             "adapter_counts": result.adapter_counts,
             "adapter_errors": result.errors,
             "adapter_diagnostics": result.diagnostics,
+            "degraded_sources": [row["source"] for row in result.degraded],
+            "bilibili_search": bilibili.search_report,
+            "ts": crawl_degradation.stamp(),
             "network_requests": result.network_requests,
             "cache_hits": result.cache_hits,
             "stale_cache_hits": result.stale_cache_hits,
@@ -128,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             sys.stdout.write(snapshot_json(result.snapshot))
         print(json.dumps(summary, ensure_ascii=False, sort_keys=True), file=sys.stderr)
-        return 0 if not result.errors else 1
+        return crawl_degradation.exit_code(adapter_errors=bool(result.errors), degraded=result.degraded)
     except (CrawlError, OSError, ValueError) as exc:
         print(f"timely-term crawler failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2

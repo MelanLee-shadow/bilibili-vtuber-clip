@@ -27,9 +27,10 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import cost_summary
+from . import cost_summary, suspend
 from .adapters import Adapters
 from .config import SessionBlock
+from .input_guard import INPUT_UNREADABLE, InputUnreadable
 from .parallel import slot
 from .state import ClipState, CpaEvent, is_recut_pending
 
@@ -88,6 +89,8 @@ def check_upload_request(upload: bool, quote: str | None) -> None:
 
 
 def _products_exist(state: ClipState, key: str) -> bool:
+    if (state.data.get("cover_retry") or {}).get("pending_by") == key:
+        return False
     if key == "review" and (state.data.get("review") or {}).get("rebuild"):
         return False
     products = state.step(key).get("products") or {}
@@ -164,9 +167,24 @@ def _execute(ctx: Ctx, step: Step, gate: str | None) -> StepOutcome:
             # (the review's adopted fixes) no longer describes the products, so it is dropped
             state.data.pop("rewind", None)
             state.save()
+    marked = suspend.attempts(state, step.key)
     try:
         with slot(gate) if gate else nullcontext():
-            outcome = step.run(ctx)
+            if (ctx.state.data.get("cover_retry") or {}).get("pending_by") == step.key:
+                from .cover_rewind import resume
+                outcome = resume(ctx)
+            else:
+                from .subtitle_models import running
+                with running(step.key):
+                    outcome = step.run(ctx)
+            if (step.key == "title_cover" and not outcome.ok and outcome.reason == "COVER_LAYOUTS_EXHAUSTED"
+                    and (ctx.state.data.get("cover_retry") or {}).get("active")):
+                from .cover_rewind import request
+                outcome = request(ctx, outcome.note, by=step.key, cpa=outcome.cpa, process=outcome.process)
+    except suspend.StepSuspended as wait:      # the step waits for a model channel: not a crash, not a failure of the clip
+        outcome = suspend.outcome(ctx, step.key, wait.cause, wait.detail, not_before=wait.not_before)
+    except InputUnreadable as exc:             # a check's input could not be read: the step stops, naming it
+        outcome = StepOutcome(False, reason=INPUT_UNREADABLE, note=str(exc))
     except Exception as exc:  # noqa: BLE001 - the runner's crash boundary: any crash of a step is a tool
         # failure, recorded with its traceback, and the clip stops there (never swallowed)
         ctx.clip_dir.mkdir(parents=True, exist_ok=True)
@@ -176,6 +194,13 @@ def _execute(ctx: Ctx, step: Step, gate: str | None) -> StepOutcome:
                               note=f"{exc!s:.300} (traceback: {trace})")
     state.record(step.key, ok=outcome.ok, reason=outcome.reason, products=outcome.products,
                  cpa=outcome.cpa, note=outcome.note)
+    if outcome.ok:
+        suspend.clear(state, step.key)
+    elif not outcome.reason.startswith(suspend.REASON) and (cause := suspend.cause_of(outcome.cpa)):
+        # a model call the channels could not answer ended the step (step_io._ask_cpa): it waits, its own reason stays
+        # (a step that already suspended itself in this run has been marked once; not again)
+        if suspend.attempts(state, step.key) == marked:
+            suspend.mark(state, step.key, cause=cause, detail=outcome.reason or outcome.note)
     return outcome
 
 
@@ -241,6 +266,9 @@ class _Schedule:
                 self.rewind = self.rewind or (i, outcome)
             else:
                 with state.lock:
+                    if step.key == "review" and (retry := state.data.get("cover_retry")):
+                        retry["active"] = False
+                        state.save()
                     if state.data.get("rewind", {}).get("by") == step.key:   # the asking step ran again: rebuild done
                         state.data.pop("rewind", None)
                         state.save()
@@ -257,6 +285,10 @@ class _Schedule:
             for key in outcome.rewind:
                 state.data["steps"].pop(key, None)
             state.data["rewind"] = {"by": self.order[asking].key, "steps": list(outcome.rewind)}
+            if (retry := state.data.get("cover_retry")) and retry.get("pending_by") == self.order[asking].key:
+                retry.pop("pending_by", None)
+                retry.pop("pending_cpa", None)
+                retry.pop("pending_process", None)
             state.save()
         self.report.rewinds.extend(outcome.rewind)
         self.flush(final=True)
@@ -312,6 +344,8 @@ def run_clip(ctx: Ctx, steps: Sequence[Step], *, until: int | None = None,
                 break
     report = run.finish()
     cost_summary.refresh_process(ctx.state.path, ctx.clip_dir, remote=ctx.adapters.remote)
-    if warning := cost_summary.check_daily_paid_alert(ctx.state.path.parent.parent, remote=ctx.adapters.remote):
-        logging.getLogger(__name__).warning("%s", warning)
+    try:
+        logging.getLogger(__name__).info("%s", cost_summary.daily_paid_line(ctx.state.path.parent.parent, remote=ctx.adapters.remote))
+    except Exception as exc:  # noqa: BLE001 - the daily line is a log only; it cannot stop a recorded clip
+        logging.getLogger(__name__).warning("当日付费合计未记录 (%s)", type(exc).__name__)
     return report

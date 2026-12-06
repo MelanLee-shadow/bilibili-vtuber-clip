@@ -115,6 +115,7 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
 from . import text_overlap
 from .adapters import PROFILE_ENV, REMOTE_PY, REMOTE_REPO
+from .input_guard import InputUnreadable, optional_json
 from .doubt_policy import FILLERS
 from .speaker_v8 import (
     GUEST_LABEL,
@@ -697,11 +698,8 @@ def _someone_else(a: int, b: int, main: str, segments: Sequence[EngineSegment], 
 
 
 def load(clip_dir: Path) -> Evidence | None:
-    """The clip's arrival evidence as step 4 recorded it, or None."""
-    try:
-        doc = json.loads((clip_dir / PATH).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    """The clip's arrival evidence as step 4 recorded it, or None; InputUnreadable when it is there and unreadable."""
+    doc = optional_json(clip_dir / PATH, f"第 4 步的到达时间证据 {PATH}")
     return cast(Evidence, doc) if isinstance(doc, dict) and doc.get("segments") else None
 
 
@@ -717,8 +715,8 @@ def _recognition_dirs(ctx: Ctx) -> list[tuple[Path, str]]:
         cid = str(origin["cid"])
         try:
             state = ClipState.load(task / "state" / f"{cid}.json")
-        except (OSError, ValueError, StateError):
-            break
+        except (OSError, ValueError, StateError) as exc:  # its letters would silently drop out of the evidence
+            raise InputUnreadable(f"前身片 {cid} 的状态", exc) from exc
         out.append((task / "clips" / cid, str(state.data["clip"]["remote_dir"])))
         origin = state.data.get("revised_from")
     return out

@@ -36,6 +36,9 @@ class FakeWeb:
     def baike(self, q):
         return self._do("baike", q)
 
+    def bilibili(self, q):
+        return self._do("bilibili", q)
+
     def web(self, q):
         return self._do("web", q)
 
@@ -64,10 +67,11 @@ def test_baike_is_asked_again_with_the_formal_name_found_by_an_earlier_layer():
 
 
 def test_every_layer_failing_returns_no_result_and_never_raises():
-    web = FakeWeb(fail={"bangumi", "zhwiki", "baike", "web"}, web_configured=True)
+    web = FakeWeb(fail={"bangumi", "zhwiki", "baike", "bilibili", "web"}, web_configured=True)
     out = wl.lookup("某作品丙", GRAPH, web=web)
-    assert out["results"] == [] and out["source"] == "none"
-    assert [x["layer"] for x in out["layers"]] == ["topic_entity_graph", "bangumi", "zhwiki", "baike", "search_router"]
+    assert out["results"] == [] and out["source"] == "none" and out["status"] == "FAILED"     # 查询失败, not 没找到
+    assert [x["layer"] for x in out["layers"]] == ["topic_entity_graph", "bangumi", "zhwiki", "baike", "bilibili",
+                                                   "search_router"]
 
 
 def test_the_search_router_is_never_called_when_not_configured():
@@ -112,7 +116,7 @@ def test_the_mcp_result_reader_accepts_json_and_sse_bodies():
 
 
 TASK_DIR = Path(os.environ.get("MANUAL_LANE_TASK_DIR", "/nonexistent"))   # the evaluation task directory, if any
-TEST_SET = ("auto_193106_681_874", "auto_200110_15_229", "auto_210119_692_898")
+TEST_SET = ("auto_725641_081_874", "auto_735529_05_229", "auto_745652_092_898")
 
 
 def test_no_test_set_sentence_is_written_into_any_prompt():

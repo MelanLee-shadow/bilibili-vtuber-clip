@@ -44,7 +44,7 @@ def _detect(tmp_path, monkeypatch, bcut, jianying, danmaku):
     monkeypatch.setattr(si, "_danmaku_lines", lambda _ctx, _cut_len: danmaku)
     monkeypatch.setattr(si, "_speaker_chunks", lambda _ctx, _cues: ({}, ""))
 
-    def fake_judge(_ctx, call_id, prompt, *, purpose):
+    def fake_judge(_ctx, call_id, prompt, *, purpose, json_object=False):
         calls.append((call_id, purpose, prompt))
         jy = prompt.partition(JY_HEADER)[2].partition(DANMAKU_HEADER)[0]
         _, separator, raw_comments = prompt.partition(DANMAKU_HEADER)

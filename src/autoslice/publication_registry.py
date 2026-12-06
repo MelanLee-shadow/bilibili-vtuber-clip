@@ -11,7 +11,7 @@ BV1PUBLIC000 事故：7/24 争议搁置件（当晚批次 上传许可:否）被
 - released_for_upload 候选：保留历史 hold 与 公开规则放行证据，但不再阻断新投稿；
 - registry 缺失或不可读时 fail-closed（宁可拒发也不重复出版）。
 
-贪生怕死（auto_000000_0_0）：封面维护车道当时只认 published，
+贪生怕死（auto_784850_013_1322）：封面维护车道当时只认 published，
 被 公开规则明令搁置的 hold 件照旧每个 tick 刷预算、出图（已烧 9 次尝试），而按
 定义那些像素永远不会被上传。频道的要求。所以 cover 闸口按 ``_BLOCKING_STATUSES`` 成员判定：登记里凡是阻断上传
 的状态，一律不再为它花图片额度。判据是每次调用现读 committed registry 的纯
@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping
+from datetime import datetime
 from pathlib import Path
 
 from src.autoslice.base_default import default_base
@@ -46,6 +47,39 @@ _VALID_STATUSES = {
     "hold_pending_review",
     "released_for_upload",
 }
+
+
+VERIFIED_RECONCILIATION = frozenset({"VERIFIED_PUBLIC", "VERIFIED_SAME_BV", "VERIFIED_SAME_BV_COVER", "VERIFIED_SAME_BV_METADATA"})
+
+
+def verified_publication(row: Mapping, require_verified: bool = True) -> bool:
+    """The one reading of a publication row, in the two senses the lane asks it.  `require_verified` (runtime_gc, the lane's reclaim, via
+    manual_lane.title_history.lane_published): a verified publication, from the row's publication_reconciliation alone, without media
+    hashing.  Not required (`title_history.is_published`, the duplicate check): ours is published - uploaded, verified or not yet."""
+    if not require_verified:
+        return row.get("status") == "published"
+    proof = row.get("publication_reconciliation")
+    if not (isinstance(proof, dict) and proof.get("schema_version") == "publication-reconciliation.v1" and proof.get("status") in VERIFIED_RECONCILIATION):
+        return False
+    if row.get("_registry"):
+        # A registry row is already the loader-validated publication authority.
+        return row.get("status") == "published" and isinstance(proof.get("authority"), Mapping)
+    coverage = proof.get("content_coverage") or {}
+    return bool(
+        row.get("status") in {"published", "covered_by_publication"}
+        and proof.get("bvid") == row.get("bvid") and str(row.get("bvid", "")).startswith("BV")
+        and (proof.get("candidate_id") == row.get("candidate_id")
+             or isinstance(coverage, dict) and coverage.get("schema_version") == "publication-content-coverage.v1"
+             and row.get("candidate_id") in coverage.get("covered_candidate_ids", []))
+    )
+
+
+def published_at(row: Mapping) -> float | None:
+    """When the row was reconciled (the clock of a published final's retention), None if it says none."""
+    try:
+        return datetime.fromisoformat(str((row.get("publication_reconciliation") or {}).get("reconciled_at"))).timestamp()
+    except ValueError:
+        return None
 
 
 def _candidate_ids(row: Mapping) -> set[str]:
@@ -93,7 +127,8 @@ def _merge_runtime_registry(registry: dict, runtime_path: Path) -> dict:
         try:
             row = validate_runtime_registry_entry(raw)
         except ValueError as exc:
-            raise ValueError("PUBLICATION_RUNTIME_REGISTRY_INVALID") from exc
+            who = raw.get("candidate_id") if isinstance(raw, dict) else raw
+            raise ValueError(f"PUBLICATION_RUNTIME_REGISTRY_INVALID: {who}: {exc}") from exc
         key = (str(row["candidate_id"]), str(row["recording_date"]))
         current = by_key.get(key)
         if current is not None:

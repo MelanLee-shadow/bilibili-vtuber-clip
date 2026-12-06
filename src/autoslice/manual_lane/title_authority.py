@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from src.autoslice.title_editorial_method import (
+    EXAGGERATION_HEADING,
     EXAMPLES_FILE as EXAMPLES_FILE,
     JUDGE_RULES_LAST as JUDGE_RULES_LAST,
     JUDGE_RULES_START as JUDGE_RULES_START,
@@ -107,7 +108,7 @@ LANE_CANDIDATES = 8
 def gate_lines() -> str:
     """The hard gates step 6 and the upload path run (title_policy, channel_envelope), rendered from their code."""
     from src.autoslice import title_policy as tp
-    from src.autoslice.channel_envelope import render_talk_title_prefix
+    from src.autoslice.profile.channel_envelope import render_talk_title_prefix
 
     return "\n".join([
         f"- 候选数：交付 {LANE_CANDIDATES} 个，点击理由或切入各不相同；少于 {tp._TITLE_MIN_CANDIDATES} 个不收。",
@@ -236,7 +237,7 @@ FACT_TITLE_RULES = frozenset({
     "modality_shifted",
 })
 FACT_COVER_RULES = frozenset({*FACT_TITLE_RULES, "cover_wrong_speaker"})
-_JUDGE_SLOT_RE = re.compile(r"@@(?:PREFIX|TITLE|COVER1|COVER2|PARTICIPANTS|PREMISE|SUBTITLE|RULES)@@")
+_JUDGE_SLOT_RE = re.compile(r"@@(?:PREFIX|TITLE|COVER1|COVER2|PARTICIPANTS|PREMISE|SUBTITLE|RULES|EXAGGERATION)@@")
 
 
 def judge_authorities() -> list[SourceRecord]:
@@ -247,6 +248,12 @@ def judge_authorities() -> list[SourceRecord]:
     return [s.as_dict() for s in dict.fromkeys((editorial.sources[0], editorial.judge_source, editorial.quality_source))]
 
 
+def support_of(candidate: Mapping[str, object]) -> str:
+    """The subtitle line the writer says backs an exaggerated name in this candidate's title ("" when it names none):
+    a lead the fact judge is shown, never evidence (the judge checks the subtitles)."""
+    return str(candidate.get("exaggeration_support") or "").strip()
+
+
 def judge_prompt(
     track_lines: str,
     title: str,
@@ -254,11 +261,14 @@ def judge_prompt(
     *,
     participants: Sequence[str] = (),
     premise: str = "",
+    exaggeration_support: str = "",
 ) -> tuple[str, tuple[Source, ...]]:
     """judge-prompt.md's template (the text after its first `---` line) with @@RULES@@ = section 八 item 3 verbatim,
     @@PARTICIPANTS@@ / @@PREMISE@@ = known session participants and verified background, @@SUBTITLE@@ = the final
-    subtitles with speakers, and the title's prefix, body and two cover lines."""
-    from src.autoslice.channel_envelope import parse_talk_title
+    subtitles with speakers, the title's prefix, body and two cover lines, and @@EXAGGERATION@@ = the channel's
+    exaggeration boundary (empty for a method without one).  `exaggeration_support` is the line the writer says backs an
+    exaggerated name in the title: appended after the title as a lead only; the judge checks it against the subtitles."""
+    from src.autoslice.profile.channel_envelope import parse_talk_title
 
     editorial = load_title_editorial_method()
     env = parse_talk_title(title)
@@ -275,8 +285,11 @@ def judge_prompt(
         "@@PREMISE@@": bg,
         "@@SUBTITLE@@": track_lines,
         "@@RULES@@": editorial.judge_rules,
+        "@@EXAGGERATION@@": f"{EXAGGERATION_HEADING}\n{editorial.exaggeration}\n" if editorial.exaggeration else "",
     }
     text = _JUDGE_SLOT_RE.sub(lambda m: slots[m.group(0)], editorial.judge_template)
+    if exaggeration_support.strip():
+        text += f"\n\n=== 写手声明的夸张支撑（仅是线索，须自己在最终字幕里核对）===\n{exaggeration_support.strip()}"
     return text, (editorial.sources[0], editorial.judge_source)
 
 
@@ -337,7 +350,7 @@ def quality_model_text(template: str) -> str:
 def quality_prompt(track_lines: str, title: str) -> tuple[str, tuple[Source, ...]]:
     """quality-judge-prompt.md's template (after its first `---`, less its 建议项： line) with @@RULES@@ = section 四 verbatim, @@SUBTITLE@@ =
     the final subtitles with speakers, and the title's prefix and body."""
-    from src.autoslice.channel_envelope import parse_talk_title
+    from src.autoslice.profile.channel_envelope import parse_talk_title
 
     editorial = load_title_editorial_method()
     env = parse_talk_title(title)

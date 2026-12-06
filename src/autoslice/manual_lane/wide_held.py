@@ -53,6 +53,7 @@ class ListenResult(TypedDict):
 
 T = TypeVar("T")
 ROOT = "listen/wide-held"     # every file of the review's post-review listening rounds; redo clears it with the review
+MAX_ROUNDS = 2                # the listening levels after the review (38m, then argon); undecidable.py reads "none left" from it
 
 
 class WideListeningError(RuntimeError):
