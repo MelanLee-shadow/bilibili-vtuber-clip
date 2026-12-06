@@ -1,7 +1,7 @@
 {
  "schema": "xiamen-boundary-review-fixture.v1",
  "provenance": {
-  "candidate_id": "semantictalk_1438010_1548390",
+  "candidate_id": "semantictalk_0438010_1548390",
   "v2": "OCI3 normal-69eb9ae-fresh-v2 output cpa-text-exchanges/request-hdhsuhhj/completion.txt (read-only copy of the reply JSON); cue timings from padded.fresh.srt",
   "v3": "OCI3 normal-b4cd6dc-fresh-v3 output cpa-text-exchanges/request-zfrf500a/completion.txt (read-only copy of the reply JSON); cue timings from padded.fresh.srt",
   "cue_text": "replaced by placeholders; only index/start/end are real",

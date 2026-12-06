@@ -37,6 +37,7 @@ class DetectionRules(_RuleMetadata, total=False):
 
 class ListeningRules(_RuleMetadata, total=False):
     models: dict[str, list[str]]
+    off_levels: list[str]    # levels switched off (their models are stand-in names): heard as UNAVAILABLE without a request (listen_windows.one)
     ladder: str
     whole_witness: str
     escalate_without_reading: bool
@@ -100,11 +101,13 @@ class OtherVoicesRules(_RuleMetadata, total=False):
     cue_frames_max: int
     own_subtitles_share: float
     screen_window_s: float
+    display_slack_s: float
     on_screen_min: float
     static_text_share: float
     unshown_min_letters: int
     own_time_reach_s: float
     unshown_max_shown: float
+    measured_on: dict[str, list[str]]     # per threshold, the clips it was measured on (see thinly_measured)
     whole_witness_only_with_others: bool
     voice_min_share: float
     voice_min_run: int
@@ -112,6 +115,7 @@ class OtherVoicesRules(_RuleMetadata, total=False):
 
 
 class EffortPurpose(TypedDict, total=False):
+    same_as: str            # the purpose whose model, effort and output cap this one takes (resolve_purposes)
     model: str
     effort: str
     max_output_tokens: int
@@ -128,12 +132,14 @@ class CpaRules(_RuleMetadata, total=False):
     model: str
     vision_model: str
     fallback_model: str
+    fallback_models: dict[str, str]
     fallback_efforts: dict[str, str]
     fallback_min_output_tokens: int
     judge_purposes: list[str]
 
 
 class TitlePipelineRules(_RuleMetadata, total=False):
+    chain: str                # "lean" or "full" (title_chain); missing = "full"
     polish_enabled: bool
     polish_min_candidates: int
     blind_read_enabled: bool
@@ -145,10 +151,17 @@ class NameConsistencyRules(_RuleMetadata, total=False):
     enabled: bool
     min_syllables: int
     max_syllables: int
+    near_sound_doc: str
+    near_sound_source: str
+    near_sound_enabled: bool
+    near_sound_min_cues: int
+    near_sound_initial_families: list[str]
+    near_sound_classifier_chars: str
 
 
 class ProviderLimit(TypedDict, total=False):
-    limit: int
+    limit: int      # a resource's fixed places (host_encode only); an API provider has none
+    start: int      # where an API provider's adaptive gate starts; not a ceiling
     source: str
 
 
@@ -161,6 +174,12 @@ class ConcurrencyRules(_RuleMetadata, total=False):
 
 class SubtitleAgentRules(_RuleMetadata, total=False):
     samples: int
+
+
+class SubtitleModelsRules(_RuleMetadata, total=False):
+    mode: Literal["hybrid", "sol"]
+    steps: list[str]
+    hybrid: dict[str, str]
 
 
 class TrimThanksWordsRules(_RuleMetadata, total=False):
@@ -221,6 +240,7 @@ class AudioUnderSubtitleRules(_RuleMetadata, total=False):
 class AutoRules(_RuleMetadata, total=False):
     media_min_bytes: int
     final_keep_days: int
+    stale_days: int
 
 
 class DiscoverRules(_RuleMetadata, total=False):
@@ -248,7 +268,7 @@ if TYPE_CHECKING:
     RuleSection: TypeAlias = (DetectionRules | ListeningRules | CandidateRules | OrphanRules | SplitRules
                               | SpeakerRules | SpeakerInclipRules | OtherVoicesRules | CpaRules
                               | EffortRules | TitlePipelineRules | NameConsistencyRules | ConcurrencyRules
-                              | TrimThanksWordsRules | ScreenWorkRules | SubtitleAgentRules | GraphContextRules | CoverRules | AudioUnderSubtitleRules | DiscoverRules | AutoRules | dict[str, JsonValue])
+                              | TrimThanksWordsRules | ScreenWorkRules | SubtitleAgentRules | SubtitleModelsRules | GraphContextRules | CoverRules | AudioUnderSubtitleRules | DiscoverRules | AutoRules | dict[str, JsonValue])
 
 
 @lru_cache(maxsize=4)
@@ -292,6 +312,8 @@ def rules(section: Literal["screen_work"]) -> ScreenWorkRules: ...
 @overload
 def rules(section: Literal["subtitle_agent"]) -> SubtitleAgentRules: ...
 @overload
+def rules(section: Literal["subtitle_models"]) -> SubtitleModelsRules: ...
+@overload
 def rules(section: Literal["graph_context"]) -> GraphContextRules: ...
 @overload
 def rules(section: Literal["cover"]) -> CoverRules: ...
@@ -303,9 +325,51 @@ def rules(section: Literal["discover"]) -> DiscoverRules: ...
 def rules(section: str) -> RuleSection: ...
 
 
+PURPOSE_SETTINGS = ("model", "effort", "max_output_tokens")
+
+
+def resolve_purposes(purposes: Mapping[str, EffortPurpose]) -> dict[str, EffortPurpose]:
+    """`effort.purposes` with every `same_as` entry taking the settings (model, effort, max_output_tokens) of the purpose it
+    names, and keeping its own reason and source (the resolved entry is a plain one: no `same_as`, so a resolved section written back
+    to a rules file is still valid and resolves to itself).  A purpose that does the same job as another is written as that reference,
+    so the job's model and tier have one definition.  A reference to an entry that is not there, a loop of references, or an
+    entry that also writes settings of its own is an error, raised here, whoever reads the section."""
+    resolved: dict[str, EffortPurpose] = {}
+
+    def settle(name: str, trail: tuple[str, ...]) -> EffortPurpose:
+        if name in trail:
+            raise ValueError("effort.purposes same_as loops: " + " -> ".join((*trail[trail.index(name):], name)))
+        if name not in resolved:
+            entry = purposes[name] or {}
+            target = entry.get("same_as")
+            if target is None:
+                resolved[name] = entry
+            else:
+                if target not in purposes:
+                    raise ValueError(f"effort.purposes.{name}.same_as names {target!r}, which is not a purpose")
+                own = [key for key in PURPOSE_SETTINGS if key in entry]
+                if own:
+                    raise ValueError(f"effort.purposes.{name} has same_as and its own {own}: the settings are {target}'s alone")
+                base = settle(target, (*trail, name))
+                resolved[name] = cast(EffortPurpose, {**{key: base[key] for key in PURPOSE_SETTINGS if key in base},
+                                                      **{key: value for key, value in entry.items() if key != "same_as"}})
+        return resolved[name]
+
+    return {name: settle(name, ()) for name in purposes}
+
+
 def rules(section: str) -> RuleSection:
-    raw = _load(os.environ.get("MANUAL_LANE_RULES") or str(RULES_FILE))[section]
-    return cast("RuleSection", dict(cast("Mapping[str, JsonValue]", raw)))
+    raw = dict(cast("Mapping[str, JsonValue]", _load(os.environ.get("MANUAL_LANE_RULES") or str(RULES_FILE))[section]))
+    if section == "effort" and isinstance(raw.get("purposes"), dict):     # the one place `same_as` is read: every reader sees values
+        raw["purposes"] = cast("JsonValue", resolve_purposes(cast("Mapping[str, EffortPurpose]", raw["purposes"])))
+    return cast("RuleSection", raw)
+
+
+def thinly_measured(section: str, at_least: int = 2) -> dict[str, list[str]]:
+    """The numbers of a rules section that its `measured_on` records on fewer than `at_least` clips: a number set on
+    one clip is a starting value, not a measured one (other_voices: 851360 only).  The deployment preflight lists them."""
+    measured = rules(section).get("measured_on") or {}
+    return {key: list(clips) for key, clips in measured.items() if len(clips) < at_least}
 
 
 def speaker_inclip_rules() -> SpeakerInclipRules | None:
@@ -324,3 +388,17 @@ def title_pipeline_rules() -> TitlePipelineRules:
         return rules("title_pipeline")
     except KeyError:
         return {}
+
+
+TITLE_CHAINS = ("lean", "full")
+
+
+def title_chain() -> str:
+    """Which title chain step 6 runs (`title_pipeline.chain`): "lean" (one reading with the background and the landings'
+    layers given up front, the writer answering polish and the owner-taste pick itself, blind read, fact judge) or "full"
+    (two readings and a merge, the circle lookup, separate polish and pick calls, both judges).  A rules file without the
+    key runs "full" (the chain it was written for); any other value is an error, not a default."""
+    chain = title_pipeline_rules().get("chain", "full")
+    if chain not in TITLE_CHAINS:
+        raise ValueError(f"title_pipeline.chain must be one of {'/'.join(TITLE_CHAINS)}, not {chain!r}")
+    return chain

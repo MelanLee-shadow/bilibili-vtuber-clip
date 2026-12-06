@@ -19,6 +19,7 @@ import unicodedata
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
+from src.autoslice.romaji_kana import fold_romaji_words, kana_as_hiragana
 from . import channel
 
 if TYPE_CHECKING:
@@ -112,6 +113,9 @@ class ScoreResult(TypedDict):
 # v4 (U138, the channel's request): v3, and on both sides the
 #  isolated single characters go through the subtitle writers' own rule (normalize.join_lone_chars, the release check's
 #  definition): joined into the touching same-speaker sentence, or not counted.  Only isolated single characters.
+# Romaji (REQUIREMENTS §6 「罗马音也可不计错」, the channel's request): from v2 on, on both
+#  sides a Latin word that is wholly romaji (romaji_kana: Hepburn/kunrei, two kana or more) is compared as its hiragana,
+#  so kimo and きも/キモ are one word (katakana is written as hiragana on both sides for it).  A truth written in kanji has no reading here and stays a difference.
 SCORER_VERSIONS = ("v1", "v2", "v3", "v4")
 DEFAULT_SCORER = "v3"
 _NOTE_RE = re.compile(r"[（(][^（()）]{0,12}[)）]")
@@ -128,12 +132,12 @@ def scorer_version() -> str:
 
 def normalize(text: str) -> str:
     """Scoring normalisation.  v1: drop （笑）/（?）, NFKC (full-width -> half-width), drop punctuation/space/symbols.
-    v2 additionally drops every short bracketed note and laughter written as a sound, and writes numerals as digits.
-    v3 is v2 with the filler characters (doubt_policy.FILLERS) removed."""
+    v2 additionally drops every short bracketed note and laughter written as a sound, writes numerals as digits and
+    romaji words as hiragana.  v3 is v2 with the filler characters (doubt_policy.FILLERS) removed."""
     version = scorer_version()
     if version in ("v2", "v3", "v4"):
         text = _NOTE_RE.sub("", unicodedata.normalize("NFKC", text).replace("(", "（").replace(")", "）"))
-        text = _LAUGH_SOUND_RE.sub("", text).translate(_NUMERALS)
+        text = kana_as_hiragana(fold_romaji_words(_LAUGH_SOUND_RE.sub("", text).translate(_NUMERALS)))
     text = _LAUGH_RE.sub("", text)
     text = unicodedata.normalize("NFKC", text)
     if version in ("v3", "v4"):

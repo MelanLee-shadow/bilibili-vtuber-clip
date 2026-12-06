@@ -34,6 +34,7 @@ from . import step10_commands as commands
 from . import step10_readback as readback
 from . import step10_route, title_acceptance
 from .adapters import RemoteResult
+from .input_guard import INPUT_UNREADABLE
 from .runner import Ctx, StepOutcome
 from .state import ClipState
 from .step10_check import (
@@ -169,10 +170,11 @@ class _Run:
             self._mark(phase)
 
     def _prepare(self, seal: str) -> Route:
-        try:
-            state = read_json(self.out / STATE_FILE)
-        except (OSError, ValueError):
-            state = {}
+        path = self.out / STATE_FILE
+        try:        # absent on a first run; there and unreadable is not "no progress": the route is never decided again
+            state = read_json(path) if path.exists() else {}
+        except (OSError, ValueError) as exc:
+            stop(INPUT_UNREADABLE, f"{path} 读不到：{type(exc).__name__}: {exc}；上线进度不明，不重定路线、不重传")
         if self.ctx.continue_released and (state.get("schema") != SCHEMA or state.get("seal_sha256") != seal):
             _stale_release()
         previous_release = state.get("human_release") if self.ctx.unattended else None

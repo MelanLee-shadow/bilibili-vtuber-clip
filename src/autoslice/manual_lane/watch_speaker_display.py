@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from . import speaker_v8, step4_other_voices as ov, text_overlap
 from .config import SpeakerPeople, participant_names
+from .lane_rules import rules
 from .screen_subtitle_display import _quoted_unresolved_words, _voice_tie, plain_text_of
 from .srt_text import SrtCue
 
@@ -19,7 +20,8 @@ def confirmed_solo(session: SpeakerPeople) -> bool:
 
 def adopt_video(row: speaker_v8.SpeakerDecision, answer: speaker_v8.SpeakerReview | None, text: str,
                  frames: Sequence[ov.FrameReading]) -> speaker_v8.AdoptedSpeaker:
-    """The label the review leaves on one cue: v8's label stands unless the review is unsure (guest colour), the
+    """The label the review leaves on one cue: v8's label stands unless the review is unsure (guest colour; the host
+    when the cue holds words the screen subtitles do not show: no strong evidence for the video), the
     voiceprint ties (then the review decides), or the review overturns it with evidence the code can check: a screen
     subtitle quoted from this cue's frames (for the guest only), or explicit content evidence."""
     current = str(row["speaker"])
@@ -27,10 +29,14 @@ def adopt_video(row: speaker_v8.SpeakerDecision, answer: speaker_v8.SpeakerRevie
         return {"speaker": current, "how": "CPA 未答，按声音证据"}
     said = str(answer.get("speaker") or "").strip()
     if said == "不确定":
+        if row.get("unshown"):    # heard, and the screen does not show it: only strong evidence takes it from the host
+            return {"speaker": speaker_v8.HOST, "how": "拿不准，画面字幕里没有，默认主播"}
         return {"speaker": speaker_v8.GUEST_LABEL, "how": "拿不准，按嘉宾色"}
     if said not in (speaker_v8.HOST, speaker_v8.GUEST_LABEL):
         return {"speaker": current, "how": "CPA 答案无效，按声音证据"}
     if _voice_tie(row):   # v8's label here is a coin toss, so the reading decides, whatever it equals
+        if said == speaker_v8.GUEST_LABEL and (left := _beyond_quote(row, answer, frames)):
+            return {"speaker": speaker_v8.HOST, "how": "复核引的画面字幕没盖住这几个字，按默认主播", "unshown": left}
         return {"speaker": said, "how": "画面字幕里没有，按内容" if row.get("unshown") else "声纹打平，按画面字幕与语境"}
     if said == current:
         return {"speaker": current, "how": "与声音证据一致"}
@@ -48,7 +54,20 @@ def adopt_video(row: speaker_v8.SpeakerDecision, answer: speaker_v8.SpeakerRevie
     return {"speaker": current, "how": "按声音证据", "refused": why}
 
 
-_EXACT_SCREEN_REASONS = ("本句逐字显示在画面字幕", "画内连续字幕显示全句，下一句主播评论已开始")
+def _beyond_quote(row: speaker_v8.SpeakerDecision, answer: speaker_v8.SpeakerReview,
+                  frames: Sequence[ov.FrameReading]) -> str:
+    """The words of a cue that the review's guest verdict, a screen subtitle it quotes, does not reach: the cue's
+    unshown words that no line read from this cue's frames holds (the quoted line is one of them), at any time and
+    under the recogniser's spelling.  The screen does not hold them, so they keep the default of a sentence the screen
+    does not hold, the host's (926880: 「虽然是异性，但只能是朋友」 in front of the quoted 「怎么感觉你俩一股茶味呢」; the
+    front half of 1542160 「这些嗑……不嗑甜甜甜的人」 is read in an earlier frame, so the review's verdict stands).
+    Digits are not counted: the recogniser writes 「20」 where the video writes 「二十」.  Empty when the verdict covers
+    them, or fewer than `unshown_min_letters` letters are left (a scrap is a doubt, not a verdict: `_doubt_scrap`)."""
+    if str(answer.get("evidence") or "").strip() != SCREEN_EVIDENCE or not row.get("unshown"):
+        return ""
+    lines = [str(f.get("video_subtitle") or "") for f in frames if f["ok"]]
+    left = ov.without_lines(str(row["unshown"]), [line for line in lines if line])
+    return left if sum(ch.isalnum() and not ch.isdigit() for ch in left) >= int(rules("other_voices")["unshown_min_letters"]) else ""
 
 
 def _media_claim(answer: speaker_v8.SpeakerReview, text: str, acoustic: str | None) -> bool:
@@ -115,7 +134,7 @@ def apply_watch_display(rows: Sequence[speaker_v8.SpeakerDecision], cues: Sequen
         covered = _quoted_caption(answer, text, local_frames)
         media = _media_claim(answer, text, acoustic)
         original_hidden = video_subtitled and row["speaker"] == speaker_v8.GUEST_LABEL and not row.get("keep_screen_uncertain")
-        if covered or row.get("speaker_how") in _EXACT_SCREEN_REASONS:
+        if covered or row.get("watch_display") == "omit":      # omit: step 4's screen check (_already_on_screen)
             row.update(watch_speech_source="source_media" if covered or media else "unknown",
                        watch_display="omit", watch_original_text=text)
             continue
@@ -129,8 +148,6 @@ def apply_watch_display(rows: Sequence[speaker_v8.SpeakerDecision], cues: Sequen
                 continue
         missing = i in complete and all(ov.verified_no_caption(f) for f in local_frames)
         display, speech = _display_choice(row, answer, text, media=media, missing=missing, originally_hidden=original_hidden)
-        if display == "guest":
-            row["speaker"] = speaker_v8.GUEST_LABEL
         if row.get("speaker_how") == "拿不准，按嘉宾色":
             row["speaker_how"] = "拿不准，按本句显示证据处理"
         row.update(watch_speech_source=speech, watch_display=display, watch_original_text=text)

@@ -18,7 +18,7 @@ scp -q "$ROOT/scripts/silero_vad_spans.py" "$HOST:/opt/bilive/vad/silero_vad_spa
 # 否则 runner 用旧资产跑（亲历漂移）。以 profile 清单为边界
 # 同步完整 manifest + asset tree，避免每加一个独立资产都漏改这份脚本。
 # tar 只覆盖 repo 内的 tracked/staged tree，不会删除或触碰 repo 外的片头媒体。
-BOOTSTRAP="$(python3 "$ROOT/src/autoslice/deployed_code_root.py" --bootstrap)"
+BOOTSTRAP="$(python3 "$ROOT/src/autoslice/models/deployed_code_root.py" --bootstrap)"
 REMOTE_REPO="$(ssh "$HOST" python3 -c "$(printf '%q' "$BOOTSTRAP
 print(repo)")")"
 if ssh "$HOST" "test -d $(printf '%q' "$REMOTE_REPO/assets/lidousha")"; then

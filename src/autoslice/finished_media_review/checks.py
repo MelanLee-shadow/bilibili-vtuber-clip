@@ -191,7 +191,7 @@ def a2_srt(ctx: Context) -> dict[str, Any]:
 # --------------------------------------------------------------------- A3
 def speaker_problems(root: Path, cid: str, burn: dict[str, Any] | None = None) -> tuple[list[str], list[dict[str, Any]]]:
     """ASS/burned-lines event parity (member `burn`: burned_subtitles) plus speaker.srt/srt text parity and label set."""
-    from src.autoslice.branding_intro import CHANNEL_PROFILE
+    from src.autoslice.profile.branding_intro import CHANNEL_PROFILE
     from src.autoslice.review_package_ass_audit import audit_review_package_ass
 
     files = package_files(root, cid)
@@ -231,7 +231,7 @@ def a3_speaker(ctx: Context) -> dict[str, Any]:
 def _intro_offset_ms(ctx: Context) -> int:
     """The intro's length in the finished video: 0 for a channel with its intro off (the roster check A6 holds a
     no-intro receipt against the channel's manifest), otherwise a positive integer."""
-    from src.autoslice.intro_receipt import declared_no_intro
+    from src.autoslice.profile.intro_receipt import declared_no_intro
 
     receipt = load_json(ctx.files["intro_receipt"])
     if declared_no_intro(receipt):
@@ -340,7 +340,8 @@ def a4b_jianying(ctx: Context) -> dict[str, Any]:
 
 # --------------------------------------------------------------------- A5
 def a5_decode_probe(ctx: Context) -> dict[str, Any]:
-    from src.autoslice.branding_intro import BrandingIntroError, _probe_media, _stream_contract
+    from src.autoslice.branding_intro import BrandingIntroError
+    from src.autoslice.profile.branding_intro import probe_media, stream_contract
 
     reasons: list[str] = []
     decode = ctx.adapters.run_command(
@@ -348,8 +349,8 @@ def a5_decode_probe(ctx: Context) -> dict[str, Any]:
     if decode.returncode != 0 or (decode.stderr or "").strip():
         reasons.append("FMR_A5_FULL_DECODE_FAILED")
     try:
-        probe = _probe_media(ctx.files["video"])
-        contract = _stream_contract(probe)
+        probe = probe_media(ctx.files["video"])
+        contract = stream_contract(probe)
     except BrandingIntroError as exc:
         return row("A5", FAIL, reasons + ["FMR_A5_PROBE_FAILED"], error=str(exc)[:300])
     if probe["counts"] != {"video": 1, "audio": 1, "other": 0}:
@@ -364,14 +365,8 @@ def a5_decode_probe(ctx: Context) -> dict[str, Any]:
 # --------------------------------------------------------------------- A6
 def intro_problems(receipt: dict[str, Any], *, video_duration_ms: int | None) -> list[str]:
     """Roster and arithmetic checks on the intro receipt (media replay is separate)."""
-    from src.autoslice.branding_intro import (
-        _COPY_CONCAT_DURATION_TOLERANCE_MS,
-        _REENCODE_DURATION_TOLERANCE_MS,
-        BrandingIntroError,
-        CHANNEL_PROFILE,
-        load_branding_intro_policy,
-        policy_intros,
-    )
+    from src.autoslice.branding_intro import BrandingIntroError
+    from src.autoslice.profile.branding_intro import COPY_CONCAT_DURATION_TOLERANCE_MS, REENCODE_DURATION_TOLERANCE_MS, CHANNEL_PROFILE, load_branding_intro_policy, policy_intros
 
     problems: list[str] = []
     try:
@@ -396,8 +391,8 @@ def intro_problems(receipt: dict[str, Any], *, video_duration_ms: int | None) ->
             problems.append("BRANDING_INTRO_MANIFEST_HASH_MISMATCH")
     before = receipt.get("main_duration_ms_before")
     if video_duration_ms is not None and type(before) is int and type(offset) is int:
-        tolerance = (_COPY_CONCAT_DURATION_TOLERANCE_MS if "copy" in str(receipt.get("method") or "")
-                     else _REENCODE_DURATION_TOLERANCE_MS)
+        tolerance = (COPY_CONCAT_DURATION_TOLERANCE_MS if "copy" in str(receipt.get("method") or "")
+                     else REENCODE_DURATION_TOLERANCE_MS)
         if abs(video_duration_ms - (before + offset)) > tolerance:
             problems.append("BRANDING_INTRO_DURATION_ARITHMETIC")
     return sorted(set(problems))
@@ -693,7 +688,7 @@ def a13_duplicates(ctx: Context) -> dict[str, Any]:
 
 # ------------------------------------------------- reviewer aids (nominations.json)
 def build_speaker_nominations(ctx: Context) -> list[dict[str, Any]]:
-    from src.autoslice.branding_intro import CHANNEL_PROFILE
+    from src.autoslice.profile.branding_intro import CHANNEL_PROFILE
 
     host, guest = CHANNEL_PROFILE.host_speaker_label, CHANNEL_PROFILE.guest_speaker_label
     rows = ctx.record.get("_speaker_rows") or []

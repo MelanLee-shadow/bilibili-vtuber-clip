@@ -118,7 +118,7 @@ if status == "empty":
 GROUPCAP_ZH = (
     "当前分组不支持本次请求所需"
     "能力，请调整请求或切换分组"
-    "后重试。 (request id: 20260810-test-req-id)"
+    "后重试。 (request id: 24090617-test-req-id)"
 )
 GROUPCAP_EN = (
     "The current group does not support the capability required by this request. "

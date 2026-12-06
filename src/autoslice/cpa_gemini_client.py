@@ -18,7 +18,7 @@ from pathlib import Path
 import re
 import stat
 import time
-from typing import Any, Callable, Mapping, Sequence, TypeAlias, cast
+from typing import Any, Callable, Mapping, Sequence, cast
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -26,9 +26,8 @@ import uuid
 
 from src.autoslice.base_default import default_base
 
-JsonValue: TypeAlias = "None | bool | int | float | str | list[JsonValue] | dict[str, JsonValue]"
-JsonObject: TypeAlias = dict[str, JsonValue]
-JsonMap: TypeAlias = Mapping[str, JsonValue]
+from .base.cpa_gemini_client import JsonValue as JsonValue, JsonObject as JsonObject, JsonMap as JsonMap
+
 
 ENABLE_ENV = "AUTOSLICE_CPA_GEMINI_ENABLED"
 UNKNOWN = "UNKNOWN"

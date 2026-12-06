@@ -14,6 +14,7 @@ from fakes import FakeRemote, make_ctx
 from src.autoslice.manual_lane import speaker_v8 as sv
 from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane.adapters import RemoteResult
+from src.autoslice.manual_lane.layout import layout
 
 H, G = sv.HOST, sv.GUEST_LABEL
 PROMPTS = Path(si.PROMPTS)
@@ -44,7 +45,7 @@ def _ctx(tmp_path, answers, *, mai=None):
 
     def script(name, body, remote):
         if name == "s4-moss-voiceprint":
-            remote.files[f"{si.SPEAKER_V8_ROOT}/clip-moss/out/centroids.json"] = json.dumps(
+            remote.files[f"{layout().speaker_v8_root}/clip-moss/out/centroids.json"] = json.dumps(
                 {"S1": {"n": 4, "dur_ms": 8000, "cos": 0.68}, "S2": {"n": 3, "dur_ms": 7000, "cos": 0.31}}).encode()
             return RemoteResult(0, "CLUSTER_COS_DONE\n", "")
         return RemoteResult(0, "", "")
@@ -66,7 +67,7 @@ def _run(tmp_path, answers, **kw):
 
 
 def test_a_tendency_reading_does_not_overturn_a_decided_label(tmp_path):
-    # the witness (200736): all routes say the host, the engine hears two people; CPA relabelled on the third person
+    # the witness (740155): all routes say the host, the engine hears two people; CPA relabelled on the third person
     rows, asked, _ = _run(tmp_path, [{"n": 2, "speaker": G, "evidence": "无", "reason": "用第三人称评论李豆沙"},
                                      {"n": 5, "speaker": G, "evidence": "只能出自一方", "quote": "刚刚还在哭",
                                       "reason": "评论她刚才的状态"}])

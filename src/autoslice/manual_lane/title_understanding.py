@@ -26,13 +26,18 @@ be looked at), not a verdict on the content.
 No audio is read and no recognition is run; the selection's notes only say which event is the main line and which
 moments it chose, every fact is the subtitles'.  The result goes into title/candidates.json (`understanding`), a PROCESS line, and the title prompt
 (assets/manual_lane/prompts/title_mainline.md).
+
+The lean chain (lane_rules title_chain) reads once (`understand_lean`): one reading at the merge's tier, no second reader and
+no merge, with what the two-reader chain looked up afterwards given up front instead: the knowledge graph's background of
+the people the subtitles name and the titles other clippers gave this stream, and each landing labelled with its layer
+(`layer`, the channel's 看点分层, 1 the highest), which the writer keeps in order and the judges are tried in.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
+from collections.abc import Callable, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, NamedTuple, NotRequired, TypedDict, cast
 
 from . import channel, channel_facts, parallel, title_authority
 from .clip_init import SelectionNotes, selection_notes
@@ -51,6 +56,9 @@ MERGE_PURPOSE = "title-merge"
 SHAPE_REASON = "TITLE_UNDERSTANDING_SHAPE"
 NO_HOOK = "（无）"
 LANDINGS_MAX = 4
+PEER_TITLES_MAX = 12                # other clippers' titles of the stream shown to the lean reading
+GRAPH_INTRO = "知识图里的人物与关系（已认可的圈内背景：人物性格、彼此关系；只用来看懂指代和梗，事实以字幕为准）："
+PEERS_INTRO = "同场其他切片作者已发的切片标题（同一场直播；只作看点参考，不是本片内容，事实以本片字幕为准）："
 LEAD, PARTY, BYSTANDER = "主角", "参与", "旁观"     # how the host figures in the main line (the prompts' words)
 ROLES = (LEAD, PARTY, BYSTANDER)
 NOT_ABOUT_HOST = "NOT_ABOUT_HOST"
@@ -65,6 +73,7 @@ class Landing(TypedDict):
     why: str                      # what is out of the ordinary in it
     picked: NotRequired[bool]     # the selection pointed at this moment
     owner: NotRequired[bool]      # the channel owner said this is the clip's draw (title_verdicts.retitle)
+    layer: NotRequired[int]       # the lean reading's 看点 layer of this moment, 1 the highest (layer_of; invalid = none)
 
 
 class ReadingBrief(TypedDict):
@@ -114,6 +123,14 @@ def _filled(value: Any, key: str) -> bool:
     return isinstance(value, dict) and isinstance(value.get(key), str) and bool(value[key].strip())
 
 
+def layer_of(landing: Mapping[str, object]) -> int | None:
+    """The landing's layer when it names one (a positive integer), else None.  `layer` is optional and never a shape
+    error (reading_problem): a reading that gets it wrong still has its landings, and a reading with an unlabelled landing
+    is ordered as the deployed chain orders it (step6_title.on_picked_landing_first)."""
+    value = landing.get("layer")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
+
+
 def _landing_ok(value: Any) -> bool:
     return (_filled(value, "quote") and isinstance(value.get("who"), str) and isinstance(value.get("why"), str)
             and isinstance(value.get("cues"), list)
@@ -145,13 +162,14 @@ def _capped(answer: ReadingBrief | Merged) -> list[str]:
 
 
 def landing_text(landing: Landing) -> str:
-    """One landing as the prompts and PROCESS show it."""
+    """One landing as the prompts and PROCESS show it (a landing with a layer ends with 〔第N档〕)."""
+    layer = f"〔第{n}档〕" if (n := layer_of(landing)) else ""
     if not landing["quote"]:
-        return landing["why"] + ("〔频道主说的看点〕" if landing.get("owner") else "")
+        return landing["why"] + ("〔频道主说的看点〕" if landing.get("owner") else "") + layer
     who = f"[{landing['who']}] " if landing["who"] else ""
     cues = f"（第 {'、'.join(map(str, landing['cues']))} 句）" if landing["cues"] else ""
     return (f"{who}“{landing['quote']}”{cues}" + (f"——{landing['why']}" if landing["why"] else "")
-            + ("〔选片点出〕" if landing.get("picked") else ""))
+            + ("〔选片点出〕" if landing.get("picked") else "") + layer)
 
 
 def landings_line(landings: Sequence[Landing]) -> str:
@@ -228,10 +246,19 @@ def _answer(record: CpaEvent, cpa_calls: list[CpaEvent]) -> object:
         return _fail("CPA_RESPONSE_UNPARSEABLE", record["file"], cpa=[*cpa_calls[:-1], record])
 
 
-def understand(ctx: Ctx, lines: str, cpa_calls: list[CpaEvent]) -> Understanding | StepOutcome:
-    """Two readings of the clip and their merge.  `lines` is the numbered subtitles with speakers the title prompt
-    carries.  Returns the result, or the failed outcome (CPA_CALL_FAILED, CPA_RESPONSE_UNPARSEABLE,
-    TITLE_AUTHORITY_MISSING when persona.md cannot be read)."""
+class _ReadInputs(NamedTuple):
+    """What every reading prompt is written from (the channel's basic facts, the selection tiers, what the selection wrote of
+    the clip, the editing method's landing rules)."""
+    persona: str
+    tiers: str
+    notes: SelectionNotes
+    selection: str
+    hooks: str
+
+
+def _read_inputs(ctx: Ctx, cpa_calls: list[CpaEvent]) -> _ReadInputs | StepOutcome:
+    """The reading prompts' inputs, or TITLE_AUTHORITY_MISSING when persona.md, the selection tiers or the editing method
+    cannot be read."""
     try:
         persona = persona_basics()
     except OSError as exc:
@@ -246,11 +273,22 @@ def understand(ctx: Ctx, lines: str, cpa_calls: list[CpaEvent]) -> Understanding
         selection, hooks = selection_block(notes), _hooks_block()
     except title_authority.AuthorityError as exc:
         return _fail("TITLE_AUTHORITY_MISSING", str(exc), cpa=cpa_calls)
+    return _ReadInputs(persona, tiers, notes, selection, hooks)
+
+
+def understand(ctx: Ctx, lines: str, cpa_calls: list[CpaEvent]) -> Understanding | StepOutcome:
+    """Two readings of the clip and their merge.  `lines` is the numbered subtitles with speakers the title prompt
+    carries.  Returns the result, or the failed outcome (CPA_CALL_FAILED, CPA_RESPONSE_UNPARSEABLE,
+    TITLE_AUTHORITY_MISSING when persona.md cannot be read)."""
+    got = _read_inputs(ctx, cpa_calls)
+    if isinstance(got, StepOutcome):
+        return got
+    persona, tiers, notes, selection, hooks = got
     read_prompt = _render("title_understand.md", persona=persona, tiers=tiers, selection=selection, hooks=hooks,
-                          landings_max=str(LANDINGS_MAX), context=lines)
+                          landings_max=str(LANDINGS_MAX), layer_rule="", layer_field="", background="", context=lines)
     records = parallel.run(
         READ_RUNS, lambda run: _ask_cpa(ctx, f"title-read-{run}", read_prompt, run=run, purpose=READ_PURPOSE,
-                                        accepts=_contract(reading_problem)),
+                                        accepts=_contract(reading_problem), json_object=True),
         provider="cpa")
     readings: list[ReadingBrief] = []
     for record in records:
@@ -264,7 +302,7 @@ def understand(ctx: Ctx, lines: str, cpa_calls: list[CpaEvent]) -> Understanding
                            reading_a=json.dumps(readings[0], ensure_ascii=False, indent=1),
                            reading_b=json.dumps(readings[1], ensure_ascii=False, indent=1), context=lines)
     merged = _answer(_ask_cpa(ctx, "title-merge", merge_prompt, purpose=MERGE_PURPOSE,
-                              accepts=_contract(merge_problem)), cpa_calls)
+                              accepts=_contract(merge_problem), json_object=True), cpa_calls)
     if isinstance(merged, StepOutcome):
         return merged
     done = cast(Merged, merged)
@@ -273,6 +311,42 @@ def understand(ctx: Ctx, lines: str, cpa_calls: list[CpaEvent]) -> Understanding
     done["punchline"] = landings_line(done["landings"])
     return {"readings": [{"main_line": r["main_line"], "landings": r["landings"],
                           "punchline": landings_line(r["landings"]), "host_role": r["host_role"]} for r in readings],
+            "merged": done, "hook": notes["hook"], "selection": notes}
+
+
+def background_block(graph_block: str, peers: Sequence[str]) -> str:
+    """What the lean reading is given before the subtitles: the knowledge graph's background of the people named (the
+    graph's own block, "" when it has none) and the titles the other clippers of this stream gave their clips (at most
+    PEER_TITLES_MAX); "" when there is neither, else ends with the blank line that separates it from the subtitles."""
+    parts = [f"{GRAPH_INTRO}\n{graph_block}" if graph_block else "",
+             f"{PEERS_INTRO}\n" + "\n".join(f"- {t}" for t in peers[:PEER_TITLES_MAX]) if peers else ""]
+    block = "\n\n".join(filter(None, parts))
+    return block + "\n\n" if block else ""
+
+
+def understand_lean(ctx: Ctx, lines: str, cpa_calls: list[CpaEvent], *, graph_block: str,
+                    peers: Sequence[str]) -> Understanding | StepOutcome:
+    """One reading of the clip (title-read-1, the merge's tier; no second reader, no merge) with the background given
+    first (`background_block`) and each landing asked for its layer (prompts/title_read_layer.md).  The result has the
+    shape `understand` gives (the one reading is both `merged` and the only `readings` entry; nothing is in conflict or
+    unexplained), so every consumer of it works unchanged.  Failures as `understand`."""
+    got = _read_inputs(ctx, cpa_calls)
+    if isinstance(got, StepOutcome):
+        return got
+    persona, tiers, notes, selection, hooks = got
+    prompt = _render("title_understand.md", persona=persona, tiers=tiers, selection=selection, hooks=hooks,
+                     landings_max=str(LANDINGS_MAX), layer_rule=channel.prompt("title_read_layer.md"),
+                     layer_field=', "layer": 1', background=background_block(graph_block, peers), context=lines)
+    answer = _answer(_ask_cpa(ctx, "title-read-1", prompt, purpose=MERGE_PURPOSE, accepts=_contract(reading_problem),
+                              json_object=True), cpa_calls)
+    if isinstance(answer, StepOutcome):
+        return answer
+    reading = cast(ReadingBrief, answer)
+    _capped(reading)
+    line = landings_line(reading["landings"])
+    done = cast(Merged, {**reading, "agree": True, "hook_holds": None, "conflicts": [], "unexplained": [], "punchline": line})
+    return {"readings": [{"main_line": reading["main_line"], "landings": reading["landings"], "punchline": line,
+                          "host_role": reading["host_role"]}],
             "merged": done, "hook": notes["hook"], "selection": notes}
 
 

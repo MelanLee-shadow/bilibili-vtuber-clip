@@ -42,10 +42,12 @@ LOCAL_IMPORTS = _local_imports()
 
 
 @pytest.fixture
-def offline_imports(monkeypatch, tmp_path):
+def offline_imports(monkeypatch, tmp_path, suite_environ):
     # Import checks run inside pytest's existing root-conftest LLM guard.
     # Hide ambient credentials and home config; forbid network and processes.
-    monkeypatch.setattr(os, "environ", {"HOME": str(tmp_path)})
+    # The suite's own isolation (MANUAL_LANE_* host paths ...) stays: without it the first import of a lane module in this
+    # process resolves layout() to the profile's production paths, and the result depended on which test file ran before.
+    monkeypatch.setattr(os, "environ", {**suite_environ, "HOME": str(tmp_path)})
 
     def forbidden(*args, **kwargs):
         raise AssertionError("Import scan must not use network or subprocesses")

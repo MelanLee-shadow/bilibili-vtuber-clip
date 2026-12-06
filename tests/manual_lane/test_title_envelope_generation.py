@@ -8,6 +8,7 @@ import pytest
 from fakes import FakeCpa, FakeRemote, is_quality, judge_fail, make_ctx, srt
 
 from src.autoslice import channel_envelope
+from src.autoslice.profile import channel_envelope as envelope_home
 from src.autoslice.channel_envelope import parse_talk_title, render_talk_title
 from src.autoslice.manual_lane import normalize
 from src.autoslice.manual_lane import stage_impl as si
@@ -263,6 +264,7 @@ def test_registry_failure_cannot_turn_a_candidate_into_a_pass(tmp_path, monkeypa
         raise RuntimeError("registry unavailable")
 
     monkeypatch.setattr(channel_envelope, "resolve_partners", unavailable)
+    monkeypatch.setattr(envelope_home, "resolve_partners", unavailable)  # 搬走的读者在新家
     response = _answer(_candidate("title_body", BODY, [HOST, GUEST]))
     ctx, cpa, picked = _pick(tmp_path, [HOST, GUEST], [response] * 3)
     assert isinstance(picked, StepOutcome) and picked.reason == "TITLE_NOT_ACCEPTED", picked   # no forced choice

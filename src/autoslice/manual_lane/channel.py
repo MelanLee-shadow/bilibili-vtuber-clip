@@ -19,7 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from src.autoslice.channel_profile import ChannelProfile, load_channel_profile
+from src.autoslice.profile.channel_profile import ChannelProfile, load_channel_profile
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PROMPTS = REPO_ROOT / "assets" / "manual_lane" / "prompts"
@@ -78,15 +78,31 @@ def prompt_fields() -> dict[str, str]:
             "cover_expression_rule": str(doc["cover_expression_rule"])}
 
 
+SHARED_FRAGMENTS = {"mixed_language_rule": "writing_mixed_language.md"}   # one definition, read by every prompt that writes speech
+
+
 def fill(template: str) -> str:
+    """The channel's fields, then the shared prompt fragments (same text in every channel)."""
     for key, value in prompt_fields().items():
         template = template.replace("{" + key + "}", value)
+    for key, name in SHARED_FRAGMENTS.items():
+        template = template.replace("{" + key + "}", (PROMPTS / name).read_text(encoding="utf-8"))
     return template
 
 
 def prompt(name: str) -> str:
     """prompts/<name> with the channel's fields filled in; every other `{field}` is the caller's."""
     return fill((PROMPTS / name).read_text(encoding="utf-8"))
+
+
+def prompt_section(name: str, start: str, end: str) -> str:
+    """The part of `prompt(name)` from the line `start` up to (not including) `end`, stripped: one prompt's rules that
+    another prompt carries as they are (title_polish.md's 润色原则 in the lean title writer).  A prompt that lost either
+    marker is an error, not an empty section."""
+    text = prompt(name)
+    if text.count(start) != 1 or text.count(end) != 1 or text.index(start) > text.index(end):
+        raise ValueError(f"prompts/{name}: needs {start!r} once, before {end!r} once")
+    return text[text.index(start):text.index(end)].strip()
 
 
 def prompt_file(name: str) -> Path:

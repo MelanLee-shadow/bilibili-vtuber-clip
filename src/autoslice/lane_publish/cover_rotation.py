@@ -51,6 +51,8 @@ def _selection(manifest_path: Path, doc: Mapping[str, Any], *, required: bool,
                published: bool = False) -> tuple[str | None, bool, bool] | None:
     """(family, uses a pack, adjacent repeat forced), with the route bound to the identical cover that the manifest will upload.
 
+    Measured layouts use the rendered geometry. Older records use the known template geometry so both produce the
+    same family key even when the table's family names have changed.
     A cover already published may carry a template the table has since retired: like the chooser
     (cover_layout_rotation.order, which leaves unknown ids out of the history) it then has no current family (None), so
     it repeats none.  The cover about to be uploaded must use a template the table knows."""
@@ -64,7 +66,8 @@ def _selection(manifest_path: Path, doc: Mapping[str, Any], *, required: bool,
     chosen = route.get("chosen") or {}
     template_id = chosen.get("template_id") if isinstance(chosen, dict) else None
     templates = {t["template_id"]: t for t in _layout_table()["templates"]}
-    if template_id not in templates and not (published and isinstance(template_id, str) and template_id):
+    template = templates.get(template_id) if isinstance(template_id, str) else None
+    if template is None and not (published and isinstance(template_id, str) and template_id):
         _refuse(f"{record} 的样板 {template_id!r} 不认识")
     source_cover = clip / "cover" / "cover.png"
     if not source_cover.is_file() or sha256(source_cover) != str((doc.get("cover") or {}).get("sha256") or "").removeprefix("sha256:"):
@@ -73,10 +76,10 @@ def _selection(manifest_path: Path, doc: Mapping[str, Any], *, required: bool,
     choice_path = clip / "cover" / "cand" / "choose.json"
     choice = _object(choice_path, "候选选择记录")
     rows = [row for row in (choice.get("rows") or []) if isinstance(row, dict) and row.get("id") == candidate_id]
+    choice_layout = rows[0].get("cover_layout") if len(rows) == 1 else None
     if (not isinstance(candidate_id, str) or Path(candidate_id).name != candidate_id or choice.get("chosen") != candidate_id
-            or len(rows) != 1 or (rows[0].get("cover_layout") or {}).get("template_id") != template_id):
+            or not isinstance(choice_layout, dict) or choice_layout.get("template_id") != template_id):
         _refuse(f"{record} 与候选选择记录的版式不一致")
-    choice_layout = rows[0].get("cover_layout") or {}
     record_layout = chosen.get("cover_layout")
     if record_layout is not None and (
         not isinstance(record_layout, dict)
@@ -92,9 +95,18 @@ def _selection(manifest_path: Path, doc: Mapping[str, Any], *, required: bool,
     candidate_image = choice_path.parent / f"{candidate_id}.png"
     if not candidate_image.is_file() or sha256(candidate_image) != sha256(source_cover):
         _refuse("选择记录对应的候选图片与成片封面不一致")
+    actual = choice_layout.get("actual_layout")
+    if "actual_layout" in choice_layout or "actual_layout" in (record_layout or {}):
+        if not isinstance(actual, dict) or (record_layout or {}).get("actual_layout") != actual:
+            _refuse(f"{record} 与候选选择记录的实测版式不一致")
+        family = cover_layout_rotation.layout_family(actual)
+        pack = actual.get("pack_layout")
+        if not family or (pack is not None and pack not in cover_layout_rotation.PACK_COMPOSITIONS.values()):
+            _refuse(f"{record} 的实测版式无效")
+    else:
+        family = cover_layout_rotation.layout_family(template) if template is not None else None
     guests = route.get("guests") or {}
-    family = str(templates[template_id].get("family", template_id)) if template_id in templates else None
-    return family, isinstance(guests, dict) and guests.get("source") == "pack", adjacent_forced
+    return family if template is not None else None, isinstance(guests, dict) and guests.get("source") == "pack", adjacent_forced
 
 
 def _current_is_pack(manifest_path: Path) -> bool:

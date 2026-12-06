@@ -2345,7 +2345,7 @@
   "name": "IT达人",
   "aliases": [],
   "role": "人物称呼",
-  "origin": "reviewer_proper_noun_20261114",
+  "origin": "reviewer_proper_noun_24171230",
   "authority": "the channel's request（BV1042794247 第 8 句「然后我和小室和IT达人」）",
   "note": "口播 I-T 达人。识别器把 I-T 听成中文近音字（必剪「爱迪达人」，同一段 MAI「艾丽达人」）；不是东爱璃，不写成「爱璃大人」",
   "canonical": "IT达人",
@@ -2419,7 +2419,7 @@
   ],
   "condition": "在说安晚和李豆沙的 CP、谁在前、磕谁时是这个词；真在说食物豌豆沙（吃的、馅料）时不是",
   "note": "CP/组合名：由成员名字里的字拼成，按成员的字写，不写成同音的常用词（安晚＋李豆沙＝晚豆沙）",
-  "source": "reviewer_U602_20261202"
+  "source": "reviewer_U602_24200101"
  },
  {
   "name": "豆町",
@@ -2433,5 +2433,19 @@
   "condition": "在说李豆沙和南町的 CP 时",
   "note": "CP/组合名：由成员名字里的字拼成，按成员的字写，不写成同音的常用词",
   "source": "assets/lidousha/psplive_roster.v1.md:13（豆町=豆沙×南町）"
+ },
+ {
+  "name": "幽默小轴",
+  "aliases": [
+   "悠磨小轴"
+  ],
+  "role": "词形",
+  "detection_name": false,
+  "canonical": "幽默小轴",
+  "variants": [
+   "幽默小轴"
+  ],
+  "condition": "仅在语音与语境确定使用这个词或称呼时适用；念 SC/弹幕卡面照原文逐字写",
+  "source": "公开规则"
  }
 ]

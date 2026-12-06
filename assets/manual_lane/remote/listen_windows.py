@@ -21,9 +21,24 @@ the first answer is the level's record, with the name of the model that gave it.
 or the route (not routed, no balance, no credential: see _refused) is not asked again for UNAVAILABLE_S, in this run and
 in later ones; when no model of the level answers the record is QUOTA if one of them only asked to wait, else UNAVAILABLE
 or ERROR, with what each model said under "tried".  An entry without "then" is asked exactly as before.
+A level carrying "off" (lane_rules listening.off_levels, the one place that says which levels are switched off) is not
+asked at all: its record is UNAVAILABLE ("level switched off"), no request of any channel, the memory file neither read nor written.
 
-PROBE: the first failure of a model in a run (other than a 429, which says itself what it is) also sends a one-line
-request to that model and, when it does not answer either, to the gateway's cheapest model; see probe().
+PROBE: the first failure of a model in a run (other than a 429, which says itself what it is, and a stall) also sends a
+one-line request to that model and, when it does not answer either, to the gateway's cheapest model; see probe().
+
+STALL / PENDING (admin rulings 2026-12-05, 维护者: no answer is never heard by a dearer model): an attempt that gives no
+answer within its bounded time (call_seconds: the whole call, both channels: AGY, then CPA, whose own order is free
+keys, relays, paid) is a STALL: what was said and how long it took, no HTTP status.  A level with one model asks it once
+more at once; a probe that hears the route refuse it (a 503, PROBE) without saying the quota or the balance is used up
+(_balance_refused) is the same.  When a round fails so (every attempt of a round lies within window_budget, a few
+minutes) the window is PENDING (待听): `retry_at` after PENDING_BACKOFF_S[n] (n = rounds so far), the same model only, and
+the run's later windows of that model are PENDING at once without a call.  A later run asks a PENDING window again only
+after its retry_at; after len(PENDING_BACKOFF_S) such rounds, or PENDING_TOTAL_S after it first went pending, the window
+is STALL with `listen_missing` (听音缺失: the final review settles it from the whole clip).  The caller decides when it
+needs the window (step3_evidence._listen_pass waits for it; the subtitle agent only at its final).  A real 429 and an
+exhausted balance are QUOTA as before (2026-12-05: Gemini 4 Hydrogen gave no answer on every route for hours, the old
+tool wrote each stall as a 429 with a ten-minute wait and every 8 s window waited four times ten minutes).
 
 --reuse-only: never call a model.  Only OK records with a matching key are read; everything else is left missing.
 
@@ -40,58 +55,87 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 REPO_ENV = "MANUAL_LANE_REMOTE_REPO"   # the deployed repo, set by the lane (adapters.remote_python)
+
+
+def _failure_class():
+    """provider_failure_class: the one definition of a call outcome (kind, channel windows) shared with cpa_text.py,
+    pick_frame.py and agy_cli.py."""
+    repo = os.environ.get(REPO_ENV) or str(Path(__file__).resolve().parents[3])
+    if repo not in sys.path:
+        sys.path.insert(0, repo)
+    from src.autoslice import provider_failure_class
+    return provider_failure_class
+
+
+pfc = _failure_class()
 DEFAULT_QUOTA_WAIT_S = 1800   # a 429 without Retry-After: the longest wait before asking that model again
 FIRST_QUOTA_WAIT_S = 60       # ... the first such wait; each further refusal within the hour waits five times longer
 UNAVAILABLE_S = 1800          # a level's model that refused for the account or the route is skipped for this long
-STALL_AFTER_S = 120           # an attempt that fails after this long gave no answer at all (an empty reply, a timeout)
+STALL_AFTER_S = pfc.STALL_AFTER_S   # an attempt that fails after this long gave no answer at all (an empty reply, a timeout)
 STALLED_S = 600               # ... and that model is not asked again for this long: each such attempt costs minutes
 WAIT_DOWN_S = 600             # a model the probe found down (PROBE) is not asked again for this long
+CALL_BASE_S, CALL_MAX_S = 60, 240     # one call of a window: 60 s plus the excerpt's length, at most 240 s (STALL)
+MIN_CALL_S = 15                # less time than this left in the window's budget: no further call
+WINDOW_CAP_S = 600             # one round of a window's attempts: three calls' time, at most this
+PENDING_BACKOFF_S = (120, 240, 480, 600, 1200, 1800, 3600)   # a PENDING window is asked again after these waits (one per round, the last repeats) ...
+PENDING_TOTAL_S = pfc.WAIT_LIMIT_S   # ... until a live day after it first went pending (the step is suspended meanwhile, suspend.py): then it is 听音缺失
+LISTEN_PENDING = "待听：这一窗的听音模型暂时没有答出，系统会过一会儿用同一模型再听；你可以先做别的，终审前会把结果交给你。"
+LISTEN_MISSING = ("听音缺失：这一窗的听音模型多次重试都没有给出答案。按全片上下文定字；上下文也定不了、且影响意思的，"
+                  "作为疑点交终审，不拦下其余部分。")
 PROBE_TIMEOUT_S = 90
 PROBE_PROMPT = "Reply with the single word OK."
 PROBE_LOG = ".probe.log"       # the probes' answers (JSON); not a *.json name: all.json holds listening records only
 
 
 def _load_agy_cli():
-    """agy_cli.py, uploaded next to this tool by the same step; without it the call goes to CPA as before."""
-    try:
-        import agy_cli
-    except ImportError:
-        return None
-    return agy_cli
+    return pfc.load_agy_cli()
 
 
-def _cpa_generate(prompt, model_name, mp3):
-    """Official `agy` CLI first (when enabled and model supported) -> production CPA fallback."""
+class WindowOpen(RuntimeError):
+    """The CPA channel of the model refused earlier and its window (provider_failure_class.open_window) is still open: no
+    request was made."""
+
+    def __init__(self, window):
+        super().__init__(f"channel window open ({window.get('kind')} {window.get('code') or '-'}) until {window['until']:.0f}")
+        self.window = window
+
+
+def _cpa_generate(prompt, model_name, mp3, timeout=CALL_MAX_S):
+    """Official `agy` CLI first (when enabled and model supported) -> production CPA fallback (which tries its own
+    credentials in priority order: free keys, relays, paid).  `timeout` bounds both channels together."""
+    deadline = time.monotonic() + timeout
     prefix = Path(mp3).with_suffix('')
     suffix = hashlib.sha256(model_name.encode()).hexdigest()[:12]
     receipt_path = prefix.with_name(prefix.name + f'.{suffix}.receipt.json')
     agy = _load_agy_cli()
-    if agy is not None and agy.is_enabled() and agy.map_model(model_name) is not None:
-        try:
-            text, agy_receipt = agy.listen_audio(
-                prompt, model_name, Path(mp3), timeout=240
-            )
-            receipt_path.write_text(json.dumps(agy_receipt, ensure_ascii=False), encoding='utf-8')
-            return text
-        except Exception as exc:  # noqa: BLE001 - fall back immediately to CPA on any agy failure
-            print(f"AGY_LISTEN_FALLBACK_TO_CPA {model_name}: {str(exc)[:180]}", file=sys.stderr, flush=True)
 
-    sys.path.insert(0, os.environ[REPO_ENV])
-    from src.autoslice import cpa_gemini_client as cg
-    request_path = prefix.with_name(prefix.name + f'.{suffix}.request.json')
-    body = cg.files_body(prompt=prompt, model=model_name, files=[Path(mp3)],
-                         generation_config={'maxOutputTokens': 65536, 'responseMimeType': 'application/json'})
-    request_path.write_text(json.dumps(body, ensure_ascii=False), encoding='utf-8')
-    result = cg.generate_files(prompt=prompt, model=model_name, purpose="manual_lane_subtitle_listen",
-                               files=[Path(mp3)], timeout_seconds=240)
-    receipt_path.write_text(json.dumps(dict(result.receipt), ensure_ascii=False), encoding='utf-8')
-    return result.text
+    def agy_leg():
+        if not pfc.agy_usable(agy, model_name):
+            return None
+        text, agy_receipt = agy.listen_audio(prompt, model_name, Path(mp3), timeout=int(timeout))
+        receipt_path.write_text(json.dumps(agy_receipt, ensure_ascii=False), encoding='utf-8')
+        return text
+
+    def cpa_leg():
+        window = pfc.window_until(pfc.channel_key("cpa", model_name))
+        if window:      # this model's CPA channel refused for a window (BALANCE): not asked again until it ends
+            raise WindowOpen(window)
+        from src.autoslice import cpa_gemini_client as cg      # the repo went on the path once, at import (_failure_class)
+        request_path = prefix.with_name(prefix.name + f'.{suffix}.request.json')
+        body = cg.files_body(prompt=prompt, model=model_name, files=[Path(mp3)],
+                             generation_config={'maxOutputTokens': 65536, 'responseMimeType': 'application/json'})
+        request_path.write_text(json.dumps(body, ensure_ascii=False), encoding='utf-8')
+        result = cg.generate_files(prompt=prompt, model=model_name, purpose="manual_lane_subtitle_listen",
+                                   files=[Path(mp3)], timeout_seconds=max(MIN_CALL_S, deadline - time.monotonic()))
+        receipt_path.write_text(json.dumps(dict(result.receipt), ensure_ascii=False), encoding='utf-8')
+        return result.text
+
+    return pfc.agy_first(agy_leg, cpa_leg, label=model_name, tag="AGY_LISTEN_FALLBACK_TO_CPA")
 
 
 def _probe_generate(model_name):
     """One one-line text request (the probe, see PROBE)."""
-    sys.path.insert(0, os.environ[REPO_ENV])
-    from src.autoslice import cpa_gemini_client as cg
+    from src.autoslice import cpa_gemini_client as cg      # the repo went on the path once, at import (_failure_class)
     return cg.generate(prompt=PROBE_PROMPT, model=model_name, purpose="manual_lane_listen_probe",
                        generation_config={"maxOutputTokens": 16}, timeout_seconds=PROBE_TIMEOUT_S).text
 
@@ -123,6 +167,39 @@ def _within(seconds, ask, name):
         raise TimeoutError(f"no answer within {seconds} s")
     if "exc" in box:
         raise box["exc"]
+
+
+class Stalled(TimeoutError):
+    """A call that gave no answer within its bounded time (STALL)."""
+
+
+def _bounded(seconds, call):
+    """call() with a deadline on the whole call (see _within); past it the call is left behind and Stalled is raised."""
+    box = {}
+
+    def go():
+        try:
+            box["ok"] = call()
+        except Exception as exc:  # noqa: BLE001 - handed to the caller
+            box["exc"] = exc
+
+    worker = threading.Thread(target=go, daemon=True)
+    worker.start()
+    worker.join(max(0.1, seconds))
+    if worker.is_alive():
+        raise Stalled(f"no answer within {int(seconds)} s")
+    if "exc" in box:
+        raise box["exc"]
+    return box["ok"]
+
+
+def call_seconds(win):
+    a, b = win["audio"]
+    return min(CALL_MAX_S, CALL_BASE_S + (b - a) / float(win.get("tempo", 1.0)))
+
+
+def window_budget(win):
+    return min(WINDOW_CAP_S, 3 * call_seconds(win))
 
 
 def _probe_one(name, ask, clock):
@@ -259,8 +336,18 @@ def quota_wait_s(refusals):
     return min(DEFAULT_QUOTA_WAIT_S, FIRST_QUOTA_WAIT_S * 5 ** min(refusals, 6))
 
 
+def _kind(exc, seconds=None, stall_after_s=None):
+    """The kind (provider_failure_class) of a failed call: its status, how long it ran, and what it said."""
+    if isinstance(exc, WindowOpen):
+        return exc.window["kind"]
+    http = getattr(exc, "code", None) if isinstance(getattr(exc, "code", None), int) else getattr(exc, "http_status", None)
+    extra = {} if stall_after_s is None else {"stall_after_s": stall_after_s}
+    return pfc.classify_failure(http if isinstance(http, int) else None, seconds, False, (),
+                                f"{type(exc).__name__}: {exc} {getattr(exc, 'said', '')}", **extra)
+
+
 def _is_quota(exc):
-    return getattr(exc, "code", None) == 429 or getattr(exc, "http_status", None) == 429
+    return _kind(exc) == pfc.QUOTA
 
 
 class _MissingAudioError(RuntimeError):
@@ -274,13 +361,28 @@ class _MissingAudioError(RuntimeError):
 def _refused(exc):
     """The account or the route refuses this model (not routed, no balance, no credential): asking again cannot help."""
     code = getattr(exc, "code", None)
-    return isinstance(code, int) and (code == 503 or 400 <= code < 500 and code not in (408, 429))
+    kind = _kind(exc)
+    return isinstance(code, int) and (kind in (pfc.BALANCE, pfc.OTHER) or (kind == pfc.UPSTREAM_BUSY and code == 503))
+
+
+def _balance_refused(text):
+    """The gateway says the account refuses (provider_failure_class BALANCE: spent balance, spend limit, no permission): that
+    rule (record the window, wait) stands; anything else a probe hears is a route that does not serve the model now."""
+    return pfc.classify_text(text) == pfc.BALANCE
 
 
 def one(job, *, outdir, prompt_tpl, state, clock=time.time, **how):
     """One window heard by one level.  A level with one model is asked as `_ask` asks; see LEVELS for several."""
     win, model = job
     names = [model["name"], *model.get("then", [])]
+    if model.get("off"):      # a level lane_rules switches off (listening.off_levels): unavailable, no request, no memory kept
+        dest = outdir / f"{win['win']}.{model['slug']}.json"
+        dest.write_text(json.dumps({
+            "win": win["win"], "model": names[0], "slug": model["slug"], "tempo": float(win.get("tempo", 1.0)),
+            "audio": win["audio"], "core": win["core"], "status": "UNAVAILABLE", "lines": [], "error": "level switched off",
+            "tried": [{"model": name, "status": "UNAVAILABLE", "error": "level switched off, not asked"} for name in names]},
+            ensure_ascii=False, indent=1), encoding="utf-8")
+        return dest.name, "UNAVAILABLE"
     if len(names) == 1:
         return _ask(job, outdir=outdir, prompt_tpl=prompt_tpl, state=state, clock=clock, **how)
     slug = model["slug"]
@@ -297,7 +399,7 @@ def one(job, *, outdir, prompt_tpl, state, clock=time.time, **how):
             continue
         status = _ask((win, {"name": name, "slug": slug}), outdir=outdir, prompt_tpl=prompt_tpl, state=state,
                       clock=clock, refusable=True, **how)[1]
-        if status not in ("ERROR", "UNAVAILABLE", "QUOTA", "quota_wait"):
+        if status not in ("ERROR", "UNAVAILABLE", "QUOTA", "quota_wait", "STALL"):
             return dest.name, status        # answered, or not to be asked at all (reuse only, dispatch unknown)
         last = _read(dest)
         if last["status"] == "OK":          # an older good answer of this window was kept (_write_quota): it stays
@@ -331,19 +433,26 @@ def _ask(job, *, outdir, prompt_tpl, state, generate=_cpa_generate, clock=time.t
     if reuse_only:
         return dest.name, "missing"
     now = clock()
+    pend = not refusable and max_attempts != 1        # a one-model level waits (PENDING) for its own model
+    tempo = float(win.get("tempo", 1.0))
+    key = key_for(win["audio"], tempo, model["name"], slug, prompt)
+    prev = _read(dest)
+    pending = prev if pend and prev and prev.get("status") == "PENDING" and prev.get("key") == key else None
+    if pending and float(pending.get("retry_at", 0)) > now:
+        return dest.name, "pending_wait"
     with state["lock"]:
         exhausted_until = max(state["exhausted"].get(model["name"], 0.0), state.get("gateway_down", 0.0))
+        down_until = float(state.get("down", {}).get(model["name"], 0.0)) if pend else 0.0
+    skip = down_until > now           # PENDING for this run: an earlier window of it got no answer from the model
     if exhausted_until <= now:
         exhausted_until = model_wait_until(outdir, model, now)
-    if exhausted_until > now:
-        prev = _read(dest)
+    if exhausted_until > now and not skip:
         if prev is None or prev.get("status") != "OK":
             _write_quota(dest, win, model, prompt, retry_at=exhausted_until, retry_after=None, note="skipped: waiting")
         return dest.name, "quota_wait"
-    tempo = float(win.get("tempo", 1.0))
-    key = key_for(win["audio"], tempo, model["name"], slug, prompt)
     record = {"win": win["win"], "model": model["name"], "slug": slug, "tempo": tempo, "audio": win["audio"],
               "core": win["core"], "key": key, "status": "ERROR", "lines": [], "error": ""}
+    marker = None
     if max_attempts == 1:
         # SSH can disconnect after dispatch. A repeated script must not buy an
         # unaccounted second observation while the first outcome is unknown.
@@ -354,23 +463,46 @@ def _ask(job, *, outdir, prompt_tpl, state, generate=_cpa_generate, clock=time.t
                 stream.write(key)
         except FileExistsError:
             return dest.name, "dispatch_unknown"
-    for attempt in range(1, max_attempts + 1):
+    deadline, tried, stalls, bound = clock() + window_budget(win), [], 0, {"s": STALL_AFTER_S}
+
+    def hear(name):
+        """One bounded call of `name`; parsed lines, or the exception."""
+        seconds = bound["s"] = min(call_seconds(win), deadline - clock())
+        timed = {"timeout": seconds} if generate is _cpa_generate else {}
+        text = _bounded(seconds, lambda: generate(prompt, name, win["mp3"], **timed))
+        # Keep even a malformed provider response for the agent and its receipt (the last try's).
+        (outdir / f"{win['win']}.{slug}.raw.txt").write_text(text, encoding="utf-8")
+        start = text.find("{")
+        if start < 0:
+            raise ValueError("LISTEN_JSON_MISSING")
+        parsed = json.loads(text[start:text.rfind("}") + 1])
+        if not isinstance(parsed, dict):
+            raise ValueError("LISTEN_JSON_NOT_OBJECT")
+        if parsed.get("error"):
+            raise _MissingAudioError(str(parsed["error"])[:200])
+        if not isinstance(parsed.get("lines"), list):
+            raise ValueError("LISTEN_LINES_MISSING")
+        return parsed["lines"]
+
+    def failed(name, exc, started):
+        seconds = clock() - started
+        # no answer: cut off by us, or a failure only when the call's bound ran out (the client's own timeout)
+        stalled = isinstance(exc, Stalled) or _kind(exc, seconds, min(STALL_AFTER_S, 0.9 * bound["s"])) == pfc.STALL
+        error = f"{type(exc).__name__}: {str(exc)[:300]}"
+        tried.append({"model": name, "status": "STALL" if stalled else "ERROR", "error": error,
+                      "seconds": round(seconds, 1)})
+        return stalled, error
+
+    if skip:
+        tried.append({"model": model["name"], "status": "STALL", "seconds": 0,
+                      "error": "not asked: the model gave no answer to an earlier window of this run"})
+        record.update(status="STALL", error=tried[-1]["error"], attempts=0)
+    for attempt in range(1, (0 if skip else max_attempts) + 1):
+        if attempt > 1 and deadline - clock() < MIN_CALL_S:
+            break
         started = clock()
         try:
-            text = generate(prompt, model["name"], win["mp3"])
-            # Keep even a malformed provider response for the agent and its receipt (the last try's).
-            (outdir / f"{win['win']}.{slug}.raw.txt").write_text(text, encoding="utf-8")
-            start = text.find("{")
-            if start < 0:
-                raise ValueError("LISTEN_JSON_MISSING")
-            parsed = json.loads(text[start:text.rfind("}") + 1])
-            if not isinstance(parsed, dict):
-                raise ValueError("LISTEN_JSON_NOT_OBJECT")
-            if parsed.get("error"):
-                raise _MissingAudioError(str(parsed["error"])[:200])
-            if not isinstance(parsed.get("lines"), list):
-                raise ValueError("LISTEN_LINES_MISSING")
-            record.update(status="OK", lines=parsed["lines"], attempts=attempt)
+            record.update(status="OK", lines=hear(model["name"]), attempts=attempt)
             break
         except Exception as exc:  # noqa: BLE001 - recorded as evidence
             if _is_quota(exc):
@@ -381,44 +513,109 @@ def _ask(job, *, outdir, prompt_tpl, state, generate=_cpa_generate, clock=time.t
                     state["exhausted"][model["name"]] = max(state["exhausted"].get(model["name"], 0.0), retry_at)
                 _write_quota(dest, win, model, prompt, retry_at=retry_at, retry_after=retry_after,
                              note=f"429 on attempt {attempt}", refused_at=clock(), refusals=refused + 1)
-                return dest.name, "QUOTA"
-            record.update(error=f"{type(exc).__name__}: {str(exc)[:300]}", attempts=attempt)
-            if refusable and _refused(exc):
-                record.update(status="UNAVAILABLE", http_status=exc.code)
-                break
-            stalled = clock() - started >= STALL_AFTER_S
-            verdict = (probe(state, model["name"], outdir=outdir, cheapest=cheapest, ask=probe_ask, clock=clock)
-                       if probe_ask is not None else {"down": False})
-            if stalled or verdict["down"]:
-                # The model is not answering (measured 2026-11-14: empty replies after six minutes, three attempts a
-                # window, a clip's subtitles took five hours), or a one-line request to it fails too (PROBE).  Not
-                # asked again in this window; the level's next model is, and a level with no other model waits as it
-                # does for a quota.
-                why = (f"gateway said: {verdict.get('said') or 'no answer to a one-line request'}" if verdict["down"]
-                       else f"no answer in {int(clock() - started)} s")
-                until = clock() + (WAIT_DOWN_S if verdict["down"] else STALLED_S)
+                return _refusal_settled(marker, dest.name)
+            stalled, error = failed(model["name"], exc, started)
+            record.update(error=error, attempts=attempt)
+            code = "" if isinstance(exc, WindowOpen) else pfc.definite_refusal_code((), f"{error} {getattr(exc, 'said', '')}")
+            if _kind(exc) == pfc.BALANCE and (isinstance(exc, WindowOpen) or code):
+                # The gateway says the account refuses (insufficient_user_quota, spend limit, no permission): asking again
+                # cannot help.  The channel's window is recorded for every later call on the host (2026-12-05: 444 repeats
+                # of a 403 in one hour), and the window waits for it (QUOTA) without a probe or another call.  A bare 403
+                # that names no refusal is not known to be one: it is asked again and ends 待听 (test_reuse_cache).
+                until = exc.window["until"] if isinstance(exc, WindowOpen) else pfc.open_window(
+                    pfc.channel_key("cpa", model["name"]), pfc.BALANCE, code=code)
                 with state["lock"]:
                     state["exhausted"][model["name"]] = max(state["exhausted"].get(model["name"], 0.0), until)
                 if refusable:
-                    record.update(status="UNAVAILABLE", error=record["error"] + f" ({why})")
+                    record.update(status="UNAVAILABLE", http_status=getattr(exc, "code", None))
+                    break
+                _write_quota(dest, win, model, prompt, retry_at=until, retry_after=None,
+                             note=f"balance refused on attempt {attempt}: {error[:120]} {str(getattr(exc, 'said', ''))[:160]}".rstrip(),
+                             http_status=getattr(exc, "code", 403))
+                return _refusal_settled(marker, dest.name)
+            if refusable and _refused(exc):
+                record.update(status="UNAVAILABLE", http_status=exc.code)
+                break
+            if stalled:
+                # STALL (2026-11-14: empty replies after six minutes; 2026-12-05: a gateway retried upstream errors for
+                # minutes and answered nothing).  A level with other models asks the next one (as a refusal); a level
+                # with one model asks once more at once, then the window is PENDING.
+                record.update(status="STALL")
+                if refusable:
+                    with state["lock"]:
+                        state["exhausted"][model["name"]] = max(state["exhausted"].get(model["name"], 0.0),
+                                                                clock() + STALLED_S)
+                    record.update(status="UNAVAILABLE", error=error + f" (no answer in {int(clock() - started)} s)")
+                    break
+                stalls += 1
+                if stalls >= 2 or max_attempts == 1:
+                    break
+                continue
+            record.update(status="ERROR")
+            verdict = (probe(state, model["name"], outdir=outdir, cheapest=cheapest, ask=probe_ask, clock=clock)
+                       if probe_ask is not None else {"down": False})
+            if verdict["down"]:
+                # a one-line request to the model fails too (PROBE): not asked again for a while
+                until = clock() + WAIT_DOWN_S
+                why = f"gateway said: {verdict.get('said') or 'no answer to a one-line request'}"
+                if pend and not _balance_refused(f"{why} {error} {getattr(exc, 'said', '')}"):
+                    # not a quota or an exhausted balance (a 503 overload, empty answers): PENDING on the same model,
+                    # asked again after its backoff, not a QUOTA wait (the probe's wait is lifted for this model)
+                    with state["lock"]:
+                        state["exhausted"].pop(model["name"], None)
+                    record.update(error=error + f" ({why})")
+                    break
+                with state["lock"]:
+                    state["exhausted"][model["name"]] = max(state["exhausted"].get(model["name"], 0.0), until)
+                if refusable:
+                    record.update(status="UNAVAILABLE", error=error + f" ({why})")
                     break
                 _write_quota(dest, win, model, prompt, retry_at=until, retry_after=None,
                              note=f"{why} on attempt {attempt}")
                 return dest.name, "QUOTA"
             if max_attempts != 1:
-                time.sleep(45 * attempt)  # transient provider errors: short backoff, same run only
+                time.sleep(max(0.0, min(45 * attempt, deadline - clock() - MIN_CALL_S)))  # transient errors: short backoff
+    if pending:
+        tried = [*pending.get("tried", []), *tried]
+    if tried:
+        record["tried"] = tried
+    if pend and record["status"] in ("STALL", "ERROR"):
+        rounds = int((pending or {}).get("pending_rounds", 0)) + (not skip)
+        since = float((pending or {}).get("pending_since", now))
+        if pending:           # kept on the final record too: how long this window waited, for the report
+            record.update(pending_since=since, pending_rounds=rounds)
+        if clock() - since < PENDING_TOTAL_S:
+            wait = down_until if skip else max(clock() + PENDING_BACKOFF_S[min(rounds, len(PENDING_BACKOFF_S)) - 1],
+                                               state.get("gateway_down", 0.0))
+            retry_at = min(wait, since + PENDING_TOTAL_S)
+            record.update(status="PENDING", retry_at=retry_at, pending_since=since, pending_rounds=rounds,
+                          listen_pending=LISTEN_PENDING)
+            if not skip:      # the run's later windows of this model are PENDING without a call
+                with state["lock"]:
+                    state.setdefault("down", {})[model["name"]] = max(state.setdefault("down", {}).get(
+                        model["name"], 0.0), retry_at)
+    if record["status"] in ("STALL", "ERROR"):
+        record["listen_missing"] = LISTEN_MISSING
     dest.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
     return dest.name, record["status"]
 
 
-def _write_quota(dest, win, model, prompt, *, retry_at, retry_after, note, refused_at=None, refusals=None):
+def _refusal_settled(marker, name):
+    """A refusal by quota (429) or a spent balance is a definite answer, not an unknown dispatch: a one-attempt call's
+    marker is released, so a later run asks again once the window (retry_at) has passed (step3_refused.py is the agent's side)."""
+    if marker is not None:
+        marker.unlink(missing_ok=True)
+    return name, "QUOTA"
+
+
+def _write_quota(dest, win, model, prompt, *, retry_at, retry_after, note, refused_at=None, refusals=None, http_status=429):
     prev = _read(dest)
     if prev is not None and prev.get("status") == "OK":
         return   # never overwrite a good answer with a quota note
     record = {"win": win["win"], "model": model["name"], "slug": model["slug"],
               "tempo": float(win.get("tempo", 1.0)), "audio": win["audio"], "core": win["core"],
               "key": key_for(win["audio"], win.get("tempo", 1.0), model["name"], model["slug"], prompt),
-              "status": "QUOTA", "http_status": 429, "retry_after_seconds": retry_after,
+              "status": "QUOTA", "http_status": http_status, "retry_after_seconds": retry_after,
               "retry_at": retry_at, "lines": [], "error": note}
     if refusals is not None:       # a real refusal (not a skipped window): when, and the how-many-th in a row
         record.update(refused_at=refused_at, refusals=refusals)

@@ -6,8 +6,10 @@ SPEECH_WITHOUT_SUBTITLES  a finished clip must not carry a stretch of real speec
     subs/final.srt: between two neighbouring subtitles, a gap of GAP_S or more that holds, whole, dictation with at least
     MIN_SPOKEN_CHARS characters of speech (laughter and filler sounds do not count) fails the step - unless the subtitle
     step was asked about that very stretch and kept it without a line (subs/unsubtitled.json: sung lyrics, a background voice).  The stretch before the
-    first and after the last subtitle is not looked at (head and tail belong to the boundary step).  No dictation file: not
-    stopped, and PROCESS says the check was not done.
+    first and after the last subtitle is not looked at (head and tail belong to the boundary step).  A trim (片中剪除的后继片,
+    whose subtitles are imported and on which no ASR runs) inherits the clip it was cut from: that clip's dictation and
+    decided stretches through the kept pieces (`inherited`).  No dictation to hold against: SPEECH_CHECK_INPUT_MISSING
+    stops the step, naming what is missing; the check is never skipped (15 trims had skipped it).
 PUBLISHED_PACKAGE_PROTECTED  a package that is sealed (review_manifest.json) and was used online must not be deleted or
     overwritten: the publication evidence binds the package by path and hash.  Used online is: the package of the clip that is
     the published manuscript itself (its first publication), or - for a successor clip (`<cid>_r<N>`, `<cid>_trim`), whose package
@@ -20,6 +22,10 @@ AUDIO_SILENT_UNDER_SUBTITLE  a finished clip must have sound under its subtitles
     numbers and their evidence: lane_rules.json audio_under_subtitle).  Where the silence came from does not matter.
 REVISION_AUTHORITY_UNBUILT  a successor of a published manuscript gets its same-BV repair authority here (revision_authority);
     when it cannot be built the step stops, so that no package is made that cannot be used for the revision.
+ENTITY_UNSETTLED  the clip's entity settlement (subs/entity_settle.json) must have run: a call that failed or suspended the
+    clip, a review settlement that failed, or a step 3 that never wrote the record on a clip that holds pronouns stops the
+    step (entity_settle.unsettled).  Open items (a pronoun kept as written, a gender not found) do not stop it: they go to
+    the question list.
 """
 
 from __future__ import annotations
@@ -28,7 +34,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from typing import TypedDict
+from collections.abc import Mapping
+from typing import Any, NamedTuple, TypedDict
 
 from . import doubt_policy, normalize, package_audio, revision_authority, subtitle_track, title_acceptance, title_history
 from .publication_id import publication_cid
@@ -43,6 +50,7 @@ from .transcript_cut_guard import (
 )
 
 SPEECH_WITHOUT_SUBTITLES = "SPEECH_WITHOUT_SUBTITLES"
+SPEECH_CHECK_INPUT_MISSING = "SPEECH_CHECK_INPUT_MISSING"
 PUBLISHED_PACKAGE_PROTECTED = "PUBLISHED_PACKAGE_PROTECTED"
 GAP_S = 3.0              # a stretch between two neighbouring subtitles at least this long is looked at
 MIN_SPOKEN_CHARS = 4     # speech in such a stretch (dictation, laughter and fillers left out) of at least this many characters stops the step
@@ -141,6 +149,46 @@ def undecided(clip_dir: Path, gaps: list[Gap]) -> list[Gap]:
     return undecided_of(gaps, json.loads(path.read_text(encoding="utf-8")) if path.is_file() else [])
 
 
+class Inherited(NamedTuple):
+    origin: str                 # the cid of the clip the trim was cut from
+    dictation: list[SrtCue]     # its dictation on the trim's clock
+    decided: list[Gap]          # its decided stretches (DECIDED_FILE) on the trim's clock
+
+
+def inherited(clip_dir: Path, clip: Mapping[str, Any]) -> Inherited | None:
+    """What a trim inherits for this check from the clip it was cut from (compilation.json `origin`): that clip's
+    asr/bcut.srt and DECIDED_FILE moved through the kept pieces the way trim_run moved its subtitles (each piece at its
+    measured length, `trim.moved_bcut`), then onto the trim's cut (`clip` start/end), clipped to it.  None: not a trim.
+    ValueError naming the file when the origin's state or dictation cannot be read."""
+    from . import compilation, trim
+
+    manifest = compilation.load_manifest(clip_dir)
+    if manifest is None or manifest.get("kind") != compilation.KIND_TRIM:
+        return None
+    origin = str(manifest["origin"]["cid"])
+    task = clip_dir.parent.parent
+    state, asr = task / "state" / f"{origin}.json", task / "clips" / origin / "asr/bcut.srt"
+    for path in (state, asr):
+        if not path.is_file():
+            raise ValueError(f"片中剪除的原片 {origin} 缺 {path.relative_to(task)}")
+    x_ms = int(json.loads(state.read_text(encoding="utf-8"))["clip"]["start_ms"])
+    windows = [((p["source_start_ms"] - x_ms) / 1000,
+                (p["source_start_ms"] - x_ms + p["compiled_end_ms"] - p["compiled_start_ms"]) / 1000)
+               for p in manifest["pieces"]]
+    offset, length = clip["start_ms"] / 1000, (clip["end_ms"] - clip["start_ms"]) / 1000
+
+    def on_cut(rows: list[Any]) -> list[Any]:
+        out = []
+        for r in trim.moved_bcut(rows, windows):
+            start, end = max(0.0, float(r["start_s"]) - offset), min(length, float(r["end_s"]) - offset)
+            if end > start:
+                out.append({**r, "start_s": round(start, 3), "end_s": round(end, 3)})
+        return out
+    decided = task / "clips" / origin / DECIDED_FILE
+    return Inherited(origin, on_cut(parse_srt(asr.read_text(encoding="utf-8"))),
+                     on_cut(json.loads(decided.read_text(encoding="utf-8"))) if decided.is_file() else [])
+
+
 def _attested(old_package: Path, used: list[dict]) -> bool:
     """Whether `old_package` is one of the `used` packages (title_history.used_packages): its directory is a package_root, or its
     seal is the review manifest a publication attested, by path or by sha256."""
@@ -192,12 +240,12 @@ def check(ctx: Ctx, old_package: Path) -> tuple[StepOutcome | None, list[str]]:
         return _fail("REVIEW_COVER_INCOMPLETE", "复审封面修改中断；先重跑复审以恢复或完成重建"), []
     from . import review_cover
 
+    if (refused := protected(ctx, old_package)) is not None:
+        return refused, []
     if refused := review_cover.pending_guard(ctx, active=True):
         return refused, []
     from .cover_layout_feedback import forced_guard
     if refused := forced_guard(ctx):
-        return refused, []
-    if (refused := protected(ctx, old_package)) is not None:
         return refused, []
     refused, notes = revision_authority.prepare(ctx, old_package.name)
     if refused:
@@ -210,12 +258,28 @@ def check(ctx: Ctx, old_package: Path) -> tuple[StepOutcome | None, list[str]]:
         return _fail(title_acceptance.NOT_ACCEPTED, why), []
     if refused := transcript_cut_guard(ctx.clip_dir):
         return refused, []
+    from . import entity_settle
+
+    if why := entity_settle.unsettled(ctx):
+        return _fail(entity_settle.UNSETTLED, why), []
     dictation_file = ctx.clip_dir / "asr/bcut.srt"
-    if not dictation_file.is_file():
-        return None, [*notes, "没有机器听写（asr/bcut.srt），未做有声无字幕检查"]
+    decided: list[Gap] = []
+    if dictation_file.is_file():
+        dictation = parse_srt(dictation_file.read_text(encoding="utf-8"))
+    else:
+        try:
+            got = inherited(ctx.clip_dir, ctx.state.data["clip"])
+        except (OSError, ValueError, KeyError) as exc:
+            return _fail(SPEECH_CHECK_INPUT_MISSING, f"没有机器听写（asr/bcut.srt），继承原片识别稿失败：{exc!s:.300}"), []
+        if got is None:
+            return _fail(SPEECH_CHECK_INPUT_MISSING, "没有机器听写（asr/bcut.srt），也不是能继承原片识别稿的片中剪除后继片，"
+                         "做不了有声无字幕检查"), []
+        dictation, decided = got.dictation, got.decided
+        notes = [*notes, f"有声无字幕检查：片中剪除的后继片，用原片 {got.origin} 的识别稿按保留区间映射（{len(dictation)} 句）"
+                 + (f"，原片已决定不出字幕的 {len(decided)} 段同样映射" if decided else "")]
     final = subtitle_track.parse_blocks((ctx.clip_dir / "subs/final.srt").read_text(encoding="utf-8"))
-    found = gaps_with_speech(final, parse_srt(dictation_file.read_text(encoding="utf-8")))
-    gaps = undecided(ctx.clip_dir, found)
+    found = gaps_with_speech(final, dictation)
+    gaps = undecided_of(undecided(ctx.clip_dir, found), decided)
     if len(gaps) < len(found):
         notes = [*notes, f"有声无字幕检查：{len(found) - len(gaps)} 段是字幕步骤被点名问过后决定不出字幕的（{DECIDED_FILE}），不拦"]
     if gaps:

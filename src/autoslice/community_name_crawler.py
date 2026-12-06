@@ -31,7 +31,6 @@ import re
 import secrets
 import time
 import unicodedata
-import urllib.parse
 from typing import Any, Callable, Mapping
 
 from src.autoslice import (
@@ -40,14 +39,18 @@ from src.autoslice import (
     community_query_plan as community_plan,
     community_relation_semantics as relation_semantics,
 )
-from src.autoslice.bilibili_wbi import signed_params as bilibili_wbi_signed_params
+from src.autoslice.public_bilibili_search import (
+    DEFAULT_BREAKER_THRESHOLD,
+    SearchCircuitOpen,
+    SearchFailure,
+    search_for,
+)
 from src.autoslice.llm_client import LlmCallError, extract_json_object
 from src.autoslice.streamer_registry_crawler import (
     SNAPSHOT_SCHEMA as REGISTRY_SCHEMA,
     validate_snapshot as validate_registry,
 )
 from src.autoslice.timely_term_crawler import (
-    BILIBILI_USER_AGENT,
     BoundedHttpClient,
     CrawlError,
     _clean_atom,
@@ -387,41 +390,13 @@ def _search_rows(
     mixin_key: str,
     signed_at: dt.datetime,
 ) -> tuple[list[dict[str, Any]], bool]:
-    url = endpoint + "?" + urllib.parse.urlencode(
-        bilibili_wbi_signed_params(
-            {
-                "search_type": "video",
-                "keyword": query,
-                "page": page,
-                "page_size": max_results,
-                "order": order,
-                "platform": "pc",
-                "web_location": 1430654,
-            },
-            mixin_key=mixin_key,
-            signed_at=signed_at,
-        )
-    )
-    referer = "https://search.bilibili.com/video?" + urllib.parse.urlencode(
-        {"keyword": query}
-    )
-    response = client.fetch(
-        url,
-        headers={
-            "User-Agent": BILIBILI_USER_AGENT,
-            "Referer": referer,
-        },
-    )
-    try:
-        payload = json.loads(response.body)
-    except json.JSONDecodeError as exc:
-        raise CrawlError("Bilibili community-name search returned invalid JSON") from exc
-    if payload.get("code") != 0:
-        raise CrawlError(f"Bilibili community-name search returned code {payload.get('code')}")
-    rows = payload.get("data", {}).get("result")
-    if not isinstance(rows, list):
-        raise CrawlError("Bilibili community-name search returned an invalid result")
-    return [dict(row) for row in rows if isinstance(row, Mapping)], not response.stale
+    """One Bilibili video search page through the shared search (public_bilibili_search): both routes, typed failures
+    (a v_voucher is VerificationRequired, never "an invalid result").  `endpoint` is kept for the old call shape; the
+    shared search owns the endpoints."""
+    search = search_for(client, now=signed_at, mixin=mixin_key)
+    rows = search.search(query, page, order=order, page_size=max_results, allow_stale=True,
+                         require_result_list=True)
+    return [dict(row) for row in rows], search.last_fresh
 
 
 def _normalized_rows(
@@ -909,6 +884,8 @@ def _selected_members(
 
 
 def _is_endpoint_circuit_error(exc: BaseException) -> bool:
+    if isinstance(exc, SearchFailure):  # typed: the shared search opens its circuit after consecutive both-route failures
+        return isinstance(exc, SearchCircuitOpen) or getattr(exc, "circuit_opened", False)
     message = str(exc).casefold()
     return any(token in message for token in ("412", "429", "-352", "budget exhausted"))
 
@@ -1792,6 +1769,7 @@ def crawl(
     )
     if not wbi_bootstrap_fresh:
         raise CrawlError("Bilibili WBI bootstrap used stale fallback")
+    search_for(client, now=now, mixin=mixin_key, breaker_threshold=DEFAULT_BREAKER_THRESHOLD)
     search = _collect_search_bundles(
         client=client,
         selected=selected,

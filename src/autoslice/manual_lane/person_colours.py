@@ -50,7 +50,7 @@ def ass_colour(hex_colour: str) -> str:
 
 def channel_guest_style() -> str:
     """The channel's guest style (profile asset subtitle_burn_style `guest`, the one the renderer burns unnamed lines in)."""
-    from src.autoslice.channel_profile import load_channel_profile
+    from src.autoslice.profile.channel_profile import load_channel_profile
 
     path = load_channel_profile(REPO_ROOT).asset_file("subtitle_burn_style")
     value = json.loads(path.read_text(encoding="utf-8")).get("guest")
@@ -91,7 +91,7 @@ def legend(host: str, guests: Sequence[str]) -> str:
     """Which outline colour each speaker's burned lines carry (white letters throughout): the host in the profile's host
     style, each guest the registry gives a colour, the other guest lines in the channel's guest style.  For a reader of
     the subtitles who cannot see the picture (the review, step 9)."""
-    from src.autoslice.channel_profile import load_channel_profile
+    from src.autoslice.profile.channel_profile import load_channel_profile
 
     styles = json.loads(load_channel_profile(REPO_ROOT).asset_file("subtitle_burn_style").read_text(encoding="utf-8"))
     known = people()

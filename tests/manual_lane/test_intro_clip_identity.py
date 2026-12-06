@@ -15,13 +15,13 @@ def test_burn_passes_session_date_and_candidate_to_remote_helper(tmp_path):
 
     remote = FakeRemote(on_script=run)
     ctx = make_ctx(tmp_path, remote=remote, cpa=FakeCpa([]))
-    ctx.state.data["clip"]["cid"] = "semantictalk_686120_762640"
+    ctx.state.data["clip"]["cid"] = "semantictalk_086120_762640"
     speaker = ctx.clip_dir / "speaker/speaker.srt"
     speaker.parent.mkdir(parents=True)
     speaker.write_text("1\n00:00:00,000 --> 00:00:01,000\nhi\n")
     assert step5_burn(ctx).ok
     script = remote.scripts[-1][1]
-    assert "2026-10-24 semantictalk_686120_762640" in script
+    assert "2026-10-24 semantictalk_086120_762640" in script
 
 
 def test_burn_refuses_conflicting_clip_and_session_dates(tmp_path):

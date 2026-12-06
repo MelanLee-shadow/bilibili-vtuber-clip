@@ -17,7 +17,7 @@ from src.autoslice.bilibili_wbi import (
     mixin_key as bilibili_wbi_mixin_key,
     signed_params as bilibili_wbi_signed_params,
 )
-from src.autoslice.timely_term_crawler import (
+from src.autoslice.bounded_http import (
     BILIBILI_USER_AGENT,
     BoundedHttpClient,
     CrawlError,

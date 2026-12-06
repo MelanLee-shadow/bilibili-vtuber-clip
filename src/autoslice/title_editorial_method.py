@@ -7,17 +7,19 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 SKILL_FILE = "SKILL.md"
 EXAMPLES_FILE = "references/examples.md"
 JUDGE_FILE = "references/judge-prompt.md"
 QUALITY_FILE = "references/quality-judge-prompt.md"     # section 八 item 4: how the title is written (section 四)
+EXAGGERATION_FILE = "references/exaggeration-boundary.md"   # where exaggeration may be used; a method may have none
 SKILL_TITLE_SECTIONS = (("## 四、", "## 五、"), ("## 五、", "## 六、"))
 SKILL_HOOK_SECTION = ("## 三、", "## 四、")     # finding the landings, before the title is written; a method may have none
 JUDGE_RULES_START = "3. **意思**"
 JUDGE_RULES_LAST = "**判官守则**"
 JUDGE_TEMPLATE_SLOT = "@@RULES@@"
+EXAGGERATION_HEADING = "=== 夸张的边界 ==="   # heads the boundary in the fact judge's prompt (the template's @@EXAGGERATION@@)
 
 
 def _method_path() -> Path:
@@ -50,6 +52,7 @@ class ProjectionData(TypedDict):
     judge_source: SourceRecord
     quality_template: str
     quality_source: SourceRecord
+    exaggeration: NotRequired[str]    # references/exaggeration-boundary.md; absent when the method has none
 
 
 @dataclass(frozen=True)
@@ -117,6 +120,7 @@ class EditorialMethod:
     judge_source: Source          # judge-prompt.md, recorded with the judge's prompt but not part of `sources`
     quality_template: str         # references/quality-judge-prompt.md after `---`: section 四 judged (八 item 4)
     quality_source: Source
+    exaggeration: str = ""        # references/exaggeration-boundary.md: where an exaggerated name may be used; "" when none
 
 
 def title_rules(method: EditorialMethod) -> str:
@@ -143,6 +147,8 @@ def extract_title_editorial_method(root: Path) -> EditorialMethod:
     examples, s_examples = _read(f"{name}/{EXAMPLES_FILE}", root / EXAMPLES_FILE)
     judge, s_judge = _read(f"{name}/{JUDGE_FILE}", root / JUDGE_FILE)
     quality, s_quality = _read(f"{name}/{QUALITY_FILE}", root / QUALITY_FILE)
+    boundary_path = root / EXAGGERATION_FILE
+    exaggeration = _read(f"{name}/{EXAGGERATION_FILE}", boundary_path)[0].strip() if boundary_path.exists() else ""
     has_hooks = any(line.startswith(SKILL_HOOK_SECTION[0]) for line in skill.splitlines())
     return EditorialMethod(
         hooks=_between(skill, *SKILL_HOOK_SECTION, where="SKILL.md") if has_hooks else "",
@@ -154,6 +160,7 @@ def extract_title_editorial_method(root: Path) -> EditorialMethod:
         judge_source=s_judge,
         quality_template=judge_template(quality, "quality-judge-prompt.md"),
         quality_source=s_quality,
+        exaggeration=exaggeration,
     )
 
 
@@ -163,6 +170,8 @@ def format_title_editorial_method(method: EditorialMethod) -> str:
         *([f"### {name} skill 第三节（落点怎么找）\n" + method.hooks] if method.hooks else []),
         f"### {name} skill 第四、五节\n" + method.sections,
         "### skill 第八节第 3 条（事实核与修辞的判法，标题写完后会按它验收）\n" + method.judge_rules,
+        *(["### 夸张的边界（references/exaggeration-boundary.md；用了夸张叫法的候选要在 exaggeration_support 里写出字幕里的支撑句）\n"
+           + method.exaggeration] if method.exaggeration else []),
         "### skill 示范写法（references/examples.md）\n" + method.examples,
     ])
 
@@ -177,9 +186,13 @@ def projection_data(method: EditorialMethod) -> ProjectionData:
                                   "sha256": method.judge_source.sha256}
     quality_source: SourceRecord = {"name": method.quality_source.name, "path": QUALITY_FILE,
                                     "sha256": method.quality_source.sha256}
-    return {"hooks": method.hooks, "sections": method.sections, "judge_rules": method.judge_rules, "examples": method.examples,
-            "sources": sources, "judge_template": method.judge_template, "judge_source": judge_source,
-            "quality_template": method.quality_template, "quality_source": quality_source}
+    data: ProjectionData = {
+        "hooks": method.hooks, "sections": method.sections, "judge_rules": method.judge_rules, "examples": method.examples,
+        "sources": sources, "judge_template": method.judge_template, "judge_source": judge_source,
+        "quality_template": method.quality_template, "quality_source": quality_source}
+    if method.exaggeration:
+        data["exaggeration"] = method.exaggeration
+    return data
 
 
 def _source_record(source: object, skill: str | None, source_path: str, path: Path) -> Source:
@@ -203,8 +216,11 @@ def load_title_editorial_method() -> EditorialMethod:
         raise AuthorityError(f"title editorial method unreadable: {path}: {exc}") from exc
     keys = {"hooks", "sections", "judge_rules", "examples", "sources", "judge_template", "judge_source",
             "quality_template", "quality_source"}
-    if not isinstance(payload, dict) or set(payload) != keys:
+    if not isinstance(payload, dict) or set(payload) - {"exaggeration"} != keys:
         raise AuthorityError(f"title editorial method malformed: {path}: expected {', '.join(sorted(keys))}")
+    exaggeration = payload.get("exaggeration", "")
+    if not isinstance(exaggeration, str) or ("exaggeration" in payload and not exaggeration.strip()):
+        raise AuthorityError(f"title editorial method malformed: {path}: exaggeration must be non-empty text when present")
     sections, rules, examples, template, quality = (payload[key] for key in ("sections", "judge_rules", "examples",
                                                                               "judge_template", "quality_template"))
     hooks = payload["hooks"]
@@ -224,4 +240,4 @@ def load_title_editorial_method() -> EditorialMethod:
     judge_source = _source_record(payload["judge_source"], skill, JUDGE_FILE, path)
     quality_source = _source_record(payload["quality_source"], skill, QUALITY_FILE, path)
     return EditorialMethod(hooks, sections, rules, examples, (first, second), template, judge_source, quality,
-                           quality_source)
+                           quality_source, exaggeration.strip())

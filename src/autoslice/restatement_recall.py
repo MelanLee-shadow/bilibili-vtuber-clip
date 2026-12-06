@@ -12,7 +12,7 @@ acoustic witness decides whether the early cue's audio actually contains the
 restated sentence (保向铁律 — a true disfluency like a bare restart "我是" must
 survive unchanged because its audio really is just the fragment).
 
-Flagship case (auto_200736_298_383): cue17 final text
+Flagship case (auto_740155_098_383): cue17 final text
 「这是我的小孩就是了」(overlapped, machine-labeled 连线) is repaired by cue29
 「这是我今天的宣言」(host, slow). Machine speaker labels are deliberately not a
 hard pre-filter on the early side — the garbled cue's label is itself part of

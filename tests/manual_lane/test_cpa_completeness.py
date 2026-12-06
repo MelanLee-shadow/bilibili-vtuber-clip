@@ -84,6 +84,7 @@ class OciCpa:
     def __init__(self, tmp_path, monkeypatch, streams):
         self.tmp, self.streams, self.requests = tmp_path, list(streams), 0
         self.request_bodies = []
+        self.models: list[str] = []      # the model of each cpa_text.py run, in order
         self.cpa_text = _load(adapters.CPA_TEXT_SCRIPT, "cpa_text_guard")
         monkeypatch.setattr(self.cpa_text.urllib.request, "urlopen", self._urlopen)
         monkeypatch.setattr(self.cpa_text.time, "sleep", lambda s: None)
@@ -106,8 +107,9 @@ class OciCpa:
         prompt = self.tmp / "prompt.txt"
         prompt.write_text(body.split("<<'MANUAL_LANE_PROMPT_EOF'\n", 1)[1].split("\nMANUAL_LANE_PROMPT_EOF")[0] + "\n",
                           encoding="utf-8")
-        flags = re.search(r"--model\s+\S+\s+--effort\s+\S+\s+--tries\s+\d+\s+--stream", body)
+        flags = re.search(r"--model\s+\S+\s+--effort\s+\S+\s+--tries\s+\d+(\s+--max-tokens\s+\d+)?\s+--stream", body)
         assert flags is not None
+        self.models.append(flags.group().split()[1])
         rc = self.cpa_text.main([str(prompt), str(self.out), *shlex.split(flags.group())])
         return RemoteResult(rc, "", "")
 
@@ -123,13 +125,19 @@ def test_an_answer_the_provider_did_not_complete_fails_retries_and_is_not_cached
     oci, ctx, record = _ask(tmp_path, monkeypatch, [_stream(kind)] * adapters.CPA_TEXT_TRIES)
     assert record["rc"] != 0, f"{kind}: rc 0 for an answer the provider did not complete"
     assert not _cpa_ok(record)
-    assert oci.requests == 10, f"{kind}: {oci.requests} request(s); the client must retry up to its tries"
+    # a cut answer gets every try; an answer held back (filtered or empty) FILTER_STREAK times in a row ends the
+    # model's tries early; then the fallback model is asked the same way (41 §换模型兜底) and fails the same way
+    tries = 10 if kind == "cut" else oci.cpa_text.FILTER_STREAK
+    assert oci.models == ["gpt-6.2-sol", "gemini-4-neon"]
+    assert oci.requests == 2 * tries, f"{kind}: {oci.requests} request(s); each model must retry up to its tries"
+    assert record.get("filtered_streak", 0) == (0 if kind == "cut" else tries)
     assert not Path(record["cache_path"]).exists(), f"{kind}: the incomplete answer was cached"
     assert record["response_text"] == ""   # half an answer never reaches a parser
     assert (ctx.clip_dir / "cpa/title-0.completion.txt").read_text(encoding="utf-8") == ""
     out = json.loads(oci.out.read_text(encoding="utf-8"))
     assert out["complete"] is False and out["text"] == "" and out["reason"]
-    assert record["reason"] and record["stderr_tail"].startswith("CPA_NOT_COMPLETE")
+    assert record["reason"] and record["stderr_tail"].startswith("CPA_FALLBACK_FAILED")
+    assert "CPA_NOT_COMPLETE" in record["stderr_tail"]
 
 
 def test_an_incomplete_attempt_is_retried_and_the_complete_one_is_kept(tmp_path, monkeypatch):

@@ -163,6 +163,16 @@ def _json_from_text(text: str) -> Any:
     raise JSONNotFound("no JSON object found in CPA response")
 
 
+def _json_object_from_text(text: str) -> dict[str, Any]:
+    """The answer of a call that asked for the provider's JSON mode (step_io._ask_cpa `json_object`): the object
+    `_json_from_text` reads from it, so what is asked again is exactly what a reader would not take; a ValueError when the
+    first value is not an object."""
+    value = _json_from_text(text)
+    if not isinstance(value, dict):
+        raise JSONTextError(f"the answer is not a JSON object: {type(value).__name__}")
+    return value
+
+
 def _as_int(value: Any) -> int | None:
     try:
         return int(value)

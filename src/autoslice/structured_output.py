@@ -12,6 +12,8 @@ from copy import deepcopy
 import hashlib
 import json
 
+from .response_format import JSON_OBJECT, guard_json_object
+
 _contract = ContextVar('response_contract', default=None)
 
 
@@ -77,19 +79,12 @@ def strict_openai_schema(schema):
     return result
 
 
-def guard_json_object(response_format, prompt):
-    """Do not send OpenAI JSON-object mode without the required prompt word."""
-    if response_format and response_format.get('type') == 'json_object' and 'json' not in prompt.lower():
-        return None
-    return response_format
-
-
 def openai_format(contract=None, *, prompt=None):
     value = contract or current_contract()
     if value['schema'] is not None:
         return {'type': 'json_schema', 'name': value['name'],
                 'schema': strict_openai_schema(value['schema']), 'strict': True}
-    result = {'type': 'json_object'} if value['json_mode'] else None
+    result = dict(JSON_OBJECT) if value['json_mode'] else None
     return guard_json_object(result, prompt) if prompt is not None else result
 
 

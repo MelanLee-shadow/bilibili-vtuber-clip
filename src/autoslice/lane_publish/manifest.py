@@ -12,11 +12,12 @@ import json
 from pathlib import Path
 from typing import Any
 
+from src.autoslice.manual_lane import intro_attestation
 from src.autoslice.unresolved_findings_gate import unresolved_findings_problem
 from src.autoslice.upload_tag_policy import apply_tag_policy
 
 from . import authority, cover_rotation
-from .common import GATE, REFUSED, Publish, Refused, bind, drift, now, read_json, write_json
+from .common import GATE, REFUSED, Publish, Refused, bind, drift, now, read_json, sha256, write_json
 
 SCHEMA = "lane-publish-manifest.v1"
 
@@ -29,7 +30,7 @@ def _season() -> dict[str, Any]:
     without one has its routes where every other uploader reads them (clip_profile.season_ids); never another channel's."""
     import json
 
-    from src.autoslice.channel_profile import DEFAULT_CHANNEL_PROFILE_ID, load_channel_profile
+    from src.autoslice.profile.channel_profile import DEFAULT_CHANNEL_PROFILE_ID, load_channel_profile
 
     channel = load_channel_profile(Path(__file__).resolve().parents[3])
     try:
@@ -45,6 +46,22 @@ def _season() -> dict[str, Any]:
     except (Exception, SystemExit) as exc:   # no route, a malformed asset, or (public build) no AUTOSLICE_SEASON_IDS
         raise Refused(REFUSED, f"频道 {channel.profile_id} 的 profile 没有给谈话切片的合集（season_routes 资产的 routes.{ROUTE}，"
                       f"要 season_title、season_id、section_id）：{type(exc).__name__}: {exc}") from exc
+
+
+def _intro(package: Path, name: str, seal: dict[str, Any]) -> dict[str, Any]:
+    """{intro_id, offset_ms, sha256} of the intro the package's video was burned with, from the package's own intro receipt (the
+    file the seal's item names as `intro_receipt`; sha256 is that file's).  A channel whose intro is off says so in its receipt
+    (declared_no_intro): intro_id None, offset 0 (intro_attestation.from_receipt).  This is where a successor clip later learns
+    which intro was online (manual_lane/step5_burn, through the receipt chain); anything the receipt does not say stops here."""
+    items = [i for i in seal.get("items") or [] if isinstance(i, dict) and i.get("stem") == name]
+    file_name = items[0].get("intro_receipt") if len(items) == 1 else None
+    if not isinstance(file_name, str) or not file_name:
+        raise Refused(REFUSED, f"封存清单里没有 {name} 的片头收据（items[].intro_receipt）：包里没有片头收据，不写半截的上传清单")
+    receipt = read_json(package / file_name, "片头收据")
+    try:
+        return intro_attestation.from_receipt(receipt, sha256(package / file_name))
+    except ValueError as exc:
+        raise Refused(REFUSED, f"{exc}：不写半截的上传清单") from exc
 
 
 def make(*, video: Path, cover: Path, package_audit: Path, title: str, tags: str | None, final_human_review: Path | None,
@@ -68,7 +85,8 @@ def make(*, video: Path, cover: Path, package_audit: Path, title: str, tags: str
     if title != sealed_title:
         raise Refused(GATE, f"要上的标题「{title}」不是包里封存的标题「{sealed_title}」")
     attestation: dict[str, Any] = {"package_root": str(package), "package_audit": bind(package_audit),
-                                   "review_manifest": bind(package / "review_manifest.json"), "record": bind(record_path)}
+                                   "review_manifest": bind(package / "review_manifest.json"), "record": bind(record_path),
+                                   "intro": _intro(package, name, seal)}
     doc: dict[str, Any] = {
         "schema_version": SCHEMA, "candidate_id": str(seal.get("candidate_id") or name),
         "recording_date": str(record.get("recording_date") or seal.get("date") or ""),

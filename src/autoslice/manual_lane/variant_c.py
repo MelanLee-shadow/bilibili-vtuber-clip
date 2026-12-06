@@ -14,6 +14,7 @@ Reuses stage_impl's helpers and the doubt rows of step3_doubts; step 3 dispatche
 
 from __future__ import annotations
 
+import contextvars
 import functools
 import datetime as dt
 import json
@@ -41,7 +42,7 @@ from .step3_doubts import (
 )
 
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonValue
+    from src.autoslice.base.cpa_gemini_client import JsonValue
     from .gates import AnchorLabel
     from .speaker_v8 import MixedSpeakers
     from .srt_text import SrtCue
@@ -223,7 +224,7 @@ def _detect(ctx: Ctx, si: Any, bcut: Sequence[SrtCue], jianying: Sequence[SrtCue
     danmaku is read while the witnesses are still being recognised."""
     by_id = {int(c["id"]): c for c in bcut}
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="lane-danmaku") as pool:
-        danmaku_job = pool.submit(si._danmaku_lines, ctx, cut_len)
+        danmaku_job = pool.submit(contextvars.copy_context().run, si._danmaku_lines, ctx, cut_len)
         asr_lines, asr_status = si._asr_witnesses(ctx)
         danmaku = danmaku_job.result()
     process.append(si.witness_status_line(asr_status))
@@ -249,7 +250,7 @@ def _detect(ctx: Ctx, si: Any, bcut: Sequence[SrtCue], jianying: Sequence[SrtCue
     split_proposals = lane_lines.effective_split_proposals(bcut, lines)
     full_source_context = _full_source_context(bcut, jianying, danmaku)
     review_prompt = _review_prompt(ctx, si, full_source_context, split_proposals)
-    rec = si._ask_cpa(ctx, "review-c", review_prompt, purpose="review-c")
+    rec = si._ask_cpa(ctx, "review-c", review_prompt, purpose="review-c", json_object=True)
     cpa_calls.append(rec)
     if not si._cpa_ok(rec):
         return cast(StepOutcome, si._fail("CPA_CALL_FAILED", rec.get("stderr_tail", ""), cpa=cpa_calls))

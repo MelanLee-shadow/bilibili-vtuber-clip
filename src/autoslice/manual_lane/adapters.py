@@ -18,14 +18,16 @@ import signal
 import shutil
 import subprocess
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, NotRequired, Protocol, TypedDict, cast
 
+from src.autoslice import provider_failure_class as pfc
+
 from . import channel, host_watchdog
 from .cost_receipts import receipt_attribution
-from .layout import layout
+from .layout import bound_task_dir, layout
 from .state import sha256_file
 
 if TYPE_CHECKING:
@@ -47,7 +49,11 @@ CPA_JUDGE_EFFORT = "medium"
 # that came back is not a whole answer (TASK-35).  One number, not a second retry setting.
 CPA_TEXT_TRIES = 10
 CPA_TEXT_SCRIPT = Path(__file__).resolve().parents[3] / "assets" / "manual_lane" / "remote" / "cpa_text.py"
+# cpa_text.py's shared retry budget and busy window of a model, uploaded into the same directory
+BUSY_WINDOW_SCRIPT = CPA_TEXT_SCRIPT.with_name("cpa_busy_window.py")
 AGY_CLI_SCRIPT = Path(__file__).resolve().parents[3] / "assets" / "manual_lane" / "remote" / "agy_cli.py"
+# cpa_text.py and agy_cli.py classify a failed call with this module, uploaded into the same directory (stdlib only)
+FAILURE_CLASS_SCRIPT = Path(__file__).resolve().parents[3] / "src" / "autoslice" / "provider_failure_class.py"
 REMOTE_SYSTEM_PY = "/usr/bin/python3"
 # The program that bounds every script and every root command on the host (host_watchdog.py: its own process group, TERM, KILL
 # after the grace, whatever `timeout` the host has).  Its text travels with the script; nothing is installed on the host.  It is
@@ -81,6 +87,8 @@ class CpaAttempt(TypedDict, total=False):
     error: str
     provider_error: ProviderError
     quota_refusal: bool
+    auth_index: str
+    reported_model: str
 
 
 class CpaPayload(TypedDict, total=False):
@@ -97,6 +105,7 @@ class CpaPayload(TypedDict, total=False):
     http_log: list[CpaAttempt]
     usage: JsonValue
     elapsed_seconds: float
+    filtered_streak: int
 
 
 class CpaResult(TypedDict):
@@ -117,8 +126,11 @@ class CpaResult(TypedDict):
     response_text: str
     stderr_tail: str
     cached: NotRequired[bool]
+    filtered_streak: NotRequired[int]   # cpa_text.py stopped early: answers held back in a row
+    busy_window: NotRequired[dict[str, Any]]   # the model's shared busy window acted on this call (cpa_busy_window.py)
     transport: NotRequired[str]
     agy_model: NotRequired[str]
+    agy_failure: NotRequired[dict[str, Any]]   # why Antigravity gave nothing before CPA was asked
     agy_conversation_id: NotRequired[str]
     request_id: NotRequired[str]
     billing_tier: NotRequired[str]
@@ -183,26 +195,58 @@ def root_watchdog_prefix() -> str:
             f"\"${{MANUAL_LANE_ROOT_GRACE:-{DEFAULT_GRACE_S:g}}}\" {LC_CTYPE_SHELL_ARG}")
 
 
+# The lane's run switches that a command started by `root_script` reads, carried through `sudo`'s environment reset by value
+# (named one by one, never a pattern: a new switch is decided here, with the reason, or it does not cross).  Taken from every
+# MANUAL_LANE_* name read by the tools that run in the root subshell (assets/manual_lane/remote) and by the repo modules they
+# import (lane_rules, provider_failure_class):
+#   AGY_FIRST          Antigravity first: default ON whenever MANUAL_LANE_REMOTE_REPO is set, so a test or measurement turns it off
+#   AGY_BIN, AGY_STATE_DIR, AGY_CONCURRENCY   where agy is, where its cooldown record lives, how many run at once (same reader)
+#   VISION_MODEL, FALLBACK_MODEL, SUBTITLE_HYBRID, TITLE_PURE_GEMINI   the model and route choices pick_frame makes when reading
+#                      images (a caller that needs a model of its own exports it in its command, after this, and wins)
+#   RULES              the rules file lane_rules reads in any process that imports it
+#   CHANNEL_WINDOW_DIR where the call layers record and read channel windows (provider_failure_class, imported by all of them)
+# Not crossing: REMOTE_REPO, INTRO_DIR, PIN_INTRO (set by the generator of each command), ROOT_DEADLINE, ROOT_GRACE, WATCHDOG,
+# PROMPT_EOF (this module's own protocol), and every switch only the lane process reads (ADJUDICATE_MODE, LADDER, REUSE_ONLY,
+# SCORER, SEARCH_MCP_URL, SOL_PAID_AFTER, TWO_SPEAKER_DOUBTS, VOTE_SCHEME, WHOLE_WITNESS, WORK_ROOT, COVER_SKILL_SCRIPTS,
+# SPEAKER_V8_PYTHON: their effect reaches the tools as arguments).  Credentials never cross: the provider env files are sourced
+# inside the subshell, and no name of one is listed.
+ROOT_ENV_PASSTHROUGH = tuple(f"MANUAL_LANE_{name}" for name in (
+    "AGY_FIRST", "AGY_BIN", "AGY_STATE_DIR", "AGY_CONCURRENCY", "VISION_MODEL", "FALLBACK_MODEL", "SUBTITLE_HYBRID",
+    "TITLE_PURE_GEMINI", "RULES", "CHANNEL_WINDOW_DIR"))
+
+
+def _root_env_exports() -> str:
+    """`export NAME=value; ...` for the listed switches the calling process has set (an empty value stays empty), quoted for the
+    shell and once more for the single quotes of the `bash -c` they go into.  The value is read here, when the script is made,
+    so it reaches the host whether the script is run there by ssh or by the lane itself."""
+    exports = "".join(f"export {name}={shlex.quote(os.environ[name])}; " for name in ROOT_ENV_PASSTHROUGH if name in os.environ)
+    return exports.replace("'", "'\\''")
+
+
 def root_script(cmd: str, *, env: Sequence[str], optional: bool = False, owned: str | None = None,
                 recursive: bool = False) -> str:
     """The one way a lane body runs a command as root with provider credentials (TASK-13: the wrapper was spelled
     out at seven call sites).  The named credential files of the media host (`<base>/<name>.env`) are sourced inside
-    the root subshell only, never read or printed here; `optional` sources a file only when it exists.  With `owned`,
-    the command's exit code is kept and the files it wrote are handed back to the lane's user (`recursive` for a
-    directory)."""
+    the root subshell only, never read or printed here; `optional` sources a file only when it exists.  The run switches in
+    `ROOT_ENV_PASSTHROUGH` are exported into the subshell.  The command's exit code is kept, and whatever root wrote under the
+    work root during the run (found by its time: newer than a stamp made before the command) is handed back to the lane's
+    user, so the user's own cleanup can remove it; entries the run did not write keep their owner.  With `owned`, that path
+    is handed back too (`recursive` for a directory), written or not."""
     loads = "".join(f"[ -f {f} ] && . {f}; " if optional else f". {f}; " for f in map(_LAYOUT.env_file, env))
     # The root watchdog is started by sudo and puts the command in a process group of its own: a user-owned watchdog cannot
     # signal root children.  A deadline (not a fixed duration) leaves time for commands earlier in the same script and for KILL.
-    body = (f"{root_watchdog_prefix()} bash -c 'set -a; {loads}set +a; "
+    body = (f"{root_watchdog_prefix()} bash -c 'set -a; {loads}set +a; {_root_env_exports()}"
             f"export PYTHONDONTWRITEBYTECODE=1; {cmd}'\n")
-    if owned is None:
-        return body
-    user = _LAYOUT.remote_user
-    # The hand-back is a plain `sudo -n chown`, not bounded by the root deadline: after the root watchdog has ended the
-    # command the deadline is spent, and a chown under it would be killed before it ran (root-owned results).
-    return (body + "rc=$?\n"
-            f"sudo -n chown {'-R ' if recursive else ''}{user}:{user} {owned} 2>/dev/null || true\n"
-            "exit $rc\n")
+    user, work_root = _LAYOUT.remote_user, shlex.quote(layout().work_root)
+    # The hand-back is a plain `sudo -n`, not bounded by the root deadline: after the root watchdog has ended the command the
+    # deadline is spent, and a chown under it would be killed before it ran (root-owned results).  The files are found by
+    # modification time because the host's find cannot tell a file's birth; a directory the run only added entries to is
+    # therefore handed back as well, one it did not touch is not.  A failed hand-back does not change the exit code.
+    stamp = '_root_stamp=$(mktemp "${TMPDIR:-/tmp}/root-script.XXXXXX") || _root_stamp=\n'
+    found = (f'[ -z "$_root_stamp" ] || sudo -n find {work_root} -xdev -user root -newer "$_root_stamp" '
+             f"-exec chown -h {user}:{user} {{}} + 2>/dev/null || true\n")
+    own = f"sudo -n chown {'-R ' if recursive else ''}{user}:{user} {owned} 2>/dev/null || true\n" if owned is not None else ""
+    return stamp + body + "rc=$?\n" + own + found + 'rm -f "$_root_stamp"\nexit $rc\n'
 
 
 # ----- real implementations ----------------------------------------------------------------
@@ -465,6 +509,12 @@ def _decode_cpa_result(*, call_id: str, prompt_text: str, model: str, effort: st
     }
     if recovered:
         result["cached"] = True
+    if payload is not None and isinstance(agy := payload.get("agy_failure"), dict):
+        result["agy_failure"] = agy        # why Antigravity gave nothing before CPA was asked (agy_cli.py via cpa_text.py)
+    if payload is not None and isinstance(busy := payload.get("busy_window"), dict):
+        result["busy_window"] = busy           # the model's shared busy window acted on this call (cpa_busy_window.py)
+    if payload is not None and not ok and isinstance(streak := payload.get("filtered_streak"), int):
+        result["filtered_streak"] = streak     # cpa_text.py stopped the tries early: answers held back in a row
     return cast(CpaResult, {**result, **receipt_attribution(cast("JsonMap", payload))}) if payload else result
 
 
@@ -485,9 +535,18 @@ print(json.dumps({"out":base64.b64encode(raw).decode("ascii"),"prompt":base64.b6
 '''
 
 
+def is_terminal_answer(payload: object) -> bool:
+    """The one test of an OUT_JSON as a terminal answer: the model gave a whole answer with text.  A refusal of the channel or
+    the account (HTTP 402/403/429/5xx, a closed channel window, a timeout), an empty answer and an empty file are not: a
+    resume asks again for them (cpa_text.py and agy_cli.py apply the same test beside the file)."""
+    return (isinstance(payload, dict) and payload.get("complete") is True
+            and isinstance(payload.get("text"), str) and bool(payload["text"].strip()))
+
+
 def recover_cpa_terminal(remote: Remote, *, call_id: str, prompt_text: str, model: str,
                          effort: str, remote_dir: str, max_output_tokens: int = 16000) -> CpaResult | None:
-    """Read an existing matching terminal without modifying it; only definite absence returns None."""
+    """Read an existing matching terminal without modifying it; None when there is no terminal answer to reuse (no file, an
+    empty file, or a matching record that is not a whole answer, is_terminal_answer): the caller asks again."""
     cdir = f"{remote_dir}/cpa"
     out_path, prompt_path = f"{cdir}/{call_id}.out.json", f"{cdir}/{call_id}.prompt.txt"
     body = (f"{shlex.quote(REMOTE_SYSTEM_PY)} -c {shlex.quote(_READ_CPA_TERMINAL)} "
@@ -501,6 +560,8 @@ def recover_cpa_terminal(remote: Remote, *, call_id: str, prompt_text: str, mode
         envelope = json.loads(result.stdout)
         wire = base64.b64decode(envelope["prompt"], validate=True)
         raw = base64.b64decode(envelope["out"], validate=True)
+        if not raw.strip():
+            return None
         payload = json.loads(raw.decode("utf-8"))
     except (ValueError, TypeError, KeyError, UnicodeError) as exc:
         raise ValueError("focused terminal is unreadable") from exc
@@ -513,8 +574,8 @@ def recover_cpa_terminal(remote: Remote, *, call_id: str, prompt_text: str, mode
             or payload.get("model") != model or payload.get("effort") != effort
             or payload.get("max_output_tokens", 16000) != max_output_tokens or payload.get("stream") is not True):
         raise ValueError("focused terminal request identity differs")
-    if payload.get("complete") is not True or not isinstance(payload.get("text"), str) or not payload["text"].strip():
-        raise ValueError("focused terminal is incomplete")
+    if not is_terminal_answer(payload):
+        return None
     elapsed = payload.get("elapsed_seconds")
     if elapsed is not None and type(elapsed) not in (int, float):
         raise ValueError("focused terminal elapsed time is invalid")
@@ -542,10 +603,8 @@ def _load_local_agy_cli() -> ModuleType | None:
 
 
 def _supports_agy_cli(model: str, effort: str) -> bool:
-    if os.environ.get("MANUAL_LANE_AGY_FIRST", "1").strip() == "0":
-        return False
-    mod = _load_local_agy_cli()
-    return mod is not None and mod.map_model(model, effort) is not None
+    return pfc.agy_usable(_load_local_agy_cli(), model, effort,
+                          enabled=os.environ.get("MANUAL_LANE_AGY_FIRST", "1").strip() != "0")
 
 
 class SshCpaJudge:
@@ -558,38 +617,57 @@ class SshCpaJudge:
 
     def ask(self, *, call_id: str, prompt_text: str, model: str = CPA_JUDGE_MODEL,
             effort: str = CPA_JUDGE_EFFORT, remote_dir: str, tries: int = CPA_TEXT_TRIES,
-            max_output_tokens: int | None = None, cache_key: str | None = None) -> CpaResult:
+            max_output_tokens: int | None = None, cache_key: str | None = None, json_object: bool = False,
+            source: Mapping[str, str] | None = None) -> CpaResult:
+        """`json_object`: the answer is one JSON object, so the request asks for the provider's JSON mode (the format is
+        response_format.JSON_OBJECT, the one structured_output.openai_format sends on every other CPA transport).  It reaches the CPA client only; Antigravity
+        (agy_cli.py) has no format constraint on this route and the caller's own reading and re-asking cover it.
+        `source`: where the call came from (cid); journal metadata only, never part of the request identity."""
         from ..prompt_material_hash import prompt_material_sha256
+        from ..response_format import JSON_OBJECT, guard_json_object
 
         cdir = f"{remote_dir}/cpa"
         prompt_path = f"{cdir}/{call_id}.prompt.txt"
         out_path = f"{cdir}/{call_id}.out.json"
         history_dir = f"{cdir}/history"
-        journal_dir = f"{_LAYOUT.work_root}/.cpa-text-journal"
+        journal_dir = layout().cpa_journal_dir
         client_path = f"{cdir}/{call_id}/cpa_text.py"
         agy_client_path = f"{cdir}/{call_id}/agy_cli.py"
         material_hash = cast(Callable[[str], str], prompt_material_sha256)(prompt_text)
         identity = [call_id, model, effort, material_hash]
         if max_output_tokens is not None:
             identity.append(f"max_output_tokens={max_output_tokens}")
+        response_format = guard_json_object(dict(JSON_OBJECT), _wire_prompt(prompt_text)) if json_object else None
+        if json_object and response_format is None:
+            raise ValueError("JSON_MODE_NEEDS_THE_WORD_JSON_IN_THE_PROMPT")   # the provider refuses json_object without it
+        if response_format:
+            identity.append(f"response_format={json.dumps(response_format, sort_keys=True)}")
         request_id = hashlib.sha256(json.dumps(identity,
                                                ensure_ascii=False).encode()).hexdigest()
         token_arg = f" --max-tokens {shlex.quote(str(max_output_tokens))}" if max_output_tokens is not None else ""
         cache_arg = f" --cache-key {shlex.quote(cache_key)}" if cache_key else ""
+        format_arg = f" --response-format {shlex.quote(json.dumps(response_format))}" if response_format else ""
+        from . import subtitle_models
+        route_arg = " --capture-auth-index" if subtitle_models.active() else ""
+        # Where the record came from, for whoever reads the journal later: metadata only, never part of the request identity.
+        origin = json.dumps({k: v for k, v in {"task_dir": bound_task_dir(), "call_id": call_id, **(source or {})}.items() if v},
+                            ensure_ascii=False, sort_keys=True)
+        source_arg = f" --source {shlex.quote(origin)}"
         self.remote.put(CPA_TEXT_SCRIPT, client_path)
+        self.remote.put(FAILURE_CLASS_SCRIPT, f"{cdir}/{call_id}/provider_failure_class.py")
+        self.remote.put(BUSY_WINDOW_SCRIPT, f"{cdir}/{call_id}/cpa_busy_window.py")
         cpa_cmd = (f"{REMOTE_SYSTEM_PY} -B {shlex.quote(client_path)} {shlex.quote(prompt_path)} "
                    f"{shlex.quote(out_path)} --model {shlex.quote(model)} --effort {shlex.quote(effort)} "
-                   f"--tries {tries}{token_arg}{cache_arg} --stream --journal-dir {shlex.quote(journal_dir)} --logical-id {request_id}")
+                   f"--tries {tries}{token_arg}{cache_arg}{format_arg}{route_arg} --stream --journal-dir {shlex.quote(journal_dir)} --logical-id {request_id}{source_arg}")
         cpa_step = root_script(cpa_cmd.replace("'", "'\\''"), env=["cpa"], owned=shlex.quote(out_path))
+        agy_cmd = None
         if _supports_agy_cli(model, effort):
             self.remote.put(AGY_CLI_SCRIPT, agy_client_path)
             agy_cmd = (f"MANUAL_LANE_AGY_FIRST=1 {REMOTE_SYSTEM_PY} -B {shlex.quote(agy_client_path)} text "
                        f"{shlex.quote(prompt_path)} {shlex.quote(out_path)} --model {shlex.quote(model)} "
                        f"--effort {shlex.quote(effort)}{token_arg} --journal-dir {shlex.quote(journal_dir)} "
-                       f"--logical-id {request_id}")
-            dispatch_block = f"if ! {agy_cmd}; then\n{cpa_step}fi\n"
-        else:
-            dispatch_block = cpa_step
+                       f"--logical-id {request_id}{source_arg}")
+        dispatch_block = pfc.agy_then_cpa_shell(agy_cmd, cpa_step)      # Antigravity first, CPA only when it fails: one definition
         body = (
             f"mkdir -p {shlex.quote(cdir)}\n"
             f"mkdir -p {shlex.quote(history_dir)}\n"

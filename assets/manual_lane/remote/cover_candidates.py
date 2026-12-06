@@ -11,8 +11,8 @@ with the repo's title_cover_candidates rules and keeps the best.
   two equal participants of a collaboration (job "peers", U158) stand the same size instead (peer_layers).
 - ai_sticker: a chibi sticker of this moment from a crop of the host (skill "sticker" prompt), with the guest's figure
   from the cut-out (found by its alpha columns: a generated image does not keep the frame's positions).
-Image generation goes through the repo's CPA image-edit adapter (cover_generation._call_cpa_image_edit: gpt-image-2.5
-first, gpt-image-2 only when 2.5 is explicitly unavailable).  A generated image whose request (prompt and reference
+Image generation goes through the repo's CPA image-edit adapter (cover_generation._call_cpa_image_edit: the fallback chain of
+cover_image_models.DEFAULT_CANDIDATES, gpt-image-2.6-sunburst first, then gpt-image-2.5).  A generated image whose request (prompt and reference
 bytes) is unchanged is reused, not asked again.  Every paid request is listed in OUT/result.json "calls".
 Runs under the root wrapper that loads cpa.env (CPA_BASE_URL / CPA_API_KEY); the key is never printed or written.
 Composition: each route's candidate is made in the first composition template of the channel's table that fits
@@ -57,19 +57,16 @@ GENERATIONS = {}   # candidate kind -> {model, reported_model, reused}: what pro
 GUEST_H = 560        # a guest who is not an equal: her head and shoulders, standing on the bottom edge on the left
 BUST = 0.65          # a bust layer is the top 65 % of the body box (head and shoulders)
 
-
 def load(path, name):
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
-
 def keep_canvas(path):
     """Stickers and cut-outs keep their own canvas (and alpha); only the scene goes onto the 1920x1080 cover canvas."""
     with Image.open(path) as im:
         return im.size
-
 
 @clock.timed("generate")
 def generate(job, kind, prompt, reference, out_path, canvas=None):
@@ -84,9 +81,9 @@ def generate(job, kind, prompt, reference, out_path, canvas=None):
                 return {"status": "REUSED", "output_path": out_path}
     if job.get("layout_reuse_only"):
         return {"status": "FAILED", "reason_code": "LAYOUT_IMAGE_BUDGET_EXHAUSTED"}
-    sys.path.insert(0, job["repo"])
+    if job["repo"] not in sys.path:     # once per process, not once per call
+        sys.path.insert(0, job["repo"])
     from pathlib import Path
-
     from src.autoslice.cover_generation import _call_cpa_image_edit
 
     base = os.environ.get("CPA_BASE_URL", "").strip().rstrip("/")
@@ -113,7 +110,6 @@ def generate(job, kind, prompt, reference, out_path, canvas=None):
         GENERATIONS[kind] = {"model": call["selected_model"], "reported_model": call["reported_model"], "reused": False}
     return result
 
-
 def requested_model(request_path):
     """The model name of the last request recorded for an image (the repo adapter's request evidence)."""
     try:
@@ -122,7 +118,6 @@ def requested_model(request_path):
     except (OSError, ValueError):
         return None
     return (attempts[-1] or {}).get("model") if attempts else None
-
 
 def reported_model(response_path):
     """The model the provider says produced the image (never the requested name); UNKNOWN when it does not say."""
@@ -138,10 +133,8 @@ def reported_model(response_path):
             return model
     return "UNKNOWN"
 
-
 def vision(job, name, question, images, out_dir):
     return cover_vision.vision(job, name, question, images, out_dir, calls=CALLS)
-
 
 @clock.timed("judge")
 def judge(job, cid, question, image, frame, out_dir):
@@ -149,38 +142,40 @@ def judge(job, cid, question, image, frame, out_dir):
     ask = lambda n: vision(job, f"{cid}.judge" + cover_confirm.nth(n), question, [(image, 1920), (frame, 1280)], out_dir)
     return cover_confirm.confirm_judge(ask, parse_verdict, crop_mod.HOST, job.get("needed_on_cover") or ())
 
-
 LOCATE = ("这张图（{w}x{h} 像素）里有虚拟主播" + crop_mod.HOST + "（Q 版、表情包、抠图也算她）；以画面实际造型和名牌辨认，"
           + crop_mod.FACE_HINT + "身份提示：{identity}；"
           "图里可能还有别人。请给出" + crop_mod.HOST + "本人主脸（眉毛到下巴、左脸颊到右脸颊）在这张图里的像素框。只输出一个 JSON 对象："
           '{{"host_face": [x0, y0, x1, y1]}}，整数；看不出就写 null。')
 
-
 FACE_IN = ("这张图（{w}x{h} 像素）是从一张画面里裁出的一位虚拟主播（边上可能带着别人的一角）。请给出图中这位主要人物的主脸"
            "（眉毛到下巴、左脸颊到右脸颊）的像素框。只输出一个 JSON 对象："
            '{{"face": [x0, y0, x1, y1]}}，整数；看不出就写 null。')
-
 
 def found_by_most(job, name, question, images, out_dir, found, strict=False):
     """A locating reading; "not there" drops the route, so it is confirmed (cover_confirm.confirm_found)."""
     return cover_confirm.confirm_found(lambda n: vision(job, name + cover_confirm.nth(n), question, images, out_dir), found, strict)
 
-
-def _located(job, src, out_dir, name, question, key, strict=False):
+def _located(job, src, out_dir, name, question, key, strict=False, reference=None):
     """The face box one picture is read for (reused while the picture's bytes are unchanged)."""
     with Image.open(src) as im:
         w, h = im.size
-    return found_by_most(job, name, question.format(w=w, h=h), [(src, w)], out_dir,
+    images = [(src, w)]
+    if reference:
+        with Image.open(reference) as im:
+            images.append((reference, im.width))
+    return found_by_most(job, name, question.format(w=w, h=h), images, out_dir,
                          lambda answer: cover_confirm.box_in(answer, key, w, h), strict)
-
 
 @clock.timed("locate")
 def host_face(job, src, out_dir, name="locate-cutout"):
     """Where the host's face is in one source picture (the live frame, a generated cut-out or sticker, an emote): one
     CPA vision reading of that picture, reused while its bytes are unchanged, so the same picture always gives the same
     box.  Returns [x0, y0, x1, y1] in the picture's pixels, or None."""
-    return _located(job, src, out_dir, name, LOCATE.replace("{identity}", job.get("identity", "以图中实际造型为准")), "host_face")
-
+    question = LOCATE.replace("{identity}", job.get("identity", "以图中实际造型为准"))
+    reference = job.get("frame") if name == "locate-cutout" else None
+    if reference:
+        question += " 第二张图是直播源帧：只框第一张中与正在直播的主播本人对应的脸；屏幕内的立绘、截图、视频人物和贴纸不算。"
+    return _located(job, src, out_dir, name, question, "host_face", reference=reference)
 
 @clock.timed("locate")
 def guest_face(job, src, out_dir, name, region, strict=False):
@@ -197,7 +192,6 @@ def guest_face(job, src, out_dir, name, region, strict=False):
         im.crop((x0, y0, x1, y1)).save(crop)
     box = _located(job, crop, out_dir, name, FACE_IN, "face", strict)
     return [box[0] + x0, box[1] + y0, box[2] + x0, box[3] + y0] if box else None
-
 
 @clock.timed("measure")
 def measured_face(job, route, spec, host_src, out_dir, renderer):
@@ -640,7 +634,9 @@ class Run:
 
         face, top, self.game_screen = found_by_most(self.job, "locate-screenshot-head", question,
                                                     [(self.frame, w)], self.out, reading) or (None, None, False)
-        self._frame_head = side_shot.both_readings(self.job, face), top
+        if (picked := side_shot.source_host_face(self.job)) and face and not side_shot._meets(face, picked):
+            face, top = picked, None
+        self._frame_head = side_shot.both_readings(self.job, face or picked), top
         return self._frame_head
 
     def text_ink(self, spec):
@@ -661,9 +657,8 @@ class Run:
 
     @clock.timed("layout")
     def solo_host(self, route, layer, face, guest=None, centre_frac=None):
-        """The host placed by her measured face (cover_layout.place_solo), with the guest of the frame on the left when
-        there is one who is not an equal.  Returns (stickers, face box, keep boxes, the host's sticker); a face that is
-        not in the picture raises ValueError (the route is not made: no guessed face)."""
+        """Place the measured host and optional guest; return stickers, face, keep boxes and the host's sticker.
+        A missing face raises ValueError rather than guessing."""
         sticker, box, plan = self.column.place(self, route, layer, face, self.need_top(),
                                                "right" if guest else self.host_side, centre_frac, guest)
         self.plans[route] = plan
@@ -691,11 +686,7 @@ class Run:
         if not self.guest_boxes:            # a solo frame: framed as the template says (cover_side)
             side_shot.solo(self, spec, hf, head_top, clock)
         else:
-            kept = cover_compose.cover_capacity.face_text_zones(hf, [gf], [*self.guest_boxes, *(spec.get("keep") or [])])[1]
-            crop = side_shot.frame_window(spec, spec["crop"], hf, head_top, self.rules, kept,
-                                          avoid_people=side_shot.others(job, kept))
-            crop_mod.apply_crop(spec, crop)
-            spec.update(self.column.text("screenshot", self.lines))
+            side_shot.group(self, spec, hf, head_top, gf)
         if (dead := dead_panel.widest_dead_block(frame, spec.get("crop"), self.rules)) >= self.rules["dead_panel_max_frac"]:
             self.plans.setdefault("screenshot", {})["dead_panel_frac"] = dead
         guest_measured = frame_face(gf, spec["crop"]) if gf else None
@@ -715,7 +706,8 @@ class Run:
         source_face, head_top = self.head()
         with Image.open(frame) as im:
             initial = [0, 0, im.width]
-        # A missing live face leaves the frame whole. The emote supplies the expression.
+        if source_face is None and source.get("host_presence") != "absent":
+            return self.fail("emote", "HOST_PRESENCE_UNVERIFIED")
         crop = (side_shot.frame_window(source, initial, source_face, head_top, self.rules, self.guest_boxes,
                                        avoid_people=side_shot.others(job, self.guest_boxes))
                 if source_face else initial)
@@ -735,8 +727,8 @@ class Run:
         face = place_face(host, painted, hf, renderer)
         keep = list(visible)
         guest_measured = frame_face(self.guest_in_frame(), crop) if self.guest_box and self.guest_in_frame() else None
-        host_ref = {"kind": "layer", "src": layer, "crop": painted, "face": hf}
-        if source_face and visible[0][3]-visible[0][1] >= self.floor_px:
+        host_ref = {"kind": "layer", "src": layer, "crop": painted, "face": hf} if source.get("host_presence") == "absent" else None
+        if source_face:
             host_ref = {"kind": "picture", "src": frame, "face": source_face}
         self.plans["emote"] = {"crop": crop, "layer_xy": [x,y], "width": w, "layer_h": h, "face": face}
         if job.get("fans_emote"):        # the fans' sticker stands on the other side of the main emote (approved collage)
@@ -749,7 +741,7 @@ class Run:
         self.specs.append(("emote", {"id": "emote", "frame": self.frame, "stickers": stickers,
                                      **layout_text, "free_text_zones": True, "crop": crop, "blur_src": source.get("blur_src", []),
                                      "blur": source.get("blur", []), "face": face, "keep": keep},
-                           f"官方表情包 {emote['id']}（{emote['label']}）当{crop_mod.HOST}"
+                           f"官方表情包 {emote['id']}（{emote['label']}）" + ("点缀直播主播" if source_face else "；源帧确认无主播，表情包例外" if source.get("host_presence") == "absent" else "；源帧主播未能确认，不以贴纸量主体")
                            + ("，嘉宾保留在原截图中" if guest_box else "")
                            + (f"，粉丝贴纸用 {job['fans_emote']['id']} 号" if job.get("fans_emote") else ""),
                            emote["id"], host_ref, guest_measured))
@@ -887,7 +879,7 @@ class Run:
             if err := crop_mod.source_guest_preflight(self.job):
                 return self.fail("ai_sticker", err)
         ref = os.path.join(self.out, "ref-host.png")
-        face = host_face(self.job, self.frame, self.out, name="locate-screenshot")
+        face = self._background_face = host_face(self.job, self.frame, self.out, name="locate-screenshot")
         if face is None:                  # the reference must show her face: a body box alone can be only legs
             return self.fail("ai_sticker", "HOST_FACE_NOT_IN_FRAME")
         w, h = pack.frame_size(self.frame)
@@ -970,12 +962,21 @@ class Run:
             spec["blur_src"] = [*source.get("blur_src", []), *source.get("blur", [])]
             if "crop" not in spec and (window := side_shot.background_window(job, self.frame)):
                 spec["crop"] = window
+        guest_measured = side_shot.prepare_background(self, route, spec, guest_measured, vision=vision)
+        if route == "cutout":
+            side_shot.use_live_cutout_reference(self.frame, spec, host_ref)
+        if host_ref and host_ref.get("face"):
+            spec["main_face"] = measured_face(job, route, spec, host_ref, self.out, self.renderer)[0]
+            if route == "emote" and host_ref["kind"] == "picture":
+                side_shot.use_live_emote_face(spec)
         if job.get("style_id"):                # an explicit pin only (skill: spec style_id); the lane sends none
             spec["style_id"] = job["style_id"]
         uses = {"cutout": ["cutout"], "ai_sticker": ["ai_sticker", "cutout"]}.get(route, [])
         row = {"id": route, "route": route, "note": note, "main_emote": main_emote, "spec": spec,
                "generation": {k: GENERATIONS[k] for k in uses
                               if k in GENERATIONS and (k == route or f"gen-{k}.png" in json.dumps(spec))}}
+        if failure := side_shot.background_face_error(self.frame, spec, route if host_ref else None):
+            return dict(row, status="RENDER_FAILED", failure=failure)
         if route == "ai_sticker" and self.guest_layers:
             row["note"] = f"CPA 生图画的 Q 版贴纸当{crop_mod.HOST}，嘉宾为抠图层，{self.expected_people} 人同样大小"
         if self.expected_people > 2:
@@ -998,6 +999,8 @@ class Run:
         except SystemExit as exc:
             row.update(status="RENDER_FAILED", failure=f"RENDER_REFUSED: {exc}")
             return row
+        if job.get("require_actual_layout") and not selection.get("actual_layout"):
+            return dict(row, status="RENDER_FAILED", failure="COVER_RENDERER_OUTDATED: actual_layout missing")
         path = os.path.join(self.images, f"{route}.png")
         try:
             base, mask, pixel_audit = cover_pixel_audit.audit(self.renderer, spec, rec, job["font"], img)
@@ -1022,7 +1025,7 @@ class Run:
         face_box, face_note = measured_face(job, route, spec, host_ref, out, self.renderer)
         group_faces = (guest_measured if guest_measured and isinstance(guest_measured[0], list)
                        else [guest_measured] if guest_measured else [])
-        row.update(face_measured=face_box, face_method=face_note,
+        row.update(face_measured=face_box, face_method=face_note, host_face_origin=("live_cutout" if host_ref and host_ref.get("origin") == "live_cutout" else "live_frame" if host_ref and host_ref.get("src") == self.frame else "emote_no_live_host" if route == "emote" and host_ref else "unknown" if not host_ref else "source_picture"), host_face_reason=note,
                    guest_face_measured=group_faces[0] if group_faces else None)
         if len(group_faces) > 1:
             row["guest_faces_measured"] = group_faces
@@ -1041,12 +1044,11 @@ class Run:
                                max(0, min(1920, face_box[2])), max(0, min(1080, face_box[3]))]
         row.update(answer=answer, verdict=verdict, judge_cached=cached, judge_votes=votes)
         return row
-
     def render_record(self, spec, rec, selection, guest_measured):
         style = next((s for s in self.renderer.STYLES if s["style_id"] == selection.get("style_id")), {})
         composed = bool(spec.get("stickers"))
         return {"measured_lines": [{k: int(ln[k]) for k in ("x", "y", "w", "h")} for ln in rec],
-                "layout": rec[-1].get("layout"), "style_id": selection.get("style_id"),
+                "layout": (selection.get("actual_layout") or {}).get("text", rec[-1].get("layout")), "actual_layout": selection.get("actual_layout"), "style_id": selection.get("style_id"),
                 "template_id": (self.column.template or {}).get("template_id"),
                 "colors": [ln.get("color") for ln in rec], "sizes": [int(ln["size"]) for ln in rec],
                 "size_ratio": style.get("size_ratio"), "tilt": rec[-1].get("tilt"),
@@ -1055,22 +1057,21 @@ class Run:
                     self.host_side if composed and guest_measured else ("right" if self.host_right else "left")),
                 "composition": spec.get("composition") or ("peers_equal" if composed and guest_measured else
                                 "layers" if composed else spec.get("composition", "picture"))}
-
-
-def main(argv):
+def main(argv, *, reframe_small_face=False):
     with open(argv[1], encoding="utf-8") as fh:
         job = json.load(fh)
+    job["require_actual_layout"] = reframe_small_face
     run = Run(job)
     if "screenshot" in run.routes:
-        cover_compose.compose(run, "screenshot", run.screenshot)
+        cover_compose.compose(run, "screenshot", lambda: side_shot.lookup_then_screenshot(run, vision), reframe_small_face=reframe_small_face)
     if job.get("emote") and not run.pack and "emote" in run.routes:
-        cover_compose.compose(run, "emote", lambda: run.emote(job.get("emote")))
+        cover_compose.compose(run, "emote", lambda: run.emote(job.get("emote")), reframe_small_face=reframe_small_face)
     if "cutout" in run.routes:
-        cover_compose.compose(run, "cutout", run.cutout)
+        cover_compose.compose(run, "cutout", run.cutout, reframe_small_face=reframe_small_face)
     elif "ai_sticker" in run.routes:
         run.cutout()                  # only the guest layers the sticker reuses (no candidate, no template)
     if "ai_sticker" in run.routes:
-        cover_compose.compose(run, "ai_sticker", run.ai_sticker)
+        cover_compose.compose(run, "ai_sticker", run.ai_sticker, reframe_small_face=reframe_small_face)
     rows = list(run.failed) + run.rows
     for row in rows:
         if run.pack_dropped:
@@ -1087,6 +1088,5 @@ def main(argv):
         return 23
     return 0
 
-
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    sys.exit(main(sys.argv, reframe_small_face=True))

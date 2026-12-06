@@ -572,24 +572,6 @@ CPA 的原闭集 prompt 消费同一范围说明，继续考虑片段词形及�
 - 必剪/剪映黑盒无热词接口；软热词（词表+钩子+弹幕实体注入 prompt）是现实替代，已落地。
 - 长期选项：自建 FunASR SeACo-Paraformer/Qwen3-ASR（方言优先+热词解码），残留错误率压不下去再评估。
 
-## Jev 冻结回包逐项诊断（只读实验入口）
-
-`python scripts/diagnose_jev_responses.py --request <request.json> --response <http.body>
---expected-model <冻结配置中的精确模型> [--output <新文件>]` 只消费实际保存的请求和
-响应。输入以 no-follow regular-file 读取并绑定原始 SHA，拒绝重复 JSON key；输出
-create-only，不读取凭据、不联网、不重试 provider，也不读取人工标签。
-
-`jev_response_diagnostics.py`逐题披露既有实验数值合同：题目/选项覆盖、真实数值类型、
-有限值与[0,1]范围、argmax、confidence及usage。原严格sum容差0.0001保持不变；
-任何一题失败，整请求的严格结果仍为失败，但其余题的诊断不被连带抹掉。
-“单题数值通过”不等于语义正确、允许单独消费或自动免掉CPA。所有输出固定
-`DIAGNOSTIC_ONLY / semantic_correctness=UNASSESSED / mutation_authorized=false /
-release_authorized=false`。未知primitive不由SDK解析成功升级为已支持；没有归一化
-概率、改变旧评分、放松生产门或默认接入Jev。
-
-官方schema对概率和只写approximately 1，精确舍入容差尚未建立；SDK可解析与
-业务数值/语义验收分开。现有生产调用链、CPA终裁和发布门均不调用此诊断入口。
-
 ## 本版接口兼容说明
 
 本页保留此前公开的完整设计、判例与操作细节。代码已经继续演进：

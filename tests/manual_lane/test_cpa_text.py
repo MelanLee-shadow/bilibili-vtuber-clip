@@ -7,6 +7,8 @@ import http.server
 import importlib.util
 import io
 import json
+import re
+import shlex
 import threading
 import time
 import urllib.error
@@ -36,6 +38,61 @@ def test_request_body_asks_for_stream_and_medium_effort():
 
 def test_non_streaming_body_has_no_stream_key():
     assert "stream" not in cpa_text.build_body("p", stream=False)
+
+
+@pytest.mark.parametrize('capture', [False, True])
+def test_hybrid_text_receipt_keeps_nonsecret_route_and_reported_model(tmp_path, monkeypatch, capture):
+    monkeypatch.setenv('CPA_BASE_URL', 'https://cpa.invalid/v1')
+    monkeypatch.setenv('CPA_API_KEY', 'test-only')
+    event = {'type': 'response.completed', 'response': {'status': 'completed', 'model': 'gemini-4-neon',
+              'output_text': '完成', 'usage': {'total_tokens': 7}}}
+
+    def open_response(*_args, **_kwargs):
+        response = io.BytesIO(('data: ' + json.dumps(event) + '\n').encode())
+        response.headers = {'X-CPA-TRACE-ID': 'tr-0123456789abcdef-end'}
+        return response
+
+    monkeypatch.setattr(cpa_text.urllib.request, 'urlopen', open_response)
+    prompt, out = tmp_path / 'prompt', tmp_path / 'out.json'
+    prompt.write_text('test')
+    args = [str(prompt), str(out), '--stream'] + (['--capture-auth-index'] if capture else [])
+    assert cpa_text.main(args) == 0
+    record = json.loads(out.read_text())
+    if capture:
+        assert record['http_log'][0]['auth_index'] == '0123456789abcdef'
+        assert record['http_log'][0]['reported_model'] == 'gemini-4-neon'
+    else:
+        assert 'auth_index' not in record['http_log'][0]
+        assert 'reported_model' not in record['http_log'][0]
+
+
+def test_hybrid_judge_requests_route_receipts_only_when_enabled(monkeypatch):
+    seen = []
+
+    class Remote:
+        def put(self, *_args):
+            pass
+
+        def run_script(self, *, name, body, timeout):
+            if name.startswith('cpa-read-'):
+                payload = {'text': '{}', 'complete': True, 'model': 'gpt-6.2-sol', 'effort': 'medium',
+                           'stream': True, 'prompt_sha256': hashlib.sha256(b'prompt\n').hexdigest()}
+                return RemoteResult(0, json.dumps(payload), '')
+            seen.append(body)
+            return RemoteResult(0, '', '')
+
+    monkeypatch.setattr(adapters, '_supports_agy_cli', lambda *_: False)
+    from src.autoslice.manual_lane import subtitle_models
+
+    monkeypatch.setenv('MANUAL_LANE_SUBTITLE_HYBRID', '1')
+    SshCpaJudge(Remote()).ask(call_id='one', prompt_text='prompt', remote_dir='/r')      # outside the subtitle steps
+    with subtitle_models.running('subtitles'):
+        SshCpaJudge(Remote()).ask(call_id='two', prompt_text='prompt', remote_dir='/r')
+        monkeypatch.setenv('MANUAL_LANE_SUBTITLE_HYBRID', '0')                        # the Sol path
+        SshCpaJudge(Remote()).ask(call_id='three', prompt_text='prompt', remote_dir='/r')
+    assert '--capture-auth-index' not in seen[0]
+    assert '--capture-auth-index' in seen[1]
+    assert '--capture-auth-index' not in seen[2]
 
 
 def test_terminal_identity_includes_output_budget_and_preserves_legacy_default(tmp_path):
@@ -95,6 +152,13 @@ def test_legacy_unknown_attempts_are_counted_and_exhaustion_survives_resume(tmp_
     assert json.loads(out.read_text())["reason"] == "CPA_TEXT_RETRY_EXHAUSTED"
 
 
+def _window_lapses():
+    """The channel window a refusal opened has run out (L1b: a refused channel is not asked again until then)."""
+    for path in cpa_text.pfc.window_dir().glob("*"):
+        if path.is_file():
+            path.unlink()
+
+
 @pytest.mark.parametrize("existing_journal", [False, True])
 def test_legacy_quota_refusals_survive_and_do_not_exhaust_resume(tmp_path, monkeypatch, existing_journal):
     monkeypatch.setenv("CPA_BASE_URL", "https://cpa.invalid/v1")
@@ -132,6 +196,9 @@ def test_legacy_quota_refusals_survive_and_do_not_exhaust_resume(tmp_path, monke
     assert failed["reason"].startswith("CPA_QUOTA_REFUSED:")
     assert all(row["quota_refusal"] is True for row in failed["http_log"])
     assert (journal / (hashlib.sha256(original).hexdigest() + ".legacy-output.json")).read_bytes() == original
+    assert cpa_text.main(args) == 1 and len(calls) == 1      # L1b: the refusal opened a window, the resume asks nothing in it
+    assert json.loads(out.read_text())["reason"].startswith("CPA_QUOTA_REFUSED: channel window open")
+    _window_lapses()
     assert cpa_text.main(args) == 0
     finished = json.loads(out.read_text())
     assert len(calls) == 2 and len(set(calls)) == 1 and finished["attempts"] == 12
@@ -183,6 +250,7 @@ def test_mixed_quota_and_unknown_attempts_remain_bounded_across_resumes(tmp_path
     monkeypatch.setattr(cpa_text.urllib.request, "urlopen", response)
     args = [str(prompt), str(out), "--stream", "--journal-dir", str(journal), "--logical-id", "c" * 64]
     for expected_budget in range(1, 11):
+        _window_lapses()          # each resume comes after the previous refusal's window ran out
         assert cpa_text.main(args) == 1
         doc = json.loads(out.read_text())
         assert doc["budget_attempts"] == expected_budget
@@ -413,3 +481,142 @@ def test_ssh_retries_connection_level_failures_only(monkeypatch):
     monkeypatch.setattr(ad.subprocess, "run", lambda argv, **kw: type("P", (), {
         "returncode": 3, "stdout": b"", "stderr": b"remote failed"})())
     assert ad._ssh("oci3", "false", timeout=5).rc == 3   # a remote exit code is never retried
+
+
+def _held_back_or_answer(kind):
+    if kind == "empty":
+        lines = [b'data: {"type":"response.completed","response":{"status":"completed","output":[]}}\n']
+    elif kind == "filter":
+        lines = [b'data: {"type":"response.output_text.delta","delta":"x"}\n',
+                 b'data: {"type":"response.incomplete","response":{"status":"incomplete",'
+                 b'"incomplete_details":{"reason":"content_filter"},"output":[]}}\n']
+    else:
+        lines = [b'data: {"type":"response.output_text.delta","delta":"{}"}\n',
+                 b'data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"message",'
+                 b'"status":"completed","content":[{"type":"output_text","text":"{}"}]}]}}\n']
+    return io.BytesIO(b"".join(lines))
+
+
+@pytest.mark.parametrize(("script", "asked", "streak"), [
+    # 1493180 on Neon : empty, filtered, empty ... ten times, 498 s.  Now three in a row end the tries and
+    # the caller moves to the fallback model (行政, from the measured randomness of the filter).
+    (["empty", "filter", "empty", "empty", "empty"], 3, 3),
+    # Hydrogen on the same prompt: empty, filtered, then the answer -- the few tries that stay are what let it through
+    (["empty", "filter", "answer"], 3, None),
+    # a failure that is not a held-back answer breaks the run of them; it keeps the ordinary retries
+    (["empty", "filter", "error", "empty", "empty", "empty"], 6, 3),
+])
+def test_answers_held_back_three_times_in_a_row_end_the_tries_early(tmp_path, monkeypatch, script, asked, streak):
+    monkeypatch.setenv("CPA_BASE_URL", "https://cpa.invalid/v1")
+    monkeypatch.setenv("CPA_API_KEY", "test-only")
+    monkeypatch.setattr(cpa_text.time, "sleep", lambda _s: None)
+    prompt, out = tmp_path / "prompt", tmp_path / "out"
+    prompt.write_text("被过滤的提示词")
+    turns = iter(script)
+
+    def response(req, timeout):
+        kind = next(turns)
+        if kind == "error":
+            raise urllib.error.HTTPError("https://cpa.invalid/v1/responses", 503, "err", {}, io.BytesIO(b"{}"))
+        return _held_back_or_answer(kind)
+
+    monkeypatch.setattr(cpa_text.urllib.request, "urlopen", response)
+    rc = cpa_text.main([str(prompt), str(out), "--stream", "--journal-dir", str(tmp_path / "j"), "--logical-id", "f" * 64])
+    result = json.loads(out.read_text())
+    assert result["attempts"] == asked
+    assert result.get("filtered_streak") == streak
+    assert rc == (0 if streak is None else 1)
+    if streak:   # the reason stays the last answer's own (callers classify by it); the run is a separate field
+        assert result["reason"] == "EMPTY_ANSWER"
+        decoded = adapters._decode_cpa_result(call_id="c", prompt_text="p", model="gemini-4-neon", effort="medium",
+                                              payload=result, rc=1, elapsed_s=1.0, stderr="")
+        assert decoded["filtered_streak"] == 3 and decoded["reason"] == "EMPTY_ANSWER"
+
+
+# --- the JSON mode of the request (the selection's answers are one JSON object) ---------------------------------------
+
+JSON_FORMAT = {"type": "json_object"}
+
+
+def _sent_body(tmp_path, monkeypatch, extra_args):
+    """The request body cpa_text.py main() puts on the wire, with no network."""
+    monkeypatch.setenv("CPA_BASE_URL", "https://cpa.invalid/v1")
+    monkeypatch.setenv("CPA_API_KEY", "test-only")
+    event = {"type": "response.completed", "response": {"status": "completed", "output_text": "{}"}}
+    sent = []
+
+    def open_response(request, *_args, **_kwargs):
+        sent.append(json.loads(request.data))
+        response = io.BytesIO(("data: " + json.dumps(event) + "\n").encode())
+        response.headers = {}
+        return response
+
+    monkeypatch.setattr(cpa_text.urllib.request, "urlopen", open_response)
+    prompt, out = tmp_path / "prompt", tmp_path / "out.json"
+    prompt.write_text("只输出 JSON")
+    assert cpa_text.main([str(prompt), str(out), "--stream", *extra_args]) == 0
+    return sent[0]
+
+
+def test_response_format_goes_into_the_request_as_text_format_and_is_absent_otherwise(tmp_path, monkeypatch):
+    with_format = _sent_body(tmp_path, monkeypatch, ["--response-format", json.dumps(JSON_FORMAT)])
+    assert with_format["text"] == {"format": JSON_FORMAT}
+    without = _sent_body(tmp_path, monkeypatch, [])
+    assert "text" not in without
+    assert {k: v for k, v in with_format.items() if k != "text"} == without     # nothing else differs
+
+
+def test_build_body_without_a_format_is_what_it_was():
+    assert "text" not in cpa_text.build_body("p", "gpt-6.2-sol", "medium", 16000, True)
+    assert cpa_text.build_body("p", response_format=JSON_FORMAT)["text"] == {"format": JSON_FORMAT}
+
+
+@pytest.mark.parametrize("bad", ["[]", '"json_object"', "{}"])
+def test_a_response_format_that_is_not_a_format_object_stops_the_call(tmp_path, monkeypatch, bad):
+    monkeypatch.setenv("CPA_BASE_URL", "https://cpa.invalid/v1")
+    monkeypatch.setenv("CPA_API_KEY", "test-only")
+    prompt = tmp_path / "prompt"
+    prompt.write_text("x")
+    with pytest.raises(SystemExit):
+        cpa_text.main([str(prompt), str(tmp_path / "out.json"), "--response-format", bad])
+
+
+class _CaptureRemote:
+    def __init__(self, prompt):
+        self.body, self.prompt = "", prompt
+
+    def put(self, *_args):
+        pass
+
+    def run_script(self, *, name, body, timeout):
+        if name.startswith("cpa-read-"):
+            payload = {"text": "{}", "complete": True, "model": "gpt-6.2-sol", "effort": "medium", "stream": True,
+                       "prompt_sha256": hashlib.sha256((self.prompt + "\n").encode()).hexdigest()}
+            return RemoteResult(0, json.dumps(payload), "")
+        self.body = body
+        return RemoteResult(0, "", "")
+
+
+def _command_of(prompt, **kwargs):
+    remote = _CaptureRemote(prompt)
+    SshCpaJudge(remote).ask(call_id="j", prompt_text=prompt, remote_dir="/r/clip", **kwargs)
+    return remote.body
+
+
+def test_judge_asks_for_json_mode_with_the_one_shared_format_only_when_told_to():
+    from src.autoslice.structured_output import openai_format, output_contract
+
+    prompt = "只输出 JSON：{}"
+    plain = _command_of(prompt)
+    asked = _command_of(prompt, json_object=True)
+    assert "--response-format" not in plain and plain == _command_of(prompt, json_object=False)
+    shared = json.dumps(openai_format(output_contract(), prompt=prompt + "\n"))
+    assert f"--response-format {shlex.quote(shared)}" in asked.replace("'\\''", "'")   # root_script quotes the command once more
+    # the request is a different request (the host's finished-answer journal is keyed by it), and only then
+    assert re.search(r"--logical-id (\w+)", plain).group(1) != re.search(r"--logical-id (\w+)", asked).group(1)
+
+
+def test_judge_refuses_json_mode_for_a_prompt_that_cannot_carry_it():
+    # the provider turns json_object down unless the prompt says JSON; a silent downgrade would hide a broken prompt
+    with pytest.raises(ValueError, match="JSON_MODE_NEEDS_THE_WORD_JSON"):
+        _command_of("问题", json_object=True)

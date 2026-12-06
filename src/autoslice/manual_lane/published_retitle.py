@@ -19,14 +19,13 @@ from pathlib import Path
 from typing import Any, cast
 
 from . import step10_commands as commands
-from . import stage_package, title_acceptance, title_verdicts
+from . import stage_package, step10_rules, title_acceptance, title_verdicts
 from .adapters import RemoteResult
 from .publication_id import publication_cid
 from .reselect import SUPERSEDED
 from .runner import Ctx
 from .state import ClipState, StateError, utc_now
 from .step10_rules import UploadRulesUnset
-from .step10_rules import load as upload_rules
 from .step_io import _run_remote, _write_atomic
 
 PENDING = "RETITLE_SENT_UNVERIFIED"
@@ -313,7 +312,7 @@ def run(ctx: Ctx, *, cid: str, proposal: str, reviewer: str, reason: str) -> int
         if ctx.state.data["clip"].get("status") == SUPERSEDED:
             raise StateError(f"{cid} is SUPERSEDED; retitle the replacement")
         _owner(ctx, cid)
-        auth = upload_rules().revision
+        auth = step10_rules.load().revision
         title_file = ctx.clip_dir / "title/title.txt"
         old = title_file.read_text(encoding="utf-8").strip()
         receipt_sha = _sha256(ctx.clip_dir / title_acceptance.RECEIPT)

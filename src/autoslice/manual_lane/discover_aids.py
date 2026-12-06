@@ -21,7 +21,7 @@ import re
 from collections.abc import Sequence
 
 from src.autoslice.acoustic_pinyin import text_pinyin_tokens
-from src.autoslice.channel_profile import load_channel_profile
+from src.autoslice.profile.channel_profile import load_channel_profile
 from src.autoslice.combined_knowledge_graph import load_layers
 
 from . import graph_context, mishearing

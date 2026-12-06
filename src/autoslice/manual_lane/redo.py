@@ -55,7 +55,7 @@ from .step_import import IMPORT_DIR
 from .trim_run import AdaptersFor
 
 if TYPE_CHECKING:
-    from src.autoslice.cpa_gemini_client import JsonValue
+    from src.autoslice.base.cpa_gemini_client import JsonValue
 
 RESIDUE_DIRS = {"package": ("pkg", "fmr", "fmr_source")}     # built by the step, found and reused by it, not recorded
 KEPT_DIRS = (IMPORT_DIR, cover_import.IMPORT_DIR)             # the owner's finished subtitles and cover
@@ -329,6 +329,8 @@ def redo_clip(*, task: Path, cid: str, start: str, adapters_for: AdaptersFor,
             fresh_payload["previous_title"] = prev_title
     remote_removed: list[str] = []
     rebuilt = False
+    if "title_cover" in keys:
+        state.data.pop("cover_retry", None)  # an explicit manual redo starts its own existing cover budget
     if recut:
         needs_rebuild = compilation.load_manifest(clip_dir) is not None
         pending_products = [str(p) for p in product_paths]

@@ -2,9 +2,9 @@
   "schema_version": "cover-layout-templates.v3",
   "authority_note": "Full-bleed clip frames with outlined text and optional foreground figures. Layouts and styles rotate independently.",
   "recent_covers": 3,
-  "recent_covers_source": "Exclude the families used on the last three covers; forced repeats fail.",
+  "recent_covers_source": "Rank families used on the last three channel covers after fresh families. Try eligible repeats with free imagery before generating a new image.",
   "session_recent_covers": 2,
-  "session_recent_covers_source": "Exclude the families used by the last two covers of the same stream as well; never silently force a repeat.",
+  "session_recent_covers_source": "Rank families used on the last two covers of the same stream and text positions used on the previous channel or stream cover behind other eligible layouts. Record the reason when a repeated layout is chosen.",
   "route_run_max": 2,
   "route_run_max_source": "After two consecutive covers using one route, prefer another eligible route. A repeat alone never calls for image generation.",
   "punch_floor_px": 140,
@@ -39,7 +39,8 @@
           "ai_sticker"
         ]
       },
-      "basis": "Short rows directly beside the face in the live frame."
+      "basis": "Short rows directly beside the face in the live frame.",
+      "family": "left-column"
     },
     {
       "template_id": "side-left",
@@ -63,7 +64,8 @@
           "ai_sticker"
         ]
       },
-      "basis": "Keep the written lines together beside the face."
+      "basis": "Keep the written lines together beside the face.",
+      "family": "left-lines"
     },
     {
       "template_id": "column-right",
@@ -90,7 +92,8 @@
           "ai_sticker"
         ]
       },
-      "basis": "Short rows directly beside the face in the live frame."
+      "basis": "Short rows directly beside the face in the live frame.",
+      "family": "right-column"
     },
     {
       "template_id": "side-right",
@@ -114,7 +117,8 @@
           "ai_sticker"
         ]
       },
-      "basis": "Keep the written lines together beside the face."
+      "basis": "Keep the written lines together beside the face.",
+      "family": "right-lines"
     },
     {
       "template_id": "top-two",
@@ -132,7 +136,8 @@
           "together"
         ]
       },
-      "basis": "The approved batch's composition (lane_rules cover.face_target_frac 0.43): two lines above the face, the face below them. It was every cover until 2026-11-25 (18 of the 20 covers before it)."
+      "basis": "The approved batch's composition (lane_rules cover.face_target_frac 0.43): two lines above the face, the face below them. It was every cover until 2026-11-25 (18 of the 20 covers before it).",
+      "family": "top-lines"
     },
     {
       "template_id": "diagonal",
@@ -152,7 +157,8 @@
         "lines": 2,
         "max_punch_chars": 7
       },
-      "basis": "The renderer's diagonal layout (line 1 above the face on the left, the punchline under the face on the right); the face in the middle third, a little smaller, so both lines have room."
+      "basis": "The renderer's diagonal layout (line 1 above the face on the left, the punchline under the face on the right); the face in the middle third, a little smaller, so both lines have room.",
+      "family": "diagonal-lines"
     },
     {
       "template_id": "bottom",
@@ -170,7 +176,8 @@
           "together"
         ]
       },
-      "basis": "Keep the whole face above the text."
+      "basis": "Keep the whole face above the text.",
+      "family": "bottom-lines"
     },
     {
       "template_id": "emote-collage",
@@ -193,7 +200,8 @@
           "emote"
         ]
       },
-      "basis": "The approved emote collage (lane_rules cover.fans_*): her main emote left of centre, the audience's sticker on the right, the words above."
+      "basis": "The approved emote collage (lane_rules cover.fans_*): her main emote left of centre, the audience's sticker on the right, the words above.",
+      "family": "top-lines"
     },
     {
       "template_id": "reaction-inset",
@@ -214,12 +222,13 @@
           "watching"
         ]
       },
-      "basis": "Skill section 3 (她看别人的内容: the watched picture is the subject, her face in a corner, spec inset). The lane does not tell such clips apart yet, so it never takes this template; it is for covers made with the skill."
+      "basis": "Skill section 3 (她看别人的内容: the watched picture is the subject, her face in a corner, spec inset). The lane does not tell such clips apart yet, so it never takes this template; it is for covers made with the skill.",
+      "family": "top-lines"
     },
     {
       "template_id": "panels-top",
       "name": "多格分屏，字在上方",
-      "family": "panels-top",
+      "family": "split-top-lines",
       "pack_layout": "split",
       "text": "top",
       "rows": "lines",
@@ -238,7 +247,7 @@
     {
       "template_id": "panels-bottom",
       "name": "多格分屏，字在底部",
-      "family": "panels-bottom",
+      "family": "split-bottom-lines",
       "pack_layout": "split",
       "text": "bottom",
       "rows": "lines",
@@ -257,7 +266,7 @@
     {
       "template_id": "panels-diagonal",
       "name": "多格分屏，上一句、下一句",
-      "family": "panels-diagonal",
+      "family": "split-diagonal-lines",
       "pack_layout": "split",
       "text": "diagonal",
       "rows": "lines",
@@ -278,7 +287,7 @@
     {
       "template_id": "collab-portraits",
       "name": "直播截图与两侧嘉宾头像",
-      "family": "collab-portraits",
+      "family": "portraits-top-lines",
       "pack_layout": "portraits",
       "text": "top",
       "rows": "lines",
@@ -304,7 +313,7 @@
     {
       "template_id": "collab-stacked",
       "name": "直播截图与右侧嘉宾头像",
-      "family": "collab-stacked",
+      "family": "stacked-top-lines",
       "pack_layout": "stacked",
       "text": "top",
       "rows": "lines",
@@ -330,7 +339,7 @@
     {
       "template_id": "collab-bodies-bottom",
       "name": "直播截图与两侧立绘，字在下方",
-      "family": "collab-bodies-bottom",
+      "family": "bodies-bottom-lines",
       "pack_layout": "bodies",
       "text": "bottom",
       "rows": "lines",
@@ -353,7 +362,7 @@
     {
       "template_id": "collab-bodies-top",
       "name": "直播截图与两侧立绘，字在上方",
-      "family": "collab-bodies-top",
+      "family": "bodies-top-lines",
       "pack_layout": "bodies",
       "text": "top",
       "rows": "lines",

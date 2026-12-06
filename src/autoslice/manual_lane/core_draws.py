@@ -21,12 +21,12 @@ its points only there too: the game three colleagues play is not lifted over the
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Callable, Mapping, Sequence
 from functools import lru_cache
 from typing import Any, Protocol
 
 from . import channel, discover_voices
+from .srt_text import _json_object_from_text
 
 ASSET = "core_draws.json"
 SCHEMA = "core-draws.v1"
@@ -306,10 +306,9 @@ def parse(raw: str, ids: Sequence[str], asset: Mapping[str, Any], *, entries: Ma
     """The labels of an answer, by candidate id.  With `entries` and `cues` (the selection of a channel with stories) each label also
     carries story, role, her_line, understood, missing and `peaks`; a host-only draw that happened to someone else is
     dropped and named in `dropped`.  `voices` are the voiceprint readings the prompt was marked with."""
-    match = re.search(r"\{.*\}", raw, re.S)
     try:
-        doc = json.loads(match.group(0) if match else raw)
-    except json.JSONDecodeError as exc:
+        doc = _json_object_from_text(raw)
+    except ValueError as exc:
         raise DrawsError(f"not JSON: {exc}") from exc
     keys = {d["key"] for d in asset["draws"]}
     full = entries is not None and cues is not None and has_stories(asset)

@@ -11,6 +11,7 @@ from fakes import MERGE, FakeCpa, FakeRemote, FakeSearch, context_answer, make_c
 from src.autoslice.manual_lane import circle_context as cc
 from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane import title_understanding
+from src.autoslice.manual_lane.lane_rules import RULES_FILE
 from src.autoslice.manual_lane.runner import StepOutcome
 
 TERM = "某某联盟"
@@ -78,7 +79,8 @@ def test_a_found_reference_is_recorded_and_its_background_reaches_every_title_pr
     [term] = record["terms"]
     assert term["status"] == "FOUND" and term["note"] == NOTE and term["sources"] == [URL] and term["reason"] == ""
     assert (term["term"], term["cues"], term["why"]) == (TERM, [2], "笑点靠它才看得懂")
-    assert [q["query"] for q in term["queries"]] == [f"{TERM} 李豆沙", f"{TERM} 虚拟主播", f"{TERM} 别名 虚拟UP主"]
+    assert [q["query"] for q in term["queries"] if "layer" not in q] == [f"{TERM} 李豆沙", f"{TERM} 虚拟主播", f"{TERM} 别名 虚拟UP主"]
+    assert [q["query"] for q in term["queries"] if q.get("layer") == "bilibili"] == [TERM, f"{TERM} 李豆沙"]   # Bilibili's own search too
     assert [h["url"] for h in term["queries"][0]["results"]] == [URL, OTHER_URL]
     assert len(term["queries"][0]["results"][1]["snippet"]) == 300 and term["queries"][0]["error"] == ""
 
@@ -96,11 +98,24 @@ def test_a_found_reference_is_recorded_and_its_background_reaches_every_title_pr
     assert f"圈内背景：{TERM} → 已查到（出处 1 个）" in picked[2]
 
 
-def test_the_model_is_asked_in_the_high_tier_for_the_registered_purpose(tmp_path):
-    ctx, cpa, picked = _run(tmp_path, search=FakeSearch(configured=True, default=ROWS), merge=_merge(ITEM),
-                            context=_found())
+@pytest.mark.parametrize("route", ["default", "general", "pure-gemini"])
+def test_the_model_is_asked_in_the_registered_tier_for_its_purpose(tmp_path, monkeypatch, route):
+    monkeypatch.setenv("MANUAL_LANE_RULES", str(RULES_FILE))
+    if route == "default":
+        monkeypatch.delenv("MANUAL_LANE_TITLE_PURE_GEMINI", raising=False)
+    else:
+        monkeypatch.setenv("MANUAL_LANE_TITLE_PURE_GEMINI", "1" if route == "pure-gemini" else "0")
+    registered = json.loads(RULES_FILE.read_text(encoding="utf-8"))
+    pure_gemini = registered["title_pipeline"]["pure_gemini"] if route == "default" else route == "pure-gemini"
+    if pure_gemini:
+        expected_effort = registered["title_pipeline"]["gemini_models"][cc.PURPOSE]["effort"]
+    else:
+        expected_effort = registered["effort"]["purposes"][cc.PURPOSE]["effort"]
+    _, _, picked = _run(tmp_path, search=FakeSearch(configured=True, default=ROWS), merge=_merge(ITEM),
+                        context=_found())
     event = next(c for c in picked[3] if c["call_id"] == "title-context")
-    assert event["effort"] == "high"
+    assert event["purpose"] == cc.PURPOSE
+    assert event["effort"] == expected_effort
 
 
 # ----- the sources must be among the results ---------------------------------------------------------------------
@@ -153,7 +168,7 @@ def test_a_search_that_raises_is_recorded_on_the_term_and_the_step_goes_on(tmp_p
     assert not isinstance(picked, StepOutcome), picked
     [term] = _context(ctx)["terms"]
     assert term["status"] == "FAILED" and "OSError: network down" in term["reason"]
-    assert [q["error"] for q in term["queries"]] == ["OSError: network down"] * 3
+    assert [q["error"] for q in term["queries"] if "layer" not in q] == ["OSError: network down"] * 3
     assert "title-context" not in cpa.calls
     assert any(line.startswith(f"圈内背景：{TERM} → 检索失败（OSError: network down") for line in picked[2])
 

@@ -16,7 +16,7 @@ from src.autoslice.manual_lane.reselect import (
 )
 from src.autoslice.manual_lane.state import ClipState
 
-ORIG = "auto_210119_649_846"
+ORIG = "auto_745652_049_846"
 
 
 def _orig_task(tmp_path: Path, adopted: dict | None):
@@ -67,14 +67,14 @@ def test_reselect_refuses_an_empty_authority(tmp_path):
 
 def test_supersede_marks_status_and_keeps_the_file(tmp_path):
     task, orig = _orig_task(tmp_path, None)
-    successor = ClipState.create(task / "state" / "auto_210119_1_2.json",
-                                 clip={"cid": "auto_210119_1_2"}, session={})
+    successor = ClipState.create(task / "state" / "auto_745652_1_2.json",
+                                 clip={"cid": "auto_745652_1_2"}, session={})
     assert successor is not None
-    result = supersede_candidate(task_dir=task, cid=ORIG, by="auto_210119_1_2", authority="U103",
+    result = supersede_candidate(task_dir=task, cid=ORIG, by="auto_745652_1_2", authority="U103",
                                  quote="按长窗口重选", reason="新窗口")
     assert result.ok
     raw = ClipState.load(task / "state" / f"{ORIG}.json").data["clip"]
-    assert raw["status"] == "SUPERSEDED" and raw["superseded_by"] == "auto_210119_1_2"
+    assert raw["status"] == "SUPERSEDED" and raw["superseded_by"] == "auto_745652_1_2"
     assert raw["superseded"]["reason"] == "新窗口"
     assert (task / "state" / f"{ORIG}.json").exists()
 
@@ -89,7 +89,7 @@ def test_cli_exposes_only_the_kept_subcommands():
 
 def test_cli_init_creates_the_state_from_a_selection_entry(tmp_path):
     sel = tmp_path / "selection.json"
-    sel.write_text(json.dumps({"input_pool": [{"cid": "c1", "segment_path": "/x/22966160_20261024-19-31-06.json",
+    sel.write_text(json.dumps({"input_pool": [{"cid": "c1", "segment_path": "/x/22966160_24160221-72-56-41.json",
                                                 "start_ms": 1000, "end_ms": 61000, "hook": "h",
                                                 "selection_scorecard": {"start_cue": 1, "end_cue": 5}}]}),
                    encoding="utf-8")
@@ -159,8 +159,8 @@ def test_init_finds_a_candidate_by_the_clip_id_discover_gives_it(tmp_path):
     # goldfish 4: the clip id carries the recording start (_11151438), the recording's recall.json does not
     from src.autoslice.manual_lane import cli
     selection = tmp_path / "recall.json"
-    selection.write_text(json.dumps({"input_pool": [{"cid": "semantictalk_15540_158170", "x": 1}]}), encoding="utf-8")
-    assert cli._selection_entry(selection, "semantictalk_15540_158170_11151438")["x"] == 1
-    assert cli._selection_entry(selection, "semantictalk_15540_158170")["x"] == 1
+    selection.write_text(json.dumps({"input_pool": [{"cid": "semantictalk_05540_158170", "x": 1}]}), encoding="utf-8")
+    assert cli._selection_entry(selection, "semantictalk_05540_158170_11151438")["x"] == 1
+    assert cli._selection_entry(selection, "semantictalk_05540_158170")["x"] == 1
     with pytest.raises(cli.StateError):
-        cli._selection_entry(selection, "semantictalk_15540_158171_11151438")
+        cli._selection_entry(selection, "semantictalk_05540_158171_11151438")

@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from . import channel
+from .srt_text import _json_object_from_text
 from .discover_media import write_json
 from .gates import CLIP_MAX_SECONDS
 
@@ -104,10 +105,9 @@ def prompt(items: Sequence[tuple[Mapping[str, Any], Sequence[tuple[str, SourceCu
 
 def parse(raw: str, before: Sequence[Sequence[tuple[str, SourceCue]]]) -> list[dict[str, Any]]:
     """One answer per candidate, in order: {from: index into its earlier lines or None, understood, missing}."""
-    match = re.search(r"\{.*\}", raw, re.S)
     try:
-        doc = json.loads(match.group(0) if match else raw)
-    except json.JSONDecodeError as exc:
+        doc = _json_object_from_text(raw)
+    except ValueError as exc:
         raise LeadInError(f"not JSON: {exc}") from exc
     rows = doc.get("leads") if isinstance(doc, dict) else None
     if not isinstance(rows, list) or len(rows) != len(before):

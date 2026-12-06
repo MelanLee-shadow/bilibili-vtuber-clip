@@ -397,23 +397,22 @@ def test_window_reads_its_own_two_columns_and_keeps_unseen_frame_pending(remote)
     assert all(got[x["id"]]["source"] == "unresolved" and not got[x["id"]]["ok"] for x in (empty, overlay))
 
 
-def test_probe_budget_is_per_window_and_persisted_on_resume(remote, monkeypatch, tmp_path):
+def test_frames_ocr_cannot_read_go_to_vision_once_and_are_kept_on_resume(remote, monkeypatch, tmp_path):
+    # 926880_r2 : 218 of 452 frames left the reader unresolved and step 4 guessed their direction.
     _, asked, run = picture_reader(remote, monkeypatch, tmp_path)
     monkeypatch.setattr(remote.ocr_frames, "read_batch", lambda _, fs: {"frames": [dict(f, boxes=[]) for f in fs]})
     inputs = [{"id": f"c{i}-0", "t": i} for i in range(12)]
     doc = {"mode": "cue", "stamp": "bound-input", "run": "one-run", "frames": inputs}
     output = run(doc)
-    assert output["windows"] == 1 and 0 < len(asked) <= 2
-    assert sum(f["source"] == "unresolved" for f in output["frames"]) == len(inputs) - len(asked)
-    model_count = len(asked)
-    assert run(doc)["frames"] == output["frames"]
-    assert len(asked) == model_count
-    assert remote.frame_batch.reusable({"stamp": "bound-input", "run": "one-run", "row": {
+    assert output["windows"] == 1 and sorted(asked) == list(range(12))
+    assert all(f["ok"] and f["source"] == "vision" for f in output["frames"])
+    assert run(doc)["frames"] == output["frames"] and len(asked) == 12
+    assert not remote.frame_batch.reusable({"stamp": "bound-input", "run": "one-run", "row": {
         "ok": False, "source": "unresolved", "error": "spatial_unresolved",
     }}, "bound-input", "another-run")
 
 
-def test_representative_journal_retries_known_failure_but_not_uncertain_dispatch(remote, tmp_path):
+def test_representative_journal_retries_known_failure_and_unconfirmed_dispatch(remote, tmp_path):
     read = remote.read_screen_subtitles._remembered_frame
     doc = {"stamp": "input-bind", "run": "first"}
     newer = dict(doc, run="second")
@@ -441,8 +440,30 @@ def test_representative_journal_retries_known_failure_but_not_uncertain_dispatch
     with pytest.raises(TimeoutError):
         read(tmp_path, doc, other, interrupted)
     resumed = read(tmp_path, newer, other, success)
-    assert not resumed["ok"] and resumed["reason"] == "representative_dispatch_unconfirmed"
-    assert attempts == [row["id"], row["id"]]
+    assert resumed["ok"] and resumed["asked_again_after_unconfirmed_dispatch"]
+    assert attempts == [row["id"], row["id"], other["id"]]
+    assert read(tmp_path, dict(doc, run="fourth"), other, success) == resumed and len(attempts) == 3
+
+
+def test_unconfirmed_dispatch_is_asked_again_a_bounded_number_of_times_across_runs(remote, tmp_path):
+    # Rule: an outcome-unknown request is resent a bounded number of times; the count survives runs and processes.
+    reader = remote.read_screen_subtitles
+    item = {"id": "c0-0", "t": 1.0}
+    attempts = []
+
+    def interrupted(_item):
+        attempts.append(1)
+        raise TimeoutError("uncertain request")
+
+    for run in range(reader.UNCONFIRMED_RESENDS + 1):
+        with pytest.raises(TimeoutError):
+            reader._remembered_frame(tmp_path, {"stamp": "s", "run": f"r{run}"}, item, interrupted)
+    stopped = reader._remembered_frame(tmp_path, {"stamp": "s", "run": "last"}, item, interrupted)
+    assert len(attempts) == reader.UNCONFIRMED_RESENDS + 1
+    assert stopped["error"] == "unconfirmed_dispatch_limit" and not stopped["ok"]
+    assert stopped["unconfirmed_dispatches"] == reader.UNCONFIRMED_RESENDS + 1
+    assert reader._remembered_frame(tmp_path, {"stamp": "s", "run": "later"}, item, interrupted) == stopped
+    assert len(attempts) == reader.UNCONFIRMED_RESENDS + 1
 
 
 @pytest.mark.parametrize("available", [False, True])
@@ -488,8 +509,9 @@ def test_screen_is_vision_and_black_reference_is_never_copied_to_other_frames(
             "frames": [{"id": f"f{i}", "t": i} for i in range(12)],
         }
     )
-    assert len(asked) == 3 and out["ocr_frames"] == 0 and out["vision_frames"] == 2
-    assert sum(r.get("source") == "unresolved" and not r["ok"] for r in out["frames"]) == 10
+    # each black frame is read from its own picture: no reference answer is copied onto it
+    assert sorted(asked) == [0, *range(12)] and out["ocr_frames"] == 0 and out["vision_frames"] == 12
+    assert all(r["ok"] and r["source"] == "vision" for r in out["frames"])
 
 
 def test_same_border_can_contain_a_playing_video_or_a_stopped_black_window(remote, tmp_path):
@@ -695,7 +717,7 @@ def test_screen_request_carries_only_layout_and_clip_chat_and_stamp_invalidates_
 
 
 
-def test_controller_remembers_terminal_unresolved_but_preserves_failed_retry(tmp_path):
+def test_controller_refuses_a_cue_frame_without_a_reading(tmp_path):
     def handle(_name, _body, remote):
         path = "/r/clip/speaker/cue-frames.json"
         item = json.loads(remote.files[path])["frames"][0]
@@ -707,10 +729,9 @@ def test_controller_remembers_terminal_unresolved_but_preserves_failed_retry(tmp
     ctx = make_ctx(tmp_path, remote=remote, cpa=None)
     request = [{"id": "c0-0", "t": 1.0}]
     first = ov.read_frames(ctx, "cue", request)
-    assert not first.error and ov.is_unresolved(first.frames[0])
+    assert first.error and "1 帧没有结论" in first.error
     second = ov.read_frames(ctx, "cue", request)
-    assert "沿用" in second.line and second.frames == first.frames
-    assert len(remote.scripts) == 1
+    assert second.error and "沿用" not in second.line and len(remote.scripts) == 2
 
 
 def test_span_matching_accepts_clause_in_stuttered_cue_and_rejects_fused_badge(remote):
@@ -795,9 +816,45 @@ def test_read_scene_uses_confirmed_position_and_own_ocr_before_a_probe(remote):
     matched = dict(row(0, [box("当时情况很好", rect=region)]), nearby=["当时情况很好"])
     unknown = dict(row(1, []), nearby=["也许出现新东西"])
     window = {"ask": [matched["id"]], "rows": [matched, unknown], "seed": [region]}
-    got = reader.read_scene(window, {}, [], lambda _: pytest.fail("already read from the earliest confirmed band"))
-    assert got[matched["id"]]["video_subtitle"] == "当时情况很好"
-    assert not got[unknown["id"]]["ok"]
+    asked = []
+
+    def confirm(fid):
+        asked.append(fid)    # only the frame its own OCR cannot read, not the probe already read from the band
+        return {"id": fid, "t": 1.0, "ok": True, "source": "vision", "video_playing": True, "video_subtitle": ""}
+
+    got = reader.read_scene(window, {}, [], confirm)
+    assert got[matched["id"]]["video_subtitle"] == "当时情况很好" and got[matched["id"]]["source"] == "local_ocr"
+    assert asked == [unknown["id"]] and got[unknown["id"]]["ok"] and got[unknown["id"]]["video_subtitle"] == ""
+
+
+def test_a_long_window_keeps_each_frame_as_it_is_read_within_the_pass_cap(remote, monkeypatch, tmp_path):
+    # 926880_r2 : one window held most of the clip; its frames were kept only once all were read, so a
+    # step-4 round (RUN_BUDGET_S + IN_FLIGHT_S) would end with nothing kept and fail the pass.
+    rows_file = tmp_path / "out.json.rows.jsonl"
+    live, peak, kept_before_last, lock = [0], [0], [0], threading.Lock()
+
+    def ask(_base, _key, _image, _question, *, t, **_kw):
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+        if t == 23:          # the window's last frame: earlier frames of the same window are already kept
+            for _ in range(250):
+                if rows_file.is_file() and rows_file.read_text().count("\n") >= 8:
+                    kept_before_last[0] = rows_file.read_text().count("\n")
+                    break
+                threading.Event().wait(.02)
+        else:
+            threading.Event().wait(.02)
+        with lock:
+            live[0] -= 1
+        return json.dumps({"video_playing": True, "video_subtitle": "", "subtitle_language": "无"})
+
+    _, _, run = picture_reader(remote, monkeypatch, tmp_path)
+    monkeypatch.setattr(remote.pick_frame, "ask", ask)
+    monkeypatch.setattr(remote.ocr_frames, "read_batch", lambda _, fs: {"frames": [dict(f, boxes=[]) for f in fs]})
+    out = run({"mode": "cue", "stamp": "s", "run": "r", "frames": [{"id": f"c{i}-0", "t": i} for i in range(24)]})
+    assert out["windows"] == 1 and all(f["ok"] and f["source"] == "vision" for f in out["frames"])
+    assert kept_before_last[0] >= 8 and 2 <= peak[0] <= remote.read_screen_subtitles.WORKERS
 
 
 def test_reading_does_not_append_unconfirmed_nameplate_to_dialogue(remote):

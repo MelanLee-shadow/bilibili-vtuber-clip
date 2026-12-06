@@ -22,6 +22,8 @@ CLIP_MAX_SECONDS = 600.0
 # a must-cut clip whose whole story is shorter than CLIP_MIN_SECONDS: not dropped, queued for the evening's compilation
 # of its draw (short_queue.py; 30-boundary.md 不足 60 秒的必切片)
 BOUNDARY_SHORT_QUEUED = "BOUNDARY_SHORT_QUEUED"
+# a story still under CLIP_MIN_SECONDS after the extension question, not a must-cut: the rule judged it not made (terminal.STOPS)
+BOUNDARY_TOO_SHORT_NOT_MUST_CUT = "BOUNDARY_TOO_SHORT_NOT_MUST_CUT"
 # the boundary judge rejected the proposal and the retry budget ran out without an accepted or validly corrected cut
 BOUNDARY_NOT_ACCEPTED = "BOUNDARY_NOT_ACCEPTED"
 LABEL_ANCHOR_TOLERANCE_S = 0.5   # ASR timing may move a little when the cut moves; the anchor is still the same speech

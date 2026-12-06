@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from . import text_overlap
+from .input_guard import optional_json
 from .speaker_v8 import GUEST_LABEL, HOST
 
 if TYPE_CHECKING:
@@ -71,11 +72,7 @@ def _groups(ctx: Ctx, track: Sequence[TrackCue]) -> dict[str, list[str | None]]:
     """Per engine, the anonymous speaker with most overlap on each cue (None where the engine has no segment)."""
     out: dict[str, list[str | None]] = {}
     for engine in ENGINES:
-        path = ctx.clip_dir / f"witness/{engine}.json"
-        try:
-            doc = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
+        doc = cast("dict[str, Any]", optional_json(ctx.clip_dir / f"witness/{engine}.json", f"分人证据 witness/{engine}.json") or {})
         segs = [s for s in doc.get("segments") or [] if s.get("speaker")] if doc.get("status") == "OK" else []
         if not segs:
             continue
@@ -240,13 +237,12 @@ VOICE_PREDS = "speaker/chunks-pred.json"       # the frozen classifier's probabi
 
 def _voice_files(ctx: Ctx) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
     """(units, predictions doc), or None where the clip has no chunk run (a revision _r* clip, a one-participant clip)
-    or the files cannot be read."""
-    try:
-        pred = json.loads((ctx.clip_dir / VOICE_PREDS).read_text(encoding="utf-8"))
-        units = json.loads((ctx.clip_dir / VOICE_UNITS).read_text(encoding="utf-8"))["units"]
-    except (OSError, ValueError):
+    and InputUnreadable where they are there and cannot be read."""
+    pred = optional_json(ctx.clip_dir / VOICE_PREDS, f"声纹分块预测 {VOICE_PREDS}")
+    units = optional_json(ctx.clip_dir / VOICE_UNITS, f"声纹分块 {VOICE_UNITS}")
+    if pred is None or units is None:
         return None
-    return cast("list[dict[str, Any]]", units), cast("dict[str, Any]", pred)
+    return cast("list[dict[str, Any]]", cast("dict[str, Any]", units)["units"]), cast("dict[str, Any]", pred)
 
 
 def _inclip_guest_spans(ctx: Ctx) -> list[tuple[int, int]]:
@@ -394,10 +390,7 @@ def identify(ctx: Ctx, track: Sequence[TrackCue], ask: Callable[[str, str], dict
     else:
         from .collab_guests import streamers
 
-        try:
-            known = streamers(ctx)
-        except Exception:  # noqa: BLE001 - without the graph an answer is checked against the formal name alone
-            known = {}
+        known = streamers(ctx)      # the graph or the registry unreadable stops (InputUnreadable): no blind check
         prompt = _render("guest_identity.md", host=HOST, guests="、".join(guests), lines=lines_text)
         answer = ask("guest-identity", prompt)
         if answer is None:

@@ -7,7 +7,7 @@ import re
 import shlex
 import shutil
 
-from . import cover_import, cover_layout_feedback, title_acceptance, writing_canon
+from . import cover_import, cover_layout_feedback, judge_reuse, title_acceptance, writing_canon
 from .adapters import remote_python
 from .config import participant_names
 from .runner import StepOutcome
@@ -38,7 +38,8 @@ def _pending(ctx):
     if cover_import.imported_cover(ctx) is not None or (
         data["status"] == "failed" and image.is_file()
         and ctx.state.step("title_cover").get("status") == "DONE"
-        and ctx.state.step("title_cover").get("at") != data["title_cover_at"]
+        and (ctx.state.step("title_cover").get("at") != data["title_cover_at"]
+             or "title_cover" in (ctx.state.data.get("rewind") or {}).get("steps", []))
         and hashlib.sha256(image.read_bytes()).hexdigest() != data["image_sha256"]
     ):
         path.unlink()
@@ -47,13 +48,28 @@ def _pending(ctx):
     if version and version != data["version"]:
         data.update(status="active", version=version)
         _write_atomic(path, json.dumps(data, ensure_ascii=False, indent=2))
+        retry = ctx.state.data.get("cover_retry") or {}
+        if not retry.get("active") and retry.get("review_text_used"):
+            with ctx.state.lock:
+                retry["review_reuse_only"] = True
+                ctx.state.save()
     return data
 
 
 def pending_guard(ctx, *, active=False):
     """Refuse to finish an unresolved review, including after a restart or a package rebuild."""
+    if (ctx.state.data.get("cover_retry") or {}).get("pending_by") == "review":
+        from .cover_rewind import resume
+        return resume(ctx)
     pending = _pending(ctx)
     if pending and (active or pending["status"] == "failed"):
+        retry = ctx.state.data.get("cover_retry") or {}
+        if (active and retry.get("active") and pending["status"] == "failed"
+                and "title_cover" in (ctx.state.data.get("rewind") or {}).get("steps", [])
+                and ctx.state.step("title_cover").get("status") == "DONE"
+                and str(pending.get("detail") or "").startswith(("RECENT_REPEAT_FORCED", "COVER_FACE_EVIDENCE_MISSING"))):
+            from .cover_rewind import request
+            return request(ctx, str(pending["detail"]) + "；重做后封面未变化", by="package", pending=pending)
         reason = NOT_APPLIED if pending["status"] == "failed" else "REVIEW_COVER_INCOMPLETE"
         return _fail(reason, pending.get("detail") or "复审封面修改尚未完成，不封存", cpa=pending.get("cpa", []))
     return None
@@ -63,6 +79,9 @@ def resumed_review(ctx):
     pending = _pending(ctx)
     if pending and pending["status"] == "active" and pending.get("review_call"):
         return {**pending["review_call"], "cached": True}
+    retry = ctx.state.data.get("cover_retry") or {}
+    if retry.get("active") and retry.get("review_call"):
+        return {**retry["review_call"], "cached": True}
     return None
 
 
@@ -70,6 +89,9 @@ def _stop(ctx, changed, detail, process=(), *, retryable=False):
     pending = _pending(ctx)
     pending.update(status="active" if retryable else "failed", detail=detail, cpa=changed["cpa"])
     _write_atomic(_pending_path(ctx), json.dumps(pending, ensure_ascii=False, indent=2))
+    if detail.startswith(("RECENT_REPEAT_FORCED", "COVER_FACE_EVIDENCE_MISSING")):
+        from .cover_rewind import request
+        return request(ctx, detail, by="review", cpa=changed["cpa"], process=process, pending=pending)
     return _fail(NOT_APPLIED, detail, cpa=changed["cpa"], process=process)
 
 
@@ -78,8 +100,21 @@ def with_prior_calls(outcome, calls):
     return outcome
 
 
-def _ask_mend(ctx, call_id, prompt, problem, cpa_calls):
+def _ask_mend(ctx, call_id, prompt, problem, cpa_calls, *, cache_only=False, rejected_out=None):
     """One bounded answer using the step-6 format gate; rejected answers count as this attempt."""
+    if cache_only:
+        from .step_io import _cpa_cache_path, _cpa_settings_of
+        model, effort, tokens, _ = _cpa_settings_of("cover-text-fix")
+        cache = _cpa_cache_path(ctx, prompt, effort=effort, model=model, max_output_tokens=tokens)
+        try:
+            record = json.loads(cache.read_text(encoding="utf-8"))
+            value = _json_from_text(record["response_text"])
+            if not _cpa_ok(record) or problem(value):
+                raise ValueError("cached rewrite is not valid")
+        except (OSError, ValueError, TypeError, KeyError):
+            return None, ["先前改写没有可复用的缓存；原有预算已用完"], False
+        cpa_calls.append(_log({**record, "call_id": call_id, "cached": True, "cache_path": str(cache)}))
+        return value, [], False
     record = _ask_cpa(ctx, call_id, prompt, purpose="cover-text-fix", max_attempts=1, transport_tries=1,
                       accepts=lambda value: f"COVER_TEXT_SHAPE ({found})" if (found := problem(value)) else "")
     logged = _log(record)
@@ -88,6 +123,12 @@ def _ask_mend(ctx, call_id, prompt, problem, cpa_calls):
         logged["tolerated"] = True
     cpa_calls.append(logged)
     if rejected:
+        if rejected_out is not None:
+            path = ctx.clip_dir / "cpa" / f"{call_id}.rejected-{rejected[-1]['attempt']}.completion.txt"
+            try:
+                rejected_out.append(_json_from_text(path.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                pass  # the format refusal remains authoritative even when its completion cannot be recovered
         return None, [f"改写格式未通过：{item['reason']}" for item in rejected], False
     if not _cpa_ok(record):
         return None, [failure_line(record)], True
@@ -179,8 +220,57 @@ def _kept_published_cover(ctx):
     return choice.get("source") == "imported" and choice.get("decided_by") == "修订沿用已发布的封面"
 
 
+def review_asked(pending):
+    """Why the review asked for the new cover text, in its own words: the sentences of its review_md about the cover.
+    Every rewrite of the review's lines gets them with the rendering reasons, so shortening the lines keeps what the
+    review changed them for.  (926880, the channel's request;
+    a rewrite told only 「字太多」 and 「不能和旧字相同」 may give the same ending away in other words."""
+    call = (pending or {}).get("review_call") or {}
+    try:
+        review_md = str(_json_from_text(call.get("response_text") or "").get("review_md") or "")
+    except (ValueError, AttributeError):
+        return ""
+    return "".join(s for s in re.split(r"(?<=[。！？\n])", review_md) if "封面" in s).strip()[:400]
+
+
 class CoverTitleTooSmall(ValueError):
     """The selected picture is unchanged but its text cannot meet the font-size floor."""
+
+
+class CoverFaceEvidenceMissing(ValueError):
+    """An old precomposed cover does not retain enough face evidence for a safe review render."""
+
+
+class CoverLayoutInapplicable(ValueError):
+    """The renderer's own ink-position layout (render_cover.actual_layout) is not the requested template's side: the
+    template does not apply to this picture. Step 6 reads the same verdict as LAYOUT_INAPPLICABLE and moves to the
+    next template with the same words; the review does the same instead of rewriting the text or stopping."""
+
+
+class CoverCapacityUnusable(CoverLayoutInapplicable):
+    """The composition's text area on this picture holds no punch line (cover_layout_feedback.unusable): the same
+    verdict, the same next step as an inapplicable layout, and never COVER_TITLE_TOO_SMALL."""
+
+
+LAYOUT_MISMATCH = re.compile(r"COVER_LAYOUT_MISMATCH: requested=\w+ actual=\w+")
+
+
+def _render_applicable(ctx, lines, options, process, **kwargs):
+    """Render on the current target; while the renderer finds the ink on another side, try the next fresh template."""
+    tried = getattr(ctx, "_review_layout_inapplicable", set())
+    ctx._review_layout_inapplicable = tried
+    while True:
+        try:
+            return _render(ctx, lines, **kwargs)
+        except CoverLayoutInapplicable as exc:
+            tried.add(ctx._review_layout_target)
+            how = "按文字区容量判定" if isinstance(exc, CoverCapacityUnusable) else "渲染器按墨迹落点判定"
+            process.append(f"构图 {ctx._review_layout_target} 不适用（{how}）：{exc}")
+            rest = [o["template_id"] for o in options if o["template_id"] not in tried]
+            if not rest:
+                raise
+            ctx._review_layout_target = rest[0]
+            process.append(f"改试未近期使用的构图 {ctx._review_layout_target}（同一封面字）")
 
 
 def _review_spec(row):
@@ -225,10 +315,14 @@ def _render(ctx, lines, *, allow_soft=False, title=None, cpa_calls=None):
     table, template, spec = cover_layout_feedback.review_template(ctx)
     column_rows = getattr(ctx, "_review_column_rows", None) or spec.get("lines")
     cap = cover_layout_feedback.capacity(template, table, spec)
+    if why := cover_layout_feedback.unusable(cap):
+        raise CoverCapacityUnusable(why)
     if why := cover_layout_feedback.text_problem(cap, lines, column_rows):
         raise CoverTitleTooSmall(f"{why}；{cover_layout_feedback.describe(template, table, spec)}")
     composition = spec.get("composition")
-    if template.get("pack_layout") and composition != f"collab_{template['pack_layout']}":
+    family = template.get("pack_layout")
+    target_composition = "split_panels" if family == "split" else f"collab_{family}"
+    if family and composition != target_composition:
         from . import review_cover_recompose
 
         if title is None or cpa_calls is None:
@@ -239,6 +333,8 @@ def _render(ctx, lines, *, allow_soft=False, title=None, cpa_calls=None):
                 column_rows=column_rows, history=ctx._review_history, session_history=ctx._review_session_history,
                 cpa_calls=cpa_calls, allow_soft=allow_soft)
         except review_cover_recompose.LayoutRefused as exc:
+            if LAYOUT_MISMATCH.search(str(exc)):
+                raise CoverLayoutInapplicable(LAYOUT_MISMATCH.search(str(exc)).group(0)) from exc
             size = f"font_px={exc.font_px} floor_px={exc.floor_px}: " if exc.font_px is not None else ""
             raise CoverTitleTooSmall(size + str(exc)) from exc
         for name, source in result.artifacts.items():
@@ -264,6 +360,12 @@ def _render(ctx, lines, *, allow_soft=False, title=None, cpa_calls=None):
            "punch_floor_px": row.get("punch_floor_px") or base_job["rules"]["punch_floor_px"],
            "renderer": base_job["renderer"], "styles": base_job["styles"], "font": base_job["font"],
            "content_sha256": base_job["content_sha256"], "out": out}
+    if base_job.get("frame") and base_job.get("screenshot_spec"):
+        job["source_frame_job"] = {key: base_job.get(key) for key in ("frame", "screenshot_spec", "source_person_boxes", "source_guest_boxes")}
+        if (row.get("route") or choice.get("chosen")) in ("screenshot", "emote") and not spec.get("composition"):
+            from .cover_pick import valid_box
+            job["source_guest_faces"] = [face for face in (row.get("guest_faces_measured") or [row.get("guest_face_measured")])
+                                         if valid_box(face)]
     original_id = (row.get("render") or {}).get("template_id") or (row.get("cover_layout") or {}).get("template_id")
     if (original_id and original_id != template["template_id"]) or spec.get("layout") not in (template["text"], "auto"):
         job["target_layout"] = template["text"]
@@ -276,15 +378,20 @@ def _render(ctx, lines, *, allow_soft=False, title=None, cpa_calls=None):
     local_job = _local(ctx, "cover/review-render/job.json")
     local_job.write_text(json.dumps(job, ensure_ascii=False, indent=2), encoding="utf-8")
     ctx.adapters.remote.put(local_job, f"{out}/job.json")
-    ctx.adapters.remote.put(REMOTE_TOOLS / "review_cover_render.py", f"{rd}/cover/review_cover_render.py")
+    for name in ("review_cover_render.py", "cover_pixel_audit.py", "cover_side.py", "cover_compose.py"):
+        ctx.adapters.remote.put(REMOTE_TOOLS / name, f"{rd}/cover/{name}")
     script = remote_python(f"{shlex.quote(rd + '/cover/review_cover_render.py')} {shlex.quote(out + '/job.json')}")
     result = _run_remote(ctx, "s9-cover-render", script, timeout=600)
     if result.rc:
         output = (result.stdout + result.stderr).strip()
         diagnostic = result.stderr.strip() or result.stdout.strip()
         last_line = diagnostic.splitlines()[-1] if diagnostic else ""
+        if re.fullmatch(r"(?:ValueError: )?COVER_FACE_EVIDENCE_MISSING(?::[^\n]*)?", last_line):
+            raise CoverFaceEvidenceMissing(last_line)
         if re.fullmatch(r"(?:ValueError: )?COVER_TITLE_TOO_SMALL(?::[^\n]*)?", last_line):
             raise CoverTitleTooSmall(last_line)
+        if LAYOUT_MISMATCH.fullmatch(last_line.removeprefix("SystemExit: ")):
+            raise CoverLayoutInapplicable(last_line.removeprefix("SystemExit: "))
         raise ValueError(f"selected cover rerender failed: {output[-400:]}")
     for name in ("result.json", "cover.png", "cover.jpg", "pre-overlay.png", "title-mask.png"):
         ctx.adapters.remote.get(f"{out}/{name}", _local(ctx, f"cover/review-render/{name}"))
@@ -318,6 +425,40 @@ def _write_receipt(ctx, prepared, prior, lines):
                            reviewer=prior.get("reviewer"), review_reason=prior.get("review_reason"), atomic=True)
 
 
+def _judge_kept_title(ctx, lines, numbered, cpa_calls, process, attempt):
+    """Keep a current accepted title's verdict; judge only the changed cover text."""
+    from . import title_authority
+    from .step6_title import merge_judge_fallbacks, title_current, title_judge
+
+    current = (ctx.clip_dir / "title/title.txt").read_text(encoding="utf-8").strip()
+    if problem := title_acceptance.problem(ctx.clip_dir, title=current):
+        return _fail(title_acceptance.NOT_ACCEPTED, problem, cpa=cpa_calls, process=process)
+    if title_acceptance.stale(ctx.clip_dir, title_authority.judge_authorities()):
+        refreshed = title_current(ctx, cpa_calls)
+        if isinstance(refreshed, StepOutcome):
+            return refreshed
+        if refreshed:
+            process.append(refreshed)
+    prior = title_acceptance.load_receipt(ctx.clip_dir).receipt
+    if prior is None:
+        return _fail(title_acceptance.NOT_ACCEPTED, "标题过判记录不可用", cpa=cpa_calls, process=process)
+    note = "标题输入未变，不重判；沿用过判记录"
+    if note not in process:
+        process.append(note)
+    judged = title_judge(ctx, f"review-title-judge-cover-{attempt}", numbered, current, lines, cpa_calls, writing=False,
+                         exaggeration_support=title_acceptance.support_of_receipt(prior, current))
+    if isinstance(judged, StepOutcome):
+        return judged
+    old = prior.get("judge")
+    if isinstance(old, dict):
+        merged = {**old, "cover": judged["cover"]}
+        if fallback := merge_judge_fallbacks(old, judged):
+            merged["fallback_models"] = fallback
+    else:
+        merged = {"cover": judged["cover"]}
+    return {"title": current, "by": prior["by"], "judge": merged}, judge_reuse.cover_failures(judged)
+
+
 def prompt_capacity(ctx):
     """Tell the review writer the same fresh template that its subsequent rerender will use."""
     if cover_import.imported_cover(ctx) is not None:
@@ -330,12 +471,15 @@ def prompt_capacity(ctx):
     if not options:
         if untried := getattr(ctx, "_review_layout_untried", []):
             return f"\n新鲜构图 {'、'.join(untried)} 需要重新合成人物；当前复审不能尝试，封面改字会停下。"
+        if unfit := getattr(ctx, "_review_layout_unfit", None):
+            return f"\n这一帧上构图 {'、'.join(unfit)} 的文字区都放不下笑点；封面改字会回第 6 步换裁切或构图。"
         return "\n没有未近期使用的可用构图；封面改字会停下。"
     ctx._review_layout_target = options[0]["template_id"]
     _, _, spec = cover_layout_feedback.review_template(ctx)
     return "\n复审封面预定构图：" + cover_layout_feedback.describe(options[0], table, spec)
 
 
+@judge_reuse.scoped(review=True)
 def apply(ctx, fixes, changed, title_fix, *, review_call=None):
     from .step6_title import cover_batch_lock
 
@@ -346,8 +490,7 @@ def apply(ctx, fixes, changed, title_fix, *, review_call=None):
 def _apply(ctx, fixes, changed, title_fix, *, review_call=None):
     """Judge the new pair, rerender its selected picture, then update the review's inputs."""
     from .step6_title import (COVER_TEXT_FIXES, _cover_lines_ok, _cover_words, _mend_problem,
-                              cover_lines_on_cover, cover_text_problems, judged_whole, title_inputs, title_judge,
-                              with_cover_of)
+                              cover_lines_on_cover, cover_text_problems, title_inputs)
 
     recover(ctx)
     pending = _pending(ctx)
@@ -384,6 +527,7 @@ def _apply(ctx, fixes, changed, title_fix, *, review_call=None):
     names = participant_names(ctx.session)
     ctx._review_layout_target = None
     ctx._review_column_rows = None
+    ctx._review_layout_inapplicable = set()
     try:
         _, options = cover_layout_feedback.review_order(ctx, names)
     except (OSError, ValueError, KeyError) as exc:
@@ -391,11 +535,16 @@ def _apply(ctx, fixes, changed, title_fix, *, review_call=None):
     if not options:
         if untried := getattr(ctx, "_review_layout_untried", []):
             return _stop(ctx, changed, f"REVIEW_LAYOUT_RECOMPOSE_REQUIRED：新鲜构图 {'、'.join(untried)} 需要重新合成人物，当前复审未尝试；不封存")
+        if unfit := getattr(ctx, "_review_layout_unfit", None):
+            return _stop(ctx, changed, f"RECENT_REPEAT_FORCED：这一帧上构图 {'、'.join(unfit)} 的文字区都放不下笑点；不封存")
         return _stop(ctx, changed, "RECENT_REPEAT_FORCED：没有可用的未近期使用构图；不封存")
     ctx._review_layout_target = options[0]["template_id"]
     track, numbered, subtitles = title_inputs(ctx, names)
     prior = title_acceptance.load_receipt(ctx.clip_dir).receipt or {}
     found, process, soft, last_render_refusal = [], [], [], None
+    if unfit := getattr(ctx, "_review_layout_unfit", None):
+        process.append(f"这一帧上文字区放不下笑点的构图不试、不花改写：{'、'.join(unfit)}")
+    last_before = list(lines)
     why = [] if valid_type else ["封面字必须是字符串行组成的列表"]
     for attempt in range(COVER_TEXT_FIXES + 1):
         if not why:
@@ -407,6 +556,10 @@ def _apply(ctx, fixes, changed, title_fix, *, review_call=None):
                 return _stop(ctx, changed, f"规范写法未完成：{exc.detail}；不封存", process, retryable=True)
             if attempt:
                 lines = _cover_words(ctx, track, names, lines)
+                table, template, spec = cover_layout_feedback.review_template(ctx)
+                if problem := cover_layout_feedback.rewrite_problem(
+                        cover_layout_feedback.capacity(template, table, spec), lines, last_before, ctx._review_column_rows):
+                    why.append(problem)
             if not _cover_lines_ok(lines):
                 why.append(_mend_problem()({"cover_lines": lines}) or "封面字行形状或字数超限")
             if lines:
@@ -419,22 +572,34 @@ def _apply(ctx, fixes, changed, title_fix, *, review_call=None):
                                       cover_override=lines, judgments=judgments)
             if any(s.startswith("review title not judged") for s in skipped):
                 return _stop(ctx, changed, "标题和封面判官没有给出结论：" + "；".join(skipped), process, retryable=True)
-            if judgments and judged_whole(judgments[-1]) and judged_whole({**judgments[-1], "overall": "PASS", "fail_reasons": []}):
-                why = judged_whole(judgments[-1])
-            elif title_changed:
+            title_why = judge_reuse.title_failures(judgments[-1]) if judgments else []
+            if title_why:
+                changed["skipped"].append("review title fails the skill judge: " + "；".join(title_why))
+                skipped = []
+                title = ""  # The proposed title failed; keep step 6's title for all subsequent cover attempts.
+            elif judgments:
+                why = judge_reuse.cover_failures(judgments[-1])
+            if title_changed:
                 prepared["by"] = "review"
-            else:
-                current = (ctx.clip_dir / "title/title.txt").read_text(encoding="utf-8").strip()
-                judged = title_judge(ctx, f"review-title-judge-cover-{attempt}", numbered, current, lines, changed["cpa"])
-                if isinstance(judged, StepOutcome):
-                    return _stop(ctx, changed, f"标题和封面判官没有给出结论：{judged.note}", process, retryable=True)
-                why = judged_whole(judged)
-                prepared = {"title": current, "by": prior.get("by"), "judge": with_cover_of(judged, lines)}
+            elif not why:
+                kept = _judge_kept_title(ctx, lines, numbered, changed["cpa"], process, attempt)
+                if isinstance(kept, StepOutcome):
+                    if kept.reason == title_acceptance.NOT_ACCEPTED:
+                        return kept
+                    return _stop(ctx, changed, f"封面判官没有给出结论：{kept.note}", process, retryable=True)
+                prepared, why = kept
             if not why:
                 changed["skipped"].extend(skipped)
                 try:
-                    choice, rendered, image = _render(ctx, lines, title=prepared["title"], cpa_calls=changed["cpa"])
+                    choice, rendered, image = _render_applicable(ctx, lines, options, process, title=prepared["title"],
+                                                                 cpa_calls=changed["cpa"])
                     break
+                except CoverFaceEvidenceMissing as exc:
+                    return _stop(ctx, changed, f"COVER_FACE_EVIDENCE_MISSING：{exc}", process)
+                except CoverLayoutInapplicable:
+                    if untried := getattr(ctx, "_review_layout_untried", []):
+                        return _stop(ctx, changed, f"REVIEW_LAYOUT_RECOMPOSE_REQUIRED：新鲜构图 {'、'.join(untried)} 需要重新合成人物，当前复审未尝试；不封存", process)
+                    return _stop(ctx, changed, "RECENT_REPEAT_FORCED：新鲜构图按渲染器的墨迹落点均不适用；不封存", process)
                 except CoverTitleTooSmall as exc:
                     why = [f"COVER_TITLE_TOO_SMALL：字太多或行太长，需改短；{exc}；各行字数 {[len(x) for x in lines]}"]
                     last_render_refusal = (list(lines), ctx._review_column_rows, prepared, title_changed, canon_note)
@@ -445,16 +610,24 @@ def _apply(ctx, fixes, changed, title_fix, *, review_call=None):
                     return _stop(ctx, changed, f"封面重渲或像素审核失败：{exc}；不封存", process)
         found.extend(x for x in why if x not in found)
         process.append(f"复审封面未通过（{' / '.join(lines)}）：{'；'.join(why)}")
-        if attempt == COVER_TEXT_FIXES:
+        retry_state = ctx.state.data.get("cover_retry") or {}
+        cache_only = bool(retry_state.get("review_reuse_only") and not retry_state.get("active")
+                          and retry_state.get("review_text_used", 0) >= COVER_TEXT_FIXES)
+        if attempt == COVER_TEXT_FIXES or (retry_state.get("review_text_used", 0) >= COVER_TEXT_FIXES and not cache_only):
             if last_render_refusal:
                 lines, ctx._review_column_rows, prepared, title_changed, canon_note = last_render_refusal
                 for option in options[1:]:
+                    if option["template_id"] in getattr(ctx, "_review_layout_inapplicable", ()):
+                        continue
                     ctx._review_layout_target = option["template_id"]
-                    process.append(f"改试未近期使用的构图 {ctx._review_layout_target}")
+                    process.append(f"改试未近期使用的构图 {ctx._review_layout_target}：{options[0]['template_id']} 上改短字仍放不下"
+                                   f"（实际各行字数 {[len(x) for x in lines]}，容量见上一条），才换构图")
                     try:
                         choice, rendered, image = _render(ctx, lines, title=prepared["title"], cpa_calls=changed["cpa"])
                         break
-                    except CoverTitleTooSmall as exc:
+                    except CoverFaceEvidenceMissing as exc:
+                        return _stop(ctx, changed, f"COVER_FACE_EVIDENCE_MISSING：{exc}", process)
+                    except (CoverTitleTooSmall, CoverLayoutInapplicable) as exc:
                         process.append(f"构图 {ctx._review_layout_target} 未通过：{exc}")
                         if match := re.search(r"font_px=(\d+)\s+floor_px=", str(exc)):
                             soft.append((int(match.group(1)), ctx._review_layout_target, list(lines), ctx._review_column_rows,
@@ -470,18 +643,28 @@ def _apply(ctx, fixes, changed, title_fix, *, review_call=None):
                         try:
                             choice, rendered, image = _render(ctx, lines, allow_soft=True, title=prepared["title"], cpa_calls=changed["cpa"])
                             break
+                        except CoverFaceEvidenceMissing as exc:
+                            return _stop(ctx, changed, f"COVER_FACE_EVIDENCE_MISSING：{exc}", process)
                         except (OSError, ValueError, KeyError, RuntimeError) as exc:
                             return _stop(ctx, changed, f"封面重渲或像素审核失败：{exc}；不封存", process)
                     return _stop(ctx, changed, f"RECENT_REPEAT_FORCED：新鲜构图均未通过：{'；'.join(found)}；不封存", process)
                 break
             return _stop(ctx, changed, f"复审封面改写 {COVER_TEXT_FIXES} 次仍未通过：{'；'.join(found)}；不封存", process)
-        reasons = [*found, f"第 {attempt + 1} 次改写；刚被拒的字：{' / '.join(lines) or '（无有效行）'}",
+        reasons = [*found, *([f"复审要求改封面字的原因（改写后仍要做到）：{asked}"] if (asked := review_asked(pending)) else []),
+                   f"第 {attempt + 1} 次改写；刚被拒的字：{' / '.join(lines) or '（无有效行）'}",
                    "若原因涉及多行或排版，可同时调整两行、增减行数，避免单行改写死锁。"]
         try:
             table, template, spec = cover_layout_feedback.review_template(ctx)
+            last_before = list(lines)
+            if not cache_only:
+                with ctx.state.lock:
+                    budget = ctx.state.data.setdefault("cover_retry", {})
+                    budget["review_text_used"] = budget.get("review_text_used", 0) + 1
+                    ctx.state.save()
             answer, invalid, unavailable = cover_layout_feedback.mend(
                 ctx, f"review-cover-text-fix-{attempt + 1}", title=title or (ctx.clip_dir / "title/title.txt").read_text(encoding="utf-8").strip(),
-                base=base, context=numbered, reasons=reasons, template=template, table=table, spec=spec, cpa_calls=changed["cpa"])
+                base=base, previous=last_before, context=numbered, reasons=reasons, template=template, table=table, spec=spec,
+                cpa_calls=changed["cpa"], cache_only=cache_only)
         except (OSError, ValueError, KeyError) as exc:
             return _stop(ctx, changed, f"封面构图容量不可用：{exc}；不封存", process)
         if unavailable:
@@ -491,7 +674,7 @@ def _apply(ctx, fixes, changed, title_fix, *, review_call=None):
             continue
         lines, why = [cover_line(x) for x in answer["cover_lines"]], []
         ctx._review_column_rows = answer.get("column_rows")
-        process.append(f"复审封面第 {attempt + 1} 次改写：{' / '.join(base)} → {' / '.join(lines)}")
+        process.append(f"复审封面第 {attempt + 1} 次改写：{cover_layout_feedback.rewrite_diff(last_before, lines)}")
     recomposition = rendered.pop("_recompose", None)
     previous_chosen = choice["chosen"]
     _begin(ctx, previous_chosen, recomposition.candidate_id if recomposition else None)
@@ -572,7 +755,7 @@ def _apply(ctx, fixes, changed, title_fix, *, review_call=None):
     (ctx.clip_dir / "cover/spec.json").write_text(json.dumps(rendered["spec"], ensure_ascii=False, indent=2), encoding="utf-8")
     (ctx.clip_dir / "cover/cand/choose.json").write_text(json.dumps(choice, ensure_ascii=False, indent=2), encoding="utf-8")
     candidates_path.write_text(json.dumps(candidates, ensure_ascii=False, indent=2), encoding="utf-8")
-    _write_receipt(ctx, prepared, prior if not title_changed else prepared, lines)
+    _write_receipt(ctx, prepared, (title_acceptance.load_receipt(ctx.clip_dir).receipt or prior) if not title_changed else prepared, lines)
     if layout_changed:
         from . import cover_scope
         cover_scope.note(ctx, route)

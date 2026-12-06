@@ -22,16 +22,19 @@ those is incomplete: the attempt is retried like an empty answer, and when the t
 Run on OCI3 by the root wrapper that loads cpa.env (CPA_BASE_URL / CPA_API_KEY); the key is never printed.
 Writes OUT_JSON = {model, effort, stream, prompt_sha256, complete, reason, completion, text, partial_chars, usage,
 attempts, budget_attempts, elapsed_seconds, http_log}; attempts counts every recorded request, while
-budget_attempts excludes only definite, text-free quota refusals.
+budget_attempts excludes only definite, text-free quota refusals.  FILTER_STREAK answers held back in a row
+(content_filter or empty) end the tries early and write `filtered_streak`: the caller asks the fallback model instead.
 """
 import argparse
 import contextlib
 import fcntl
 import hashlib
 import http.client
+import importlib.util
 import json
 import os
 import random
+import re
 import sys
 import time
 import urllib.error
@@ -40,22 +43,54 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 COOLDOWN_SECONDS = 150.0
+# A model whose answers to this request were held back this many times in a row is not asked again: the caller moves
+# to the fallback model (step_io._ask_cpa, REQUIREMENTS §8).  Filtering is random (2026-12-03 1493180: Hydrogen gave an
+# empty answer, a content_filter, then the answer), so a few tries stay; Neon's ten held-back answers took 498 s.
+FILTER_STREAK = 3
 IDLE_TIMEOUT_SECONDS = 600
-RETRYABLE_STATUS = (408, 429)
 TERMINAL_EVENTS = ("response.completed", "response.incomplete", "response.failed", "error")
-QUOTA_CODES = frozenset({
-    "organization_spend_limit_exceeded",
-    "insufficient_quota",
-    "insufficient_user_quota",
-    "credit_balance_exhausted",
-    "billing_hard_limit_reached",
-    "usage_limit_reached",
-})
-QUOTA_TYPES = frozenset({"insufficient_quota", "usage_limit_reached"})
 
 
-def build_body(prompt, model="gpt-6.2-sol", effort="medium", max_tokens=16000, stream=True, cache_key=None):
+def _failure_class():
+    """provider_failure_class, the one definition of a call outcome: the copy uploaded next to the tool, else the deployed
+    repo's (the lane sets MANUAL_LANE_REMOTE_REPO; a checkout runs it in place)."""
+    try:
+        import provider_failure_class      # uploaded next to the tool (adapters.SshCpaJudge.ask): the same version as this file
+        return provider_failure_class
+    except ImportError:
+        pass
+    repo = os.environ.get("MANUAL_LANE_REMOTE_REPO") or str(Path(__file__).resolve().parents[3])
+    if repo not in sys.path:
+        sys.path.insert(0, repo)
+    from src.autoslice import provider_failure_class
+    return provider_failure_class
+
+
+pfc = _failure_class()
+
+
+def _busy_window_module():
+    """cpa_busy_window, the shared retry budget and busy window of a model: uploaded next to this tool, else the file beside it."""
+    try:
+        import cpa_busy_window
+        return cpa_busy_window
+    except ImportError:
+        spec = importlib.util.spec_from_file_location("cpa_busy_window", Path(__file__).with_name("cpa_busy_window.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+
+busy_window = _busy_window_module()
+
+
+def build_body(prompt, model="gpt-6.2-sol", effort="medium", max_tokens=16000, stream=True, cache_key=None,
+               response_format=None):
+    """`response_format` is the Responses `text.format` object, given by the caller as it is (structured_output.openai_format
+    decides it: this script runs alone on the media host and cannot import it); None leaves the body as it was."""
     body = {"model": model, "input": prompt, "reasoning": {"effort": effort}, "max_output_tokens": max_tokens}
+    if response_format:
+        body["text"] = {"format": response_format}
     if cache_key and model.startswith("gpt-"):
         body["prompt_cache_key"] = cache_key
     if stream:
@@ -63,7 +98,7 @@ def build_body(prompt, model="gpt-6.2-sol", effort="medium", max_tokens=16000, s
     return body
 
 
-def collect_stream_text(lines):
+def collect_stream_text(lines, *, include_model=False):
     """Aggregate a /responses SSE stream.  Returns (text, usage, completion); `completion` is the provider's word on
     the end of the answer (completion_of).  The text is the deltas, or the terminal response's text when no delta came."""
     buf, done_text, terminal, items = "", None, None, []
@@ -93,7 +128,19 @@ def collect_stream_text(lines):
     text = buf or text_from_payload(response)
     completion = completion_of(response, terminal=(terminal or {}).get("type"), text=text, done_text=done_text,
                                items=items)
+    if include_model:
+        completion['reported_model'] = reported_model(response)
     return text, response.get("usage"), completion
+
+
+def reported_model(payload):
+    model = payload.get('model') if isinstance(payload, dict) else None
+    return model if isinstance(model, str) and re.fullmatch(r'[A-Za-z0-9_.:/-]{1,128}', model) else 'UNKNOWN'
+
+
+def auth_index(headers):
+    parts = str(headers.get('X-CPA-TRACE-ID', '')).split('-')
+    return parts[1] if len(parts) >= 3 and re.fullmatch(r'[a-fA-F0-9]{16}', parts[1]) else 'UNKNOWN'
 
 
 def completion_of(response, *, terminal="response.completed", text=None, done_text=None, items=()):
@@ -168,9 +215,12 @@ def write_json(path, value):
 
 def previous_output(path, prompt, a):
     try:
-        value = json.loads(Path(path).read_text(encoding="utf-8"))
+        text = Path(path).read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
+    if not text.strip():        # an empty file is no earlier answer and no earlier attempt
+        return None
+    value = json.loads(text)
     if not isinstance(value, dict):
         raise ValueError("CPA_PREVIOUS_OUTPUT_INVALID")
     if (value.get("prompt_sha256") != hashlib.sha256(prompt.encode()).hexdigest()
@@ -181,15 +231,9 @@ def previous_output(path, prompt, a):
     return value
 
 
-def definite_quota_failure(row):
-    """Any finished incomplete attempt whose provider/terminal error carries a definite quota code/type."""
-    if row.get("status") != "FINISHED" or row.get("complete") is True:
-        return False
-    http = row.get("http")
-    if type(http) is not int or not (http == 200 or 400 <= http <= 599):
-        return False
-    if http == 200 and row.get("complete") is not False:
-        return False
+def row_codes(row):
+    """The upstream error-code strings a log row carries: its provider_error, else the error object of its body or of its
+    terminal-event reason."""
     error = row.get("provider_error")
     if not isinstance(error, dict):
         raw = row.get("reason", "")
@@ -203,15 +247,62 @@ def definite_quota_failure(row):
             if isinstance(error, dict) and isinstance(error.get("error"), dict):
                 error = error["error"]
         except (TypeError, ValueError):
-            return False
-    return isinstance(error, dict) and (error.get("code") in QUOTA_CODES
-                                        or error.get("type") in QUOTA_TYPES)
+            return []
+    return [error[k] for k in ("code", "type") if isinstance(error, dict) and isinstance(error.get(k), str)]
 
 
-def _fast_break_quota(log, ledger, journal_path):
-    if not definite_quota_failure(log[-1]):
+def row_kind(row):
+    """The kind (provider_failure_class) of one finished attempt of the log."""
+    http = row.get("http")
+    reason = row.get("reason") if isinstance(row.get("reason"), str) else ""
+    whole = row.get("complete") is True and row.get("chars", 0) > 0
+    return pfc.classify_failure(http if type(http) is int else None, row.get("seconds"), whole, row_codes(row),
+                                f"{reason} {row.get('error', '')} {row.get('body', '')}", cut=not whole and row.get("chars", 0) > 0)
+
+
+def definite_quota_failure(row):
+    """A finished incomplete attempt whose provider/terminal error carries a definite quota or balance code: the refusal is
+    final, it is not asked again (a window) and costs no try."""
+    if row.get("status") != "FINISHED" or row.get("complete") is True:
+        return False
+    http = row.get("http")
+    if type(http) is not int or not (http == 200 or 400 <= http <= 599):
+        return False
+    if http == 200 and row.get("complete") is not False:
+        return False
+    return pfc.definite_refusal_code(row_codes(row)) is not None
+
+
+def held_back(row):
+    """A finished HTTP 200 answer the provider held back (pfc.FILTERED): an explicit content_filter, or no text at all
+    (EMPTY_ANSWER -- Gemini's safety block often comes back empty: 8 of the 10 1493180 answers)."""
+    return row.get("status") == "FINISHED" and row.get("http") == 200 and row_kind(row) == pfc.FILTERED
+
+
+def open_channel_window(model, row):
+    """Close this model's CPA channel for a window (pfc.open_window): what a refusal that will not lift costs every later
+    call on the host is then no request at all."""
+    return pfc.open_window(pfc.channel_key("cpa", model), row_kind(row),
+                           code=pfc.definite_refusal_code(row_codes(row)) or "")
+
+
+def held_back_streak(log):
+    """How many of the last answers in a row (this model, this request, journal included) were held back."""
+    n = 0
+    for row in reversed(log):
+        if not held_back(row):
+            break
+        n += 1
+    return n
+
+
+def _fast_break_quota(log, ledger, journal_path, model):
+    """A refusal that will not lift by asking again (pfc.BALANCE, or a definite quota code): no further try, and the model's
+    CPA channel is closed for a window every later call on the host reads."""
+    if not (row_kind(log[-1]) == pfc.BALANCE or definite_quota_failure(log[-1])):
         return False
     log[-1]["quota_refusal"] = quota_refusal(log[-1])
+    open_channel_window(model, log[-1])
     ledger["next_not_before"] = 0
     if journal_path:
         write_json(journal_path, ledger)
@@ -262,8 +353,11 @@ def main(argv=None):
     ap.add_argument("--tries", type=int, default=10)
     ap.add_argument("--stream", action="store_true")
     ap.add_argument("--cache-key")
+    ap.add_argument("--response-format", type=json.loads, help="the Responses text.format object, as JSON")
     ap.add_argument("--journal-dir")
     ap.add_argument("--logical-id")
+    ap.add_argument("--source", help="JSON: where this request came from (task, call, cid); relayed into the records, never read")
+    ap.add_argument("--capture-auth-index", action="store_true")
     a = ap.parse_args(argv)
     if not 1 <= a.tries <= 10:
         raise SystemExit("tries must be between 1 and 10")
@@ -271,8 +365,10 @@ def main(argv=None):
     key = os.environ.get("CPA_API_KEY", "")
     if not base or not key:
         raise SystemExit("CPA_BASE_URL / CPA_API_KEY not set (load cpa.env first)")
+    if a.response_format is not None and not (isinstance(a.response_format, dict) and a.response_format.get("type")):
+        raise SystemExit("--response-format must be a JSON object with a type")
     prompt = Path(a.prompt_file).read_text(encoding="utf-8")
-    payload = build_body(prompt, a.model, a.effort, a.max_tokens, a.stream, a.cache_key)
+    payload = build_body(prompt, a.model, a.effort, a.max_tokens, a.stream, a.cache_key, a.response_format)
     body = json.dumps(payload).encode()
     request_key = a.logical_id
     if not request_key:
@@ -312,13 +408,26 @@ def dispatch(a, prompt, body, request_key, base, key):
         print(f"{a.out_json}: REUSED terminal answer")
         return 0
     ledger = initial_journal(journal_path, previous, request_key) if journal_path else {"http_log": [], "next_not_before": 0}
+    source = {"source": json.loads(a.source)} if a.source else {}
+    ledger.update(source)
     log, text, usage, completion = ledger["http_log"], "", None, None
     if any(row.get("complete") is True for row in log):
         raise SystemExit("CPA_TERMINAL_ANSWER_MISSING")
-    for run_attempt in range(1, a.tries + 1):
+    window = pfc.window_until(pfc.channel_key("cpa", a.model))
+    if window:        # a refusal of this model's channel is still in force: nothing is asked (2026-12-05: 444 repeats in an hour)
+        completion = {"complete": False, "reason": (
+            f"CPA_QUOTA_REFUSED: channel window open ({window.get('kind')} {window.get('code') or '-'}) until "
+            f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(float(window['until'])))}, not asked")}
+    busy, last_busy = busy_window.BusyWindow(pfc, a.model, clock=lambda: time.time()), False
+    for run_attempt in range(1, (0 if window else a.tries) + 1):
         if sum(not quota_refusal(row) for row in log) >= a.tries:
             break
+        if stop := busy.refusal(run_attempt, last_busy):    # the model is busy for every call (REQUIREMENTS §8): no more asking
+            completion = completion if run_attempt > 1 else {"complete": False, "reason": stop}
+            ledger["next_not_before"] = 0
+            break
         attempt = len(log) + 1
+        began = time.time()
         delay = max(0, ledger.get("next_not_before", 0) - time.time())
         if delay:
             time.sleep(delay)
@@ -334,22 +443,35 @@ def dispatch(a, prompt, body, request_key, base, key):
         wait = None
         try:
             with urllib.request.urlopen(req, timeout=IDLE_TIMEOUT_SECONDS) as resp:
+                if a.capture_auth_index:
+                    log[-1]['auth_index'] = auth_index(getattr(resp, 'headers', {}))
                 if a.stream:
-                    text, usage, completion = collect_stream_text(resp)
+                    text, usage, completion = collect_stream_text(resp, include_model=a.capture_auth_index)
                 else:
                     payload = json.loads(resp.read().decode("utf-8"))
                     text, usage, completion = text_from_payload(payload), payload.get("usage"), completion_of(payload)
+                    if a.capture_auth_index:
+                        completion['reported_model'] = reported_model(payload)
+            if a.capture_auth_index:
+                log[-1]['reported_model'] = completion.get('reported_model', 'UNKNOWN')
             log[-1].update(status="FINISHED", http=200, chars=len(text), complete=completion["complete"],
-                           reason=completion["reason"])
+                           reason=completion["reason"], seconds=round(time.time() - began, 1))
             if isinstance(completion.get("error"), dict):
                 log[-1]["provider_error"] = {k: completion["error"].get(k) for k in ("code", "type")}
-            if completion["complete"] or _fast_break_quota(log, ledger, journal_path):
+            if completion["complete"]:
+                busy.answered()
+            if completion["complete"] or _fast_break_quota(log, ledger, journal_path, a.model):
+                break
+            if held_back_streak(log) >= FILTER_STREAK:
+                ledger["next_not_before"] = 0
                 break
             wait = wait_seconds(attempt)
         except urllib.error.HTTPError as exc:
+            if a.capture_auth_index:
+                log[-1]['auth_index'] = auth_index(exc.headers or {})
             body_text = exc.read().decode("utf-8", "replace")
             msg = body_text[:300]
-            log[-1].update(status="FINISHED", http=exc.code, body=msg)
+            log[-1].update(status="FINISHED", http=exc.code, body=msg, seconds=round(time.time() - began, 1))
             try:
                 error = json.loads(body_text)
                 error = error.get("error", error) if isinstance(error, dict) else None
@@ -358,16 +480,20 @@ def dispatch(a, prompt, body, request_key, base, key):
             except ValueError:
                 pass
             completion = {"complete": False, "reason": f"HTTP {exc.code}"}
-            retry = exc.code in RETRYABLE_STATUS or exc.code >= 500 or (
-                exc.code == 400 and "group_capability_unavailable" in msg)
-            if _fast_break_quota(log, ledger, journal_path) or not retry:
+            kind = row_kind(log[-1])
+            retry = kind in (pfc.UPSTREAM_BUSY, pfc.STALL) or (kind == pfc.QUOTA and not definite_quota_failure(log[-1]))
+            if _fast_break_quota(log, ledger, journal_path, a.model) or not retry:
                 break
             wait = wait_seconds(attempt, exc.code, exc.headers.get("Retry-After"))
         except (OSError, http.client.HTTPException, ValueError) as exc:  # network, timeout, cut or garbled stream
-            log[-1].update(status="OUTCOME_UNKNOWN", error=repr(exc)[:200])
+            log[-1].update(status="OUTCOME_UNKNOWN", error=repr(exc)[:200], seconds=round(time.time() - began, 1))
             completion = {"complete": False, "reason": f"ERROR {type(exc).__name__}"}
             wait = wait_seconds(attempt)
         log[-1]["quota_refusal"] = quota_refusal(log[-1])
+        last_busy = busy_window.is_busy_result(log[-1], row_kind(log[-1]), pfc)
+        if last_busy:        # CPA has retried it inside already: remembered for the model, not for this call alone
+            log[-1]["busy"] = True
+            busy.busy()
         ledger["next_not_before"] = time.time() + (wait or 0) if run_attempt < a.tries else 0
         if journal_path:
             write_json(journal_path, ledger)
@@ -376,14 +502,22 @@ def dispatch(a, prompt, body, request_key, base, key):
         row["quota_refusal"] = quota_refusal(row)
     budget_attempts = sum(not quota_refusal(row) for row in log)
     reason = (completion or {}).get("reason") or "CPA_TEXT_RETRY_EXHAUSTED"
-    if not complete and log and definite_quota_failure(log[-1]):
+    if not complete and log and definite_quota_failure(log[-1]) and not reason.startswith("CPA_QUOTA_REFUSED"):
         reason = "CPA_QUOTA_REFUSED: " + reason
     out = {"model": a.model, "effort": a.effort, "max_output_tokens": a.max_tokens, "stream": a.stream,
            "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(), "complete": complete,
            "reason": None if complete else reason,
            "completion": completion, "text": text if complete else "", "partial_chars": 0 if complete else len(text),
            "usage": usage, "attempts": len(log), "budget_attempts": budget_attempts,
-           "elapsed_seconds": round(time.time() - t0, 1), "http_log": log}
+           "elapsed_seconds": round(time.time() - t0, 1), "http_log": log, **source}
+    if not complete and (streak := held_back_streak(log)) >= FILTER_STREAK:
+        out["filtered_streak"] = streak
+    if record := busy.record():
+        out["busy_window"] = record
+    try:        # why Antigravity (tried first) gave nothing: agy_cli.py left it beside the answer
+        out["agy_failure"] = json.loads(Path(f"{a.out_json}.agy-failure.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
     if terminal_path and complete:
         write_json(terminal_path, out)
     archive_output(a.out_json, a.journal_dir)

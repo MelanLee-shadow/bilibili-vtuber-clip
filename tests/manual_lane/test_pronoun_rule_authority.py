@@ -49,7 +49,7 @@ def test_section_is_loaded_from_active_profile_and_required(tmp_path, monkeypatc
 
 def test_adjudication_and_reviews_render_the_same_section():
     source = step_io._pronoun_rule()
-    for prompt in ('subtitle_adjudicate.md', 'review.md', 'review_held.md', 'name_consistency.md'):
+    for prompt in ('subtitle_adjudicate.md', 'review.md', 'review_held.md', 'name_consistency.md', 'entity_settle.md'):
         assert source in step_io._render(prompt)
 
 

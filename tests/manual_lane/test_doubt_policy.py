@@ -181,3 +181,48 @@ def test_a_wording_two_runs_wrote_is_decided_and_a_sentence_without_a_count_is_h
     decided = dp.decide({"state": "ADOPT", "final_text": "甲", "confidence": "低", "affects_meaning": True,
                                    "runs_same": 2}, "乙", maintained=False)
     assert decided["runs_same"] == 2 and not dp.is_hold(decided)
+
+
+
+# 0_290910_trim d065 : the review, with the whole clip, judged 「到，到底是」 low confidence and meaning-changing;
+# three runs had written it, every one from the same Gemini listening (38m, two windows), and is_hold released it.
+REVIEW = "复审最终判断：“到，到底是”与“倒倒点水”有来源分歧，现有材料无法通过上下文裁定"
+D065 = {"id": "trim-d065", "state": "FIT_CONTEXT", "current": "倒倒就是", "final_text": "到，到底是", "confidence": "低",
+        "affects_meaning": True, "runs_same": 3, "review_note": REVIEW,
+        "readings": {"audio:38m@w1": "到，到底是", "audio:38m@w2": "到，到底是", "jianying": "倒倒点水"}}
+
+
+def test_review_verdict_undecided_and_meaning_changing_is_not_released_by_runs_of_one_vendor():
+    assert dp.is_hold(D065) and dp.agreeing_vendors(D065) == {"gemini"}
+    assert dp.is_hold({k: v for k, v in D065.items() if k != "readings"})          # no readings carried at all
+
+
+def test_runs_and_windows_of_one_vendor_are_one_source():
+    gemini = dict(D065, readings={"audio:38m@w1": "到，到底是", "audio:38m@w2": "到，到底是", "audio:argon@w1": "到，到底是"})
+    mai = dict(D065, readings={"asr:mai": "到，到底是", "asr:mai@win": "到，到底是"})
+    for row in (gemini, mai):
+        assert dp.is_hold(row) and len(dp.agreeing_vendors(row)) == 1
+
+
+def test_two_vendors_writing_the_chosen_wording_release_the_review_verdict():
+    across = dict(D065, readings={"audio:38m@w1": "到，到底是", "asr:mai@win": "到，到底是"})
+    assert not dp.is_hold(across) and dp.agreeing_vendors(across) == {"gemini", "asr:mai"}
+    with_current = dict(D065, current="到，到底是", readings={"jianying": "到，到底是"})
+    assert not dp.is_hold(with_current)
+    unpunctuated = dict(D065, readings={"audio:38m@w1": "到，到底是", "asr:mai@win": "到到底是"})
+    spaced = dict(D065, readings={"audio:38m@w1": "到, 到底是", "asr:mai@win": "到到底是啊"})      # half-width, a filler
+    for row in (unpunctuated, spaced):      # 行政 12-06: vendors never agree on punctuation; the true-error score's rule
+        assert not dp.is_hold(row) and dp.agreeing_vendors(row) == {"gemini", "asr:mai"}
+    other_words = dict(D065, readings={"audio:38m@w1": "到，到底是", "asr:mai@win": "倒倒就是"})      # other characters
+    assert dp.is_hold(other_words) and dp.agreeing_vendors(other_words) == {"gemini"}
+    lines = dp.overruled_review_lines([across], dp.holds([across]))
+    assert len(lines) == 1 and "asr:mai、gemini" in lines[0] and "不生效" in lines[0]
+
+
+def test_review_verdicts_that_do_not_change_meaning_and_rows_the_review_did_not_judge_are_released_as_before():
+    assert not dp.is_hold(dict(D065, affects_meaning=False))
+    assert not dp.is_hold(dict(D065, confidence="高"))
+    assert not dp.is_hold({k: v for k, v in D065.items() if k != "review_note"})    # calibrated runs_same rule
+    assert not dp.is_hold(dict(D065, review_note="复审改写（原为「倒倒就是」）"))       # a rewrite is not a verdict
+    assert dp.is_hold(dict(D065, review_note="复审：定不下且影响意思"))               # the review's own hold
+    assert dp.overruled_review_lines([D065], dp.holds([D065])) == []

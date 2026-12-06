@@ -1,0 +1,717 @@
+{
+ "schema": "gen1-move-table.v1",
+ "batch": "profile",
+ "draft": "new_file 沿用旧文件名，执行者改文件名和拆分后再提交；本文件是搬迁的账",
+ "moves": [
+  {
+   "old_module": "branding_intro",
+   "old_name": "REPO_ROOT",
+   "new_file": "src/autoslice/profile/branding_intro.py",
+   "new_name": "REPO_ROOT",
+   "kind": "const",
+   "parents_delta": 1,
+   "warn": [
+    "uses __file__"
+   ]
+  },
+  {
+   "old_module": "branding_intro",
+   "old_name": "CHANNEL_PROFILE",
+   "new_file": "src/autoslice/profile/branding_intro.py",
+   "new_name": "CHANNEL_PROFILE",
+   "kind": "const"
+  },
+  {
+   "old_module": "branding_intro",
+   "old_name": "BRANDING_INTRO_SCHEMA",
+   "new_file": "src/autoslice/profile/branding_intro.py",
+   "new_name": "BRANDING_INTRO_SCHEMA",
+   "kind": "const"
+  },
+  {
+   "old_module": "branding_intro",
+   "old_name": "BRANDING_INTRO_SCHEMA_V2",
+   "new_file": "src/autoslice/profile/branding_intro.py",
+   "new_name": "BRANDING_INTRO_SCHEMA_V2",
+   "kind": "const"
+  },
+  {
+   "old_module": "branding_intro",
+   "old_name": "BRANDING_INTRO_MANIFEST_RELPATH",
+   "new_file": "src/autoslice/profile/branding_intro.py",
+   "new_name": "BRANDING_INTRO_MANIFEST_RELPATH",
+   "kind": "const"
+  },
+  {
+   "old_module": "branding_intro",
+   "old_name": "_COPY_CONCAT_DURATION_TOLERANCE_MS",
+   "new_file": "src/autoslice/profile/branding_intro.py",
+   "new_name": "COPY_CONCAT_DURATION_TOLERANCE_MS",
+   "kind": "const",
+   "rename_required": true
+  },
+  {
+   "old_module": "branding_intro",
+   "old_name": "_REENCODE_DURATION_TOLERANCE_MS",
+   "new_file": "src/autoslice/profile/branding_intro.py",
+   "new_name": "REENCODE_DURATION_TOLERANCE_MS",
+   "kind": "const",
+   "rename_required": true
+  },
+  {
+   "old_module": "branding_intro",
+   "old_name": "_parse_utc_timestamp",
+   "new_file": "src/autoslice/profile/branding_intro.py",
+   "new_name": "_parse_utc_timestamp",
+   "kind": "function"
+  },
+  {
+   "old_module": "branding_intro",
+   "old_name": "_run",
+   "new_file": "src/autoslice/profile/branding_intro.py",
+   "new_name": "_run",
+   "kind": "function"
+  },
+  {
+   "old_module": "branding_intro",
+   "old_name": "load_branding_intro_policy",
+   "new_file": "src/autoslice/profile/branding_intro.py",
+   "new_name": "load_branding_intro_policy",
+   "kind": "function"
+  },
+  {
+   "old_module": "branding_intro",
+   "old_name": "policy_intros",
+   "new_file": "src/autoslice/profile/branding_intro.py",
+   "new_name": "policy_intros",
+   "kind": "function"
+  },
+  {
+   "old_module": "branding_intro",
+   "old_name": "_validate_intro_entry",
+   "new_file": "src/autoslice/profile/branding_intro.py",
+   "new_name": "_validate_intro_entry",
+   "kind": "function"
+  },
+  {
+   "old_module": "branding_intro",
+   "old_name": "_validate_rotation",
+   "new_file": "src/autoslice/profile/branding_intro.py",
+   "new_name": "_validate_rotation",
+   "kind": "function"
+  },
+  {
+   "old_module": "branding_intro",
+   "old_name": "_probe_media",
+   "new_file": "src/autoslice/profile/branding_intro.py",
+   "new_name": "probe_media",
+   "kind": "function",
+   "rename_required": true
+  },
+  {
+   "old_module": "branding_intro",
+   "old_name": "_fps_fraction",
+   "new_file": "src/autoslice/profile/branding_intro.py",
+   "new_name": "_fps_fraction",
+   "kind": "function"
+  },
+  {
+   "old_module": "branding_intro",
+   "old_name": "_stream_contract",
+   "new_file": "src/autoslice/profile/branding_intro.py",
+   "new_name": "stream_contract",
+   "kind": "function",
+   "rename_required": true
+  },
+  {
+   "old_module": "branding_intro_one_shot",
+   "old_name": "BrandingIntroError",
+   "new_file": "src/autoslice/profile/branding_intro_one_shot.py",
+   "new_name": "BrandingIntroError",
+   "kind": "class"
+  },
+  {
+   "old_module": "branding_intro_one_shot",
+   "old_name": "clip_identity",
+   "new_file": "src/autoslice/profile/branding_intro_one_shot.py",
+   "new_name": "clip_identity",
+   "kind": "function"
+  },
+  {
+   "old_module": "branding_intro_one_shot",
+   "old_name": "one_shot_bindings",
+   "new_file": "src/autoslice/profile/branding_intro_one_shot.py",
+   "new_name": "one_shot_bindings",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "REPO_ROOT",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "REPO_ROOT",
+   "kind": "const",
+   "parents_delta": 1,
+   "warn": [
+    "uses __file__"
+   ]
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "CHANNEL_PROFILE",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "CHANNEL_PROFILE",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "ENVELOPE_OPENER",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "ENVELOPE_OPENER",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "ENVELOPE_CLOSER",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "ENVELOPE_CLOSER",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "PAIR_SEPARATOR",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "PAIR_SEPARATOR",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "_TALK_PREFIX",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "_TALK_PREFIX",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "_BRACKETED",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "_BRACKETED",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "HOST_NAME",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "HOST_NAME",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "HOST_NAMES",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "HOST_NAMES",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "_BANNED",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "_BANNED",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "_PARTNER_PATTERN",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "_PARTNER_PATTERN",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "_PARTNER_RX",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "_PARTNER_RX",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "_TALK_PREFIX_RX",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "_TALK_PREFIX_RX",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "_HOMEPAGE_RX",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "_HOMEPAGE_RX",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "EnvelopeError",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "EnvelopeError",
+   "kind": "class"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "TalkTitleEnvelope",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "TalkTitleEnvelope",
+   "kind": "class"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "RelatedStreamer",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "RelatedStreamer",
+   "kind": "class"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "_partner_tuple_problem",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "_partner_tuple_problem",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "render_talk_title_prefix",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "render_talk_title_prefix",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "parse_talk_title",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "parse_talk_title",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "render_talk_title",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "render_talk_title",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "load_related_streamers",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "load_related_streamers",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "resolve_partners",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "resolve_partners",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_envelope",
+   "old_name": "talk_envelope_violations",
+   "new_file": "src/autoslice/profile/channel_envelope.py",
+   "new_name": "talk_envelope_violations",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "CHANNEL_PROFILE_SCHEMA_VERSION",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "CHANNEL_PROFILE_SCHEMA_VERSION",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "DEFAULT_CHANNEL_PROFILE_ID",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "DEFAULT_CHANNEL_PROFILE_ID",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "PROFILE_ENV",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "PROFILE_ENV",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "PROFILE_MANIFEST_ENV",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "PROFILE_MANIFEST_ENV",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "PROFILE_BINDING_ENV",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "PROFILE_BINDING_ENV",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "PROFILE_SNAPSHOT_ENV",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "PROFILE_SNAPSHOT_ENV",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "PROFILE_BINDING_SCHEMA",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "PROFILE_BINDING_SCHEMA",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "_SAFE_ID_RE",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "_SAFE_ID_RE",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "_ROOM_ID_RE",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "_ROOM_ID_RE",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "_PROTOCOL_TOKEN_RE",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "_PROTOCOL_TOKEN_RE",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "_REQUIRED_ASSET_FILES",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "_REQUIRED_ASSET_FILES",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "_REQUIRED_ASSET_DIRECTORIES",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "_REQUIRED_ASSET_DIRECTORIES",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "_REQUIRED_TOOLS",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "_REQUIRED_TOOLS",
+   "kind": "const"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "ChannelProfileError",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "ChannelProfileError",
+   "kind": "class"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "normalize_profile_binding",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "normalize_profile_binding",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "profile_binding_from_environment",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "profile_binding_from_environment",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "_log_binding_extension",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "_log_binding_extension",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "_require_selected_manifest_snapshot",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "_require_selected_manifest_snapshot",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "CanonicalSurfaceRule",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "CanonicalSurfaceRule",
+   "kind": "class"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "CoverIdentityProfile",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "CoverIdentityProfile",
+   "kind": "class"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "ChannelProfile",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "ChannelProfile",
+   "kind": "class"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "_mapping",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "_mapping",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "_strict_keys",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "_strict_keys",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "_string",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "_string",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "_safe_component",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "_safe_component",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "_safe_relative_path",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "_safe_relative_path",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "_string_map",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "_string_map",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "_string_list",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "_string_list",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "_nonempty_string_list",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "_nonempty_string_list",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "_resolve_repo_path",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "_resolve_repo_path",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "resolve_channel_profile_manifest",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "resolve_channel_profile_manifest",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "_parse_cover_identity",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "_parse_cover_identity",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_profile",
+   "old_name": "load_channel_profile",
+   "new_file": "src/autoslice/profile/channel_profile.py",
+   "new_name": "load_channel_profile",
+   "kind": "function"
+  },
+  {
+   "old_module": "channel_profile_surfaces",
+   "old_name": "parse_surface_spec",
+   "new_file": "src/autoslice/profile/channel_profile_surfaces.py",
+   "new_name": "parse_surface_spec",
+   "kind": "function",
+   "old_removed": true
+  },
+  {
+   "old_module": "channel_profile_surfaces",
+   "old_name": "load_table_surface_rules",
+   "new_file": "src/autoslice/profile/channel_profile_surfaces.py",
+   "new_name": "load_table_surface_rules",
+   "kind": "function",
+   "old_removed": true
+  },
+  {
+   "old_module": "cover_profile_assets",
+   "old_name": "ROOT",
+   "new_file": "src/autoslice/profile/cover_profile_assets.py",
+   "new_name": "ROOT",
+   "kind": "const",
+   "parents_delta": 1,
+   "warn": [
+    "uses __file__"
+   ]
+  },
+  {
+   "old_module": "cover_profile_assets",
+   "old_name": "CHANNEL_PROFILE",
+   "new_file": "src/autoslice/profile/cover_profile_assets.py",
+   "new_name": "CHANNEL_PROFILE",
+   "kind": "const"
+  },
+  {
+   "old_module": "cover_profile_assets",
+   "old_name": "profile_asset_text",
+   "new_file": "src/autoslice/profile/cover_profile_assets.py",
+   "new_name": "profile_asset_text",
+   "kind": "function"
+  },
+  {
+   "old_module": "intro_receipt",
+   "old_name": "declared_no_intro",
+   "new_file": "src/autoslice/profile/intro_receipt.py",
+   "new_name": "declared_no_intro",
+   "kind": "function"
+  },
+  {
+   "old_module": "profile_manifest_history",
+   "old_name": "Json",
+   "new_file": "src/autoslice/profile/profile_manifest_history.py",
+   "new_name": "Json",
+   "kind": "const"
+  },
+  {
+   "old_module": "profile_manifest_history",
+   "old_name": "JsonMap",
+   "new_file": "src/autoslice/profile/profile_manifest_history.py",
+   "new_name": "JsonMap",
+   "kind": "const"
+  },
+  {
+   "old_module": "profile_manifest_history",
+   "old_name": "HISTORY",
+   "new_file": "src/autoslice/profile/profile_manifest_history.py",
+   "new_name": "HISTORY",
+   "kind": "const"
+  },
+  {
+   "old_module": "profile_manifest_history",
+   "old_name": "_DIGEST",
+   "new_file": "src/autoslice/profile/profile_manifest_history.py",
+   "new_name": "_DIGEST",
+   "kind": "const"
+  },
+  {
+   "old_module": "profile_manifest_history",
+   "old_name": "_object",
+   "new_file": "src/autoslice/profile/profile_manifest_history.py",
+   "new_name": "_object",
+   "kind": "function"
+  },
+  {
+   "old_module": "profile_manifest_history",
+   "old_name": "_document",
+   "new_file": "src/autoslice/profile/profile_manifest_history.py",
+   "new_name": "_document",
+   "kind": "function"
+  },
+  {
+   "old_module": "profile_manifest_history",
+   "old_name": "_canonical",
+   "new_file": "src/autoslice/profile/profile_manifest_history.py",
+   "new_name": "_canonical",
+   "kind": "function"
+  },
+  {
+   "old_module": "profile_manifest_history",
+   "old_name": "_archive_bytes",
+   "new_file": "src/autoslice/profile/profile_manifest_history.py",
+   "new_name": "_archive_bytes",
+   "kind": "function"
+  },
+  {
+   "old_module": "profile_manifest_history",
+   "old_name": "ProfileBindingExtension",
+   "new_file": "src/autoslice/profile/profile_manifest_history.py",
+   "new_name": "ProfileBindingExtension",
+   "kind": "class"
+  },
+  {
+   "old_module": "profile_manifest_history",
+   "old_name": "manifest_extension",
+   "new_file": "src/autoslice/profile/profile_manifest_history.py",
+   "new_name": "manifest_extension",
+   "kind": "function"
+  },
+  {
+   "old_module": "streamer_registry_crawler",
+   "old_name": "SOURCE_SCHEMA",
+   "new_file": "src/autoslice/profile/streamer_registry_crawler.py",
+   "new_name": "SOURCE_SCHEMA",
+   "kind": "const"
+  },
+  {
+   "old_module": "streamer_registry_crawler",
+   "old_name": "StreamerRegistryError",
+   "new_file": "src/autoslice/profile/streamer_registry_crawler.py",
+   "new_name": "StreamerRegistryError",
+   "kind": "class"
+  },
+  {
+   "old_module": "streamer_registry_crawler",
+   "old_name": "_safe_atom",
+   "new_file": "src/autoslice/profile/streamer_registry_crawler.py",
+   "new_name": "_safe_atom",
+   "kind": "function"
+  },
+  {
+   "old_module": "streamer_registry_crawler",
+   "old_name": "_iso_timestamp",
+   "new_file": "src/autoslice/profile/streamer_registry_crawler.py",
+   "new_name": "_iso_timestamp",
+   "kind": "function"
+  },
+  {
+   "old_module": "streamer_registry_crawler",
+   "old_name": "load_source_config",
+   "new_file": "src/autoslice/profile/streamer_registry_crawler.py",
+   "new_name": "load_source_config",
+   "kind": "function"
+  },
+  {
+   "old_module": "streamer_registry_crawler",
+   "old_name": "reviewed_account_records",
+   "new_file": "src/autoslice/profile/streamer_registry_crawler.py",
+   "new_name": "reviewed_account_records",
+   "kind": "function"
+  }
+ ],
+ "_summary": {
+  "names": 98,
+  "rename_required": 4,
+  "passthrough_skipped": 1,
+  "closure_modules_without_package": []
+ }
+}
