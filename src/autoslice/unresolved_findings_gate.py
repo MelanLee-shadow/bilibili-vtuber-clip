@@ -1,4 +1,4 @@
-"""Release gate: no unresolved subtitle doubt may ship (维护者).
+"""Release gate: no unresolved subtitle doubt may ship (维护者 2010-03-27).
 
 Disclosure-and-release is void. A subtitle finding is resolved only when a
 completed listening ruling kept the original text, or SUB-18's
@@ -11,13 +11,9 @@ meaning-equivalence disclosure, a row carrying an unapplied
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
-
-def is_release_resolved_keep(_finding: object) -> bool:
-    """No disclosed finding is settled here: the listening rulings that settle one belong to the earlier pipeline."""
-    return False
 
 UNRESOLVED_FINDINGS_CODE = "POSTBURN_UNRESOLVED_FINDINGS"
 
@@ -46,9 +42,7 @@ def _review_structures(record: object) -> list[tuple[str, Mapping[str, Any]]]:
     return found
 
 
-def unresolved_disclosed_findings(record: object) -> list[dict[str, Any]]:
-    """Every disclosed row that is not a release-resolved keep (``is_release_resolved_keep``)."""
-
+def _open_rows(record: object, settled: Callable[[Mapping[str, Any]], bool]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     seen: set[tuple[Any, ...]] = set()
     for source, review in _review_structures(record):
@@ -60,7 +54,7 @@ def unresolved_disclosed_findings(record: object) -> list[dict[str, Any]]:
                          "content_risk": "malformed_disclosed_list"})
             continue
         for row in disclosed:
-            if isinstance(row, Mapping) and is_release_resolved_keep(row):
+            if isinstance(row, Mapping) and settled(row):
                 continue
             item = row if isinstance(row, Mapping) else {}
             key = (item.get("cue_index"), item.get("base_text_sha256"),
@@ -90,10 +84,17 @@ def unresolved_findings_detail(rows: list[dict[str, Any]]) -> str:
     )
 
 
-def unresolved_findings_problem(record: object) -> str | None:
-    """``None`` when clean; otherwise a single refusal string with the code."""
+def lane_unresolved_findings_problem(record: object) -> str | None:
+    """The same gate for a hand lane package, where every disclosed row is an open doubt.
 
-    rows = unresolved_disclosed_findings(record)
+    A lane package has no listening ruling that could settle a disclosed row (the lane fixes the subtitle or does not
+    ship), so this entry never reads the old final-review contract.
+    """
+
+    return _problem(_open_rows(record, lambda row: False))
+
+
+def _problem(rows: list[dict[str, Any]]) -> str | None:
     if not rows:
         return None
     return f"{UNRESOLVED_FINDINGS_CODE}: {len(rows)} unresolved finding(s): " + unresolved_findings_detail(rows)

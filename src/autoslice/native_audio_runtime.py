@@ -217,4 +217,4 @@ def resolve_native_audio_environment(
     return _provider_values(provider, raw, bound_root)
 
 
-__all__ = ["NativeAudioRuntimeError", "resolve_native_audio_environment", "native_audio_readiness"]
+__all__ = ["NativeAudioRuntimeError", "resolve_native_audio_environment"]

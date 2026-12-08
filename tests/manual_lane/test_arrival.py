@@ -15,7 +15,7 @@ from src.autoslice.manual_lane import speaker_v8 as sv
 from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane.adapters import RemoteResult
 
-TRIO = {"recording_date": "2026-11-23", "speaker_mode": "uniform_host", "enablement_evidence": None,
+TRIO = {"recording_date": "2010-05-24", "speaker_mode": "uniform_host", "enablement_evidence": None,
         "participants": [["李豆沙", "小李"], ["安晚awa"], ["礼墨Sumi"]], "own_uploader_mids": [1]}
 # 443680 (published 11-24): v8 heard the host's 「就是死了就不会疼了。」 as a guest, and one line holds two people
 RUNS = [{"start_ms": 0, "end_ms": 3000, "cluster": 2},       # the host
@@ -82,7 +82,7 @@ MOVED = [{"start_ms": 0, "end_ms": 4000, "cluster": 0},         # 礼墨Sumi's p
          {"start_ms": 16000, "end_ms": 18000, "cluster": 1},
          {"start_ms": 18000, "end_ms": 22000, "cluster": 1}]    # the host, at the second latency
 MOVED_DOC = {"status": "OK", "centres_ms": [-2.3, 487.3, 597.1], "runs": MOVED}
-DUO = dict(TRIO, recording_date="2026-11-24", participants=[["李豆沙", "小李"], ["礼墨Sumi"]])
+DUO = dict(TRIO, recording_date="2010-05-26", participants=[["李豆沙", "小李"], ["礼墨Sumi"]])
 
 
 def _heard(probs=(0.05, 0.3, 0.97, 0.2, 0.9, 0.93)):
@@ -228,7 +228,7 @@ def test_step_4_labels_a_trio_by_the_arrival_and_cuts_a_two_person_line_at_its_s
     assert "到达时间" in cpa.asked[0] and "第 1.0 秒处由李豆沙换成连线" in cpa.asked[0]
     # v8 saying the host against the arrival's guest is: the two routes tie and the reading decides (line 6)
     assert "6「这不重要。」：arrival 判为连线，主播声纹（v8）判为李豆沙（概率 0.85）" in cpa.asked[0]
-    assert "声音同时出现时，arrival 会把它算给嘉宾。声音证据打平，可以按语境选一方" in cpa.asked[0]
+    assert "声音同时出现时，arrival 会把它算给嘉宾。各路声音：到达时间判连线，v8 判李豆沙。声音证据打平，可以按语境选一方" in cpa.asked[0]
     assert "已知的例外" in cpa.asked[0] and "比声纹可靠。" not in cpa.asked[0]
     assert rows[5]["speaker_acoustic"] == sv.GUEST_LABEL and rows[5]["speaker_how"] == "打平，按语境"
     assert [(p["start_ms"], p["end_ms"], p["speaker"]) for p in rows[2]["split"]] == [
@@ -355,14 +355,14 @@ def test_lag_groups_are_histogram_peaks_and_a_wide_stretch_s_groups_are_moved_on
 def test_a_guest_s_recording_is_one_published_after_the_broadcast_day_began_that_names_her_and_no_other_date():
     tool = _script("guest_recording_audio")
     day = 1795377600.0       # any start
-    row = {"title": "【录播】【礼墨】黄金矿工三人组！【2419.01.22-73:54】", "author": "礼墨录播组", "pubdate": day + 20 * 3600,
+    row = {"title": "【录播】【礼墨】黄金矿工三人组！【2010.05.24-17:43】", "author": "礼墨录播组", "pubdate": day + 20 * 3600,
            "duration": "274:25"}
     names = ("礼墨Sumi", tool.short_name("礼墨Sumi"))
-    assert names[1] == "礼墨" and tool.wanted(row, names, day, "24190122")
-    assert not tool.wanted(dict(row, title="【录播】【礼墨】双倍杂谈！【2026.11.24-19:01】"), names, day, "24190122")
-    assert not tool.wanted(dict(row, duration="12:00"), names, day, "24190122")              # a clip, not a recording
-    assert not tool.wanted(dict(row, pubdate=day - 3600), names, day, "24190122")           # before the day began
-    assert not tool.wanted(dict(row, title="【录播】【别人】", author="别人录播组"), names, day, "24190122")
+    assert names[1] == "礼墨" and tool.wanted(row, names, day, "20100524")
+    assert not tool.wanted(dict(row, title="【录播】【礼墨】双倍杂谈！【2010.05.26-19:01】"), names, day, "20100524")
+    assert not tool.wanted(dict(row, duration="12:00"), names, day, "20100524")              # a clip, not a recording
+    assert not tool.wanted(dict(row, pubdate=day - 3600), names, day, "20100524")           # before the day began
+    assert not tool.wanted(dict(row, title="【录播】【别人】", author="别人录播组"), names, day, "20100524")
 
 
 # ----- who says a line, by where its words fall (arrival.line_words) -------------------------------------------------
@@ -525,9 +525,9 @@ def test_a_revision_s_words_times_are_its_predecessors_recognition(tmp_path):
         state = ClipState.create(tmp_path / "state" / f"{cid}.json", clip=dict(ctx.state.data["clip"], cid=cid, remote_dir=rdir),
                                  session=TRIO)
         if origin:
-            state.data["revised_from"] = {"cid": origin, "reason": "test", "at": "2026-11-24T00:00:00Z"}
+            state.data["revised_from"] = {"cid": origin, "reason": "test", "at": "2010-05-26T00:00:00Z"}
         state.save()
-    ctx.state.data["revised_from"] = {"cid": "orig_r2", "reason": "test", "at": "2026-11-24T00:00:00Z"}
+    ctx.state.data["revised_from"] = {"cid": "orig_r2", "reason": "test", "at": "2010-05-26T00:00:00Z"}
     (ctx.clip_dir / "asr").mkdir(parents=True, exist_ok=True)
     (ctx.clip_dir / "asr/bcut.srt").write_text("1\n00:00:00,100 --> 00:00:00,900\n好的\n", encoding="utf-8")
     letters, why = arrival.clip_letters(ctx)
@@ -602,7 +602,7 @@ def test_a_line_cut_at_its_two_speakers_words_is_not_doubted_by_the_whole_line_s
     assert review and "\n4 [连线] 大意了， [李豆沙] 怎么办\n" in review[0]
 
 
-# ----- what someone says into another person's sentence (owner) -----------------------------------------
+# ----- what someone says into another person's sentence (owner 2010-05-27) -----------------------------------------
 # 一人说主句时，另一人的附和、感叹或说半句就停下的插话可以不出字幕  The host's sentence around 礼墨Sumi's 「好的好的」
 # (heard 1.4-2.0 s while the recognitions have no time for it: the host's 「天」 and 「我」 0.1 s apart), the host's 「对对」 after 礼墨Sumi stops and before she goes on (1064220 「是吗？」: one after the other,
 # no interjection), and 礼墨Sumi's question at the end of a host's line that holds four fifths of its words, after the
@@ -650,7 +650,7 @@ def test_a_phrase_said_into_another_person_s_sentence_is_a_candidate_for_the_rev
 
 
 def test_a_stretch_where_nobody_is_heard_is_no_interjection():
-    # 897000 「挖矿挖的」 (the owner's note of 安晚awa's main sentence, the host's words behind it need no subtitle):
+    # 897000 「挖矿挖的」 (the owner's note of 2010-05-27: 安晚awa's main sentence, the host's words behind it need no subtitle):
     # two voices at once match neither path and the recognitions have no time for the words; nothing says whose
     # sentence it is, so it is no candidate and its words stay
     gap = [r for r in INTO_RUNS if r["start_ms"] != 1400]
@@ -723,7 +723,7 @@ def test_step_4_leaves_out_an_interjection_the_review_reads_as_one_and_keeps_eve
 
 
 def test_a_clip_the_owner_labelled_is_not_touched_by_the_interjection_rule(tmp_path):
-    # the owner's labels are confirmed : one line he labelled locks the whole
+    # the owner's labels are confirmed (2010-05-27): one line he labelled locks the whole
     # clip -- no candidate is read, nothing is left out or cut by it, the lines he did not label included
     reading = [{"插": 1, "kind": "附和"}, {"插": 2, "kind": "另一人的话"}]
     ctx, out, cpa = _into_step4(tmp_path, reading, owner_lines=(2,))

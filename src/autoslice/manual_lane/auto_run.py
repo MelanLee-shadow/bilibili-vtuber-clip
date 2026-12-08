@@ -6,15 +6,21 @@
    A reviewed clip someone kept back (`<clip>/upload/HOLD`) is left to them.
    A reviewed clip that is not online and was named from the day's list of who is in the call is run on too when that
    list has gained people since (`lagging`, collab_guests.behind): it is redone for them before anything sends it
-   (with publishing paused, six reviewed clips of the day were finished for the round and never caught up).
+   (2010-05-26: with publishing paused, six reviewed clips of the day were finished for the round and never caught up).
 3. A clip that stopped at the same step for the same reason `STUCK_AFTER` rounds in a row is left alone and listed: someone
    has to look, and running it again would only spend the same calls - until another version is deployed: it may hold the
    fix, so the clip is run once more, and left alone again at once if it stops the same way there
-   (1084420 sat stuck after its step-8 fix went live).  A clip waiting for the platform (the upload still
+   (2010-05-15: 1084420 sat stuck after its step-8 fix went live).  A clip waiting for the platform (the upload still
    going live, the day's quota) did not fail: it is polled every round.  Neither did a clip whose step stopped because
    the model gave no answer (the account's quota or balance, the route, an outage) or something else outside the clip
    was in the way (a redeploy under the round, a recogniser's rate limit; `provider_failed`): the next round
    asks again, however long the provider is away, and the round's report lists it under `waiting_provider`.
+
+A clip whose boundary step is not done and whose stretch lies within the boundary's reach of an OPEN recording gap of its day
+(`discover_coverage.gap_touching`) is not run: it waits, its stop reason names the gap (`RECORDING_GAP_OPEN start–end`), it is
+listed under `waiting_gap`, and when the gap's state changes (filled, waived, narrowed away) it is run again with its stuck count
+cleared.  A day's seats are refilled when a clip gave one back during the round, before the round reclaims anything
+(`discover.seats_to_refill`).
 
 Publishing unattended has one switch on the media host, the one the old publication queue obeys (90-publish.md):
 `<autoslice base>/PUBLISH_PAUSED`.  While it is there - or when the host cannot be asked - a round that was started with
@@ -53,10 +59,10 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, TypedDict
 
-from . import suspend
+from . import discover_coverage, suspend
 from .adapters import LocalRemote, Remote, RemoteResult, root_script
 from .discover_media import DiscoverError, write_json
-from .gates import BOUNDARY_SHORT_QUEUED
+from .gates import BOUNDARY_SHORT_QUEUED, CLIP_MIN_SECONDS
 from .lane_rules import rules
 from .layout import TOPOLOGY_FILE, layout
 from .state import CLIP_RUN_LOCK_BUSY, ClipState, StateError, inspect_clip_run_lock, utc_now
@@ -82,6 +88,7 @@ WAITING = (WAITING_LIVE, WAITING_QUOTA, WAITING_LOCK)
 CONTINUABLE = (*WAITING, RECHECK_INCOMPLETE)
 BUSY = "ANOTHER_ROUND_RUNNING"
 PAUSE_MARKER = "PUBLISH_PAUSED"
+BOUNDARY_REACH_S = CLIP_MIN_SECONDS      # how far beyond a story the boundary step is shown lines (step_cut._extend_shown)
 
 
 def _stuck_after(reason: str) -> int:
@@ -119,7 +126,7 @@ OUTSIDE_STOPS = ("RUNTIME_VERSION_CHANGED_WITHIN_TASK", "RATE_LIMITED", "AUDIO_W
 def provider_failed(state: ClipState, step: str) -> bool:
     """Whether the stopped step failed on something outside the clip, which the next round may find gone: a model call
     that came back without an answer after its tries (step_io._ask_cpa; with several runs of a step at once the failed
-    call need not be the last one recorded), or one of OUTSIDE_STOPS in the step's note (the first
+    call need not be the last one recorded), or one of OUTSIDE_STOPS in the step's note (2010-05-11, the first
     unattended round: a redeploy and a recogniser's rate limit each stopped a clip).  A failed call the step went on
     without (`tolerated`, step_io.ask_json) is not why it stopped, and neither is one the model answered every time outside
     the caller's contract when the caller says so (`outside_contract`, step_cut: the boundary): that stop is the clip's and
@@ -138,11 +145,62 @@ def finished(state: ClipState, clip_dir: Path, *, upload: bool) -> bool:
     return terminal.ends(state, clip_dir) is not None or state.step("upload" if upload else "review").get("status") == "DONE"
 
 
+GAP_WAIT = "RECORDING_GAP_OPEN"
+
+
+def open_gaps(task: Path) -> dict[str, list[discover_coverage.Gap]]:
+    """The OPEN recording gaps of every day of the discover ledger, by date."""
+    from .discover import load_ledger
+
+    found = {date: [g for g in day.get("recording_coverage", {}).get("gaps", []) if g.get("status") == "OPEN"]
+             for date, day in load_ledger(task)["days"].items()}
+    return {date: gaps for date, gaps in found.items() if gaps}
+
+
+def waiting_for_gap(state: ClipState, gaps: dict[str, list[discover_coverage.Gap]]) -> str | None:
+    """The OPEN gap (`discover_coverage.gap_label`) the clip's boundary step needs a stretch of, or None: its boundary is done,
+    or no OPEN gap of its day lies within the boundary's reach of its stretch."""
+    clip = state.data["clip"]
+    if state.step("boundary").get("status") == "DONE" or not (day_gaps := gaps.get(str(clip.get("recording_date")))):
+        return None
+    if clip.get("start_ms") is None or clip.get("end_ms") is None or not clip.get("source_name"):
+        return None
+    gap = discover_coverage.gap_touching(day_gaps, str(clip["source_name"]), int(clip["start_ms"]), int(clip["end_ms"]),
+                                         BOUNDARY_REACH_S)
+    return None if gap is None else discover_coverage.gap_label(gap)
+
+
+def end_gap_waits(task: Path, ledger: dict[str, Any], gaps: dict[str, list[discover_coverage.Gap]]) -> None:
+    """Before the round chooses: a clip that waited on a gap (`waiting_gap` in the auto ledger) and no longer does - the gap was
+    filled, waived or narrowed away - loses the record and its stuck count, and is run again from a clean count."""
+    ended = [cid for cid, entry in ledger["clips"].items() if "waiting_gap" in entry
+             and ((path := task / "state" / f"{cid}.json").is_file() and waiting_for_gap(ClipState.load(path), gaps) is None)]
+    for cid in ended:
+        del ledger["clips"][cid]["waiting_gap"]
+        ledger["clips"][cid].pop("stopped", None)
+    if ended:
+        write_json(ledger_path(task), ledger)
+
+
+def note_gap_waits(task: Path, ledger: dict[str, Any], waiting: dict[str, str]) -> None:
+    """After the round chose: record in the auto ledger which clips wait on which OPEN gap (`waiting_gap`)."""
+    changed = False
+    for cid, label in waiting.items():
+        entry = ledger["clips"].setdefault(cid, {"runs": 0})
+        if (entry.get("waiting_gap") or {}).get("gap") != label:
+            entry["waiting_gap"] = {"reason": GAP_WAIT, "gap": label, "since": utc_now()}
+            changed = True
+    if changed:
+        write_json(ledger_path(task), ledger)
+
+
 def pending(task: Path, ledger: dict[str, Any], *, upload: bool, version: str | None = None,
-            lagging: Callable[[list[str]], list[str]] | None = None) -> tuple[list[str], list[dict[str, Any]]]:
+            lagging: Callable[[list[str]], list[str]] | None = None, gaps: dict[str, list[discover_coverage.Gap]] | None = None,
+            waiting: dict[str, str] | None = None) -> tuple[list[str], list[dict[str, Any]]]:
     """(the clips to run this round, the clips left alone as stuck under this deployed `version`).  `lagging` is given
     the finished clips that are not online and whose session was named from the day's record of who is in the call,
-    and returns those whose session now lacks one of the day's guests: they are run too."""
+    and returns those whose session now lacks one of the day's guests: they are run too.  A clip that needs a stretch inside
+    one of the OPEN `gaps` (by date) is not run, and `waiting` (when given) gets its cid and the gap."""
     version = deployed_version() if version is None else version
     run, stuck, reviewed = [], [], []
     for path in sorted((task / "state").glob("*.json")):
@@ -151,11 +209,15 @@ def pending(task: Path, ledger: dict[str, Any], *, upload: bool, version: str | 
         if terminal.ends(state, task / "clips" / cid) is not None:
             continue                                  # an answer, not unfinished and not stuck (terminal.py): superseded, 「定不下」, or judged not to be made (他人已切)
         if terminal.held(task / "clips" / cid):
-            continue                                  # kept back by someone: not run on (clips held mid-way kept using models)
+            continue                                  # kept back by someone: not run on (2010-05-16: clips held mid-way kept using models)
         if stopped_at(state) == ("boundary", BOUNDARY_SHORT_QUEUED):
             continue                                  # a short must-cut clip waits in the compilation queue (short_queue), not stuck
         if suspend.waiting_until(state) is not None:
             continue                                  # a step waits for a model channel until its not_before (suspend.py): the others go on
+        if gaps and (gap := waiting_for_gap(state, gaps)) is not None:
+            if waiting is not None:
+                waiting[cid] = gap                    # the stretch it needs is not recorded: it waits for the gap, it does not spin
+            continue
         if finished(state, task / "clips" / cid, upload=upload):
             if (stopped_at(state) != ("upload", RELEASE_STALE) and state.step("upload").get("status") != "DONE"
                     and state.data["session"].get("guest_evidence") is not None):
@@ -221,7 +283,7 @@ def _record(task: Path, ledger: dict[str, Any], cids: Sequence[str]) -> list[str
             same = same_stop and seen.get("version", "") == deployed_version()
             # A clip stuck under the last version is run once on a new one (it may hold the fix); stopping there the
             # same way means it did not, so it is stuck again at once instead of spending STUCK_AFTER more rounds
-            # (1533990, covered by another uploader's clip, ran 33 times - three after every deploy).
+            # (2010-06-07: 1533990, covered by another uploader's clip, ran 33 times - three after every deploy).
             retried = same_stop and not same and seen.get("times", 0) >= _stuck_after(stop[1])
             entry["stopped"] = {"step": stop[0], "reason": stop[1],
                                 "times": seen["times"] + 1 if same else _stuck_after(stop[1]) if retried else 1,
@@ -303,7 +365,7 @@ def reclaim_recordings(task: Path, ledger: dict[str, Any], remote: Remote, *, dr
     checks on the host without the `rm` (what it would delete is what it says `DELETED`), marks and writes nothing."""
     from .discover import load_ledger as discover_ledger
     from .discover import mark_recordings_reclaimed
-    from .discover_media import archive_dir, direct_room
+    from .discover_media import COPY_SUFFIX, RECEIPT_SUFFIX, REPLAY_SUFFIX, archive_dir, direct_room
 
     room = direct_room()
     if room is None:
@@ -326,12 +388,14 @@ def reclaim_recordings(task: Path, ledger: dict[str, Any], remote: Remote, *, dr
         own = [PurePosixPath(str(s["path"])) for s in days[date].get("segments", [])
                if str(s.get("path", "")).startswith(room + "/") and str(s["path"]).endswith(".flv")]
         remove = "" if dry_run else 'rm -f "$f" && '
+        # a rescued recording (a provenance file beside it) has no spool copy whose going says the mover is done with it: the mover's receipt does
+        released = (f'{{ [ ! -e "${{f%.flv}}{REPLAY_SUFFIX}" ] && [ ! -e "${{f%.flv}}{COPY_SUFFIX}" ] || [ -e "${{f%.flv}}{RECEIPT_SUFFIX}" ]; }}')
         checks = "".join(
             f"f={shlex.quote(str(path))}; a={shlex.quote(archive_dir(path.parent.name) + '/' + path.name)}; "
             f"h={shlex.quote(f'{spool}/{path.parent.name}/{path.name}')}; "
             "if [ -f \"$f\" ]; then n=$(basename \"$f\"); s=$(stat -c %s \"$f\"); "
             "as=$(timeout 120 stat -c %s \"$a\" 2>/dev/null || echo MISSING); "
-            f"if [ ! -e \"$h\" ] && [ \"$as\" = \"$s\" ] && ! fuser -s \"$f\" 2>/dev/null; then {remove}echo DELETED $n $s $f; "
+            f"if [ ! -e \"$h\" ] && [ \"$as\" = \"$s\" ] && ! fuser -s \"$f\" 2>/dev/null && {released}; then {remove}echo DELETED $n $s $f; "
             f"else echo KEPT $n $s $as; [ \"$s\" -ge {least} ] && left=1; fi; fi; " for path in own)
         command = f"left=0; {checks}[ $left = 0 ] && echo RECLAIM_DONE; echo RECLAIM_OK"
         result = remote.run_script(name=f"{RECLAIM_SCRIPT}recordings-{date}", timeout=1800,
@@ -355,7 +419,7 @@ def reclaim_recordings(task: Path, ledger: dict[str, Any], remote: Remote, *, dr
 
 
 def reclaim_discover(task: Path, ledger: dict[str, Any], remote: Remote, *, dry_run: bool = False, now: float | None = None) -> list[dict[str, Any]]:
-    """Whoever makes media reclaims it when it is done (admin ; `<work>/<date>/discover` grew about 1.28 GiB in 14 days and
+    """Whoever makes media reclaims it when it is done (admin 2010-06-10; `<work>/<date>/discover` grew about 1.28 GiB in 14 days and
     nothing reclaimed it).  Once discovery finished a day (`discover.FINISHED`) and the day is done with every clip cut from it
     (`terminal.day_done`, the one definition `recordings_released` uses too: published, over in an answer, or kept back) the day's discovery media
     go by `reclaim`'s own criterion; text, subtitles and records stay.  A day also goes when its clips that are not done are all
@@ -411,7 +475,7 @@ def reclaim_discover(task: Path, ledger: dict[str, Any], remote: Remote, *, dry_
 def reclaim(task: Path, ledger: dict[str, Any], remote: Remote, *, now: float, dry_run: bool = False) -> list[dict[str, Any]]:
     """The media of clips that are online (lane_rules `auto`): the intermediates at once, the package's video after
     `final_keep_days`.  A clip superseded (trim, revise) by one that is online counts as online with it: nothing will
-    read its media again (originals were never reclaimed).  Text, subtitles, covers and records stay.  What
+    read its media again (2010-05-15: originals were never reclaimed).  Text, subtitles, covers and records stay.  What
     was done is noted in the ledger, once.  `dry_run` goes the same way and lists the files instead of deleting them
     (and writes nothing, the ledger included)."""
     cfg = rules("auto")
@@ -581,6 +645,14 @@ class ClipRunBatch:
     skipped_released: tuple[str, ...] = ()
 
 
+def _seats_given_back(task: Path) -> bool:
+    """Whether a recent finished day (`discover.reseat_days`) has a clip that gave its seat back and has not been seated again."""
+    from .discover import FINISHED, load_ledger, reseat_days, seats_to_refill
+
+    days = load_ledger(task)["days"]
+    return any(days[d].get("status") in FINISHED and seats_to_refill(task, days[d]) for d in reseat_days(days))
+
+
 def auto_round(task: Path, *, discover_days: Callable[[], dict[str, Any]],
                run_clips: Callable[[list[str]], int | ClipRunBatch],
                upload: bool, remote: Remote | None = None, now: float | None = None,
@@ -603,7 +675,12 @@ def auto_round(task: Path, *, discover_days: Callable[[], dict[str, Any]],
             found = {"days": [], "deferred": [], "failures": [
                 {"date": "", "segment": "", "code": exc.code, "detail": str(exc)}]}
         ledger = _load(task)
-        run, stuck = pending(task, ledger, upload=upload, lagging=lagging) if (task / "state").is_dir() else ([], [])
+        waiting_gap: dict[str, str] = {}
+        gaps = open_gaps(task)
+        end_gap_waits(task, ledger, gaps)
+        run, stuck = (pending(task, ledger, upload=upload, lagging=lagging, gaps=gaps, waiting=waiting_gap)
+                      if (task / "state").is_dir() else ([], []))
+        note_gap_waits(task, ledger, waiting_gap)
         unreadable: list[str] = []
         released = released_pending(task, unreadable=unreadable) if run_released is not None else []
         eligible = []
@@ -674,6 +751,14 @@ def auto_round(task: Path, *, discover_days: Callable[[], dict[str, Any]],
         if added_stale:
             write_json(ledger_path(task), ledger)
         songs = run_songs() if run_songs is not None else []
+        reseated: dict[str, Any] = {}
+        if not discovery_incomplete and _seats_given_back(task):
+            # a clip of this round gave its day's seat back: the day is seated again before anything of it is reclaimed
+            try:
+                reseated = discover_days()
+            except DiscoverError as exc:
+                discovery_incomplete = True
+                reseated = {"days": [], "deferred": [], "failures": [{"date": "", "segment": "", "code": exc.code, "detail": str(exc)}]}
         reclaimed, reclaim_skipped = [], ""
         try:
             reclaimed = reclaim(task, ledger, remote, now=time.time() if now is None else now) if remote is not None else []
@@ -683,6 +768,8 @@ def auto_round(task: Path, *, discover_days: Callable[[], dict[str, Any]],
         except RegistryUnread as exc:
             reclaim_skipped = str(exc)
         return {"status": "ROUND_DONE", "discover": found, "ran": ran,
+                **({"reseated": reseated} if reseated else {}),
+                "waiting_gap": {cid: {"reason": GAP_WAIT, "gap": label} for cid, label in waiting_gap.items()},
                 "undecidable": {cid: [d["id"] for d in held] for cid, state in _states(task).items()
                                 if (held := undecidable_module.undecidable(state, task / "clips" / cid))},
                 "declined": {cid: end.code for cid, state in _states(task).items()

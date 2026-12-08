@@ -12,16 +12,14 @@ import unicodedata
 import urllib.parse
 from typing import Any, Mapping, Sequence
 
-from src.autoslice.bilibili_wbi import (
-    WbiProtocolError,
-    mixin_key as bilibili_wbi_mixin_key,
-    signed_params as bilibili_wbi_signed_params,
-)
+from src.autoslice.bilibili_wbi import signed_params as bilibili_wbi_signed_params
 from src.autoslice.bounded_http import (
     BILIBILI_USER_AGENT,
     BoundedHttpClient,
     CrawlError,
 )
+
+from .net.community_comment_discovery import fetch_wbi_mixin_key as fetch_wbi_mixin_key
 
 
 _HTML_RX = re.compile(r"<[^>]{1,256}>")
@@ -51,25 +49,6 @@ def _match_key(value: object) -> str:
 def _salted_hash(salt: str, namespace: str, value: object) -> str:
     material = f"{salt}\0{namespace}\0{value}".encode("utf-8")
     return hashlib.sha256(material).hexdigest()
-
-
-def fetch_wbi_mixin_key(
-    client: BoundedHttpClient, *, endpoint: str
-) -> tuple[str, bool]:
-    """Fetch Bilibili's public daily signing material; no account cookie is used."""
-
-    response = client.fetch(
-        endpoint,
-        headers={"User-Agent": BILIBILI_USER_AGENT, "Referer": "https://www.bilibili.com/"},
-    )
-    try:
-        payload = json.loads(response.body)
-    except json.JSONDecodeError as exc:
-        raise CrawlError("Bilibili WBI bootstrap returned invalid JSON") from exc
-    try:
-        return bilibili_wbi_mixin_key(payload), not response.stale
-    except WbiProtocolError as exc:
-        raise CrawlError(str(exc)) from exc
 
 
 def fetch_comment_page(

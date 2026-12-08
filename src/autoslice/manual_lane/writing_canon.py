@@ -1,4 +1,4 @@
-"""One word, one written form: the proper-noun table's `canonical` writing (维护者 / 11-09).
+"""One word, one written form: the proper-noun table's `canonical` writing (维护者 2010-05-01 / 11-09).
 
 The channel's proper_nouns.json (channel.name_table) gives each word a `canonical` writing, the other writings of the SAME word in
 `variants`, and a `condition` (when a text is that word).  `aliases` are other names of the same object and are never
@@ -10,7 +10,7 @@ a writing.  `variants` may still hold such a second name, so a hit is rewritten 
   for other sentences, titles or cover text;
 - before any of that, step 3 applies the lane's deterministic surface canon (normalize.canon_text: the channel
   profile's fixed spellings, no model) to the decided subtitles of EVERY adjudication path, so a fixed spelling does
-  not depend on which path wrote the subtitles or on a model verdict (维护者);
+  not depend on which path wrote the subtitles or on a model verdict (维护者 2010-05-07);
 - a hit that differs from the canonical writing only in letter case is rewritten without asking;
 - every other hit is put to the model once per call (purpose `writing-canon`, prompts/writing_canon.md): is this the
   word, written another way (rewrite), or another name / another word (keep);

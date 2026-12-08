@@ -1,6 +1,6 @@
 """Outcome metrics of the manual lane, appended to one JSONL file: how long a finished clip took, and how long a fix took to go live.
 
-Two numbers, each judged against the median of the recent ones (维护者: measure results, not volume):
+Two numbers, each judged against the median of the recent ones (维护者 2010-06-10: measure results, not volume):
   * clip: `total_s`, from the clip state's `created_at` (it entered the lane) to the review step's `at` (the package is ready;
     the upload waits for authorisation and is not production).  Waits are inside the number: it is the latency to a finished
     package.  `slowest_step` names the longest gap between consecutive step finishes, and the per-step model-call counts and
@@ -209,15 +209,21 @@ def finished_clips(task: Path) -> list[ClipMetric]:
     return sorted(found, key=lambda m: m.finished_at)
 
 
-def alert_admin(project: str, reports: Sequence[str], evidence: Path, run: RunCommand | None = None) -> None:
-    """Put the worse-than-median reports where the admin sees them: the admin inbox, as a decision to look into it."""
+def post_to_admin(project: str, task: str, status: str, summary: str, evidence: Path, *, question: str = "",
+                  quiet_done: bool = False, run: RunCommand | None = None) -> None:
+    """The one way the lane puts an event in the admin inbox: `admin-inbox post` (the event of a task is replaced by the next post
+    of the same task).  A refused post is an error, never skipped."""
     run = run or (lambda argv: subprocess.run(list(argv), capture_output=True, text=True, check=False))
-    done = run(["admin-inbox", "post", "--project", project, "--task", ADMIN_TASK, "--status", "needs_decision",
-                "--summary", f"流水线指标变差 {len(reports)} 项：" + "；".join(reports)[:600],
-                "--question", "耗时或上线时间比近期中位数慢，要不要查？指标文件在证据里，数字不会自己恢复。",
-                "--evidence", str(evidence)])
+    done = run(["admin-inbox", "post", "--project", project, "--task", task, "--status", status, "--summary", summary,
+                *(["--question", question] if question else []), "--evidence", str(evidence), *(["--quiet-done"] if quiet_done else [])])
     if done.returncode != 0:
         raise OSError(f"admin-inbox post failed (rc={done.returncode}): {(done.stderr or done.stdout).strip()[-300:]}")
+
+
+def alert_admin(project: str, reports: Sequence[str], evidence: Path, run: RunCommand | None = None) -> None:
+    """Put the worse-than-median reports where the admin sees them: the admin inbox, as a decision to look into it."""
+    post_to_admin(project, ADMIN_TASK, "needs_decision", f"流水线指标变差 {len(reports)} 项：" + "；".join(reports)[:600], evidence,
+                  question="耗时或上线时间比近期中位数慢，要不要查？指标文件在证据里，数字不会自己恢复。", run=run)
 
 
 def table(rows: Sequence[JsonObject]) -> str:

@@ -27,9 +27,8 @@ spark/review report. Read them from the current code/profile and live runtime.
 4. Verify the whole performed sequence: monotonic matching, plausible span, no unexplained middle run, real
    opening/ending and post-song transition. A truncated 60–90 second anchor cannot be promoted by repairing
    subtitles inside it.
-5. Run the current live-performance observation and host-vocal proof on the same source/LRC evidence. The
-   production schemas are read from `src/autoslice/song_common.py` and
-   `src/autoslice/host_vocal_proof.py`; both subclaims must pass. Perfect LRC alignment can still be an original
+5. Run the current live-performance observation and host-vocal proof on the same source/LRC evidence;
+   both subclaims must pass. Perfect LRC alignment can still be an original
    track, BGM or replay and is never sufficient by itself.
 6. Materialize subtitles only from accepted timed lyrics/performed rows, never raw singing ASR timings.
    Preserve canonical lyric wording and credit/source evidence.

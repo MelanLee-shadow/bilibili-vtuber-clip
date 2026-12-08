@@ -1,13 +1,8 @@
-"""Durable home of the files the publication registry binds.
+"""Durable home of the receipts the publication registry binds.
 
 Every registry row binds one receipt (``publication_reconciliation.authority``:
 ``{path, sha256, bytes}``) and the loader re-reads that file on every load, so
-a row is only as durable as the file it points at.  A row with ``content_coverage`` binds more: the receipt's manifest
-and the manifest's record, subtitle and review manifest, each by ``{path, sha256, bytes}`` written inside hash-bound
-bytes, so the path cannot be rewritten.  Those files are kept in the same store, and the loader finds a bound file by its
-sha256 there first (``publication_content_coverage._bound_file``); what to keep is whatever the loader's own replay reads
-(``publication_content_coverage.bound_files``).  12-06: the 0700 release directory of one same-BV repair made that row
-unreadable to the pipeline user although its receipt was already stored.  A receipt left in the
+a row is only as durable as the file it points at.  A receipt left in the
 writer's work directory is removed with it (12-05: a same-BV repair directory
 was cleaned up and the whole runtime registry became unreadable, which refuses
 every upload and every GC round).
@@ -17,19 +12,17 @@ under ``<autoslice_base>/state/publication-authority/<sha256>.json`` and binds
 that path.  ``state/`` is not one of the garbage collector's roots
 (``runtime_gc.roots``), so no cleanup reaches it; the store is append-only and
 content-addressed, so a rerun or a second writer of the same receipt is a
-no-op.  Both runtime-overlay writers use :func:`persist_authority`:
-``publication_reconciliation._commit_projection`` and
-``lane_publish.registry._write_row``; the former also calls :func:`persist_bound_files` (the lane writer's rows never carry
-``content_coverage``).  Entry names are ``<sha256>.json`` whatever the content (a subtitle too): the name is only the
-content address.
+no-op.  The runtime-overlay writer (``lane_publish.registry._write_row``) uses
+:func:`with_durable_authority`.  Entry names are ``<sha256>.json`` whatever the
+content: the name is only the content address.
 
 A receipt is the same receipt when its sha256 and byte count agree; the path is
 only where it is stored (:func:`same_binding`, :func:`authority_identity`).
 
-Existing rows are moved by ``migrate_runtime_registry`` (dry run unless
-``--apply``)::
-
-    python3 -m src.autoslice.publication_authority_store migrate --base <autoslice_base> [--apply]
+A row with ``content_coverage`` is recognised by its sealed digest
+(``publication_content_coverage``) and reads no further file.  The rows written
+before this store existed were moved into it on 2010-06-10 by a one-time
+migration that is no longer here.
 """
 
 from __future__ import annotations
@@ -40,7 +33,9 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 
-from .publication_state_projection import PublicationReconciliationError
+from .publication_state_projection import (
+    PublicationReconciliationError,
+)
 
 STORE = Path("state") / "publication-authority"
 # The pipeline user (not root) re-reads every bound receipt on every projection, so modes are set explicitly, never left
@@ -137,5 +132,3 @@ def persist_authority(base: Path, binding: object) -> dict[str, object]:
 def with_durable_authority(base: Path, publication: Mapping[str, object]) -> dict[str, object]:
     """`publication` with its authority bound at the durable location (the writers' entry point)."""
     return {**publication, "authority": persist_authority(base, publication.get("authority"))}
-
-

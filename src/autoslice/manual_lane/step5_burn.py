@@ -102,7 +102,7 @@ def _burned_lines(ctx: Ctx, *, rule: dict[str, Any] | None = None) -> Path:
     """The subtitles that are burned: speaker.srt, without the watched video's lines when that video carries its own
     subtitles (step 4 says so in decision.json: `video_subtitled`).  The cue list itself is not changed.  A line that is
     burned then stands where its own words were said (spoken_time: the list placed it after a line of the video that
-    is no longer shown; owner, a line of hers came up late), never past the burned lines next to it."""
+    is no longer shown; owner 2010-05-11, a line of hers came up late), never past the burned lines next to it."""
     speaker = ctx.clip_dir / "speaker/speaker.srt"
     if rule is None:
         rule = _burn_rule(ctx)
@@ -156,7 +156,7 @@ def _burned_lines(ctx: Ctx, *, rule: dict[str, Any] | None = None) -> Path:
 
 def _person_styles(ctx: Ctx, burned: Path) -> tuple[Path | None, str]:
     """burn/speaker.persons.json for render_ass.py: the guests step 4 named (speaker/persons.json) in their own colours
-    (person_colours; owner), each burned guest line taking the person of the named line of the same label it
+    (person_colours; owner 2010-05-27), each burned guest line taking the person of the named line of the same label it
     overlaps most (a line step 9 rewrote keeps the name of the line it was).  (path, PROCESS line); no path when no
     guest line is named or no named guest has a colour."""
     from . import guest_identity, person_colours
@@ -223,7 +223,7 @@ def step5_burn(ctx: Ctx) -> StepOutcome:
     ctx.adapters.remote.put(REMOTE_TOOLS / "render_ass.py", f"{rd}/tools/render_ass.py")
     ctx.adapters.remote.put(REMOTE_TOOLS / "prepend_intro.py", f"{rd}/tools/prepend_intro.py")
     # libass finds a glyph the style's font lacks only through fontconfig, so the lane's fallback fonts (a monochrome
-    # emoji font: 🥺 is newer than the host's Symbola) join the host's fonts there, for this step only.
+    # emoji font: 2010-05-16 🥺 is newer than the host's Symbola) join the host's fonts there, for this step only.
     body = (f"mkdir -p {rd}/burn {rd}/tools\n"
             f"printf '%s\\n' '<?xml version=\"1.0\"?><fontconfig><include ignore_missing=\"yes\">/etc/fonts/fonts.conf</include>' "
             f"'<dir>{REMOTE_LANE_FONTS}</dir><cachedir>{rd}/burn/fontcache</cachedir></fontconfig>' > {rd}/burn/fonts.conf\n"

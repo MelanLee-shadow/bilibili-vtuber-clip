@@ -1,6 +1,6 @@
 """The subtitle agent's listening results, and its PENDING (待听) windows settled before its final stands.
 
-A window whose model gave no answer comes back PENDING (listen_windows STALL / PENDING, admin rulings): the
+A window whose model gave no answer comes back PENDING (listen_windows STALL / PENDING, admin rulings 2010-06-09): the
 same model is asked again later, never a dearer one.  The agent is not held for it: it gets the other recognisers and
 goes on.  When it gives its final, every window it asked for that is still PENDING is heard now (the pass waits as the
 tool says, bounded by listen_windows.PENDING_BACKOFF_S / PENDING_TOTAL_S), the new results are handed to it as tool

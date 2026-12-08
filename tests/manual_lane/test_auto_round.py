@@ -10,7 +10,7 @@ from src.autoslice.manual_lane.state import ClipState
 
 
 def clip(task, cid, steps=None, status=None):
-    info = {"cid": cid, "recording_date": "2026-11-09", "source_name": "s.flv", "start_ms": 0, "end_ms": 1000,
+    info = {"cid": cid, "recording_date": "2010-05-02", "source_name": "s.flv", "start_ms": 0, "end_ms": 1000,
             "start_cue": 1, "end_cue": 2, "hook": "", "mac_bcut_srt": "x.srt", "remote_dir": f"/r/{cid}"}
     if status:
         info["status"] = status
@@ -49,9 +49,9 @@ def test_a_round_runs_every_unfinished_clip_and_only_those(tmp_path):
     clip(tmp_path, "fresh")
     clip(tmp_path, "halfway", {"cut": {"status": "DONE"}})
     clip(tmp_path, "replaced", status="SUPERSEDED")
-    result, calls = round_(tmp_path, lambda cid: finish(tmp_path, cid), found={"days": [{"date": "2026-11-09"}]})
+    result, calls = round_(tmp_path, lambda cid: finish(tmp_path, cid), found={"days": [{"date": "2010-05-02"}]})
     assert calls == [["fresh", "halfway"]] and result["finished"] == ["fresh", "halfway"] and result["stuck"] == []
-    assert result["discover"] == {"days": [{"date": "2026-11-09"}]}
+    assert result["discover"] == {"days": [{"date": "2010-05-02"}]}
     assert round_(tmp_path, lambda cid: None)[1] == []                 # nothing left: the next round runs nothing
 
 
@@ -75,7 +75,7 @@ def test_a_reviewed_clip_someone_kept_back_is_not_run_by_an_uploading_round(tmp_
 
 
 def test_a_clip_kept_back_half_way_is_not_run_on(tmp_path):
-    """clips held for their selection score kept running steps 5-9 on the models."""
+    """2010-05-16: clips held for their selection score kept running steps 5-9 on the models."""
     clip(tmp_path, "kept", {"cut": {"status": "DONE"}})
     hold = tmp_path / "clips/kept/upload/HOLD"
     hold.parent.mkdir(parents=True)
@@ -126,7 +126,7 @@ def test_a_clip_whose_model_gave_no_answer_is_asked_again_every_round_and_listed
 
 
 def test_a_failed_call_the_step_went_on_without_does_not_make_a_stop_wait_for_the_provider(tmp_path):
-    """Review step 6 goes on when its taste ranking gets no answer (step_io.ask_json goes_on=True) and may
+    """Review 2010-05-26: step 6 goes on when its taste ranking gets no answer (step_io.ask_json goes_on=True) and may
     later stop for a reason of its own (no candidate passed both judges); that stop was read as the provider's doing,
     so the clip was run again every round and never listed as stuck."""
     clip(tmp_path, "unranked")
@@ -182,7 +182,7 @@ def _released(task, cid, *, kind="first_publication", release=True):
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {"schema": "manual-lane.upload-state.v1", "route": {"kind": kind}}
     if release:
-        data["human_release"] = {"initiator": "human", "at": "2026-11-28T00:00:00Z", "manifest_sha256": "a" * 64}
+        data["human_release"] = {"initiator": "human", "at": "2010-05-30T00:00:00Z", "manifest_sha256": "a" * 64}
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
@@ -343,13 +343,13 @@ def test_the_media_of_a_clip_that_is_online_is_reclaimed_and_nothing_else_is(tmp
             path = tmp_path / "host" / cid / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"0" * size)
-    register(monkeypatch, tmp_path, [{"cid": "online", "date": "2026-11-09", "reconciled_at": "2026-11-09T00:00:00+00:00"}])
+    register(monkeypatch, tmp_path, [{"cid": "online", "date": "2010-05-02", "reconciled_at": "2010-05-02T00:00:00+00:00"}])
 
     def host(name, body, remote):          # the media host runs the script for real, in this test's directory
         done = subprocess.run(["bash", "-c", body], capture_output=True, text=True)
         return RemoteResult(done.returncode, done.stdout, done.stderr)
     remote = FakeRemote(on_script=host)
-    now = datetime.fromisoformat("2026-11-09T00:00:00+00:00").timestamp()     # the registry row's reconciled_at: the clock of the package's video
+    now = datetime.fromisoformat("2010-05-02T00:00:00+00:00").timestamp()     # the registry row's reconciled_at: the clock of the package's video
     first = ar.auto_round(tmp_path, discover_days=lambda: {}, run_clips=lambda cids: 0, upload=False, remote=remote, now=now + 3600)
     assert first["reclaimed"] == [{"cid": "online", "what": "intermediates", "local_files": 1}]
     left = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*") if p.is_file() and "online" in p.parts and p.suffix in (".mp4", ".wav"))
@@ -365,7 +365,7 @@ def test_the_media_of_a_clip_that_is_online_is_reclaimed_and_nothing_else_is(tmp
 
 
 def test_a_stop_that_is_the_surroundings_doing_is_waited_out_too(tmp_path):
-    # the first unattended round : a redeploy under the round, and a free recogniser's rate limit
+    # the first unattended round (2010-05-11): a redeploy under the round, and a free recogniser's rate limit
     notes = {"redeployed": "RuntimeError: RUNTIME_VERSION_CHANGED_WITHIN_TASK\n",
              "limited": "FREE_ASR bcut OK\nFREE_ASR jianying RATE_LIMITED\nASR_MISSING\n", "broken": "ffmpeg: no such file",
              # 11-18: step 8's audio witness was not given (bcut failed), a revision stopped on it
@@ -383,7 +383,7 @@ def test_a_stop_that_is_the_surroundings_doing_is_waited_out_too(tmp_path):
 
 
 def test_a_clip_superseded_by_one_that_is_online_is_reclaimed_with_it(tmp_path, monkeypatch):
-    # a trimmed or revised clip's original kept its media for ever
+    # 2010-05-15: a trimmed or revised clip's original kept its media for ever
     from fakes import FakeRemote
     from src.autoslice.manual_lane.adapters import RemoteResult
 
@@ -397,9 +397,9 @@ def test_a_clip_superseded_by_one_that_is_online_is_reclaimed_with_it(tmp_path, 
         media = tmp_path / "clips" / cid / "pkg/final.mp4"
         media.parent.mkdir(parents=True, exist_ok=True)
         media.write_bytes(b"0" * 2_000_000)
-    register(monkeypatch, tmp_path, [{"cid": "orig", "date": "2026-11-09"}])     # the manuscript's row: orig_trim, which finished its own upload, is published by it
+    register(monkeypatch, tmp_path, [{"cid": "orig", "date": "2010-05-02"}])     # the manuscript's row: orig_trim, which finished its own upload, is published by it
     remote = FakeRemote(on_script=lambda name, body, remote: RemoteResult(0, "RECLAIMED\n", ""))
-    now = datetime.fromisoformat("2026-11-09T00:00:00+00:00").timestamp() + 8 * 86400
+    now = datetime.fromisoformat("2010-05-02T00:00:00+00:00").timestamp() + 8 * 86400
     reclaimed = ar.auto_round(tmp_path, discover_days=lambda: {}, run_clips=lambda cids: 0, upload=False, remote=remote,
                               now=now)["reclaimed"]
     assert sorted((r["cid"], r["what"]) for r in reclaimed) == [("orig", "final"), ("orig", "intermediates"),
@@ -409,7 +409,7 @@ def test_a_clip_superseded_by_one_that_is_online_is_reclaimed_with_it(tmp_path, 
 
 
 def test_a_stuck_clip_is_run_once_more_when_another_version_is_deployed(tmp_path, monkeypatch):
-    # 1084420 stayed stuck at step 8 after the fix for it was deployed
+    # 2010-05-15: 1084420 stayed stuck at step 8 after the fix for it was deployed
     clip(tmp_path, "bad")
     def run(cid):
         stop(tmp_path, cid, "package", "FMR_CHECK_FAILED")
@@ -419,7 +419,7 @@ def test_a_stuck_clip_is_run_once_more_when_another_version_is_deployed(tmp_path
     assert round_(tmp_path, run)[1] == [["bad"]]                       # the new version may hold the fix
     assert json.loads(ar.ledger_path(tmp_path).read_text())["clips"]["bad"]["stopped"] == {
         "step": "package", "reason": "FMR_CHECK_FAILED", "times": ar.STUCK_AFTER, "version": "v2"}
-    # it did not; it is left alone again at once, not run STUCK_AFTER more rounds per deploy
+    # 2010-06-07: it did not; it is left alone again at once, not run STUCK_AFTER more rounds per deploy
     result, ran = round_(tmp_path, run)
     assert ran == [] and [s["cid"] for s in result["stuck"]] == ["bad"]
 
@@ -449,21 +449,21 @@ def _days(tmp_path, statuses):
 
 def test_a_days_recordings_are_released_once_its_clips_are_online_or_kept_back(tmp_path, monkeypatch):
     # the channel's request
-    for cid, date, steps in (("on", "2026-11-15", {"upload": {"status": "DONE"}}),
-                             ("held", "2026-11-15", {"review": {"status": "DONE"}}),
-                             ("making", "2026-11-16", {"review": {"status": "DONE"}})):
+    for cid, date, steps in (("on", "2010-05-15", {"upload": {"status": "DONE"}}),
+                             ("held", "2010-05-15", {"review": {"status": "DONE"}}),
+                             ("making", "2010-05-16", {"review": {"status": "DONE"}})):
         state = clip(tmp_path, cid, steps)
         state.data["clip"]["recording_date"] = date
         state.save()
-    register(monkeypatch, tmp_path, [{"cid": "on", "date": "2026-11-15"}])
+    register(monkeypatch, tmp_path, [{"cid": "on", "date": "2010-05-15"}])
     (tmp_path / "clips/held/upload/HOLD").parent.mkdir(parents=True)
     (tmp_path / "clips/held/upload/HOLD").write_text("kept")
     gap = {"recording_coverage": {"gaps": [{"status": "OPEN"}]}}
-    days = {"2026-11-15": {"status": "COMPLETE", **gap}, "2026-11-16": {"status": "COMPLETE", **gap},
-            "2026-11-17": {"status": "NO_CONTENT"}, "2026-11-18": {"status": "PARTIAL"},
-            "2026-11-19": {"status": "COMPLETE"}}
+    days = {"2010-05-15": {"status": "COMPLETE", **gap}, "2010-05-16": {"status": "COMPLETE", **gap},
+            "2010-05-17": {"status": "NO_CONTENT"}, "2010-05-19": {"status": "PARTIAL"},
+            "2010-05-20": {"status": "COMPLETE"}}
     states = ar._states(tmp_path)
-    assert ar.recordings_released(tmp_path, days, states, ar._published(None, states)) == ["2026-11-15", "2026-11-17", "2026-11-19"]
+    assert ar.recordings_released(tmp_path, days, states, ar._published(None, states)) == ["2010-05-15", "2010-05-17", "2010-05-20"]
 
 
 def test_recordings_of_a_reopened_day_can_be_reclaimed_again(tmp_path):
@@ -472,7 +472,7 @@ def test_recordings_of_a_reopened_day_can_be_reclaimed_again(tmp_path):
     from src.autoslice.manual_lane.adapters import RemoteResult
     from src.autoslice.manual_lane.discover_media import direct_room
 
-    date = "2026-11-15"
+    date = "2010-05-15"
     _days(tmp_path, {date: "COMPLETE"})
     doc = discover.load_ledger(tmp_path)
     doc["days"][date]["segments"] = [{"path": f"{direct_room()}/{date}/late.flv"}]
@@ -502,7 +502,7 @@ def test_a_released_days_videos_go_only_once_115_has_them_and_the_spool_let_go(t
 
     if b"GNU" not in subprocess.run(["stat", "--version"], capture_output=True).stdout or not shutil.which("fuser"):
         pytest.skip("needs GNU stat and fuser (the media host)")
-    date, after = "2026-11-15", "2026-11-16"
+    date, after = "2010-05-15", "2010-05-16"
     direct, arch, spool = (tmp_path / name / "room" for name in ("direct", "archive", "spool"))
     for root in (direct, arch, spool):
         (root / date).mkdir(parents=True)
@@ -555,7 +555,7 @@ def test_a_released_days_videos_go_only_once_115_has_them_and_the_spool_let_go(t
 
 
 def test_a_reviewed_clip_not_online_whose_days_guests_grew_is_run_again_by_a_round_that_does_not_upload(tmp_path):
-    """, publishing paused: the day's reviewed clips were finished for the round, so the ones named before
+    """2010-05-26, publishing paused: the day's reviewed clips were finished for the round, so the ones named before
     安晚awa joined the day's list were never redone.  Only reviewed clips that are not online, not kept back and named
     from the day's record are looked at."""
     for cid in ("named", "named_ok", "by_hand", "online", "kept"):

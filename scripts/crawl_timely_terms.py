@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.autoslice import crawl_degradation
+from src.autoslice.net import crawl_degradation
 from src.autoslice.bilibili_search_router import router_search
 from src.autoslice.profile.channel_profile import load_channel_profile
 from src.autoslice.timely_term_crawler import (

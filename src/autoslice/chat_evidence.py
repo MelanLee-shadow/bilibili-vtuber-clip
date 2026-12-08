@@ -41,26 +41,24 @@ class ReferentGroup:
     entities: tuple[ReferentEntity, ...]
     reason: str = ""
     audio_verify_all_surfaces: bool = False
-    # 方向性 fail-closed：列在此处的 canonical 是组内
+    # 方向性 fail-closed（2009-11-16 kmx 案）：列在此处的 canonical 是组内
     # "默认可信方"——文本已是它、音频又 UNCERTAIN 时保留原文不阻塞；
     # 未列出的（如真实词「乒乓球」）UNCERTAIN 仍阻塞待裁。
     uncertain_keep_canonicals: tuple[str, ...] = ()
-    # 位置门控：非空时该组只在全文本审计的
+    # 位置门控（2009-11-16 彩排「大家/但是」案）：非空时该组只在全文本审计的
     # 指定位置生效（"clip_initial"=片首 cue 且必须在句首），并且完全不进入
     # chat 证据路径——组内是普通高频词，全局匹配会引发裁决风暴。
     positions: tuple[str, ...] = ()
-    # 面级 UNCERTAIN 保留：
+    # 面级 UNCERTAIN 保留（2009-11-19 理论上/留下→李豆沙、苏人→素惹案）：
     # 已知误听面本身可能是真话（「留下来」「理论上」），音频拿不准时保留
     # 原文、绝不阻塞；只有音频确证听到某 canonical 才改写。
     uncertain_keep_surfaces: tuple[str, ...] = ()
-    # 别名组标记：话题图动态组的 surface 全是
+    # 别名组标记（2009-11-19 梦限大 cue31 案）：话题图动态组的 surface 全是
     # 正当别名（海铃/八幡海铃），不含误听面——多槽位命中=一句提了多个角色，
     # 无可改写直接放行；静态组不打此标（母鸡卡类误听面多槽仍歧义熔断）。
     alias_surfaces: bool = False
-    # 语境关联召回：误听面清单永远追不上 ASR
-    # 打散专名的新变体。组内 canonical 语义核字（kmx→熊）在 cue 里以关联词
-    # 出现（坏熊）、且组 canonical 已在本片其他 cue 字面确认时，句首杂段成为
-    # 仲裁候选送音频强裁；UNCERTAIN 一律保留原文不阻塞。
+
+
     association_core_chars: tuple[str, ...] = ()
 
 
@@ -178,5 +176,3 @@ def load_referent_groups(
                 )
             )
     return groups
-
-

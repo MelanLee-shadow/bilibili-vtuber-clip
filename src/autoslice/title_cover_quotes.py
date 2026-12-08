@@ -24,5 +24,3 @@ def check_cover_quotes(lines: list[str], final_srt: str) -> list[dict]:
             }
         )
     return result
-
-

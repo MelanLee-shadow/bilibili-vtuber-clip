@@ -1,6 +1,6 @@
 """What a clip refers to outside itself: found once, kept with the clip, read by every step.
 
-Owner recognising a reference (a work, a person, a circle event, a saying or a meme that is quoted or
+Owner 2010-05-11: recognising a reference (a work, a person, a circle event, a saying or a meme that is quoted or
 adapted) is one capability; it is not done once for the title and again for the text.  The title step already had the
 lookup (circle_context: web search, one model call that writes only what the results say, sources kept); the subtitle
 step, where a misheard name or saying does the damage, had none.
@@ -17,7 +17,7 @@ step, where a misheard name or saying does the damage, had none.
 
 - the news crawler (scripts/crawl_news_events.py, daily) is the other half: its candidate graph is read here before
   anything is searched (graph_context), and the circle references the clips had to look up are offered to it as
-  seeds (`seeds_path`), so what one clip needed is in the graph for the next (owner recognising
+  seeds (`seeds_path`), so what one clip needed is in the graph for the next (owner 2010-05-11: recognising
   references and the news crawler belong together).
 
 Nothing here stops a step: a failed call or search is a status in the record.

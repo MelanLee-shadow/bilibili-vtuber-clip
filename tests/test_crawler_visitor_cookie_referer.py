@@ -14,7 +14,7 @@ import pytest
 from src.autoslice.streamer_dynamics import ALLOWED_HOSTS
 from src.autoslice.timely_term_crawler import BoundedHttpClient, CrawlError
 
-NOW = dt.datetime(2026, 10, 31, 1, 0, tzinfo=dt.timezone.utc)
+NOW = dt.datetime(2010, 4, 12, 1, 0, tzinfo=dt.timezone.utc)
 SPI = "https://api.bilibili.com/x/frontend/finger/spi"
 VIEW = "https://api.bilibili.com/x/web-interface/view?bvid=BV1073290328"
 COOKIE = "buvid3=B3TOKEN-infoc; buvid4=B4TOKEN=="

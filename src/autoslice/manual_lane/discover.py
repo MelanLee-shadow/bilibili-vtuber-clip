@@ -34,14 +34,16 @@ import fcntl
 import hashlib
 import json
 from collections import Counter
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path, PurePosixPath
 from subprocess import TimeoutExpired
 from typing import Any, cast
 
+from ops.recording.recording_continuity import Continuity
 from src.autoslice.danmaku_evidence import SessionDensity
 
 from . import (
@@ -52,7 +54,9 @@ from . import (
     discover_lead_in,
     discover_topics,
     discover_voices,
+    replay_rescue_state,
     short_queue,
+    terminal,
 )
 from .adapters import Adapters, Remote
 from .clip_init import clip_from_entry, create_clip_state, selection_entry
@@ -64,6 +68,7 @@ from .discover_media import (
     Prepared,
     Segment,
     archive_room,
+    direct_room,
     inventory,
     is_date,
     copy_direct,
@@ -103,8 +108,10 @@ from .discover_select import (
     shadow_bursts,
 )
 from .lane_rules import rules
-from .layout import REPO_ROOT, layout
+from .layout import REPO_ROOT, LayoutError, layout
 from .multi_run import say
+from .replay_rescue_config import load_host_config
+from .replay_rescue_config import load_rules as load_rescue_rules
 from .runner import Ctx
 from .state import SCHEMA as STATE_SCHEMA
 from .state import ClipData, ClipState, StateError, utc_now
@@ -154,7 +161,7 @@ def _one_discover_at_a_time(task: Path) -> Iterator[None]:
 
 def mark_recordings_reclaimed(task: Path, date: str) -> None:
     """Before the lane deletes a finished day's recordings (auto_run.reclaim_recordings): the day stays finished, so
-    their going is not taken for a changed day (11-15 and 11-16 were rediscovered as NO_CONTENT)."""
+    their going is not taken for a changed day (2010-05-19: 11-15 and 11-16 were rediscovered as NO_CONTENT)."""
     with _one_discover_at_a_time(task):
         ledger = load_ledger(task)
         day = ledger["days"].get(date, {})
@@ -187,6 +194,36 @@ def resolve_session(task: Path, date: str) -> tuple[SessionConfig, dict[str, str
         source, note = "participants_file", f"参与者取自 {given.name}"
     write_json(day_dir / "session.json", doc)
     return load_session_config(day_dir / "session.json"), {"file": str(day_dir / "session.json"), "source": source, "note": note}
+
+
+def released_seats(task: Path, built: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """cid -> why, of the built clips that gave their seat back (`terminal.seat_end`: it will never be published).  A clip whose
+    own state is gone cannot be judged and keeps its seat."""
+    def state_of(cid: str) -> ClipState | None:
+        path = task / "state" / f"{cid}.json"
+        return ClipState.load(path) if cid and path.is_file() else None
+
+    gone = {}
+    for record in built:
+        cid = str(record["cid"])
+        if (state := state_of(cid)) is not None and (why := terminal.seat_end(state, task / "clips" / cid, state_of=state_of)):
+            gone[cid] = why
+    return gone
+
+
+def reseat_days(days: Mapping[str, Any]) -> list[str]:
+    """The days a given-back seat is refilled on by itself: the newest `auto_recent_dates` of the ledger, none before
+    `auto_not_before` - discover looks at no older day on its own (a first run does not take up the whole history); an older one
+    is named with --date."""
+    cfg = rules("discover")
+    return sorted(d for d in days if d >= str(cfg["auto_not_before"]))[-int(cfg["auto_recent_dates"]):]
+
+
+def seats_to_refill(task: Path, day: Mapping[str, Any]) -> bool:
+    """A day whose clips gave seats back that its last seating did not know of (`selection.policy.released`): it is seated again,
+    a finished day too, from its queued candidates.  A day whose recordings were reclaimed has nothing to read them from."""
+    policy = (day.get("selection") or {}).get("policy") or {}
+    return not day.get("recordings_reclaimed") and released_seats(task, day.get("built", [])) != policy.get("released", {})
 
 
 def _ask_in(directory: Path, name: str, remote_dir: str, adapters: Adapters, *, call: str, purpose: str,
@@ -228,7 +265,8 @@ def _prepare_segment(task: Path, adapters: Adapters, segment: Segment) -> tuple[
     has no speech; a failure is the record's `reason`, never an exception."""
     directory = root_of(task) / segment.date / segment.name
     rec: dict[str, Any] = {"name": segment.name, "path": segment.path, "size": segment.size, "mtime": segment.mtime,
-                           "xml_exists": segment.xml_fp is not None, "stub": False, "source_fp": segment.source_fp}
+                           "xml_exists": segment.xml_fp is not None, "stub": False, "source_fp": segment.source_fp,
+                           **({"rescued": segment.rescued} if segment.rescued else {})}
     try:
         prepared = prepare(adapters.remote, segment, directory, load_prepared(directory))
     except Exception as exc:  # noqa: BLE001 - the per-recording boundary: one recording's failure must not stop the others
@@ -351,11 +389,12 @@ def _topics(date: str, pool: list[dict[str, Any]], day_dir: Path, ask: Callable[
         return {"status": TOPICS_CALL_FAILED, "detail": str(exc)[:400], "groups": []}
 
 
-def _lead_ins(date: str, pool: list[dict[str, Any]], day_dir: Path, ask: Callable[[str], str]) -> dict[str, Any]:
-    """The day's ledger record of the lead-ins (the candidates of `pool` are given theirs in place).  An answer that cannot
-    be read leaves the day without lead-ins and says so; a call the model did not answer is `LEAD_IN_CALL_FAILED`."""
+def _lead_ins(date: str, pool: list[dict[str, Any]], day_dir: Path, ask: Callable[[str], str], usable: set[str]) -> dict[str, Any]:
+    """The day's ledger record of the lead-ins (the candidates of `pool` are given theirs in place), read from the `usable`
+    recordings only.  An answer that cannot be read leaves the day without lead-ins and says so; a call the model did not
+    answer is `LEAD_IN_CALL_FAILED`."""
     try:
-        return {"status": "OK", "leads": discover_lead_in.assign(pool, day_dir, ask, _cues)["leads"]}
+        return {"status": "OK", "leads": discover_lead_in.assign(pool, day_dir, ask, _cues, usable)["leads"]}
     except discover_lead_in.LeadInError as exc:
         say(f"[{date}] 往前接前因的回答不能用，当天不接：{str(exc)[:120]}")
         return {"status": "UNUSABLE_ANSWER", "detail": str(exc)[:300], "leads": []}
@@ -363,14 +402,23 @@ def _lead_ins(date: str, pool: list[dict[str, Any]], day_dir: Path, ask: Callabl
         return {"status": LEAD_IN_CALL_FAILED, "detail": str(exc)[:400], "leads": []}
 
 
-def _process_day(task: Path, adapters: Adapters, inv: DayInventory, day: dict[str, Any], selector: Selector | None) -> list[dict[str, str]]:
-    """One day's four phases; updates `day` (its ledger entry) and returns the failures."""
+def _process_day(task: Path, adapters: Adapters, inv: DayInventory, day: dict[str, Any], selector: Selector | None,
+                 closed: Mapping[str, Continuity] | None = None) -> list[dict[str, str]]:
+    """One day's four phases; updates `day` (its ledger entry) and returns the failures.  A recording the recorder stitched
+    from fragments (`closed`: its verdict, docs/pipeline/10-source-recording.md) is no source: its media offsets are not
+    wall-clock offsets, so it is recorded and left out of the preparation, the recall, the seats and the clips."""
     date = inv.date
     session, session_note = resolve_session(task, date)
     day["session"] = session_note
-    content = [s for s in inv.segments if not s.stub]
-    stubs = [{"name": s.name, "path": s.path, "size": s.size, "mtime": s.mtime, "xml_exists": s.xml_fp is not None,
-              "stub": True, "status": "STUB_SKIPPED"} for s in inv.segments if s.stub]
+    verdicts = closed or {}
+    fragments = [s for s in inv.segments if not s.stub and (v := verdicts.get(s.name)) is not None and v.fragmented]
+    content = [s for s in inv.segments if not s.stub and s not in fragments]
+    skipped = [{"name": s.name, "path": s.path, "size": s.size, "mtime": s.mtime, "xml_exists": s.xml_fp is not None,
+                "stub": True, "status": "STUB_SKIPPED", **({"rescued": s.rescued} if s.rescued else {})} for s in inv.segments if s.stub]
+    skipped += [{"name": s.name, "path": s.path, "size": s.size, "mtime": s.mtime, "xml_exists": s.xml_fp is not None,
+               "stub": False, "status": discover_coverage.FRAGMENTED_SKIPPED, "continuity": verdicts[s.name].record(),
+                **({"rescued": s.rescued} if s.rescued else {})}
+              for s in fragments]
     with ThreadPoolExecutor(max_workers=max(1, len(content)), thread_name_prefix="lane-discover") as pool:
         prepared = list(pool.map(lambda s: _prepare_segment(task, adapters, s), content))
         # the day's own danmaku density, over every recording of it that is prepared (20-selection.md 链路 2)
@@ -415,7 +463,7 @@ def _process_day(task: Path, adapters: Adapters, inv: DayInventory, day: dict[st
         say(f"[{date} {rec['name']}] {rec['status']}" + (f" 候选 {len(entries)}" if entries else "")
             + (f"；弹幕突发区 {len(bursts)} 个，" + (f"{silent_n} 个没交代，记失败" if silent_n else "都有交代")
                if bursts else ""))
-    day["segments"] = sorted([rec for rec, _ in done] + stubs, key=lambda r: r["name"])
+    day["segments"] = sorted([rec for rec, _ in done] + skipped, key=lambda r: r["name"])
     pool_entries = [e for _, entries in done for e in entries]
     beat_funnel = {}
     if any("beats_found" in rec for rec, _ in done):
@@ -431,7 +479,7 @@ def _process_day(task: Path, adapters: Adapters, inv: DayInventory, day: dict[st
         # a candidate that cannot be followed is given the lines before it; the evening's candidates on the same matter
         # take one seat; either becomes one clip.  A call the model did not answer: nothing is seated this round.
         for key, call, purpose, run, failed in (
-                ("lead_ins", "lead-ins", discover_lead_in.PURPOSE, _lead_ins, LEAD_IN_CALL_FAILED),
+                ("lead_ins", "lead-ins", discover_lead_in.PURPOSE, partial(_lead_ins, usable={s.name for s in content}), LEAD_IN_CALL_FAILED),
                 ("topics", "topics", discover_topics.PURPOSE, _topics, TOPICS_CALL_FAILED)):
             ask = _ask_in(root_of(task) / date, date, f"{layout().session_root(date)}/discover", adapters, call=call, purpose=purpose)
             day[key] = run(date, pool_entries, root_of(task) / date, ask)
@@ -441,7 +489,8 @@ def _process_day(task: Path, adapters: Adapters, inv: DayInventory, day: dict[st
                 day["built"] = list(built.values())
                 day["status"] = PARTIAL
                 return failures + settled
-    already = list(built.values())
+    released = released_seats(task, list(built.values()))
+    already = [dict(b, released=released[b["cid"]]) if b["cid"] in released else b for b in built.values()]
     seating = seat_day(date, pool_entries, already)
     for entry in seating.seated:
         try:
@@ -480,8 +529,10 @@ class Report:
         return 1 if self.failures and self.succeeded == 0 else 0
 
 
-def discover(*, task: Path, adapters: Adapters, dates: Sequence[str] | None = None, selector: Selector | None = None) -> Report:
-    """Run discovery over `dates`, or over the days that are recorded and not yet done (see the module docstring)."""
+def discover(*, task: Path, adapters: Adapters, dates: Sequence[str] | None = None, selector: Selector | None = None,
+             rescue_now: bool = False) -> Report:
+    """Run discovery over `dates`, or over the days that are recorded and not yet done (see the module docstring).  `rescue_now` with `dates`:
+    the recording-gap rescue of those days is started now, by hand - the one manual trigger of what a round does by itself."""
     report = Report()
     remote = adapters.remote
     with _one_discover_at_a_time(task):
@@ -490,15 +541,21 @@ def discover(*, task: Path, adapters: Adapters, dates: Sequence[str] | None = No
         watched = {d for d, day in ledger["days"].items()
                    if any(gap.get("status") != "FILLED"
                           for gap in day.get("recording_coverage", {}).get("gaps", []))}
+        # a finished day whose clips gave seats back is seated again, from its queued candidates (seats_to_refill)
+        reseating = {d for d in reseat_days(ledger["days"])
+                     if ledger["days"][d].get("status") in FINISHED and seats_to_refill(task, ledger["days"][d])}
         completed = [d for d, day in ledger["days"].items()
                      if day.get("status") == COMPLETE and d not in watched and (not dates or d not in dates)]
         if (copied := copy_direct(remote, completed)) is not None and copied["status"] != "OK":
-            report.failures.append({"date": "", "segment": "", "code": "DIRECT_COPY_FAILED", "detail": copied["detail"]})
+            report.failures.append({"date": "", "segment": "", "code": copied["status"] if copied["status"] in ("RESCUE_ORPHAN_REMOVED",)
+                                    else "RESCUED_PIECE_NOT_ARCHIVED" if copied["status"] == "RESCUED_KEPT" else "DIRECT_COPY_FAILED",
+                                    "detail": copied["detail"]})
         known, now, recorded = list_dates(remote)
         try:
-            windows = discover_coverage.stream_windows(remote)
+            events = discover_coverage.recorder_events(remote)
+            windows, closed = discover_coverage.stream_windows(events), discover_coverage.file_continuity(events)
         except (DiscoverError, OSError, TimeoutExpired):
-            windows = []  # this optional evidence is only used by the gap report
+            windows, closed = [], None  # the windows are only used by the gap report; no verdicts: every recording as it was
         recent_count = int(cfg["auto_recent_dates"])
         earliest = str(cfg["auto_not_before"])
         settle_minutes, lone_hours = float(cfg["settle_minutes"]), float(cfg["lone_danmaku_hours"])
@@ -509,11 +566,11 @@ def discover(*, task: Path, adapters: Adapters, dates: Sequence[str] | None = No
                 report.deferred.append({"date": "", "reason": "NO_RECORDINGS_YET", "detail": f"{archive_room()} does not exist yet: nothing has been recorded for this room"})
             recent = [d for d in known if d >= earliest][-recent_count:]
             # a stream with no recording at all: a day the ledger has is not one (its recordings were found before;
-            # a listing without it says nothing about it:, 11-15 and 11-18 were reopened from the 115 copies)
+            # a listing without it says nothing about it: 2010-06-03, 11-15 and 11-18 were reopened from the 115 copies)
             event_only = sorted({w.date for w in windows if w.end is not None and now - w.end > settle_minutes * 60
                                  and w.date not in known and w.date not in ledger["days"]
                                  and w.date >= earliest})[-recent_count:]
-            wanted = sorted(set(recent + event_only) | watched)
+            wanted = sorted(set(recent + event_only) | watched | reseating)
         for date in wanted:
             if not is_date(date):
                 raise DiscoverError("BAD_DATE", f"{date!r} is not YYYY-MM-DD")
@@ -524,8 +581,10 @@ def discover(*, task: Path, adapters: Adapters, dates: Sequence[str] | None = No
             has_new = any(s.name not in old or s.size != old[s.name]["size"]
                           or (s.path == old[s.name]["path"] and s.mtime != old[s.name]["mtime"])
                           for s in inv.segments)
-            unchanged = (reclaimed and not has_new) or (before.get("status") in FINISHED and not has_new
-                                                       and inv.same_recordings(before.get("segments", [])))
+            reseat = before.get("status") in FINISHED and (date in reseating or (bool(dates) and seats_to_refill(task, before)))
+            unchanged = ((reclaimed and not has_new) or (before.get("status") in FINISHED and not has_new
+                                                         and inv.same_recordings(before.get("segments", [])))
+                         ) and not (reseat and inv.segments)
             day_dir = root_of(task) / date
             notes: list[str] = []
             day_windows = [w for w in windows if w.date == date]
@@ -539,7 +598,7 @@ def discover(*, task: Path, adapters: Adapters, dates: Sequence[str] | None = No
                               any(w.end is not None and inv.now - w.end > settle_minutes * 60
                                   for w in day_windows))
             if (unchanged and (not dates or not inv.segments)) or (not inv.exists and date in watched and not has_new):
-                if _save_gaps(remote, day_dir, cast(discover_coverage.GapLedgerDay, before), inv, day_windows, notes):
+                if _save_gaps(remote, day_dir, cast(discover_coverage.GapLedgerDay, before), inv, day_windows, notes, closed):
                     write_json(ledger_path(task), ledger)
                 continue  # check evidence and waivers without reopening production
             if event_only_day:
@@ -563,7 +622,7 @@ def discover(*, task: Path, adapters: Adapters, dates: Sequence[str] | None = No
                         continue
                 day = dict(before, date=date, explicit=bool(dates), settled=settled)
                 try:
-                    failures = _process_day(task, adapters, inv, day, selector)
+                    failures = _process_day(task, adapters, inv, day, selector, closed)
                 except DiscoverError as exc:        # the day's own configuration: the other days go on
                     report.failures.append({"date": date, "segment": "", **_failure(exc)})
                     continue
@@ -579,13 +638,14 @@ def discover(*, task: Path, adapters: Adapters, dates: Sequence[str] | None = No
                     if prior and "audio_duration_seconds" in prior and prior["source_fp"] == row.get("source_fp"):
                         row["audio_duration_seconds"] = prior["audio_duration_seconds"]
             if settled or event_only_day:
-                _save_gaps(remote, day_dir, cast(discover_coverage.GapLedgerDay, day), inv, day_windows, notes)
+                _save_gaps(remote, day_dir, cast(discover_coverage.GapLedgerDay, day), inv, day_windows, notes, closed)
             day["updated_at"] = utc_now()
             ledger["days"][date] = day
             write_json(ledger_path(task), ledger)
             report.days.append(_summary(day))
             report.attempted += sum(1 for s in day["segments"] if not s["stub"])
             report.succeeded += sum(1 for s in day["segments"] if s["status"] == "SELECTED")
+        report.failures += _rescue_open_gaps(task, remote, ledger, windows, now, force=set(dates or ()) if rescue_now else set())
         # must-cut clips the boundary step left under the minimum, of any day: grouped into compilations once the day's cuts
         # are known (short_queue; a finished day is not processed again above, so its queue is looked at here)
         for date, day in ledger["days"].items():
@@ -598,15 +658,50 @@ def discover(*, task: Path, adapters: Adapters, dates: Sequence[str] | None = No
     return report
 
 
+def _rescue_open_gaps(task: Path, remote: Remote, ledger: dict[str, Any], windows: Sequence[discover_coverage.StreamWindow],
+                      now: float, force: Collection[str] = ()) -> list[dict[str, str]]:
+    """Hand every day's OPEN gaps to the automatic rescue (replay_rescue_state.advance_days: merge from other recording copies, else the
+    official replay; nothing while the room is live; a day whose rescue raises is one failure and the other days and the round go on).
+    What it learns goes into the ledger (`day["replay_rescue"]`) for the gap event."""
+    try:
+        protected = {"the direct recordings root": layout().recordings_direct_root,
+                     "the recordings archive root": str(PurePosixPath(layout().archive_room_dir).parent)}
+        config, rules_ = load_host_config(protected={k: v for k, v in protected.items() if v}), load_rescue_rules()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, LayoutError) as exc:      # whatever shape the block has: one failure, the round goes on
+        return [{"date": "", "segment": "", "code": "REPLAY_RESCUE_CONFIG_INVALID", "detail": str(exc)[:300]}]
+    landing = direct_room()
+    changed, failures = replay_rescue_state.advance_days(
+        ledger["days"], day_dir=lambda date: root_of(task) / date, windows=windows, remote=remote, config=config, rules=rules_,
+        room=str(layout().room_id), landing_dir=lambda date: f"{landing}/{date}" if landing else "",
+        work_dir=lambda date: f"{layout().work_root}/replay-rescue/{date}", now=now, force=force)
+    if changed:
+        write_json(ledger_path(task), ledger)
+    return failures
+
+
 def _save_gaps(remote: Remote, day_dir: Path, day: discover_coverage.GapLedgerDay, inv: DayInventory,
-               windows: Sequence[discover_coverage.StreamWindow], notes: list[str]) -> bool:
+               windows: Sequence[discover_coverage.StreamWindow], notes: list[str],
+               closed: Mapping[str, Continuity] | None = None) -> bool:
     previous = day.get("recording_coverage")
     rows = day.get("reclaimed_segments", []) + day["segments"]
-    if note := discover_coverage.measure_audio(remote, inv.date, rows):
+    if closed is None:
+        notes.append(discover_coverage.CONTINUITY_UNCHECKED)
+    else:
+        discover_coverage.annotate(rows, closed)
+    if note := discover_coverage.measure_audio(remote, inv.date, [r for r in rows if not discover_coverage.is_fragmented(r)]):
         notes.append(note)
     writes = {segment.name: max(float(segment.mtime), float(segment.xml_mtime or 0)) for segment in inv.segments}
-    evidence = discover_coverage.audio_evidence(rows, writes)
+    try:
+        prefixes = discover_coverage.reviewed_prefixes(day_dir)
+    except DiscoverError as exc:
+        prefixes = {}
+        notes.append(str(exc))
+    if stray := sorted(set(prefixes) - {r["name"] for r in rows if discover_coverage.is_fragmented(r)}):
+        notes.append(f"{discover_coverage.CONTINUITY_FILE} 登记了不是片段化的录像，不起作用：" + "、".join(stray))
+    evidence = discover_coverage.audio_evidence(rows, writes, prefixes)
     coverage = discover_coverage.assess(day_dir, evidence, windows, previous["gaps"] if previous else [], notes)
+    if fragmented := discover_coverage.fragmented_sources(cast(Mapping[str, Any], day)):
+        coverage["fragmented"] = fragmented
     day["recording_coverage"] = coverage
     return coverage != previous
 
@@ -636,8 +731,12 @@ def ledger_lines(task: Path) -> list[str]:
         lines.append(f"{date} {s['status']} 录像 {s['recordings']}（空壳 {s['stubs']}、无人声 {s['silent']}、已选片 {s['selected']}、失败 {s['failed']}） "
                      f"候选 {s['candidates']} 入选 {s['seated']} 落选 {s['rejected']} 已建片 {s['built']}  {days[date]['session']['note']}")
         coverage = days[date].get("recording_coverage", {})
-        lines += [f"    {discover_coverage.gap_line(gap)}" for gap in coverage.get("gaps", [])
-                  if gap.get("status") not in ("WAIVED", "FILLED") and not gap.get("waived_reason")]
+        for gap in coverage.get("gaps", []):
+            if gap.get("status") not in ("WAIVED", "FILLED") and not gap.get("waived_reason"):
+                lines.append(f"    {discover_coverage.gap_line(gap)}")
+                if "replay_rescue" in days[date]:
+                    lines.append(f"      官方回放：{replay_rescue_state.replay_text(days[date], gap)}")
+        lines += [f"    {discover_coverage.fragment_line(source)}" for source in coverage.get("fragmented", [])]
         lines += [f"    {note}" for note in coverage.get("notes", [])]
         lines += [f"    {r['name']} {r['status']} {r['prepare' if r['status'].startswith('PREPARE') else 'select']['code']}"
                   for r in days[date]["segments"] if r["status"].endswith("_FAILED")]
@@ -647,8 +746,10 @@ def ledger_lines(task: Path) -> list[str]:
         lines += [f"    落选 {r.get('cid')} {r.get('reason')}" + (f"：{str(r['detail'])[:80]}" if r.get("detail") else "")
                   for r in days[date]["selection"]["rejected"]]         # why, without opening the ledger (goldfish 4)
         lines += short_queue.lines(days[date])
-        if (policy := days[date]["selection"].get("policy") or {}).get("must_cut") is not None:
-            # a must-cut draw that takes no seat (the channel's collab) has no daily cap: its number is said (T5,)
+        policy = days[date]["selection"].get("policy") or {}
+        lines += [f"    让出席位 {cid}：{why}（不会发布，席位回到当天排队的候选）" for cid, why in policy.get("released", {}).items()]
+        if policy.get("must_cut") is not None:
+            # a must-cut draw that takes no seat (the channel's collab) has no daily cap: its number is said (T5, 2010-05-27)
             lines.append(f"    必切：不占席 {policy['must_cut']} 条，占席 {policy.get('must_cut_seated', 0)} 条；主人标记 {policy.get('owner_marked', 0)} 条")
         for kind in CLUE_KINDS:
             lines += _clue_lines(days[date], kind)

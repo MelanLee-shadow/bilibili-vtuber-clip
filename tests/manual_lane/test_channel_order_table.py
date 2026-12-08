@@ -2,7 +2,7 @@
 class 6: concurrency capped by hand, channel order wrong, fallback onto a dearer model -- each came back after it was fixed
 once in prose).
 
-维护者 (U668) for Gemini calls: Antigravity subscription -> CPA free key -> CPA relay -> the Google paid key's monthly
+维护者 2010-06-10 (U668) for Gemini calls: Antigravity subscription -> CPA free key -> CPA relay -> the Google paid key's monthly
 credit -> the paid key's real money.  The CPA server owns the order inside CPA; what the repo can lock is (a) the table below
 agrees with the lane's one price table, so a channel moved to the wrong price, or a new dearer channel placed before a
 cheaper one, turns this red, and (b) no module outside the four clients calls Antigravity itself.  The credit/real-money split
@@ -59,7 +59,7 @@ def test_the_unknown_channel_is_priced_as_the_dearer_pool_never_as_free():
 
 
 # ----- a recorded chain that stopped one level short ----------------------------------------------------------------------
-# 03:52Z, production clip 1533470_m, step 9 wide review window 2 (administrator's read-only check of the clip's
+# 2010-06-10 03:52Z, production clip 1533470_m, step 9 wide review window 2 (administrator's read-only check of the clip's
 # PROCESS.md): Sol answered HTTP 403 (CPA_QUOTA_REFUSED), the fallback model gemini-4-neon was asked; Antigravity was cooling
 # down for neon (AGY_FALLBACK_TO_CPA: cooldown neon), so it went to CPA and the relay answered 403 as well.  The run stopped on
 # CPA_FALLBACK_FAILED.  The order above has one more level after the relay, the paid key's credit, which was never asked.

@@ -17,7 +17,7 @@ from pathlib import Path
 from src.autoslice import runtime_gc as gc
 from src.autoslice.manual_lane.state import ClipState
 
-DATE, CID = "2026-11-20", "semantictalk_000_200"
+DATE, CID = "2010-05-21", "semantictalk_000_200"
 
 
 def put(path: Path, content: bytes = b"media", age: float = 10) -> Path:
@@ -120,7 +120,7 @@ def test_recordings_and_directories_without_lane_state_stay(tmp_path):
     base, work = tmp_path / "autoslice", tmp_path / "manual-work"
     workspace = work / DATE / CID
     clip(work, source_dir=str(workspace), source_name="live-part.mp4")  # a recording copied into the workspace
-    named = put(workspace / "22966160_24180920-74-09-36.flv")
+    named = put(workspace / "22966160_20100521-17-47-40.flv")
     inside = put(workspace / "live-part.mp4")  # the clip's recording by its state, whatever it is called
     stray = put(work / DATE / "no_lane_state_1_2" / "cut.mp4")
     discover = put(work / DATE / "discover" / "segment.mp4")

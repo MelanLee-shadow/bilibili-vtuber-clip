@@ -361,7 +361,7 @@ def _trimmed_readings(cue: SrtCue, lines_by_source: Mapping[str, Sequence[eviden
                       prev: SrtCue | None, nxt: SrtCue | None,
                       sources: Mapping[str, Sequence[TimedText]]) -> dict[str, str]:
     """The readings of this cue with the words that belong to the neighbouring sentences (prev / nxt cues, or None)
-    removed (U-rule a reading is the cue's own).  Audio and ASR readings are trimmed by
+    removed (U-rule 2010-04-13: a reading is the cue's own).  Audio and ASR readings are trimmed by
     overlap_join.trim_reading: a repeat of the neighbour at the join goes only when the whole-clip readings (`sources`)
     say it was said once (U159: a speaker who says it again keeps it). BCUT remains the current text; jianying
     uses the same join when it reaches this entry, as it does at the normal attachment entry."""

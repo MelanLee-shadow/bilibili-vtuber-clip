@@ -8,8 +8,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "ops" / "recording" / "record_health_audit.py"
-NOW = 1_788_393_600.0  # T00:00:00Z
-RELATIVE = "2026-09-02/22966160_20260902-23-59-00.flv"
+NOW = 1_788_393_600.0  # 2010-01-28T00:00:00Z
+RELATIVE = "2010-01-27/22966160_20100127-23-59-00.flv"
 
 
 def test_local_capture_health_reports_archive_backlog_without_cloud_probe(tmp_path: Path) -> None:
@@ -56,6 +56,7 @@ def _write_ledgers(
     webhook: dict[str, object] | None = None,
     finalized: dict[str, object] | None = None,
     dispositions: dict[str, object] | None = None,
+    status_extra: dict[str, object] | None = None,
 ) -> tuple[Path, Path]:
     status = tmp_path / "status.json"
     state = tmp_path / "adapter-state.json"
@@ -70,6 +71,7 @@ def _write_ledgers(
                 "recording": recording,
                 "error": None,
                 "finalize_errors": [],
+                **(status_extra or {}),
             }
         ),
         encoding="utf-8",
@@ -165,7 +167,7 @@ def test_health_audit_fails_unresolved_closed_and_open_recording_mismatch(
     assert result.returncode == 1
     assert "OPEN source is not currently recording" in " ".join(payload["unresolved"])
 
-    second = "2026-09-02/22966160_20260902-23-58-00.flv"
+    second = "2010-01-27/22966160_20100127-23-58-00.flv"
     status, state = _write_ledgers(
         tmp_path,
         recording=True,
@@ -200,7 +202,7 @@ def test_health_audit_accepts_typed_connection_stub_disposition(tmp_path: Path) 
 def test_health_audit_allows_only_same_session_closed_pending_while_recording(
     tmp_path: Path,
 ) -> None:
-    open_relative = "2026-09-02/22966160_20260902-23-58-00.flv"
+    open_relative = "2010-01-27/22966160_20100127-23-58-00.flv"
     session_id = "active-session"
     status, state = _write_ledgers(
         tmp_path,
@@ -251,3 +253,56 @@ def test_health_audit_uses_action_for_truncated_disposition(tmp_path: Path) -> N
 
     assert result.returncode == 0
     assert json.loads(result.stdout)["status"] == "PASS"
+
+
+# ----- a recording the recorder stitched from fragments (ops/recording/recording_continuity.py) -------------------------
+
+def _closed_row(duration: float, opened: str, closed: str) -> dict[str, object]:
+    return {"status": "CLOSED", "file_size": 1, "duration": duration, "file_open_time": opened, "file_close_time": closed,
+            "session_id": "s", "opening_event_id": "o", "closing_event_id": "c"}
+
+
+def test_health_audit_reports_a_fragmented_closed_file_without_making_the_recorder_unhealthy(tmp_path: Path) -> None:
+    """The three slow-stream files of 12-05 kept 11-18% of their wall-clock span; they are whole files, so the recorder is
+    healthy, but their stretches are not recorded: the audit names them for the monitor."""
+    slow = "2010-01-27/22966160_20100127-18-47-02.flv"
+    whole = "2010-01-27/22966160_20100127-22-30-07.flv"
+    status, state = _write_ledgers(tmp_path, webhook={
+        slow: _closed_row(55.0, "2010-01-27T22:00:07.465+08:00", "2010-01-27T22:08:22.769+08:00"),
+        whole: _closed_row(1804.2, "2010-01-27T22:30:07.000+08:00", "2010-01-27T23:00:11.000+08:00")},
+        finalized={slow: {"source_size": 1}, whole: {"source_size": 1}})
+    payload = json.loads(_run(status, state).stdout)
+    assert payload["healthy"] is True
+    assert payload["fragmented_recordings"] == [{"relative_path": slow, "ratio": 0.111, "duration_seconds": 55.0,
+                                                 "wall_seconds": 495.304}]
+
+
+def test_health_audit_output_is_unchanged_when_no_closed_file_is_fragmented(tmp_path: Path) -> None:
+    status, state = _write_ledgers(tmp_path, webhook={
+        RELATIVE: _closed_row(1804.2, "2010-01-27T23:30:00.000+08:00", "2010-01-28T00:00:04.000+08:00")},
+        finalized={RELATIVE: {"source_size": 1}})
+    payload = json.loads(_run(status, state).stdout)
+    assert "fragmented_recordings" not in payload and payload["healthy"] is True
+    status, state = _write_ledgers(tmp_path, webhook={RELATIVE: {"status": "CLOSED", "file_size": 1}},
+                                   finalized={RELATIVE: {"source_size": 1}})
+    assert "fragmented_recordings" not in json.loads(_run(status, state).stdout)       # no close evidence: unknown, not named
+
+
+def test_health_audit_finds_the_file_being_written_from_the_recorders_own_ratio(tmp_path: Path) -> None:
+    """A slow stream is found while its file is still open (the adapter writes the recorder's `durationRatio` into
+    status.json): the same definition as for a closed file, asked with the media the ratio says it has by now."""
+    opened = "2010-01-27T23:40:00+00:00"                                              # open for 1200 s at NOW
+    open_row = {"status": "OPEN", "session_id": "active-session", "file_open_time": opened}
+    for ratio, expected in ((0.12, True), (1.0, False), (0.97, False), (None, False), ("x", False)):
+        status, state = _write_ledgers(tmp_path, recording=True, webhook={RELATIVE: open_row},
+                                       status_extra={"recording_duration_ratio": ratio})
+        payload = json.loads(_run(status, state).stdout)
+        assert payload["healthy"] is True
+        assert ("fragmented_recordings" in payload) is expected, ratio
+    status, state = _write_ledgers(tmp_path, recording=True, webhook={RELATIVE: open_row},
+                                   status_extra={"recording_duration_ratio": 0.12})
+    assert json.loads(_run(status, state).stdout)["fragmented_recordings"] == [
+        {"relative_path": RELATIVE, "open": True, "ratio": 0.12, "duration_seconds": 144.0, "wall_seconds": 1200.0}]
+    status, state = _write_ledgers(tmp_path, recording=False, webhook={RELATIVE: {"status": "CLOSED", "file_size": 1}},
+                                   status_extra={"recording_duration_ratio": 0.12})
+    assert "fragmented_recordings" not in json.loads(_run(status, state).stdout)        # not recording: no live verdict

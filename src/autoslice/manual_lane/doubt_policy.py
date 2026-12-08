@@ -424,6 +424,17 @@ def decide(row: CpaAnswer | None, current: str, *, maintained: bool) -> Decision
 
 
 
+SETTLE_RULE = ("定字与改判是同一条规则（第 3 步、复审、宽窗仲裁都按它）：按全片上下文和主播惯用说法取最可能的读法，"
+               "有听音证据且通顺即定，不因是现稿就留，也不因多几家识别器写法一致就换。第 3 步已按语境定下的字，"
+               "复审和仲裁要改它，必须指出它在语境里错在哪（讲不通，或与前后文、听音证据矛盾）；别的读法也讲得通、"
+               "或有几家识别器写成那样，都不是错处，识别器常共有同一个高频词偏置，一致不等于对。"
+               "没有指出错处就保持原字，并按原字的语境依据判高把握；指出了错处、而听音证据支持的读法通顺，就按它改定，"
+               "剩下只是断句、标点或语气词的差别不留 hold。"
+               "疑点能否维持另算：单家（同一流水线多遍、同一厂家多窗都只算一家）不能维持疑点，只能提出。")
+
+
+
+
 
 HOLD_RULE = ("定不下且影响意思（常规不放行情况）：结合全片证据和已选写法后，剩余的不确定性仍定不下"
              "（confidence 为「低」，或没有可用的写法），并且它会改变观众理解的句意"
@@ -434,8 +445,9 @@ HOLD_RULE = ("定不下且影响意思（常规不放行情况）：结合全片
              "（频道主：发音近似的专名写法都可以接受），按写法表的写法采用。"
              "同音不同写法是写法疑点，音频无法区分：按知识图和写法表（含出处）、念读原文及全片上下文定。"
              "读音不同的多遍专名分歧须经音频见证裁决；无有效听写或未明确裁决时继续 hold。"
-             "复审结合全片判为定不下且影响意思的，同一流水线多遍、同一厂家多窗都只算一家，"
-             "只有两家不同厂家的听音来源写法一致（标点、空白、全半角、语气词不计）才放行。"
+             f"{SETTLE_RULE}"
+             "复审判为定不下且影响意思的，除非复审或仲裁结合语境重判为定得下，否则要两家以上不同厂家的听音来源"
+             "都写成选定写法（标点、空白、全半角、语气词不计）才算已定；这只放行，不是改字的依据。"
              "其余疑点（包括低把握但不影响意思的）按选定的写法直接采用。")
 # A review's own verdict on a row (_apply_doubt_decisions, _add_review_holds); "复审改写" is a rewrite, not a verdict.
 REVIEW_VERDICT = ("复审最终判断：", "复审：")
@@ -447,15 +459,17 @@ def is_hold(doubt: DecisionView) -> bool:
 
     A wording that at least two of the step's independent runs wrote (`runs_same`, playbook_vote) is decided, whatever
     confidence the writing run stated: on the clips with the owner's final text the stated confidence alone held 24 of 82
-    clips and the held sentence was wrong in 9; with no two runs agreeing as well it held 4, wrong in 3 (
+    clips and the held sentence was wrong in 9; with no two runs agreeing as well it held 4, wrong in 3 (2010-05-11,
     calib.py; the owner on three sentences held by the old rule: all three were fine).  A sentence with no wording at
     all (UNRESOLVED) and a row that carries no count (one run, an import, the review's own hold) are held as before.
 
     The count never overrules the review: once the review, with the whole clip, judges a row low confidence and
-    meaning-changing (REVIEW_VERDICT), runs of one pipeline and windows of one vendor are one source, and only two
-    vendors writing exactly the chosen wording (`agreeing_vendors`) release it (REQUIREMENTS §6; 0_290910_trim d065:
-    three runs, all from one Gemini listening, had released it).  Otherwise it stays held for step 9's wide-window
-    arbitration (other vendors' ASR in front of a focused review)."""
+    meaning-changing (REVIEW_VERDICT), runs of one pipeline and windows of one vendor are one source, and only listening
+    from two vendors that wrote exactly the chosen wording (`agreeing_vendors`) counts as evidence for it (0_290910_trim
+    d065: three runs, all from one Gemini listening, had released it).  That only releases a hold on the wording
+    already chosen; it is never a reason to change a wording (SETTLE_RULE: changing a settled reading needs the error
+    pointed out in context).  Otherwise it stays held for step 9's wide-window arbitration (other vendors' ASR in front of
+    a focused review, which settles by SETTLE_RULE)."""
     from . import spelling_doubts
 
     if spelling_doubts.vote_needs_audio(doubt):
@@ -534,7 +548,7 @@ def is_concatenation(final_text: str, candidate_texts: Sequence[str]) -> bool:
 
 def overruled_review_lines(doubts: Sequence[Mapping[str, object]], held: Sequence[object]) -> list[str]:
     """The reviewer's own text may say "not released" for a doubt it judged low confidence and meaning-changing that
-    HOLD_RULE (is_hold) still counts as decided (two vendors wrote the same wording): one line per such doubt, so the
+    HOLD_RULE (is_hold) still counts as decided (two vendors' listening supports the chosen wording): one line per such doubt, so the
     report says plainly that the clip was not held for it and why."""
     out = []
     for d in doubts:
@@ -543,6 +557,6 @@ def overruled_review_lines(doubts: Sequence[Mapping[str, object]], held: Sequenc
             continue
         vendors = "、".join(sorted(agreeing_vendors(cast(DecisionView, d))))
         out.append(f"- 复审判 {d['id']} 低把握且影响意思，但不拦：不同厂家的听音来源（{vendors}）写法一致"
-                   f"（「{d.get('final_text')}」），按拦截规则（is_hold：两家不同厂家一致即定）算已定；复审正文里的"
+                   f"（「{d.get('final_text')}」），按拦截规则（is_hold：两家以上不同厂家的听音支持选定写法）算已定；复审正文里的"
                    "“不放行”对这一句不生效")
     return out

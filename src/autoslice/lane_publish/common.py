@@ -143,6 +143,7 @@ class Publish:
 POLICY_FIELDS = ("tid", "copyright", "source")
 
 
+# 对应要求编号 U186、U474（新稿类型未声明即 copyright 3、不投自制），文字见 docs/pipeline/90-publish.md 本步要求。
 def archive_policy_problem(policy: object) -> str | None:
     """Why `policy` ({tid, copyright, source}) is not one a new BV of ours is posted with, or None.  3 = no declared type,
     which has no source; 2 = repost, which names one.  1 (自制) is never ours to claim."""

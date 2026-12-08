@@ -1,6 +1,6 @@
 """Noun settlement: a noun nobody could hear clearly is settled once for the whole clip, by the same machinery as the pronouns.
 
-维护者: the agent making the subtitles notes "this is a name, I am not sure of it", the later agents ask the same,
+维护者 2010-06-09: the agent making the subtitles notes "this is a name, I am not sure of it", the later agents ask the same,
 the questions are summed up and everything is settled together at the end; heard-unclearly nouns and doubts take the same
 road as the pronouns (docs/pipeline/45-entity-settle.md).  So here, after the pronouns and before the writing table:
 
@@ -9,7 +9,7 @@ road as the pronouns (docs/pipeline/45-entity-settle.md).  So here, after the pr
    twice is one object; its places are found by exact search in subs/final.srt.
 2. each place is hidden as `〔n001〕` (entity_pronoun.mask); the model (purpose entity-settle, prompts/entity_noun.md)
    only says what it is: a graph node, a named thing for code to look up, not a noun, unknown.  It writes no spelling.
-3. code decides the spelling from a source (administrator).  Alone enough: the accepted graph, an observed fact, the
+3. code decides the spelling from a source (administrator 2010-06-09).  Alone enough: the accepted graph, an observed fact, the
    clip's own text (an SC's words, a record she reads aloud, text seen on the screen), a free-source search whose quote stands
    letter for letter in a row with an openable link (entity_lookup.rows_of).  Only corroboration: the recorded chat (viewers
    misspell names): it adds weight to a source that already holds and settles nothing alone.  A spelling must sound like the
@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from src.autoslice.knowledge_graph import NODE_KINDS, Graph, Node
+from src.autoslice.knowledge.knowledge_graph import NODE_KINDS, Graph, Node
 
 from . import entity_lookup, knowledge_observe, name_match, noun_common, persona_observe, text_overlap, writing_canon
 from . import entity_pronoun as ep
@@ -296,7 +296,7 @@ def clip_texts(clip_dir: Path) -> ClipTexts:
     for row in _read_json(clip_dir / "danmaku/lines.json") or []:
         text = " ".join(str(row.get("text") or "").split())
         sender = " ".join(str(row.get("sender") or "").split()) if row.get("type") == "sc" else ""
-        if sender:      # 0_290910: 「谢谢叹七的SC」 thanks the SC sent as 叹十七 (noun measurement)
+        if sender:      # 0_290910: 「谢谢叹七的SC」 thanks the SC sent as 叹十七 (noun measurement 2010-06-10)
             out.standalone.append(("sc_sender", f"sc@{row.get('t_s')}s:sender", sender))
         if text and row.get("type") == "sc":
             out.standalone.append(("sc", f"sc@{row.get('t_s')}s", text))
@@ -367,7 +367,7 @@ def _same_sound(heard: str, written: str, *, loose: bool = False) -> bool:
 def _short_form(heard: str, full: str) -> bool:
     """Whether the heard spelling is a short form of a source's name, written in that name's own glyphs: two or more
     characters, the name's first character first, the rest in the name's order (叹七 of the SC sender 叹十七; 0_290910, noun
-    measurement).  The sound gate compares syllable for syllable and refuses it; this does not rewrite either -
+    measurement 2010-06-10).  The sound gate compares syllable for syllable and refuses it; this does not rewrite either -
     what was said keeps its length (that was the listening's), the source only confirms its glyphs.  An ordinary word is no
     short form (noun_common.is_common)."""
     if len(heard) < 2 or len(heard) >= len(full) or heard[0] != full[0] or noun_common.is_common(heard):
@@ -395,7 +395,7 @@ def _judged(found: Found, heard: str) -> Found:
 
 def _by_alias(heard: str, node: Node, cite: str, found: Found | None) -> Found | None:
     """The node's own written name when it sounds like `heard`; else the registered ALIAS the answer cited, written, when both
-    hold (administrator): (a) it is an alias of this accepted node, which carries sources (code checks the graph);
+    hold (administrator 2010-06-09): (a) it is an alias of this accepted node, which carries sources (code checks the graph);
     (b) `heard` and the alias sound the same syllable for syllable (`_same_sound`, tones aside).  Either way the spelling is
     judged (`_judged`): over an ordinary word it passes the sound gate in `settle` only when the spelling itself stands in the
     clip.  Otherwise `found` stays as it was and the gate refuses what does not sound alike."""
@@ -407,7 +407,7 @@ def _by_alias(heard: str, node: Node, cite: str, found: Found | None) -> Found |
     if not _same_sound(heard, spelling, loose=True):
         return found
     # an alias that only sounds blurred alike goes on to the sound gate like the node's own name: it passes there only with
-    # an independent confirmation of the object (`_independent`); 0_290910: 小绿 -> 小李 (noun measurement)
+    # an independent confirmation of the object (`_independent`); 0_290910: 小绿 -> 小李 (noun measurement 2010-06-10)
     return _judged(Found(spelling, "graph", ref=node.id, node=node.id, alias=cite), heard)
 
 
@@ -506,7 +506,7 @@ def _entity(graph: Graph, spelling: str) -> tuple[str, tuple[str, ...]]:
 
 
 def _independent(ctx: Ctx, found: Found, clip: ClipTexts, graph: Graph, confirmed: set[str], masked: Sequence[str]) -> str:
-    """Why `found` counts as independently confirmed in this clip (administrator), or "": the same OBJECT (not the
+    """Why `found` counts as independently confirmed in this clip (administrator 2010-06-09), or "": the same OBJECT (not the
     same spelling) is confirmed in the clip by a source other than the one that gave `found` - written in an SC, a record
     she reads aloud or on the screen (`clip.standalone`), a guest of this session, settled by an exact sound at another
     place (`confirmed`, object keys), or spelled by one of its graph names where nobody asked (`masked`)."""
@@ -640,7 +640,7 @@ def _settle(ctx: Ctx, texts: Sequence[str], nouns: Sequence[Noun], graph: Graph,
 
 def _cited(answer: dict[str, Any], graph: Graph) -> dict[str, Any]:
     """A `node` answer must cite the alias or reference it rests on (`cite`), and the quote must be one of that node's names
-    or aliases in the graph (administrator); an answer whose quote is missing or not there is `not_noun` - the
+    or aliases in the graph (administrator 2010-06-09); an answer whose quote is missing or not there is `not_noun` - the
     model's word that a node is meant is no evidence without it."""
     if answer["answer"] != "node":
         return answer

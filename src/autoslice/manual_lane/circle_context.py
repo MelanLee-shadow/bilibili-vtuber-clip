@@ -25,13 +25,13 @@ from collections.abc import Sequence
 from typing import NotRequired, TYPE_CHECKING, Protocol, TypedDict, cast
 from urllib.parse import urlparse
 
-from src.autoslice import name_initials
+from src.autoslice.text import name_initials
 from src.autoslice.profile.channel_envelope import HOST_NAME, HOST_NAMES
 
 from .adapters import AdapterNotConfigured
 from .graph_context import GraphContext, GraphRecord, named, process_line
 from .runner import Ctx
-from . import references
+from . import chat_window, references
 from .step_io import _local, _render, ask_json
 
 if TYPE_CHECKING:
@@ -303,13 +303,8 @@ def _seconds(line: str) -> float | None:
 
 
 def _chat(ctx: Ctx) -> list[tuple[float, str]]:
-    """The clip's chat as (second on the clip's clock, text); [] when the step wrote none."""
-    path = ctx.clip_dir / "danmaku" / "lines.json"
-    try:
-        return [(float(row["t_s"]), str(row["text"])) for row in json.loads(path.read_text(encoding="utf-8"))
-                if row.get("text")] if path.is_file() else []
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return []
+    """The clip's chat as (second on the clip's clock, text); [] when the step wrote none (chat_window reads the file)."""
+    return chat_window.timed(ctx.clip_dir)
 
 
 def _clues(ctx: Ctx, entry: Unexplained, numbered: dict[int, str], graph: GraphContext) -> list[str]:

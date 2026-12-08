@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from . import step10_commands as commands
-from . import stage_package, step10_rules, title_acceptance, title_verdicts
+from . import stage_package, step10_rules, step7_tags, title_acceptance, title_verdicts
 from .adapters import RemoteResult
 from .publication_id import publication_cid
 from .reselect import SUPERSEDED
@@ -103,6 +103,20 @@ def _owner(ctx: Ctx, cid: str) -> None:
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _tags_of_title(ctx: Ctx, scratch: Path, title: str) -> list[str]:
+    """The tags that go out in the same edit as the new title: step 7's tool on the new title, the clip's final subtitles and the
+    title chain's reading of the clip.  Not generated (tool failed or degraded, tags outside the policy) means the edit is not sent."""
+    work = scratch / "tags-in"
+    work.mkdir()
+    (work / "title.txt").write_text(title + "\n", encoding="utf-8")
+    try:
+        tags = step7_tags.run_tag_tool(ctx, rd=str(scratch / "remote"), title=work / "title.txt", srt=ctx.clip_dir / "subs/final.srt",
+                                       reading=step7_tags.reading_for_tags(ctx), local_out=work / "tags.json", name="s7-tags-retitle")
+    except step7_tags.TagToolFailed as exc:
+        raise StateError(f"已发布稿件改题未发出：新标题的标签没有生成（{exc}）") from exc
+    return [str(t) for t in tags["final_tags"]]
 
 
 def _scratch_context(ctx: Ctx, scratch: Path) -> Ctx:
@@ -264,7 +278,7 @@ def _finish(ctx: Ctx, record: dict[str, Any]) -> int:
         if not any(attempt.get("id") == record["plan_id"] for attempt in attempts):
             attempt = {"id": record["plan_id"], "by": record["reviewer"], "reason": record["reason"],
                        "old": record["old_title"], "proposed": record["proposal"], "new": record["target_title"],
-                       "outcome": "通过（已发布，线上读回）", "cpa": record["calls"]}
+                       "outcome": "通过（已发布，线上读回）", "cpa": record["calls"], "tags": record.get("tags")}
             if notes:
                 attempt["notes"] = notes
             attempts.append(attempt)
@@ -312,7 +326,7 @@ def run(ctx: Ctx, *, cid: str, proposal: str, reviewer: str, reason: str) -> int
         if ctx.state.data["clip"].get("status") == SUPERSEDED:
             raise StateError(f"{cid} is SUPERSEDED; retitle the replacement")
         _owner(ctx, cid)
-        auth = step10_rules.load().revision
+        auth = step10_rules.basis(step10_rules.load(), first=False, quote=None)     # no words are typed for a retitle: the standing revision rule
         title_file = ctx.clip_dir / "title/title.txt"
         old = title_file.read_text(encoding="utf-8").strip()
         receipt_sha = _sha256(ctx.clip_dir / title_acceptance.RECEIPT)
@@ -335,9 +349,10 @@ def run(ctx: Ctx, *, cid: str, proposal: str, reviewer: str, reason: str) -> int
                                             review_reason=reason.strip(), call_id=f"retitle-{token}-title-judge",
                                             prepared=prepared, allow_published=True):
                 raise StateError("；".join(skipped) or "标题与现有标题相同")
+            tags = _tags_of_title(candidate_ctx, scratch, prepared["title"])
             plan_dir = ctx.clip_dir / "upload" / f"retitle-{token}"
             plan_path, journal = plan_dir / "plan.json", plan_dir / "journal.jsonl"
-            plan_args = dict(cid=manuscript, title=prepared["title"], authorized_by=auth.by, quote=auth.quote,
+            plan_args = dict(cid=manuscript, title=prepared["title"], tags=",".join(tags), authorized_by=auth.by, quote=auth.quote,
                              plan=plan_path, journal=journal)
             dry = _tool(ctx, "plan-dry", commands.retitle_plan(plan_dir, dry_run=True, **plan_args))
             if dry.rc != 0:
@@ -366,7 +381,8 @@ def run(ctx: Ctx, *, cid: str, proposal: str, reviewer: str, reason: str) -> int
                 except (ValueError, KeyError, TypeError) as exc:
                     raise StateError(f"plan 的回答无法读取：{exc!r}") from exc
                 # Keep the exact judge records with the sent plan, never in the clip's ordinary products before dispatch.
-                for source, dest in ((candidate_ctx.clip_dir / "cpa", plan_dir / "cpa"), (scratch / "cache", plan_dir / "cache")):
+                for source, dest in ((candidate_ctx.clip_dir / "cpa", plan_dir / "cpa"), (scratch / "cache", plan_dir / "cache"),
+                                     (scratch / "tags-in", plan_dir / "tags")):
                     if source.is_dir():
                         shutil.copytree(source, dest)
                 for call in calls:
@@ -380,7 +396,7 @@ def run(ctx: Ctx, *, cid: str, proposal: str, reviewer: str, reason: str) -> int
                 intent = {"clip_cid": cid, "old_title": old, "target_title": prepared["title"], "proposal": proposal.strip(),
                           "reviewer": reviewer.strip(), "reason": reason.strip(), "hold_path": str(ctx.clip_dir / "upload/HOLD")}
                 record = {**intent, "plan_id": plan_id, "bvid": bvid, "plan_dir": str(plan_dir), "plan_sha256": plan_sha,
-                          "prepared": prepared, "calls": calls, "receipt_sha256": receipt_sha,
+                          "prepared": prepared, "tags": tags, "calls": calls, "receipt_sha256": receipt_sha,
                           "state_path": str(ctx.state.path.absolute())}
                 del record["hold_path"]
                 (plan_dir / "intent.json").write_text(json.dumps(intent, ensure_ascii=False) + "\n", encoding="utf-8")

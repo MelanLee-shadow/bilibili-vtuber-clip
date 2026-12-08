@@ -10,7 +10,7 @@ the basic quality gate (talk, the lowest confidence, the candidate-level admissi
 limit that slack refills.  The numbers that are not read from those modules are the `discover` rules of lane_rules.json.
 A candidate that is not seated keeps the reason.  Every import of the old pipeline is in this file (import_boundary.json).
 
-A channel whose draws asset names stories and roles (core_draws.has_stories;) is selected for what happens
+A channel whose draws asset names stories and roles (core_draws.has_stories; 2010-05-26) is selected for what happens
 between the host and a particular person, not for the game being played: the recall is told the channel's gates and
 kinds of story (`core_draws.focus`) and given what helps to read the raw recognition (`discover_aids`); every danmaku
 burst is numbered and accounted for (`_settle_clues`: in a candidate, or why not); two gates pass or fail (about the
@@ -54,7 +54,7 @@ from .gates import CLIP_MAX_SECONDS
 from .lane_rules import rules
 from .srt_text import parse_srt
 
-# v2 : bursts against the session's density, each with its hint, settled by the model's word and the time, asked
+# v2 (2010-05-27): bursts against the session's density, each with its hint, settled by the model's word and the time, asked
 # about again; a v1 recall's bursts were against its own recording and are not read back
 RECALL_SCHEMA = "manual-lane.discover-recall.v2"
 _SEGMENT_STAMP = re.compile(r"_\d{4}(\d{2})(\d{2})-(\d{2})-(\d{2})-\d{2}$")
@@ -191,7 +191,7 @@ def owner_mark_rules() -> dict[str, Any] | None:
 
 
 def owner_marks(xml: Path, marks_rules: Mapping[str, Any] | None) -> list[dict[str, Any]]:
-    """Danmaku an owner account sent with a mark word (弹幕里标记的那一段，流水线要自己切出来),
+    """Danmaku an owner account sent with a mark word (2010-05-15: 弹幕里标记的那一段，流水线要自己切出来),
     oldest first.  BililiveRecorder writes the sender's uid as the 7th field of `p`."""
     if marks_rules is None or not xml.exists():
         return []
@@ -554,7 +554,7 @@ def _overlaps(entry: Mapping[str, Any], taken: Sequence[tuple[str, int, int]]) -
 
 def _fold_topics(marked: list[Mapping[str, Any]], ranked: list[Mapping[str, Any]], reject: Callable[..., None],
                  unleading: set[str]) -> None:
-    """One seat for the evening's candidates on the same matter (维护者, of two clips on who is whose pet made
+    """One seat for the evening's candidates on the same matter (维护者 2010-05-26, of two clips on who is whose pet made
     twenty minutes apart: 同话题的两条应合并成一条).  `topic` is set by discover_topics on candidates
     that go on from one another's conclusion.  The first of a topic in seating order (an owner's mark, else a must-cut
     draw that takes no seat, else one that takes a seat, else the best rank) stands for all of them and carries them in
@@ -685,7 +685,8 @@ burst_funnel = clue_funnel  # The original burst-only callers use the default ki
 def seat_day(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Mapping[str, Any]]) -> Seating:
     """Which of the day's candidates (`pool`: the entries of every recording, each with its `cid`) take the seats still free
     on `date`.  `built` are the clips already made for the date (cid, segment, start_ms, end_ms): they keep their seats,
-    are never changed, and the candidates they came from are not seated again.
+    are never changed, and the candidates they came from are not seated again.  One with `released` (terminal.seat_end: it
+    will never be published) gave its seat back: not counted against the seats; its candidate and stretch stay taken.
 
     The members of a topic give up their seats to the one leading it (_fold_topics) only when it is seated: a lead that
     is not (the seats are full, or it overlaps a seated clip) is left out of its topic and the day is seated again, the
@@ -708,9 +709,12 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
         raise DiscoverError("BAD_DATE", f"{date!r} is not YYYY-MM-DD")
     cfg = rules("discover")
     grant = resolve_quota_grant(date, "talk", default_cap=int(cfg["base_talk_seats"]))
-    slots = max(0, grant.cap - len(built))
-    policy = {"scope": "talk", "cap": grant.cap, "extra_slot_min_score": grant.extra_slot_min_score,
-              "policy_source": grant.source, "built": len(built), "free_seats": slots}
+    live = [b for b in built if not b.get("released")]         # the clips that can still be published hold the seats
+    slots = max(0, grant.cap - len(live))
+    policy: dict[str, Any] = {"scope": "talk", "cap": grant.cap, "extra_slot_min_score": grant.extra_slot_min_score,
+                              "policy_source": grant.source, "built": len(built), "free_seats": slots,
+                              **({"released": {str(b["cid"]): str(b["released"]) for b in built if b.get("released")}}
+                                 if len(live) != len(built) else {})}
     rejected: list[dict[str, Any]] = []
 
     def reject(entry: Mapping[str, Any], reason: str, detail: str = "") -> None:
@@ -721,9 +725,9 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
     # a built clip joined from several candidates (`covers`) holds every one of them: none is seated again
     done = {str(b["cid"]) for b in built} | {str(c["cid"]) for b in built for c in b.get("covers", [])}
     taken = [(str(c["segment"]), int(c["start_ms"]), int(c["end_ms"])) for b in built for c in b.get("covers") or [b]]
-    per_segment = Counter(str(b["segment"]) for b in built)
+    per_segment = Counter(str(b["segment"]) for b in live)
     seated: list[dict[str, Any]] = []
-    # The owner's marks first (弹幕里标记的那一段，流水线要自己切出来): the marked candidate is made whatever its score,
+    # The owner's marks first (2010-05-15 弹幕里标记的那一段，流水线要自己切出来): the marked candidate is made whatever its score,
     # confidence or the day's quota; it does not take one of the quota's seats.  A clip already built over it is enough.
     marked: list[Mapping[str, Any]] = [e for e in pool if e.get("owner_mark") and str(e["cid"]) not in done]
     ranked = sorted(_admitted([e for e in pool if not any(e is m for m in marked)], done, float(cfg["min_confidence"]), reject),
@@ -757,7 +761,7 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
             reject(entry, OVERLAPS_SEATED, "overlaps a seated or built candidate of the same recording")
         elif len(seated) - owner_seats >= slots:
             reject(entry, QUOTA_FULL, f"must-cut {core_draws.must_cut(entry)} takes a seat: {grant.cap} seats on {date} "
-                                      f"({grant.source}), {len(built)} already built")
+                                      f"({grant.source}), {len(live)} already built")
         else:
             seated.append(dict(entry, seat_reason=MUST_CUT, must_cut=core_draws.must_cut(entry)))
             taken.extend(_spans(entry))
@@ -766,7 +770,7 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
 
     def extra_seat_ok(entry: Mapping[str, Any]) -> bool:
         gate = grant.extra_slot_min_score          # seats past base_talk_seats exist only where a dated authority made them
-        if gate is None or len(built) + len(seated) - owner_seats + 1 <= int(cfg["base_talk_seats"]):
+        if gate is None or len(live) + len(seated) - owner_seats + 1 <= int(cfg["base_talk_seats"]):
             return True
         return bool(selection_scorecard_is_valid(entry.get("selection_scorecard")) and quality(entry) >= gate)
 
@@ -787,9 +791,9 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
         if _overlaps(entry, taken):
             reject(entry, OVERLAPS_SEATED, "overlaps a seated or built candidate of the same recording")
         elif len(seated) - owner_seats >= slots:
-            reject(entry, QUOTA_FULL, f"{grant.cap} seats on {date} ({grant.source}), {len(built)} already built")
+            reject(entry, QUOTA_FULL, f"{grant.cap} seats on {date} ({grant.source}), {len(live)} already built")
         elif extra_seat_ok(entry):
             seat(entry)
         else:
-            reject(entry, EXTRA_SEAT_BELOW_SCORE, f"seat {len(built) + len(seated) - owner_seats + 1} needs score >= {grant.extra_slot_min_score}")
+            reject(entry, EXTRA_SEAT_BELOW_SCORE, f"seat {len(live) + len(seated) - owner_seats + 1} needs score >= {grant.extra_slot_min_score}")
     return Seating(seated=seated, rejected=rejected, policy=policy)

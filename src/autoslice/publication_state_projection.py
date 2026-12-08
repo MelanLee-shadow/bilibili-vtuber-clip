@@ -148,5 +148,3 @@ def validate_runtime_registry_entry(
                 "runtime publication registry authority content conflicts"
             )
     return entry
-
-

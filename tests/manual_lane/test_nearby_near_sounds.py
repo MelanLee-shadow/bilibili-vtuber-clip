@@ -1,5 +1,5 @@
 """A character one sound apart from what the cues around it keep saying is a hint for the subtitle agent (owner
-「你敢吗你敢吗」 was 「你改嘛你改嘛」 in a stretch about changing an ID)."""
+2010-05-12: 「你敢吗你敢吗」 was 「你改嘛你改嘛」 in a stretch about changing an ID)."""
 
 from __future__ import annotations
 

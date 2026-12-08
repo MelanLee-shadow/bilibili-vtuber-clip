@@ -162,5 +162,3 @@ def append_description_extra(description: str, extra: object) -> str:
     if problems:
         raise EnvelopeError("DESCRIPTION_EXTRA_INVALID:" + ",".join(problems))
     return description + "\n" + "\n".join(description_extra_lines(extra) or ())
-
-

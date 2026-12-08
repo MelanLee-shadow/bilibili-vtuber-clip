@@ -199,5 +199,3 @@ def pick_emote_for_text(
     if best is None:
         return None, "NO_EMOTION_MATCH: 官方表情包清单中没有与这段原话情绪相符的条目"
     return best[0].id, "MATCHED: " + "、".join(best[1])
-
-

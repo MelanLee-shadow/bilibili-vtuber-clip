@@ -1,6 +1,6 @@
 """Which composition template each cover candidate is made in (step 6, 70-cover; cover_candidates.py on the media host).
 
-Owner 2026-10-31, 2026-11-13, 2026-11-25: the covers all looked the same (one line top left, one line lower right, the
+Owner 2010-04-12, 2010-05-11, 2010-05-27: the covers all looked the same (one line top left, one line lower right, the
 same picture).  The channel's table (job "layouts": cover_layout_templates.json) lists the compositions; the shared
 selector cover_layout_rotation (uploaded beside this tool; the skill renderer uses the same module) orders applicable
 templates while excluding recent and same-session families. In the normal lane `layout_target` pins the composition

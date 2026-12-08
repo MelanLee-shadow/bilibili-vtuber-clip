@@ -15,5 +15,3 @@ def _sha256(path: Path) -> str:
     # cold snapshots. Re-read bytes even when a rewrite shares the stat key.
     digest = _evidence_file_sha256(path, fresh=True)
     return digest
-
-

@@ -24,5 +24,3 @@ class CallNotDispatched(RuntimeError):
             raise ValueError('a non-secret uppercase reason code is required')
         self.reason_code = reason_code
         super().__init__(reason_code)
-
-

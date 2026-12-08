@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import shlex
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -229,7 +231,9 @@ time.sleep(30)
     return f"{sys.executable} {worker} {pids} >/dev/null 2>&1 &\nwait\n", pids
 
 
-def _wait_for_file(path, seconds=10.0):
+def _wait_for_file(path, seconds=120.0):
+    """Waits for the tree to say it is up.  The give-up time only ends a tree that never starts: no behaviour under test is
+    timed by it, so a busy machine that starts processes slowly just waits longer."""
     deadline = time.monotonic() + seconds
     while not path.exists() or not path.read_text().count(" ") == 2:
         assert time.monotonic() < deadline, f"{path} never appeared"
@@ -244,41 +248,62 @@ def _relaying_sudo(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(shim) + os.pathsep + os.environ["PATH"])
 
 
+def _limit_for(tmp_path):
+    """The caller's limit for a test whose limit must find the whole tree already up.  How long the tree takes to start is
+    the machine's, not the test's: start the same tree once without any limit, see how long it took to say it is up, and
+    give the real run eight times that (never less than the 2 s a quiet machine needs).  The limit under test still ends
+    the tree; only the wall time the tree needs before it can be ended is no longer assumed."""
+    command, pids = _tree_body(tmp_path, "calibration")
+    started = time.monotonic()
+    proc = subprocess.Popen(["bash", "-c", command], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        _wait_for_file(pids)
+        up = time.monotonic() - started
+    finally:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        _kill_all(pids)
+    return max(2, math.ceil(8 * up))
+
+
 def test_local_timeout_kills_term_ignoring_child_and_grandchild(tmp_path):
+    limit = _limit_for(tmp_path)
     command, pids = _tree_body(tmp_path)
     remote = adapters.LocalRemote(scripts_dir=str(tmp_path / "scripts"))
     try:
         with pytest.raises(subprocess.TimeoutExpired) as caught:
-            remote.run_script(name="tree", body=f'trap "exit 0" TERM\n{command}', timeout=2)
-        assert caught.value.timeout == 2 and caught.value.cmd == "tree"      # the caller's own limit, not the local wait
-        assert not _survivors(_ids(pids))
+            remote.run_script(name="tree", body=f'trap "exit 0" TERM\n{command}', timeout=limit)
+        assert caught.value.timeout == limit and caught.value.cmd == "tree"      # the caller's own limit, not the local wait
+        assert pids.exists() and not _survivors(_ids(pids))
     finally:
         _kill_all(pids)
 
 
 def test_the_local_wait_behind_the_host_watchdog_also_ends_the_tree_and_reports_the_callers_limit(tmp_path, monkeypatch):
+    limit = _limit_for(tmp_path)
     command, pids = _tree_body(tmp_path)
-    monkeypatch.setattr(adapters, "_local_wait", lambda timeout: 1.5)        # as if the host watchdog had not ended the script
+    monkeypatch.setattr(adapters, "_local_wait", lambda timeout: limit)      # as if the host watchdog had not ended the script
     remote = adapters.LocalRemote(scripts_dir=str(tmp_path / "scripts"))
     try:
         with pytest.raises(subprocess.TimeoutExpired) as caught:
-            remote.run_script(name="tree", body=command, timeout=20)
-        assert caught.value.timeout == 20
-        assert not _survivors(_ids(pids))
+            remote.run_script(name="tree", body=command, timeout=10 * limit)
+        assert caught.value.timeout == 10 * limit
+        assert pids.exists() and not _survivors(_ids(pids))
     finally:
         _kill_all(pids)
 
 
 def test_root_watchdog_uses_remaining_caller_budget_and_kills_ignored_children(tmp_path, monkeypatch):
+    limit = _limit_for(tmp_path)
     _relaying_sudo(tmp_path, monkeypatch)
     command, pids = _tree_body(tmp_path, "root")
     remote = adapters.LocalRemote(scripts_dir=str(tmp_path / "scripts"))
     try:
         started = time.monotonic()
         with pytest.raises(subprocess.TimeoutExpired):
-            remote.run_script(name="root-tree", body=adapters.root_script(command.replace("\n", " "), env=()), timeout=2)
-        assert time.monotonic() - started < 10
-        assert not _survivors(_ids(pids))
+            remote.run_script(name="root-tree", body=adapters.root_script(command.replace("\n", " "), env=()), timeout=limit)
+        assert time.monotonic() - started < limit + 8
+        assert pids.exists() and not _survivors(_ids(pids))
     finally:
         _kill_all(pids)
 
@@ -330,18 +355,26 @@ def test_an_untimed_call_has_no_limit_anywhere():
     assert adapters._local_wait(None) is None
 
 
-def _interrupt_after(seconds, exc, every=0.0, times=1):
-    """Raise `exc` in the main thread after `seconds`, then every `every` seconds, `times` times in all."""
+def _interrupt_once_up(pids, exc, every=0.0, times=1):
+    """Raise `exc` in the main thread as soon as the tree has said it is up (its pids file is complete), then every `every`
+    seconds, `times` times in all.  The Ctrl-C comes at that event, not at a wall-clock time a slow machine may not have
+    reached the tree by.  Returns the list that gets the time of the first one."""
     fired = []
 
     def fire(_signum, _frame):
-        fired.append(1)
+        fired.append(time.monotonic())
         if len(fired) >= times:
             signal.setitimer(signal.ITIMER_REAL, 0)
         raise exc
 
-    signal.signal(signal.SIGALRM, fire)
-    signal.setitimer(signal.ITIMER_REAL, seconds, every)
+    signal.signal(signal.SIGALRM, fire)          # the handler is the main thread's; only the arming waits for the tree
+
+    def arm():
+        _wait_for_file(pids)
+        signal.setitimer(signal.ITIMER_REAL, 0.01, every)
+
+    threading.Thread(target=arm, daemon=True).start()
+    return fired
 
 
 @pytest.mark.parametrize("via_root", [False, True])
@@ -352,12 +385,14 @@ def test_an_interrupted_controller_leaves_no_process_of_the_script_tree(tmp_path
     command, pids = _tree_body(tmp_path, "interrupt")
     body = adapters.root_script(command.replace("\n", " "), env=()) if via_root else command
     remote = adapters.LocalRemote(scripts_dir=str(tmp_path / "scripts"))
+    timeout = 5 * _limit_for(tmp_path)                      # 10 s on a quiet machine: far beyond the tree's start, and the stop's grace scales with it
+    _, grace, _ = adapters._timeout_limits(timeout)
     try:
-        started = time.monotonic()
-        _interrupt_after(1.5, exc)
+        fired = _interrupt_once_up(pids, exc)
         with pytest.raises(type(exc)):                      # the original exception propagates
-            remote.run_script(name="interrupted", body=body, timeout=10)
-        assert time.monotonic() - started < 6               # ... after the tree was stopped, not after the script's own limit (10 s)
+            remote.run_script(name="interrupted", body=body, timeout=timeout)
+        # ... after the tree was stopped (the grace it ignores TERM for, the controller's margin, and 2.75 s of slack), not after the script's own limit
+        assert time.monotonic() - fired[0] < grace + adapters.STOP_WAIT_MARGIN_S + 2.75
         assert pids.exists()
         assert not _survivors(_ids(pids))
     finally:
@@ -369,11 +404,12 @@ def test_an_interrupted_controller_leaves_no_process_of_the_script_tree(tmp_path
 def test_a_second_interrupt_during_the_stop_only_shortens_it_and_the_tree_still_ends(tmp_path):
     command, pids = _tree_body(tmp_path, "twice")
     remote = adapters.LocalRemote(scripts_dir=str(tmp_path / "scripts"))
+    timeout = 5 * _limit_for(tmp_path)
     try:
-        _interrupt_after(1.5, KeyboardInterrupt(), every=0.1, times=5)        # Ctrl-C, and then Ctrl-C again, four times
+        _interrupt_once_up(pids, KeyboardInterrupt(), every=0.1, times=5)     # Ctrl-C, and then Ctrl-C again, four times
         try:
             with pytest.raises(KeyboardInterrupt):
-                remote.run_script(name="twice", body=command, timeout=10)
+                remote.run_script(name="twice", body=command, timeout=timeout)
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)         # no further Ctrl-C reaches the test itself
         assert not _survivors(_ids(pids))
@@ -472,13 +508,14 @@ def test_the_host_ends_the_whole_tree_by_itself_with_a_host_timeout_that_limits_
         _relaying_sudo(tmp_path, monkeypatch)
     command, pids = _tree_body(tmp_path, "host")
     body = adapters.root_script(command.replace("\n", " "), env=()) if via_root else command
-    host = subprocess.Popen(["bash", "-c", _host_command(tmp_path, monkeypatch, body, 3)], start_new_session=True,
+    limit = _limit_for(tmp_path) if how == "limit" else 60       # "term" ends it long before any limit
+    host = subprocess.Popen(["bash", "-c", _host_command(tmp_path, monkeypatch, body, limit)], start_new_session=True,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         if how == "term":
             _wait_for_file(pids)
             host.terminate()
-        rc = host.wait(timeout=20)                          # the limit is 3 s; without a working watchdog the tree runs 30 s
+        rc = host.wait(timeout=limit + 17 if how == "limit" else 20)      # without a working watchdog the tree runs 30 s
         assert rc == 143 if how == "term" else rc in (124, 137), rc       # 128 + TERM; the limit (124, or 137 after a KILL)
         assert pids.exists() and not _survivors(_ids(pids))
     finally:
@@ -683,7 +720,7 @@ def test_ssh_cpa_judge_preserves_model_names_with_spaces_under_root_script(tmp_p
         "ap = argparse.ArgumentParser()\n"
         "ap.add_argument('prompt'); ap.add_argument('out'); ap.add_argument('--model'); ap.add_argument('--effort')\n"
         "ap.add_argument('--tries', type=int); ap.add_argument('--max-tokens', type=int, default=16000)\n"
-        "ap.add_argument('--stream', action='store_true'); ap.add_argument('--journal-dir'); ap.add_argument('--logical-id'); ap.add_argument('--source')\n"
+        "ap.add_argument('--stream', action='store_true'); ap.add_argument('--journal-dir'); ap.add_argument('--logical-id'); ap.add_argument('--source'); ap.add_argument('--route-salt')\n"
         "a = ap.parse_args()\n"
         "psha = hashlib.sha256(pathlib.Path(a.prompt).read_bytes()).hexdigest()\n"
         "pathlib.Path(a.out).write_text(json.dumps({'model': a.model, 'effort': a.effort,\n"

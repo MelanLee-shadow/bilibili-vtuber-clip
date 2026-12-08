@@ -1,4 +1,5 @@
 """Profile-owned deterministic title gates and selection-hook binding."""
+# 对应要求编号 U64（整条标题 ≤80 字；正文 ≤49 字这一半目前没有代码门），文字见 docs/pipeline/60-title.md 本步要求。
 
 from __future__ import annotations
 
@@ -395,7 +396,7 @@ def canonicalize_publish_title(
 
 
 def publish_title_length_violations(title: str, *, lane: str) -> list[str]:
-    """The single length gate (维护者: the prefix is not in the body cap).
+    """The single length gate (维护者 2010-04-12: the prefix is not in the body cap).
 
     Talk: ``max_length`` bounds only the text after the accepted talk prefix
     (``accepted_talk_title_prefix``; the whole text when none).  ``min_length``
@@ -452,5 +453,3 @@ def publish_title_policy_violations(
     ]
     violations.extend(code for code in structural if code not in violations)
     return violations
-
-

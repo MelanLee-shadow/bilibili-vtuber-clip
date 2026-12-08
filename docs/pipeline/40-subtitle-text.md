@@ -4,8 +4,7 @@
 
 # 40 字幕文本链
 
-本文件是字幕文本步骤的**分步权威**。入口：`src/autoslice/producer_text_pipeline.py::run_text_pipeline`
-（生产唯一调用方 `scripts/produce_slice_package.py`）。
+本文件是字幕文本步骤的**分步权威**。
 
 ## 手动字幕的定稿时间
 
@@ -18,48 +17,11 @@
 “音频中每个人都已被声纹证实为李豆沙”的事实声明；不能据此虚构说话人归属。
 
 频道后来再次明确：日常一律默认 Uniform Host（全片只有主播一人）。因此，本文末尾
-2026-08-07 的 `required/default GUEST` **已不再是日常默认**；其余声纹、混说和人工标注
+2009-12-20 的 `required/default GUEST` **已不再是日常默认**；其余声纹、混说和人工标注
 合同仅在后来明确点名的说话人分析/重放任务中适用。普通快车道同样遵循此默认。
 
-实现入口是 `producer_request.py`、`producer_speaker.py` 和运行 launcher 的
-`AUTOSLICE_SPEAKER_MODE`。打包按 [80](80-package-delivery.md) 核对真实 ASS 事件与最终
+打包按 [80](80-package-delivery.md) 核对真实 ASS 事件与最终
 视频；不能靠把 record 字段改成 `uniform_host` 来掩盖实际双色烧录。
-
-### 被观看媒体字幕与声源归属（2026-09-24）
-
-直播画面中被观看视频自带的字幕可作为 `source_media` 证据，但**不是自动删句规则**。
-`nested_media_caption_attribution.py` 只消费 hash-bound 的未烧字源帧、当前最终 SRT 和独立
-声学回执，并输出 `source_media / host / overlap / unknown` 四态：
-
-- 画面字幕与 cue 精确、规范化、模糊或跨 cue 对齐，只证明内层媒体存在对应文字；若尚未排除
-  主播跟读或同时说话，状态仍为 `unknown / KEEP`。
-- 没看见字幕、字幕字面不一致或播放器换镜头，都不能反推该句属于主播；这些输入缺口默认
-  `unknown / KEEP`。
-- 只有声学回执同时证明 `source_media=PRESENT`、`host=ABSENT`、`overlap=ABSENT`，并绑定
-  同一 source media、最终 SRT、源帧与时间窗时，才允许在**私有诊断 host-track** 中删除该 cue。
-- `host` 和 `overlap` 必须保留；`overlap` 可在后续取得精确 host-only transcript 后再走既有
-  CPA/人工 authority，不得把内层字幕直接复制成主播口播，也不得把混合音频机械拆字。
-- 流水线自己烧入的字幕、弹幕、游戏 UI 和无关屏幕文字不构成独立内层媒体字幕证据。观察帧
-  必须显式声明 `pipeline_burned_subtitle=false` 并逐字节绑定。
-
-该消费者当前只产生 private diagnostic artifact，`upload_allowed=false`、无 publication
-权威；已公开稿件不得因这类后验诊断自动替换或重传。`uniform_host` 继续只决定显示样式，
-不参与上述四态裁决。
-
-批量声学复核必须先用 `scripts/nested_media_acoustic_review.py plan` 绑定
-`nested-media-observation-manifest.v1` 的文件 SHA。manifest 必须声明
-`COMPLETE_OBSERVATION_SET`、期望 observation 数量并逐文件绑定上游视觉证据；plan 再冻结
-其中的**精确 observation 集合**、源媒体/SRT/原帧哈希与逐条时间窗。receipt 必须回绑
-`plan_sha256` 且使用计划中的 exact interval。`consume` 可以保存
-partial batch，但只要缺任一 observation，`evidence_supported_source_only_cue_indexes` 必须
-为空；完整 batch 也仍是 evidence-only，不能自行修改字幕、成片或公开状态。
-
-中断的 CPA 视觉批次只能通过 `scripts/cpa_visual_batch_resume.py` 的 create-only supplemental
-namespace 续跑：计划必须逐 SHA 绑定原 manifest 与原 batch result，已 `OBSERVED` 的 sheet 永远
-不得再次派发；计划必须一次覆盖全部失败/未派发 sheet，并固定先跑未派发、后跑显式可重试失败。
-每个 sheet 恰好一次 probe，单项失败不得让后续 sheet 饥饿，旧失败回执也不得覆盖。补齐视觉批次
-仍只产生像素证据；后续完整 observation manifest、exact acoustic plan、逐条声学 receipt 和私有
-最终 authority 缺一不可，不能由 visual resume 直接删字幕、渲染或发布。
 
 ## 普通谈话的音频分工
 
@@ -82,7 +44,7 @@ BCUT 始终保留为免费草稿与对照基线；MOSS/MAI/Gemini 是可叠加�
 加法就宣称替换方案不可行，也不能把新近未人听的机器输出当真值。歌切的完整音轨/LRC
 证明属于 [50](50-song-lane.md) 独立任务；本条不取消歌切所需的歌曲完整性验证。
 
-## 普通转写的成功阶段重试复用（2026-09-09）
+## 普通转写的成功阶段重试复用（2010-02-03）
 
 `correct=cpa`的aggregate transcriber可使用同一私有候选目录下的
 `.transcription-stage-cache`：实际MP3字节、BCUT模型/客户端身份相同，才复用已成功的
@@ -111,14 +73,6 @@ transport错误正文；凭据回声在hash前省略，超长文本明确记未�
 不等于成功；逻辑请求计数也不代替客户端内部HTTP重试次数。此诊断不接管exact-final的
 候选级代词审计或原稿快车道。记录的模型身份仅是调用对象声明的请求配置，不冒称已核验服务后端。
 
-aggregate后置代词专项须接收本次调用已经提供的selection hook、场次topic context及同一份
-格式化弹幕，不能在完整CPA之后退化为只看可能误写人名的字幕。`pronoun_context.py`只保留
-上游传入的数据，不重新检索、扩窗、筛取支持某个词面的行或静默增加截断；这些语境不是
-逐字真值、性别证明或修改授权，不能照抄弹幕的他/她。实际prompt含该块并由同一trace记录；
-无语境参数时旧prompt保持原字节。CPA仍只通过原occurrence合同改变单数代词，其他文字与
-时间轴不变；后续exact-final/音轨/包门保持。此接线不保证随机模型重试同字节，也不把一次
-返回或与旧机器稿一致当成人工真值。
-
 ## 中断时保留原生中间字幕
 
 在现有 `post_transcript_entity_output_srt_sha256` 检查点，producer 同时把当时完整、未规范化的
@@ -129,31 +83,7 @@ aggregate后置代词专项须接收本次调用已经提供的selection hook、
 这份中间文字仍可能 PARTIAL/BLOCK，不代表最终审查、正确字幕或发布许可；候选/源/context、
 原修改回执及后续原生门必须分别验真。该字段不自动触发重试，也不替代最终 raw-byte SHA。
 
-## 阶段顺序（真实调用序）
-
-| # | 子阶段 | 模块 | 作用 |
-|---|---|---|---|
-| 1 | `_collect_timeline_chat` | `producer_chat_input.py` | 弹幕/SC/礼物/上舰证据装载（XML 与显式绑定 JSONL 各守其权威） |
-| 2 | `_transcribe_draft` | ASR 适配器 + `session_topic_authority.py` + `term_boundary.py` | 转写草稿 + 场级话题实体吸收 + 词边界统一 |
-| 3 | `_build_entity_verification_context` | `read_aloud_llm_verifier.py`、`entity_audio_verifier.py` | 实体仲裁闭包（人工 override → CPA 文字 → 按需音频 → CPA 终裁） |
-| 4 | `_apply_entity_authority` | `self_reference_absorption.py`、`chat_proposals.py`、`subtitle_fidelity.py`、`chat_repair.py` | 自称吸收、弹幕权威修复、数字事实门、音频实体落地 |
-| 5 | `_run_final_review` | `final_review_auditor.py` | correction pass：发现问题、路由修复和逐条声学复核；产物为 `final-review-audit.v1`，不是放行回执 |
-| 6 | `_finalize_text_evidence` | `subtitle_fidelity.py` 各 guard、`surface_canon.py`、`song_name_semantic_verification.py`、`song_name_pin.py`、`source_subtitle_truth.py` | 语言保持/书名号/标点门、梗词定形、歌词语义验证后的歌名钉、源真值投影（FAILED 即 SystemExit） |
-| 7 | `review_final_boundary_semantics` | `producer_boundary_review_stage.py`、`boundary_semantic_review.py` | 对 resolver 前的 source full-window cue grid 评审四命题并保留 post-end witness，签发 `review_scope=source_full_window` 回执 |
-| 8 | boundary resolver + `_materialize_final_recut` | `producer_boundary_resolution.py`、`producer_package_finalization.py` | snap/cut 后恢复最终边界对应的 reviewed baseline、重放 source truth 与其他 materialize authority，写出实际交付 SRT |
-| 9 | `exact_delivery_correction_audit` | `producer_boundary_review_stage.py`、`boundary_semantic_review.py` | 从实际交付 SRT 重新解析 delivery-local grid，借 hash-bound source separation witness 复审并签发 `review_scope=final_delivery` 回执 |
-| 10 | `_run_exact_final_release_review` / `_run_exact_final_review_gate` | `final_review_auditor.py`、`final_review_contract.py`、`producer_package_finalization.py` | 对 materialize 后的**精确最终 SRT raw bytes**重新发现问题，签发并按原始字节 SHA 校验 `final-review-audit.v2` |
-
-候选具备有效 `operator-reviewed-exact-source-interval.v1` 时，第 7–9 阶段使用同一独占分支：
-第 7 阶段不把 fresh ASR grid 送给 frozen/live reviewer，而在 canonical reviewed SRT source
-timeline 上重放已绑定的 semantic verdict；第 8 阶段直接物化 authority 的半开 source interval，
-并恢复其 52-cue reviewed SRT 与独立 speaker segments；第 9 阶段仍从 materialize 后的最终 SRT
-重算 delivery grid/source witness。final exact review 与其余确定性字幕/说话人/包审计门不跳过。
-任一精确 authority 失败都在本候选内 fail closed，不得把 disposable ASR 文字、closure cue
-近似匹配或另一轮随机好网格提升为人工真值。
-
-
-### 快车道以实际受审原稿为起点（2026-09-08）
+### 快车道以实际受审原稿为起点（2010-02-02）
 
 用户在已存在稿件上逐点审定时，快车道发布轨是 **受审原始 SRT + 明确点名/有依据的局部补丁**，
 不是重新 ASR/全片润色后再称“已审”。原稿的路径、raw SHA、cue 及时间域必须先固定；
@@ -199,7 +129,7 @@ FLAGGED/失效 receipt。最终 materialize 后仍必须重算 exact-final SRT�
 
 - reviewed SRT 的 `PIECE_LOCAL` / `DELIVERY_LOCAL` 必须依据它实际对应的音频时钟确定，
   不能从所在目录、旧 record 的 padded interval 或文件名推断。已经按主片计时的字幕不得
-  再减 `final_start_ms`；片头偏移只在主片与最终成片之间应用一次。C7b 在 2026-09-06
+  再减 `final_start_ms`；片头偏移只在主片与最终成片之间应用一次。C7b 在 2010-01-31
   发生的 9.750 秒整体提前来自旧 baseline 误标 `PIECE_LOCAL`；原 36-cue 链保留为历史证据，
   当前 54.170 秒主片只消费对应的 21-cue `DELIVERY_LOCAL` 前缀。旧时间域配置必须拒绝，
   新时间域字段本身仍不是声文同步证据，最终成片须通过 [80](80-package-delivery.md) 的实际音频检查。
@@ -211,7 +141,7 @@ FLAGGED/失效 receipt。最终 materialize 后仍必须重算 exact-final SRT�
   不能降级成“已校正的原稿”。服务不可用为 `CPA_CORRECTION_UNAVAILABLE`，坏合同为
   `CPA_CORRECTION_INVALID_OUTPUT`；前者按既有 provider-transient 有界重试，后者阻断。
   有代词时专项 CPA 同样须返回合法结果；显式合法零改动仍可通过。
-- 首次 CPA 前复用 `term_boundary.py`、已授权 `canonical_surface_rules` 和
+- 首次 CPA 前复用已授权 `canonical_surface_rules` 和
   `normalize_expected_value_surfaces`。词边界移动不得改变整段字符流、cue 数或时间戳；MOSS
   的匿名 speaker 切换/缺失边界不得跨越。词形规范不等于独立听音证据，登记词冲突仍交 CPA。
   原始 `.asr_draft.srt` 不覆盖；`.pre-cpa.srt` 与 `.pre-cpa-audit.json` 保存前置结果及规则来源，
@@ -228,9 +158,9 @@ FLAGGED/失效 receipt。最终 materialize 后仍必须重算 exact-final SRT�
   生产环境默认开关取消 CPA。MOSS key 只从私密 `AUTOSLICE_MOSS_API_KEY_FILE` 或进程
   `AUTOSLICE_MOSS_API_KEY` 读取，禁止进源码、日志和 fingerprint。
 
-- **MOSS/MAI 局部补证基础层（2026-09-09）**：`diarized_transcription.transcribe_evidence`
+- **MOSS/MAI 局部补证基础层（2010-02-03）**：`diarized_transcription.transcribe_evidence`
   只返回 provider-native evidence，不生成发布字幕；`provider=mai|moss` 必须显式选择，禁止
-  隐式互相 fallback。MAI 固定 `MAI-Transcribe-2` 的 verbatim/word timestamps/diarization，
+  隐式互相 fallback。MAI 固定 `MAI_MODEL` 的 verbatim/word timestamps/diarization，
   MOSS 固定 Pro diarized JSON；两者都保存输入音频 SHA、响应 SHA、原生 segment/匿名 speaker、
   时间轴资格和 typed diagnostics。原生重叠、乱序、缺词级时间可以保留为证据，但不能通过
   排序/clamp/drop 伪造成单轨 SRT。`speaker` 仅是单次响应 cluster，不是 HOST/GUEST 身份。
@@ -466,11 +396,6 @@ FLAGGED/失效 receipt。最终 materialize 后仍必须重算 exact-final SRT�
   漂移、覆盖边界切半 cue、漏 cue、合并/拆分、歧义映射或二次真值失败一律拒发，禁止靠重掷
   模型碰运气。只有已由 `drop_cue` 删除、无法与旧稿一一配对的静音窗会从两边同时排除；不能
   因宽真值窗内“任一 cue 已出现 required_text”就掩盖同窗其他新误听。
-- `scripts/replay_reviewed_subtitle_baseline.py` 可对 failed rerun 的 old-record/current-recut
-  drift 构造 read-only predicate matrix，并只在 candidate-private stage 重建 old-record video、
-  reviewed SRT 与 baseline audit。该 stage 不是 package apply：speaker/ASS/burn、title/cover、
-  final review 和 package audit 仍须从完整 after-image 通过，之后才可经 state-last transaction
-  安装；不得用单独 SRT/MP4 或 private stage 覆盖 live package。
 - `operator-reviewed-text-full-ownership-pin.v3` 的 reviewed SRT 必须显式声明唯一时间域：
   `DELIVERY_LOCAL` 表示 cue 0 已对应最终主片 source 起点，manifest 的绝对区间必须逐毫秒等于
   `[piece_start + final_start, piece_start + final_end)`，重放是 identity，禁止再减一次 crop；
@@ -731,69 +656,9 @@ FLAGGED/失效 receipt。最终 materialize 后仍必须重算 exact-final SRT�
 - 交付 `.srt`/`.ass` 走内容时间轴；片头偏移只记录在 `burned_preview.branding_intro.intro_offset_ms`（见 [80-package-delivery.md](80-package-delivery.md)）。
 ## 可选说话人分析：历史合同，不能覆盖当前单色默认
 
-以下保留 2026-08-07 至 08-09 的声纹分析合同及历史验证结果，只供明确启用说话人分析的
+以下保留 2009-12-20 至 08-09 的声纹分析合同及历史验证结果，只供明确启用说话人分析的
 任务使用。日常交付按本文开头的 `uniform_host`；这些历史条款不再自动触发分离或双色烧录。
 
-- 显式 `speaker_mode=required` 分支内，二分默认连线（GUEST）；证据源按质量分层，判李豆沙
-  （HOST）先看 CAM++ 声纹硬 margin，不得因 cue 短于 `short_cue_ms` 就把已硬通过的声学
-  结论降入 whole-clip context 可否决池；另一路硬证据是响度（同场次相对 host-anchor
-  响度基线的硬 margin，
-  `talk_speaker_policy.host_loudness_required_margin_db`，当前只在
-  `src/autoslice/speaker_host_evidence.py` 的代码默认里，未写回共享
-  `voiceprint_profile.v1.json`——该文件被多份历史 session anchor 按 sha256 绑定，写回
-  会级联使那些锚点document 的 `profile_sha256` 失配，需要单独一轮迁移；实测本机麦克风
-  更响的经验假设在 auto_743154_055_680 一场未成立，margin 因此保守校准到基本不触发，等
-  更强的单人响度特征）。语义（整段 whole-clip context judge）不是独立证据：只有 CAM++
-  `margin-threshold` 位于 HOST 侧半个临界带（`0 <= delta < ambiguity_band`）时，语义才可
-  佐证 HOST；声学缺席或 delta 位于 GUEST 侧时，语义 HOST 票不得反向翻案。语义仍可确认
-  连线（cue43 证明朴素语义启发式两个方向都错过）。8/8 法证的单候选分源测距为 whole-clip
-  context `6/59=10.2%` 错、CAM++ `2/69=2.9%` 错（后两处均属句内混说颗粒度），只用于说明
-  证据层级，不据此发明新数值阈值；61/40/12 真值材料也只作离线对照，绝不进入生产决策。
-  说话人不确定（临界带
-  内无声学/响度硬通过、也无佐证）直接判连线可交付，不再进 `speaker_review_required` /
-  `speaker_evidence_insufficient`；该 fail-closed hold 只留给基础设施故障（模型不可用/
-  judge 连续报错取不到任何回应），不再用于"标签不确定"（2026-08-07 的历史分析口径；
-  它关于生产默认的部分已被后来的 uniform_host 要求取代；混合 cue v1：
-  同一 cue 内声学证据不一致时整句判连线，除非每个证据窗口都支持李豆沙——
-  `src/autoslice/speaker_host_evidence.py`，v1 无真实子 cue 音频分窗，见该模块与
-  `tests/lidousha/test_speaker_host_evidence.py` 的落地范围说明）。歌切不进入 talk
-  speaker 链。
-- **句内混说/重叠证据（F5，2026-08-09）**：`mixed_overlap_evidence` 此前在生产上恒为
-  `null`，不是阈值死区也不是标志位算成假——**产出侧根本不存在**：`overlap_detected` /
-  `mixed_speaker_within_unit_detected` 全仓库只有校验方与消费方，唯一产出面是
-  `AUTOSLICE_SPEAKER_ROUTING_PROVIDER_COMMAND_JSON` 指向的外部密封 provider；该 env 从未
-  在任何部署面配置，而且 `speaker_session_router.AUDITED_PROVIDER_BUNDLES` 是空 dict，
-  `validate_provider_authority(require_audited=True)` 必然判 "not repo-audited"。三重断路
-  使 `producer_speaker.py` 的 `mixed_or_overlap_detected is True` 分支结构性不可达
-  （manifest 侧表现为 `speaker_routing.reason=ROUTING_CLAIM_MISSING`）。
-  现由 `src/autoslice/speaker_overlap_evidence.py` 在终定阶段补上产出者：按时长（**不按
-  margin**，否则会在 8/7 假李豆沙 cue33/37 那类 0.43/0.34 高置信案上重建死区）把够长的 cue
-  等分成 ≤4 个 ≥700ms 子窗，复用同一套 host/guest 打分与 `acoustic_hard_pass`，仅当同一 cue
-  的子窗出现**互相冲突的确信标签**时记 `CUE_MIXED_SPEAKER`。产物是
-  `work_dir/detected-mixed-overlap-evidence.json`（schema 与
-  `validate_mixed_overlap_evidence_document` 完全一致）+ READY manifest 的
-  `analysis.subcue_mixed_overlap` 披露块。**只披露不改标签**：不做句内切分、不动二分语义，
-  也没有任何代码把它自动喂回 `_evaluate_mixed_overlap_gate`——提升成阻断输入需要显式把该
-  文件作为 `--mixed-overlap-evidence` 传入，是运维/维护者 的开关。检测器故障一律降级成
-  `status=UNAVAILABLE` 披露，绝不把披露通道变成新阻断；`AUTOSLICE_SPEAKER_SUBCUE_OVERLAP=0`
-  可关。已知 v1 盲区：短于两个最小窗的 cue 不分窗；真正的同时重叠只会让子窗落进模糊带，
-  v1 不据此断言 `CUE_OVERLAPPING_SPEECH`；远程终定分支会 `rm -rf` 远端 work_dir，sidecar
-  只在本机（free-local）落得下，manifest 内的披露块两种路径都在。
-- 竖屏单人先验按**候选源 segment**绑定，而不是按可能坍缩的 recording session ID
-  绑定：所有当前 source pieces 必须来自同一源 segment，且 hash-bound
-  `speaker-session-context.v1` 的 orientation 为 `portrait` 才可激活；横屏、unknown、
-  读探针失败、跨 segment pieces 和显式人工 speaker override 全部保持现行路径。裁定出处
- （竖屏定律）：竖屏直播几乎都是单人直播；先由录制分辨率的纵横比判出
-  session/场级 solo 先验（比任何音频分析都便宜），再叠 roster 与语境佐证。
-- 注入点位于 provider mixed/overlap gate 与现有 CAM++ 分析之后、speaker label
-  materialize 之前；只在身份不可判或仍含 unresolved cue 时把全部 cue 归 HOST，并在
-  READY manifest 写 `solo_prior=portrait` 与可复算 receipt。模型/资产/IO 漂移等一般故障
-  继续阻断，既有二分本身不重写。
-- 1% 逃生口保守沿用 speaker-work 的现有 `ambiguity_band`：双簇中心差至少
-  `2 * ambiguity_band`（当前 band 0.10，即 0.20），并同时至少有 2 条 hard HOST、2 条
-  hard GUEST 和 2 个 guest anchors，才算 CAM++ 强反证；受治理 relation authority 确认
-  多人/冲突，或已接受的高置信 GUEST whole-clip context，也会 veto 先验并维持 unresolved
-  拒绝。实现见 `src/autoslice/speaker_solo_prior.py` 与 `src/autoslice/speaker_finalizer.py`。
 - 已由 维护者 完成逐 cue 说话人标注的交付重产可在现有 speaker override 内携带
   `reviewed-speaker-baseline.v1/v2`，但它只在 delivery truth mode 使用。baseline 必须绑定
   candidate、最终媒体/clean SRT、真值输入文件 SHA、非空 authority、完整连续 cue 分区，
@@ -821,7 +686,7 @@ FLAGGED/失效 receipt。最终 materialize 后仍必须重算 exact-final SRT�
   `spec` 与 final recut interval 注入；缺字段、多 piece、越界或任一漂移全部 fail closed。普通
   load 不为此重哈希 CloudFS 大录像，使用的是 producer 先前已建立的 current source binding。
 
-### 跨cue断词：先修输入接线，不做整句合并（2026-09-09 UTC）
+### 跨cue断词：先修输入接线，不做整句合并（2010-02-03 UTC）
 
 `free_asr_client.to_srt`逐一沿用provider utterance时段，并不证明它是完整语义句。
 新生产必须在转SRT前保存归一化ASR raw utterances/已有word times及SHA，不能只留下处理后
@@ -832,7 +697,7 @@ CPA已有文字校对/仲裁prompt同时检查相邻2–3条的普通词与紧�
 合成长行，不能通过分段任务重写听写稿。较大的语义重排只披露、按真实声学边界另查。
 快车道原稿在发布轨保持封存，显示层小范围移字由80投影；普通ASR/CPA新稿不是旧原稿替身。
 
-### C9 来源分离稿的原文保护（2026-09-09 UTC）
+### C9 来源分离稿的原文保护（2010-02-03 UTC）
 
 C9 的66→37句是已有逐cue来源分离决定的投影，不得伪标成维护者新一次逐句完整听写。
 现有canonical原稿检查必须同时消费这一分离稿：由`fastlane_c9_private_replay`重放已封存
@@ -842,9 +707,9 @@ source、action、CPA请求/完成/裁决，最终字幕必须等于投影原始
 这只是已有文本消费者的接线，不把private source-action签成已交付，不豁免raw media、
 说话人/owner、两层边界、实际烧录和90发布门；诊断建议与旧失败证据保留，不能覆写原稿。
 
-### 已审来源分离稿：未点名改字是诊断，不得成为新增发布条件（2026-09-09）
+### 已审来源分离稿：未点名改字是诊断，不得成为新增发布条件（2010-02-03）
 
-依据line947及2026-08-24/09-08的明确穷尽范围，C9要求是移除被观看视频的台词，未点名的
+依据line947及2010-01-13/09-08的明确穷尽范围，C9要求是移除被观看视频的台词，未点名的
 原主播词面须保持。不能一边在原稿门禁止改字，一边要求这些同音猜测必须定案才准发布。
 已删的原稿快车道复核脚本复用已验证66→37来源投影，只对RETAIN_HOST且原文/时段
 精确未变的context phonetic建议生成`original-preserved-final-review.v1`；scope builder与
@@ -859,7 +724,7 @@ source、action、CPA请求/完成/裁决，最终字幕必须等于投影原始
 这只修原稿交付文本终验的适用范围，其他80/90机器/像素/声文/来源/授权/公开对账照常，
 不授新BV或sameBV权限。其他候选不能靠复制candidate字段或旧scope receipt获取该范围。
 
-### 局部听音附件的实际媒体前置检查（2026-09-09）
+### 局部听音附件的实际媒体前置检查（2010-02-03）
 
 候选盲听的短窗先经现行`_crop_black_frame_audio`生成；该函数必须禁用FFmpeg stdin，
 并在provider之前验证附件的真实音视频流、正可解码帧数、有限正时长与目标裁剪时长。
@@ -881,7 +746,7 @@ source、action、CPA请求/完成/裁决，最终字幕必须等于投影原始
 `load_gemini_credentials`，仅在被授权主机的本进程中载入，并独立设置本轮费用帽。
 不得用“未加载”声称host没有凭据或服务不可用，也不为了补记录重跑已完成provider请求。
 
-## 2026-10-02 软件更新补充
+## 2010-03-09 软件更新补充
 
 CPA 同时决定哪些疑点需要局部补听。每个切片累计记录实际调用，以软目标表达
 资源压力；达到软目标不能直接拒绝必要裁决。相同输入没有新证据时复用已有结果，
@@ -906,7 +771,7 @@ CLI 参数、模块是否存在和机器强制层以本版源码及 `--help` 为
 
 # 40 字幕文本链
 
-入口是 `src/autoslice/producer_text_pipeline.py::run_text_pipeline`。字幕链以绑定的
+字幕链以绑定的
 源媒体和时间轴为起点：BCUT/SRT 提供当前文字，声学或语言模型只提供证据和候选，
 CPA 或等价的最终语义审查决定是否采用改字。
 

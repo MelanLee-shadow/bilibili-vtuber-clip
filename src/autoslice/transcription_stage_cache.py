@@ -67,5 +67,3 @@ def _locked(root: Path, stage: str, key: str):
     finally:
         if fd is not None:
             os.close(fd)
-
-

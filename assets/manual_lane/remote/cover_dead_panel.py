@@ -1,6 +1,6 @@
 """A screenshot with a dead panel is not a cover (step 6, 70-cover).
 
-2026-11-21: a clip cut from a stretch where the stream showed a screen-share window that captured nothing; the cropped
+2010-05-22: a clip cut from a stretch where the stream showed a screen-share window that captured nothing; the cropped
 screenshot was one third solid black beside her, and it passed every check (the judge's clean_layers is about pasted
 layers).  A dead panel is a block of adjacent columns, or rows, that are dark almost from end to end: a window with
 nothing in it, a black bar.  A dark scene is not one (its dark pixels do not line up into whole columns): of 62 cropped

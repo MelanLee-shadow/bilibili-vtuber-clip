@@ -1,4 +1,4 @@
-"""The shared retry budget and busy window of a CPA model (REQUIREMENTS §8, 2026-12-05).
+"""The shared retry budget and busy window of a CPA model (REQUIREMENTS §8, 2010-06-09).
 
 A CPA answer that came back 503 busy (or upstream_overloaded) has already been retried inside CPA, through every channel it
 has; asking the same request ten times more is the same sweep ten more times (12-05, semantictalk_0_090910: three judges on

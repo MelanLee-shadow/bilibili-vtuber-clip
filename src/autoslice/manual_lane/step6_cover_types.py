@@ -315,3 +315,4 @@ class CoverRenderResult:
     process: list[str] = field(default_factory=list)
     rewind: tuple[str, ...] = ()
     capacity: dict | None = None      # the refused layout's capacity in this frame (cover_capacity.capacity)
+    glyph: dict | None = None         # the renderer's record of the fonts the words were drawn in (render.json glyph); status COVER_GLYPH_AMBIGUOUS says why

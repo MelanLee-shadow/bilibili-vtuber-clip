@@ -73,7 +73,7 @@ def test_a_quotation_may_be_cut_down_from_one_speakers_lines_but_not_added_to_or
 
 
 def test_a_cut_may_not_leave_out_a_negation_the_kept_words_depend_on():
-    """Review 「我不是说你是猪啊」 passed as 李豆沙“我是猪” -- a cut that says the opposite."""
+    """Review 2010-05-26: 「我不是说你是猪啊」 passed as 李豆沙“我是猪” -- a cut that says the opposite."""
     from src.autoslice.title_quote_check import check_title_quotes
 
     text = "\n\n".join(f"{n}\n00:00:0{n},000 --> 00:00:0{n},900\n[{who}] {line}" for n, (who, line) in enumerate([
@@ -128,7 +128,7 @@ def _title_ctx(tmp_path, candidates, *, frames=None, render_script=None):
     cpa = FakeCpa([json.dumps({"candidates": candidates, "recommended": 0, "cover_lines": ["甲", "乙"]},
                               ensure_ascii=False)])
     ctx = make_ctx(tmp_path, remote=remote, cpa=cpa, session={
-        "recording_date": "2026-10-24", "speaker_mode": "uniform_host", "enablement_evidence": None,
+        "recording_date": "2010-04-05", "speaker_mode": "uniform_host", "enablement_evidence": None,
         "participants": [["李豆沙", "小李"], ["雾深Girimi", "雾深"]], "own_uploader_mids": [1]})
     (ctx.clip_dir / "subs").mkdir(parents=True, exist_ok=True)
     (ctx.clip_dir / "subs" / "final.srt").write_text(srt(3), encoding="utf-8")

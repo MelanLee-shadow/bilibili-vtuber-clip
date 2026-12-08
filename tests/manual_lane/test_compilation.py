@@ -86,13 +86,13 @@ def _rows(selection):
     return [(s["segment"], s["start_cue"], s["end_cue"]) for s in selection.segments]
 
 
-# discover joined three groups whose members share lines (members' own first/last cue, broadcast order);
+# 2010-06-04: discover joined three groups whose members share lines (members' own first/last cue, broadcast order);
 # every one stopped on COMPILATION_OVERLAP and stayed stopped, since the grouping answer is kept and reused
 @pytest.mark.parametrize("cues,members,union", [
-    (647, [(269, 294), (277, 308)], (269, 308)),                     # 51-56-24: semantictalk_095910_977680_12021200_m
-    (647, [(455, 564), (545, 630)], (455, 630)),                     # 51-56-24: semantictalk_0533470_1748520_12021200_m
+    (647, [(269, 294), (277, 308)], (269, 308)),                     # 09-54-42: semantictalk_095910_977680_12021200_m
+    (647, [(455, 564), (545, 630)], (455, 630)),                     # 09-54-42: semantictalk_0533470_1748520_12021200_m
     (647, [(455, 564), (545, 630), (574, 647)], (455, 647)),         # the same, with its third member (now within 10 min)
-    (728, [(325, 435), (401, 501)], (325, 501)),                     # 53-58-21: semantictalk_026880_1175880_12021300_m
+    (728, [(325, 435), (401, 501)], (325, 501)),                     # 10-37-58: semantictalk_026880_1175880_12021300_m
 ])
 def test_members_that_share_lines_are_cut_once_as_their_union(cues, members, union):
     chosen = comp.parse_selection(_answer(*[(1, a, b) for a, b in members]), [_cues(cues)])
@@ -186,7 +186,7 @@ def _task(tmp_path):
     for name, n in zip(names, (40, 30)):
         (tmp_path / f"{name}.srt").write_text(_srt(_cues(n)), encoding="utf-8")
     session = tmp_path / "session.json"
-    session.write_text(json.dumps({"recording_date": "2026-10-24", "participants": [["host"]], "own_uploader_mids": [1]}))
+    session.write_text(json.dumps({"recording_date": "2010-04-05", "participants": [["host"]], "own_uploader_mids": [1]}))
     return names, session
 
 
@@ -458,7 +458,7 @@ def _pieces_task(tmp_path):
 def _trim_pieces(tmp_path, adapters, *, pieces=((1000, 11000), (14000, 30000)), cues=None, cid="trimmed"):
     recording, _session = _pieces_task(tmp_path)
     return comp.compile_pieces(
-        task=tmp_path / "task", cid=cid, recording=recording, recording_date="2026-10-24", pieces_ms=list(pieces),
+        task=tmp_path / "task", cid=cid, recording=recording, recording_date="2010-04-05", pieces_ms=list(pieces),
         hook="原片的选题理由", origin={"cid": "orig", "removed": [[3, 4]]},
         bcut_cues=_cues(6, step=3.0, length=2.0) if cues is None else cues,
         source_dir=SOURCES, remote_root=ROOT, adapters=adapters)

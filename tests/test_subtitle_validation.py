@@ -121,7 +121,7 @@ def test_release_srt_validator_accepts_consecutive_non_overlapping_cues(tmp_path
 
 
 def test_single_cjk_name_echo_is_exempt_isolated_fragment_blocks():
-    """秦秦/秦 呼名回声：单字与紧邻 cue 的 ≥2 字词共字
+    """秦秦/秦 呼名回声（2009-12-08 3573 案）：单字与紧邻 cue 的 ≥2 字词共字
     即真实回声放行；孤立实词碎片仍 fail-closed。"""
 
     from src.autoslice.subtitle_validation import validate_srt_text
@@ -139,7 +139,7 @@ def test_single_cjk_name_echo_is_exempt_isolated_fragment_blocks():
 
 
 def test_merge_release_grade_cues_absorbs_slivers_and_single_chars():
-    """1863 案：240ms「哦」与独立「行」是真实语音，发布校验
+    """1863 案（2009-12-09）：240ms「哦」与独立「行」是真实语音，发布校验
     拒得对——生产端贴邻合并后包直接达发布级；名回声豁免块不动。"""
 
     from src.autoslice.cue_split_hygiene import merge_release_grade_cues
@@ -188,7 +188,7 @@ def test_merge_release_grade_cues_absorbs_slivers_and_single_chars():
 def test_release_srt_preserves_standalone_puff_and_does_not_bridge_silence():
     """A one-second exhalation is not a shattered word or a missing sentence.
 
-    Timing comes from auto_555809_0407_1703, cues 117-119.  This only tests
+    Timing comes from auto_112028_0407_1703, cues 117-119.  This only tests
     release structure; existing semantic/audio evidence remains mandatory.
     """
     from src.autoslice.cue_split_hygiene import merge_release_grade_cues

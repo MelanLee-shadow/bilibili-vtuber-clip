@@ -13,7 +13,7 @@ from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane import channel_facts, title_names, title_understanding
 from src.autoslice.manual_lane.runner import StepOutcome
 
-SESSION = {"recording_date": "2026-10-24", "speaker_mode": "uniform_host", "enablement_evidence": None,
+SESSION = {"recording_date": "2010-04-05", "speaker_mode": "uniform_host", "enablement_evidence": None,
            "participants": [["李豆沙"], ["雾深Girimi"]], "own_uploader_mids": [1]}
 SOLO = dict(SESSION, participants=[["李豆沙"]])
 
@@ -162,7 +162,7 @@ def test_a_missing_persona_stops_the_step_naming_it(tmp_path, monkeypatch):
 
 
 def test_both_readings_and_the_merge_carry_the_selection_tiers_and_pick_the_highest_one(tmp_path):
-    """Owner the title should stay on the channel's core attraction (a clear 撒娇, her stance on 百合,
+    """Owner 2010-05-12: the title should stay on the channel's core attraction (a clear 撒娇, her stance on 百合,
     a relationship pull), even a short one late in the clip; the tiers are the selection metric's own section."""
     ctx, cpa, picked = _pick(tmp_path, [_answer(_cand("她半分钟后真的破防了"))], hook="她嘴硬那一段")
     assert not isinstance(picked, StepOutcome), picked
@@ -451,7 +451,7 @@ def test_a_state_made_before_the_reason_was_stored_reads_it_from_its_selection_f
              "selection_scorecard": {"start_cue": 1, "end_cue": 2, "candidate_quality": {"reason": "最细的那段"}}}
     sel = _selection(tmp_path, "semantictalk_1_2", **entry)
     clip = clip_init.clip_from_entry(clip_init.selection_entry(tmp_path / "discover/semantictalk_1_2.json", "semantictalk_1_2"),
-                                     cid="semantictalk_1_2", recording_date="2026-11-24", bcut_srt=tmp_path / "b.srt",
+                                     cid="semantictalk_1_2", recording_date="2010-05-26", bcut_srt=tmp_path / "b.srt",
                                      bcut_source_zero_ms=0, remote_root="/w", source_dir=None,
                                      selection_file=tmp_path / "discover/semantictalk_1_2.json")
     assert clip["selection_reason"] == "最细的那段" and clip["peaks"] == entry["peaks"]

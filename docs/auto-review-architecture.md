@@ -36,12 +36,11 @@ BCUT 提供基础语音识别和时间坐标。CPA 先根据完整上下文进�
 
 ## 缓存不是跳过审核
 
-`transcription_stage_cache.py` 与 `subtitle_draft_preparation.py` 将成功结果绑定到内容及配置身份。
+`transcription_stage_cache.py` 将成功结果绑定到内容及配置身份。
 命中后仍检验缓存内容；无效、未知或漂移输入不能复用。普通 BCUT 与完整 CPA 阶段复用后，
 下游代词修复和忠实度检查仍执行，因此不能承诺重试零调用或最终字幕逐字节相同。
 
-其他回执也只有在当前包、回答和输入哈希仍满足原合同的情况下才可复用；
-`run_title_cover_joint_qc.py --reuse-valid` 不是为失败回答重新生成 PASS 的开关。
+其他回执也只有在当前包、回答和输入哈希仍满足原合同的情况下才可复用。
 
 ## 成片、包与发布是三个检查面
 
@@ -60,6 +59,4 @@ BCUT 提供基础语音识别和时间坐标。CPA 先根据完整上下文进�
 真实审定稿、用户授权或声纹。历史候选的专属适配器可能被剥离或保留为拒绝执行占位。
 MOSS / MAI 的研究不在本版默认链中替代 BCUT 或 CPA，也不代表相应服务已可用。
 
-主要入口是 `scripts/session_autoslice.py`、`scripts/produce_slice_package.py`、
-`scripts/audit_review_package.py` 与 `scripts/authorized_upload.py`；
-其余入口按 [脚本地图](../scripts/README.md) 查找，而不是从私有运营报告推断用法。
+入口按 [脚本地图](../scripts/README.md) 查找，而不是从私有运营报告推断用法。

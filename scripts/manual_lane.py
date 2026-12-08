@@ -8,6 +8,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.autoslice.manual_lane.cli import main
+from src.autoslice.manual_lane.log_sink import configure_lane_logging
 
 if __name__ == "__main__":
+    configure_lane_logging()
     raise SystemExit(main())

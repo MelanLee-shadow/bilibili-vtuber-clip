@@ -298,7 +298,7 @@ def _listen_pair(win, lines):
 
 
 def test_one_thing_is_sent_once_and_every_piece_of_it_is_still_sent():
-    """Input-size diagnosis a tool request its result repeats, a listening dispatch and listening result
+    """Input-size diagnosis 2010-06-09: a tool request its result repeats, a listening dispatch and listening result
     their listen tool result repeats in full, and self-check hints identical to an earlier hints tool result, were sent
     twice every round.  Each is sent once now; what nothing later carries is sent as it is."""
     heard, told = _listen_pair('W1', ['她说长安'])

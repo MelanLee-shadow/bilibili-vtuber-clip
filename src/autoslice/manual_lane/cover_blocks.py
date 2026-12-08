@@ -1,0 +1,325 @@
+"""Step 6 cover: text blocks on the chosen cover (70-cover; the skill's cover_blocks.py lays them out, the media host runs it).
+
+A cover whose words are one strip beside the face looks like every other cover of the stream.  维护者 2010-06-10, after
+10 samples: seven of ten covers read better with two or three blocks of text on the one picture, each next to the person
+who says it, in its own colour and tilt, with no black strip and no big mask turning the background into dots.  So the
+cover step, once it has chosen a cover, tries the same picture again with blocks:
+
+1. what each zone of the picture holds is measured (cover_blocks_run.py capacity: the skill renderer, the real font);
+2. one model call (purpose `cover-blocks`, the model and tier of `cover-text-fix`) writes the blocks: the words of each
+   row, who says them, which zone, which block is the punchline; every row must be found in the final subtitles, the
+   current cover lines or the title (`grounded`), shaped for the renderer, and clean by the checks the cover lines pass;
+3. the renderer lays them out (cover_blocks_run.py render).  A refusal the words can fix (no room in the zone at the floor
+   size, or no layout with every block at its floor and the punchline the largest: BLOCKS_NONE_QUALIFIED) goes back to the
+   writer once with its reason and the measured capacity (the usual "write it again shorter" of 70-cover), at most
+   `cover.blocks_writes` calls in all, the second one recorded in `Outcome.rewrote_for`;
+4. the pixel replay, the face rule of the skill's face_zones.py (nothing is checked twice here: the render's own audit
+   reads the glyph mask) and the thumbnail check (cover_thumb.post_render, the one check every drawn cover passes) must pass.
+   When the judge's only complaint is a character it reads as another (「“狗”被写成了“拘”」), the one glyph definition measured it
+   there (cover_thumb.post_render): measured alike, the same blocks are drawn once more with that character in the second
+   font (spec glyph_fonts) and read again; measured distinct, the doubt is not a veto.
+
+Any other end keeps the chosen cover as it is: the current layout stays, nothing stops, the reason is a PROCESS line."""
+from __future__ import annotations
+
+import hashlib
+import itertools
+import json
+import re
+from pathlib import Path
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from .adapters import remote_python, root_script
+from .lane_rules import rules
+from .channel import HOST
+from .step_io import REMOTE_TOOLS, _local, _render, _run_remote, ask_json
+
+if TYPE_CHECKING:
+    from .cover_thumb import ThumbVerdict
+    from .runner import Ctx
+
+BLOCKS_TOOL = REMOTE_TOOLS / "cover_blocks_run.py"
+SKILL_MODULES = ("face_zones.py", "cover_blocks.py", "glyph_twins.py")      # the skill's modules render_cover.py loads from beside itself
+
+
+def skill_modules(renderer: Path) -> dict[str, Path]:
+    """The skill's sibling modules of `renderer` that exist: they travel with it to the media host (an older skill has none)."""
+    return {name: path for name in SKILL_MODULES if (path := renderer.parent / name).is_file()}
+FIXABLE = ("BLOCKS_NO_ROOM", "BLOCKS_INVALID", "BLOCKS_NONE_QUALIFIED")      # refusals different words can answer
+MAX_BLOCKS, MAX_ROWS, MAX_CHARS = 4, 2, 9            # the skill's own caps (cover_blocks.py)
+_PUNCTUATION = re.compile(r"[\s，。、；：！？…「」“”\"'·\-—~～,.!?:;]")
+
+
+def norm(text: str) -> str:
+    return _PUNCTUATION.sub("", text)
+
+
+@dataclass
+class Outcome:
+    applied: bool = False
+    image: str = ""                 # local path of the blocks cover (png), when applied
+    reason: str = ""                # why the current layout stays, when not applied
+    result: dict[str, Any] = field(default_factory=dict)
+    writes: int = 0
+    rewrote_for: str = ""           # the refusal code the second write answered ("" when the first write was enough)
+    switched: list[str] = field(default_factory=list)   # characters redrawn in the second font after the glyph measure said alike
+    verdict: dict[str, Any] = field(default_factory=dict)   # the post-render check's verdict of `image` (its sha256 is the picture's identity)
+    process: list[str] = field(default_factory=list)
+
+
+def _iou(a: Sequence[float], b: Sequence[float]) -> float:
+    ox, oy = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    if ox <= 0 or oy <= 0:
+        return 0.0
+    inter = ox * oy
+    return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter)
+
+
+def faces_of(row: Mapping[str, Any]) -> tuple[list[int], list[list[int]], list[list[int]]] | str:
+    """(host face, the other people's faces left to right, boxes kept whole) of a rendered candidate, in its own picture's
+    pixels; or why the picture cannot take blocks.  The spec's `face` of a group cover spans everybody: the host's face is the
+    measured one."""
+    spec = row.get("spec")
+    if not spec:
+        return "候选没有记 spec"
+    if spec.get("live_face_masks") or spec.get("unverified_face_masks"):
+        return "底图带逐像素的脸蒙版，多块字不处理"
+    host = row.get("face_measured") or spec.get("main_face")
+    if not host:
+        return "没有量到主播的脸"
+    guests = list(row.get("guest_faces_measured") or ([row["guest_face_measured"]] if row.get("guest_face_measured") else []))
+    guests.sort(key=lambda box: box[0])
+    keep = [box for box in [*(spec.get("keep") or []), *(spec.get("unverified_face_regions") or [])]
+            if _iou(box, host) < 0.5 and not any(_iou(box, g) >= 0.5 for g in guests)]
+    return list(host), [list(g) for g in guests], [list(k) for k in keep]
+
+
+def block_spec(row: Mapping[str, Any]) -> dict[str, Any] | str:
+    """The chosen candidate's spec as the picture the blocks go on, or why it cannot be."""
+    found = faces_of(row)
+    if isinstance(found, str):
+        return found
+    host, guests, keep = found
+    spec = {k: v for k, v in row["spec"].items() if k not in ("lines", "layout", "column_rows", "rows", "at")}
+    return {**spec, "face": host, "main_face": host, "keep": keep, "block_guests": [{"name": None, "face": g} for g in guests]}
+
+
+def shape_problem(value: Any) -> str:
+    """What is wrong with the writer's answer as blocks (the skill's caps), else ''."""
+    blocks = value.get("blocks") if isinstance(value, dict) else None
+    if not isinstance(blocks, list) or not 2 <= len(blocks) <= MAX_BLOCKS:
+        return f"blocks 要 2 到 {MAX_BLOCKS} 块"
+    zones = [b.get("zone") if isinstance(b, dict) else None for b in blocks]
+    if len(set(zones)) != len(zones):
+        return "每块要用不同的位置"
+    if sum(bool(b.get("punch")) for b in blocks if isinstance(b, dict)) != 1:
+        return "要且只要一块 punch=true"
+    for block in blocks:
+        rows = block.get("rows") if isinstance(block, dict) else None
+        if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_ROWS or any(
+                not isinstance(r, str) or not r.strip() or len(r) > MAX_CHARS for r in rows):
+            return f"每块 1 到 {MAX_ROWS} 行，每行 1 到 {MAX_CHARS} 个字：{json.dumps(rows, ensure_ascii=False)}"
+    return ""
+
+
+def ungrounded(blocks: Sequence[Mapping[str, Any]], pool: str, names: Sequence[str]) -> list[str]:
+    """The rows whose words are in neither the final subtitles, the current cover lines nor the title.  A 「名字：原话」 row
+    may begin with a participant's name, which the subtitles carry as a speaker, not as words."""
+    known = {norm(n) for n in names if n}
+    out = []
+    for block in blocks:
+        for row in block["rows"]:
+            text = norm(row)
+            if text and text not in pool and not (text in known or any(text.startswith(n) and text[len(n):] in pool for n in known if n)):
+                out.append(row)
+    return out
+
+
+def said_order(blocks: Sequence[dict[str, Any]], cues: Sequence[str], names: Sequence[str]) -> list[dict[str, Any]]:
+    """The blocks in the order their words were SAID (the renderer reads its list that way: first said on top, same height left
+    first).  Every place a block's first row (a 「名字：原话」 row without the name) stands in the final cues' text, read across
+    cue edges, is a moment it may have been said at.  The writer's own order stays when the cues can have been said in it (a
+    phrase said twice is no proof of the order); else the nearest order the cues allow; when a block is in no cue (a cover line or
+    the title) or no order fits, the writer's order stands: the prompt asks for it."""
+    flat = "".join(norm(cue) for cue in cues)
+    known = [n for n in (norm(x) for x in names) if n]
+
+    def moments(block: Mapping[str, Any]) -> list[int]:
+        for row in block["rows"]:
+            text = norm(row)
+            for want in [text, *(text[len(n):] for n in known if text.startswith(n) and len(text) > len(n))]:
+                found = [m.start() for m in re.finditer(f"(?={re.escape(want)})", flat)] if want else []
+                if found:
+                    return found
+        return []
+
+    where = [moments(b) for b in blocks]
+    if not all(where):
+        return list(blocks)
+    for order in itertools.permutations(range(len(blocks))):        # the writer's own order first, then the nearest others
+        at = -1
+        for i in order:
+            later = [m for m in where[i] if m > at]
+            if not later:
+                break
+            at = later[0]
+        else:
+            return [blocks[i] for i in order]
+    return list(blocks)
+
+
+def capacity_text(result: Mapping[str, Any]) -> str:
+    out = []
+    for zone, entry in result["capacity"].items():
+        label = zone if not zone.startswith("guest:") else f"{zone}（画面里从左到右的第 {int(zone[6:]) + 1} 位嘉宾旁）"
+        out.append(f"- {label}: " + "；".join(f"{key}={json.dumps(value, ensure_ascii=False)}" for key, value in entry.items()))
+    return "\n".join(out)
+
+
+def _remote_run(ctx: Ctx, cid: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """One run of cover_blocks_run.py on the media host: its result (the tool's answer, a refusal included).  `cid` names the
+    call (its job file and step); the tool names its result and pictures by the job's own `id`, so those are fetched by it."""
+    rd, ident = ctx.remote_dir, payload["id"]
+    local_job = _local(ctx, f"cover/job-{cid}.json")
+    local_job.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    ctx.adapters.remote.put(BLOCKS_TOOL, f"{rd}/cover/cover_blocks_run.py")
+    ctx.adapters.remote.put(local_job, f"{rd}/cover/job-{cid}.json")
+    res = _run_remote(ctx, f"s6-cover-{cid}", root_script(remote_python(f"{rd}/cover/cover_blocks_run.py {rd}/cover/job-{cid}.json"),
+                                                        env=(), owned=f"{rd}/cover", recursive=True), timeout=1800)
+    local = _local(ctx, f"cover/cand/{ident}.result.json")
+    try:
+        ctx.adapters.remote.get(f"{rd}/cover/cand/{ident}.result.json", local)
+        result = json.loads(local.read_text(encoding="utf-8"))
+    except (RuntimeError, OSError, ValueError):
+        return {"status": "TOOL_FAILED", "code": f"BLOCKS_TOOL_RC{res.rc}", "message": (res.stdout + res.stderr)[-300:]}
+    if result.get("status") == "RENDERED":
+        for ext in ("png", "jpg"):
+            ctx.adapters.remote.get(f"{rd}/cover/cand/{ident}.{ext}", ctx.clip_dir / f"cover/cand/{ident}.{ext}")
+    return result
+
+
+def glyph_doubts(ctx: Ctx, job: Mapping[str, Any], pairs: Sequence[Sequence[str]], lines: Sequence[str]) -> list[dict[str, Any]] | None:
+    """The skill's glyph_twins.doubt for each [shown, read_as] pair, measured on the media host where the fonts are (cover_blocks_run.py
+    glyph): the answers, or None when the tool gave none."""
+    ident = "glyph-" + "".join(f"{ord(c):x}" for pair in pairs for c in pair)[:40]
+    result = _remote_run(ctx, ident, {"op": "glyph", "renderer": job["renderer"], "styles": job["styles"], "font": job["font"],
+                                      "out": f"{ctx.remote_dir}/cover/cand", "id": ident, "pairs": [list(p) for p in pairs], "lines": list(lines)})
+    return result.get("doubts") if result.get("status") == "GLYPH" else None
+
+
+def candidate_check(ctx: Ctx, cid: str, width: int, lines: Sequence[str], identity: str, job: Mapping[str, Any] | None,
+                    expect_sha: str | None) -> tuple[ThumbVerdict, list[CpaEvent]]:
+    """cover_thumb.post_render of step 6's candidate `cid`: the picture on this machine is the file that becomes the cover, the glyph
+    doubts (when the job is known) are measured on the media host."""
+    from .cover_thumb import post_render
+    return post_render(ctx, cid, image=ctx.clip_dir / f"cover/cand/{cid}.png", lines=list(lines), identity=identity, width=width, expect_sha=expect_sha,
+                       measure=(lambda pairs: glyph_doubts(ctx, job, pairs, lines)) if job is not None else None)
+
+
+def is_written_cover(choice: Mapping[str, Any], cover: bytes, candidate: bytes | None = None) -> bool:
+    """Whether `cover` is the picture step 6 (or the review) wrote as cover.png: what choose.json recorded at the write (`cover`), the blocks
+    picture step 6 recorded (`cover_blocks`, older records), or, for a record that says neither, the chosen candidate's own file (the review
+    writes both)."""
+    digest = hashlib.sha256(cover).hexdigest()
+    blocks = ((choice.get("cover_blocks") or {}).get("result") or {}) if (choice.get("cover_blocks") or {}).get("applied") else {}
+    return digest in {(choice.get("cover") or {}).get("image_sha256"), blocks.get("image_sha256")} or (candidate is not None and cover == candidate)
+
+
+def switched_of(verdict: Mapping[str, Any]) -> list[str]:
+    """The characters the post-render check measured alike to the one the judge read them as: they go to the second font."""
+    return sorted({str(d["shown"]) for d in verdict.get("glyph_doubts") or [] if d.get("status") == "COLLISION_SWITCH"})
+
+
+def try_blocks(cv: Any, winner: Mapping[str, Any], cover_lines: Sequence[str], *, title: str, identity: str, names: Sequence[str],
+               subtitles: str, plain: str, cues: Sequence[str] = (), text_problems: Callable[[list[str]], list[str]], tag: str = "",
+               run: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+               ask: Callable[..., tuple[Any, str]] | None = None,
+               thumb: Callable[[str], Mapping[str, Any]] | None = None) -> Outcome:
+    """Blocks on the chosen candidate `winner`, or the reason it stays as it is.  `subtitles`: the numbered final subtitles
+    for the prompt; `plain`: their words, the pool every row is looked up in; `cues`: the cues' texts in time order (the order the blocks were said in); `text_problems`: the checks the cover lines pass."""
+    ctx: Ctx = cv.ctx
+    out = Outcome()
+    cfg = rules("cover")
+    if not cfg.get("blocks_enabled"):
+        out.reason = "多块字在 lane_rules.cover.blocks_enabled 里关着"
+        return out
+    from .step6_cover import COVER_RENDERER
+    if "BLOCKS_SCHEMA" not in COVER_RENDERER.read_text(encoding="utf-8"):
+        out.reason = f"装的封面技能（{COVER_RENDERER}）没有多块字：该装本仓库钉的版本"
+        return out
+    spec = block_spec(winner)
+    if isinstance(spec, str):
+        out.reason = spec
+        return out
+    rd = ctx.remote_dir
+    cid = f"{winner['id']}-blocks{tag}"           # a redraw after the cover's words changed (step 9) has a tag: step 6's picture stays
+    job = {"renderer": cv.job["renderer"], "styles": cv.job["styles"], "font": cv.job["font"],
+           "out": f"{rd}/cover/cand", "id": cid, "spec": spec,
+           "recent_style_ids": cv.job.get("recent_style_ids") or [], "content_sha256": cv.job.get("content_sha256")}
+    run = run or (lambda kind, payload: _remote_run(ctx, f"{cid}-{kind}", payload))
+    ask = ask or ask_json
+    capacity = run("capacity", {**job, "op": "capacity"})
+    if capacity.get("status") != "CAPACITY":
+        out.reason = f"量放字容量没有结果（{capacity.get('code')}）"
+        return out
+    pool = norm(plain + "".join(cover_lines) + title)
+    speakers = cv.job.get("line_speakers") or []
+    lines = " / ".join(f"{t}（{speakers[i] if i < len(speakers) and speakers[i] else HOST}）" for i, t in enumerate(cover_lines))
+    guests = (f"画面里除了{HOST}还有 {len(capacity['guests'])} 位嘉宾（guest:0 起，按脸从左到右排序）。" if capacity["guests"]
+              else f"画面里只有{HOST}，没有嘉宾，不要用 guest 位置。")
+    reasons = ""
+    for attempt in range(1, int(cfg.get("blocks_writes", 2)) + 1):
+        prompt = _render("cover_blocks_write.md", title=title, lines=lines, guests=guests, capacity=capacity_text(capacity),
+                         reasons=reasons, context=subtitles)
+
+        def problem(value: Any) -> str:
+            if found := shape_problem(value):
+                return found
+            blocks = value["blocks"]
+            if lost := ungrounded(blocks, pool, names):
+                return "这些字在字幕、现行封面字和标题里找不到：" + "、".join(lost)
+            rows = [r for b in blocks for r in b["rows"]]
+            return "；".join(text_problems(rows))
+        answer, why = ask(ctx, f"cover-blocks-{attempt}", prompt, purpose="cover-blocks", cpa_calls=cv.calls, problem=problem,
+                          shape="COVER_BLOCKS_SHAPE", goes_on=True, json_object=True)
+        out.writes = attempt
+        if answer is None:
+            out.reason = f"块文字第 {attempt} 次没有可用的回答：{why[:200]}"
+            reasons = f"\n上一次的回答不能用：{why[:300]}\n请改正后重写。\n"
+            continue
+        blocks = said_order(answer["blocks"], cues, names)
+        result = run(f"render{attempt}", {**job, "op": "render", "blocks": blocks})
+        out.result = result
+        if result.get("status") == "RENDERED":
+            out.image = str(ctx.clip_dir / f"cover/cand/{cid}.png")
+            verdict = thumb(cid) if thumb else {}
+            if verdict.get("status") == "FAIL" and (switch := switched_of(verdict)):
+                again = run(f"render{attempt}-glyph", {**job, "op": "render", "blocks": blocks, "glyph_fonts": switch, "id": f"{cid}-glyph"})
+                out.process.append(f"多块字：判官把 {'、'.join(switch)} 读成了别的字，实测画成同一个样子（{verdict.get('reason', '')[:120]}）："
+                                   f"这些字改用第二字体重画（{'画好了' if again.get('status') == 'RENDERED' else again.get('code')}）")
+                if again.get("status") != "RENDERED":
+                    out.image, out.reason, out.result = "", f"{again.get('code')}：{str(again.get('message'))[:240]}", again
+                    break
+                out.image, out.result, out.switched = str(ctx.clip_dir / f"cover/cand/{cid}-glyph.png"), again, switch
+                verdict = thumb(f"{cid}-glyph") if thumb else {}
+            out.verdict = dict(verdict)
+            if verdict.get("status") == "FAIL":
+                out.image, out.reason = "", f"缩略图过不了：{verdict.get('reason', '')[:160]}"
+                break
+            out.applied, out.reason = True, ""
+            break
+        out.reason = f"{result.get('code')}：{str(result.get('message'))[:240]}"
+        if result.get("code") not in FIXABLE:
+            break
+        out.rewrote_for = str(result.get("code"))
+        shorter = ("没有一种排法能让每块都放到下限字号以上、又让笑点块是最大的一块：把每块写短，非笑点块的字数不要比笑点块多，"
+                   if out.rewrote_for == "BLOCKS_NONE_QUALIFIED" else "把放不下的那块写短，")
+        reasons = (f"\n上一版分块 {json.dumps(blocks, ensure_ascii=False)} 排不进这张图：{out.reason}\n"
+                   f"请换一版：{shorter}或改放到容量够的位置，必要时合并成 2 块；仍然只用字幕里有的话。\n")
+    out.process.append(
+        f"多块字：{winner['id']} 的这张图上试了 {out.writes} 次块文字{'（第 2 次回写：' + out.rewrote_for + '）' if out.rewrote_for and out.writes > 1 else ''}（{'采用' if out.applied else '留现行版式：' + out.reason}）"
+        + (f"；{'；'.join(' / '.join(b['rows']) + '@' + b['zone'] for b in out.result['blocks'])}；笑点字 {out.result['punch_font_size']}px；脸：{'嘴和下巴放开（不压会让字变小）' if out.result['face_audit']['lower_ok'] else '整张脸都没压'}"
+           if out.applied else ""))
+    return out

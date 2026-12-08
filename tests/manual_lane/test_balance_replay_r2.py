@@ -1,7 +1,7 @@
 """12-05 15:07Z: the relay balance was spent and the official Google key was at its monthly cap, so every Neon and Hydrogen call
 answered 403.  Replay of what 926880 `_r2` really did in step 6 (tests/fixtures/r2_title_cover_cpa_events.json, read from the
 media host): title-judge on Neon -> 403, moved to Hydrogen -> 403, the not-tolerated judge ended the step with
-CPA_CALL_FAILED and the clip stopped.  Now the same call moves on to Sol (Hydrogen's non-listening move, 维护者) and
+CPA_CALL_FAILED and the clip stopped.  Now the same call moves on to Sol (Hydrogen's non-listening move, 维护者 2010-06-09) and
 the step completes; when Sol is refused too the clip is suspended with its reason and the next round finishes it.  Fakes only."""
 from __future__ import annotations
 

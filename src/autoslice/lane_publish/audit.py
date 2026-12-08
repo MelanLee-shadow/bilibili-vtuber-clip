@@ -3,7 +3,9 @@
 What step 9 judged (subtitles, title, cover, the finished-media review) is not judged again here; this checks that what is about
 to be sent is those bytes: every file the seal (review_manifest.json) binds is there with its sha256, the title file says the
 sealed title, the finished-media review receipt says PASS, there is a description and there are tags, the video has a picture
-and a sound stream, and the cover is a PNG Bilibili accepts (at least 960x600)."""
+and a sound stream, and the cover is a PNG Bilibili accepts (at least 960x600).  It also runs the review's own closure
+(finished_media_review.audit.package_problems): the receipt names a reviewer who is not the maker and binds exactly these bytes,
+the automatic checks were made for them, and the record carries the same identity, hashes and pieces."""
 
 from __future__ import annotations
 
@@ -14,12 +16,14 @@ from pathlib import Path
 from typing import Any
 
 from src.autoslice.authorized_upload_metadata import validate_tags
+from src.autoslice.finished_media_review.audit import package_problems
 
 from .common import now, sha256
 
 SCHEMA = "lane-publish-package-audit.v1"
 SEAL_SCHEMA = "finished-media-review-package.v1"
 BOUND = ("video", "cover", "ass_path", "subtitle_srt", "speaker_srt", "record", "review", "receipt")
+SHA_KEY = {"ass_path": "ass_sha256"}     # the seal names every other hash `<key>_sha256`
 COVER_MIN = (960, 600)
 
 
@@ -70,7 +74,7 @@ def audit(package: Path) -> dict[str, Any]:
             issues.append(f"{key} 不在包里：{name}")
             continue
         inputs[key] = sha256(file)
-        if inputs[key] != str(item.get(f"{key}_sha256") or "").removeprefix("sha256:"):
+        if inputs[key] != str(item.get(SHA_KEY.get(key, f"{key}_sha256")) or "").removeprefix("sha256:"):
             issues.append(f"{key} 与封存时的 sha256 不同：{name}")
     title = item.get("title")
     try:
@@ -103,5 +107,8 @@ def audit(package: Path) -> dict[str, Any]:
         size = _png_size(package / item["cover"])
         if size is None or size[0] < COVER_MIN[0] or size[1] < COVER_MIN[1]:
             issues.append(f"封面要是至少 {COVER_MIN[0]}x{COVER_MIN[1]} 的 PNG：{size}")
+    if not issues:      # the closure reads the same files; with one of them missing or changed its rows would only repeat the above
+        issues += [f"成品审查闭合检查：{row['code']}" + (f"（{row['detail']}）" if row.get("detail") else "")
+                   for row in package_problems(package)]
     return {"schema_version": SCHEMA, "root": str(package), "audited_at": now(), "audited_inputs": inputs,
             "issues": issues, "issue_count": len(issues), "blocking_issue_count": len(issues), "passed": not issues}

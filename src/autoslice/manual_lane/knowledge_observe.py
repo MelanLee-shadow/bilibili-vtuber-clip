@@ -1,6 +1,6 @@
 """After a clip is sealed: the names it uses that the channel knowledge graph does not have yet.
 
-Owner (做片时顺带补知识图很重要（比如听出某个叫法是她的昵称）): a nickname heard in a clip,
+Owner 2010-05-12 (做片时顺带补知识图很重要（比如听出某个叫法是她的昵称）): a nickname heard in a clip,
 a person or a work it names, is knowledge the next clip needs.  The accepted graph (assets/<id>/knowledge/) changes
 only by a commit; what the clips show in between is kept here, with the lane's task, as persona_observe keeps traits:
 
@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from src.autoslice.profile.channel_profile import load_channel_profile
-from src.autoslice.knowledge_graph import NODE_KINDS, Graph, load_graph
+from src.autoslice.knowledge.knowledge_graph import NODE_KINDS, Graph, load_graph
 
 from . import persona_observe, text_overlap
 from .lane_rules import rules

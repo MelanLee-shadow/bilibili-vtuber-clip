@@ -7,9 +7,10 @@ lookup finds both routes refused, or when its listening pass is suspended for a 
 thing it asked got a known "no", never an answer, so nothing is unknown about it, and everything before it was settled and
 paid.  The next attempt of the step, once the channel's window has passed, goes on from the last settled event: the paid
 answers stay in the trace and are not asked again, the refused tail is dropped (kept in `refused_after`), and the tool
-requests it cut off are run again (`replay`).  Where that cannot be done (an earlier answer's bytes changed, or the refused
-call also spent tokens on turned-down answers, whose cost evidence the trace must keep) the trace is archived (`archive`)
-and the step starts a new one; the answers it paid come back from the call cache.
+requests it cut off are run again (`replay`).  The refused call that also spent tokens on turned-down answers, whose cost
+evidence the trace must keep, is the one case of this input that is archived (`archive`) and the step starts a new one; the
+answers it paid come back from the call cache.  A settled part that `resume` does not recognise (an answer's bytes changed, an
+event of a kind it does not know) is not archived: the refusal stays and the file is left as it is, for a person to read.
 
 A trace of another input (`stale`: a deploy changed the prompt, a recogniser answered late, anything else) is archived the
 same way whatever its status, and the step opens a new conversation: it is not the dispatch the old one left unknown, so
@@ -53,6 +54,32 @@ def waited(agent, event):
     return (suspend.suspended_steps(agent.ctx.state).get(STEP) or {}).get('cause') in pfc.WAITING_KINDS
 
 
+def failed(result):
+    """Whether a recorded tool result is the attempt's error record, {'error': ...} (playbook_step3.tools: a request that
+    could not be answered, a source that could not be read, a lookup both routes refused).  It holds nothing to check."""
+    return isinstance(result, dict) and set(result) == {'error'}
+
+
+def unrunnable(event):
+    """Whether a `tool_result` event answers a request that is not an object: `tools` counts it and records the error alone,
+    with no `tool_request` before it."""
+    return event.get('event') == 'tool_result' and not isinstance(event.get('request'), dict) and failed(event.get('result'))
+
+
+def words_stand(agent, result):
+    """Whether a recorded `words` result still holds: the word rows it listed are the clip's.  An error record lists none."""
+    if not isinstance(result, dict) or failed(result):
+        return True
+    current = agent.word_rows()
+    if result.get('available') != bool(current):
+        return False
+    for word in result.get('words', []):
+        index = word.get('index')
+        if type(index) is not int or not 0 <= index < len(current) or dict(current[index], index=index) != word:
+            return False
+    return True
+
+
 def _tail(agent, old):
     """Where the unanswered, known-refused tail of `old` starts, else None."""
     events = old.get('events') if isinstance(old, dict) else None
@@ -72,7 +99,7 @@ def _tail(agent, old):
         return i - 2 if i < n and i > 1 and [e.get('event') for e in events[i - 2:i]] == ['tool_request', 'listen_dispatch'] else None
     result = last.get('result')               # a picture lookup that found both routes refused (CpaVisionUnavailable)
     return n - 2 if (n > 1 and last.get('event') == 'tool_result' and events[-2].get('event') == 'tool_request'
-                     and last.get('request') == events[-2].get('request') and isinstance(result, dict) and set(result) == {'error'}
+                     and last.get('request') == events[-2].get('request') and failed(result)
                      and pfc.classify_text(str(result['error'])) in pfc.WAITING_KINDS) else None
 
 
@@ -87,6 +114,11 @@ def _unfinished(settled, request):
     return tools[done:] if isinstance(tools, list) and done < len(tools) and tools[done] == request else None
 
 
+def _paid_turned_down(result):
+    """Whether the refused call's `cpa_result` event records answers it turned down but paid for."""
+    return any(isinstance(r, dict) and r.get('usage') is not None for r in result.get('rejected_answers') or [])
+
+
 def _healed(old, cut):
     """`old` without its tail, running again, its counters as before the tail was asked; None when that cannot be done."""
     events = old['events']
@@ -95,8 +127,6 @@ def _healed(old, cut):
     healed.update(events=events[:cut], status='RUNNING', replay=[])
     try:
         if tail[0]['event'] == 'cpa_dispatch':
-            if any(isinstance(r, dict) and r.get('usage') is not None for r in tail[1].get('rejected_answers') or []):
-                return None                    # turned-down answers were paid: their evidence stays in the trace, so it is archived
             healed['text_calls'] = old['text_calls'] - int(tail[1]['requests'])
         else:
             healed['tool_calls'] = old['tool_calls'] - 1
@@ -113,17 +143,18 @@ def _healed(old, cut):
 
 def rewind(agent, old):
     """True when `old` was taken up again (`agent.trace` is its settled part, or a new trace after the refused one was
-    archived), False when it keeps its refusal."""
+    archived), False when it keeps its refusal.  The one archive of a trace of this input is the refused call that also spent
+    tokens on turned-down answers (their cost evidence stays in the file); a settled part `resume` does not recognise is not
+    archived but kept, so the attempt refuses it as before and nothing is asked again."""
     cut = _tail(agent, old)
     if cut is None:
         return False
+    if old['events'][cut]['event'] == 'cpa_dispatch' and _paid_turned_down(old['events'][cut + 1]):
+        if old['status'] == 'REFUSED':
+            archive(agent)
+        return old['status'] == 'REFUSED'
     healed = _healed(old, cut)
-    if healed is not None and agent.resume(healed):
-        return True
-    if old['status'] != 'REFUSED':
-        return False
-    archive(agent)
-    return True
+    return healed is not None and agent.resume(healed)
 
 
 def archive(agent):

@@ -26,7 +26,7 @@
       "surface": "绿冻",
       "relation_kind": "fan_name_of",
       "version": 1,
-      "reviewed_at": "2026-08-07",
+      "reviewed_at": "2009-12-20",
       "note": "灰泽满粉丝群体的名称，不是灰泽满本人的昵称或事件梗",
       "exclusive_owner": true
     },
@@ -35,7 +35,7 @@
       "surface": "小博兔",
       "relation_kind": "fan_name_of",
       "version": 1,
-      "reviewed_at": "2026-08-07",
+      "reviewed_at": "2009-12-20",
       "note": "弥月粉丝群体的名称，不是弥月本人的昵称或事件梗",
       "exclusive_owner": true
     },
@@ -44,7 +44,7 @@
       "surface": "满区",
       "relation_kind": "alias_of",
       "version": 1,
-      "reviewed_at": "2026-08-07",
+      "reviewed_at": "2009-12-20",
       "note": "社区用来称呼灰泽满本人的昵称",
       "exclusive_owner": true
     },
@@ -53,7 +53,7 @@
       "surface": "猪塑",
       "relation_kind": "meme_of",
       "version": 1,
-      "reviewed_at": "2026-08-07",
+      "reviewed_at": "2009-12-20",
       "note": "观众在互动中把三理比作小猪的塑造行为，不是昵称或粉丝群体名",
       "exclusive_owner": true
     }

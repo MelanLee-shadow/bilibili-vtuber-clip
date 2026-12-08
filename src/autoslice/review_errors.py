@@ -8,5 +8,3 @@ from __future__ import annotations
 
 
 from .contract_rejection import ContractRejection as ContractRejection
-
-
