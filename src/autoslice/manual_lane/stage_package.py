@@ -15,11 +15,12 @@ from typing import TYPE_CHECKING, Any, Final, TypedDict, cast
 from src.autoslice.channel_envelope import ENVELOPE_OPENER, EnvelopeError, parse_talk_title
 from src.autoslice.finished_media_review.common import AUTO_CHECKS_NAME, EVIDENCE_DIR
 from src.autoslice.upload_description import description_for_title
-from . import (call_budget, channel, compilation, cover_import, dissent_register, doubt_policy, focused_retry, gates, guest_identity, normalize,
+from . import (anomaly_sheet, call_budget, channel, compilation, cover_import, dissent_register, doubt_policy, focused_retry, gates, guest_identity, normalize,
                package_guards, person_colours, playbook_vote, publication_id, read_aloud_copy, review_cover, review_owner, review_reach,
-               prelisten_dispatch, revision_authority, speaker_v8, spelling_doubts, spelling_evidence,
+               prelisten_dispatch, presence, revision_authority, speaker_v8, spelling_doubts, spelling_evidence,
                settle_review, step5_burn, step10_run, step_io, subtitle_track, title_authority, writing_canon)
 from .adapters import recover_cpa_terminal
+from .written_cover_review import optional_json_object, written_cover_review
 from .compilation import MemberPiece
 from .config import participant_description, participant_names, placeholder_as_person
 from .runner import Ctx, StepOutcome
@@ -473,28 +474,12 @@ def _track_lines(cues: Sequence[subtitle_track.TrackCue], labels: Sequence[str |
                      for i, c in enumerate(cues, 1))
 
 
-def _optional_json_object(path: Path) -> dict[str, Any]:
-    """Historical cover evidence may be absent or unreadable; report that, without inventing a verdict."""
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
 def _cover_review_materials(clip_dir: Path) -> tuple[str, str]:
-    candidates = _optional_json_object(clip_dir / "title/candidates.json")
+    candidates = optional_json_object(clip_dir / "title/candidates.json")
     lines = candidates.get("cover_lines")
     cover_text = (json.dumps(lines, ensure_ascii=False) if isinstance(lines, list) and lines
                   and all(isinstance(line, str) for line in lines) else "未提供（没有可用的封面字记录）")
-    choose = _optional_json_object(clip_dir / "cover/cand/choose.json")
-    selected, rows = choose.get("chosen"), choose.get("rows")
-    matches = ([r for r in rows if isinstance(r, dict) and r.get("id") == selected]
-               if isinstance(selected, str) and selected and isinstance(rows, list) else [])
-    verdict = matches[0].get("verdict") if len(matches) == 1 else None
-    image_review = (json.dumps({"chosen": selected, "verdict": verdict}, ensure_ascii=False, indent=1)
-                    if isinstance(verdict, dict) and verdict else "未提供（没有可用的选中图片判读记录）")
-    return cover_text, image_review
+    return cover_text, written_cover_review(clip_dir)
 
 
 def _review_materials(ctx: Ctx) -> tuple[str, str, str]:
@@ -534,7 +519,7 @@ def _review_materials(ctx: Ctx) -> tuple[str, str, str]:
     selection_hook, hook_origin = _selection_context(hook, chosen)
     cover_text, image_review = _cover_review_materials(ctx.clip_dir)
     materials = "\n\n".join([
-        "## FMR 检查（findings.md，仅供参考）\n" + findings,
+        anomaly_sheet.review_section(ctx.clip_dir, linked=bool(linked)), "## FMR 检查（findings.md，仅供参考）\n" + findings,
         f"## 本片看点（来源：{hook_origin}）\n" + selection_hook,
         "## 标题\n" + (pkg / "title.txt").read_text(encoding="utf-8"),
         "## 封面字（title/candidates.json）\n" + cover_text,
@@ -611,7 +596,7 @@ def apply_fixes(ctx: Ctx, review: ReviewAnswer, *, audio_doubt_ids: Set[str] = f
     if linked and has_speakers:
         changed["speakers"] = _speaker_edits(fixes.get("speakers") or [], track, edited, changed["skipped"],
                                              guest_identity.speaker_names(ctx.clip_dir, track),
-                                             [n for n in participant_names(ctx.session) if n != speaker_v8.HOST])
+                                             [n for n in participant_names(ctx.session) if n != speaker_v8.HOST], ctx.clip_dir)
     elif fixes.get("speakers"):
         changed["skipped"].append("speaker fixes not applied: 单人场次或缺少完整说话人轨道")
     if edited:
@@ -631,11 +616,11 @@ def apply_fixes(ctx: Ctx, review: ReviewAnswer, *, audio_doubt_ids: Set[str] = f
 
 def _speaker_edits(fixes: Sequence[ReviewFix | None], track: Sequence[subtitle_track.TrackCue],
                    edited: dict[int, subtitle_track.TrackCue], skipped: list[str], names: Sequence[str | None],
-                   guests: Sequence[str]) -> int:
-    """The review's speaker fixes, added to `edited`; returns how many speakers changed.  The acoustic label stands
-    without content evidence (TASK-18).  The review reads the lines by name (`names`, guest_identity.speaker_names) and may
-    answer with a guest's name: that is the guest label on the line; a guest line it gives to another guest than the
-    one named there is not changed here (who among the guests is step 4's, guest_identity), only reported."""
+                   guests: Sequence[str], clip_dir: Path) -> int:
+    """The review's speaker fixes, added to `edited`; returns how many speakers changed.  The acoustic label stands without content
+    evidence (TASK-18), and in a clip presence judged host-only a host line becomes a guest line only on a kind of evidence
+    presence counts (presence.refuse_guest_line; the refusals are logged).  A guest's name in a fix is the guest label; a guest
+    line it gives to another guest than the one named there (`names`, guest_identity) is only reported, step 4 decides who."""
     for fix in fixes:
         n = _cue_number((fix or {}).get("cue_id"), len(track))
         label = str((fix or {}).get("speaker") or "").strip()
@@ -644,22 +629,22 @@ def _speaker_edits(fixes: Sequence[ReviewFix | None], track: Sequence[subtitle_t
             continue
         if label in guests:
             if track[n - 1].get("speaker") == speaker_v8.GUEST_LABEL and names[n - 1] not in (None, label):
-                skipped.append(f"speaker fix not applied (第 {n} 句复审认为是{label}，第 4 步定的是{names[n - 1]}；"
-                               f"嘉宾之间是谁不在复审里改): {fix!r}"[:200])
+                skipped.append(f"speaker fix not applied (第 {n} 句复审认为是{label}，第 4 步定的是{names[n - 1]}；嘉宾之间是谁不在复审里改): {fix!r}"[:200])
                 continue
             label = speaker_v8.GUEST_LABEL
-        why = speaker_v8.content_evidence(fix, subtitle_track.plain_text(track[n - 1]["text"]))
-        if track[n - 1].get("speaker") != label and why:
+        if (label != speaker_v8.HOST and track[n - 1].get("speaker") == speaker_v8.HOST
+                and (why := presence.refuse_guest_line(clip_dir, track[n - 1]["start_s"], track[n - 1]["end_s"]))):
+            skipped.append(f"speaker fix not applied (第 {n} 句，{why}): {fix!r:.80}")
+            continue
+        if track[n - 1].get("speaker") != label and (why := speaker_v8.content_evidence(fix, subtitle_track.plain_text(track[n - 1]["text"]))):
             skipped.append(f"speaker fix not applied ({why}): {fix!r}"[:160])
             continue
         if track[n - 1].get("speaker") != label:
             edited[n] = cast(subtitle_track.TrackCue, dict(edited.get(n, track[n - 1]), speaker=label))
         elif n in edited:
-            cue = cast(subtitle_track.TrackCue, dict(edited[n], speaker=label))
-            if cue["text"] == track[n - 1]["text"]:
+            edited[n] = cast(subtitle_track.TrackCue, dict(edited[n], speaker=label))
+            if edited[n]["text"] == track[n - 1]["text"]:
                 edited.pop(n)
-            else:
-                edited[n] = cue
     return sum(c.get("speaker") != track[n - 1].get("speaker") for n, c in edited.items())
 
 

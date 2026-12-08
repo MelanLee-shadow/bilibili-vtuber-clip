@@ -20,7 +20,7 @@ import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, NoReturn, NotRequired, Protocol, TypedDict, cast
 
 from src.autoslice import provider_failure_class as pfc
@@ -89,6 +89,7 @@ class CpaAttempt(TypedDict, total=False):
     quota_refusal: bool
     auth_index: str
     reported_model: str
+    route_tag: str
 
 
 class CpaPayload(TypedDict, total=False):
@@ -133,6 +134,9 @@ class CpaResult(TypedDict):
     agy_failure: NotRequired[dict[str, Any]]   # why Antigravity gave nothing before CPA was asked
     agy_conversation_id: NotRequired[str]
     request_id: NotRequired[str]
+    auth_index: NotRequired[str]        # the raw account segment, only where cpa_text.py was asked for it (hybrid subtitle steps)
+    route_tag: NotRequired[str]         # per-clip salted tag of the answering upstream: same tag, same upstream (absent when unknown)
+    reported_model: NotRequired[str]    # the model name the upstream reported for that answer
     billing_tier: NotRequired[str]
     key_tier: NotRequired[str]
     cost_usd: NotRequired[str | int | float]
@@ -176,7 +180,7 @@ def remote_python(args: str, *, python: str = REMOTE_PY) -> str:
     """The one way a lane body runs a Python tool on the media host: the deployed repo's location goes to the tool in
     MANUAL_LANE_REMOTE_REPO (the tools name no host path); the interpreter runs without writing bytecode.  The tool
     works for the channel this process works for (PROFILE_ENV): without it a tool on the media host reads the default
-    profile, and another channel's clip got the example channel's tags ."""
+    profile, and another channel's clip got the example channel's tags (2010-05-12)."""
     return f"{PROFILE_ENV} MANUAL_LANE_REMOTE_REPO={REMOTE_REPO} {python} -B {args}"
 
 
@@ -200,7 +204,7 @@ def root_watchdog_prefix() -> str:
 # MANUAL_LANE_* name read by the tools that run in the root subshell (assets/manual_lane/remote) and by the repo modules they
 # import (lane_rules, provider_failure_class):
 #   AGY_FIRST          Antigravity first: default ON whenever MANUAL_LANE_REMOTE_REPO is set, so a test or measurement turns it off
-#   AGY_BIN, AGY_STATE_DIR, AGY_CONCURRENCY   where agy is, where its cooldown record lives, how many run at once (same reader)
+#   AGY_BIN, AGY_STATE_DIR, AGY_BRAIN_DIR, AGY_CONCURRENCY   where agy is, where its cooldown record and its transcripts live, how many run at once (same reader)
 #   VISION_MODEL, FALLBACK_MODEL, SUBTITLE_HYBRID, TITLE_PURE_GEMINI   the model and route choices pick_frame makes when reading
 #                      images (a caller that needs a model of its own exports it in its command, after this, and wins)
 #   RULES              the rules file lane_rules reads in any process that imports it
@@ -211,7 +215,7 @@ def root_watchdog_prefix() -> str:
 # SPEAKER_V8_PYTHON: their effect reaches the tools as arguments).  Credentials never cross: the provider env files are sourced
 # inside the subshell, and no name of one is listed.
 ROOT_ENV_PASSTHROUGH = tuple(f"MANUAL_LANE_{name}" for name in (
-    "AGY_FIRST", "AGY_BIN", "AGY_STATE_DIR", "AGY_CONCURRENCY", "VISION_MODEL", "FALLBACK_MODEL", "SUBTITLE_HYBRID",
+    "AGY_FIRST", "AGY_BIN", "AGY_STATE_DIR", "AGY_BRAIN_DIR", "AGY_CONCURRENCY", "VISION_MODEL", "FALLBACK_MODEL", "SUBTITLE_HYBRID",
     "TITLE_PURE_GEMINI", "RULES", "CHANNEL_WINDOW_DIR"))
 
 
@@ -539,8 +543,7 @@ def is_terminal_answer(payload: object) -> bool:
     """The one test of an OUT_JSON as a terminal answer: the model gave a whole answer with text.  A refusal of the channel or
     the account (HTTP 402/403/429/5xx, a closed channel window, a timeout), an empty answer and an empty file are not: a
     resume asks again for them (cpa_text.py and agy_cli.py apply the same test beside the file)."""
-    return (isinstance(payload, dict) and payload.get("complete") is True
-            and isinstance(payload.get("text"), str) and bool(payload["text"].strip()))
+    return pfc.is_terminal_answer(payload)
 
 
 def recover_cpa_terminal(remote: Remote, *, call_id: str, prompt_text: str, model: str,
@@ -644,11 +647,12 @@ class SshCpaJudge:
             identity.append(f"response_format={json.dumps(response_format, sort_keys=True)}")
         request_id = hashlib.sha256(json.dumps(identity,
                                                ensure_ascii=False).encode()).hexdigest()
+        from . import subtitle_models
+        # the raw account segment only in the hybrid subtitle steps (44-models.md); every call gets the per-clip salted tag
+        route_arg = " --capture-auth-index" if subtitle_models.active() else ""
         token_arg = f" --max-tokens {shlex.quote(str(max_output_tokens))}" if max_output_tokens is not None else ""
         cache_arg = f" --cache-key {shlex.quote(cache_key)}" if cache_key else ""
         format_arg = f" --response-format {shlex.quote(json.dumps(response_format))}" if response_format else ""
-        from . import subtitle_models
-        route_arg = " --capture-auth-index" if subtitle_models.active() else ""
         # Where the record came from, for whoever reads the journal later: metadata only, never part of the request identity.
         origin = json.dumps({k: v for k, v in {"task_dir": bound_task_dir(), "call_id": call_id, **(source or {})}.items() if v},
                             ensure_ascii=False, sort_keys=True)
@@ -658,7 +662,7 @@ class SshCpaJudge:
         self.remote.put(BUSY_WINDOW_SCRIPT, f"{cdir}/{call_id}/cpa_busy_window.py")
         cpa_cmd = (f"{REMOTE_SYSTEM_PY} -B {shlex.quote(client_path)} {shlex.quote(prompt_path)} "
                    f"{shlex.quote(out_path)} --model {shlex.quote(model)} --effort {shlex.quote(effort)} "
-                   f"--tries {tries}{token_arg}{cache_arg}{format_arg}{route_arg} --stream --journal-dir {shlex.quote(journal_dir)} --logical-id {request_id}{source_arg}")
+                   f"--tries {tries}{token_arg}{cache_arg}{format_arg}{route_arg} --stream --route-salt {shlex.quote(PurePosixPath(remote_dir).name)} --journal-dir {shlex.quote(journal_dir)} --logical-id {request_id}{source_arg}")
         cpa_step = root_script(cpa_cmd.replace("'", "'\\''"), env=["cpa"], owned=shlex.quote(out_path))
         agy_cmd = None
         if _supports_agy_cli(model, effort):

@@ -201,5 +201,3 @@ def provider_admission(provider: str, modality: Modality, *,
         failed = rate_feedback(error)
         owner.finish(route, RateFeedback(feedback.rate_limited or failed.rate_limited,
             max(feedback.retry_after, failed.retry_after), feedback.successful and error is None))
-
-

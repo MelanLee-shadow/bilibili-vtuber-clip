@@ -1,4 +1,4 @@
-"""When a clip is over, and whether its day is done with it: one definition (admin, terminal-stops).
+"""When a clip is over, and whether its day is done with it: one definition (admin 2010-06-10, terminal-stops).
 
 Three functions of `auto_run` (the round's choice of clips, the day's recordings, the day's discovery media) and `status` each
 carried their own list of what ends a clip, and they disagreed: `recordings_released` let a held clip go and `reclaim_discover`
@@ -27,6 +27,11 @@ someone kept it back (`upload/HOLD`).  A kept-back clip needs neither the day's 
 recording from 115) nor its discovery media: no step of a clip reads `<work>/<date>/discover/` (only `discover` itself, which
 has finished the day); `redo` and `run` read the clip's own work directory, the recording from 115 and the task's text.
 
+Whether a clip still holds its day's seat (`seat_end`, one more reader of the same definition; admin 2010-06-11, gap-seats): a
+clip that will never be published gives the seat back the same day - it ended in an answer (`ends`: 定不下, 判定不做, or
+superseded with no successor still going), or its HOLD says in its own words that it is not processed again (`不再处理`, the
+words 1540's HOLD carries).  A clip that is only kept back for now, or superseded by one that is still going, keeps it.
+
 Checks of this definition are CI tests (`tests/manual_lane/test_terminal_stops.py`), not a gate of the running pipeline: a new gate
 code that nobody classified turns the test red.
 """
@@ -34,7 +39,8 @@ code that nobody classified turns the test red.
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+import re
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
@@ -113,6 +119,37 @@ def ends(state: ClipState, clip_dir: Path) -> End | None:
 def held(clip_dir: Path) -> bool:
     """Whether someone kept the clip back (`upload/HOLD`): not run, not sent."""
     return (clip_dir / HOLD_FILE).is_file()
+
+
+# A HOLD file is free text (`step10_check.held`: who and why).  One that ends the clip says so in a sentence of its own that begins
+# with these words; a hold "until X" or "after Y is redone" does not, so it keeps its seat.
+HOLD_FOR_GOOD = re.compile(r"(?:^|[。；;\n])\s*不再处理")
+
+
+def held_for_good(clip_dir: Path) -> bool:
+    """Whether the clip's HOLD says it will not be processed again (`HOLD_FOR_GOOD`)."""
+    path = clip_dir / HOLD_FILE
+    return path.is_file() and HOLD_FOR_GOOD.search(path.read_text(encoding="utf-8")) is not None
+
+
+def seat_end(state: ClipState, clip_dir: Path, *, state_of: Callable[[str], ClipState | None]) -> str | None:
+    """Why the clip no longer holds its day's seat (an `ends` kind, `SUPERSEDED` with no successor, `HELD_FOR_GOOD`), or None
+    while it holds it.  A superseded clip stands for its successor: it holds the seat while the successor (`state_of(cid)`, None
+    when it has no state) does, down the chain."""
+    seen: set[str] = set()
+    while True:
+        cid = state.data["clip"]["cid"]
+        seen.add(cid)
+        end = ends(state, clip_dir)
+        if end is None or end.kind != "SUPERSEDED":
+            break
+        successor = state_of(str(state.data["clip"].get("superseded_by") or ""))
+        if successor is None or successor.data["clip"]["cid"] in seen:
+            return end.kind
+        state, clip_dir = successor, clip_dir.parent / successor.data["clip"]["cid"]
+    if end is not None:
+        return end.kind
+    return "HELD_FOR_GOOD" if held_for_good(clip_dir) else None
 
 
 def day_done(state: ClipState, clip_dir: Path, published: Mapping[str, object]) -> str | None:

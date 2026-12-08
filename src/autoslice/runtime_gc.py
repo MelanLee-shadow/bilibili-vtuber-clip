@@ -26,7 +26,9 @@ import time
 
 from src.autoslice.base_default import default_base
 from src.autoslice.batch_items import ItemBatch
+from src.autoslice.completed_review_recycle import recycle_scheduled
 from src.autoslice import evidence_lease
+from src.autoslice.idle_retention import idle_retention_seconds
 from src.autoslice.manual_lane.layout import LANE_DIR, configured_host_paths, profile_guard
 from src.autoslice.manual_lane.state import ClipState, inspect_clip_run_lock
 from src.autoslice.manual_lane.title_history import clip_facts, lane_published, package_id
@@ -626,7 +628,7 @@ def groups(base: Path, home: Path, rows: dict, candidate_ids: set[str] | None = 
 
 def _retention(group: Group, final: bool, pressure: bool, applies: bool = True) -> tuple[str, int]:
     if not applies:  # another candidate's files in a shared run keep the idle clock
-        return "idle", (2 if pressure else 7) * DAY
+        return "idle", idle_retention_seconds(pressure)
     if group.status in TERMINAL_DISCARD:
         return "terminal-discard", 0
     if group.published or group.verified and final:
@@ -635,7 +637,7 @@ def _retention(group: Group, final: bool, pressure: bool, applies: bool = True) 
         return ("published-final", DAY if pressure else 7 * DAY) if final else ("published-intermediate", 0)
     if group.status in {"published", "covered_by_publication"} and not group.verified:
         return "publication-unverified", 7 * DAY
-    return ("blocked" if group.status in {"blocked", "failed", "speaker_evidence_insufficient"} else "idle"), (2 if pressure else 7) * DAY
+    return ("blocked" if group.status in {"blocked", "failed", "speaker_evidence_insufficient"} else "idle"), idle_retention_seconds(pressure)
 
 
 def collect(base: Path, *, home: Path = Path("/home/user"), now: float | None = None,
@@ -923,6 +925,8 @@ def main(argv: list[str] | None = None) -> int:
                                       "summary", "summary_by_lifecycle", "code_source_allocated_bytes",
                                       "retained_logical_bytes", "retained_nonmedia_logical_bytes", "item_failures",
                                       "preserve_classification")}}
+    if args.scheduled and policy.get("apply_enabled") is True:
+        result["completed_reviews"] = recycle_scheduled(args.base, plan["pressure"])
     print(json.dumps(result, ensure_ascii=False))
     if result.get("alert_below_10gib"):
         print("RUNTIME_GC_LOW_DISK: free space remains below 10 GiB", file=sys.stderr)

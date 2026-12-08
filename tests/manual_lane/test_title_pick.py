@@ -189,7 +189,7 @@ def test_a_first_ranked_candidate_predicted_bad_is_rewritten_not_judged(tmp_path
 
 
 def test_rewrites_used_up_stop_the_step_instead_of_taking_the_best_ranked(tmp_path):
-    """Skill 八.4: three rounds with no title both judges pass mean no title, not the best-scored one (owner,
+    """Skill 八.4: three rounds with no title both judges pass mean no title, not the best-scored one (owner 2010-05-26,
     U471: two of the 11-23 collab titles went out chosen this way, with no judge passed).  The old code took round 0's
     best ranked and went on."""
     rounds = [[f"第{r}轮的{b}" for b in BODIES] for r in range(3)]
@@ -204,7 +204,7 @@ def test_rewrites_used_up_stop_the_step_instead_of_taking_the_best_ranked(tmp_pa
 
 def test_the_last_round_judges_the_others_when_its_first_ranked_is_predicted_bad(tmp_path):
     """A first predicted 差 rewrites the round unjudged; the last round has no rewrite after it, so its other candidates
-    still go to the judges (review the clip stopped with titles no judge read)."""
+    still go to the judges (review 2010-05-26: the clip stopped with titles no judge read)."""
     rounds = [[f"第{r}轮的{b}" for b in BODIES] for r in range(3)]
     ctx, cpa, picked = _run(tmp_path, [_answer(*map(_cand, bodies)) for bodies in rounds],
                             pick=[pick_answer([2, 0, 1], {2: "差"}) for _ in range(3)])

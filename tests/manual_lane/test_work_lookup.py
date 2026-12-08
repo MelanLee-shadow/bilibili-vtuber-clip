@@ -116,7 +116,7 @@ def test_the_mcp_result_reader_accepts_json_and_sse_bodies():
 
 
 TASK_DIR = Path(os.environ.get("MANUAL_LANE_TASK_DIR", "/nonexistent"))   # the evaluation task directory, if any
-TEST_SET = ("auto_725641_081_874", "auto_735529_05_229", "auto_745652_092_898")
+TEST_SET = ("auto_172148_081_874", "auto_174312_05_229", "auto_180426_092_898")
 
 
 def test_no_test_set_sentence_is_written_into_any_prompt():
@@ -136,7 +136,7 @@ def test_no_test_set_sentence_is_written_into_any_prompt():
         for line in p.read_text(encoding="utf-8").splitlines():
             if line.strip() and "-->" not in line and not line.strip().isdigit() and len(norm(line)) >= 5:
                 sentences.add(norm(line))
-    answer = TASK_DIR / "truth-page" / "test-20261101" / "doubt2" / "reviewer_answer_d055.json"
+    answer = TASK_DIR / "truth-page" / "test-20100413" / "doubt2" / "reviewer_answer_d055.json"
     if answer.exists():
         sentences |= {norm(str(v)) for v in json.loads(answer.read_text(encoding="utf-8")).values()
                       if isinstance(v, str) and len(norm(str(v))) >= 5}

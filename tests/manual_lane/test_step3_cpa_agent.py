@@ -518,7 +518,7 @@ def sung_context(tmp_path, monkeypatch, answers):
 
 
 def test_a_final_that_leaves_speech_without_a_subtitle_is_sent_back_and_the_sentence_gets_its_time(tmp_path, monkeypatch):
-    #, the first clip the unattended lane packaged: a sung line was moved into the row before it without its
+    # 2010-05-10, the first clip the unattended lane packaged: a sung line was moved into the row before it without its
     # time (a foreign line has no word times), and the package step stopped at SPEECH_WITHOUT_SUBTITLES
     moved, timed = sung_rows(), sung_rows(parts=[{'text': '待って、分かってよ。何でもないから。', 'first_cue': 2, 'last_cue': 3}])
     ctx, cpa = sung_context(tmp_path, monkeypatch, [
@@ -582,7 +582,7 @@ def test_a_finished_run_that_named_its_stretch_stands_when_taken_up_again(tmp_pa
     assert again.execute(finish=False) == rows and not cpa.calls
 
 
-# semantictalk_0621740_1804080_11242159, cut down: she imitates answering a professor in Japanese; the
+# 2010-05-26 semantictalk_0621740_1804080_11242159, cut down: she imitates answering a professor in Japanese; the
 # recogniser wrote the Japanese of cues 5-6 as Chinese-sounding nonsense, and far from it stands a 「对」 by itself
 ANSWERED = ('1\n00:00:00,000 --> 00:00:01,500\n这是真情实感\n\n2\n00:00:02,000 --> 00:00:02,680\n对\n\n'
             '3\n00:00:03,020 --> 00:00:05,800\n一边用来应付教授\n\n4\n00:00:05,800 --> 00:00:09,190\n他在那呱呱呱呱叫我说嗨嗨\n\n'
@@ -734,7 +734,7 @@ def test_words_the_parts_moved_to_a_neighbour_are_not_lost_when_the_release_shap
     assert [(c['start_s'], c['end_s'], c['text']) for c in final] == [(2.0, 4.0, '今晚要喝奶茶')]
 
 
-# semantictalk_098620_487180_11242159, cut down: the lead run wrote a title in 《》 of 21 characters; a
+# 2010-05-26 semantictalk_098620_487180_11242159, cut down: the lead run wrote a title in 《》 of 21 characters; a
 # subtitle line holds 18 and a bracketed title is never cut, so writing final.srt threw ValueError and step 3 stopped
 TITLED = '1\n00:00:00,000 --> 00:00:02,000\n你们知道吗\n\n2\n00:00:02,000 --> 00:00:04,000\nLoveLive Sunshine吗\n'
 

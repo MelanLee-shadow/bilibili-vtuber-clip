@@ -63,6 +63,7 @@ class Ctx:
     source_dir: str | None = None   # this run's --source-dir: looked in after the clip's recorded directory (source_read)
     unattended: bool = False        # explicitly set by auto; a human run may record a first-publication release
     continue_released: bool = False # paused auto round: only the manifest released by the human may be sent
+    upload_quote: str | None = None # a hand run's --quote (set by run_clip): the words step 10 sends and records as its authorization
 
 
 @dataclass(frozen=True)
@@ -327,6 +328,8 @@ def run_clip(ctx: Ctx, steps: Sequence[Step], *, until: int | None = None,
     `gates` names, per step number, the concurrency row bounding how many clips run that step at once; `progress` is
     told ("start", step, None) and ("end", step, outcome) from the calling thread."""
     check_upload_request(upload, quote)
+    if upload and not ctx.unattended:       # the standing rule is the unattended round's authorization; a hand run's is its own words
+        ctx.upload_quote = (quote or "").strip()
     order = list(steps)
     last = next((i for i, s in enumerate(order) if s.number == until), len(order) - 1)
     run = _Schedule(ctx, order, _needs(order, deps), last, upload=upload, gates=gates or {}, progress=progress)

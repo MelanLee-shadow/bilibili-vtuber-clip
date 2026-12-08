@@ -173,5 +173,3 @@ def load_policy(path: str | Path = DEFAULT_POLICY_PATH) -> dict:
     return validate_policy(
         json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
     )
-
-

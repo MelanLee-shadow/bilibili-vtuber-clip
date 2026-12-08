@@ -100,8 +100,6 @@ def main(argv: list[str] | None = None) -> int:
     notes = []
     if status == "READY" and voiceprint_status != "READY":
         notes.append("voiceprint 未 enroll（声纹栈/歌切人声证明用；不影响 talk 产包）")
-    if any(path.endswith("scripts/regenerate_channel_cover.py") for path in missing):
-        notes.append("scripts/regenerate_channel_cover.py（tools.cover_regenerator）属于早先的流水线：缺它是预期的，切片流水线不用它")
     # the clip pipeline's own two files beside the manifest: a value still carrying the template's placeholder
     unfilled = []
     for name in ("manual_lane.json", "manual_lane_channel.json"):

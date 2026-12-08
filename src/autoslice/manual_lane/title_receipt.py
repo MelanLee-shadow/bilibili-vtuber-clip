@@ -1,7 +1,7 @@
 """The title-edit receipt of a published manuscript: part of the manuscript's history, kept under its name for every successor.
 
-`authorized_upload.py title-repair` edits the title of a published BV in place and writes a `VERIFIED_TITLE_ONLY` receipt; it
-does not touch the registry row, which keeps the first publication's title and receipt.  A successor that only replaces the
+The retired upload tool's `title-repair` edited the title of a published BV in place and wrote a `VERIFIED_TITLE_ONLY` receipt;
+it did not touch the registry row, which keeps the first publication's title and receipt.  A successor that only replaces the
 cover (revision_authority) must carry that receipt in its package record (`verified_title_repair`, the finished-media lane's
 `--title-receipt`), or the reconciliation after the cover repair cannot bridge the first title to the title online and the
 repair, done online, stays unreconciled locally.  So the receipt is registered once, here, under the manuscript:
@@ -9,10 +9,11 @@ repair, done online, stays unreconciled locally.  So the receipt is registered o
     task/title_receipts/<manuscript>.json                 the registration (below)
     task/title_receipts/<manuscript>.title-receipt.json   a copy of the receipt's bytes (the original may be root-only)
 
-`register` replays the receipt in full against the first publication inside the root boundary (title_history.serve, the same
-validator the upload tool and the reconciliation run) and records that fact with the time: step 8 hands the receipt to the
-finished-media lane, which may then check it only as to its shape (`--authority-shape-only`) because it cannot read those files.
-A later title edit supersedes the registration: register its receipt (it replays the earlier one)."""
+`register` has the receipt checked against the first publication inside the root boundary (title_history.serve): it must be
+one of the receipts sealed after their full replay (lane_publish.title_receipt) and the edit that gave this manuscript its
+title.  It records that fact with the time (the document's `full_replay` field keeps its name): step 8 hands the receipt to
+the finished-media lane, which runs the same sealed check on the receipt file.  Titles changed since the tool was retired
+are verified live and need no receipt here."""
 
 from __future__ import annotations
 

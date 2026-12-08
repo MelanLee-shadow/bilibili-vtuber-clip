@@ -1,7 +1,7 @@
 """The official emote as a clean layer (step 6, 70-cover).
 
 The library gives a small transparent original and a redrawn HD picture on a flat backdrop.  Taking the small one's alpha
-as the HD picture's mask (the renderer's `mask:`) left two defects the judge kept vetoing (2026-11-21: 19 of 34 emote
+as the HD picture's mask (the renderer's `mask:`) left two defects the judge kept vetoing (2010-05-22: 19 of 34 emote
 candidates): the redraw does not sit exactly where the original did, so backdrop showed inside the mask or the figure was
 cut by it; and most originals are cut by their own square frame (an ear, the hair), so pasted inside the canvas the cut
 is a straight edge.
@@ -141,7 +141,7 @@ def read(hd_path, mask_path, out_dir, rules):
 def flush_side(sides, rules):
     """The side (L or R) to put on the canvas edge: where the frame cuts the figure most, when that is a real cut (an ear,
     half the hair) and not a strand.  A cut that lies on the canvas edge is no cut at all; a fade inside the canvas
-    still reads as one (2026-11-21: emote 05's cut ear, faded, was vetoed by three readings of three)."""
+    still reads as one (2010-05-22: emote 05's cut ear, faded, was vetoed by three readings of three)."""
     lateral = {side: share for side, share in sides.items() if side in ("L", "R") and share >= rules["emote_flush_min_frac"]}
     return max(lateral, key=lambda side: lateral[side]) if lateral else None
 

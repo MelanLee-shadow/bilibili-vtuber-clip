@@ -30,7 +30,7 @@ def _clip(no, cid, bodies, comment, grades=(1, -1)):
 
 
 def _write(path, clips, **top):
-    path.write_text(json.dumps({"schema_version": "title-owner-verdicts.v1", "recorded_at": "2026-11-10T00:00:00Z",
+    path.write_text(json.dumps({"schema_version": "title-owner-verdicts.v1", "recorded_at": "2010-05-06T00:00:00Z",
                                 "_doc": "x", "clips": clips, **top}, ensure_ascii=False), encoding="utf-8")
     return path
 

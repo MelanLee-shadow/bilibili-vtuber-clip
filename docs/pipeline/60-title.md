@@ -12,7 +12,7 @@
 - 人工标题与自动标题都必须经过
   `title_policy.canonicalize_publish_title` 和
   `title_policy.publish_title_policy_violations`。同一门由
-  `publish_staging.py`、package auditor 与 `authorized_upload.py` 分别调用；任何入口都
+  package auditor 与上传入口分别调用；任何入口都
   不能靠 `title_llm_call=None` 或手工 JSON 绕过。
 - 公开规则手定标题拥有**正文 authority**：正文逐字保留，不送 LLM 改写，也不套自动标题的
   selection-hook/机器味重写；它不拥有绕过频道 archive envelope 的权限。talk 最终统一补
@@ -42,8 +42,8 @@
   漂移都继续阻断，不能把这条门当成“人工标题永远正确”。fresh ASR 重建出的 clip-context
   只作为 diagnostic 另记 SHA；它不得替换、伪装或否决已经封存并绑定原 FAILED receipt 的裁决
   prompt。
-- `auto_530853_0613_1676` 的 operator exact title/source-fact projection 只可消费
-  `assets/lidousha/authorities/auto_530853_0613_1676.operator-exact-title-source-fact-authority.v1.json`。
+- `auto_102025_0613_1676` 的 operator exact title/source-fact projection 只可消费
+  `assets/lidousha/authorities/auto_102025_0613_1676.operator-exact-title-source-fact-authority.v1.json`。
  它逐字绑定 公开规则的 Claude JSONL 身份、line、时间和原话，及 exact title；并重放当前 SRT、
   final-review、chat、boundary、source media、StoryContract/context/scorecard 与完整 FAILED
   source-fact receipt。它只产生 `OPERATOR_EXACT_TITLE_WITH_RECORDED_SOURCE_FACT_DISSENT`：
@@ -82,8 +82,7 @@
 - 《歌名》用边界/LRC 验证过的 canonical 歌名，不用 ASR 拼写。
 - 主要强制层：
   1. profile 模板 schema 校验：`src/autoslice/channel_profile.py`（`song_plain_template` 必须恰为 `song_prefix + 《{song_title}》`，违规模板加载即报错）；
-  2. song lane canonical override：`src/autoslice/song_lane.py::_apply_canonical_song_title`；
-  3. 上述共享 publication choke point、package audit 与 uploader 复验。
+  2. 上述共享 publication choke point、package audit 与 uploader 复验。
 
 ## 谈话标题
 
@@ -110,8 +109,7 @@
 - **受话人归属判项（F12，公开规则受骗片标题案纠错）**：source-fact 复审此前只验
   “这话说过没有”，不验“对谁说”，于是「李豆沙刚被劝别再受骗」这种把连线主持对上一位选手
   说的话安到主角头上的 hook 能整条通过。现在 `review_and_repair_source_facts` 额外接收一份
-  **带说话人标签的最终转写**（`speaker-final.srt` 经 sha 绑定 + 与最终字幕逐条对齐才采用，
-  `addressee_attribution.py`），判官必须对文案里每个「主角被 X / 主角对 X 说 Y」类归属断言
+  **带说话人标签的最终转写**（`speaker-final.srt` 经 sha 绑定 + 与最终字幕逐条对齐才采用），判官必须对文案里每个「主角被 X / 主角对 X 说 Y」类归属断言
   产出 `SUPPORTED / WRONG_ADDRESSEE / UNVERIFIABLE`。缺该键即形状无效；
   `WRONG_ADDRESSEE` 与 `status=KEEP` 互斥（fail-closed 打回，判官必须给出去掉错归属的完整
   两份文案，走既有 REPAIR 复审环）；SUPPORTED/WRONG_ADDRESSEE 必须逐字引用

@@ -46,5 +46,3 @@ def recording_start_epoch_ms(
     )
     parsed = datetime.strptime(value, "%Y%m%d%H%M%S").replace(tzinfo=ZoneInfo(timezone))
     return int(parsed.timestamp() * 1000)
-
-

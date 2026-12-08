@@ -52,6 +52,7 @@ from .clip_init import selection_entry as _selection_entry
 from .compilation import RecordingInput, compile_session
 from . import dissent_register, knowledge_observe, persona_observe, terminal, title_acceptance, undecidable
 from .config import load_session_config
+from .discover_args import add_discover_arguments
 from .layout import bind_task_work_root, layout
 from .listen import ListenError, clip_queue, import_labels, write_queue
 from .reselect import SUPERSEDED, load_cues, reselect_from_counter, supersede_candidate
@@ -306,7 +307,7 @@ def cmd_discover(args: argparse.Namespace) -> int:
     from .discover import discover
 
     report = discover(task=Path(args.task_dir), adapters=_adapters_for(args.on_media_host)(f"{layout().work_root}/discover"),
-                      dates=args.date)
+                      dates=args.date, rescue_now=args.rescue_now)
     print(json.dumps({"days": report.days, "deferred": report.deferred, "failures": report.failures}, ensure_ascii=False))
     return report.exit_code
 
@@ -333,7 +334,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
     """One unattended round (auto_run.py): discover, then every unfinished clip of the task is run on."""
     from .auto_run import ClipRunBatch, SkippedBusyClip, TookOverLock, auto_round, publication_paused
     from .discover import discover
-    from .step10_rules import load as load_upload_rules
+    from .step10_rules import basis as upload_basis, load as load_upload_rules
 
     task = Path(args.task_dir)
     publication = "NOT_REQUESTED"
@@ -341,7 +342,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
         paused = publication_paused(_adapters_for(args.on_media_host)(f"{layout().work_root}/discover").remote, layout().autoslice_base)
         publication = "PAUSED_BY_HOST_SWITCH" if paused else "OPEN"
     upload = publication == "OPEN"
-    quote = load_upload_rules().first_publication.quote if upload else None      # the owner's standing rule, not typed per round
+    quote = upload_basis(load_upload_rules(), first=True, quote=None).quote if upload else None      # the owner's standing rule, not typed per round
 
     def discover_days() -> dict[str, object]:
         report = discover(task=task, adapters=_adapters_for(args.on_media_host)(f"{layout().work_root}/discover"))
@@ -365,7 +366,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
             with guard:
                 skipped_released.append(cid)
 
-        run_quote = load_upload_rules().first_publication.quote if continue_released else quote
+        run_quote = upload_basis(load_upload_rules(), first=True, quote=None).quote if continue_released else quote
         one = argparse.Namespace(task_dir=str(task), on_media_host=args.on_media_host, upload=upload or continue_released,
                                  quote=run_quote, until=None, trim=True, source_dir=None, refresh_guests=True,
                                  unattended=True, continue_released=continue_released, _on_takeover=on_takeover,
@@ -812,12 +813,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("discover", help="recordings of a day -> candidates -> clips: inventory, whole-recording subtitles, "
                        "selection, then `init` of every chosen candidate (repeatable; ledger in <task>/discover/ledger.json)")
-    p.add_argument("--task-dir", required=True)
-    p.add_argument("--date", action="append", default=None, metavar="YYYY-MM-DD",
-                   help="a recording date to process (repeatable).  Without it: the newest dates of the archive that are "
-                        "recorded (newest recording last written longer ago than lane_rules discover.settle_minutes) and "
-                        "have no completed record")
-    p.add_argument("--on-media-host", action="store_true", help="run controller and media work on the media host")
+    add_discover_arguments(p)
     p.set_defaults(func=cmd_discover)
 
     p = sub.add_parser("auto", help="one unattended round: discover the new recording days, then run every unfinished clip of "
@@ -856,7 +852,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--quote", default=None)
     p.add_argument("--trim", dest="trim", action="store_true", default=True,
                    help="after the speaker step, cut unrelated topics and thanks out of the clip (as `trim`); when that makes "
-                        "a new clip the later steps run on it.  On by default (owner 2026-11-14)")
+                        "a new clip the later steps run on it.  On by default (owner 2010-05-12)")
     p.add_argument("--no-trim", dest="trim", action="store_false", help="leave the mid-clip cut out")
     p.add_argument("--refresh-guests", action="store_true",
                    help="first redo the clip from the speaker step when the day's list of who is in the call has gained "
@@ -877,7 +873,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cid", default=None)
     p.set_defaults(func=cmd_status)
 
-    p = sub.add_parser("review-streak", help="broadcasts in a row that went online with nothing to change (owner 2026-11-23: "
+    p = sub.add_parser("review-streak", help="broadcasts in a row that went online with nothing to change (owner 2010-05-24: "
                        "10 such earn unattended upload); counted from the channel's review_findings.jsonl and the task's uploads")
     p.add_argument("--task-dir", required=True)
     p.add_argument("--markdown", action="store_true", help="print the account as a table for people instead")

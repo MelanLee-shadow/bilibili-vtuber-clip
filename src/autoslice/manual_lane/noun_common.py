@@ -1,4 +1,4 @@
-"""Is a heard spelling an ordinary word of the language - decided in code, for the noun settlement (administrator).
+"""Is a heard spelling an ordinary word of the language - decided in code, for the noun settlement (administrator 2010-06-09).
 
 Two data, their union, no dependency added:
   (a) the pinyin library's phrase dictionary (acoustic_pinyin.phrase_words): the word is in it, or a part of one of its phrases
@@ -16,7 +16,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-from src.autoslice import acoustic_pinyin
+from src.autoslice.text import acoustic_pinyin
 
 CORPUS = Path(__file__).resolve().parents[3] / "assets/manual_lane/published_subtitle_corpus.v1.json"
 

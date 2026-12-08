@@ -1,6 +1,6 @@
 """Suspending a clip while the model channels are silent, and resuming it on a later round (suspend.py).
 
-a step whose model chain gave nothing used to sleep in its process (listening: up to 10 x 30 min) or to stop with
+2010-06-09: a step whose model chain gave nothing used to sleep in its process (listening: up to 10 x 30 min) or to stop with
 a failed call that the next round simply ran again.  Now the step is marked SUSPENDED in the clip's state (cause, since,
 earliest next try), the round goes on with the other clips, and the next round after `not_before` runs it again from that step;
 a clip whose silence lasts a live day is recorded (the listening gap, an ordinary stop for a failed call)."""
@@ -22,7 +22,7 @@ DEPENDS = {3: (), 9: (3,)}
 
 
 def new_clip(task, cid):
-    info = {"cid": cid, "recording_date": "2026-11-09", "source_name": "s.flv", "start_ms": 0, "end_ms": 1000,
+    info = {"cid": cid, "recording_date": "2010-05-02", "source_name": "s.flv", "start_ms": 0, "end_ms": 1000,
             "start_cue": 1, "end_cue": 2, "hook": "", "mac_bcut_srt": "x.srt", "remote_dir": f"/r/{cid}"}
     ClipState.create(task / "state" / f"{cid}.json", clip=info, session=SESSION).save()
 

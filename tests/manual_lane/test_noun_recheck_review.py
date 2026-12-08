@@ -1,4 +1,4 @@
-"""Noun settlement, administrator's three additions of (on top of test_noun_settle.py).
+"""Noun settlement, administrator's three additions of 2010-06-09 (on top of test_noun_settle.py).
 
 (a) step 4's frame readings are a source for nouns still open after step 3: read-only, RESOLVED frames only, no model;
 (b) "confirmed elsewhere in the clip" is by OBJECT (the nodes tied by alias_of, an SC, a record read aloud, the screen), not by

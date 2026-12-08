@@ -1,6 +1,6 @@
 """In-session restatement recall: pair garbled cues with later clean restatements.
 
-维护者 mechanism request: when a line is interrupted / rushed so ASR
+维护者 2009-12-21 mechanism request: when a line is interrupted / rushed so ASR
 garbles it, 李豆沙 often restates the same sentence slowly and completely a few
 cues later. The later restatement is then independent structured text support
 for repairing the earlier cue — the same trust shape as the danmu read-aloud
@@ -12,7 +12,7 @@ acoustic witness decides whether the early cue's audio actually contains the
 restated sentence (保向铁律 — a true disfluency like a bare restart "我是" must
 survive unchanged because its audio really is just the fragment).
 
-Flagship case (auto_740155_098_383): cue17 final text
+Flagship case (2009-12-20 auto_174456_098_383): cue17 final text
 「这是我的小孩就是了」(overlapped, machine-labeled 连线) is repaired by cue29
 「这是我今天的宣言」(host, slow). Machine speaker labels are deliberately not a
 hard pre-filter on the early side — the garbled cue's label is itself part of

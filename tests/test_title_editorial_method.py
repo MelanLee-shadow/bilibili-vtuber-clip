@@ -248,7 +248,7 @@ def _quality_answer(whose, banned):
                                               ("huali", ("host", "to_host", "material")),
                                               ("sumire", ("host", "to_host", "material"))])
 def test_each_channels_writing_judge_lets_only_its_own_section_four_endings_close_a_title(monkeypatch, channel, landing):
-    """Review the other channels and the public template carried lidousha's writing judge (kmx, endings
+    """Review 2010-05-26: the other channels and the public template carried lidousha's writing judge (kmx, endings
     only hers or said to her), though their own section 四 also ends a title on a fan's line, a question or a verdict
     made of the clip's material.  The endings allowed are the ones the channel's template offers."""
     from src.autoslice.manual_lane import title_authority

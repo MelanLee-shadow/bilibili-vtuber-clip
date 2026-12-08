@@ -9,7 +9,7 @@ from src.autoslice.manual_lane import step3_subtitles as step
 from src.autoslice.manual_lane.srt_text import parse_srt
 from src.autoslice.manual_lane import normalize
 from src.autoslice.manual_lane import step3_adjudicate
-from src.autoslice import term_authority
+from src.autoslice.text import term_authority
 from src.autoslice.subtitle_validation import validate_srt_file
 
 

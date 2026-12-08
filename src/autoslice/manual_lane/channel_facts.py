@@ -2,7 +2,7 @@
 
 Every model call that judges her words reads the same facts: what the subtitles say (step 3: how she names herself,
 her catchphrases, how she calls her audience), who is speaking (step 4), what the clip is about and how to title it
-(step 6).  Owner one capability, one interface, used wherever the pipeline needs it.  The file is rendered
+(step 6).  Owner 2010-05-11: one capability, one interface, used wherever the pipeline needs it.  The file is rendered
 from the fact ledger (persona_facts), so a fact accepted later reaches every reader.
 """
 from __future__ import annotations
@@ -40,7 +40,7 @@ TIERS_SECTION = "## 优先级分层"
 def core_attractions(text: str | None = None) -> str:
     """What viewers come to the channel for, by tier: the `## 优先级分层` section of the selection metric, the same
     definition selection ranks by, so the title is built on the moment selection would rank highest (owner
-    the title should stay on the channel's core attraction).  Raises KeyError when the section is
+    2010-05-12: the title should stay on the channel's core attraction).  Raises KeyError when the section is
     missing."""
     if text is None:
         text = METRIC.read_text(encoding="utf-8")

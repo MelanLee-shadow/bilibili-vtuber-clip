@@ -1,6 +1,6 @@
 """Provider-failure detail preservation and service-vs-quota classification.
 
-事故（8/7 四条复活件同批 `provider_transient` 全灭）暴露两个缺口：
+2009-12-24 事故（8/7 四条复活件同批 `provider_transient` 全灭）暴露两个缺口：
 
 1. **诊断盲区**：`llm_client` 已经把桥接脚本逐模型级联的 stderr（含每次尝试的
    HTTP 码）收进 ``LlmCallError`` 的消息里，但上一层

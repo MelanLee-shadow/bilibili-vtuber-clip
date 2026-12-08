@@ -46,7 +46,7 @@ MIN_INFORMATIVE_CHARACTERS = 6
 MAX_SUBSTITUTION_RUN = 2
 # A video this long is a stream recording or a day's compilation, not a clip of the moment: not transcribed, never "covers".
 LONGEST_CLIP_SECONDS = 1800.0
-# Timeline evidence for a clip someone edited (N8: on 11-24 another uploader cut 17 s out of the middle of the
+# Timeline evidence for a clip someone edited (2010-05-27, N8: on 11-24 another uploader cut 17 s out of the middle of the
 # moment we clipped, so no single offset fits and the clip stayed UNKNOWN).  The same free ASR on the same speech lines up sentence by
 # sentence at one offset; a cut or an insertion shows as a jump of that offset.  A run is at least MIN_RUN_SENTENCES
 # consecutive found sentences whose offsets agree within RUN_OFFSET_TOLERANCE_SECONDS (ASR sentence timing, both sides).
@@ -598,7 +598,7 @@ NAME_QUERY_PAGES = 3    # the host's bare name, newest first: other people's cli
 
 
 def queries(package: Package) -> list[str]:
-    """The host's bare name first (four clips of 花礼's 千舰嗦面 were public before the check, none dated, and
+    """The host's bare name first (2010-05-19: four clips of 花礼's 千舰嗦面 were public before the check, none dated, and
     the dated queries found none), then the dated and guest queries, then the package's topic terms."""
     host, *guests = package.participants
     day = package.recording_date.strftime('%Y%m%d')
@@ -999,7 +999,7 @@ def check(package: Package, api: PublicBilibili, *, max_videos: int = 20,
                 bvid = str(row.get('bvid', ''))
                 if not _BVID.fullmatch(bvid) or number(row.get('pubdate')) < earliest:
                     continue
-                # Search matches words apart (「花礼 24180625」 brought 朱一龙工作室): a clip of this host names her, in its
+                # Search matches words apart (「花礼 20100519」 brought 朱一龙工作室): a clip of this host names her, in its
                 # title or its tags (11-24: three clips of the stream carried her only in the tags, their titles a group name).
                 if not any(k in key(plain(f"{row.get('title', '')} {row.get('tag', '')}")) for k in host_keys):
                     off_topic += bvid not in discovered

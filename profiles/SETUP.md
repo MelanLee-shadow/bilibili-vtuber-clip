@@ -51,7 +51,7 @@ rsync -a --exclude=.venv --exclude=.git ./ <主机>:<autoslice_base>/current/rep
    标题前缀（`talk_prefix` 等）的【】里写主播全名（如【礼墨Sumi】），不写简称；`short_name` 是主播的简称（没有就写全名）；`self_reference_aliases` 只列她真的用来称呼自己的词。
    **每次改完都要登记**：`.venv/bin/python scripts/archive_channel_profile.py profiles/<id>/profile.json`（不登记，校验会报
    `manifest history not updated`；每次登记在 `profiles/manifest_history/` 多一条记录，这是预期的）。
-   `tools.cover_regenerator` 指向早先流水线的一个脚本，不在这一版里：校验输出的 `missing_runtime_paths` 列出它是预期的，做片不需要它。
+   `tools.cover_regenerator` 指向早先流水线的一个脚本，不在这一版里：照模板留着即可，校验不查它，做片不需要它。
 2. `profiles/<id>/manual_lane.json`：第 1、2 节的那些根，以及录像位置（第 4 节）。`_` 开头的键是说明。
 3. `profiles/<id>/manual_lane_channel.json`：流水线提示词里关于这个频道的几句话，每个字段在文件里有说明，
    写法可对照 `profiles/lidousha/manual_lane_channel.json`。拿不准的留空，不要编；粉丝名、自称以直播里实际说的为准，第一条片后对照字幕改。

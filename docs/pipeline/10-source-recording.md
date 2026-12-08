@@ -12,7 +12,7 @@
   候选实际绑定的 source pieces；不是任意同名文件。
 - 录制服务与源账本：参考 `ops/recording/`，按自己的部署核对 compose、
   录播姬配置和 `recording/status.json`。
-Mac 上的 `scripts/slice_monitor.py` 只作报告与窄安全制动，不是 runtime authority。
+Mac 上的监控脚本只作报告与窄安全制动，不是 runtime authority。
 公开版 production profile 默认使用 `localhost` 作为同机 quickstart；远端录制主机必须通过
 `AUTOSLICE_MONITOR_SSH_HOST` 显式配置。它以目标主机的只读 `record_health_audit.py`、normalized
 `status.json`/`adapter-state.json` 和 autoslice heartbeat 为输入，不再读取旧 `/app/Videos` 容器布局；
@@ -29,51 +29,6 @@ launchd/报告仍写 `free` 就把退役主机当成当前生产面。监控默�
 默认录像根。只有实际目录扫描入口才延迟选择默认根；显式 `--root` 优先于已有
 `BILIVE_VIDEOS_ROOT`，未配置时保持宿主目录存在则选宿主、否则容器目录的原顺序。
 这只移除无关初始化 I/O，不证明源健康，也不取消目录扫描、provider、FUSE 或暂停门。
-
-## 已审清理计划的文件前像
-
-`cleanup_preflight_scan.py` 与 `cleanup_apply_plan.py` 仍只适用于原有 `out/`
-清理路线，不适用于 reports 冷归档。计划生成前的静默窗口、类白名单、引用、终态与
-源可恢复性条件不变；使用者仍须持同一 runner 锁，并取得针对精确集合的原有审批。
-
-引用扫描必须完整覆盖既定 Tier A 文字文件后，才可把一个目标判断为“未被引用”。
-可选根目录确实不存在时允许跳过；目录遍历/文件读取失败、除下述已闭合目录别名外的链接/非普通类型、
-文字文件超过64MiB扫描上限、UTF-8非法或扫描期间观察到内容/目录项身份变化时，
-`cleanup_preflight_scan.py` 必须在候选/媒体规划前退出非零，不生成或刷新`--json`计划。
-失败不会自动删除旧计划，后续必须消费成功的规划退出码，不能继续用未刷新的旧文件。
-引用路径按实际`--base`的`out/`匹配，不得在自定义runtime中继续套用默认主机前缀。
-完整性仍限于既定Tier A和文字扩展名集合及已实现的路径解析，不等于全系统引用证明；
-它不取消同一runner锁/静默窗口、来源可恢复性、独立审批或执行时的目标前像检查。
-普通文件/目录的前后身份检查不构成针对任意不合作同UID进程的系统隔离。
-
-同级目录别名（例如 Python 环境的 `lib64 → lib`）只有在目标是同目录列表中的普通目录、
-链接值是单个相对文件名且非自身/链式链接时才可接纳；不跟随别名，也不跳过目标内容。
-目标必须在同一次正常遍历中实际扫描，链接及目标的身份、原链接值和目录项都加入最终漂移复核。
-绝对/跨目录/悬空/链式目标、未实际遍历的目标、不可读或非法正文均拒绝；这不是 venv 名称白名单，
-也不改变源可再生性、终态 owner、quiet-window、精确回收授权或删除执行器的任何门。
-
-`._` 前缀不构成跳过依据。扫描器只对字节验证通过的 AppleDouble v2、FinderInfo +
-空 resource-fork 双条目元数据使用二进制引用提取：校验 magic/version、唯一条目、范围、
-长度和尾部，随后保留其中连续 UTF-8 路径，二进制分隔字节不拼接或静默丢弃。
-同目录去掉`._`的正文必须是同次遍历中的普通文件，加入同一前后身份闭包并照常严格UTF-8
-扫描。孤立旁车、未知格式、非空资源叉、坏正文或任一漂移仍阻断；不解包、不删除、不改
-原字节。该读取适配不证明任意编码资源数据的引用完备，也不扩大原Tier A/路径解析范围。
-
-计划的每个目标必须含 `cleanup-file-preimage.v1`：SHA-256、大小、device/inode、
-mtime/ctime、权限、uid/gid 和链接数。规划器与执行器共用 `_cleanup_file_identity.py`，
-沿 no-follow 目录描述符只读 out 目录内独立普通文件；symlink、跨出 `out/` 或共享 inode
-不进入该清理路线。缺少前像的旧计划必须重建，不能在 apply 时按当前文件补签。
-
-执行器先验证整批前像与既有类/owner 声明，再在逐文件执行前重新核字节和目录项。
-同大小内容变化、文件替换、元数据漂移或重复路径均拒绝；错误的整批前像在首次删除前
-停止。执行期间若后续目标才发生变化，则停止剩余工作、记录已处理子集并返回非零，
-不宣称整批原子回滚。检查与 unlink 不是内核原子 compare-and-unlink，仍依赖合作 writer
-被既有锁排除；本机制不证明目标没有引用、不刷新授权、不替代备份或源健康检查。
-历史 manifest 的 `freed_bytes` 是处理文件的逻辑大小合计，新增
-`freed_bytes_basis=SUM_LOGICAL_BYTES_NOT_MEASURED` 明示其口径；不能把它当成实际磁盘
-净释放，后者须另行测量。dry-run 的删除数量与释放字节记为零，预估另记为
-`would_delete_files` 与 `would_delete_logical_bytes`。
-
 
 ## 录制栈与源约定
 
@@ -262,24 +217,9 @@ mtime/ctime、权限、uid/gid 和链接数。规划器与执行器共用 `_clea
   canonical seal，并将 row integrity 重算。validator 只重放这条 receipt chain 得到
   effective fingerprint；source/XML/JSONL/meta、MP4 其他字段或 bytes 漂移仍拒绝，serve
   不自动建 receipt，ordinary row 不适用，重复 apply 当前状态必须无新 receipt。
-- `scripts/session_autoslice.py` 只枚举封口后的
-  `<ROOM>_*.mp4`；30 分钟段只是源容器，整场候选仍跨所有 segment 全局排序。
 
 ## 源健康与恢复
 
-- `scripts/mount_watchdog.sh` 是 CloudDrive FUSE 与录制消费者的唯一启动/
-  恢复门。健康判定必须同时满足：`findmnt -T` 的精确 TARGET 是 CloudDrive
-  根、FSTYPE 是 `fuse*`、SOURCE 是 `CloudFS`，并且录制目录可读；普通 ext4
-  目录即使 `ls` 成功也必须判失败。录制目录探针必须在关闭继承 fd 的独立进程组内
-  有界执行；到期后不得等待不可杀死的 FUSE D-state 子进程，必须继续进入唯一 connection
-  的受控 abort 恢复。三个消费者还必须分别通过
-  `docker inspect` 的 exact `bind` source 校验，再通过容器内 `/app/Videos`、
-  `/adapter/Videos`、`/rec/Videos` 的 FUSE 校验；Free 缺省仍以历史 probe 目录
-  作为 bind root。
- 该脚本会在计算默认值前检查并加载可选的
- `/opt/bilive/autoslice/recording-health.env`；仅 regular、root-owned、0600 的
- 文件可被加载，缺失时保持 Free 的历史默认。OCI3 现有 root crontab 与宿主
- `bilive-recording-consumers.service` 都直接调用同一脚本，因此共享同一 authority。
 - CloudDrive 恢复事件若在本地 reports 树写入
   `clouddrive-source-recovery-*/HOLD.json`，watchdog 的普通模式和 `--probe-only`
   必须在 runner、`findmnt`、目录 `ls`、Docker 或 FUSE connection 操作之前消费它。
@@ -377,7 +317,7 @@ mtime/ctime、权限、uid/gid 和链接数。规划器与执行器共用 `_clea
   生产落到 `review_ready_with_failures` 后就在下一 tick 前老化消失。只有所有恢复工作
   真正收敛到无 pending、无未解失败的 `review_ready` 才退出 latest-3 例外；不得借机把
   其他历史完成日期按新 fingerprint 全部重跑。
-- 源完整性：视频流独立解码零损伤（`source_integrity.py`）；BLOCK≠ok、
+- 源完整性：视频流独立解码零损伤；BLOCK≠ok、
   0 交付≠done。
 - 杀开关：`touch /opt/bilive/autoslice/DISABLED`。
 - 正式部署把 `ops/` 与 `scripts/src/assets/...` 一起纳入 committed tree manifest。
@@ -385,7 +325,7 @@ mtime/ctime、权限、uid/gid 和链接数。规划器与执行器共用 `_clea
   不能只把文件复制到部署树却漏登记prompt/completion，导致Git中可重放的同一原稿在部署模式失效。
   通过原生manifest builder生成，仍逐文件拒绝链接并重算字节hash，不手工补旧seal。
   外部 `/opt/bilive/recording/bililive_recorder_adapter.py` 必须由
-  `scripts/deploy_autoslice.sh` 在 preimage/rollback 事务中从已切换的 commit
+  部署脚本在 preimage/rollback 事务中从已切换的 commit
   原子安装并做 SHA-256 readback；不得手工 `cp`。只有 recorder fresh-idle、
   CloudFS host/container mount 都为绿时才能重启 `bililive_adapter`；安装后的任一
   deploy 失败必须原子恢复 preimage 并在同样安全门下重启，无法证明时保留
@@ -434,18 +374,7 @@ mtime/ctime、权限、uid/gid 和链接数。规划器与执行器共用 `_clea
   其他任意字段、state 的其他任意 key、两条 exact source、error 文本/计数与 typed rows 都必须仍与
   preimage/receipt 相等。不得以正则或“任意 finalization error”放宽该门。若外部安装在 marker
   之前失败，旧进程从未加载新字节：outer rollback 只在无 marker、`restart-required`、exact receipt
-  与 preimage 全部验证且上述 durable projection 一致时保留旧 heartbeat 而不重启。遗留 guard 也只能
-  用 `scripts/deploy_autoslice.sh --recover-deploy-guard <exact-owner> [host]` 走同一 exact-owner、
-  old-manifest、旧外部 adapter、preimage/receipt 绑定验证后清理；普通 stale guard、缺失/链接/漂移
-  preimage 或不同错误一律拒绝，禁止手工删除 guard。
-  若 SSH 在 archive streaming 时中断、guard 已创建但 `repo.rollback-<commit>` 尚未存在，则同一
-  recovery CLI 只接受 exact owner 的 pre-backup stage：旧 repo 的 deployed authority manifest 与四个
-  外部入口字节必须仍闭合，stage 必须是无链接的 committed `git archive` 连续前缀（root `0755`；在
-  `umask 022; tar --no-same-permissions` 下，完整目录及完整非执行/执行文件分别为 `0755`/`0644`/`0755`；
-  唯一最后 partial blob 必为临时 `0600`，且仅它的祖先目录可保留 tar 尚未 finalize 的 `0700`），完整成员
-  哈希/模式精确；最多一个非空的最后 blob prefix，且字节必须等于该 commit blob 的同长度前缀，不能有后续成员
-  或额外项。验证时以 canonical stage-tree SHA 重新绑定 cleanup，随后只删
-  此 stage 与 exact owner guard；出现 backup、repo/外部漂移、未知项、链接或第二个/错误 partial 都拒绝。
+  与 preimage 全部验证且上述 durable projection 一致时保留旧 heartbeat 而不重启。
 
 ## 运行时GC
 
@@ -453,75 +382,15 @@ GC是流水线的运行维护环节，由定时任务在制作间隙调用，按
 最终切片短不代表工作目录小：长源窗口、context cache、AGY staging与alignment PCM
 可能各有一份，重试和试验又会增加副本。完成可恢复的scratch后应持续回收，不等磁盘满。
 
-公开版提供两个Linux collector：
-
-- `scripts/runtime_gc.py`只处理完成alignment的两个确切PCM名。它核对INPUT/PROCESS/RESULT
-  绑定、源完整哈希和当前ffmpeg精确重建，保护源文件与结果参数。
-- `scripts/terminal_out_gc.py`处理已明确拒绝且无pending/inflight的候选源窗口、完成context
-  cache及完成AGY别名。它核对真实录播健康/大小/边缘读取、精确区间和producer参数、完整
-  输入/结果哈希、引用/proc与闭合hardlink组；不承诺重新编码获得相同字节。
-
-默认仅证明，`--apply`才删除；CLI仍会写GC状态。`--runtime`用同一 `runner.lock`代替
-人工DISABLED窗口，其余门照常检查。忙锁、活跃writer或引用漂移时保留，后续tick重试。
-源码依赖合作writer和完整Linux `/proc`，不能为清理停止未知producer或跳过引用扫描。
-它们不自动删除完整录播、当前交付、任意reports/private目录、pending媒体或其它PCM。
+GC不自动删除完整录播、当前交付、任意reports/private目录或pending媒体。
 完整录播需要持久化副本独立核验后才能另行退役；CloudDrive2/FUSE关闭与队列入列不等于
 上云成功。使用115时所有访问应通过自己的CloudDrive2，不直接调用115服务接口。
-
-工作根以 `--base`指定，状态目录以 `--state-dir`指定。外部录播根可配置
-`AUTOSLICE_GC_SOURCE_ROOTS`，Linux用冒号分隔多个绝对目录；未配置仅接受工作根下的
-recordings/recording/sources。不得配置 `/`、相对路径或 `..`；配置根不能替代源健康证明。
 回执含真实路径与文件身份，只保存在私有状态目录，别将它们提交到公开仓库。
-
-### 配置与调度
-
-以下为中性Linux参考路径，使用者应替换为自己的布局；需要Python、ffmpeg/ffprobe、
-util-linux的flock/ionice及coreutils的timeout。两种collector和三个helper来自同一版本：
-
-```sh
-sudo install -d /usr/local/lib/autoslice-gc /etc/autoslice
-sudo install -m 0644 scripts/runtime_gc.py scripts/terminal_out_gc.py \
-  scripts/cleanup_preflight_scan.py scripts/_cleanup_file_identity.py \
-  scripts/_cleanup_appledouble.py /usr/local/lib/autoslice-gc/
-sudo install -m 0755 config/runtime-gc/autoslice-runtime-gc /usr/local/sbin/
-sudo install -m 0644 config/runtime-gc/autoslice-runtime-gc.service \
-  config/runtime-gc/autoslice-runtime-gc.timer /etc/systemd/system/
-```
-
-创建root拥有、0600的 `/etc/autoslice/runtime-gc.env`，至少设置：
-
-```ini
-AUTOSLICE_BASE=/srv/autoslice
-AUTOSLICE_GC_STATE=/var/lib/autoslice-runtime-gc
-# 外部录播根按实际需要配置；不要直接沿用示例路径。
-# AUTOSLICE_GC_SOURCE_ROOTS=/srv/cloud/recordings
-```
-
-先不加apply，以真实工作根和状态目录核对报告；外部source配置也应传入同一进程：
-
-```sh
-sudo python3 /usr/local/lib/autoslice-gc/runtime_gc.py \
-  --base /srv/autoslice --state-dir /var/lib/autoslice-runtime-gc --inventory-only
-sudo python3 /usr/local/lib/autoslice-gc/terminal_out_gc.py \
-  --base /srv/autoslice --state-dir /var/lib/autoslice-runtime-gc --runtime \
-  --max-files 32 --max-bytes 2147483648
-sudo systemctl daemon-reload
-sudo systemctl enable --now autoslice-runtime-gc.timer
-```
-
-timer每15分钟触发apply；PCM默认90秒/8文件/512MiB，terminal预算180秒/32路径/2GiB。
-这些是单轮工作量，不是垃圾留存配额。可接入既有维护timer，保持同一互斥及门即可；
-不要同时启用两份重复调度。状态在 `last.json` 与 `terminal-out-gc-plan.json`，实际删除
-回执在 `recoveries/`。保留小型恢复配方和实际partial子集，媒体直接删除，不制作冷归档。
-`systemctl`返回成功或timer active不代替collector的complete/errors；原系统清理成功也
-不证明本轮GC完整。allocated释放量与实测磁盘净变化分别记录。
 
 ## 当前生命周期 GC 接口
 
-原有运行时 GC 设计和可恢复性约束保留在本页。当前实现统一到
-`scripts/runtime_gc.py` → `src/autoslice/runtime_gc.py`；旧的 `terminal_out_gc.py`
-和 `--state-dir / --runtime / --apply / --inventory-only` 参数属于历史接口，
-本版不提供这些入口，不应直接执行下方旧命令。先用 `--help` 核对当前参数。
+当前实现统一到 `scripts/runtime_gc.py` → `src/autoslice/runtime_gc.py`；
+先用 `--help` 核对当前参数。
 
 公开 Linux 调度示例保留在 `config/runtime-gc/`。包装器要求显式设置
 `AUTOSLICE_BASE`、`AUTOSLICE_GC_SCRIPTS`、`AUTOSLICE_GC_PYTHON` 和

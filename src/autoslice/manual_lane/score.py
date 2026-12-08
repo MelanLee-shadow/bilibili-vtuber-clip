@@ -19,7 +19,7 @@ import unicodedata
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
-from src.autoslice.romaji_kana import fold_romaji_words, kana_as_hiragana
+from src.autoslice.text.romaji_kana import fold_romaji_words, kana_as_hiragana
 from . import channel
 
 if TYPE_CHECKING:

@@ -114,7 +114,7 @@ def test_clip_queue_and_write_queue_cut_audio_on_oci3_and_write_static_page(tmp_
         return remotes.setdefault(plan["cid"], FakeRemote(on_script=on_script))
 
     out_dir = tmp_path / "listen-queue"
-    summary = write_queue(out_dir, plans, remote_for=remote_for, generated_at="2026-10-31T12:00:00Z")
+    summary = write_queue(out_dir, plans, remote_for=remote_for, generated_at="2010-04-12T12:00:00Z")
     assert summary["items"] == 2 and summary["per_clip"] == {"c_a": 1, "c_b": 1}
     # the cut is read on OCI3 by ffmpeg, once per clip; the page only references the fetched mp3
     body = remotes["c_a"].scripts[0][1]
@@ -147,7 +147,7 @@ def test_page_is_static_muted_and_never_autoplays(tmp_path):
 
 # ----- export validation and import ------------------------------------------------------------
 def _export(labels: dict, version: str = "listen-queue-v1") -> dict:
-    return {"labels": labels, "exported_at": "2026-10-31T12:00:00Z", "cues_version": version}
+    return {"labels": labels, "exported_at": "2010-04-12T12:00:00Z", "cues_version": version}
 
 
 def _row(cid="c1", doubt="d003", current="句3", text="句三", choice="custom") -> dict:
@@ -230,7 +230,7 @@ def test_cli_registers_listen_commands_and_import_runs_end_to_end(tmp_path, caps
 
 def test_session_config_refuses_reviewer_labels_in_config(tmp_path):
     cfg = tmp_path / "session.json"
-    cfg.write_text(json.dumps({"recording_date": "2026-10-24", "participants": [["李豆沙"]],
+    cfg.write_text(json.dumps({"recording_date": "2010-04-05", "participants": [["李豆沙"]],
                                "own_uploader_mids": [1], "reviewer_labels": []}), encoding="utf-8")
     with pytest.raises(ValueError):
         load_session_config(cfg)

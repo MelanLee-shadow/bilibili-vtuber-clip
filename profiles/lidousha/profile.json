@@ -52,6 +52,7 @@
       "known_songs": "known_songs.json",
       "manual_archive_metadata": "manual_archive_metadata.v1.json",
       "manual_title_overrides": "manual_title_overrides.v1.json",
+      "mai_hotwords": "mai_hotwords.v1.json",
       "persona": "persona.md",
       "psplive_roster": "psplive_roster.v1.md",
       "psplive_roster_sources": "psplive_roster_sources.v1.json",

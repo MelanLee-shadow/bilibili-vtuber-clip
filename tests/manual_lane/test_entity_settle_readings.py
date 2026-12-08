@@ -59,7 +59,8 @@ def test_a_sentence_that_reads_an_sc_is_marked_with_its_sender_and_its_writer_is
     assert subs(prompt).count("〔念的是") == 1 and "1. 我念一下这条SC\n" in subs(prompt)
     (b,) = record["bindings"]
     obj = next(o for o in record["objects"] if o["id"] == b["object"])
-    assert obj["class"] == "VIEWERS" and b["state"] != es.DEFAULT and not b["changed"]
+    # the sender is a name of the chat file, so the object is a viewer with the file as its class source (U718): his glyph is written
+    assert obj["class"] == "VIEWERS" and obj["class_ref"].endswith("sender:某观众") and b["state"] == es.DEFAULT and b["token"] == "他"
 
 
 def test_the_prompt_says_whose_words_a_reading_is():

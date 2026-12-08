@@ -17,9 +17,6 @@ def _markers(text):
     ]
 
 
-
-
-
 def test_uploader_fixed_public_description_has_no_internal_markers():
     # Read literal source only: importing the uploader is unnecessary and would
     # load external-client configuration. Resolve just its fixed description.

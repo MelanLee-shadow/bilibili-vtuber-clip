@@ -1,8 +1,8 @@
 """One definition of a call outcome (provider_failure_class.classify_failure) shared by the four model-calling clients, and the
-channel window a refusal that will not lift leaves on disk (one hour at 02:00, 444 repeats of a 403).
+channel window a refusal that will not lift leaves on disk (2010-06-09: one hour at 02:00, 444 repeats of a 403).
 
 The fixture holds every (HTTP status, duration bucket, answer text or not, error-code strings) combination the CPA gateway
-produced from to (tests/fixtures/provider_failure_combos.json, read from the gateway's own log and
+produced from 2010-06-03 to 2010-06-09 (tests/fixtures/provider_failure_combos.json, read from the gateway's own log and
 usage db).  Each client turns the combination into its own failure shape; all four must give the one kind."""
 from __future__ import annotations
 
@@ -96,7 +96,7 @@ def _label(combo: dict) -> str:
 
 
 def test_the_fixture_covers_the_window_and_every_kind():
-    assert len(COMBOS) >= 90 and DOC["window"] == "2026-12-01..2026-12-05"
+    assert len(COMBOS) >= 90 and DOC["window"] == "2010-06-03..2010-06-09"
     assert {expected(c) for c in COMBOS} == set(pfc.KINDS)
 
 
@@ -119,7 +119,7 @@ def test_all_four_clients_classify_every_gateway_outcome_alike(combo):
 def test_combos_first_seen_on_12_04_or_later_are_classified_too():
     """Members the first design of the classifier had not been shown (the gateway's 12-04/12-05 shapes: a 403 on a Gemini key,
     PERMISSION_DENIED inside a 200 that carries no text, a spend-limit 403 on gpt-6.2-sol)."""
-    late = [c for c in COMBOS if c["first"] >= "2026-12-04"]
+    late = [c for c in COMBOS if c["first"] >= "2010-06-08"]
     assert len(late) >= 8
     for combo in late:
         assert cpa_text.row_kind(_cpa_text_row(combo)) == expected(combo), _label(combo)

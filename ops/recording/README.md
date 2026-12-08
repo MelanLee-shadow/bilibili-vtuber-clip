@@ -13,5 +13,4 @@
 
 录制层的规则权威在 [docs/pipeline/10-source-recording.md](../../docs/pipeline/10-source-recording.md)：
 源健康门、mount 看门狗语义、录制段命名约定（`<room_id>_YYYYMMDD-HH-MM-SS`）
-都在那里。runner（`scripts/session_autoslice.py`）通过 adapter 的
-recorder-neutral 状态文件感知"下播 + 新分段"，不直接读录制器私有状态。
+都在那里。

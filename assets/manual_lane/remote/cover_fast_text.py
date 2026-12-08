@@ -71,9 +71,11 @@ def fast_renderer(renderer):
     paint, cache = renderer.line_layer, {}
 
     def line_layer(*args):
-        if args not in cache:
-            cache[args] = paint(*args)
-        return cache[args].copy()
+        key = (args, tuple(renderer.font_chain(args[0])) if args and hasattr(renderer, "font_chain") else (),    # the chain chooses a word's font
+               tuple(sorted(getattr(renderer, "COVER", {}).items(), key=str)))      # and the cover's slash and second-font characters how it is drawn
+        if key not in cache:
+            cache[key] = paint(*args)
+        return cache[key].copy()
     line_layer.memoized = True
     renderer.line_layer = line_layer
     return renderer

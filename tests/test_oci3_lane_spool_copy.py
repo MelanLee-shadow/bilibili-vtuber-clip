@@ -1,5 +1,5 @@
 """ops/recording/oci3_lane_spool_copy.sh: while the stream is live only chat files are copied; the videos reach the lane
-by the mover's handover (one copy on the host, 维护者), or by this copy once the stream is over and a video
+by the mover's handover (one copy on the host, 维护者 2010-05-19), or by this copy once the stream is over and a video
 was not handed over within HANDOVER_MIN."""
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "ops" / "recording" / "oci3_lane_spool_copy.sh"
-DAY = "2026-11-18"
+DAY = "2010-05-19"
 
 gnu = shutil.which("rsync") and b"GNU" in subprocess.run(["find", "--version"], capture_output=True).stdout
 pytestmark = pytest.mark.skipif(not gnu, reason="needs GNU find/stat/df and rsync (the media host)")

@@ -294,7 +294,7 @@ def promotion_plan(*, repo_root: Path, profile_id: str, ledger_path: Path,
     ledger = pf.load_persona_fact_ledger(ledger_path, profile_id=profile_id)
     projection = pf.render_persona_projection(ledger, consumer="TITLE_COVER")
     current = sha256(persona_path.read_bytes())
-    surfaces = asset_binding_surfaces("persona", repo_root=repo_root, profile_id=profile_id)
+    surfaces = asset_binding_surfaces("persona")
     blockers: list[str] = []
     readbacks: list[BindingReadback] = []
     inventory_sha: str | None = None

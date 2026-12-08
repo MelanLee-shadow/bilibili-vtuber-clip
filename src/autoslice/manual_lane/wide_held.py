@@ -220,6 +220,7 @@ def collect(ctx: Ctx, wide: WideProgress, held_ids: list[str], number: int) -> t
         counts.update({"mai": 0, "moss": 0, "38m": 0})
     addition = ("\n\n## 加长窗口的新听写\n每条覆盖标注的整段成片时间，包含目标句及前后句；时间均为成片秒数。"
                 "各路为整窗听写，不能直接当成本句；说话人编号仅为各路本次标记。本次复审未直接听音。"
-                "多遍专名分歧须结合目标音频见证裁决两种候选；听写不足以判断时保持未定。\n"
+                "多遍专名分歧须结合目标音频见证裁决两种候选；听写不足以判断时保持未定。"
+                "各路听写是证据不是票：按上面「唯一不放行的规则」里的定字与改判规则裁决，多路写法一致不改变原字的语境依据。\n"
                 + json.dumps(blocks, ensure_ascii=False, indent=1) + "\n")
     return addition, counts, audio_ids

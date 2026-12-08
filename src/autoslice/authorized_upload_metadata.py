@@ -1,7 +1,7 @@
 """Small, reusable metadata rules for the authorized upload boundary.
 
 Platform upper bounds (not verified rejection boundaries):
-* Tag count: repository readback reports/tag-suggestions-20260713/
+* Tag count: repository readback reports/tag-suggestions-20091116/
   tag_update_results_10.json:147-151, BV1038304665. Source grade:
   "线上观察到已接受，未见拒收边界"; the row is SKIP_ALREADY, not an edit receipt.
 * Characters per tag: admin-supplied third-party submission descriptions
@@ -91,6 +91,6 @@ def validate_tag_generation(upload_tags: object) -> list[str]:
 
 
 __all__ = [
-    "PLATFORM_MAX_TAGS", "PLATFORM_MAX_TAG_CHARS", "MAX_TAGS", "MAX_TAG_CHARS",
-    "normalise_tags", "validate_tags", "validate_tag_generation", "validate_tag_policy_limits",
+    "PLATFORM_MAX_TAGS", "PLATFORM_MAX_TAG_CHARS", 
+    "validate_tags", "validate_tag_generation", "validate_tag_policy_limits",
 ]

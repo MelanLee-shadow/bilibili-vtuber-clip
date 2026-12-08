@@ -47,6 +47,12 @@ from src.autoslice.normal_text_generation_checkpoint import (
 # Channel names, proper-noun mappings, and prompt policy are selected through
 # the active profile. Keep these compatibility constants so existing callers
 # do not need to know where the policy bytes live.
+from src.autoslice.upload_tag_prompt_blocks import (
+    editorial_research_prompt_block as _editorial_research_prompt_block,
+    reading_prompt_block as _reading_prompt_block,
+    source_entity_prompt_block as _source_entity_prompt_block,
+    tag_standard_block as _tag_standard_block,
+)
 from src.autoslice.upload_tag_policy import (
     TermRule,
     load_selected_upload_tag_policy,
@@ -517,17 +523,6 @@ def _deployed_editorial_method_receipt() -> dict[str, object] | None:
     }
 
 
-def _editorial_research_prompt_block(research: Mapping[str, object] | None) -> str:
-    if not research:
-        return ""
-    return (
-        "\n普通标题/tag 编辑方法回执（仅约束候选比较和适用范围，不是事实或标签清单）：\n"
-        + json.dumps(dict(research), ensure_ascii=False, sort_keys=True)
-        + "\n最终字幕和当前标题是事实 authority。请据适用范围与 inapplicable_reason 记录取舍；"
-        "不要把研究建议词或 profile 资产名机械加入 tags，不要读取未部署 reports。\n"
-    )
-
-
 def _normalize_source_entity_candidates(
     candidates: object,
     *,
@@ -616,22 +611,6 @@ def _normalize_source_entity_candidates(
     return normalized, warnings
 
 
-def _source_entity_prompt_block(candidates: list[dict[str, object]]) -> str:
-    if not candidates:
-        return ""
-    return (
-        "\n已由当前最终字幕与 entity authority 核实的专名候选（只可逐项选择，不可改写、补全或猜音）：\n"
-        + json.dumps(candidates, ensure_ascii=False, sort_keys=True)
-        + "\n对每个候选在 entity_decisions 中给出 action=INCLUDE 或 EXCLUDE、content_role、why 和逐字 evidence。"
-        "content_role 请区分 primary_content、necessary_context、incidental_mention；"
-        "作者/作品只要是当前正文有意义的作品或主题检索入口，primary_content 或 necessary_context 都可 INCLUDE；"
-        "不要求作者必须展开传记，也不要求它是理解故事不可缺的条件，但必须说明它与本片主题/作品分享的关系；"
-        "只有偶然提及、旁逸玩笑或与当前内容入口无关的名字才 EXCLUDE。"
-        "作品若是本片核心对象或必要背景可 INCLUDE；已存在于原标签的作品仍只记录取舍，不重复添加。"
-        "普通 tags 仍禁止输出人名/作品名，专名决定必须放在 entity_decisions。\n"
-    )
-
-
 def _valid_tag(tag: str) -> bool:
     if not tag or len(tag) > MAX_TAG_CHARS:
         return False
@@ -648,6 +627,7 @@ def llm_content_tags(
     entity_decisions_out: list[dict[str, object]] | None = None,
     editorial_research: Mapping[str, object] | None = None,
     generation_srt_path: Path | None = None,
+    reading: Mapping[str, object] | None = None,
 ) -> tuple[list[dict], list[str]]:
     """Returns (content_tags, warnings); LLM failure degrades to ([], [reason])."""
     if not srt_text.strip():
@@ -655,7 +635,9 @@ def llm_content_tags(
     source_entity_candidates = source_entity_candidates or []
     prompt = (
         CONTENT_PROMPT.format(existing_tags="、".join(existing), title=title, srt_text=srt_text)
+        + _tag_standard_block()
         + _editorial_research_prompt_block(editorial_research)
+        + _reading_prompt_block(reading)
         + _source_entity_prompt_block(source_entity_candidates)
     )
     try:
@@ -866,6 +848,7 @@ def suggest_for_slice(
     source_entity_candidates: list[dict[str, object]] | tuple[dict[str, object], ...] | None = None,
     existing_tags: list[str] | tuple[str, ...] | None = None,
     llm_call=None,
+    reading: Mapping[str, object] | None = None,
 ) -> dict:
     """suppress_tags/add_tags: 人工裁定通道 {tag: 理由}。
 
@@ -928,6 +911,7 @@ def suggest_for_slice(
             entity_decisions_out=entity_decisions,
             editorial_research=editorial_research,
             generation_srt_path=srt_path,
+            reading=reading,
         )
     elif normalized_entities:
         entity_decisions = [
@@ -1002,6 +986,7 @@ def generate_upload_tags(
     timeout: float = cpa_call_timeout_seconds(),
     source_entity_candidates: list[dict[str, object]] | tuple[dict[str, object], ...] | None = None,
     existing_tags: list[str] | tuple[str, ...] | None = None,
+    reading: Mapping[str, object] | None = None,
 ) -> dict:
     """流水线入口(produce_slice_package / apply_subtitle_correction 用)。
 
@@ -1018,7 +1003,7 @@ def generate_upload_tags(
             "package", title, srt_path, use_llm=use_llm, max_tags=max_tags,
             timeout=timeout, llm_call=llm_call,
             source_entity_candidates=source_entity_candidates,
-            existing_tags=existing_tags,
+            existing_tags=existing_tags, reading=reading,
         )
         if srt_path and _sha256_file(srt_path) != srt_sha256:
             raise ValueError("CURRENT_TAG_SUBTITLE_CHANGED_DURING_GENERATION")
@@ -1059,7 +1044,7 @@ def generate_upload_tags(
 
 def render_markdown(results: list[dict]) -> str:
     lines = [
-        '# 切片 tag 建议 — 公开规则口径',
+        "# 切片 tag 建议 — 维护者 2009-11-16 口径",
         "",
         f"- 基础位({len(BASE_TAGS)} 个): `{','.join(BASE_TAGS)}`",
         "- 专名层=确定性规则(glossary/roster, 只出可搜索正主名), 内容层=CPA LLM(贴内容×通用可搜); 专名绝不由 LLM 产出。",

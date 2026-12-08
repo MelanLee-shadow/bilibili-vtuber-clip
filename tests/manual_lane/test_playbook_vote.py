@@ -218,7 +218,7 @@ def test_a_majority_release_would_refuse_leaves_the_leads_own_rows(tmp_path, mon
 
 
 def test_letters_taken_off_the_start_take_the_punctuation_after_them():
-    # 298620 (host measurement): the lead wrote 「嗯，怎么样」, two runs 「怎么样」; the majority left
+    # 2010-05-26 298620 (host measurement): the lead wrote 「嗯，怎么样」, two runs 「怎么样」; the majority left
     # 「，怎么样」, a line the release check refuses (SRT_TEXT_LEADING_PUNCTUATION)
     assert pv._replace("嗯，怎么样", 0, 1, "") == "怎么样"
     assert pv._replace("嗯，怎么样", 0, 1, "啊") == "啊，怎么样"           # a wording written over it keeps the comma

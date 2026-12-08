@@ -7,7 +7,7 @@
 - bcut     B站必剪，B站 AI 字幕同源，中文最强，句级+逐字毫秒时间戳。首选。
 - jianying 剪映，质量相当；但 API 签名依赖第三方服务器 asrtools-update.bkfeng.top
            （bkfeng 自建），属不可控单点，只作备源。
-- kuaishou 快手快影，**已下线**（服务端 501 效果禁用，实测）；不在 auto
+- kuaishou 快手快影，**已下线**（服务端 501 效果禁用，2009-11-05 实测）；不在 auto
            链上，仅保留实现供 --provider kuaishou 显式探测它是否复活。
 
 Zero third-party deps (stdlib + ffmpeg on PATH)，可直接丢到 free 主机跑。
@@ -338,7 +338,7 @@ def _bcut_job(sound: bytes, *, poll_interval: float, poll_timeout: float, log) -
 JY_API = "https://lv-pc-api-sinfonlinec.ulikecam.com/lv/v1"
 JY_SIGN_SERVER = "https://asrtools-update.bkfeng.top/sign"  # 第三方单点，见模块头注释
 JY_APPVR = "6.6.0"  # 剪映客户端版本，服务端会校验，随 VideoCaptioner 追新
-JY_UA = "Cronet/TTNetVersion:d4572e53 2024-06-12 QuicVersion:4bf243e0 2023-04-17"
+JY_UA = "Cronet/TTNetVersion:d4572e53 2006-08-29 QuicVersion:4bf243e0 2004-11-02"
 BROWSER_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
               "AppleWebKit/537.36 (KHTML, like Gecko) "
               "Chrome/126.0.0.0 Safari/537.36")
@@ -412,7 +412,7 @@ def transcribe_jianying(sound: bytes, *, poll_interval: float = 3.0,
     # 2. ApplyUploadInner (AWS SigV4)
     query = ("Action=ApplyUploadInner&FileSize=" + str(len(sound))
              + "&FileType=object&IsInner=1&SpaceName=lv-mac-recognition"
-             + "&Version=2020-11-19&s=5y0udbjapi")
+             + "&Version=2001-04-06&s=5y0udbjapi")
     t = datetime.datetime.now(datetime.timezone.utc)
     aws_headers = {"x-amz-date": t.strftime("%Y%m%dT%H%M%SZ"),
                    "x-amz-security-token": token}

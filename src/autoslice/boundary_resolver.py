@@ -29,5 +29,3 @@ class BoundaryResolution:
     @property
     def duration_ms(self) -> int:
         return max(0, self.resolved_end_ms - self.resolved_start_ms)
-
-

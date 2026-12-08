@@ -36,10 +36,11 @@ def toolkit_root() -> Path:
     return Path(os.environ.get(TOOLKIT_ENV, DEFAULT_TOOLKIT)).expanduser()
 
 
-def pinned_commit() -> str:
-    commit = str(json.loads(PIN_FILE.read_text(encoding="utf-8"))["agent_toolkit_commit"])
+def pinned_commit(pin_file: Path | None = None) -> str:
+    pin_file = pin_file or PIN_FILE
+    commit = str(json.loads(pin_file.read_text(encoding="utf-8"))["agent_toolkit_commit"])
     if len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit):
-        raise ValueError(f"{PIN_FILE}: agent_toolkit_commit must be a full commit SHA")
+        raise ValueError(f"{pin_file}: agent_toolkit_commit must be a full commit SHA")
     return commit
 
 
@@ -63,6 +64,22 @@ def installed_skill(toolkit: Path, commit: str) -> Path | None:
     if not (installed / "SKILL.md").is_file():
         raise SkillUnavailable(f"the installed title-cover skill at {installed} has no SKILL.md")
     return installed
+
+
+def skill_files(pin_file: Path | None = None) -> list[str]:
+    """The pinned skill's files, as paths relative to the toolkit root (`skills/lidousha-title-cover/scripts/face_zones.py`), in either
+    form the skill comes in (installed_skill, or the commit in the toolkit repository: git ls-tree, nothing is extracted).  `pin_file`
+    is the pin of the tree asked about (default: this tree's).  SkillUnavailable, with the reason, when the pinned skill is not here."""
+    toolkit, commit = toolkit_root(), pinned_commit(pin_file)
+    installed = installed_skill(toolkit, commit)
+    if installed is not None:
+        return sorted(p.relative_to(toolkit).as_posix() for p in installed.rglob("*") if p.is_file())
+    done = subprocess.run(["git", "-C", str(toolkit), "ls-tree", "-r", "--name-only", commit, SKILL_DIR], capture_output=True)
+    if done.returncode or not done.stdout.strip():
+        raise SkillUnavailable(
+            f"the title-cover skill at commit {commit[:12]} (config/title_skill_source.json) is not available: no such commit "
+            f"in the agent-toolkit repository {toolkit} (set {TOOLKIT_ENV}): {done.stderr.decode(errors='replace').strip()[:200]}")
+    return sorted(done.stdout.decode().splitlines())
 
 
 def materialize(root: Path) -> Path:
@@ -111,6 +128,21 @@ def scripts_dir() -> Path:
     from src.autoslice.manual_lane.layout import layout
 
     return layout().cover_skill_scripts
+
+
+def skill_module(name: str):
+    """One of the skill's own modules (face_zones, cover_blocks) loaded by path, or the test is skipped when the skill is not here."""
+    import importlib.util
+
+    import pytest
+
+    path = scripts_dir() / f"{name}.py"
+    if not path.is_file():
+        pytest.skip(f"the pinned title-cover skill has no {name}.py here: {path}")
+    spec = importlib.util.spec_from_file_location(f"skill_{name}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def skill_root() -> Path:

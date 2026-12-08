@@ -20,9 +20,9 @@ from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
 from src.autoslice import subtitle_display_limits
 from src.autoslice.subtitle_validation import _LEADING_PUNCT_RE
-from src.autoslice.surface_canon import (
+from src.autoslice.surface_canon import canonicalize_expected_value_surfaces
+from src.autoslice.text.surface_canon import (
     canonicalize_caption_display_surfaces,
-    canonicalize_expected_value_surfaces,
     canonicalize_hard_meme_surfaces,
 )
 
@@ -321,7 +321,7 @@ def _fit_pieces(text: str, need: int, min_need: int, max_need: int, audit: Subti
     # Try the duration-driven count first, as before; if fragments merge back into an invalid long line,
     # also try the smaller feasible counts before declaring the text unsplittable.
     # A break that keeps every name and foreign word whole first; when the text has none (a run longer than a line), the
-    # protection is given up level by level rather than the clip (a viewer's hyphenated Latin name of 18
+    # protection is given up level by level rather than the clip (2010-05-11: a viewer's hyphenated Latin name of 18
     # letters after two characters stopped a clip of the first unattended round).
     for level, need in ((lv, n) for lv in RELAXED for n in chain(range(need, max_need + 1), range(min_need, need))):
         try:
@@ -587,6 +587,37 @@ def join_lone_chars(cues: Sequence[TrackCue], *, one_speaker: bool = False
         pieces = [cast("TrackCue", dict(extra, **piece)) for piece in split_cue(text, start, end, _audit())]
         lo, hi = min(pos, nb), max(pos, nb)
         out[lo:hi + 1] = pieces
+
+
+def contentless(text: str) -> bool:
+    """A line with no content: laughter, filler sounds and punctuation only (嗯、啊、呃、哎呀、哈哈哈).  The one definition
+    is package_guards.spoken_chars, the count of real speech characters step 8's check of speech without subtitles uses:
+    a line with none is not speech by that check either."""
+    from . import package_guards
+    from .subtitle_track import plain_text
+
+    return package_guards.spoken_chars(plain_text(text)) == 0
+
+
+def drop_contentless(cues: Sequence[TrackCue]) -> tuple[list[TrackCue], list[LoneChar]]:
+    """No line without content (维护者 2010-06-11; 副句、非人声与无内容句不出字幕): a cue that `contentless` says is a sound
+    only is not subtitled, whoever says it.  join_lone_chars cannot catch it: the release check lets a lone interjection
+    stand as a complete utterance (subtitle_validation._CJK_SINGLE_STANDALONE_UTTERANCES), so it is never rejected and
+    never in `lone_chars`.  It is not joined into a neighbour either: nothing is added to a line that has its own words.
+    Run after the speakers are labelled (step 4), on the one track.  Returns the cues and one row per cue left out
+    ({start_s, end_s, text, action: "dropped", why}, as join_lone_chars' rows)."""
+    from .subtitle_track import plain_text
+
+    kept: list[TrackCue] = []
+    rows: list[LoneChar] = []
+    for cue in cues:
+        text = plain_text(str(cue["text"]))
+        if contentless(text):
+            rows.append({"start_s": float(cue["start_s"]), "end_s": float(cue["end_s"]), "text": text, "action": "dropped",
+                         "why": "整句只有语气词或笑声，没有内容，不出字幕（任何说话人都一样）"})
+        else:
+            kept.append(cue)
+    return kept, rows
 
 
 def release_shape(cues: Sequence[TrackCue], *, one_speaker: bool = False

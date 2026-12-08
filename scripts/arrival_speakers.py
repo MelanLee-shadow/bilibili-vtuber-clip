@@ -4,7 +4,7 @@
 In a collab over a voice call every participant streams their own picture and sound.  A line reaches its speaker's own
 stream at once and every other stream after the call's latency.  So against a guest's public recording of the same
 session, the lag (guest's stream minus ours) of a stretch of speech takes one value per speaker: lowest for the
-recording's owner, highest for our host, in between for anyone else.  Measured on the trio (李豆沙 / 礼墨Sumi /
+recording's owner, highest for our host, in between for anyone else.  Measured on the 2010-05-24 trio (李豆沙 / 礼墨Sumi /
 安晚awa, 礼墨's recording): three lag groups about 130 ms and 350 ms apart, jitter about 15 ms, the winning lag's
 normalized correlation above 0.9 on plain speech; the per-frame sequence showed the turn changes the channel owner had
 marked inside single subtitle lines.

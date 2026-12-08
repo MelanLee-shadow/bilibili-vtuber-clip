@@ -136,7 +136,7 @@ def test_the_audio_check_of_step_8_finds_the_silent_stretch_the_old_cut_made(tmp
 def test_a_cut_from_the_start_of_a_joined_flv_keeps_its_first_words(tmp_path):
     """A joined source as compilation.build_media writes it (FLV with a keyframe index, video copied, audio a little after
     0) cut from 0, as a trim's step 2 does: the head is the source's own sound, not 0.6 s of silence (1677890_trim lost
-    「那个切」 so,)."""
+    「那个切」 so, 2010-05-19)."""
     piece = tmp_path / "p0.mp4"
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
                     "aevalsrc='0.3*sin(2*PI*440*t)':s=48000:d=6", "-f", "lavfi", "-i",

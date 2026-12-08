@@ -6,7 +6,7 @@ provider_failure re-exports the names for its existing importers.
 Also the one definition of a call outcome for the model-calling clients (cpa_text, listen_windows, pick_frame, agy_cli):
 `classify_failure` / `classify_text` give OK, STALL, QUOTA, BALANCE, UPSTREAM_BUSY, FILTERED or OTHER, and a refusal that
 will not lift at once (BALANCE, a definite QUOTA) is recorded as a channel WINDOW on disk (`open_window`) that every later
-call on the host reads (`window_until`) instead of asking again (02:00: one hour, 444 repeats of a 403).  This
+call on the host reads (`window_until`) instead of asking again (2010-06-09 02:00: one hour, 444 repeats of a 403).  This
 module imports only the standard library: the media-host tools upload it next to themselves."""
 from __future__ import annotations
 
@@ -110,11 +110,11 @@ def classify_provider_failure(text: str) -> str:
  quota signal must read as "wait for the window / rotate the key" rather
  than "the request itself is wrong", because the later 4xx in such a
  cascade is usually the fallback leg refusing what the exhausted primary
- would have served. That is exactly the shape (all ChatGPT
+ would have served. That is exactly the 2009-12-24 shape (all ChatGPT
  OAuth credentials ``usage_limit_reached`` → traffic falls through to the
  secondary leg → ``group_capability_unavailable`` 400).
 
- 补测（free 直打 CPA）修正了那条级联里 400 的读法：
+ 2009-12-24 补测（free 直打 CPA）修正了那条级联里 400 的读法：
  ``group_capability_unavailable`` **不是**次级 leg 的拒绝，而是上游 sudocode
  的分组路由抽签（公开规则裁定 #8：一组带 gpt-image 能力、一组带 gpt-5.6-sol
  能力）。同一个请求原样重发就可能落到对的分组：单次失败率 ~15–17%，与
@@ -141,7 +141,7 @@ def classify_provider_failure(text: str) -> str:
     return UNKNOWN
 
 
-# ----- one call outcome, one definition  ---------------------------------------------------------------------
+# ----- one call outcome, one definition (2010-06-09) ---------------------------------------------------------------------
 # The kind of a finished call, whatever client made it.  QUOTA ("quota", above) is the kind of a limit that lifts by itself;
 # BALANCE is an account that refuses (spent balance or spend limit, no permission): asking again cannot help until it is
 # put right or its window ends.  STALL is no answer within the bounded time, UPSTREAM_BUSY a gateway or upstream that
@@ -364,7 +364,7 @@ def channel_window(route: str, model: str) -> dict[str, object] | None:
     return window_until(channel_key(route, model))
 
 
-# ----- adaptive backoff memory  -------------------------------------------------------------------------------------
+# ----- adaptive backoff memory (2010-06-09) -------------------------------------------------------------------------------------
 # What a window needs besides its end: how many failures since the last success and how long the next quiet interval is.  One
 # file per key in `root`, read-modify-written under flock, so every thread and process of the host shares one memory (a limit
 # that each call counted for itself reset with every call).  The interval starts at `base`, doubles when a failure arrives
@@ -437,7 +437,7 @@ def probe_claim(root: Path, key: str, *, now: float | None = None, lease: float 
         return True
 
 
-# ----- the one order of a call's channels (REQUIREMENTS §8 and §12) -------------------------------------------------
+# ----- the one order of a call's channels (2010-06-09, REQUIREMENTS §8 and §12) -------------------------------------------------
 # Antigravity (the subscription) first, CPA after it with the SAME model; a model that is down on both is replaced by its
 # same-price or cheaper fallback model, which again asks Antigravity first.  Four clients used to write this order each in
 # its own way (adapters' remote shell, listen_windows, pick_frame, cover_vision); they all call these four functions now, and
@@ -497,3 +497,44 @@ def ask_with_fallback(primary: str, fallback: str, ask, *, primary_failure, befo
         return ask(fallback, True), first
     except Exception as fb_exc:  # noqa: BLE001
         raise fallback_failure(first, fb_exc) from fb_exc
+
+
+# ----- how long one call may run on the Antigravity subscription, and what counts as its whole answer (12-06, §8, §12) -------------
+# One definition for every caller of agy_cli (adapters.SshCpaJudge, listen_windows, pick_frame, cover_vision, llm_via_cpa.sh):
+# the time follows from what the call has to write, not from a fixed 240 s.  12-06 OCI3: 30 neon-high calls of a 200 KB prompt
+# were still writing (23.7-31.5k tokens, 111-135 tokens/s) when the 240 s ran out, and each fell to the CPA the balance refuses.
+AGY_TOKENS_PER_S = {"neon": 110.0, "hydrogen": 200.0}   # the slowest rate measured per family (neon 111-135 over 29 calls; hydrogen one call, 251)
+AGY_UNMEASURED_TOKENS_PER_S = min(AGY_TOKENS_PER_S.values())   # a family nobody measured is held to the slowest
+AGY_READ_S = 60.0              # reading a staged prompt or media before writing: 10-45 s measured
+AGY_FLOOR_S = 240.0            # what a call had before this definition: a call is never given less
+AGY_CEILING_S = 600.0          # the most one call may wait, whatever it declares: past it agy is stuck and the next channel goes
+AGY_STOP_GRACE_S = 15.0        # agy's own print timeout fires first; the process is stopped this much after it
+DEFAULT_OUTPUT_TOKENS = 16000  # a call that declares no output cap (cpa_text.py, agy_cli.py)
+
+
+def agy_call_seconds(family: str, output_tokens: int | None = None) -> int:
+    """The time a call that may write `output_tokens` (thinking and answer; DEFAULT_OUTPUT_TOKENS when it declares none) on the
+    Antigravity subscription is given: reading plus those tokens at the family's slowest measured rate, between AGY_FLOOR_S and
+    AGY_CEILING_S.  agy has no output cap of its own, so the declared amount is the measure and the ceiling the stop."""
+    rate = AGY_TOKENS_PER_S.get(family, AGY_UNMEASURED_TOKENS_PER_S)
+    wanted = AGY_READ_S + (output_tokens or DEFAULT_OUTPUT_TOKENS) / rate
+    return int(min(AGY_CEILING_S, max(AGY_FLOOR_S, wanted)) + 0.999)
+
+
+def agy_call_ceiling_seconds(family: str, output_tokens: int | None = None) -> int:
+    """The longest the Antigravity leg of a call can take in all: its time, the stop grace, and the one small request that asks
+    whether the family is stuck after a timeout (agy_cli.QUOTA_PROBE_TIMEOUT_S plus its grace).  What a lane round waits for it."""
+    return int(agy_call_seconds(family, output_tokens) + 2 * AGY_STOP_GRACE_S + 60)
+
+
+def agy_within(wait_s: float) -> int:
+    """The time to give agy when the caller itself stops waiting after `wait_s` (listen_windows' bound on a window's call): agy's
+    own limit and its stop come first, so its verdict, a whole answer of a turn that did not end included, reaches the caller."""
+    return int(max(15.0, wait_s - 2 * AGY_STOP_GRACE_S))
+
+
+def is_terminal_answer(payload: object) -> bool:
+    """Whether a record is a whole answer to reuse: the one definition (adapters.is_terminal_answer, cpa_text.py and agy_cli.py
+    apply the same test).  A refusal, a timeout, an empty answer or a cut one is not."""
+    return (isinstance(payload, dict) and payload.get("complete") is True
+            and isinstance(payload.get("text"), str) and bool(payload["text"].strip()))

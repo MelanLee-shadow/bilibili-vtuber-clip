@@ -68,13 +68,14 @@ import difflib
 import json
 import math
 import re
-import statistics
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from itertools import combinations
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+
+from src.autoslice.anchor_timing_verdict import GLOBAL_SHIFT_THRESHOLD_MS, INCONSISTENT_MAD_THRESHOLD_MS, INCONSISTENT_SPREAD_THRESHOLD_MS, INSUFFICIENT_RESOLUTION, LEGACY_INSUFFICIENT_RESOLUTION, MIN_ANCHORS, judge_timing, policy_entry
 
 
 SCHEMA_VERSION = "subtitle-audio-correspondence-receipt.v1"
@@ -89,10 +90,7 @@ ANCHOR_MIN_UNIQUE_CHARS = 3
 ANCHOR_MIN_SIMILARITY = 0.78
 ANCHOR_TIE_MARGIN = 0.05
 FUZZY_START_ANCHOR_RULE = "first_nonempty_matching_block_starts_at_zero_on_both_sides"
-GLOBAL_SHIFT_THRESHOLD_MS = 1_500
-INCONSISTENT_SPREAD_THRESHOLD_MS = 3_000
-INCONSISTENT_MAD_THRESHOLD_MS = 1_000
-MIN_ANCHORS = 3
+# Timing thresholds and the verdict on them live in anchor_timing_verdict (one definition).
 
 # Current uniqueness rule, written into every new receipt's anchor_policy.
 ANCHOR_UNIQUENESS_POLICY = "sentence-occurrence-order.v1"
@@ -950,6 +948,7 @@ def check_subtitle_audio_correspondence(
     assess_text: bool = False,
     anchor_uniqueness: str = ANCHOR_UNIQUENESS_POLICY,
     masked_writings: Sequence[str] = (),
+    insufficiency_resolution: str | None = None,
 ) -> dict[str, Any]:
     """Return an evidence receipt for subtitle/witness timing correspondence.
 
@@ -964,8 +963,10 @@ def check_subtitle_audio_correspondence(
     its original shape.
 
     Input integrity failures raise :class:`CorrespondenceInputError`; timing
-    insufficiency or drift is represented in the returned receipt as
-    ``status=BLOCK``.  No input file is written or modified.
+    drift is represented in the returned receipt as ``status=BLOCK``, anchors
+    that do not cover start/middle/end but do not contradict as
+    ``status=INSUFFICIENT`` (anchor_timing_verdict decides; replay passes
+    ``insufficiency_resolution_of`` the stored receipt).  No input file is written or modified.
     """
 
     _validate_intro_offset(intro_offset_ms)
@@ -975,6 +976,9 @@ def check_subtitle_audio_correspondence(
             f"anchor_uniqueness={anchor_uniqueness!r}",
         )
     legacy_uniqueness = anchor_uniqueness == LEGACY_ANCHOR_UNIQUENESS_POLICY
+    # Frozen legacy-uniqueness callers keep the legacy shape unless told otherwise.
+    resolution = insufficiency_resolution or (
+        LEGACY_INSUFFICIENT_RESOLUTION if legacy_uniqueness else INSUFFICIENT_RESOLUTION)
     final_path = _regular_file(final_srt, label="final SRT")
     media_path = _regular_file(actual_media, label="actual media")
     witness_path = _regular_file(witness_srt, label="witness SRT")
@@ -1011,52 +1015,15 @@ def check_subtitle_audio_correspondence(
         max(cue.end_ms for cue in final_cues) + intro_offset_ms,
     )
     coverage = _coverage(anchors, max(cue.end_ms for cue in final_cues))
-    deltas = [anchor.start_delta_ms for anchor in anchors]
-    reasons: list[str] = []
-    timing_status = "INSUFFICIENT"
-    timing_summary: dict[str, Any] = {
-        "anchor_count": len(anchors),
-        "timeline_end_ms": timeline_end_ms,
-        "median_start_delta_ms": None,
-        "minimum_start_delta_ms": None,
-        "maximum_start_delta_ms": None,
-        "start_delta_spread_ms": None,
-        "median_absolute_deviation_ms": None,
-    }
-    if coverage["status"] != "PASS":
-        reasons.append("INSUFFICIENT_UNIQUE_ANCHORS_START_MIDDLE_END")
-    else:
-        median_delta = int(statistics.median(deltas))
-        deviations = [abs(delta - median_delta) for delta in deltas]
-        spread = max(deltas) - min(deltas)
-        mad = int(statistics.median(deviations))
-        timing_summary.update(
-            {
-                "median_start_delta_ms": median_delta,
-                "minimum_start_delta_ms": min(deltas),
-                "maximum_start_delta_ms": max(deltas),
-                "start_delta_spread_ms": spread,
-                "median_absolute_deviation_ms": mad,
-            }
-        )
-        if abs(median_delta) > GLOBAL_SHIFT_THRESHOLD_MS:
-            reasons.append("GLOBAL_TIMING_SHIFT")
-            if intro_offset_ms > 0 and median_delta < 0 and abs(abs(median_delta) - intro_offset_ms) <= 500:
-                reasons.append("INTRO_OFFSET_MAY_ALREADY_BE_INCLUDED")
-            timing_status = "BLOCK"
-        elif spread > INCONSISTENT_SPREAD_THRESHOLD_MS or mad > INCONSISTENT_MAD_THRESHOLD_MS:
-            reasons.append("INCONSISTENT_TIMING_DRIFT")
-            timing_status = "BLOCK"
-        elif max(abs(delta) for delta in deltas) > INCONSISTENT_SPREAD_THRESHOLD_MS:
-            reasons.append("INCONSISTENT_TIMING_DRIFT")
-            timing_status = "BLOCK"
-        else:
-            timing_status = "PASS"
-
-    if timing_status == "PASS" and coverage["status"] == "PASS":
-        status = "PASS"
-    else:
-        status = "BLOCK"
+    verdict = judge_timing(
+        [anchor.start_delta_ms for anchor in anchors],
+        coverage_pass=coverage["status"] == "PASS",
+        intro_offset_ms=intro_offset_ms,
+        timeline_end_ms=timeline_end_ms,
+        resolution=resolution,
+    )
+    status, timing_status, reasons, timing_summary = (
+        verdict["status"], verdict["timing_status"], verdict["reasons"], verdict["summary"])
     anchor_rows = [
         {
             "anchor_kind": anchor.kind,
@@ -1151,6 +1118,7 @@ def check_subtitle_audio_correspondence(
             "composite_match": "exact_normalized_only",
             "composite_counts_as_one_anchor": True,
             "composite_requires_unique_text": True,
+            **policy_entry(resolution),
             "global_shift_threshold_ms": GLOBAL_SHIFT_THRESHOLD_MS,
             "inconsistent_spread_threshold_ms": INCONSISTENT_SPREAD_THRESHOLD_MS,
             "inconsistent_mad_threshold_ms": INCONSISTENT_MAD_THRESHOLD_MS,
@@ -1169,5 +1137,3 @@ def check_subtitle_audio_correspondence(
         "anchors": anchor_rows,
         "timing_summary": timing_summary,
     }
-
-

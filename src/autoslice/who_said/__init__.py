@@ -1,5 +1,5 @@
 """Who said each line of a recording with several speakers, told apart the way a person does it: by the voice, by what
-is said and to whom, and by who the speakers are (task speaker-general, owner).  One general method: it knows
+is said and to whom, and by who the speakers are (task speaker-general, owner 2010-05-27).  One general method: it knows
 nothing of streams, recordings of a guest or a channel's host, so the same code serves a collab clip, a film being
 subtitled or a meeting with one mixed sound track.
 
@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from .types import Opinion, Person  # noqa: F401
 
-__all__ = ["Line", "Opinion", "Person", "Said", "VoiceOpinion", "Window", "attribute", "bootstrap", "context_prompt",
-           "decide", "read_context", "references"]
+__all__ = ["Opinion", "Person", 
+]
 
 

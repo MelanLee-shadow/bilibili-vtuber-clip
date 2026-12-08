@@ -34,6 +34,18 @@ class TermRule:
 
 
 @dataclass(frozen=True)
+class NodeTagForm:
+    """How the tags of one accepted circle-term node are written: the graph's own line for the node carries it to the tag tool
+    (step7_tags.reading_for_tags).  No patterns: nothing matches mechanically, the tool decides whether the clip's attraction is
+    this node."""
+
+    name: str
+    node: str
+    tags: tuple[str, ...]
+    note: str = ""
+
+
+@dataclass(frozen=True)
 class UploadTagPolicy:
     base_tags: tuple[str, ...]
     max_tags_default: int
@@ -47,6 +59,7 @@ class UploadTagPolicy:
     banned_content_tags: frozenset[str]
     content_prompt_template: str
     source_path: Path
+    node_tag_forms: tuple[NodeTagForm, ...] = ()
 
 
 def _mapping(value: object, *, label: str) -> Mapping[str, object]:
@@ -118,10 +131,12 @@ def load_upload_tag_policy(path: Path) -> UploadTagPolicy:
         )
 
     rules = _parse_term_rules(root.get("term_rules"), label="term_rules")
+    node_tag_forms: tuple[NodeTagForm, ...] = ()
     if CIRCLE_TERMS.is_file():
         circle = _mapping(json.loads(CIRCLE_TERMS.read_text(encoding="utf-8")), label="circle term rules")
-        _strict_keys(circle, label="circle term rules", required={"term_rules"})
+        _strict_keys(circle, label="circle term rules", required={"term_rules", "node_tag_forms"})
         rules = (*rules, *_parse_term_rules(circle.get("term_rules"), label="circle term_rules"))
+        node_tag_forms = _parse_node_tag_forms(circle.get("node_tag_forms"), label="circle node_tag_forms")
     rules = (*rules, *_pairing_rules(path.parent, _string_list(root.get("base_tags"), label="base_tags")))
     important_content_ips = _parse_term_rules(
         root.get("important_content_ips"), label="important_content_ips"
@@ -206,6 +221,7 @@ def load_upload_tag_policy(path: Path) -> UploadTagPolicy:
         ),
         content_prompt_template=prompt,
         source_path=path,
+        node_tag_forms=node_tag_forms,
     )
     from src.autoslice.authorized_upload_metadata import validate_tag_policy_limits
 
@@ -253,6 +269,35 @@ def _parse_term_rules(value: object, *, label: str) -> tuple[TermRule, ...]:
     if len(names) != len(set(names)):
         raise UploadTagPolicyError(f"{label} must not repeat rule names")
     return tuple(rules)
+
+
+def _parse_node_tag_forms(value: object, *, label: str) -> tuple[NodeTagForm, ...]:
+    """Each form points at a node of the shared circle graph (CIRCLE_TERMS' own folder) that must be accepted there: a form
+    on a candidate or missing node would hand the tag tool a way of writing a word the graph does not vouch for."""
+    from src.autoslice.knowledge_graph import load_graph
+
+    if not isinstance(value, list):
+        raise UploadTagPolicyError(f"{label} must be a list")
+    graph = load_graph(CIRCLE_TERMS.parent)
+    forms: list[NodeTagForm] = []
+    for index, raw in enumerate(value):
+        item = f"{label}[{index}]"
+        row = _mapping(raw, label=item)
+        _strict_keys(row, label=item, required={"name", "node", "tags", "note"})
+        node = _string(row.get("node"), label=f"{item}.node")
+        found = graph.nodes.get(node)
+        if found is None or found.status != "accepted":
+            raise UploadTagPolicyError(
+                f"{item}.node {node!r} must be an accepted node of the circle knowledge graph "
+                f"({'missing' if found is None else found.status})"
+            )
+        forms.append(NodeTagForm(
+            name=_string(row.get("name"), label=f"{item}.name"), node=node,
+            tags=_string_list(row.get("tags"), label=f"{item}.tags"),
+            note=_string(row.get("note"), label=f"{item}.note", allow_empty=True)))
+    if len({f.name for f in forms}) != len(forms) or len({f.node for f in forms}) != len(forms):
+        raise UploadTagPolicyError(f"{label} must not repeat a name or a node")
+    return tuple(forms)
 
 
 def _pairing_rules(profile_root: Path, base_tags: Sequence[str]) -> tuple[TermRule, ...]:

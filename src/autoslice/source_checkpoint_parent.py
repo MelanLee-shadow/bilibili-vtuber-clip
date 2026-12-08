@@ -18,5 +18,3 @@ def checkpoint_parent_paths(parent: Path, cid: str) -> dict[str, Path]:
             "live_authority": parent / f"{cid}.chat-authority.json",
             "native_budget": parent / "native-audio-budget.json",
             "cpa_journal": parent / f"{cid}.cpa-usage.jsonl"}
-
-

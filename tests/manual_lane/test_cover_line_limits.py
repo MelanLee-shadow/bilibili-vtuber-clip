@@ -27,7 +27,7 @@ def _answer(lines):
 
 
 def test_the_caps_are_the_renderers_per_line_cap_and_carry_their_basis():
-    """(994598800) set 16 and 7 from pixel floors; the renderer has refused a line over 9 since 10-18, so a
+    """2010-05-06 (994598800) set 16 and 7 from pixel floors; the renderer has refused a line over 9 since 10-18, so a
     16-character first line was always written, refused at the renderer and shortened."""
     assert si.cover_line_limits() == (COVER["first_line_max_chars"], PUNCH) == (9, 9)
     assert "渲染器" in COVER["punch_line_max_chars_source"] and "模板" in COVER["first_line_max_chars_source"]

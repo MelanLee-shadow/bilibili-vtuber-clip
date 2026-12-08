@@ -24,9 +24,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, TypedDict, cast
 
-from ..acoustic_pinyin import phrase_words, text_pinyin_tokens, valid_syllables
+from ..text.acoustic_pinyin import phrase_words, text_pinyin_tokens, valid_syllables
 from ..profile.channel_profile import ChannelProfileError
-from ..romaji_kana import romaji_to_hiragana
+from ..text.romaji_kana import romaji_to_hiragana
 from . import channel, syllable_confusion
 from .config import unknown_participant
 from .lane_rules import rules
@@ -63,7 +63,7 @@ _MARKS = re.compile(r"[《》〈〉「」『』“”‘’\"']")      # marks t
 _LATIN = re.compile(r"[A-Za-z][A-Za-z0-9]*")
 # initials and finals that ASR and speech blur: zh/z, ch/c, sh/s, n/l; in/ing, en/eng
 _INITIALS = (("zh", "z"), ("ch", "c"), ("sh", "s"), ("n", "l"))
-# ü and i one blurred sound after l/n (lü/li, nü/ni; 0_290910: 小绿 for 小李, noun measurement), as n/l is
+# ü and i one blurred sound after l/n (lü/li, nü/ni; 0_290910: 小绿 for 小李, noun measurement 2010-06-10), as n/l is
 _FINALS = (("ing", "in"), ("eng", "en"), ("ve", "ie"), ("v", "i"))
 # high-frequency function and basic characters (playbook_evidence reads this set: one definition)
 COMMON_CHARS = frozenset(

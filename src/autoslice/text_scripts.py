@@ -7,17 +7,7 @@ choose their own script scope; a script is never evidence of what was said.
 """
 from __future__ import annotations
 
-
-def character_script(char: str) -> str:
-    if "A" <= char <= "Z" or "a" <= char <= "z":
-        return "latin"
-    if "\u3040" <= char <= "\u30ff":
-        return "kana"
-    if "\uac00" <= char <= "\ud7af":
-        return "hangul"
-    if "\u3400" <= char <= "\u9fff":
-        return "han"
-    return "other"
+from .text.text_scripts import character_script as character_script
 
 
 def script_profile(text: str) -> dict[str, int]:

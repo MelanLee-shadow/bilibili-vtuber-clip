@@ -3,7 +3,7 @@
 REQUIREMENTS §6: 定字交CPA按全片上下文取最可能读法,不默认留现稿(U108);上下文也定不了且影响意思才拦(U58).
 §12: 生成端与检查端同一定义 — so the check reads the text the subtitle agents are actually given
 (step3_materials.base_prompt, shared by the production and hybrid modes) plus every subtitle prompt file, and finds any
-instruction that settles a choice by naming a default source.  686120 00:02 「我觉得→我真的」 was kept from
+instruction that settles a choice by naming a default source.  2010-06-08 686120 00:02 「我觉得→我真的」 was kept from
 the draft under R6 「没有两个相同时默认 BCUT」.
 """
 from __future__ import annotations

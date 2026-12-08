@@ -17,9 +17,9 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.autoslice.cpa_model_ladder import TOP_CPA_MODEL, cpa_call_timeout_seconds
-from src.autoslice import crawl_degradation
+from src.autoslice.net import crawl_degradation
 from src.autoslice.bilibili_search_router import router_search
-from src.autoslice.public_bilibili_search import search_for
+from src.autoslice.net.public_bilibili_search import search_for
 from src.autoslice.profile.channel_profile import load_channel_profile
 from src.autoslice.community_name_crawler import (
     CommunityNameError,

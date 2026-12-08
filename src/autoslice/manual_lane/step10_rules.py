@@ -24,9 +24,18 @@ class UploadRulesUnset(RuntimeError):
 
 @dataclass(frozen=True)
 class Authorization:
+    """One upload's authorization: who, in which words, and where the words come from.  A standing rule has its `rule_date`; the
+    words typed for one upload (`run --upload --quote`) have none and say so in `source`."""
     by: str
     quote: str
-    rule_date: str
+    rule_date: str | None
+    source: str
+
+    def record(self) -> dict[str, str | None]:
+        return {"by": self.by, "quote": self.quote, "rule_date": self.rule_date, "source": self.source}
+
+
+HAND_SOURCE = "run --upload --quote"
 
 
 @dataclass(frozen=True)
@@ -40,6 +49,16 @@ class UploadRules:
     recheck_max_seconds: float
     upload_tool: tuple[str, ...]        # scripts/<first> and its leading arguments: the upload tool step 10 sends commands to
     audit_tool: tuple[str, ...]         # the same for the package audit (it is given `<package> --json` after these)
+
+
+def basis(rules: UploadRules, *, first: bool, quote: str | None) -> Authorization:
+    """The one definition of which authorization an upload, a same-BV replacement or a cover swap records and sends to the tool:
+    the words typed for this upload when there are some, otherwise the channel owner's standing rule for the route (first
+    publication, or revision).  An unattended run passes no words; a hand run always has them (runner.check_upload_request)."""
+    standing = rules.first_publication if first else rules.revision
+    if quote is None:
+        return standing
+    return Authorization(by=standing.by, quote=quote.strip(), rule_date=None, source=HAND_SOURCE)
 
 
 def _text(doc: Mapping[str, Any], *path: str) -> str:
@@ -69,7 +88,8 @@ def load() -> UploadRules:
 
     def authorization(kind: str) -> Authorization:
         return Authorization(by=by, quote=_text(doc, "authorization", kind, "quote"),
-                             rule_date=_text(doc, "authorization", kind, "rule_date"))
+                             rule_date=_text(doc, "authorization", kind, "rule_date"),
+                             source=f"lane_rules.json upload.authorization.{kind}")
 
     def tool(name: str) -> tuple[str, ...]:
         value = (doc.get("tools") or {}).get(name) if isinstance(doc.get("tools"), Mapping) else None

@@ -1,4 +1,4 @@
-"""The four defects the real-model measurement of the noun settlement found (pinned 7231edd7d; administrator's
+"""The four defects the real-model measurement of the noun settlement found (2010-06-10, pinned 7231edd7d; administrator's
 assignment).  Each test is built from its witness clip's own words and fails on the code before the repair:
 
 1. 0_290910: 「谢谢叹七的SC」 thanks an SC sent as 叹十七 - the sender's name is the clip's own text, and a short form written in

@@ -14,7 +14,7 @@ every adjudication mode (A, B, C, full) reads the attachments, so no consumer ha
 - Listening line: owned by the cue of the window it was heard in (a window carries one sentence, U111).  A line whose
   time lies outside its own window's audio is recorded as out of window, never attached to another cue.
 - Danmaku sent at t: read aloud up to 90 s later (never earlier than READ_ALOUD_MIN_DELAY_MS after sending), viewer
-  reactions up to 30 s after the sentence (docs/pipeline/41-semantic-repair.md, 弹幕时间模型, 维护者).  Per
+  reactions up to 30 s after the sentence (docs/pipeline/41-semantic-repair.md, 弹幕时间模型, 维护者 2009-11-30).  Per
   cue the comments sent in [start - 90, end + 30] are ranked by text quality and relevance to the cue's readings, never
   by time distance, and cut by count.  A comment that the cue reads closely but not exactly is a read-aloud hit: the
   cue becomes a doubt and the comment's original text goes with it (P1: 念弹幕先找弹幕原文).
@@ -29,7 +29,7 @@ from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
 from . import text_overlap
-from ..chat_read_aloud_match import READ_ALOUD_MIN_DELAY_MS, _match_metrics, normalize_chat_text
+from ..text.chat_read_aloud_match import READ_ALOUD_MIN_DELAY_MS, match_metrics, normalize_chat_text
 from . import doubt_policy
 from .recorder_events import event_lookback_s, evidence_texts, evidence_view
 from .recorder_events import Danmaku as Danmaku
@@ -416,7 +416,7 @@ def danmaku_for_cue(cue: TimedText, rows: Sequence[Danmaku], readings: Sequence[
         key = normalize_chat_text(view)
         if not key:
             continue
-        match = max((_match_metrics(written, r)[0] for written in evidence_texts(row) for r in texts), default=0.0)
+        match = max((match_metrics(written, r)[0] for written in evidence_texts(row) for r in texts), default=0.0)
         item: RankedDanmaku = {"text": view, "dt_s": round(t - a, 1), "match": round(match, 3),
                                "quality": round(_quality(view), 2)}
         if key not in best or (item["match"], item["quality"]) > (best[key]["match"], best[key]["quality"]):
@@ -453,7 +453,7 @@ def read_aloud_hit(cue: TimedText, rows: Sequence[Danmaku]) -> ReadAloudHit | No
         norm = normalize_chat_text(row["text"])
         if len(norm) < READ_ALOUD_MIN_CHARS:
             continue
-        score, _ratio, coverage, precision, _common = _match_metrics(row["text"], str(cue["text"]))
+        score, _ratio, coverage, precision, _common = match_metrics(row["text"], str(cue["text"]))
         if score < READ_ALOUD_SCORE or coverage < READ_ALOUD_COVERAGE:
             continue
         cand: ReadAloudHit = {"text": str(row["text"]), "dt_s": round(t - a, 1), "score": round(score, 3),

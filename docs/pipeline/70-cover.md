@@ -56,7 +56,7 @@ memory 和日期化报告只作历史证据，不能覆盖这里或当前代码 
   生图前 fail closed。脸不完整或不能裁成大主体时，先检查换帧/全幅不裁版式是否能得到
   合格截图；截图补救仍不成立才进入 `cpa_redraw`。最终 v3 不能因 witness 不可用就静默
   跨线为截图。**「源图没有承担 StoryContract 的反应」不在
-  否决集合里**（2026-07-31 `9f51987` 路由端已拿掉、2026-08-10 执行端补齐）：故事由
+  否决集合里**（2009-12-13 `9f51987` 路由端已拿掉、2009-12-24 执行端补齐）：故事由
   `narrative_presentation → COVER_TEXT` 承担（见下文），反应缺失不单独触发 polish 或重绘；可用帧先 direct，
   不适用时再换帧——把它当截图准入前置，8/7–8/8 实测 20/20 次降级全部出自这一条。
   反之，CPA 判定可忠实裁切时，单人 screenshot route 必须以该 identity bbox 从 exact
@@ -83,11 +83,6 @@ memory 和日期化报告只作历史证据，不能覆盖这里或当前代码 
   crop 已排除的角色不得被后续两区版式重新塞回。`VERIFIED_DUAL_STREAM_FRAME` 的真实多人任务继续
   走 required-participant inclusion/no-crop 合同；已证游戏场继续保留完整游戏画面与主播小窗，二者
   都不得被 HOST_ONLY 规则误伤。
-- 返修不得单向吞掉截图路线：cover-only repair 在付费生图**之前**先看被顶替的路线。原路线
-  是 `screenshot_direct/polish` 且其 hash-bound 像素仍在盘上时，通用重绘 fail closed 报
-  `COVER_SCREENSHOT_ROUTE_REPAIR_REQUIRED`，返修改走 `scripts/repair_screenshot_cover.py`；
-  像素已丢时重绘是唯一出路，但必须落 `cover-repair-route-displacement.v1` typed 披露。
-  `actual_treatment` 永远如实记实际产出的路线，绝不把重绘字节记成截图。
 - 上述入口对原生 `screenshot_direct` 只开放**文字层重排**：原背景字节及
   `screenshot_graphic_poster` 变换证据完全不变，文字、源帧、路由与其余冻结权威仍逐项核对；
   新最终像素须重新通过脸部、主播身份、字形与联合检查。`model/image_gen_model=none`、
@@ -104,8 +99,8 @@ memory 和日期化报告只作历史证据，不能覆盖这里或当前代码 
   频道从没要求梗字是标题的连续子串；很多高播放量切片的封面梗字和标题并不一致，
   反而承接了解释原因或补充说明的作用，
  不需要与标题重复。——**出处据实**：抽取式（逐字连续子串）硬约束**从来不是频道的
-  要求**，是 2026-07-21 `409e22f` 实现梗字模式时自造的「防 LLM 编造封面字」机械代理
-  （原 docstring 自述），2026-07-28 `e35b74a` 又在终审层复制加固。梗字允许改写、缩写、
+  要求**，是 2009-12-01 `409e22f` 实现梗字模式时自造的「防 LLM 编造封面字」机械代理
+  （原 docstring 自述），2009-12-10 `e35b74a` 又在终审层复制加固。梗字允许改写、缩写、
   换口语说法，第二行尤其鼓励承接**解释原因或补充说明**而不是重复第一行。
   防编造动机仍然成立，改由判官的第四项布尔 `no_fabricated_fact` 承担：梗字里每个具体
   指涉（人/物/动作/数字/结论）都必须由标题或 `selection_hook` 支撑，不得新增片中没有的
@@ -157,7 +152,7 @@ memory 和日期化报告只作历史证据，不能覆盖这里或当前代码 
   changed pixels/ratio 与 hash，并要求对 pre-overlay 做同一 alpha composite 后与最终 PNG
   **逐像素完全相等**。文字 bbox 还必须落在 feed 安全区 `x∈[260,1660]`；只在 JSON 自报字号、
   bbox、文字或 hash 均不算通过。
-- 经审阅的封面返修可用 `regenerate_channel_cover.py --cover-text` 锁定短梗字；该文案必须由 hash-bound repair plan 提供并逐字验收，不得让返修入口擅自改写。
+- 经审阅的封面返修可锁定短梗字；该文案必须由 hash-bound repair plan 提供并逐字验收，不得让返修入口擅自改写。
   cover-only 维护分支必须从既有 `cover_generation.story_contract.selection_hook`
   （仅在旧包缺失时退到同条 state 的 `hook`）向生成器传递完整故事，不能只给标题后产生
   与交付包 StoryContract 哈希不一致的短梗字回执。
@@ -275,9 +270,7 @@ memory 和日期化报告只作历史证据，不能覆盖这里或当前代码 
   `screenshot_polish` 重新取得 polished pixels 并再走整脸门。该同 fingerprint
   自动重试最多一次，预算由持久化的 `cover_route_regeneration_fingerprint` 绑定，
   不得错误复用跨版本累计的 talk transient 次数；已经交付的包仍须走显式 same-BV-safe 修复，绝不由通用 AI
-  repair 偷换路线。已发布稿修复：
-  `scripts/repair_screenshot_cover.py` 从既有 hash-bound polish 工件经同一生产函数重排
-  并出回执；线上替换走 `scripts/bili_cover_edit.py`（cover-only 授权编辑+读回回执，
+  repair 偷换路线。已发布稿修复：线上替换走 `scripts/bili_cover_edit.py`（cover-only 授权编辑+读回回执，
   编辑不占投稿配额）。
 - source-composition 允许的单人 identity crop 与 `FACE_INCOMPLETE` 重排统一使用 face-safe
   poster：exact 16:9 source 在中央 4:3 安全区内以 `1440×810`、`0°` contain 构图；禁止再用
@@ -325,7 +318,7 @@ memory 和日期化报告只作历史证据，不能覆盖这里或当前代码 
   只能走 90 步的显式授权 same-BV repair lane。registry 不可读时 generic maintenance 同样
   fail-closed 停止，不能在出版身份未知时付费重画。
 
-## 生图实测记录与迁移边界（2026-09-09）
+## 生图实测记录与迁移边界（2010-02-03）
 
 现有`_call_cpa_image_edit`仍负责调用位与provider slot，传输实现由`cpa_image_edit.py`承接。
 不改变截图优先、模型参数/缺省链、HTTP失败回退范围、独立身份检查、字形及最终像素门。
@@ -347,12 +340,12 @@ raw-image.bin（0600）并记录原尺寸/格式；再走原1920×1080确定性�
 这些记录用于比较新模型，不自动扩大repair白名单或切换服务默认。Image2.5的两个alias/snapshot
 可用现有显式单模型输入做隔离测试，但本次只有离线合成HTTP回包，没有实际CPA可用性、图片质量、
 耗时或成本结论。已有401观察不由这项代码绕过；正式迁移仍需获准的真实edit和独立像素审查。
-官方API返回字段和模型定义参考2026-09-09读取的：
+官方API返回字段和模型定义参考2010-02-03读取的：
 - https://developers.openai.com/api/reference/resources/images/methods/edit/
 - https://developers.openai.com/api/docs/models/gpt-image-2.5-flare
 - https://developers.openai.com/api/docs/models/gpt-image-2.5-sunburst
 
-## 2026-10-02 软件更新补充
+## 2010-03-09 软件更新补充
 
 标题—封面联合检查须使用当前包已绑定的源图—成品身份见证，重验同候选、同成品及
 包内参考图/对比图/原始模型回执的哈希和完整裁决，再将其传给检查模型。旧 PASS 不得

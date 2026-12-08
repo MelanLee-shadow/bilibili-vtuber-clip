@@ -8,10 +8,11 @@ a partial failure when the unit exited 0).  Exit 1/2 keep their meaning (all ada
 
 from __future__ import annotations
 
-import datetime as dt
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 
-EXIT_DEGRADED = 3
+from .net.crawl_degradation import EXIT_DEGRADED as EXIT_DEGRADED
+
+
 KINDS = ('failed', 'partial')
 MAX_ENTRIES = 16
 MAX_TEXT = 400
@@ -38,19 +39,6 @@ def validate(value: object, *, error: type[Exception] = ValueError) -> list[dict
             raise error('degraded entry has an invalid source, kind or reason')
         checked.append({'source': source, 'kind': str(kind), 'reason': reason})
     return checked
-
-
-def stamp(now: dt.datetime | None = None) -> str:
-    """The log timestamp: UTC, to the second, read from the clock when the line is written."""
-    moment = now if now is not None else dt.datetime.now(dt.timezone.utc)
-    return moment.astimezone(dt.timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
-
-
-def exit_code(*, adapter_errors: bool, degraded: Iterable[object]) -> int:
-    """1 when an adapter failed outright, EXIT_DEGRADED when only part of a source failed, else 0."""
-    if adapter_errors:
-        return 1
-    return EXIT_DEGRADED if any(True for _ in degraded) else 0
 
 
 def monitor_text(result: str, status: str) -> str | None:

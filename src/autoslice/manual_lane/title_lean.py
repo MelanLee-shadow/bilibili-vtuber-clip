@@ -1,5 +1,5 @@
 """The parts of step 6's title chain that only the lean chain has (lane_rules title_pipeline.chain = "lean", admin
-after the owner's blind test): the writer's prompt with the subtitles first, its polish and its owner-taste
+2010-06-10 after the owner's blind test): the writer's prompt with the subtitles first, its polish and its owner-taste
 labels answered in the same call, the judges' 看点-layer order, and the count of model calls a chain made (both chains
 record it)."""
 

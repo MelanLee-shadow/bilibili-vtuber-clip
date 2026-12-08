@@ -66,7 +66,7 @@ def name_table(name: str) -> Path:
     """The channel's name tables (proper_nouns.json, mishearing_pairs.json): beside the channel's spelling table when its
     profile has one (the default channel's predate the profile split and sit in assets/manual_lane), else in the
     channel's own asset directory.  Never another channel's: a clip of one channel must not be written with another
-    channel's names (owner)."""
+    channel's names (owner 2010-05-12)."""
     table = profile().spelling_table_path
     return (table.parent if table is not None else ASSETS) / name
 

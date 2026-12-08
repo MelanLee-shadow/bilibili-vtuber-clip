@@ -1,3 +1,5 @@
+from src.autoslice.mai_instant_punctuation import is_instant_punctuation
+from src.autoslice.mai_transcription import MAI_MODEL
 import hashlib
 import json
 from pathlib import Path
@@ -98,7 +100,7 @@ def test_good_response_uses_native_words_and_fixed_definition(monkeypatch):
     calls = _CallLog()
     _install_opener(monkeypatch, response, calls)
 
-    srt, metadata = mai.transcribe_mai(b"mp3-bytes", duration_ms=6_000)
+    srt, metadata = mai.transcribe_mai(b"mp3-bytes", duration_ms=6_000, hotwords=())
 
     assert srt.startswith("1\n00:00:00,100 --> ")
     assert "甲乙丙丁" in srt and "再见" in srt
@@ -123,7 +125,7 @@ def test_good_response_uses_native_words_and_fixed_definition(monkeypatch):
     request, timeout = calls[0]
     assert request.full_url == (
         "https://resource.services.ai.azure.com/speechtotext/transcriptions:transcribe"
-        "?api-version=2025-10-15"
+        "?api-version=2008-10-24"
     )
     assert timeout == mai.MAI_TIMEOUT_SECONDS == 300
     assert next(
@@ -141,7 +143,7 @@ def test_good_response_uses_native_words_and_fixed_definition(monkeypatch):
     assert json.loads(definition_body) == {
         "enhancedMode": {
             "enabled": True,
-            "model": "MAI-Transcribe-2",
+            "model": MAI_MODEL,
             "modelOptions": {"transcribeStyle": "verbatim", "timestamps": "word"},
         },
         "diarization": {"enabled": True},
@@ -165,7 +167,7 @@ def test_one_ms_word_rounding_is_preserved(monkeypatch):
     calls = _CallLog()
     _install_opener(monkeypatch, response, calls)
 
-    srt, metadata = mai.transcribe_mai(b"audio", duration_ms=101)
+    srt, metadata = mai.transcribe_mai(b"audio", duration_ms=101, hotwords=())
 
     assert "00:00:00,000 --> 00:00:00,101" in srt
     assert metadata["native_segments"][0]["words"][-1]["end_ms"] == 101
@@ -180,7 +182,7 @@ def test_invalid_word_order_retains_native_response(monkeypatch):
     calls = _CallLog()
     _install_opener(monkeypatch, response, calls)
     with pytest.raises(mai.MaiTranscriptionError) as caught:
-        mai.transcribe_mai(b"audio")
+        mai.transcribe_mai(b"audio", hotwords=())
     assert caught.value.reason_code == "MAI_WORDS_OUT_OF_ORDER"
     assert caught.value.metadata["raw_response"] == payload
     assert caught.value.metadata["http_status"] == 200
@@ -197,7 +199,7 @@ def test_combined_text_mismatch_is_rejected(monkeypatch):
     _install_opener(monkeypatch, response, calls)
 
     with pytest.raises(mai.MaiTranscriptionError) as exc_info:
-        mai.transcribe_mai(b"audio")
+        mai.transcribe_mai(b"audio", hotwords=())
 
     assert exc_info.value.reason_code == "MAI_COMBINED_TEXT_MISMATCH"
 
@@ -218,7 +220,7 @@ def test_one_ms_word_overrun_cannot_create_overlapping_srt(monkeypatch):
     _install_opener(monkeypatch, response, calls)
 
     with pytest.raises(mai.MaiTranscriptionError) as exc_info:
-        mai.transcribe_mai(b"audio")
+        mai.transcribe_mai(b"audio", hotwords=())
 
     assert exc_info.value.reason_code == "MAI_OVERLAP"
     assert exc_info.value.metadata["segments"][0]["end_ms"] == 101
@@ -260,7 +262,7 @@ def test_malformed_response_fails_closed(monkeypatch, phrase, reason):
     _install_opener(monkeypatch, response, calls)
 
     with pytest.raises(mai.MaiTranscriptionError) as exc_info:
-        mai.transcribe_mai(b"audio")
+        mai.transcribe_mai(b"audio", hotwords=())
 
     assert exc_info.value.reason_code == reason
     assert len(calls) == 1
@@ -276,7 +278,7 @@ def test_overlap_rejected_with_native_evidence_for_fallback(monkeypatch):
     _install_opener(monkeypatch, response, calls)
 
     with pytest.raises(mai.MaiTranscriptionError) as exc_info:
-        mai.transcribe_mai(b"audio")
+        mai.transcribe_mai(b"audio", hotwords=())
 
     error = exc_info.value
     assert error.reason_code == "MAI_OVERLAP"
@@ -296,7 +298,7 @@ def test_http_failure_echo_and_redirect_are_sanitized_without_retry(monkeypatch)
     _install_opener(monkeypatch, response, calls)
 
     with pytest.raises(mai.MaiTranscriptionError) as failure:
-        mai.transcribe_mai(b"audio")
+        mai.transcribe_mai(b"audio", hotwords=())
     assert failure.value.reason_code == "MAI_HTTP_ERROR"
     assert response.read_count == 0
     assert len(calls) == 1
@@ -305,14 +307,14 @@ def test_http_failure_echo_and_redirect_are_sanitized_without_retry(monkeypatch)
     response = _Response(status_code=200, content=b'{"error":"test-secret-key"}')
     _install_opener(monkeypatch, response, calls)
     with pytest.raises(mai.MaiTranscriptionError) as echo:
-        mai.transcribe_mai(b"audio")
+        mai.transcribe_mai(b"audio", hotwords=())
     assert echo.value.reason_code == "MAI_CREDENTIAL_ECHO"
     assert len(calls) == 2
 
     response = _Response(status_code=302, content=b"redirect body")
     _install_opener(monkeypatch, response, calls)
     with pytest.raises(mai.MaiTranscriptionError) as redirect:
-        mai.transcribe_mai(b"audio")
+        mai.transcribe_mai(b"audio", hotwords=())
     assert redirect.value.reason_code == "MAI_REDIRECT"
     assert response.read_count == 0
     assert len(calls) == 3
@@ -336,7 +338,7 @@ def test_endpoint_must_be_known_https_origin(monkeypatch, endpoint):
     _install_opener(monkeypatch, _Response({}), calls)
 
     with pytest.raises(mai.MaiTranscriptionError) as exc_info:
-        mai.transcribe_mai(b"audio")
+        mai.transcribe_mai(b"audio", hotwords=())
 
     assert exc_info.value.reason_code == "MAI_ENDPOINT_INVALID"
     assert not calls
@@ -355,7 +357,7 @@ def test_owner_only_key_file_and_input_extensions(monkeypatch, tmp_path: Path):
     _install_opener(monkeypatch, _Response({}), calls)
 
     with pytest.raises(mai.MaiTranscriptionError) as exc_info:
-        mai.transcribe_mai(audio_path)
+        mai.transcribe_mai(audio_path, hotwords=())
     assert exc_info.value.reason_code == "MAI_API_KEY_FILE_PERMISSIONS"
     assert "test-secret-key" not in str(exc_info.value)
     assert not calls
@@ -363,9 +365,85 @@ def test_owner_only_key_file_and_input_extensions(monkeypatch, tmp_path: Path):
     monkeypatch.delenv("AUTOSLICE_MAI_API_KEY_FILE", raising=False)
     monkeypatch.setenv("AZURE_API_KEY", "test-secret-key")
     with pytest.raises(mai.MaiTranscriptionError) as unsupported:
-        mai.transcribe_mai(tmp_path / "talk.ogg")
+        mai.transcribe_mai(tmp_path / "talk.ogg", hotwords=())
     assert unsupported.value.reason_code == "MAI_AUDIO_INVALID"
 
     with pytest.raises(mai.MaiTranscriptionError) as empty:
-        mai.transcribe_mai(b"")
+        mai.transcribe_mai(b"", hotwords=())
     assert empty.value.reason_code == "MAI_AUDIO_INVALID"
+
+
+def _punctuated_payload(*, spoken_zero=False):
+    # MAI-Transcribe-2.5 (real reply, 2010-06-10) reports punctuation as an instant: duration 0 at its position.
+    words = [
+        {"text": "好", "offsetMilliseconds": 0, "durationMilliseconds": 0 if spoken_zero else 200},
+        {"text": "，", "offsetMilliseconds": 200, "durationMilliseconds": 0},
+        {"text": "的", "offsetMilliseconds": 200, "durationMilliseconds": 200},
+        {"text": "。", "offsetMilliseconds": 400, "durationMilliseconds": 0},
+    ]
+    return {"durationMilliseconds": 500, "combinedPhrases": [{"text": "好，的。"}], "phrases": [
+        {"text": "好，的。", "offsetMilliseconds": 0, "durationMilliseconds": 400, "speaker": 0, "words": words}]}
+
+
+def test_punctuation_tokens_may_be_instants_but_a_spoken_word_may_not():
+    segments, native, _labels, _duration = mai._parse_response(_punctuated_payload(), duration_ms=500)
+    assert segments[0]["text"] == "好，的。" and len(native[0]["words"]) == 4
+    _native, _labels, diagnostics = mai._parse_evidence_response(_punctuated_payload(), duration_ms=500)
+    assert diagnostics == [] and _native[0]["words_available"] is True
+    with pytest.raises(mai.MaiTranscriptionError) as err:
+        mai._parse_response(_punctuated_payload(spoken_zero=True), duration_ms=500)
+    assert err.value.reason_code == "MAI_TIME_INVALID"
+
+
+_ZERO_PHRASE_FIXTURE = Path(__file__).parent / "fixtures" / "mai_zero_duration_phrase.json"
+
+
+def _zero_phrase_payload():
+    return json.loads(_ZERO_PHRASE_FIXTURE.read_text(encoding="utf-8"))
+
+
+def test_instant_punctuation_phrase_is_folded_into_the_previous_phrase_not_a_reply_failure():
+    # real 2.5 shape: a lone "。" phrase of duration 0 (other speaker label) between two ordinary phrases
+    native, labels, diagnostics = mai._parse_evidence_response(_zero_phrase_payload(), duration_ms=1400)
+    assert [row["text"] for row in native] == ["你好吗。", "我很好。"]
+    assert [(row["start_ms"], row["end_ms"]) for row in native] == [(0, 600), (700, 1300)]
+    assert labels == ["S00"]  # the dropped phrase's speaker label does not become a cluster
+    assert diagnostics == [{"phrase_index": 2, "reason_code": "MAI_INSTANT_PUNCTUATION_FOLDED"}]
+
+
+def test_strict_one_track_parse_accepts_the_instant_punctuation_phrase():
+    diagnostics = []
+    segments, native, labels, _ = mai._parse_response(
+        _zero_phrase_payload(), duration_ms=1400, diagnostics=diagnostics)
+    assert [row["text"] for row in segments] == ["你好吗。", "我很好。"]
+    assert [row["text"] for row in native] == ["你好吗。", "我很好。"] and labels == ["S00"]
+    assert diagnostics == [{"phrase_index": 2, "reason_code": "MAI_INSTANT_PUNCTUATION_FOLDED"}]
+
+
+def test_leading_instant_punctuation_is_dropped_and_still_counts_for_reconciliation():
+    payload = _zero_phrase_payload()
+    payload["phrases"].pop(0)
+    payload["combinedPhrases"] = [{"text": "。我很好。"}]
+    native, _labels, diagnostics = mai._parse_evidence_response(payload, duration_ms=1400)
+    assert [row["text"] for row in native] == ["我很好。"] and len(diagnostics) == 1
+    payload["combinedPhrases"] = [{"text": "我很好。"}]  # the dropped text is still reconciled, not ignored
+    with pytest.raises(mai.MaiTranscriptionError) as err:
+        mai._parse_evidence_response(payload, duration_ms=1400)
+    assert err.value.reason_code == "MAI_COMBINED_TEXT_MISMATCH"
+
+
+@pytest.mark.parametrize("text", ["对", "。对"])
+def test_other_zero_duration_phrases_stay_errors(text):
+    payload = _zero_phrase_payload()
+    payload["phrases"][1] = {**payload["phrases"][1], "text": text}
+    payload["combinedPhrases"] = [{"text": "你好吗" + text + "我很好。"}]
+    for parse in (mai._parse_response, mai._parse_evidence_response):
+        with pytest.raises(mai.MaiTranscriptionError) as err:
+            parse(payload, duration_ms=1400)
+        assert err.value.reason_code == "MAI_TIME_INVALID"
+
+
+def test_one_rule_serves_word_and_phrase_level():
+    assert is_instant_punctuation("。", 0) and is_instant_punctuation("…", 0)
+    assert not is_instant_punctuation("。", 5) and not is_instant_punctuation("对", 0)
+    assert not is_instant_punctuation(" ", 0)

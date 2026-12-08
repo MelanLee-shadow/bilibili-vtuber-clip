@@ -98,7 +98,7 @@ def face_view(row: Mapping[str, object]) -> dict[str, object]:
     px = cast("list[int]", face)[3] - cast("list[int]", face)[1] if face else None
     host_px = px
     # a collaboration cover's official guests are protagonists as much as the host (REQUIREMENTS §6 「联动带上嘉宾，同等地位
-    # 同大」, U608 行政 round portraits whose faces fall under the 25 % line rank last): the smallest face counts
+    # 同大」, U608 行政 2010-06-07: round portraits whose faces fall under the 25 % line rank last): the smallest face counts
     on_cover = row.get("guests_on_cover")
     guest_px = [g["face"][3] - g["face"][1] for g in on_cover if isinstance(g, Mapping) and valid_box(g.get("face"))] \
         if isinstance(on_cover, list) else []

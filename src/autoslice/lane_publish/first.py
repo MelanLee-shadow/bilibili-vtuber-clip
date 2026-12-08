@@ -24,7 +24,7 @@ from . import bili, cover_rotation, manifest, registry
 from .common import (FAILED, GATE, NOT_PUBLIC, QUOTA, REFUSED, Config, Publish, Refused, archive_policy_problem, base, bind, now,
                      read_json, sha256, write_json)
 from .authority import FIRST_SCHEMA
-from src.autoslice.bilibili_member_api import QUOTA_FREQUENCY_CODE
+from src.autoslice.net.bilibili_member_api import QUOTA_FREQUENCY_CODE
 from src.autoslice.upload_description import without_source_line
 
 SLEEP = time.sleep
@@ -204,6 +204,9 @@ def _preflight(manifest_path: Path, *, expect_sha256: str | None = None) -> Pref
     entries, rows = registry.load()["entries"], registry.ledger_rows()
     if registry.rows_for(entries, candidate_id=doc["candidate_id"]):
         raise Refused(GATE, f"出版登记里 {doc['candidate_id']} 已经发布过：不投第二个 BV（要改就做后继片走同稿件修订）")
+    if held := registry.held_for(entries, candidate_id=doc["candidate_id"]):
+        raise Refused(GATE, f"出版登记里 {doc['candidate_id']} 有搁置待审的记录（{registry.HOLD}：{held[0].get('note') or '无备注'}）："
+                            "放行前不投")
 
     # A candidate remains the same clip even when a newly made manifest has a different hash.
     candidate_hashes = {r.get("manifest_sha256") for r in rows

@@ -31,7 +31,7 @@ def _answer(*candidates):
 
 def _pick(tmp_path, participants, answers, *, judge=(), speaker=None):
     cpa = FakeCpa(answers, judge=judge)
-    session = {"recording_date": "2026-10-24", "speaker_mode": "uniform_host", "enablement_evidence": None,
+    session = {"recording_date": "2010-04-05", "speaker_mode": "uniform_host", "enablement_evidence": None,
                "participants": [[name] for name in participants], "own_uploader_mids": [1]}
     ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa, session=session)
     (ctx.clip_dir / "subs").mkdir(parents=True, exist_ok=True)
@@ -142,7 +142,7 @@ def test_unknown_guest_does_not_erase_the_speaker_or_visual_role(label):
 def test_unknown_role_is_not_imported_as_a_proper_name_by_subtitle_and_speaker_inputs(tmp_path):
     from src.autoslice.manual_lane import name_match, step3_adjudicate, step4_speaker
     ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=FakeCpa([]), session={
-        'participants': [[HOST], ['连线']], 'recording_date': '2026-10-24',
+        'participants': [[HOST], ['连线']], 'recording_date': '2010-04-05',
         'speaker_mode': 'uniform_host', 'enablement_evidence': None, 'own_uploader_mids': [1]})
     names = name_match.entries(ctx.session['participants'])
     assert '连线' not in [name for name, _aliases in names]

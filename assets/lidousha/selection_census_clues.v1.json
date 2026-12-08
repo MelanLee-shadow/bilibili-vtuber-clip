@@ -2,8 +2,8 @@
   "schema_version": "channel-census-clues.v1",
   "profile_id": "lidousha",
   "provenance": {
-    "census_id": "lidousha-census-20261021",
-    "census_date": "2026-10-24",
+    "census_id": "lidousha-census-20100401",
+    "census_date": "2010-04-05",
     "input_sha256": "3110ca9a780c8e28a1c826605277565013bc9e01acf0690dcc014a24a06178c7",
     "generator_version": "channel-census-clues.v1",
     "label_prompt_sha256": "07d5b85d8f5e92b2e0e43100f55408da28aaa2b67c813f627bcb8af1c21c342b",
@@ -35,9 +35,9 @@
         "definition_zh": "有兑现且带互动/兴趣信号的窗中，该信号只是次要（档=2、不是窗口主内容）的窗"
       },
       "example_window_ids": [
-        "2026-07-12:0040",
-        "2026-07-22:0010",
-        "2026-07-25:0016"
+        "2009-11-15:0040",
+        "2009-12-03:0010",
+        "2009-12-07:0016"
       ],
       "measurement_basis": "LEGACY_LABEL_PROXY"
     },
@@ -63,9 +63,9 @@
         "definition_zh": "stance_intensity>=2 的窗中有兑现的窗"
       },
       "example_window_ids": [
-        "2026-07-09:0030",
-        "2026-07-12:0040",
-        "2026-07-19:0005"
+        "2009-11-10:0030",
+        "2009-11-15:0040",
+        "2009-11-29:0005"
       ],
       "measurement_basis": "LEGACY_LABEL_PROXY"
     },
@@ -93,9 +93,9 @@
         "definition_zh": "audience_salience>=2 的窗中有兑现的窗"
       },
       "example_window_ids": [
-        "2026-07-12:0040",
-        "2026-07-19:0005",
-        "2026-07-22:0010"
+        "2009-11-15:0040",
+        "2009-11-29:0005",
+        "2009-12-03:0010"
       ],
       "measurement_basis": "LEGACY_LABEL_PROXY"
     },
@@ -114,9 +114,9 @@
         "definition_zh": "含人物字符串的窗中有兑现的窗"
       },
       "example_window_ids": [
-        "2026-07-12:0040",
-        "2026-07-22:0010",
-        "2026-07-25:0016"
+        "2009-11-15:0040",
+        "2009-12-03:0010",
+        "2009-12-07:0016"
       ],
       "measurement_basis": "LEGACY_LABEL_PROXY"
     },
@@ -148,9 +148,9 @@
         "definition_zh": "relationship_interaction>=2 的窗中有兑现的窗"
       },
       "example_window_ids": [
-        "2026-07-12:0040",
-        "2026-07-19:0005",
-        "2026-08-08:0007"
+        "2009-11-15:0040",
+        "2009-11-29:0005",
+        "2009-12-21:0007"
       ],
       "measurement_basis": "LEGACY_LABEL_PROXY"
     },
@@ -178,8 +178,8 @@
         "definition_zh": "窗数达到下限的活动中出现过兑现窗的活动"
       },
       "example_window_ids": [
-        "2026-07-22:0010",
-        "2026-08-14:0026"
+        "2009-12-03:0010",
+        "2009-12-31:0026"
       ],
       "measurement_basis": "LEGACY_LABEL_PROXY"
     }

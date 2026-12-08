@@ -705,5 +705,3 @@ def load_persona_fact_ledger(path: Path, *, profile_id: str) -> PersonaFactLedge
         raise ValueError("Ledger profile mismatch")
     _validate_ledger(ledger)
     return ledger
-
-

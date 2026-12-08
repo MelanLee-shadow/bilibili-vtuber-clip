@@ -24,6 +24,12 @@ except ModuleNotFoundError:
         load_topology = None
 
 
+try:
+    from ops.recording import recording_continuity
+except ModuleNotFoundError:
+    import recording_continuity
+
+
 STATUS_SCHEMA = "recorder-neutral-status.v1"
 STATE_SCHEMA = "bililive-recorder-adapter-state.v1"
 AUDIT_SCHEMA = "record-health-audit.v1"
@@ -269,6 +275,56 @@ def _inventory(
     return inventory, sorted(set(unresolved))
 
 
+def _fragmented(state: dict[str, Any], *, now_epoch: float, lookback_hours: float) -> list[dict[str, Any]]:
+    """The closed recordings the recorder stitched from fragments (recording_continuity: the one definition).  Not a health
+    failure of the recorder: the file exists and is whole, but its time stretches are not recorded, so it needs a
+    replay fill and is never a source."""
+    found = []
+    for relative, row in sorted(state["webhook_files"].items()):
+        relative_text = _relative_path(relative)
+        verdict = recording_continuity.from_state_row(row)
+        if (relative_text and verdict.fragmented
+                and _in_lookback(relative_text, now_epoch=now_epoch, lookback_hours=lookback_hours)):
+            found.append({"relative_path": relative_text, **{k: v for k, v in verdict.record().items()
+                                                           if k in ("ratio", "duration_seconds", "wall_seconds")}})
+    return found
+
+
+def _fragmenting_now(status: dict[str, Any], state: dict[str, Any], *, now_epoch: float) -> list[dict[str, Any]]:
+    """The file the recorder is writing now, when the adapter's `recording_duration_ratio` (media written over wall time since
+    the file opened: `slow_stream_recovery.measure_ratio`, the figure its watcher acts on) says it is losing the stream:
+    the same definition (`recording_continuity.live`), found before the file closes."""
+    if status.get("recording") is not True:
+        return []
+    now = datetime.fromtimestamp(now_epoch, tz=timezone.utc)
+    found = []
+    for relative, row in sorted(state["webhook_files"].items()):
+        relative_text = _relative_path(relative)
+        if relative_text and isinstance(row, dict) and row.get("status") == "OPEN":
+            verdict = recording_continuity.live(status.get("recording_duration_ratio"), row.get("file_open_time"), now)
+            if verdict.fragmented:
+                found.append({"relative_path": relative_text, "open": True, **{
+                    k: v for k, v in verdict.record().items() if k in ("ratio", "duration_seconds", "wall_seconds")}})
+    return found
+
+
+# The slow-stream watcher's two alerts (ops/recording/slow_stream_recovery.py `status_block`), as the audit names them.
+SLOW_STREAM_ALERT_KEYS = (("exhausted", "alert"), ("start", "start_alert"))
+
+
+def _slow_stream_alerts(status: dict) -> list[dict]:
+    """The watcher gave up (`exhausted`: its attempts are used up and the stream is still slow) or asks for the recording to be
+    started by hand (`start`): what `status.json` says while the live session lasts.  Nothing for a healthy stream or a recovery
+    that worked (the block then has no alert, or no block at all); never a health failure of its own - the monitor raises it."""
+    block = status.get("slow_stream_recovery")
+    if not isinstance(block, dict):
+        return []
+    attempts = block.get("attempts_made")
+    return [{"kind": kind, "attempts_made": attempts if isinstance(attempts, int) and not isinstance(attempts, bool) else None,
+             "message": block[key][:300]}
+            for kind, key in SLOW_STREAM_ALERT_KEYS if isinstance(block.get(key), str) and block[key]]
+
+
 def audit(
     *,
     status_path: Path,
@@ -284,6 +340,8 @@ def audit(
     status: dict[str, Any] = {}
     state: dict[str, Any] = {}
     state_age: float | None = None
+    fragmented: list[dict[str, Any]] = []
+    slow_alerts: list[dict] = []
     try:
         status = _read_object(status_path, "status.json")
         state = _read_object(state_path, "adapter-state.json")
@@ -291,6 +349,7 @@ def audit(
             raise AuditError("status schema mismatch")
         if str(status.get("room_id")) != ROOM_ID:
             raise AuditError("status room mismatch")
+        slow_alerts = _slow_stream_alerts(status)  # before the ledger checks: a state-file problem must not hide it
         generated = _number(status.get("generated_at_epoch"), "status.generated_at_epoch")
         age = now - generated
         if age < 0 or age > status_max_age_seconds:
@@ -325,6 +384,8 @@ def audit(
             lookback_hours=lookback_hours,
         )
         issues.extend(inventory_issues)
+        fragmented = _fragmented(state, now_epoch=now, lookback_hours=lookback_hours) + _fragmenting_now(
+            status, state, now_epoch=now)
     except AuditError as exc:
         issues.append(str(exc))
         age = None
@@ -401,6 +462,8 @@ def audit(
         "inventory": inventory,
         "unresolved": issues,
         "lookback_hours": lookback_hours,
+        **({"fragmented_recordings": fragmented} if fragmented else {}),
+        **({"slow_stream_alerts": slow_alerts} if slow_alerts else {}),
         **({"spool": spool_health} if spool_root is not None else {}),
     }
 

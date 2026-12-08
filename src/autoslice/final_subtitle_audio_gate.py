@@ -22,6 +22,7 @@ from typing import Any, Callable, Mapping, Sequence
 from scripts.free_asr_client import to_srt as _bcut_to_srt
 from scripts.free_asr_client import transcribe_bcut as _transcribe_bcut
 
+from src.autoslice.anchor_timing_verdict import INSUFFICIENT_RESOLUTION, blocks_delivery, insufficiency_resolution_of
 from src.autoslice.producer_media import _validated_burned_artifact
 from src.autoslice.subtitle_audio_correspondence import (
     ANCHOR_UNIQUENESS_POLICY,
@@ -513,9 +514,7 @@ def _validate_artifacts(
         raise FinalSubtitleAudioGateError("FINAL_SUBTITLE_AUDIO_RAW_RESULT_HASH_DRIFT")
     try:
         raw_result = _read_json(paths["raw_result"], label="subtitle_audio_bcut_raw")
-        derived_witness: bytes | None = None
-        if derived_witness is None:
-            derived_witness = _bcut_to_srt(raw_result).encode("utf-8")
+        derived_witness = _bcut_to_srt(raw_result).encode("utf-8")
     except FinalSubtitleAudioGateError:
         raise
     except Exception as exc:
@@ -551,12 +550,9 @@ def _validate_artifacts(
     ) != envelope_audio_sha256:
         raise FinalSubtitleAudioGateError("FINAL_SUBTITLE_AUDIO_RECORD_AUDIO_HASH_DRIFT")
 
-    # New captures assess wording (ASSESSED + nominations); frozen historical
-    # receipts declare UNASSESSED and are re-derived in their original shape.
-    # The recomputation is deterministic, so the declaration cannot hide a count.
-    # The anchor uniqueness rule is likewise the one the stored receipt was
-    # produced under: a legacy receipt replays the legacy rule, a current one
-    # the current rule; an unknown declared rule is refused.
+    # New captures assess wording (ASSESSED + nominations); frozen historical receipts declare UNASSESSED and
+    # are re-derived in their original shape (deterministic, so the declaration cannot hide a count).  The
+    # anchor-uniqueness and insufficient-anchors rules are the ones the stored receipt declares; unknown is refused.
     stored_declared = _expected_receipt(envelope).get("text_correctness_status")
     try:
         receipt = check_subtitle_audio_correspondence(
@@ -568,6 +564,7 @@ def _validate_artifacts(
             assess_text=stored_declared == "ASSESSED",
             anchor_uniqueness=anchor_uniqueness_policy_of(_expected_receipt(envelope)),
             masked_writings=masked_writings_of(_expected_receipt(envelope)),
+            insufficiency_resolution=insufficiency_resolution_of(_expected_receipt(envelope)),
         )
     except CorrespondenceInputError as exc:
         raise FinalSubtitleAudioGateError(
@@ -612,7 +609,7 @@ def _validate_artifacts(
         raise FinalSubtitleAudioGateError("FINAL_SUBTITLE_AUDIO_RECORD_MEDIA_HASH_DRIFT")
     if evidence.get("intro_offset_ms") not in (None, expected_intro):
         raise FinalSubtitleAudioGateError("FINAL_SUBTITLE_AUDIO_RECORD_INTRO_OFFSET_DRIFT")
-    if require_pass and receipt.get("status") != "PASS":
+    if require_pass and blocks_delivery(receipt.get("status"), receipt.get("timing_status")):
         raise FinalSubtitleAudioGateError(
             "FINAL_SUBTITLE_AUDIO_TIMING_BLOCK: "
             + ",".join(str(code) for code in receipt.get("reason_codes") or ["unknown"])
@@ -713,11 +710,10 @@ def _load_cache(
         }
         receipt = _validate_artifacts(cached_record, actual_media=actual_media, final_srt=final_srt, package_dir=output_dir,
                                       candidate_id=candidate_id, package_stem=candidate_id, require_pass=False)
-        if anchor_uniqueness_policy_of(receipt) != ANCHOR_UNIQUENESS_POLICY or masked_writings_of(receipt) != _masked(masked_writings):
-            # The cached BCUT observation has just been validated under the
-            # rule its stored receipt declares.  A capture must emit the
-            # current rule, so only the deterministic receipt is recomputed
-            # from that same observation: no extraction or provider call.
+        if (anchor_uniqueness_policy_of(receipt) != ANCHOR_UNIQUENESS_POLICY
+                or insufficiency_resolution_of(receipt) != INSUFFICIENT_RESOLUTION or masked_writings_of(receipt) != _masked(masked_writings)):
+            # The cached observation was validated under the rules its receipt declares; a capture emits the
+            # current rules, so only the receipt is recomputed from that observation (no provider call).
             previous_receipt_sha256 = "sha256:" + hashlib.sha256(
                 (json.dumps(receipt, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
             ).hexdigest()
@@ -944,5 +940,3 @@ def validate_final_subtitle_audio_check(
             allow_frozen_receipt_metadata_compatibility
         ),
     )
-
-

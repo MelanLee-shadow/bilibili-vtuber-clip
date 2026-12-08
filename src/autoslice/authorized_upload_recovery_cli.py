@@ -30,5 +30,3 @@ def _complete_response_payload(payload: str) -> bool:
             if not stack and index != len(payload) - 1:
                 return False
     return not quoted and not stack
-
-

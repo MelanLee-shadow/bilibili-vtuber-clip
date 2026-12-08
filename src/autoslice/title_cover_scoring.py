@@ -19,7 +19,7 @@ AXES = ("people", "hook_fit", "clean_layers", "identity", "source_faithful", "no
 SAFE_FLAGS = ("identity", "source_faithful", "no_fabrication")
 
 # The share of a face box the judge read (its `face`, the other people's faces in `keep`) the cover's text may cover before
-# it counts as covering that face.  The judge's boxes are its estimates: on the split screens of the replay of
+# it counts as covering that face.  The judge's boxes are its estimates: on the split screens of the 2010-05-27 replay of
 # eleven collaboration clips (main, the same pack pictures) every one of the 8 candidates vetoed so was a judge box reaching
 # 12-94 px above the face the tool had placed (hair, a forehead) into a line that kept clear of that face, covering 0.4-3.0 %
 # of the box; no face was covered (the skill: 头发和熊猫耳可以被字压住，脸不行).  A line over the eyes covers a quarter or more.

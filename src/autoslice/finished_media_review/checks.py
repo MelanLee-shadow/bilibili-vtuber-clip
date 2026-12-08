@@ -302,8 +302,11 @@ def a4_audio_witness(ctx: Context) -> dict[str, Any]:
             "cue_index": nom["cue_index"], "final_span": nom["final_span"],
             "witness_span": nom["witness_span"],
         })
-    return row("A4", PASS, [], witness_status=evidence.get("status"), nomination_count=len(noms),
-               intro_offset_ms=offset)
+    # Anchors not covering start/middle/end without a contradiction do not fail A4 (anchor_timing_verdict); the
+    # reviewer hears the uncovered stretch.
+    thin = evidence.get("status") == "INSUFFICIENT"
+    return row("A4", FLAG if thin else PASS, ["FMR_A4_ANCHORS_INSUFFICIENT"] if thin else [],
+               witness_status=evidence.get("status"), nomination_count=len(noms), intro_offset_ms=offset)
 
 
 def a4b_jianying(ctx: Context) -> dict[str, Any]:
@@ -516,7 +519,7 @@ def a7_source_interval(ctx: Context) -> dict[str, Any]:
 
 # --------------------------------------------------------------------- A8
 def canon_hits(texts: dict[str, str]) -> list[dict[str, Any]]:
-    from src.autoslice.surface_canon import (
+    from src.autoslice.text.surface_canon import (
         canonicalize_caption_display_surfaces,
         canonicalize_hard_meme_surfaces,
     )

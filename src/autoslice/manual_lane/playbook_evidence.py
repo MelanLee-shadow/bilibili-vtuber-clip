@@ -307,7 +307,7 @@ def _one_sound_apart(a: str, b: str) -> bool:
 def nearby_near_sounds(readings_by_cue: dict[int, list[str]], order: list[int]) -> dict[int, list[dict]]:
     """Per cue: a character every recogniser's reading of it may hold that sounds one sound apart from a character the
     cues around it keep writing (TOPIC_MIN_CUES of the TOPIC_WINDOW_CUES on each side), while the sentence itself does
-    not write that character.  Owner 「你敢吗你敢吗」 was 「你改嘛你改嘛」 in a stretch about changing an ID
+    not write that character.  Owner 2010-05-12: 「你敢吗你敢吗」 was 「你改嘛你改嘛」 in a stretch about changing an ID
     (改 in six cues around it) — the context should have corrected it.  On the final subtitles of 20 recent clips this
     reports 23 places, about one a clip, that one among them."""
     han = {cid: [set(re.findall(r"[\u4e00-\u9fff]", t)) for t in readings_by_cue.get(cid, [])] for cid in order}

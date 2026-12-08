@@ -6,7 +6,7 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from ..knowledge_graph import Graph, Node, Source
+from ..knowledge.knowledge_graph import Graph, Node, Source
 from . import graph_context, name_match, spelling_doubts, step3_text_classes, text_overlap
 from .evidence_attach import DANMAKU_BEFORE_S
 from .recorder_events import event_lookback_s

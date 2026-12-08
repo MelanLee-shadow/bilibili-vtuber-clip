@@ -54,5 +54,3 @@ def public_text_relation_prompt(story_contract: object) -> str:
         "但不得据此断言双方已经共同在场、合作或联络。source text 保持不变。"
         "此段只是政策指令，不是字幕或 hash-bound 上下文证据，不得把它写入 supported_by 或 changed_surfaces.evidence。\n"
     )
-
-

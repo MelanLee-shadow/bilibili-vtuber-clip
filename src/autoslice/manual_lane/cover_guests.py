@@ -1,4 +1,4 @@
-"""Step 6 cover: the guests of a collaboration on the cover (70-cover-layout 「联动嘉宾」; owner on a collaboration
+"""Step 6 cover: the guests of a collaboration on the cover (70-cover-layout 「联动嘉宾」; owner 2010-05-26 on a collaboration
 whose covers showed only the host: 联动的其他人也能上封面最好; 11-02, the channel's request).
 
 In a collaboration where each streamer broadcasts from her own room the host's frame never shows the others, and the
@@ -8,7 +8,7 @@ pictures themselves on the media host).  `roster` says, for one clip, which gues
 one's picture comes from; `roster_vetoes` holds a rendered candidate to it; `line_speakers` says who says each cover
 line, so the layout can stand each line by its speaker.
 
-Four sets are kept apart (plan B5.2): `present`, the session's guests (in the call); `mentioned`, people the
+Four sets are kept apart (2010-05-27 plan B5.2): `present`, the session's guests (in the call); `mentioned`, people the
 clip's subtitles name who are not in the call (never asked on the cover); `needed_on_cover`, the guests this clip's cover
 must account for; `actually_visible`, the people the judge sees on the final picture (step6_cover_round.record_cover:
 read off the pixels, not the tool's word that it put them there).
@@ -228,7 +228,7 @@ def roster(ctx: Ctx, names: Sequence[str], boxes: Mapping[str, list[list[int]] |
     """This clip's cover roster (see the module doc).  `names`: the session's participants, host first; `boxes`: the
     frame reading (its `guest` boxes are the other streamers the host's own frame shows); `title`: the clip's title,
     whose prefix names the people of this clip: a guest of the session it does not name is not put on the cover unless
-    a cover line is hers (a clip of the host alone, titled as hers, drew two colleagues who were not in it)."""
+    a cover line is hers (2010-05-27: a clip of the host alone, titled as hers, drew two colleagues who were not in it)."""
     from . import subtitle_track
     from .guest_identity import saved_lines
     from .speaker_v8 import HOST as HOST_LABEL

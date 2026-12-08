@@ -1,8 +1,8 @@
 """The day's song clip (docs/pipeline/50-song-lane.md; 默认每天 5 条谈话切片、1 条歌切).
 
 Discover keeps a recording's song windows in recall.json (kind "song") but seats only talk: a song has its own producer,
-the song lane's private-directory entry, which `scripts/manual_lane_song.py` calls on the media host.  Until
-nothing called it once the old runner was switched off, and no song was made after .
+the song lane's private-directory entry, which `scripts/manual_lane_song.py` calls on the media host.  Until 2010-05-17
+nothing called it once the old runner was switched off, and no song was made after 2010-04-01.
 
 Each unattended round (auto_run) makes at most one song attempt.  A day takes part once discover has settled it; its
 song windows are tried in recording order, skipping a title the lane already made for another day (the producer itself
@@ -17,13 +17,14 @@ from __future__ import annotations
 import json
 import re
 import shlex
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from src.autoslice.published_song_history import normalize_song_title
+from src.autoslice.text.published_song_history import normalize_song_title
 
 from .adapters import REMOTE_REPO, Remote, remote_python, root_script
+from .discover_coverage import is_fragmented
 from .discover_media import write_json
 from .layout import layout
 from .state import utc_now
@@ -59,10 +60,13 @@ def _title(hook: object) -> str:
     return found[0] if found else ""
 
 
-def candidates(task: Path, date: str) -> list[dict[str, Any]]:
-    """The day's song windows, in recording order: cid, the recall file it came from, the start/end and the quoted title."""
+def candidates(task: Path, date: str, segments: Sequence[Mapping[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """The day's song windows, in recording order: cid, the recall file it came from, the start/end and the quoted title.
+    `segments` are the day's ledger rows: a recording judged FRAGMENTED (discover_coverage.is_fragmented) is no source,
+    whatever recall it left in its directory."""
+    skip = {str(s["name"]) for s in segments or [] if is_fragmented(s)}
     found = []
-    for recall in sorted((task / "discover" / date).glob("*/recall.json")):
+    for recall in sorted(r for r in (task / "discover" / date).glob("*/recall.json") if r.parent.name not in skip):
         for entry in json.loads(recall.read_text(encoding="utf-8")).get("input_pool") or []:
             if entry.get("kind") == "song":
                 found.append({"cid": entry["cid"], "recall": str(recall), "segment": recall.parent.name,
@@ -102,7 +106,7 @@ def song_round(task: Path, *, days: Mapping[str, Mapping[str, Any]],
         day = ledger["days"].setdefault(date, {"status": "OPEN", "attempts": []})
         if day["status"] != "OPEN":
             continue
-        window = next_window(ledger, date, candidates(task, date))
+        window = next_window(ledger, date, candidates(task, date, info.get("segments")))
         if window is None:
             day["status"] = DAY_NONE
             write_json(ledger_path(task), ledger)

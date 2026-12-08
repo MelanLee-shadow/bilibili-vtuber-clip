@@ -1,6 +1,6 @@
-"""维护者 Wave 8 F3/F1 regression canaries."""
+"""维护者 2009-12-21 Wave 8 F3/F1 regression canaries."""
 
-# Removed (U279): tests of the old lane, which no service runs and the manual lane does not go through,
+# Removed 2010-05-22 (U279): tests of the old lane, which no service runs and the manual lane does not go through,
 # red on the CI host in the full run of 61cf65c87 and again at b2315ffc1 with production hidden from the test process.
 # 6 that assert behaviour the code no longer has (as reported on the CI host; not re-derived by hand):
 #   test_f1_legal_dan_teacher_surface_keeps_transcript_context_support, test_f1_nantian_transcript_repeat_is_marked_as_suspected_echo, test_f3_cue2_pattern_discloses_conflict_without_vetoing_final_cpa_choice, test_f3_prompt_states_reviewer_pinyin_first_evidence_fallback_duty, test_f3_registered_expected_value_direction_still_wins_conflict, test_f3_session_restatement_is_structured_support

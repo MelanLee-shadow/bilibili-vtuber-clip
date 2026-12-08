@@ -1,4 +1,4 @@
-"""Step 3: the game's or the software's own words are not subtitled (game_sound, owner U469)."""
+"""Step 3: the game's or the software's own words are not subtitled (game_sound, owner 2010-05-24 U469)."""
 
 from __future__ import annotations
 

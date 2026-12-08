@@ -1,6 +1,6 @@
 """候选↔BV 出版登记：新投稿副作用前的重复出版/搁置件闸口。
 
-BV1PUBLIC000 事故：7/24 争议搁置件（当晚批次 上传许可:否）被
+2009-12-09 BV1PUBLIC000 事故：7/24 争议搁置件（当晚批次 上传许可:否）被
 重产成 review_ready 后当新切片上传。state 的 review_ready 只描述产物就绪，
 不携带「是否已出版 / 是否被人工搁置」——该事实必须由 committed registry
 承载，并在任何新投稿副作用前查询。
@@ -11,7 +11,7 @@ BV1PUBLIC000 事故：7/24 争议搁置件（当晚批次 上传许可:否）被
 - released_for_upload 候选：保留历史 hold 与 公开规则放行证据，但不再阻断新投稿；
 - registry 缺失或不可读时 fail-closed（宁可拒发也不重复出版）。
 
-贪生怕死（auto_784850_013_1322）：封面维护车道当时只认 published，
+2009-12-24 贪生怕死（auto_193801_013_1322）：封面维护车道当时只认 published，
 被 公开规则明令搁置的 hold 件照旧每个 tick 刷预算、出图（已烧 9 次尝试），而按
 定义那些像素永远不会被上传。频道的要求。所以 cover 闸口按 ``_BLOCKING_STATUSES`` 成员判定：登记里凡是阻断上传
 的状态，一律不再为它花图片额度。判据是每次调用现读 committed registry 的纯
@@ -188,5 +188,3 @@ def load_publication_registry(
     if selected_runtime is not None and selected_runtime.is_file():
         data = _merge_runtime_registry(data, selected_runtime)
     return data
-
-

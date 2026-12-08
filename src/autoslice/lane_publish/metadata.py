@@ -40,7 +40,7 @@ from .common import FAILED, GATE, NOT_YET, OK, REFUSED, Config, Publish, Refused
 PLAN_SCHEMA = "lane-publish-same-bv-metadata-edit-plan.v1"
 COMPLETED = receipt_chain.METADATA_COMPLETED
 ROW_STATUS = "VERIFIED_SAME_BV_METADATA"
-HOLD = "hold_pending_review"
+HOLD = registry.HOLD
 TITLE_MAX, DESC_MAX = 80, 2000                                   # the creator centre's own limits (tags follow upload_tag_policy)
 PREFIX = re.compile(r"^【[^】]+】")                              # the channel's envelope of a title (【花礼】...)
 
@@ -102,8 +102,7 @@ def _row(*, bvid: str | None, cid: str | None) -> dict[str, Any]:
     if len(rows) != 1:
         raise Refused(GATE, f"出版登记里 {bvid or cid} 的已发布行有 {len(rows)} 条，应为 1 条：没有已发布登记就没有改的依据，不改")
     row = rows[0]
-    held = [r for r in entries if r.get("status") == HOLD
-            and (r.get("bvid") == row["bvid"] or r.get("candidate_id") == row["candidate_id"])]
+    held = registry.held_for(entries, bvid=row["bvid"], candidate_id=row["candidate_id"])
     if held:
         raise Refused(GATE, f"出版登记里 {row['bvid']}（{row['candidate_id']}）有搁置待审的记录（{HOLD}：{held[0].get('note') or '无备注'}）："
                             "放行前不改")
@@ -134,7 +133,7 @@ def _tags(text: str, *, live_tags: list[str] | None = None) -> list[str]:
 def collapse_source_line(desc: str) -> str:
     """The description with a repeated leading source line left once (what Bilibili itself puts ahead of a reposted archive's
     description, sent along too by the first publications of 11-15 to 11-18).  Only archives published as reposts (what the
-    pipeline posted before) have the line; one published without a declared type has none and is left as it is."""
+    pipeline posted before 2010-05-26) have the line; one published without a declared type has none and is left as it is."""
     head = EXPECTED_SOURCE + "\n"
     while desc.startswith(head + head):
         desc = desc[len(head):]

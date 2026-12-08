@@ -1,4 +1,4 @@
-"""Small, strict Azure MAI-Transcribe-2 draft client.
+"""Small, strict Azure MAI-Transcribe draft client (model: ``MAI_MODEL``).
 
 The response is kept as native evidence in the returned metadata.  This
 module does not identify speakers or make a release/accuracy decision; the
@@ -17,16 +17,19 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
+from src.autoslice import mai_instant_punctuation
+from src.autoslice.mai_instant_punctuation import fold_instant_punctuation_phrase, is_instant_punctuation
 from src.autoslice.native_audio_runtime import (
     NativeAudioRuntimeError,
     resolve_native_audio_environment,
 )
 
-
-MAI_MODEL = "MAI-Transcribe-2"
-MAI_API_VERSION = "2025-10-15"
+MAI_MODEL = "MAI-Transcribe-2.5"  # the model every new call and every cache key uses
+ADAPTER_SOURCES = (__file__, mai_instant_punctuation.__file__)  # every file whose change can alter how a reply parses
+MAI_PREVIOUS_MODELS = frozenset({"MAI-Transcribe-2"})  # real receipts we still hold: validate and replay, never call
+MAI_API_VERSION = "2008-10-24"
 MAI_TIMEOUT_SECONDS = 300
 MAX_AUDIO_BYTES = 300_000_000
 ENCODER_TOLERANCE_MS = 500
@@ -38,15 +41,15 @@ MAX_SPLIT_DURATION_MS = 10_000
 _HOST_SUFFIXES = (".services.ai.azure.com", ".cognitiveservices.azure.com")
 _PROJECT_PATH = re.compile(r"^/api/projects/[^/]+$")
 _SENTENCE_FINAL = frozenset("。！？!?；;…")
-_MAI_DEFINITION: dict[str, Any] = {
-    "enhancedMode": {
-        "enabled": True,
-        "model": MAI_MODEL,
-        "modelOptions": {"transcribeStyle": "verbatim", "timestamps": "word"},
-    },
-    "diarization": {"enabled": True},
-    "profanityFilterMode": "None",
-}
+
+def mai_definition(hotwords: Sequence[str]) -> dict[str, Any]:
+    """The request's `definition`; the channel's hot words ride in `phraseList`, no hot words leave it as it always was."""
+    return {
+        "enhancedMode": {"enabled": True, "model": MAI_MODEL,
+                         "modelOptions": {"transcribeStyle": "verbatim", "timestamps": "word"}},
+        "diarization": {"enabled": True}, "profanityFilterMode": "None",
+        **({"phraseList": {"phrases": list(hotwords)}} if hotwords else {}),
+    }
 
 AudioInput = bytes | Path
 
@@ -332,11 +335,8 @@ def _split_worded_phrase(phrase: Mapping[str, Any]) -> list[dict[str, Any]]:
     return segments
 
 
-def _parse_response(
-    payload: Any,
-    *,
-    duration_ms: int | None,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], int]:
+def _response_header(payload: Any, duration_ms: int | None) -> tuple[int, list[Any], str | None]:
+    """The checks both parsers share: the declared duration, the phrase list, and the combinedPhrases text."""
     if not isinstance(payload, dict):
         raise _error("MAI_RESPONSE_INVALID", "MAI response is not an object")
     response_duration = _milliseconds(payload.get("durationMilliseconds"), "durationMilliseconds")
@@ -345,16 +345,23 @@ def _parse_response(
     phrases = payload.get("phrases")
     if not isinstance(phrases, list):
         raise _error("MAI_RESPONSE_INVALID", "MAI response has no phrase list")
-    combined_text: str | None = None
     combined = payload.get("combinedPhrases")
-    if combined is not None:
-        if not isinstance(combined, list) or not combined or any(
-            not isinstance(item, dict)
-            or not isinstance(item.get("text"), str)
-            for item in combined
-        ):
-            raise _error("MAI_RESPONSE_INVALID", "MAI combined phrases are invalid")
-        combined_text = "".join(item["text"] for item in combined)
+    if combined is None:
+        return response_duration, phrases, None
+    if not isinstance(combined, list) or not combined or any(
+        not isinstance(item, dict) or not isinstance(item.get("text"), str) for item in combined
+    ):
+        raise _error("MAI_RESPONSE_INVALID", "MAI combined phrases are invalid")
+    return response_duration, phrases, "".join(item["text"] for item in combined)
+
+
+def _parse_response(
+    payload: Any,
+    *,
+    duration_ms: int | None,
+    diagnostics: list[dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], int]:
+    response_duration, phrases, combined_text = _response_header(payload, duration_ms)
     if not phrases:
         raise _error("MAI_EMPTY_RESULT", "MAI response contains no phrases")
 
@@ -365,6 +372,8 @@ def _parse_response(
     speaker_labels: list[str] = []
     previous_start = -1
     for index, raw in enumerate(phrases, 1):
+        if isinstance(raw, dict) and fold_instant_punctuation_phrase(raw, index, phrase_texts, (parsed, native), diagnostics):
+            continue
         shell = _phrase_shell(
             raw,
             index=index,
@@ -402,7 +411,7 @@ def _parse_response(
             word_duration = _milliseconds(
                 raw_word.get("durationMilliseconds"), "word durationMilliseconds"
             )
-            if word_duration <= 0:
+            if word_duration <= 0 and not is_instant_punctuation(word_text, word_duration):
                 raise _error("MAI_TIME_INVALID", "MAI word duration must be positive")
             word_end = word_start + word_duration
             if word_start < start_ms or word_end > end_ms + 1:
@@ -506,30 +515,15 @@ def _parse_evidence_response(
     *,
     duration_ms: int | None,
 ) -> tuple[list[dict[str, Any]], list[str], list[dict[str, Any]]]:
-    if not isinstance(payload, dict):
-        raise _error("MAI_RESPONSE_INVALID", "MAI response is not an object")
-    response_duration = _milliseconds(payload.get("durationMilliseconds"), "durationMilliseconds")
-    if duration_ms is not None and response_duration > duration_ms + ENCODER_TOLERANCE_MS:
-        raise _error("MAI_DURATION_OUT_OF_BOUNDS", "MAI response exceeds input duration")
-    phrases = payload.get("phrases")
-    if not isinstance(phrases, list):
-        raise _error("MAI_RESPONSE_INVALID", "MAI response has no phrase list")
-    combined = payload.get("combinedPhrases")
-    combined_text: str | None = None
-    if combined is not None:
-        if not isinstance(combined, list) or not combined or any(
-            not isinstance(item, dict) or not isinstance(item.get("text"), str)
-            for item in combined
-        ):
-            raise _error("MAI_RESPONSE_INVALID", "MAI combined phrases are invalid")
-        combined_text = "".join(item["text"] for item in combined)
-
+    response_duration, phrases, combined_text = _response_header(payload, duration_ms)
     speaker_mapping: dict[int, str] = {}
     speaker_labels: list[str] = []
     native_segments: list[dict[str, Any]] = []
     diagnostics: list[dict[str, Any]] = []
     phrase_texts: list[str] = []
     for index, raw in enumerate(phrases, 1):
+        if isinstance(raw, dict) and fold_instant_punctuation_phrase(raw, index, phrase_texts, (native_segments,), diagnostics):
+            continue
         shell = _phrase_shell(
             raw,
             index=index,
@@ -590,9 +584,9 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         raise urllib.error.HTTPError(request.full_url, code, "redirect disabled", headers, fp)
 
 
-def _multipart_body(audio: bytes, filename: str, mime: str) -> tuple[bytes, str]:
+def _multipart_body(audio: bytes, filename: str, mime: str, hotwords: Sequence[str]) -> tuple[bytes, str]:
     boundary = "----autoslice-mai-transcribe"
-    definition = json.dumps(_MAI_DEFINITION, ensure_ascii=False, separators=(",", ":"))
+    definition = json.dumps(mai_definition(hotwords), ensure_ascii=False, separators=(",", ":"))
     chunks = [
         (
             f'--{boundary}\r\nContent-Disposition: form-data; name="audio"; '
@@ -611,9 +605,9 @@ def _multipart_body(audio: bytes, filename: str, mime: str) -> tuple[bytes, str]
 
 
 def _request_once(
-    audio: bytes, filename: str, mime: str, endpoint: str, api_key: str
+    audio: bytes, filename: str, mime: str, endpoint: str, api_key: str, hotwords: Sequence[str]
 ) -> tuple[int, bytes]:
-    body, boundary = _multipart_body(audio, filename, mime)
+    body, boundary = _multipart_body(audio, filename, mime, hotwords)
     request = urllib.request.Request(
         endpoint,
         data=body,
@@ -682,6 +676,7 @@ def _fetch_payload(
     *,
     before_request: Callable[[], None] | None = None,
     environment: Mapping[str, str] | None = None,
+    hotwords: Sequence[str],
 ) -> tuple[dict[str, Any], Any]:
     audio, filename, mime = _read_audio(audio_path)
     input_audio_sha256 = hashlib.sha256(audio).hexdigest()
@@ -691,7 +686,7 @@ def _fetch_payload(
     if before_request is not None:
         before_request()
     started = time.monotonic()
-    http_status, response_body = _request_once(audio, filename, mime, endpoint, api_key)
+    http_status, response_body = _request_once(audio, filename, mime, endpoint, api_key, hotwords)
     response_sha256 = hashlib.sha256(response_body).hexdigest()
     metadata: dict[str, Any] = {
         "provider": "mai",
@@ -713,8 +708,9 @@ def transcribe_mai(
     audio_path: AudioInput,
     *,
     duration_ms: int | None = None,
+    hotwords: Sequence[str],
 ) -> tuple[str, dict[str, Any]]:
-    """Transcribe one audio input with MAI-Transcribe-2.
+    """Transcribe one audio input with ``MAI_MODEL`` (`hotwords`: the channel's phraseList, see mai_hotwords; () is an explicit "no list").
 
     The returned SRT is a native-timeline draft.  A native phrase overlap is
     rejected because one-track SRT cannot represent it without changing the
@@ -726,16 +722,18 @@ def transcribe_mai(
         isinstance(duration_ms, bool) or not isinstance(duration_ms, int) or duration_ms < 0
     ):
         raise _error("MAI_DURATION_INVALID", "duration_ms must be a non-negative integer")
-    metadata, payload = _fetch_payload(audio_path)
+    metadata, payload = _fetch_payload(audio_path, hotwords=hotwords)
+    diagnostics: list[dict[str, Any]] = []
     try:
         segments, native_segments, speaker_labels, _ = _parse_response(
-            payload, duration_ms=duration_ms,
+            payload, duration_ms=duration_ms, diagnostics=diagnostics,
         )
     except MaiTranscriptionError as exc:
         # A rejected subtitle timeline is still useful native ASR evidence.
         exc.metadata = metadata
         raise
     metadata.update(
+        diagnostics=diagnostics,
         segment_count=len(segments),
         speaker_labels=speaker_labels,
         segments=segments,
@@ -755,6 +753,7 @@ def transcribe_mai_evidence(
     *,
     duration_ms: int | None = None,
     before_request: Callable[[], None] | None = None,
+    hotwords: Sequence[str],
 ) -> dict[str, Any]:
     """Return validated native MAI evidence without forcing an SRT timeline."""
 
@@ -762,10 +761,7 @@ def transcribe_mai_evidence(
         isinstance(duration_ms, bool) or not isinstance(duration_ms, int) or duration_ms < 0
     ):
         raise _error("MAI_DURATION_INVALID", "duration_ms must be a non-negative integer")
-    if before_request is None:
-        metadata, payload = _fetch_payload(audio_path)
-    else:
-        metadata, payload = _fetch_payload(audio_path, before_request=before_request)
+    metadata, payload = _fetch_payload(audio_path, before_request=before_request, hotwords=hotwords)
     try:
         native_segments, speaker_labels, diagnostics = _parse_evidence_response(
             payload, duration_ms=duration_ms,

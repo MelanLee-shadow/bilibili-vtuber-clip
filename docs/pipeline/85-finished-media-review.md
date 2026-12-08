@@ -1,14 +1,11 @@
 # 85 成品审查车道（finished-media review lane，FMR）：上传兼容接口
 
-现有上传工具（`audit_review_package.py`、`authorized_upload.py`）不接收手动做的成品包。
-本车道只做一件事：把手动包接到上传工具上。它不规定怎么审查，也不复刻审查。
-
 ## 授权与口径
 
 - 频道的要求
 - 频道的要求，回复「可以，照做」。
 - 频道担心规则一条条往上加，审查车道最后变成另一条越来越复杂的流水线。
-- PUB-02 / V1556（2026-09-27）：频道授权：审查通过的切片直接上传；未通过流水线审查的改到通过再上传。
+- PUB-02 / V1556（2010-03-02）：频道授权：审查通过的切片直接上传；未通过流水线审查的改到通过再上传。
  本车道口径：手动成品的回执 `verdict=PASS` 视同审查通过，可进入 make-manifest；
  上传授权仍只来自 `--quote` 的 公开规则原话与出版登记门，回执本身不是授权。
 
@@ -26,8 +23,7 @@
 
 ## 不变量
 
-1. 不放宽老车道任何门：分派只在 `audit_package`（`schema_version == finished-media-review-package.v1`）
-   与 `authorized_upload.py` 的 FMR 回执槽位上生效；其它 schema 走原路径，
+1. 不放宽老车道任何门：分派只在 `audit_package`（`schema_version == finished-media-review-package.v1`）上生效；其它 schema 走原路径，
    `tests/finished_media_review/test_lane_guards.py::test_other_manifest_schemas_take_the_legacy_audit_path`。
 2. 车道不改字幕、不改媒体。
 3. 非审查类安全门照旧，由上传门执行、车道不重复实现：SRT 释放校验、标题 policy 与前缀信封、简介可渲染、
@@ -49,8 +45,7 @@
 | `status --package P` | 打印 `findings.md` |
 | `seal --package P` | 仅 PASS 回执：写 `review_manifest.json` 并跑车道审计 |
 
-之后：`audit_review_package.py <root> --json > package_audit.json`（走 FMR 分派）→
-`authorized_upload.py make-manifest`（自动绑定包内回执；无需 `--title-cover-qc`）→ `verify` → `upload`。
+之后：`scripts/lane_publish.py audit <package> --json > package_audit.json` → `make-manifest` → `verify` → `upload`。
 
 `REVIEW.md` 是复审人写的人能读的说明（自由格式：查了什么、怎么判的、证据在哪），车道不解析其内容。
 成品改动后须重新 `check`、复审、`attest`。
@@ -82,31 +77,26 @@
 - record 的身份、产物哈希、来源区间与 `auto-checks.json` 一致（出版登记与查重身份依赖它）。
 - A5 未报告解码失败（见上）。
 
-`audit_package` 的 FMR 分派返回同格式（`lidousha-review-package-audit.v2`）审计 JSON，
-故 `authorized_upload` 里「审计现场重算并比对内容绑定」原样适用。
+`scripts/lane_publish.py audit` 的通过结果是 `make-manifest` 的前提；`verify` 与 `upload` 重读清单绑定的成品、封面、
+审计 JSON、`review_manifest.json` 与 record，逐个重算 sha256 并与清单比对，任一不符拒绝。
 
-`authorized_upload.py`：make-manifest 在 FMR 包上自动把包内回执同时绑为 `package_attestation.finished_media_review`
-与 `title_cover_qc`；ledger 里 `title_cover_qc_sha256` 列对 FMR 行即回执哈希，`package_audit_sha256` 列即车道审计 JSON 哈希。
 record 为 `finished-media-review-record.v1`，无 story_contract / boundary_audit / scorecard。
 
 ## description_extra
 
 成员输入可选字段 `description_extra`（公开规则10-30 要求长合集简介逐字附话）。取值二选一：一个字符串（一行），或字符串列表
 （每项独占一行，按顺序）。渲染在频道固定行与「相关主播」行之后。同一定义 `description_for_title(title, submission=…, extra=…)`
-供 make-manifest、verify 重算与 upload 第五个参数使用，逐字相等才通过；manifest 的 `description_extra` 必须与回执绑定的
-成员字段完全相等（字符串与列表不互换，列表不得被拍平成带换行的字符串、不得重排或删项），改清单绕不过。
+渲染；`check` 的 A9 用它按成员字段渲染简介，渲染失败记 `FMR_A9_DESCRIPTION_ENVELOPE_INVALID`。
 文字校验 `channel_envelope.description_extra_problems`，对每一行：非空、无首尾空白、无控制字符与换行、过
 `assert_audience_text(surface="description")`；列表不得为空、每项必须是字符串；整块（各行用换行连起来）不超过
 `DESCRIPTION_EXTRA_MAX_CHARS`（300，受众文本合理性边界，非平台契约；按整块计，所以单个字符串口径不变，多行也不会多出预算）。
-渲染的逆运算是 `channel_envelope.parse_description_extra(description, base_description)`：给定不带 extra 的简介，
-从读回的简介还原出各行（单项列表与单个字符串渲染相同，还原结果是行元组）。不填时简介与现行逐字节相同。
-`--description-extra` 是单个字符串，仅 FMR 包可用，且必须等于成员字段；成员字段是列表时不要传它。
+不填时简介与现行逐字节相同。
 
 ## 已发稿的同 BV 置换
 
-依据 PUB-05：已发布视频要修，走编辑同一稿件（`authorized_upload.py repair-plan/repair-run`，规则见 90 号文档「已发稿修复：只改同一个 BV」），
+依据 PUB-05：已发布视频要修，走编辑同一稿件（`scripts/lane_publish.py repair-plan/repair-run`，规则见 90 号文档「已发稿修复：只改同一个 BV」），
 不新上传。这一节只写 FMR 包怎样接上那条入口；不增加任何审查门，也不放松已有门。视频、标题、封面可在同一次置换里一起换
-（`repair-run` 的一次编辑同时写入新 CID、新标题与新封面），标签与简介不动。
+（`repair-run` 的一次编辑同时写入新 CID、新标题、新封面，以及清单里的简介与标签；`repair-plan` 带 `--preserve-existing-tags` 时标签沿用线上现有的。只换封面的 `cover-repair-run` 不动标题、简介和标签）。
 
 接口兼容的三处：
 
@@ -129,16 +119,11 @@ record 为 `finished-media-review-record.v1`，无 story_contract / boundary_aud
 3. `check --package $NEW --repair-authority authority.json [--authority-shape-only]`。制作机看不到首发证据时加
  `--authority-shape-only`（只跳过证据与标题回执的重放，其余仍校验；make-manifest 起全量重放）。
 4. 复审人独立复审后 `attest`；`seal --package $NEW --repair-authority authority.json [--authority-shape-only]`。
-5. 把包整体复制到发稿主机，核对哈希，运行 `audit_review_package.py $NEW --json`，把审计 JSON 拷进 `$NEW/package_audit.json`
- （replay 要求审计在包目录内）。
-6. `authorized_upload.py make-manifest --video … --cover … --package-audit $NEW/package_audit.json --title "$(cat $NEW/<cid>.title.txt)"
+5. 把包整体复制到发稿主机，核对哈希，运行 `scripts/lane_publish.py audit $NEW --json`，把审计 JSON 拷进 `$NEW/package_audit.json`
+ （`make-manifest` 要求审计的 root 就是这个包）。
+6. `scripts/lane_publish.py make-manifest --video … --cover … --package-audit $NEW/package_audit.json --title "$(cat $NEW/<cid>.title.txt)"
  --final-human-review $NEW/<cid>.finished-media-review.json --authorized-by 公开规则--quote <原话> --out replace-manifest.json`，再 `verify`。
  同 BV 的 manifest 不得运行 `upload`。
-7. `authorized_upload.py repair-plan --manifest replace-manifest.json --bvid <BV> --out plan.json --journal <ledger> --preserve-existing-tags --dry-run`；
+7. `scripts/lane_publish.py repair-plan --manifest replace-manifest.json --bvid <BV> --out plan.json --journal <ledger> --preserve-existing-tags --dry-run`；
  核对 plan 的 video/cover 哈希、`target_metadata`，去掉 `--dry-run` 落 plan，再 `repair-status`、`repair-run --dry-run`；
  真实 `repair-run` 与 `repair-verify-live` 的放行与验收按 90 号文档。
-
-### 只改标题
-
-FMR 稿件发布后只需改标题时用 `authorized_upload.py title-repair --title-authority <fmr-title-authority.v1>`，
-不需要 source-fact 审阅产物；依据与不放宽的部分见 [90](90-publish.md) 中 `title-repair` 的 FMR 分支。

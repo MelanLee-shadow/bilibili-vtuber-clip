@@ -4,7 +4,7 @@ A name the channel writes in Latin letters (kmx, IT达人, 礼墨Sumi) is spoken
 (QQ熊, GIO胸, 爱迪).  When single and exact composite anchors leave a third of the clip uncovered, a final cue (or
 adjacent pair) is an anchor if its text, with each such name standing for 1-6 witness characters and every other
 character exact, matches exactly one witness cue or adjacent pair, and matches no other final cue or pair.
-, semantictalk_1084420: its first third was all kmx; the middle and end agreed within 42-52 ms.
+2010-05-15, semantictalk_1084420: its first third was all kmx; the middle and end agreed within 42-52 ms.
 
 The writings are recorded in the receipt (`anchor_policy.masked_writings`), so a replay uses the same ones; a receipt
 without them was made without any.
