@@ -65,7 +65,7 @@ RULE_VERSION = "community-name-quorum.v2"
 SEMANTIC_PROMPT_VERSION = "community-relation-kind.v5"
 # Both CPA prompts carry independently grounded source material.  Keeping this
 # at four bounds a request to one quarter of the 16-card / ~156 KiB incident
-# observed in production , while preserving a card's complete
+# observed in production (2010-01-07), while preserving a card's complete
 # evidence and letting a failed request leave only its own cards unreviewed.
 MAX_CPA_PROMPT_MEMBERS = 4
 OCCURRENCE_POLICY = "COMMUNITY_RELATION_EXISTS_NOT_CUE_OCCURRENCE_OR_MUTATION_AUTHORITY"

@@ -5,7 +5,7 @@ The manual-lane CPA text client.  Same request shape and streaming aggregation a
 cpa_text.py (lidousha-title-cover judge-prompt.md): /responses, gpt-6.2-sol, effort medium, stream on.
 Non-streaming long outputs hit the ~100-125 s Cloudflare/sudocode limit and come back as 524.
 
-Deviation from the title judge's copy, per the 10-31 CPA diagnosis (cpa-503-20261031/RESULT.md):
+Deviation from the title judge's copy, per the 10-31 CPA diagnosis (cpa-503-20100412/RESULT.md):
 after a 524 or a 503 auth_unavailable the client waits 150 s before any retry.  Re-sending at once only
 gets a local 503 and keeps the credential cooling.
 
@@ -44,7 +44,7 @@ from pathlib import Path
 
 COOLDOWN_SECONDS = 150.0
 # A model whose answers to this request were held back this many times in a row is not asked again: the caller moves
-# to the fallback model (step_io._ask_cpa, REQUIREMENTS §8).  Filtering is random (2026-12-03 1493180: Hydrogen gave an
+# to the fallback model (step_io._ask_cpa, REQUIREMENTS §8).  Filtering is random (2010-06-07 1493180: Hydrogen gave an
 # empty answer, a content_filter, then the answer), so a few tries stay; Neon's ten held-back answers took 498 s.
 FILTER_STREAK = 3
 IDLE_TIMEOUT_SECONDS = 600
@@ -141,6 +141,21 @@ def reported_model(payload):
 def auth_index(headers):
     parts = str(headers.get('X-CPA-TRACE-ID', '')).split('-')
     return parts[1] if len(parts) >= 3 and re.fullmatch(r'[a-fA-F0-9]{16}', parts[1]) else 'UNKNOWN'
+
+
+def route_tag(salt, raw_segment):
+    """The one definition of the per-clip tag of an upstream account: 8 hex of sha256(salt, raw segment), UNKNOWN when the
+    segment is.  Same salt and same upstream give the same tag; the raw segment cannot be read back from it."""
+    if raw_segment == 'UNKNOWN':
+        return 'UNKNOWN'
+    return hashlib.sha256((salt + "\n" + raw_segment).encode()).hexdigest()[:8]
+
+
+def route_fields(a, headers):
+    """What one http-log row records of the route: the tag with --route-salt, the raw segment only with --capture-auth-index."""
+    raw = auth_index(headers)
+    return {**({'auth_index': raw} if a.capture_auth_index else {}),
+            **({'route_tag': route_tag(a.route_salt, raw)} if a.route_salt is not None else {})}
 
 
 def completion_of(response, *, terminal="response.completed", text=None, done_text=None, items=()):
@@ -358,7 +373,10 @@ def main(argv=None):
     ap.add_argument("--logical-id")
     ap.add_argument("--source", help="JSON: where this request came from (task, call, cid); relayed into the records, never read")
     ap.add_argument("--capture-auth-index", action="store_true")
+    ap.add_argument("--route-salt", help="record route_tag (salted hash of the answering account) and the reported model")
     a = ap.parse_args(argv)
+    if a.route_salt == "":
+        raise SystemExit("--route-salt must not be empty")
     if not 1 <= a.tries <= 10:
         raise SystemExit("tries must be between 1 and 10")
     base = os.environ.get("CPA_BASE_URL", "").rstrip("/")
@@ -392,6 +410,7 @@ def main(argv=None):
 
 
 def dispatch(a, prompt, body, request_key, base, key):
+    record_route = a.capture_auth_index or a.route_salt is not None      # the reported model is not credential-derived
     t0 = time.time()
     previous = previous_output(a.out_json, prompt, a) if a.journal_dir else None
     if previous and previous.get("complete") is True and str(previous.get("text") or "").strip():
@@ -414,7 +433,7 @@ def dispatch(a, prompt, body, request_key, base, key):
     if any(row.get("complete") is True for row in log):
         raise SystemExit("CPA_TERMINAL_ANSWER_MISSING")
     window = pfc.window_until(pfc.channel_key("cpa", a.model))
-    if window:        # a refusal of this model's channel is still in force: nothing is asked (2026-12-05: 444 repeats in an hour)
+    if window:        # a refusal of this model's channel is still in force: nothing is asked (2010-06-09: 444 repeats in an hour)
         completion = {"complete": False, "reason": (
             f"CPA_QUOTA_REFUSED: channel window open ({window.get('kind')} {window.get('code') or '-'}) until "
             f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(float(window['until'])))}, not asked")}
@@ -443,16 +462,15 @@ def dispatch(a, prompt, body, request_key, base, key):
         wait = None
         try:
             with urllib.request.urlopen(req, timeout=IDLE_TIMEOUT_SECONDS) as resp:
-                if a.capture_auth_index:
-                    log[-1]['auth_index'] = auth_index(getattr(resp, 'headers', {}))
+                log[-1].update(route_fields(a, getattr(resp, 'headers', {})))
                 if a.stream:
-                    text, usage, completion = collect_stream_text(resp, include_model=a.capture_auth_index)
+                    text, usage, completion = collect_stream_text(resp, include_model=record_route)
                 else:
                     payload = json.loads(resp.read().decode("utf-8"))
                     text, usage, completion = text_from_payload(payload), payload.get("usage"), completion_of(payload)
-                    if a.capture_auth_index:
+                    if record_route:
                         completion['reported_model'] = reported_model(payload)
-            if a.capture_auth_index:
+            if record_route:
                 log[-1]['reported_model'] = completion.get('reported_model', 'UNKNOWN')
             log[-1].update(status="FINISHED", http=200, chars=len(text), complete=completion["complete"],
                            reason=completion["reason"], seconds=round(time.time() - began, 1))
@@ -467,8 +485,7 @@ def dispatch(a, prompt, body, request_key, base, key):
                 break
             wait = wait_seconds(attempt)
         except urllib.error.HTTPError as exc:
-            if a.capture_auth_index:
-                log[-1]['auth_index'] = auth_index(exc.headers or {})
+            log[-1].update(route_fields(a, exc.headers or {}))
             body_text = exc.read().decode("utf-8", "replace")
             msg = body_text[:300]
             log[-1].update(status="FINISHED", http=exc.code, body=msg, seconds=round(time.time() - began, 1))

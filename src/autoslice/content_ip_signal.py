@@ -93,5 +93,3 @@ def detect_important_content_ips(
         )
     matches.sort(key=lambda match: (match.title_hit, match.hits), reverse=True)
     return ImportantContentIpSignal(tuple(matches))
-
-

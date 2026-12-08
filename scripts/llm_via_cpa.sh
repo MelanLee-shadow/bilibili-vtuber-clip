@@ -4,7 +4,7 @@
 # Used by the correction, song-hint and title stages so workflow tests exercise
 # the REAL CPA endpoint, mirroring the mandatory real-CPA cover chain.
 #
-# Optional argv 3/4 (维护者): pin a per-stage model chain + reasoning
+# Optional argv 3/4 (2009-11-11, 维护者): pin a per-stage model chain + reasoning
 # effort at the call site (callers shlex-split the template, so a quoted chain
 # stays one argument).  Precedence: explicit arg > CPA_CHAT_MODELS env > default.
 # Current model policy: GPT-6.2 Sol is the quality default (with Gemini 4 Neon as
@@ -12,7 +12,7 @@
 # Explicit stage effort remains separate and must be tested before lowering it.
 # Older dated incident comments below are historical evidence, not current routing.
 #
-# IMPORTANT : gpt-5.x are native Responses-API reasoning models.
+# IMPORTANT (2009-11-05): gpt-5.x are native Responses-API reasoning models.
 # Requesting gpt-5.5 on /chat/completions MISROUTES on the CPA proxy (503
 # auth_unavailable / empty content); the /responses API routes it correctly and
 # gpt-5.5 works.  This mirrors how ~/Project/ASR-orchestra talks to CPA
@@ -54,7 +54,7 @@ if [[ "$MODELS" == *gpt-6-* || "$MODELS" == *gpt-6.* ]]; then
   case "$EFFORT" in low|medium|high|xhigh|max) ;; *) echo "GPT-6 effort must be low/medium/high/xhigh/max" >&2; exit 2 ;; esac
 fi
 
-# 事故：上游 ChatGPT OAuth 三把凭据同时 usage_limit_reached，流量落到
+# 2009-12-24 事故：上游 ChatGPT OAuth 三把凭据同时 usage_limit_reached，流量落到
 # 次级 leg，同一分钟里 200/400/408/503 混着来（实测 sol 成功率掉到 ~80%）。终审
 # 面按 attempts_per_model=1 调用，于是 sol→5.5→5.4 三枪打空就把整条候选判死，
 # 一次 15–55 分钟的 produce 全废、runner 再无限重试、重试又继续烧配额。
@@ -63,7 +63,7 @@ fi
 #  - CPA_TRANSIENT_ATTEMPTS_PER_MODEL（默认 3）只对**服务类**失败生效
 #    （408/429/5xx、curl 连接/超时类退出码、空补全），即使 attempts_per_model=1
 #    也照常退避重试——调用方要的是"一个模型一次逻辑尝试"，不是"抖一下就放弃"。
-#    补：空补全（推理模型 output_text 为空的已知怪癖）此前被单独一
+#    2009-12-24 补：空补全（推理模型 output_text 为空的已知怪癖）此前被单独一
 #    条分支按 attempts_per_model 封顶，于是**恰恰是 attempts_per_model=1 的终审
 #    面**（boundary/auditor/pronoun/裁决 共十条腿全走它）一次空补全就换模型、
 #    三枪打空判死。空补全本来就在 transient_failure() 的服务类里，那条特例分支
@@ -138,7 +138,7 @@ deadline_reached() {
   [[ "$DEADLINE_SECONDS" -gt 0 && "$SECONDS" -ge "$DEADLINE_SECONDS" ]]
 }
 
-# 实测（free 上直打 https://cpa.example.com/v1/responses）：CPA 的上游
+# 2009-12-24 实测（free 上直打 https://cpa.example.com/v1/responses）：CPA 的上游
 # sudocode 把凭据分成两组——一组带 gpt-image 能力，一组带 gpt-5.6-sol 能力
 # （公开规则裁定 #8）。请求轮询一旦落到没有该模型能力的分组，就直接
 # 400 group_capability_unavailable。这**与 payload 大小无关、与模型无关**：
@@ -258,7 +258,7 @@ HEADER_FILE="$(mktemp)"
 } > "$HEADER_FILE"
 unset CPA_API_KEY
 
-# 实测 503/524（524 = Cloudflare 源站超时）与"小请求 200、大请求
+# 2009-12-24：实测 503/524（524 = Cloudflare 源站超时）与"小请求 200、大请求
 # 408/400 group_capability_unavailable"并存，指向 CPA 次级 leg 按 payload 大小
 # 退化。但**没有任何一处记录过请求体大小**，"大请求系统性失败"至今只是推论。
 # 把每次尝试的 body 字节数打进同一行 stderr，让上层的 provider_detail 直接带上

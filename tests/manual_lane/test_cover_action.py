@@ -1,4 +1,4 @@
-"""The cover frame at the host's signature move (owner 片中有经典动作优先截它): pick_frame.py looks over the
+"""The cover frame at the host's signature move (owner 2010-05-12: 片中有经典动作优先截它): pick_frame.py looks over the
 whole cut for it, and a screenshot taken there goes first among the candidates that passed."""
 import importlib.util
 import json
@@ -87,7 +87,7 @@ def _main_with(pf, monkeypatch, tmp_path, action_t, answers, times="93.3,89.3,97
 
 
 def test_a_clean_frame_that_does_not_show_her_face_is_passed_over(monkeypatch, tmp_path):
-    # 1645880 : at the cover line the camera showed only her shoes; the sticker then copied the tiny avatar
+    # 1645880 (2010-05-15): at the cover line the camera showed only her shoes; the sticker then copied the tiny avatar
     pf = _load()
     doc, asked = _main_with(pf, monkeypatch, tmp_path, None, ["CLEAN", NOFACE, "CLEAN", FACE, '{"person": []}'])
     assert doc["chosen"] == 89.3 and [r.get("face") for r in doc["checked"]] == ["NOFACE", "FACE"]

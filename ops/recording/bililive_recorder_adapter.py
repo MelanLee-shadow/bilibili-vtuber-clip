@@ -40,6 +40,17 @@ import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
 
+try:
+    try:
+        from ops.recording import slow_stream_recovery
+    except ModuleNotFoundError:  # installed layout: the module sits beside this script
+        import slow_stream_recovery  # type: ignore[no-redef]
+    SLOW_STREAM_RECOVERY_UNAVAILABLE: str | None = None
+except ModuleNotFoundError as _missing:
+    # An adapter installed without its sibling modules records as it always did; the feature is off and says so (serve_adapter).
+    slow_stream_recovery = None  # type: ignore[assignment]
+    SLOW_STREAM_RECOVERY_UNAVAILABLE = f"{type(_missing).__name__}: {_missing}"
+
 
 SCHEMA_VERSION = "bililive-recorder-adapter.v1"
 STATUS_SCHEMA_VERSION = "recorder-neutral-status.v1"
@@ -117,7 +128,7 @@ SOURCE_DISPOSITION_REBIND_HASH_RESULT_SCHEMA_VERSION = (
 )
 CONNECTION_STUB_BOOTSTRAP_RECEIPT_SCHEMA_VERSION = "recording-connection-stub-bootstrap.v1"
 # A real 531 MiB CloudFS successor took more than 100 seconds to become fully
-# readable during the remount repair.  The read runs in an isolated
+# readable during the 2009-12-29 remount repair.  The read runs in an isolated
 # child, so keep the heartbeat responsive while giving a healthy cold-cache
 # read a realistic bounded window.
 SOURCE_DISPOSITION_REBIND_HASH_TIMEOUT_SECONDS = 300.0
@@ -3605,18 +3616,17 @@ def _basic_auth_header(username: str, password: str) -> str:
     return f"Basic {encoded}"
 
 
-def query_room_status(
+def graphql_request(
     endpoint: str,
-    room_id: int,
+    query: str,
+    variables: dict[str, Any],
     *,
     username: str = "",
     password: str = "",
     timeout_seconds: float = 15.0,
 ) -> dict[str, Any]:
-    body = json.dumps(
-        {"query": GRAPHQL_ROOM_QUERY, "variables": {"roomId": room_id}},
-        separators=(",", ":"),
-    ).encode("utf-8")
+    """The one transport to the recorder's GraphQL: returns the `data` object (a query's or a mutation's), or raises."""
+    body = json.dumps({"query": query, "variables": variables}, separators=(",", ":")).encode("utf-8")
     headers = {"Content-Type": "application/json"}
     if username or password:
         headers["Authorization"] = _basic_auth_header(username, password)
@@ -3630,7 +3640,21 @@ def query_room_status(
     if errors:
         first = errors[0] if isinstance(errors, list) and errors else errors
         raise AdapterError(f"recorder GraphQL error: {str(first)[:300]}")
-    room = (payload.get("data") or {}).get("room") if isinstance(payload, dict) else None
+    return (payload.get("data") or {}) if isinstance(payload, dict) else {}
+
+
+def query_room_status(
+    endpoint: str,
+    room_id: int,
+    *,
+    username: str = "",
+    password: str = "",
+    timeout_seconds: float = 15.0,
+    query: str = GRAPHQL_ROOM_QUERY,
+) -> dict[str, Any]:
+    room = graphql_request(
+        endpoint, query, {"roomId": room_id}, username=username, password=password, timeout_seconds=timeout_seconds
+    ).get("room")
     if not isinstance(room, dict):
         raise AdapterError(f"room {room_id} is not configured in BililiveRecorder")
     return room
@@ -5178,6 +5202,7 @@ def build_status(
     ffprobe_bin: str = "ffprobe",
     cookie_health: dict[str, Any] | None = None,
     inactive_grace_remaining_seconds: int | None = None,
+    recovery: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     io_stats = (room or {}).get("ioStats") or {}
     recording_stats = (room or {}).get("recordingStats") or {}
@@ -5213,7 +5238,7 @@ def build_status(
         if isinstance(cookie_health, dict)
         else None
     )
-    return {
+    status = {
         "schema_version": STATUS_SCHEMA_VERSION,
         "backend": BACKEND,
         "generated_at": datetime.fromtimestamp(now_epoch, tz=timezone.utc).isoformat(),
@@ -5241,6 +5266,9 @@ def build_status(
         "total_input_bytes": total_input_bytes if service_reachable else None,
         "total_output_bytes": total_output_bytes if service_reachable else None,
         "rec_rate": int(network_mbps * 1_000_000 / 8) if service_reachable else None,
+        # Media seconds written into the open file over the wall seconds since it opened: the adapter's own figure from
+        # `slow_stream_recovery.open_file_ratio` (run_once puts it in `fileDurationRatio`; it is not a recorder field).
+        "recording_duration_ratio": recording_stats.get("fileDurationRatio") if service_reachable else None,
         "stream_host": io_stats.get("streamHost") if service_reachable else None,
         "real_stream_format": "flv-standard",
         "requested_quality_priority": list(QUALITY_PRIORITY),
@@ -5255,6 +5283,9 @@ def build_status(
         "finalize_errors": finalize_errors or [],
         "error": effective_error,
     }
+    if recovery:  # only once there is an attempt, a pending start or an alert: a healthy stream's status is unchanged
+        status["slow_stream_recovery"] = recovery
+    return status
 
 
 def archived_recordings(state: dict[str, Any], archive_path: Path | None) -> set[str]:
@@ -5332,6 +5363,59 @@ def _closed_segments_ready_while_live(args: argparse.Namespace, state: dict[str,
     return ready
 
 
+def _recovery_api(args: argparse.Namespace, *, username: str, password: str) -> Any:
+    """The recorder's GraphQL for `slow_stream_recovery`: the adapter's own transport, one client for reads and mutations."""
+    return slow_stream_recovery.RecorderApi(
+        lambda query: query_room_status(
+            args.endpoint, args.room, username=username, password=password,
+            timeout_seconds=args.api_timeout, query=query,
+        ),
+        lambda query: graphql_request(
+            args.endpoint, query, {"roomId": args.room}, username=username, password=password,
+            timeout_seconds=args.api_timeout,
+        ),
+    )
+
+
+def _open_file_ratio(
+    args: argparse.Namespace,
+    state: dict,
+    room: dict,
+    *,
+    username: str,
+    password: str,
+) -> float | None:
+    """`status.json` `recording_duration_ratio`: the open file's ratio since it opened, from the one function the watcher uses.
+    None while not recording, without a way to read it (no sibling module, an API error, a recorder without the field)."""
+    if slow_stream_recovery is None:
+        return None
+    return slow_stream_recovery.open_file_ratio(
+        state, room, _recovery_api(args, username=username, password=password), time.time()
+    )
+
+
+def _slow_stream_recovery_step(
+    args: argparse.Namespace,
+    state: dict[str, Any],
+    room: dict[str, Any],
+    *,
+    username: str,
+    password: str,
+) -> dict[str, Any] | None:
+    """One poll of the slow-stream watcher (ops/recording/slow_stream_recovery.py) while the stream is live."""
+    if slow_stream_recovery is None:
+        return None
+    return slow_stream_recovery.step(
+        state,
+        room=room,
+        api=_recovery_api(args, username=username, password=password),
+        now_epoch=time.time(),
+        # the adapter's own notion of "the stream ended": no active poll for the finalizing grace (at least three polls)
+        session_gap_seconds=max(float(args.inactive_grace_seconds), 180.0),
+        persist=lambda: atomic_write_json(args.state_path, state, mode=0o600),
+    )
+
+
 def run_once(args: argparse.Namespace) -> int:
     now_epoch = time.time()
     state = load_or_initialize_state(
@@ -5399,6 +5483,12 @@ def run_once(args: argparse.Namespace) -> int:
         print(json.dumps(status, ensure_ascii=False))
         return 2
 
+    if room.get("recording"):
+        if not isinstance(room.get("recordingStats"), dict):
+            room["recordingStats"] = {}
+        room["recordingStats"]["fileDurationRatio"] = _open_file_ratio(
+            args, state, room, username=username, password=password
+        )
     observed_epoch = time.time()
     try:
         last_room_status_epoch = float(state["last_room_status_epoch"])
@@ -5439,6 +5529,7 @@ def run_once(args: argparse.Namespace) -> int:
     finalize_errors: list[dict[str, str]] = []
     if active:
         state.pop("inactive_since_epoch", None)
+        recovery = _slow_stream_recovery_step(args, state, room, username=username, password=password)
         atomic_write_json(args.state_path, state, mode=0o600)
         status = build_status(
             room_id=args.room,
@@ -5447,9 +5538,10 @@ def run_once(args: argparse.Namespace) -> int:
             record_root=args.record_root,
             ffprobe_bin=args.ffprobe,
             cookie_health=cookie_health,
+            recovery=recovery,
         )
         atomic_write_json(args.status_path, status, mode=0o644)
-        # waiting for the end of the stream left every segment of a
+        # 2010-05-15: waiting for the end of the stream left every segment of a
         # 2h20m stream on the local disk at once (free space 32.8G -> 9.1G after
         # the burst of remuxes and cloud copies). A segment the recorder has
         # already closed is handed over now, one per tick; everything the
@@ -5469,6 +5561,7 @@ def run_once(args: argparse.Namespace) -> int:
                 finalize_errors=finalize_errors,
                 ffprobe_bin=args.ffprobe,
                 cookie_health=cookie_health,
+                recovery=recovery,
             )
             atomic_write_json(args.status_path, status, mode=0o644)
         print(json.dumps(status, ensure_ascii=False))
@@ -5697,6 +5790,8 @@ def _make_webhook_handler(
 
 
 def serve_adapter(args: argparse.Namespace) -> int:
+    if SLOW_STREAM_RECOVERY_UNAVAILABLE:
+        print(f"slow-stream recovery is off: {SLOW_STREAM_RECOVERY_UNAVAILABLE}", file=sys.stderr, flush=True)
     lock_fd = _truncated_acquire_state_lock(args.state_path)
     stop_event = threading.Event()
 

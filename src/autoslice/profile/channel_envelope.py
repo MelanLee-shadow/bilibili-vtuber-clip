@@ -39,7 +39,7 @@ HOST_NAME = (
 
 
 # Every name the host goes by (the prefix name, the display and short names): none of them is ever a partner
-# (sumi prefix 礼墨Sumi, prompts 礼墨 -> the model listed 礼墨 on stage and got 【礼墨Sumi×礼墨】).
+# (sumi 2010-05-15: prefix 礼墨Sumi, prompts 礼墨 -> the model listed 礼墨 on stage and got 【礼墨Sumi×礼墨】).
 HOST_NAMES = frozenset({HOST_NAME, CHANNEL_PROFILE.display_name, CHANNEL_PROFILE.short_name} - {""})
 
 

@@ -489,19 +489,15 @@ class _Agent:
                 pending_tool = event.get('request')
                 tool_count += 1
             elif kind == 'tool_result':
-                if (pending_tool is None or event.get('request') != pending_tool
-                        or not prelisten_dispatch.valid_replay(pending_tool, event.get('result'), self)):
-                    return False
-                if pending_tool.get('tool') == 'words' and isinstance(event.get('result'), dict):
-                    current = self.word_rows()
-                    if event['result'].get('available') != bool(current):
+                if step3_refused.unrunnable(event):      # a request that is no object: counted, answered with an error, never a tool_request
+                    tool_count += 1
+                    if pending_tool is not None or pending_call is not None:
                         return False
-                    for word in event['result'].get('words', []):
-                        index = word.get('index')
-                        if type(index) is not int or not 0 <= index < len(current):
-                            return False
-                        if dict(current[index], index=index) != word:
-                            return False
+                    continue
+                if (pending_tool is None or event.get('request') != pending_tool
+                        or not prelisten_dispatch.valid_replay(pending_tool, event.get('result'), self)
+                        or pending_tool.get('tool') == 'words' and not step3_refused.words_stand(self, event.get('result'))):
+                    return False
                 for record in agent_frame.paid(pending_tool, event.get('result')):
                     tokens += _token_count(record.get('usage')) or 0
                     calls.append(record)
@@ -698,7 +694,7 @@ class _Agent:
             return None, False, False
         if not self.resume(old) and not step3_refused.rewind(self, old):      # rewind: the trace of a channel that gave nothing
             return _fail('CPA_AGENT_EXISTING_TRACE',
-                         'existing trace retained; result is complete, or a dispatch is unknown'), False, False
+                         'existing trace retained; result is complete, a dispatch is unknown, or its record is not one this attempt can take up'), False, False
         step3_refused.snapshot(self)
         planned = any(e['event'] == 'cpa_result' and _agent_action(e['response']) == 'plan'
                       for e in self.trace['events'])

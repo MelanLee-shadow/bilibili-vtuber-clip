@@ -11,7 +11,8 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from typing import TYPE_CHECKING, cast
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 from . import cover_guests, cover_redo
 from .adapters import remote_python, root_script
@@ -27,7 +28,7 @@ from .cover_run import (
     timing_line,
     tool_failures,
 )
-from .cover_thumb import ThumbVerdict
+from .cover_thumb import ThumbVerdict, write_cover
 from .lane_rules import rules
 from .step6_cover import (
     COVER_AI_ROUTES,
@@ -47,6 +48,7 @@ from .step6_cover import (
 )
 from .step6_cover_types import CoverCandidate, CoverPlan, CoverRenderResult, CoverRoute, FrameCall
 from .step_io import _local, _run_remote, raise_if_vision_unavailable, vision_cpa_event, vision_models
+from .written_cover_review import cover_record
 
 if TYPE_CHECKING:
     from src.autoslice.base.cpa_gemini_client import JsonValue
@@ -92,7 +94,9 @@ class Cover:
 
     def thumb(self, cid: str, cover_lines: Sequence[str], identity: str) -> ThumbVerdict:
         if cid not in self.thumbs:
-            self.thumbs[cid] = _thumb(self.ctx, cid, rules("cover")["thumb_width_px"], cover_lines, identity, self.calls)
+            row = next((r for r in self.log.rows if r.get("id") == cid), None) or {}
+            self.thumbs[cid] = _thumb(self.ctx, cid, rules("cover")["thumb_width_px"], cover_lines, identity, self.calls,
+                                      job=self.job, expect_sha=cast("str | None", row.get("image_sha256")))
         return self.thumbs[cid]
 
     def emote_job(self, cover_lines: Sequence[str]) -> dict:
@@ -416,8 +420,61 @@ def pick_cover(cv: Cover, cover_lines: Sequence[str], title: str, identity: str)
                    {**cv.thumbs, chosen: cv.thumb(chosen, cover_lines, identity)}, fallback, None)
 
 
+def blocks_cover(cv: Cover | Rechoice, winner: Mapping[str, object], cover_lines: Sequence[str], *, title: str, identity: str,
+                 names: Sequence[str], tag: str = ""):
+    """The chosen cover again with its words in blocks (cover_blocks), or the outcome that says why it stays as it is."""
+    from .cover_blocks import Outcome, try_blocks
+    from .step6_title import cover_text_problems, title_inputs
+
+    if not title:
+        return Outcome(reason="没有标题，块文字无从核对")
+    track, subtitles, srt_text = title_inputs(cv.ctx, names)
+    return try_blocks(cv, winner, cover_lines, title=title, identity=identity, names=names, subtitles=subtitles,
+                      plain=" ".join(str(c["text"]) for c in track), cues=[str(c["text"]) for c in track],
+                      text_problems=lambda rows: cover_text_problems(cv.ctx, rows, srt_text), tag=tag,
+                      thumb=lambda cid: cv.thumb(cid, list(cover_lines), identity))
+
+
+class Rechoice:
+    """What the layout choice (blocks_cover) needs of a Cover when the cover already exists and only its words changed (step 9's
+    review): the context, the job step 6 sent the media host, the calls made, and the thumbnail verdicts by candidate id."""
+
+    def __init__(self, ctx: Ctx, job: dict, calls: list[CpaEvent]) -> None:
+        self.ctx, self.job, self.calls, self.thumbs = ctx, job, calls, cast("dict[str, ThumbVerdict]", {})
+
+    def thumb(self, cid: str, cover_lines: Sequence[str], identity: str) -> ThumbVerdict:
+        if cid not in self.thumbs:
+            self.thumbs[cid] = _thumb(self.ctx, cid, rules("cover")["thumb_width_px"], cover_lines, identity, self.calls, job=self.job)
+        return self.thumbs[cid]
+
+    def glyph(self, pairs: Sequence[Sequence[str]], lines: Sequence[str]):
+        from .cover_blocks import glyph_doubts
+        return glyph_doubts(self.ctx, self.job, pairs, lines)
+
+
+def rechoose_layout(ctx: Ctx, winner: Mapping[str, object], cover_lines: Sequence[str], *, title: str, identity: str,
+                    names: Sequence[str], calls: list[CpaEvent], tag: str):
+    """THE layout choice again for a cover whose words changed after step 6 (70-cover: 「改过的封面字重新选版式」; the channel's request to 「流浪小狗」 and drew it again on the layout chosen before, though the blocks layout
+    he had chosen was open to it).  The layouts that are new to this picture come first: the text blocks (blocks_cover: the same
+    writer, renderer, face rule and post-render check as step 6); the caller keeps the layout it had when the outcome says it does not
+    apply.  `tag` names the redraw's files (they never replace step 6's)."""
+    job = json.loads((ctx.clip_dir / "cover/job.json").read_text(encoding="utf-8"))
+    return blocks_cover(Rechoice(ctx, job, calls), winner, cover_lines, title=title, identity=identity, names=names, tag=tag)
+
+
+def place_cover(cover_path: Path, cand_dir: Path, chosen: str, blocks, thumbs: Mapping[str, ThumbVerdict], glyph: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Write cover.png (the blocks picture when the blocks applied, else the chosen candidate's) through cover_thumb.write_cover, and return
+    what choose.json records about it: step 9 compares and reviews exactly this picture (`cover_blocks.is_written_cover`), never a guess by file name."""
+    shown = Path(blocks.image) if blocks.applied else cand_dir / f"{chosen}.png"
+    data = shown.read_bytes()
+    verdict = blocks.verdict if blocks.applied else thumbs.get(chosen)
+    write_cover(cover_path, data, verdict)
+    return cover_record(data, "blocks" if blocks.applied else "candidate", shown.name, verdict, glyph)   # the verdict and glyph record of THIS picture: the package review reads them, not the candidate row's
+
+
 def record_cover(cv: Cover, picked: Picked, cover_lines: Sequence[str], boxes: Mapping[str, list[list[int]] | None] | None,
-                  *, frame_s: float | None, thumb_s: float, started: float) -> CoverRenderResult:
+                  *, frame_s: float | None, thumb_s: float, started: float, title: str = "", identity: str = "",
+                  names: Sequence[str] = ()) -> CoverRenderResult:
     """choose.json (every round's candidates and why the next round was made), the contact sheet, cover.png, the route record
     and the PROCESS lines of the chosen cover."""
     from src.autoslice.title_cover_scoring import contact_sheet
@@ -433,7 +490,10 @@ def record_cover(cv: Cover, picked: Picked, cover_lines: Sequence[str], boxes: M
     winner = next(r for r in rows if r["id"] == chosen)
     guests = cover_record_guests(ctx, plan, winner, process)
     cover_path = _local(ctx, "cover/cover.png")
-    cover_path.write_bytes((cand_dir / f"{chosen}.png").read_bytes())
+    blocks = blocks_cover(cv, winner, cover_lines, title=title, identity=identity, names=names)
+    process.extend(blocks.process or [f"多块字：{winner['id']} 留现行版式：{blocks.reason}"])
+    glyph = (blocks.result if blocks.applied else ((winner.get("render") or {}).get("style_selection") or {})).get("glyph")
+    cover_written = place_cover(cover_path, cand_dir, chosen, blocks, thumbs, glyph)
     timing = timing_line(cv.runs, frame_s=frame_s, thumb_s=thumb_s, total_s=time.monotonic() - started)
     choose_path = _local(ctx, "cover/cand/choose.json")
     first = cv.log.rounds[0]
@@ -447,9 +507,10 @@ def record_cover(cv: Cover, picked: Picked, cover_lines: Sequence[str], boxes: M
         "infeasible_routes": first["infeasible"], "tool_failures": cv.failures,
         "vetoed": [{"id": r["id"], "vetoes": r["score"].get("vetoes") or []} for r in rows if r["score"]["status"] != "ELIGIBLE"],
         "recent": plan["recent"], "participants": plan["participants"], "roster": plan.get("roster"),
-        "cover_lines": list(cover_lines), "stages": cv.stages, "emote_pick": cv.emote_pick, "timing": timing,
+        "cover": cover_written, "cover_lines": list(cover_lines), "stages": cv.stages, "emote_pick": cv.emote_pick, "timing": timing,
         "rounds": cv.log.rounds, "redo": {"limit": cv.budget.limit, "used": cv.budget.used},
         "material_flag": picked.flag, "layout_tier": tier,
+        "cover_blocks": {"applied": blocks.applied, "reason": blocks.reason, "writes": blocks.writes, "rewrote_for": blocks.rewrote_for, "result": blocks.result},
         "model_calls": [{"call": c.get("call_id"), "kind": c.get("kind"), "model": c.get("model"), "elapsed_s": c.get("elapsed_s")}
                         for c in calls], "fallback_choice": fallback and fallback["choice"]
         or picked.flag and {"chosen": chosen, "reason": why, "method": "fewest_vetoes"}}, ensure_ascii=False, indent=2),
@@ -492,7 +553,7 @@ def record_cover(cv: Cover, picked: Picked, cover_lines: Sequence[str], boxes: M
     if tier:
         process.append(f"封面走的档位：{tier['name']}（构图 {tier['template_id']}）")
     return CoverRenderResult(True, products={"cover": str(cover_path), "choose": str(choose_path), "route": route},
-                       note=f"cover t={made_t:.2f}s lines={list(cover_lines)} chosen={chosen}", cpa=calls, process=process)
+                       note=f"cover t={made_t:.2f}s lines={list(cover_lines)} chosen={chosen}", cpa=calls, process=process, glyph=glyph)
 
 
 def cover_record_guests(ctx: Ctx, plan: CoverPlan, winner: CoverCandidate, process: list[str]) -> dict[str, JsonValue]:

@@ -19,11 +19,15 @@ import time
 from typing import Any
 
 try:
-    from ops.recording import provider_refusal, recording_archive as identity
+    from ops.recording import provider_refusal, recording_archive as identity, recording_rescued_archive as rescued
     from ops.recording.cd2_status import CD2Error, CD2IdleTimeout, CD2Status, GrpcWeb, error_code
 except ModuleNotFoundError:  # installed host-side siblings, no repo/PYTHONPATH dependency
     import provider_refusal
     import recording_archive as identity
+    try:        # a host-side install that lacks the sibling still moves the recordings; only the rescued ones wait
+        import recording_rescued_archive as rescued
+    except ModuleNotFoundError:
+        rescued = None
     from cd2_status import CD2Error, CD2IdleTimeout, CD2Status, GrpcWeb, error_code
 
 
@@ -129,8 +133,7 @@ class UploadObservations:
             return dict(self.rows.get(path, {}))
 
     def watch(self) -> None:
-        # This runs in the status thread: even the startup check cannot hold
-        # up copying. It never creates credentials or changes CD2 state.
+        # Status thread: even the startup check cannot hold up copying; it never creates credentials or changes CD2 state.
         try:
             self.client.check_auth()
         except Exception as exc:
@@ -180,9 +183,9 @@ class Mover:
     def __init__(self, *, spool: Path, archive_root: Path, state_path: Path,
                  archive_path: Path, client: CD2Status, observations: UploadObservations,
                  mount: Path = identity.CLOUD_MOUNT, backup_root: Path | None = None,
-                 lane_root: Path | None = None):
+                 lane_root: Path | None = None, rescue_root: Path | None = None):
         self.spool, self.archive_root, self.mount = spool, archive_root, mount
-        self.lane_root = lane_root
+        self.lane_root, self.rescue_root = lane_root, rescue_root      # rescue_root: the lane's own recordings, archived by recording_rescued_archive
         # the channel's request. With a backup root, every artifact
         # is also copied to 123 and local bytes stay until both are verified.
         self.backup_root = backup_root
@@ -256,7 +259,7 @@ class Mover:
         gone), the 115 original this mover verified: the 123 copy is then made from it, so nothing stays
         on the local disk for 123 (the channel's request).
         """
-        local = self.spool / name
+        local = Path(item.get("source_root") or self.spool) / name
         if local.exists() or local.is_symlink() or not item.get("deleted"):
             return local, True
         return self.mount / item["cloud_path"].lstrip("/"), False
@@ -475,9 +478,9 @@ class Mover:
     def mark_backup_pending(self, name: str, item: dict[str, Any]) -> None:
         """The host hands this file over before 123 holds it: the archive row says what is still owed.
 
-        the channel's request / 「不应该留123补救目录」:
+        the channel's request / 2010-05-19 「不应该留123补救目录」:
         115 is the archive of record, so where backup_wait_waived says so the local copy does not wait for 123.  The only trace is this
-        mark; `backfill_123` makes the 123 copy from the 115 original and clears it (「115和123都传」).
+        mark; `backfill_123` makes the 123 copy from the 115 original and clears it (2010-05-15 「115和123都传」).
         """
         if self.backup_root is None or self.backup_proven(name, item) or item.get("backup_123"):
             return
@@ -679,7 +682,7 @@ class Mover:
         """The clip lane has not yet made its directory for a day it is about to copy.
 
         oci3_lane_spool_copy.sh claims the newest two days of the spool as soon as they hold a video.  A segment
-        handed over before that would leave the lane without the recording (「原始录播文件已经不见了，
+        handed over before that would leave the lane without the recording (2010-05-15 「原始录播文件已经不见了，
         还得重新下」), so it stays until the day exists.  A day the script no longer looks at is not waited for."""
         if self.lane_root is None:
             return False
@@ -923,7 +926,7 @@ class Mover:
 
         The piece before it (`waiting`) is a closed piece the adapter has not settled: a reconnect stub is
         classified from this piece's local source and MP4, and this piece left before that happened
-        ().  With the files back the adapter classifies the stub on its ordinary pass
+        (2010-05-16, 2010-05-22).  With the files back the adapter classifies the stub on its ordinary pass
         and the piece is then released the ordinary way.  Each file is read once from the archive, checked
         against the sealed SHA and put back under its sealed mtime; the row describes the new local copy.
         """
@@ -1009,10 +1012,8 @@ class Mover:
                     rechecked = True
                 else:
                     rechecked = False
-                # the channel's request— 123 starts only once 115 holds this
-                # segment and no other 115 upload is still in flight, so the two never
-                # share the uplink. Files already evicted (before the backup existed)
-                # cannot be copied and are not required.
+                # the channel's request— 123 starts only once 115 holds this segment and no other 115 upload
+                # is in flight (never share the uplink); files already evicted (before the backup existed) are not required.
                 if self.backup_root is not None and not self.archive_upload_in_flight(state):
                     for name in live:
                         item = row["files"][name]
@@ -1037,12 +1038,9 @@ class Mover:
                     for name in live:       # a file brought back from 115 may carry a mark 123 has since settled
                         if self.backup_proven(name, row["files"][name]):
                             self.settle_backup(row["files"][name])
-                # Each file leaves on its own two proofs (evict); the copies still on their way
-                # keep the segment in the retry loop with their reason.
-                # 123 holds the host's copy back, except where backup_wait_waived says it need not (refusal
-                # window, stalled retries used up, spool disk below the guard line): then 115 and the lane
-                # decide and `backup_123` is marked.  A disposition-bound successor is released whole, after
-                # 123 proved it too.
+                # Each file leaves on its own two proofs (evict); copies still on their way keep the segment in the retry loop.
+                # 123 holds the host's copy back unless backup_wait_waived says it need not (refusal window, stall retries used
+                # up, spool disk low): then 115 and the lane decide and `backup_123` is marked.  A disposition successor goes whole.
                 whole = relative in identity.disposition_references(state)
                 ready = [name for name in live if self.may_leave(name, row["files"][name], whole)]
                 waits_for_123 = [name for name in live if name not in ready]
@@ -1094,6 +1092,7 @@ class Mover:
                     row["reason"] = error_code(exc)
             self.save()
         clock = time.time() if supplied_now is None else now
+        rescued and rescued.archive(self, supplied_now)
         try:
             self.backfill_123(state, clock)
         except Exception as exc:        # never stops the next pass; each file's reason is on its own row
@@ -1109,6 +1108,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--archive-state", type=Path, default=identity.ARCHIVE_STATE)
     parser.add_argument("--cd2-endpoint", default="http://127.0.0.1:19798")
     parser.add_argument("--cd2-token-file", type=Path, default=Path("/opt/bilive/recording/cd2-token"))
+    parser.add_argument("--rescue-root", type=Path, default=None, help="the lane's direct recordings of this room (rescued gaps): archived like a sealed one")
     parser.add_argument("--lane-root", type=Path, default=None,
                         help="clip lane copy of this room (oci3_lane_spool_copy.sh); what it lacks is handed to it on eviction")
     return parser.parse_args(argv)
@@ -1130,7 +1130,7 @@ def main() -> int:
         mover = Mover(spool=args.spool, archive_root=identity.ARCHIVE_ROOT,
                       state_path=args.state_path, archive_path=args.archive_state,
                       client=client, observations=observations,
-                      backup_root=identity.BACKUP_ROOT, lane_root=args.lane_root)
+                      backup_root=identity.BACKUP_ROOT, lane_root=args.lane_root, rescue_root=args.rescue_root)
         last_capacity_check = 0.0
         while True:
             if time.time() - last_capacity_check >= 60:

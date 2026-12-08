@@ -31,7 +31,7 @@ import sys
 import time
 import urllib.error
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # the sibling modules uploaded with this tool
 import cover_side as side_shot
@@ -335,7 +335,7 @@ def face_safe_order(layers, faces, order, renderer):
             pad = outline + 4
             mask = Image.new("L", (width + 2 * pad, layer["h"] + 2 * pad), 0)
             mask.paste(alpha, (pad, pad))
-            alpha = mask.filter(ImageFilter.MaxFilter(2 * (outline // 2) + 1))
+            alpha = renderer.max_filter(mask, 2 * (outline // 2) + 1)      # the renderer's own outline of a sticker (one definition)
         masks[role] = alpha
     dependencies = {role: set() for role in order}
     for role in order:

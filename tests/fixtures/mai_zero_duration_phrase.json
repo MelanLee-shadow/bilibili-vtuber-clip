@@ -1,0 +1,80 @@
+{
+ "durationMilliseconds": 1400,
+ "combinedPhrases": [
+  {
+   "text": "你好吗。我很好。"
+  }
+ ],
+ "phrases": [
+  {
+   "speaker": 0,
+   "offsetMilliseconds": 0,
+   "durationMilliseconds": 600,
+   "text": "你好吗",
+   "words": [
+    {
+     "text": "你",
+     "offsetMilliseconds": 0,
+     "durationMilliseconds": 200
+    },
+    {
+     "text": "好",
+     "offsetMilliseconds": 200,
+     "durationMilliseconds": 200
+    },
+    {
+     "text": "吗",
+     "offsetMilliseconds": 400,
+     "durationMilliseconds": 200
+    }
+   ],
+   "locale": "zh",
+   "confidence": 0
+  },
+  {
+   "speaker": 1,
+   "offsetMilliseconds": 600,
+   "durationMilliseconds": 0,
+   "text": "。",
+   "words": [
+    {
+     "text": "。",
+     "offsetMilliseconds": 600,
+     "durationMilliseconds": 0
+    }
+   ],
+   "locale": "zh",
+   "confidence": 0
+  },
+  {
+   "speaker": 0,
+   "offsetMilliseconds": 700,
+   "durationMilliseconds": 600,
+   "text": "我很好。",
+   "words": [
+    {
+     "text": "我",
+     "offsetMilliseconds": 700,
+     "durationMilliseconds": 200
+    },
+    {
+     "text": "很",
+     "offsetMilliseconds": 900,
+     "durationMilliseconds": 200
+    },
+    {
+     "text": "好",
+     "offsetMilliseconds": 1100,
+     "durationMilliseconds": 150
+    },
+    {
+     "text": "。",
+     "offsetMilliseconds": 1250,
+     "durationMilliseconds": 0
+    }
+   ],
+   "locale": "zh",
+   "confidence": 0
+  }
+ ]
+}

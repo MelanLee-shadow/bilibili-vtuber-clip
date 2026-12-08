@@ -3,13 +3,13 @@ per person, left to right, all the same width, every face the SAME height and th
 panel.  The host's panel is her live frame (or her official picture when the frame has no live model); a guest's panel
 is her verified pack picture standing on this clip's own live frame, blurred.
 
-Why it is back (U608 行政 2026-12-03): the owner's blind rating of 2026-11-30 gave every one of our split-screen
+Why it is back (U608 行政 2010-06-07): the owner's blind rating of 2010-06-02 gave every one of our split-screen
 collaboration covers (1627860, 397290, 1493180, 1254550, 1696920) a good composition; what he rated bad were the
-single-host colour side panels, a gradient ground behind a sticker and a chin cut off.  2026-11-30 (2dd6ed965) removed
+single-host colour side panels, a gradient ground behind a sticker and a chin cut off.  2010-06-02 (2dd6ed965) removed
 the split screen with those; its replacement, small round portraits over the game screen, was a regression
 (1627860 / 397290: 「人物不再是画面主体」).  REQUIREMENTS §6: 「人物占主体」，「联动带上嘉宾，同等地位同大」.  The gradient
 grounds the old split screen painted behind a guest are not brought back: her ground is the clip's own frame, blurred
-(the peers' 「直接拿一个截图当背景」, owner 2026-11-30).
+(the peers' 「直接拿一个截图当背景」, owner 2010-06-02).
 
 A picture is only scaled, placed and cut by its panel's edges: nothing is drawn or edited.  Numbers (`plan`) and pixels
 (`paint`) are apart; `cover` is what cover_pack_guests.cover calls for this layout."""

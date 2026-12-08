@@ -20,8 +20,8 @@ Talk scope 也必须冻结为空；不能借“grant 不生效”恢复 broad Ta
 
 ## 要点（指针表）
 
-- 识别/去重：`song_lane.py`（视觉歌名 hint 优先于演唱 ASR；已发布歌按 normalized 标题+别名去重 `published_song_history.py`）。
-- 歌名命名权威：`song_name_authority.py`。窗口一旦进歌 lane，命名权就归**听音频那条链**
+- 识别/去重：视觉歌名 hint 优先于演唱 ASR；已发布歌按 normalized 标题+别名去重（`published_song_history.py`）。
+- 歌名命名权威：窗口一旦进歌 lane，命名权就归**听音频那条链**
   （`agy_audio_lrc` 观察 × canonical LRC 全局位移证明，判别＝alignment model 带
   `-agy-audio-lrc-global-shift-v1` 后缀，与 `song_completion` 的 `evidence_source` 交叉校验同源）。
   画面 OCR 歌名与 BCUT 中文 ASR / hook 引号标题一律只是**候选提示**（`song_title_candidates`，
@@ -30,7 +30,7 @@ Talk scope 也必须冻结为空；不能借“grant 不生效”恢复 broad Ta
   判否只说明可能不是本人在唱，不影响「这是哪首歌」已经被证过；音频未证成时**没有权威名**，
   维持既有保守处置，不回落到提示名。重试跨 tick 带走已证权威并用它领队 LRC 检索，错名不再
   占 `preferred_title_hints`；无权威时第一趟召回顺序与阈值一字不变。
-- 边界：`live_source_review.py` song_boundary（首尾演唱、≥7 行且 ≥80% 演唱、戏剧对白块四重限制）。
+- 边界：song_boundary（首尾演唱、≥7 行且 ≥80% 演唱、戏剧对白块四重限制）。
 - 本人演唱证明：`agy-audio-lrc-observation.v5` 与 `host-vocal-proof.v3` 在同一
   source/LRC evidence 上做联合门；CAM++ 只从明确演唱行取样。memory/日期化 review
   只作历史案例，不是 schema authority。生产音频输入优先交 AGY；只有 AGY 出现机器可判定的
@@ -56,7 +56,6 @@ Talk scope 也必须冻结为空；不能借“grant 不生效”恢复 broad Ta
   fingerprint 变化不得重开。只有显式 operator revival（例如新增、边界绑定的歌名权威）才可
   重新进入候选。若同一 attempt 有明确 typed AGY/Gemini/CPA transient，则 transient 优先，
   保留指数退避；窄窗遗留的 Jingting/CPA advisory 不得覆盖后来完成的全源负面证明。
-- 歌词字幕：external LRC 全局位移（`song_alignment.py`），零点锚 BCUT ASR 中位（`offset_basis`）；精确重编码；ASS 取整。**歌词正文不过词表修复链**（结构性事实，见 41 重构议题）。
 - 歌切不带片头；最终结构由 [80-package-delivery.md](80-package-delivery.md) 强制。
 - 标题：铁律目录式，见 [60-title.md](60-title.md)。
 - 默认每天最多 1 条歌切（频道默认：每天 5 条谈话切片、1 条歌切）；
@@ -65,7 +64,7 @@ Talk scope 也必须冻结为空；不能借“grant 不生效”恢复 broad Ta
 - 执行入口是 `candidate_selection.song_delivery_budget`、跨场 refill 与
   `delivery_recovery.recover_bound_song_deliveries`：已交付和已验证公开/待提交预留应共享
   日名额，各场内容尝试上限仍独立。旧 `session_id` 交付计数与当前要求的差异、候选修复及
-  是否已部署见本轮核对报告（`../reviews/2026-09-06-pipeline-requirements-reconciliation.md`；历史引用，未随公开仓分发）；
+  是否已部署见本轮核对报告（`../reviews/2010-01-31-pipeline-requirements-reconciliation.md`；历史引用，未随公开仓分发）；
   不能把旧“多场日待拍板”当成没有用户要求，也不能凭文档更新宣布部署已生效。
 
 ## 本版接口兼容说明

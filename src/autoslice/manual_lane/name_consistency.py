@@ -1,4 +1,4 @@
-"""One name, one spelling, in one clip (TASK-36; COACH-ADVICE e05 §5.1, §5.4, §5.6, §5.8; 维护者, U169).
+"""One name, one spelling, in one clip (TASK-36; COACH-ADVICE e05 §5.1, §5.4, §5.6, §5.8; 维护者 2010-04-19, U169).
 
 The doubt pass decides one sentence at a time, in batches of ten, and a batch never sees how an earlier batch wrote a
 name.  So one clip could write the same name three ways: a table name in one sentence, a near-homophone of it in the
@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, cast
 
-from . import text_overlap
+from . import chat_window, text_overlap
 from . import name_match
 from .lane_rules import rules
 from .srt_text import _json_from_text
@@ -567,16 +567,8 @@ def apply_answers(groups: Sequence[Group], answers: Mapping[str, NameAnswer], so
 # ----- the pass -----------------------------------------------------------------------------------------------------
 def danmaku_pool(clip_dir: Path) -> list[str]:
     """The clip's chat text, senders and gift names (`danmaku/lines.json`), one of the two written sources a
-    spelling may come from (e05 §5.4).  Empty when the step wrote none."""
-    path = clip_dir / "danmaku" / "lines.json"
-    if not path.exists():
-        return []
-    try:
-        from .recorder_events import evidence_texts
-
-        return [text for row in json.loads(path.read_text(encoding="utf-8")) for text in evidence_texts(row)]
-    except (OSError, ValueError, AttributeError, TypeError):
-        return []
+    spelling may come from (e05 §5.4).  Empty when the step wrote none.  (chat_window reads the file.)"""
+    return chat_window.texts(clip_dir)
 
 
 def resolve(ctx: Ctx, doubts: Sequence[FinalDoubt], cue_order: Sequence[CueId], *,

@@ -43,7 +43,7 @@ def test_moss_uses_its_evidence_api_and_overlapping_segments_are_evidence(tmp_pa
     overlapping = {"native_segments": [{"start_ms": 0, "end_ms": 3000, "text": "我想看李豆沙演霸总", "speaker": "S01"},
                                        {"start_ms": 2500, "end_ms": 3200, "text": "啊我不能", "speaker": "S02"}],
                    "raw_response": {"usage": {"type": "duration", "input_audio_seconds": 3.2}, "duration": 3.2}}
-    out = wa.record("moss", lambda audio, duration_ms: overlapping, tmp_path / "a.mp3", tmp_path, 3200, "sha-1")
+    out = wa.record("moss", lambda audio, duration_ms: overlapping, tmp_path / "a.mp3", tmp_path, 3200, "sha-1", ())
     assert out["status"] == "OK" and out["segment_count"] == 2
     assert out["billed"]["usage"]["input_audio_seconds"] == 3.2          # the provider's own usage is recorded
     assert json.loads((tmp_path / "moss.json").read_text(encoding="utf-8"))["input_sha256"] == "sha-1"
@@ -56,10 +56,10 @@ def test_a_whole_clip_witness_of_the_same_audio_is_not_asked_again(tmp_path):
     def call(audio, duration_ms):
         calls.append(audio)
         return {"segments": [{"start_ms": 0, "end_ms": 1000, "text": "有"}], "raw_response": {"durationMilliseconds": 1000}}
-    wa.record("mai", call, tmp_path / "a.mp3", tmp_path, 1000, "sha-1")
-    wa.record("mai", call, tmp_path / "a.mp3", tmp_path, 1000, "sha-1")
+    wa.record("mai", call, tmp_path / "a.mp3", tmp_path, 1000, "sha-1", ())
+    wa.record("mai", call, tmp_path / "a.mp3", tmp_path, 1000, "sha-1", ())
     assert len(calls) == 1
-    wa.record("mai", call, tmp_path / "a.mp3", tmp_path, 1000, "sha-2")    # another cut: asked
+    wa.record("mai", call, tmp_path / "a.mp3", tmp_path, 1000, "sha-2", ())    # another cut: asked
     assert len(calls) == 2
 
 

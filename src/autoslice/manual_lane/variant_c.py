@@ -627,7 +627,7 @@ def _account(si: Any, esc: _Escalation, cpa_calls: Sequence[CpaEvent], process: 
     process.extend(f"听写 {line}" for line in esc.level_stats)
     process.extend(esc.request_log)
     if esc.asr_billed:
-        process.append("窗口重识别用量（本步新调用；MAI 按 Azure 零售价 $0.54/音频小时，MOSS 返回 input_audio_seconds）："
+        process.append("窗口重识别用量（本步新调用；MAI 按公开标价 $0.10/音频小时（2.5 档，2010-06-07 发布报道；Azure 价格页未显示数字，以账单为准），MOSS 返回 input_audio_seconds）："
                        + "；".join(f"{k.upper()} {v['calls']:.0f} 次，送 {v['excerpt_s']:.1f} s，返回计量 {v['reported_s']:.1f} s"
                                   for k, v in sorted(esc.asr_billed.items())))
     process.append(si._audio_attach_line(esc.lines_by_source, esc.audio_outside))

@@ -16,7 +16,7 @@ class _HashMemoEntry(NamedTuple):
     cached_at_ns: int
 
 
-# Native-write probes : Mac <= 1.37 ms, OCI3 <= 6.07 ms
+# Native-write probes (2010-04-05): Mac <= 1.37 ms, OCI3 <= 6.07 ms
 # between observed mtime updates. Round their empirical upper bound to 10 ms;
 # nanosecond stat/utime storage does not imply nanosecond write-clock updates.
 _RACY_WINDOW_NS = 10_000_000

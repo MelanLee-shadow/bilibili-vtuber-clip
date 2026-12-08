@@ -1,4 +1,4 @@
-"""The channel's basic facts are read in one place by every step that judges her words (owner)."""
+"""The channel's basic facts are read in one place by every step that judges her words (owner 2010-05-11)."""
 
 from __future__ import annotations
 

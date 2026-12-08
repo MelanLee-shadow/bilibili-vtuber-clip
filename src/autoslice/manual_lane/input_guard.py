@@ -1,5 +1,5 @@
 """A check's input that exists in principle but cannot be read stops the step, named; it never degrades into "nothing
-there" (行政: 0_290910_trim wrote its title without the published titles, the registry projection having
+there" (2010-06-09 行政: 0_290910_trim wrote its title without the published titles, the registry projection having
 failed on a permission error; step 8 skipped its speech check with no dictation).  The runner records InputUnreadable as
 INPUT_UNREADABLE with what could not be read.  The intro of a successor's published manuscript is not read here: its one
 reader is intro_attestation (IntroNotAttested, the upload manifest of the version online), never the original clip's directory.

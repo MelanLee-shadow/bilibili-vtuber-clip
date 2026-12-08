@@ -1,17 +1,11 @@
 # 45 代词定案：每个他/她/它指谁，字形由代码按出处定
 
-代词的写法规则只在 [`assets/lidousha/subtitle_correction_principles.md`](../../assets/lidousha/subtitle_correction_principles.md)
-§六（读取点见 `step_io.PRONOUN_RULE`）；本页只写机制，不复制规则。依据：频道的要求、2026-10-16 弹幕/观众写他、2026-12-05「男女混合按中文习惯写他们，性别不明写她们」、行政 2026-12-05 两次裁定
-（字形只在有出处时才改；类别只是模型猜的不改字）。
-他/她/它读音相同，音频给不出性别，草稿里的那个字只是猜测，不是证据。
-
 ## 做什么
 
 第 3 步（`step3_subtitles`）在字幕定稿后、写法规范（`writing_canon`）之前，对 `subs/final.srt` 做一次定案
 （`entity_settle.settle_step3`）：
 
-1. **代码找全**：`entity_pronoun.enumerate_pronouns` 列出每一处代词（单数、复数、字母写法 TA），正则沿用旧
-   `pronoun_consistency`，两边看到同一批位置。
+1. **代码找全**：`entity_pronoun.enumerate_pronouns` 列出每一处代词（单数、复数、字母写法 TA）。
 2. **遮蔽**：每处换成 `〔p007〕`，模型看不到原字，也不写任何代词字。§六里的 `〔CLASS=token〕` 标记统一由
    `principles_markers.strip_markers` 去掉，任何读者拿到的提示词都不含标记。
 3. **模型只答指谁**（purpose `entity-settle`，每片一次，提示词 `prompts/entity_settle.md`）：每个编号绑到已知对象
@@ -19,12 +13,11 @@
    模型认为同样说得通的对象不止一个时写 `also`，泛指的词（「孩子」、任何一个说话的人）写 `generic`。
    给模型看的字幕标出谁的话：念弹幕或 SC 的句（`read_aloud_copy.read_records`，与第 3 步照抄念读用同一个 `reading` 判定，
    读 `danmaku/lines.json`）句末标〔念的是SC，发送者「…」〕或〔念的是弹幕〕；提示词写明这类句和「」里的话是别人写的，
-   其中的「我」是写的人，念完谈论写的人的代词指那位发送者（观众里的一个人），不绑主播；一个具体的人不因某处是复数另建群体
-   （12-05 u1542160 句113–114 把念过的 SC 的发送者绑成了主播；u15260 句9 把一个人的复数代词绑成了观众群体）。
+   其中的「我」是写的人，念完谈论写的人的代词指那位发送者（观众里的一个人），不绑主播；一个具体的人不因某处是复数另建群体。
    模型新建的对象不直接采信：代码先用名字（和写法规范的规范形，`writing_canon.canonical_form`）去查图谱的名字和别名
    （`Graph.find`；用 accepted `alias_of` 连起来的节点算同一个人，`Graph.alias_groups`），恰好比上一个人就绑到这个人——
    表里已有他的对象（主播、嘉宾、已列出的图谱人物）就并进去，没有就成为带该节点的 NAMED 对象（图谱记了代词即为图谱证据，
-   没有则进主动查）。一个名字比不上任何人或比上不同的几个人，仍是新对象（`entity_settle.bind_known`）。
+   没有则进主动查）。一个名字比不上任何人或比上不同的几个人，仍是新对象（`bind_known`）；仍是新对象的，名字是弹幕文件发送者的（`chat_window.senders`：SC、礼物、舰长记录带发送者，普通弹幕不带；规范形之后逐字相同，不近似）改成 VIEWERS 类、以该文件为类出处（`viewers_from_chat`），其余保留模型的类。
 4. **代码定字**：只有「这一处恰好绑到一个具体对象，且这个对象的性别有出处」才改字。
 5. **只改记录的位置**：`entity_pronoun.rewrite` 保证遮蔽掉代词后，整片文字前后逐字相同。
 
@@ -65,9 +58,7 @@ Bangumi、zhwiki、百科、B站站内搜索、Search Router 免费检索），�
 
 联动群体判成 `mixed` 且理由成立才写混合的字，压过联动主播的类默认；缺理由就落到 `unknown`，联动类仍按自己的默认。
 查证（`entity_lookup`）查到整组「男女混合」时，理由记为 `search`（出处加引文）。
-同类的另外几处读者读同一节：写字幕的代理和复审（`step_io.PRONOUN_RULE`）、旧流水线的代词审计
-（`pronoun_consistency.py`：提示词读 §六，HOST、VIEWERS 与性别不明群体的字读标记）、旧的整条定稿代词步（`pronoun_stage_trace.py`，
-只改单数）。标题检查（`title_authority` 的 `pronouns`）只判「看不出指谁」，不判字形，不接这份定义。
+同类的另一处读者读同一节：写字幕的代理和复审（`step_io.PRONOUN_RULE`）。标题检查（`title_authority` 的 `pronouns`）只判「看不出指谁」，不判字形，不接这份定义。
 
 ## 保留草稿字并标 open 的情形（原因记在每处的 `kept`）
 
@@ -102,15 +93,15 @@ open 写进 PROCESS 行和记录里的 `questions`（`gender` 按对象、`bindi
 - **定案没跑成**：记录的 `status` 不是 `settled`（调用失败被挂起、放不进显示行）、第 9 步复核后的定案失败（`review_failed`）、
   第 3 步根本没写记录而终稿含代词，或版本 `RECORD_VERSION`（`entity_settle`）的记录没有 `nouns` 键（空列表也是键；
   生成端 `entity_settle.settle` / `noun_settle.settle_step3` 与检查端共用常量 `RECORD_VERSION`、`NOUNS_FROM`，没有 `version` 的旧记录豁免）。
-- **open 且影响意思**（行政 2026-12-05）：每处绑定带 `affects_meaning`，门读它。「影响意思」只有一个定义，`entity_settle.affects_meaning`
+- **open 且影响意思**（行政 2010-06-09）：每处绑定带 `affects_meaning`，门读它。「影响意思」只有一个定义，`entity_settle.affects_meaning`
   （一个函数、一个常量 `OBJECT_UNCLEAR`，代词和名词共用）：**指的是哪个对象不明**——`ambiguous`、`group`，或提问代理在
   `noun_questions` 里声明 `affects_meaning=true`（同一定义）。同一对象的近音写法、没查到性别的已知人物、泛指、没有出处的写法都指向同一个对象，不拦。
   名词 `unknown`（谁也说不出它是什么）不等于句子指谁不明：「谢谢某某的灯牌」名字认不出，指的仍是送灯牌的那位观众。它拦不拦按**当初听这处、提问的代理的声明**；
-  没有人问过的位置（复核新写、和图谱名同音的字）才按代码自己的读法算影响意思（名词测量 2026-12-06，行政：「按 §6 只有影响意思才拦，修判据不加白名单」）。
+  没有人问过的位置（复核新写、和图谱名同音的字）才按代码自己的读法算影响意思（名词测量 2010-06-10，行政：「按 §6 只有影响意思才拦，修判据不加白名单」）。
 
 其余 open 在 `questions` 和 PROCESS 行里，进片末问题清单。门不再逐个核对终稿里的代词字形。
 
-## 听不清的名词走同一套（2026-12-05）
+## 听不清的名词走同一套（2010-06-09）
 
 依据，公开规则00:51:19 EST（session 545701c4，全文在 频道的要求（-MESSAGES.md 第 1817 行起））
 现行规则（REQUIREMENTS §6 writing 行，频道的要求（））。
@@ -121,16 +112,16 @@ open 写进 PROCESS 行和记录里的 `questions`（`gender` 按对象、`bindi
    `noun_questions: [{text, kind, why, affects_meaning}]`（`decided_doubt` 带进 `doubts.json`；其他步骤用 `noun_settle.ask` 追加 `subs/noun_questions.json`）。
    `text` 必须逐字出现在该行终稿里，`kind` 属于 person/work/term/other，`affects_meaning` 必须是布尔，不合格的记进记录的 `rejected` 并进 PROCESS 行，不静默丢。
    多遍投票（`playbook_vote.merge`）：各遍的 `noun_questions` 取并集，按位置（行号）和原字去重；问题不参与投票，定稿仍在片末。
-   别的遍问的写法不在该行终稿里，是那一遍对终稿另写的同一处的听法（154540：小琳琳、小何琳娜，终稿写小琳；名词测量 2026-12-06），不静默丢：
+   别的遍问的写法不在该行终稿里，是那一遍对终稿另写的同一处的听法（154540：小琳琳、小何琳娜，终稿写小琳；名词测量 2010-06-10），不静默丢：
    该行只有一个同种类的、写法在终稿里的问题时，并进它的 `candidates`（给模型看的图谱节点按候选写法一起找），它声明的 `affects_meaning=true` 也算；
    否则原样留着，由 `collect` 记进 `rejected`（「不是所问句子的原文」）并进 PROCESS 行。
 2. **代码找全、同问汇总**：问题之外再收两个代码可枚举的来源——`name_consistency.json` 里 CPA 定不下的组（`undecided`）和 `doubts.json` 的
    `vote_conflicts`。同一写法合并成一个对象，处在 `final.srt` 里逐字精确查找（有「在哪句问的」的只在那句里找），较长写法先占位，重叠的丢后到的。
-3. **遮蔽，模型只答是什么**：每处换成 `〔n001〕`；模型每处答 `node`（给它看的图谱节点之一，并带 `cite`＝它依据的该节点名字或别名原文，代码核对 `cite` 确是该节点的名字或别名，没写或不在其中一律按 `not_noun`，行政 2026-12-05；
+3. **遮蔽，模型只答是什么**：每处换成 `〔n001〕`；模型每处答 `node`（给它看的图谱节点之一，并带 `cite`＝它依据的该节点名字或别名原文，代码核对 `cite` 确是该节点的名字或别名，没写或不在其中一律按 `not_noun`，行政 2010-06-09；
    提示词另写明「普通词义已经能解释这一句的，答 `not_noun`」）、`name`（图里没有、由代码去查的完整名字）、
    `not_noun`、`unknown`。模型不写替换字。给它看的节点＝本片点到的节点、问到的写法在图里的节点、以及读音（模糊键）相近的节点；
    另附片内原文里读音相近的写法作线索（线索不是证据）。
-4. **代码按出处定写法**，出处分两级（行政 2026-12-05）。**能单独定稿**：图谱（accepted；字形取 `names.subtitle`，没有取 `display`，再过 `canonical_form`）、
+4. **代码按出处定写法**，出处分两级（行政 2010-06-09）。**能单独定稿**：图谱（accepted；字形取 `names.subtitle`，没有取 `display`，再过 `canonical_form`）、
    已观察事实（`knowledge_observe.fact(听到的写法, "writing")`）、**片内原文**（SC 原文＝`danmaku/lines.json` 里 `type=sc`，连同这条 SC 的发送者名＝`sender`（直播间随 SC 显示的名字，`ref` 记 `sc@…s:sender`；0_290910「谢谢叹七的SC」谢的是以「叹十七」发的 SC）；她念出来的记录＝`doubts.json` 的 `read_aloud`；
    画面上的字＝`subs/prelisten-screen/receipt.json` 的 `evidence`）、检索（`entity_lookup.rows_of`，引文逐字在行里、含这个名字、行有可打开的链接）。
    **只能佐证**：录制的弹幕（`danmaku/lines.json` 里普通行）——弹幕常把名字写错，它和已有出处写法一致时记进 `source.corroborated`，单独存在时保留原字、`danmaku_only`。
@@ -142,8 +133,8 @@ open 写进 PROCESS 行和记录里的 `questions`（`gender` 按对象、`bindi
    l/n 后的 ü 与 i 也是一类模糊音（`name_match` 的模糊键：lü/li、nü/ni；0_290910「小绿」是主播自称「小李」，邻句「小李不想努力了」证实同一对象）。
    **简称**（`_short_form`）：出处里的名字比听到的长，而听到的写法正是该名字的首字加其后按序的字（「叹七」之于「叹十七」），不是普通词——读音门按音节比会拒，
    但这也不改字：说出来的长短归复听，出处只证实这几个字的写法，状态 `confirmed`、`source.short_of` 记全名，入图观察记全名。
-   **别名同音与常用词**（行政 2026-12-05，两次裁定）：节点自己的字形读音对不上时，答案 `cite` 的别名若同时满足两条才写那个别名（过 `canonical_form`），`_by_alias`：① 它是这个 accepted 节点登记过、带出处的别名（代码核对）；
-   ② 听到的写法与它同音（同一个读音门：逐音节原音相同直接过；只是模糊音相同的，和节点主名一样要该对象在本片被独立证实才写，名词测量 2026-12-06「小绿→小李」）。节点主名逐音节同音的直通路径一样要过下面这道判定（「周一→轴伊」不再直通）。
+   **别名同音与常用词**（行政 2010-06-09，两次裁定）：节点自己的字形读音对不上时，答案 `cite` 的别名若同时满足两条才写那个别名（过 `canonical_form`），`_by_alias`：① 它是这个 accepted 节点登记过、带出处的别名（代码核对）；
+   ② 听到的写法与它同音（同一个读音门：逐音节原音相同直接过；只是模糊音相同的，和节点主名一样要该对象在本片被独立证实才写，名词测量 2010-06-10「小绿→小李」）。节点主名逐音节同音的直通路径一样要过下面这道判定（「周一→轴伊」不再直通）。
    **听到的写法是不是普通词，由代码判**（`noun_common.is_common`，两份现有数据取并集，不加依赖）：(a) `acoustic_pinyin.phrase_words`（拼音库短语词典）里有它或它是某个短语的一部分（「理解」「道是」）；
    (b) 已发片字幕语料里作为普通文字出现过（`assets/manual_lane/published_subtitle_corpus.v1.json`，不问那处指谁；昵称本身是登记别名，靠自己的字形放行，不会被误杀）。写进去的图谱字形本身在短语词典里也算（`source.common` 记 heard/spelling）。
    命中任一份：只认**被引字形本身**在片内出现过才放行（`noun_common.seen`：本片字幕里没被问的位置、SC、读出的记录、屏幕、弹幕；`source.seen` 记在哪），同一实体的其他名字（主名、别的别名）、
@@ -161,7 +152,7 @@ open 写进 PROCESS 行和记录里的 `questions`（`gender` 按对象、`bindi
    PROCESS 行「名词定案」。门见上节：`nouns` 键必须有；`nouns.status` 不是 `settled`、或有 open 且 `affects_meaning` 的名词，以 `ENTITY_UNSETTLED` 拦下；
    调用失败以 `ENTITY_SETTLE_SUSPENDED` 停下。
 
-### 三处接入（行政 2026-12-05，`noun_recheck.py`、`noun_review.py`）
+### 三处接入（行政 2010-06-09，`noun_recheck.py`、`noun_review.py`）
 
 - **第 4 步帧读数作出处，只读不写**：名词在第 3 步定案，那时第 4 步还没读画面帧（`stages.py` 顺序 3→4，第 3 步不读 `speaker/*-readings.json`），
   所以第 3 步用不上。第 4 步成功之后（`stages.py` 里 `noun_recheck.with_recheck` 包在第 4 步外面），对仍 `open` 且原因是缺出处的名词（`no_source`、`danmaku_only`、
@@ -176,7 +167,7 @@ open 写进 PROCESS 行和记录里的 `questions`（`gender` 按对象、`bindi
   在改动处找：① 复核改写了第 3 步记录过的名词位置（含已定、原样确认、open）；② 与图谱人物/作品名重叠，或与它读音完全相同而写法不同的新写的字。判定按出处：图谱名（`confirmed`）→ 本片
   原文含它（`confirmed`）→ 只对①：与唯一一个对象的某个名字原音相同则**改写成**该对象的字形（`settled`，同样的读音门）→ 否则 open：图谱里不止一个不同的对象＝`ambiguous`；
   ①无出处＝`no_source`，影响意思取决于当初提问者的声明；②无出处＝`unknown`。open 是否拦用同一个 `affects_meaning`。记录在 `nouns.review`，被复核取代的旧绑定记 `superseded`；门读两处。
-  **复核自报**（行政 2026-12-05）：复核在它原有的那一次调用里，对自己写下或改动、又不是图谱名的人名、作品名、圈内词，在 `fixes.subtitles[]` 那一条里加 `noun_questions`
+  **复核自报**（行政 2010-06-09）：复核在它原有的那一次调用里，对自己写下或改动、又不是图谱名的人名、作品名、圈内词，在 `fixes.subtitles[]` 那一条里加 `noun_questions`
   （`text`、`kind`、`why`、`affects_meaning`，和第 3 步是同一个定义，`noun_settle._bad` 同一份校验；提示词 `review.md` 写明是同一套）。`review_owner.subtitle_edits` 把它带在改后的 cue 上，
   `noun_review` 用上面同一套机械定案（图谱名、片内原文、对被改写的位置按原音改成图谱字形），定不下的 open，是否拦按共用的 `affects_meaning`（自报的声明算）；格式不合的记进该条 `rejected`。
   **机械兜底，只记不拦**：复核改过的句子里，新出现、原稿整片都没有、不在常用词典（`noun_common.in_phrase_dict`）里、也没有自报、不与已查的位置重叠的连续汉字片段，在 PROCESS（复审记录的 `skipped`）里记一行「未自报新词」。

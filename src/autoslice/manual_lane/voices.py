@@ -1,10 +1,12 @@
-"""Is anyone but the host heard in this clip?
+"""Is a voice that does not sound like the host heard in this clip?
 
 Asked once, before the subtitles are written, from the host's voiceprint alone (compute on the media host, no paid
 model): the share of the clip's speech that does not sound like the host, and the longest stretch of it.  The answer
 decides whether the whole clip goes to the paid whole-clip recognisers (step3_evidence._asr_witnesses): measured on the
 training clips, they do not lower the errors of a clip in which only the host speaks, and they do when a guest or a
-watched video is heard (lane_rules other_voices.voice_source).
+watched video is heard (lane_rules other_voices.voice_source).  It is a measure and a reason to look, not a finding
+that anyone else is there: she barks, shouts and sings in voices that do not sound like her (2010-06-10, 流浪小狗: 23.6%).
+Whether anyone else speaks is presence.py's, on the session's evidence; step 4 reads this file only to decide to examine.
 
 A channel without a voiceprint workspace, or a run of it that fails, gives no answer: the caller then keeps what it
 would have done without asking."""

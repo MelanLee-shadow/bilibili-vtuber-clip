@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from src.autoslice.publication_authority_store import with_durable_authority
-from src.autoslice.publication_registry import load_publication_registry
+from src.autoslice import publication_registry
 from src.autoslice.publication_state_projection import (
     RECONCILIATION_SCHEMA,
     RUNTIME_REGISTRY_SCHEMA,
@@ -40,6 +40,7 @@ from .common import GATE, LOCK, LOCK_BUSY, Refused, base, now, write_json
 
 SCHEMA = RUNTIME_REGISTRY_SCHEMA
 REGISTRY = "state/publication_registry.runtime.v1.json"
+HOLD = "hold_pending_review"
 LEDGER = "state/lane_publish_ledger.jsonl"
 LEGACY_LEDGER = "reports/upload_ledger.jsonl"
 LOCK_FILE = "state/lane_publish.lock"
@@ -54,12 +55,19 @@ def load(root: Path | None = None) -> dict[str, Any]:
     file = path(root)
     if not file.parent.parent.is_dir():
         raise FileNotFoundError(f"no runtime base here: {file.parent.parent}")
-    return load_publication_registry(runtime_path=file)
+    return publication_registry.load_publication_registry(runtime_path=file)   # the one loader, looked up at the call
 
 
 def rows_for(entries: list[Mapping[str, Any]], *, bvid: str | None = None, candidate_id: str | None = None) -> list[dict]:
     return [dict(r) for r in entries if r.get("status") == "published"
             and (bvid is None or r.get("bvid") == bvid) and (candidate_id is None or r.get("candidate_id") == candidate_id)]
+
+
+def held_for(entries: list[Mapping[str, Any]], *, bvid: str | None = None, candidate_id: str | None = None) -> list[dict]:
+    """The rows kept back for review (`hold_pending_review`) that name this BV or this candidate.  While one stands nothing
+    of that clip is sent and nothing of it is edited; the hold is lifted in the registry, not by the upload tool."""
+    return [dict(r) for r in entries if r.get("status") == HOLD
+            and ((bvid is not None and r.get("bvid") == bvid) or (candidate_id is not None and r.get("candidate_id") == candidate_id))]
 
 
 def _write_row(row: dict[str, Any]) -> None:

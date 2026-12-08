@@ -32,7 +32,7 @@ def test_prompt_fills_the_three_placeholders_and_keeps_the_json_braces():
 
 
 def test_an_answer_carrying_the_judges_own_main_line_still_parses():
-    # The judge states the clip's main line itself (owner not taken from the selection reason or title).
+    # The judge states the clip's main line itself (owner 2010-05-15: not taken from the selection reason or title).
     got = trim.parse_kinds({'main_line': '和弹幕互动搞笑', 'remove': [{'start_cue': 2, 'end_cue': 3, 'kind': 'topic'}]}, 5)
     assert got == {(2, 3): 'topic'}
 
@@ -475,7 +475,7 @@ def test_carried_doubts_refuse_inconsistent_inputs():
         carry([{'id': 'n', 'cue_id': 99}])
 
 
-# ----- unrelated topics (owner 中间无关的话题…最好还是剪掉) -------------------------------------------
+# ----- unrelated topics (owner 2010-05-12: 中间无关的话题…最好还是剪掉) -------------------------------------------
 def test_parse_kinds_reads_the_kind_and_an_answer_without_one_is_a_thanks():
     answer = {"remove": [{"start_cue": 2, "end_cue": 3, "kind": "topic"}, {"start_cue": 5, "end_cue": 5}]}
     assert trim.parse_kinds(answer, 6) == {(2, 3): "topic", (5, 5): "thanks"}

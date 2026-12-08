@@ -153,6 +153,12 @@ def _cover_only(ctx: Ctx) -> bool:
             and ctx.state.data.get("imported_cover") is not None)
 
 
+def _title_is_live(ctx: Ctx, authority: dict) -> bool:
+    """Whether the clip's title is the one online now: the latest in-place edit's, else the first publication's."""
+    live = title_history.edited_title(ctx, publication_cid(str(ctx.state.data["clip"]["cid"]))) or authority["observed_public_title"]
+    return authority["title"] == live
+
+
 def _changed_metadata(ctx: Ctx, staged: Path, online: dict | None) -> dict:
     """What the tags and the description of the staged package are against the version online: {tags, description} as
     True (differs) / False (same) / None (the chain does not say).  The description is compared as it is submitted: the
@@ -184,9 +190,13 @@ def record(ctx: Ctx, staged: Path, notes: list[str]) -> dict[str, str]:
     registration = applicable_title_receipt(ctx, authority)
     flags: list[str] = []
     if _cover_only(ctx):
+        # A changed title brings its own tags (published_retitle): only a kept title keeps them.  Whether the title is the
+        # live one is a registry read, so it is asked only where the answer is used: the tags differ.
+        tags_of_a_kept_title = bool(metadata["tags"]) and _title_is_live(ctx, authority)
         for what, differs, hint in (
                 ("视频", changed["video"], "成片字节与线上不同：重新烧录的编码/片头/字幕与线上那版不一致，查片头是否按稿件 id 取、字幕是否与前身一致"),
-                ("标签", metadata["tags"], "标签与线上不同：第 7 步应沿用线上标签，查 tags/tags.json 的来源与复审是否改了标签"),
+                ("标签", tags_of_a_kept_title,
+                 "标题没变而标签与线上不同：第 7 步应沿用线上标签，查 tags/tags.json 的来源与复审是否改了标签"),
                 ("简介", metadata["description"], "简介与线上不同：简介由标题生成，查标题是否与线上不同")):
             if differs:
                 flags.append(f"只换封面的修订，但{what}变了（{hint}）；上传步骤将按 revision.json 选路线，只换封面路线会拒绝")

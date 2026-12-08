@@ -14,7 +14,7 @@ ever blocks a doubt.
    almost any keyword): the Search Router MCP, only when
    the profile's manual_lane.json sets search_mcp_url or MANUAL_LANE_SEARCH_MCP_URL does (the address is written once,
    in the profile's manual_lane.json).  CPA's /responses with a
-   web_search tool was probed and did not search (no web_search_call, no cited URL), so it is not a layer.
+   web_search tool was probed on 2010-04-14 and did not search (no web_search_call, no cited URL), so it is not a layer.
 
 `LookupResult.status` is the conclusion: FOUND (some layer gave results), FAILED ("查询失败": nothing found and some layer
 raised or was rate limited, so absence is not shown) or NOT_FOUND ("没找到": nothing found, every layer that was asked
@@ -296,7 +296,7 @@ class WebLookup:
                                                      method="POST", headers=headers), timeout=remaining)
 
         headers, _ = post({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-                           "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                           "params": {"protocolVersion": "2007-12-14", "capabilities": {},
                                       "clientInfo": {"name": "vtuber-slice-manual-lane", "version": "1.0"}}}, None)
         session = headers.get("Mcp-Session-Id") or headers.get("mcp-session-id")
         post({"jsonrpc": "2.0", "method": "notifications/initialized"}, session)

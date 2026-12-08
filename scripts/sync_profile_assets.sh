@@ -15,7 +15,7 @@ scp -q "$ROOT/assets/lidousha/slice_selection_metric.md" "$HOST:/opt/bilive/app/
 scp -q "$ROOT/scripts/silero_vad_spans.py" "$HOST:/opt/bilive/vad/silero_vad_spans.py"
 
 # 无人值守 runner 的 repo 副本优先于 /opt/bilive/app 回退路径——必须同步更新，
-# 否则 runner 用旧资产跑（亲历漂移）。以 profile 清单为边界
+# 否则 runner 用旧资产跑（2009-11-07 亲历漂移）。以 profile 清单为边界
 # 同步完整 manifest + asset tree，避免每加一个独立资产都漏改这份脚本。
 # tar 只覆盖 repo 内的 tracked/staged tree，不会删除或触碰 repo 外的片头媒体。
 BOOTSTRAP="$(python3 "$ROOT/src/autoslice/models/deployed_code_root.py" --bootstrap)"

@@ -10,5 +10,3 @@ from __future__ import annotations
 
 MIN_TALK_EFFECTIVE_DURATION_MS = 60_000
 MIN_DEAD_PAUSE_MS = 3_000
-
-

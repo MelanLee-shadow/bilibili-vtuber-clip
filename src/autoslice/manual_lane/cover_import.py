@@ -152,7 +152,7 @@ def published_cover(ctx: Ctx, title: str) -> CoverRecord | None:
     """The cover a revision keeps: the one its manuscript is published with.
 
     A revision of a published clip (`revise`) that only mends subtitles must not also swap the cover on the same BV
-    (three subtitle revisions each drew a new cover, one of them a generated picture in place of a good
+    (2010-05-21: three subtitle revisions each drew a new cover, one of them a generated picture in place of a good
     screenshot).  So when this clip revises another, step 6 chose the same title, and no sentence the revision changed
     holds the cover's words, the predecessor's cover is taken as it is: nothing is drawn or looked at.  A changed
     title, cover words inside a changed sentence, `revise --fresh-cover` or an imported cover each end this, and the

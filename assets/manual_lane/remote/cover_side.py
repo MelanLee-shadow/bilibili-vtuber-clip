@@ -158,7 +158,7 @@ def _bounds(boxes):
 
 def both_readings(job, face):
     """The host face as both vision readings of this frame see it: the head locate's box joined with the frame pick's
-    face box (spec `face_src`) where they overlap.  2026-12-02 (926880, U608 admin): the two readings of one frame put
+    face box (spec `face_src`) where they overlap.  2010-06-04 (926880, U608 admin): the two readings of one frame put
     her chin 67 px apart, and the window cut at the higher one cut her chin off; keeping both keeps the chin."""
     if not face or not job.get("screenshot_spec"):
         return face
@@ -265,7 +265,7 @@ def protect_live_background(run, spec, *, source=None):
 
 def background_window(job, frame):
     """The window of the live frame behind drawn layers (cut-out, AI sticker): the same least-UI window as the
-    screenshot's, keeping the measured faces in view.  2026-12-03 (895910, 模糊块难看，画面能裁掉的部分就裁掉): the sticker cover showed the whole frame, its blurred chat column a big grey block.  None (whole frame) when
+    screenshot's, keeping the measured faces in view.  2010-06-07 (895910, 模糊块难看，画面能裁掉的部分就裁掉): the sticker cover showed the whole frame, its blurred chat column a big grey block.  None (whole frame) when
     the frame has no measured face or no UI to avoid."""
     spec = read_frame_spec(job)
     faces = [b for b in spec.get("face_src") or () if len(b) == 4]

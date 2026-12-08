@@ -1,4 +1,4 @@
-"""Noun settlement, administrator's rulings of (second round, on top of test_noun_recheck_review.py).
+"""Noun settlement, administrator's rulings of 2010-06-09 (second round, on top of test_noun_recheck_review.py).
 
 1. an ALIAS that sounds like the heard word may be written, when three mechanical conditions hold: it is a registered alias (with
    sources) of the answered accepted node; heard and alias sound the same syllable for syllable; and, when the alias or the heard
@@ -65,7 +65,7 @@ def test_the_alias_must_be_the_cited_one_registered_on_this_node_and_sound_alike
 
 
 def test_a_common_word_needs_the_cited_spelling_itself_in_the_clip(tmp_path):
-    """Administrator (second ruling): over an ordinary word only the spelling itself standing in the clip (its subtitles,
+    """Administrator 2010-06-09 (second ruling): over an ordinary word only the spelling itself standing in the clip (its subtitles,
     an SC, the chat) lets a graph name through; another name of the same object does not."""
     assert noun_common.is_common("理解") and noun_common.is_common("道是") and noun_common.is_common("应该")
     assert not noun_common.is_common("轴伊") and not noun_common.is_common("导师")

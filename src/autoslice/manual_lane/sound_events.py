@@ -12,7 +12,7 @@ Candidates, from what steps 2-3 already have, no model:
   least the clip's voiced p90 and the loudest within JUMP_PEAK_S, that no line of the dictations (DICTATIONS: BCUT,
   剪映) covers within BLANK_PAD_S -- a cry the recognitions wrote nothing for; LOUD_PICK_S around it is heard.  Without
   the blank, loudness is no candidate: a stream's sound is compressed (a scream peaks 2-3 dB above her speech) and
-  such jumps are mostly speech after a pause (/26, 11 clips: 61 jumps at 10 dB, 154 at 6 dB, every one
+  such jumps are mostly speech after a pause (2010-05-27/26, 11 clips: 61 jumps at 10 dB, 154 at 6 dB, every one
   inside a line BCUT or 剪映 wrote);
 - chat: DANMAKU_BURST reaction comments (REACTION: 哈哈哈、笑死、好吵、吓, a 「_大笑」 emote ...) within DANMAKU_SPAN_S, with no
   other candidate in the DANMAKU_LAG_S before the first: the loudest LOUD_PICK_S of that stretch is heard.  Its place is
@@ -482,12 +482,9 @@ def _arrival_who(a_ms: int, b_ms: int, evidence: Mapping[str, object]) -> tuple[
 
 
 def _one_voice(clip_dir: Path, host_label: str) -> bool:
-    """Step 4 heard the host alone: the voiceprint found no other voice (subs/voices.json) and every line is hers."""
-    from . import subtitle_track as st
-    voices, speakers = clip_dir / "subs/voices.json", clip_dir / "speaker/speaker.srt"
-    if not voices.is_file() or not speakers.is_file() or json.loads(voices.read_text(encoding="utf-8")).get("others") is not False:
-        return False
-    return all(c.get("speaker") == host_label for c in st.parse_blocks(speakers.read_text(encoding="utf-8")))
+    """Step 4 heard the host alone (presence.host_alone: the one definition of whether anyone else is there)."""
+    from . import presence
+    return presence.host_alone(clip_dir, host_label)
 
 
 def _game_lines(clip_dir: Path) -> list[tuple[float, float]]:
@@ -558,7 +555,7 @@ def with_who(step4: Callable[[Ctx], StepOutcome]) -> Callable[[Ctx], StepOutcome
 # -- readers ------------------------------------------------------------------------------------------------------
 
 def read(clip_dir: Path) -> list[Event] | None:
-    """The clip's sound events (REPORT), or None when its step 3 made none (a clip before)."""
+    """The clip's sound events (REPORT), or None when its step 3 made none (a clip before 2010-05-27)."""
     path = clip_dir / REPORT
     if not path.is_file():
         return None

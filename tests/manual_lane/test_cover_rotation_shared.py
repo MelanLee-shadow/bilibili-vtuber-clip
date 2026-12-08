@@ -45,7 +45,7 @@ def _spec(**kwargs):
 
 def _attempt(failures=None):
     failures = failures or {}
-    def attempt(spec, lines, font, background, original_background, style):
+    def attempt(spec, lines, font, background, original_background, style, layers=None):
         mode = failures.get(style["style_id"])
         if mode == "layout":
             raise SystemExit("layout does not fit")
@@ -97,6 +97,8 @@ def test_copied_renderer_without_rotation_source_reports_the_missing_dependency(
     script = tmp_path / "render_cover.py"
     styles = tmp_path / "styles.json"
     shutil.copyfile(COVER_RENDERER, script)
+    for sibling in ("face_zones.py", "cover_blocks.py", "glyph_twins.py"):          # the skill's modules the renderer loads from beside itself
+        shutil.copyfile(COVER_RENDERER.parent / sibling, tmp_path / sibling)
     shutil.copyfile(REPO_TABLE, styles)
     proc = subprocess.run([sys.executable, str(script), "unused.json", "--styles", str(styles)],
                           capture_output=True, text=True)

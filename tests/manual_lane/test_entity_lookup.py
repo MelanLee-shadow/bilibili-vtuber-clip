@@ -148,7 +148,7 @@ def test_a_group_of_one_gender_is_settled_and_a_mixed_one_takes_the_mixed_glyph(
 
 
 def test_each_name_checked_is_its_own_call_and_keeps_its_own_files(tmp_path):
-    """Acceptance three names of one object were checked under one call id, and each check wrote over the
+    """Acceptance 2010-06-09: three names of one object were checked under one call id, and each check wrote over the
     prompt and answer files of the one before; cpa/ kept one.  Each check is its own call: three checks, three pairs."""
     names = ["某甲", "某乙", "某丙"]
     three = {"objects": [{"id": "n1", "class": "NAMED", "names": names, "group": "single", "needs_lookup": True}],
@@ -177,7 +177,7 @@ def test_only_a_named_person_the_model_flags_is_looked_up(tmp_path):
     assert web.asked == [] and res.texts == ["他来了"]
 
 
-# ----- a graph node that records no pronoun is looked up (admin) ----------------------------------------
+# ----- a graph node that records no pronoun is looked up (admin 2010-06-09) ----------------------------------------
 def graph_node_without_pronoun(tmp_path):
     import json
 

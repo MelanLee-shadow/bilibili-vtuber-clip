@@ -67,13 +67,13 @@ def _run(tmp_path, answers, **kw):
 
 
 def test_a_tendency_reading_does_not_overturn_a_decided_label(tmp_path):
-    # the witness (740155): all routes say the host, the engine hears two people; CPA relabelled on the third person
+    # the witness (174456): all routes say the host, the engine hears two people; CPA relabelled on the third person
     rows, asked, _ = _run(tmp_path, [{"n": 2, "speaker": G, "evidence": "无", "reason": "用第三人称评论李豆沙"},
                                      {"n": 5, "speaker": G, "evidence": "只能出自一方", "quote": "刚刚还在哭",
                                       "reason": "评论她刚才的状态"}])
     assert rows[1]["speaker_confidence"] == "低" and rows[1]["speaker"] == H     # third person: not evidence
     assert rows[4]["speaker"] == H and "没有说话人说自己" in rows[4]["speaker_cpa_refused"]
-    assert "2「这就是李豆沙」" in asked[0] and "声音证据倾向李豆沙，只有明确的内容证据才能改" in asked[0]
+    assert "2「这就是李豆沙」" in asked[0] and "声音证据按票数 2 比 0，多数判李豆沙，只有明确的内容证据才能改" in asked[0]
 
 
 def test_unsure_on_a_decided_cue_keeps_its_acoustic_label_and_on_a_tie_is_the_guest(tmp_path):
@@ -114,7 +114,7 @@ def test_a_cut_is_made_only_at_the_label_engines_switch_with_its_own_labels(tmp_
 
 def test_the_prompts_carry_the_rule_and_no_reading_aloud_heuristic():
     review = (PROMPTS / "speaker_review.md").read_text(encoding="utf-8")
-    assert "不是内容证据，不能用来推翻有倾向的声音证据" in review and "大概率不是她" not in review
+    assert "不是内容证据，不能用来推翻有多数的声音证据" in review and "大概率不是她" not in review
     for name in ("speaker_review.md", "review.md"):
         text = (PROMPTS / name).read_text(encoding="utf-8")
         assert "念题" not in text and all(k in text for k in sv.EVIDENCE_KINDS)

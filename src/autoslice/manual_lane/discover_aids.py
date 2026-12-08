@@ -1,6 +1,6 @@
 """`discover`: what helps the selection read a recording's raw recognition and its danmaku.
 
-The selection reads the whole-recording recognition before any step has corrected a name.  On the two moments
+The selection reads the whole-recording recognition before any step has corrected a name.  On 2010-05-24 the two moments
 other clippers cut and the lane did not nominate were both unreadable for that reason: the colleague 南町 stood in the
 transcript as 「难听难听」, and on 11-24 「李豆沙不需要了」 as 「理论上不需要了」.  The tables that know better were read only
 by the subtitle step.  This module gives the selection prompt three kinds of line, all from the channel's own assets:
@@ -20,9 +20,9 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
-from src.autoslice.acoustic_pinyin import text_pinyin_tokens
+from src.autoslice.text.acoustic_pinyin import text_pinyin_tokens
 from src.autoslice.profile.channel_profile import load_channel_profile
-from src.autoslice.combined_knowledge_graph import load_layers
+from src.autoslice.knowledge.combined_knowledge_graph import load_layers
 
 from . import graph_context, mishearing
 from .layout import REPO_ROOT

@@ -137,7 +137,7 @@ def _cpa_settings_of(purpose: str | None) -> tuple[str, str, int | None, str]:
 def fallback_model_of(primary_model: str) -> str:
     """The model a call `primary_model` did not answer moves to (lane_rules `cpa.fallback_models[primary]`, else
     `cpa.fallback_model`), or "" when there is none other than the primary itself.  A primary listed with "" has no
-    fallback.  Never a dearer model (维护者), but Sol for Neon and, for Hydrogen's non-listening uses, Sol:
+    fallback.  Never a dearer model (维护者 2010-06-09), but Sol for Neon and, for Hydrogen's non-listening uses, Sol:
     listening never asks this (it keeps Hydrogen and goes 待听)."""
     try:
         cpa_sec = rules("cpa")
@@ -408,7 +408,7 @@ def _ask_cpa(ctx: Ctx, call_id: str, prompt_text: str, *, run: int = 0, purpose:
     A call that failed at the provider (rc != 0) is not asked again on the same model here: the adapter's own tries
     already walked that model's channels (Antigravity -> CPA).  Any such failure -- a definite quota refusal, an empty
     or filtered answer, a cut one, a timeout -- then moves the call to the purpose's fallback model (fallback_model_of),
-    which walks its channels again; only when both fail does the call fail (REQUIREMENTS §8/§3, 1493180).
+    which walks its channels again; only when both fail does the call fail (REQUIREMENTS §8/§3, 2010-06-07 1493180).
     Whole answers outside the caller's contract are answers, not failures to answer: they stay on the model
     (_outside_contract).  What the model spent before the fallback stays in rejected_answers under its name.
     """
@@ -507,7 +507,7 @@ def ask_json(ctx: Ctx, call_id: str, prompt_text: str, *, purpose: str, problem:
     `goes_on` (no default: every caller says it): True when the step carries on without the answer.  The record is then
     marked `tolerated`, so a later stop of the step for a reason of its own (step 6's TITLE_NOT_ACCEPTED) is not read by
     auto_run.provider_failed as waiting for the provider: a clip stopped that way was run again every round and never
-    listed as stuck (review)."""
+    listed as stuck (review 2010-05-26)."""
     record = _ask_cpa(ctx, call_id, prompt_text, purpose=purpose, json_object=json_object,
                       accepts=lambda value: f"{shape} ({found})" if (found := problem(value)) else "")
     logged = _log(record)

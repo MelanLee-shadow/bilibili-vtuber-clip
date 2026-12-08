@@ -79,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
         pf.verify_append_only(original, candidate)
         after = review.encode_ledger(candidate)   # the committed spelling (field order): an append never reorders old rows
         if args.apply:
-            if asset_binding_surfaces("persona_facts", repo_root=ROOT, profile_id=args.profile_id):
+            if asset_binding_surfaces("persona_facts"):
                 raise ValueError("Ledger now has binding surfaces; deployment-class change required")
             protected_inputs = [args.authority, args.raw_message,
                                 *(args.batch_dir.iterdir() if args.command == "review" else ())]

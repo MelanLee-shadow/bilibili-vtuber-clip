@@ -235,5 +235,3 @@ def _same_safe_runner_lock(path: Path, descriptor: int, opened: os.stat_result) 
         or not stat.S_ISREG(live.st_mode)
     ):
         raise QixiTransactionCoreError("runner lock identity unsafe")
-
-

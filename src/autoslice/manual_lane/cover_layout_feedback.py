@@ -12,6 +12,8 @@ from . import judge_reuse, title_authority
 from .lane_rules import rules
 from .step_io import REMOTE_TOOLS, _render
 
+GLYPH_AMBIGUOUS = "COVER_GLYPH_AMBIGUOUS"      # the skill renderer's status (glyph_twins.py): no font draws two characters of the text unlike each other
+
 
 @lru_cache(maxsize=1)
 def _capacity_tool():
@@ -456,6 +458,55 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title):
         for face in re.findall(r"face_below_floor:\s*(\d+)px", reason):
             face_soft.append((int(face), *here, paid, bool(intent.get("accept_soft"))))
 
+    def accept(attempt, measured, answer, call):
+        """The writer's answer as the new cover text, checked and judged as every rewrite is: (new lines, canon note, the cover
+        judge's verdict, the reasons it fails, the outcome that ends the step or None)."""
+        new = _cover_words(ctx, track, names, [cover_line(value) for value in answer["cover_lines"]])
+        new, canon_note = writing_canon.settle_cover(ctx, new, cpa_calls, call_id=f"writing-canon-cover-{call}-{attempt}")
+        new = _cover_words(ctx, track, names, new)
+        shape = rewrite_problem(measured, new, lines, answer.get("column_rows"))
+        why = ([shape] if shape else []) + cover_text_problems(ctx, new, subtitles)
+        judged = None if why else title_judge(ctx, f"title-judge-cover-{call}-{attempt}", numbered, title, new, cpa_calls, writing=False,
+                                              exaggeration_support=support)
+        if isinstance(judged, StepOutcome):
+            return new, canon_note, None, why, judged
+        if judged:
+            why.extend(judged["cover"]["fail_reasons"])
+            if judged["cover"]["overall"] != "PASS" and not why:
+                why.append("封面字未通过事实判官")
+        return new, canon_note, judged and judged["cover"], why, None
+
+    def finish(cover):
+        """A cover that is made.  When the renderer reports that no font draws two characters of its text unlike each other
+        (render.json glyph, COVER_GLYPH_AMBIGUOUS), the writer is told the reason once, by the same mend as a layout refusal; the
+        cover that is drawn stays whatever comes of it: this never stops the clip."""
+        nonlocal lines, accepted_judge
+        glyph = getattr(cover, "glyph", None) or {}
+        template = current(intent)
+        if glyph.get("status") == GLYPH_AMBIGUOUS and template and not intent.get("glyph_told") and budget.left() > 0:
+            intent["glyph_told"] = True
+            attempt = budget.spend()
+            answer, invalid, unavailable = mend(ctx, f"cover-glyph-mend-{attempt}", title=title, base=lines, context=numbered,
+                                                 reasons=[glyph["reason"]], template=template, table=intent["table"], cpa_calls=cpa_calls)
+            new, why, outcome = None, invalid, None
+            if not (unavailable or invalid):
+                new, canon_note, judged, why, outcome = accept(attempt, capacity(template, intent["table"]), answer, "glyph")
+            if new is None or why or outcome:
+                process.append(f"封面字字形相同的提示（{glyph['reason']}）：改写没有成（{'；'.join(why) or '写手不可用'}），保留已出的封面")
+            else:
+                before = (lines, accepted_judge, intent.get("column_rows"))
+                process.extend([canon_note, f"封面字字形相同，第 {attempt} 次改写：{rewrite_diff(lines, new)}"])
+                lines, accepted_judge, intent["column_rows"] = new, judged, answer.get("column_rows")
+                again = render(lines)
+                cpa_calls.extend(again.cpa)
+                process.extend(again.process)
+                if again.ok:
+                    cover = again
+                else:
+                    lines, accepted_judge, intent["column_rows"] = before
+                    process.append(f"改写后的封面字出图失败（{again.note or again.reason}），保留已出的封面")
+        return save_receipt() or cover, lines
+
     if intent.get("fresh_count") == 0 and intent["templates"]:
         process.append("第一档为空：没有适用且未近期使用的构图，从第二档开始")
     while template := current(intent):
@@ -465,7 +516,7 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title):
         if tier == 2:
             process.append(f"构图 {template['template_id']}（第二档）：" + ("通过" if cover.ok else (cover.note or cover.reason)))
         if cover.ok:
-            return save_receipt() or cover, lines
+            return finish(cover)
         if cover.reason not in retry_reasons:
             return cover, lines
         reason = cover.note or cover.reason
@@ -486,7 +537,7 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title):
             cpa_calls.extend(cover.cpa)
             process.extend(cover.process)
             if cover.ok:
-                return save_receipt() or cover, lines
+                return finish(cover)
             if cover.reason not in retry_reasons:
                 return cover, lines
             reason = cover.note or cover.reason
@@ -510,32 +561,22 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title):
                 reason += "；改写未通过：" + "；".join(invalid)
                 process.append(f"构图 {template['template_id']} 第 {attempt} 次改写未通过：{'；'.join(invalid)}")
                 continue
-            new = _cover_words(ctx, track, names, [cover_line(value) for value in answer["cover_lines"]])
-            new, canon_note = writing_canon.settle_cover(ctx, new, cpa_calls, call_id=f"writing-canon-cover-layout-{attempt}")
-            new = _cover_words(ctx, track, names, new)
-            shape = rewrite_problem(measured, new, lines, answer.get("column_rows"))
-            why = ([shape] if shape else []) + cover_text_problems(ctx, new, subtitles)
-            judged = None if why else title_judge(ctx, f"title-judge-cover-layout-{attempt}", numbered, title, new, cpa_calls, writing=False,
-                                                     exaggeration_support=support)
-            if isinstance(judged, StepOutcome):
-                return CoverRenderResult(False, reason=judged.reason, note=judged.note), lines
-            if judged:
-                why.extend(judged["cover"]["fail_reasons"])
-                if judged["cover"]["overall"] != "PASS" and not why:
-                    why.append("封面字未通过事实判官")
+            new, canon_note, judged, why, outcome = accept(attempt, measured, answer, "layout")
+            if outcome:
+                return CoverRenderResult(False, reason=outcome.reason, note=outcome.note), lines
             if why:
                 reason += "；改写未通过：" + "；".join(why)
                 process.append(f"构图 {template['template_id']} 第 {attempt} 次改写未通过：{'；'.join(why)}")
                 continue
             process.extend([canon_note, f"构图 {template['template_id']} 第 {attempt} 次改写：{rewrite_diff(lines, new)}"])
             lines = new
-            accepted_judge = judged["cover"]
+            accepted_judge = judged
             intent["column_rows"] = answer.get("column_rows")
             cover = render(lines)
             cpa_calls.extend(cover.cpa)
             process.extend(cover.process)
             if cover.ok:
-                return save_receipt() or cover, lines
+                return finish(cover)
             if cover.reason not in retry_reasons:
                 return cover, lines
             reason = cover.note or cover.reason
@@ -563,7 +604,7 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title):
         cpa_calls.extend(cover.cpa)
         process.extend(cover.process)
         if cover.ok:
-            return save_receipt() or cover, lines
+            return finish(cover)
         if cover.reason not in retry_reasons:
             return cover, lines                 # not the layout (an unreadable thumbnail, a failed call): as in the loop
         reason = cover.note or cover.reason
@@ -573,7 +614,7 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title):
     rewritten = lines                           # keep a successfully shortened text when the face search reaches AI
     if cover := paid_last(ctx, render, lines, cpa_calls, process, failures, remember_soft=remember_soft):
         if cover.ok:
-            return save_receipt() or cover, lines
+            return finish(cover)
         if not face_soft:
             return cover, lines
         process.append(f"第三档未完成（{cover.reason}：{cover.note}）；保留原因，继续已存在的小脸软候选")
@@ -592,7 +633,7 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title):
         cpa_calls.extend(cover.cpa)
         process.extend(cover.process)
         if cover.ok:
-            return save_receipt() or cover, lines
+            return finish(cover)
         if cover.reason not in retry_reasons:
             return cover, lines
         failures.append(f"{template['template_id']} 小脸候选复渲失败：{cover.note or cover.reason}")

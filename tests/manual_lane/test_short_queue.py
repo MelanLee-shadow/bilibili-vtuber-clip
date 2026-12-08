@@ -26,7 +26,7 @@ def _clip(task: Path, cid: str, *, segment: str, start_ms: int, end_ms: int, dra
              "core_draws": label, **({"seat_reason": "OWNER_MARK", "owner_mark": True} if mark
                                      else {"seat_reason": "MUST_CUT", "must_cut": list(draws)})}
     sel.write_text(json.dumps({"input_pool": [entry]}, ensure_ascii=False), encoding="utf-8")
-    clip = {"cid": cid, "recording_date": "2026-11-25", "source_name": f"{segment}.flv", "start_ms": start_ms,
+    clip = {"cid": cid, "recording_date": "2010-05-27", "source_name": f"{segment}.flv", "start_ms": start_ms,
             "end_ms": end_ms, "start_cue": 1, "end_cue": 9, "hook": "h", "mac_bcut_srt": "/x", "remote_dir": "/r",
             "selection_file": str(sel)}
     state = ClipState.create(task / "state" / f"{cid}.json", clip=clip, session=SESSION)
@@ -52,7 +52,7 @@ def _clip(task: Path, cid: str, *, segment: str, start_ms: int, end_ms: int, dra
 
 
 def _queue(task, day, build, *, final=True):
-    return short_queue.day_queue(task, "2026-11-25", day, final=final, build=build, adapters=None)
+    return short_queue.day_queue(task, "2010-05-27", day, final=final, build=build, adapters=None)
 
 
 class Builder:
@@ -137,7 +137,7 @@ def test_a_pair_too_short_collab_pieces_and_a_mark_without_a_draw_stay_queued_wi
 def test_a_must_cut_seat_is_grouped_by_the_draws_it_was_seated_for(tmp_path):
     # 11-23: seated MUST_CUT ["collab"] under the 11-17 labels (no story/role); read again under today's asset they are
     # not must-cut at all.  The seat says why it is a must-cut clip: collab, not a theme -> NOT_A_THEME, not NO_THEME
-    old = {"version": "2026-11-17", "draws": ["collab"], "why": ""}
+    old = {"version": "2010-05-17", "draws": ["collab"], "why": ""}
     day = {"built": [_clip(tmp_path, f"c{i}", segment=f"r_2{i}", start_ms=0, end_ms=45_000, draws=("collab",), label=old)
                      for i in (1, 2, 3)]}
     record = _queue(tmp_path, day, Builder())

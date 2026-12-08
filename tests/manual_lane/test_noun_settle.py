@@ -285,7 +285,7 @@ def test_step3_settles_nouns_between_the_pronouns_and_the_writing_table(monkeypa
     assert order == ["pronouns", "nouns", "table"]
 
 
-# ----- administrator, point 1: what can settle a spelling alone and what only corroborates --------------------
+# ----- administrator 2010-06-09, point 1: what can settle a spelling alone and what only corroborates --------------------
 def put_json(ctx, rel, doc):
     path = ctx.clip_dir / rel
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -348,7 +348,7 @@ def test_an_open_noun_blocks_only_when_it_affects_the_meaning(tmp_path):
 def test_a_noun_that_fits_two_objects_affects_the_meaning_by_the_code_itself_and_an_unknown_one_as_declared(tmp_path):
     """Two graph objects for one spelling is the code's own finding: it blocks whatever the asker declared.  A name nobody
     could identify is not: whether the sentence's object stays open is what its asker declared (noun measurement
-    ; test_noun_settle_measurement_1206 holds the witnesses)."""
+    2010-06-10; test_noun_settle_measurement_1206 holds the witnesses)."""
     rows = ["李默来了"]
     graph = graph_of(tmp_path / "g", {"d": "李默"}, {"d": "李默默", "a": ["李默"], "status": "candidate"})
     ctx, _ = make(tmp_path / "two", rows, answers(n001={"answer": "name", "name": "李默"}), doubts=[ask_row(rows[0], "李默", affects=False)])

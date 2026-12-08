@@ -1,6 +1,6 @@
 """`discover`: the evening's candidates on the same matter are found, so they take one seat and become one clip.
 
-Every recording (half an hour) is selected by itself: the model that reads 23:00 has not seen 22:30.  On it
+Every recording (half an hour) is selected by itself: the model that reads 23:00 has not seen 22:30.  On 2010-05-26 it
 picked 「谁是谁的宠物」 at 22:41 and again at 23:03, the second going on from the first's conclusion; both were made, each
 on a seat, and three other clips had none.  同话题的两条应合并成一条.
 

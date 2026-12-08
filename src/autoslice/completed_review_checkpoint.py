@@ -2,20 +2,18 @@
 
 from __future__ import annotations
 
+from src.autoslice.completed_review_recycle import mark_used
 from src.autoslice.evidence_identity import file_sha256 as _evidence_file_sha256
 import hashlib
 import json
 import os
-import re
 import shlex
 import stat
 import uuid
-from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, is_dataclass
 from contextvars import ContextVar
 from pathlib import Path
-from threading import RLock
 from urllib.parse import urlsplit
 
 from src.autoslice.qixi_transaction_core import (
@@ -30,65 +28,6 @@ SCHEMA = "completed-review-response.v1"
 RULING_POLICY = "original-answer-reuse.v1"
 _active_response = ContextVar("completed_review_response", default=False)
 _owner_context = ContextVar('ruling_owner_context', default=None)
-
-# Discovery hints, never observations or authorization. Keep only small hashes,
-# not old prompts/material graphs. Every use follows a fresh safe byte snapshot;
-# matching candidates still take the ordinary decode and strict load path.
-_legacy_hints = OrderedDict()
-_legacy_hints_lock = RLock()
-_legacy_hint_locks = tuple(RLock() for _ in range(32))
-_LEGACY_HINT_LIMIT = 4096
-
-
-def _legacy_stage_may_match(payload: bytes, stage: object) -> bool:
-    """Cheap necessary condition, never evidence that an observation matches.
-
-    Escaped Unicode can spell either the key or its value in another way, so
-    those records take the full reader. For plain ASCII stage names, JSON's
-    other escapes cannot encode their letters. A nested matching key is only
-    a false positive and still receives the full semantic comparison.
-    """
-    if (b'review-evidence-reference.v1' in payload
-            or not isinstance(stage, str) or re.fullmatch(r'[A-Za-z0-9_-]+', stage) is None
-            or b'\\u' in payload):
-        return True
-    pattern = rb'"stage"[ \t\r\n]*:[ \t\r\n]*"' + stage.encode('ascii') + b'"'
-    return re.search(pattern, payload) is not None
-
-
-def _semantic_hint(value, _memo=None):
-    """A necessary condition for Python's semantic equality, not a cache key.
-
-    JSON spelling is not that relation: 1, 1.0 and True compare equal in old
-    bindings. Python scalar hashes preserve it; unordered object keys and
-    ordered arrays follow the same equality. Collisions only cause more work.
-    """
-    if _memo is None:
-        _memo = {}
-    if isinstance(value, (Mapping, list, tuple)):
-        identity = id(value)
-        if identity in _memo:
-            return _memo[identity]
-        if isinstance(value, Mapping):
-            result = hash(frozenset((key, _semantic_hint(item, _memo)) for key, item in value.items()))
-        else:
-            result = hash(tuple(_semantic_hint(item, _memo) for item in value))
-        _memo[identity] = result
-        return result
-    return hash(value)
-
-
-def _remember_legacy_hint(key, semantic):
-    try:
-        hint = _semantic_hint(semantic)
-    except (TypeError, ValueError, RecursionError):
-        # An optional hint must not add a new restriction on an old binding.
-        return
-    with _legacy_hints_lock:
-        _legacy_hints[key] = hint
-        _legacy_hints.move_to_end(key)
-        while len(_legacy_hints) > _LEGACY_HINT_LIMIT:
-            _legacy_hints.popitem(last=False)
 
 
 def ruling_cache_allowed() -> bool:
@@ -481,7 +420,7 @@ class CompletedReviewCheckpoint:
         }
         return cls(Path(raw_root), binding, prompt)
 
-    def load(self, *, bound_only: bool = False) -> str | None:
+    def load(self) -> str | None:
         owner = _owner_context.get()
         if owner and str(self.directory) in owner['volatile']:
             self.raw = cached_completion(owner['volatile'][str(self.directory)],
@@ -491,10 +430,11 @@ class CompletedReviewCheckpoint:
         redirected = self._requested_response()
         if redirected is not None:
             checkpoint, expected = redirected
-            raw = checkpoint.load(bound_only=bound_only)
+            raw = checkpoint.load()
             if raw is None or _sha(raw.encode()) != expected:
                 raise CompletedReviewCheckpointError('COMPLETED_REVIEW_REQUEST_RESPONSE_DRIFT')
             self.original_prompt = checkpoint.original_prompt
+            mark_used(self.root / 'requested-model-responses' / self.directory.name)
             self.raw, self.hit = raw, True
             return raw
         try:
@@ -503,9 +443,6 @@ class CompletedReviewCheckpoint:
                 if (_directory(candidate, create=False)
                         and [*candidate.glob('*.json'), *candidate.glob('.*.tmp')]):
                     directories.append(candidate)
-            migrated = None if bound_only else self._legacy_material_directory(exclude=directories)
-            if migrated is not None:
-                directories.append(migrated)
             if not directories:
                 return None
             if len(directories) > 1:
@@ -560,6 +497,7 @@ class CompletedReviewCheckpoint:
                     raise CompletedReviewCheckpointError('COMPLETED_REVIEW_BINDING_DRIFT')
             self.original_prompt = original_prompt
             self.hit = True
+            mark_used(directory)
             from .cpa_runtime import record_cpa_event
             record_cpa_event('cache_hit',{'kind':'completed_review','stage':self._binding_view().get('stage')})
             return self.raw
@@ -626,138 +564,6 @@ class CompletedReviewCheckpoint:
                  if answered != self._binding_view().get('provider', {}).get('routing', {}) else None)
         root = self.root / 'dispatch-observations' / scope if scope is not None else self.root
         return type(self)(root, self._answer_binding(answered), self.prompt)
-
-    def recover_request_response(self, completion_sha256: str) -> str | None:
-        """Recover legacy physical redirects using the bound dispatch ledger.
-
-        Only H104's validated COMPLETED event supplies the response digest.
-        A matching hash alone is insufficient: the original physical input,
-        logical owner, contract, prompt, and answering identity must all bind.
-        This scan is needed only for old responses stored before redirects had
-        their own receipt; successful recovery writes that ordinary receipt.
-        """
-        if self._binding_view().get('stage') != 'cpa-text-physical':
-            raise CompletedReviewCheckpointError('COMPLETED_REVIEW_PHYSICAL_OWNER_REQUIRED')
-        matches = {}
-        if not _directory(self.root, create=False):
-            return None
-        for directory in self.root.iterdir():
-            if len(directory.name) != 64 or any(c not in '0123456789abcdef' for c in directory.name):
-                continue
-            if not _directory(directory, create=False):
-                continue
-            for path in [*directory.glob('*.json'), *directory.glob('.*.tmp')]:
-                snapshot = stable_regular_snapshot(path, label='physical response recovery')
-                if snapshot is None:
-                    continue
-                try:
-                    from .review_evidence_store import expand, evidence_store_root
-                    value = expand(json.loads(snapshot.payload),
-                                   store_root=evidence_store_root(directory), _shared=True)
-                except (ValueError, UnicodeError):
-                    continue
-                if not isinstance(value, dict) or value.get('response_sha256') != completion_sha256:
-                    continue
-                binding = value.get('binding')
-                if not isinstance(binding, dict) or value.get('request') != self.prompt:
-                    continue
-                answered = binding.get('provider', {}).get('routing', {})
-                expected = self._answer_binding(answered)
-                if binding != expected:
-                    continue
-                original = type(self)(self.root, binding, self.prompt)
-                raw = original.load()
-                if raw is not None and _sha(raw.encode()) == completion_sha256:
-                    matches[_sha(_canonical(binding))] = raw
-        if not matches:
-            return None
-        if len(matches) != 1:
-            raise CompletedReviewCheckpointError('COMPLETED_REVIEW_AMBIGUOUS')
-        self.raw = next(iter(matches.values()))
-        self.save()
-        return self.load()
-
-    def _legacy_material_directory(self, *, exclude=()):
-        """Read old byte-keyed entries when an evidence bag merely reordered.
-
-        No caller registration/migration write is needed. Candidate observations
-        retain their original bytes and are rechecked by load(); ambiguity is
-        never resolved by picking a convenient answer or asking again.
-        """
-        # Only the documented producer bags need old-key discovery. Ordinary
-        # byte-identical old entries use legacy_directory above; never scan a
-        # growing response store for unrelated brand-new questions.
-        if 'finding_materials' in self.semantic_binding:
-            # v2 has never used a prompt-derived directory. A cache miss is a
-            # direct lookup, not a scan through every unrelated old question.
-            return None
-        from .prompt_materials import prompt_material_view, has_material_bag
-        if (not any(has_material_bag(block) for block in prompt_material_view(self.prompt))
-                or not _directory(self.root, create=False)):
-            return None
-        from .prompt_materials import canonical_materials, prompt_material_sha256
-        from .finding_context import materials_for_model
-        try:
-            requested_hint = _semantic_hint(self.semantic_binding)
-        except (TypeError, ValueError, RecursionError):
-            requested_hint = None
-        matches = []
-        for directory in sorted(self.root.iterdir()):
-            if directory in exclude:
-                continue
-            if len(directory.name) != 64 or any(c not in '0123456789abcdef' for c in directory.name):
-                continue
-            try:
-                valid_directory = _directory(directory, create=False)
-            except (OSError, CompletedReviewCheckpointError, QixiTransactionCoreError):
-                # Not one of this question's known locations. No readable
-                # binding here can nominate it; direct bound paths stay strict.
-                continue
-            if not valid_directory:
-                continue
-            for path in [*directory.glob('*.json'), *directory.glob('.*.tmp')]:
-                try:
-                    snapshot = stable_regular_snapshot(path, label='legacy completed review')
-                except (OSError, QixiTransactionCoreError, ValueError, UnicodeError):
-                    # A partial record has no established question binding.
-                    # If another complete record nominates this directory,
-                    # load() rechecks EVERY sibling strictly, including this one.
-                    continue
-                if snapshot is None:
-                    continue
-                if not _legacy_stage_may_match(snapshot.payload, self.semantic_binding.get('stage')):
-                    continue
-                key = (snapshot.sha256, _request_material_binding, _semantic_binding,
-                       canonical_materials, prompt_material_sha256, materials_for_model)
-                # Stripe the expensive cold work as well: simultaneous readers
-                # of the same verified bytes need only build one exclusion hint.
-                with _legacy_hint_locks[hash(key) % len(_legacy_hint_locks)]:
-                    with _legacy_hints_lock:
-                        hint = _legacy_hints.get(key)
-                        if hint is not None:
-                            _legacy_hints.move_to_end(key)
-                    if requested_hint is not None and hint is not None and hint != requested_hint:
-                        continue
-                    try:
-                        from .review_evidence_store import expand, evidence_store_root
-                        value = expand(json.loads(snapshot.payload),
-                                       store_root=evidence_store_root(directory), _shared=True)
-                    except (ValueError, UnicodeError):
-                        continue
-                    binding = value.get('binding') if isinstance(value, Mapping) else None
-                    prompt = value.get('request') if isinstance(value, Mapping) else None
-                    if not isinstance(binding, Mapping) or not isinstance(prompt, str):
-                        continue
-                    # Keep the original normalizer exception boundary. Failed
-                    # or incomplete records do not acquire reusable hints.
-                    semantic = _request_material_binding(binding, prompt)
-                    _remember_legacy_hint(key, semantic)
-                if _semantic_equal(semantic, self.semantic_binding):
-                    matches.append(directory)
-                    break
-        if len(matches) > 1:
-            raise CompletedReviewCheckpointError('COMPLETED_REVIEW_AMBIGUOUS')
-        return matches[0] if matches else None
 
     def response(self, llm_call: Callable[[str], str], *, preserve_raw: bool = True) -> str:
         from .transcription_stage_cache import _locked

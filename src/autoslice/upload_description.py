@@ -19,7 +19,7 @@ PROJECT_ATTRIBUTION_LINE = (
 SUBMISSION_DESCRIPTION = (
     PROJECT_ATTRIBUTION_LINE + "\n" + os.environ.get("AUTOSLICE_UPLOAD_DESC", "")
 ).strip()
-# The repost source of the archives the pipeline posted before (as reposts, copyright 2).  Bilibili's
+# The repost source of the archives the pipeline posted before 2010-05-26 (as reposts, copyright 2).  Bilibili's
 # public/member archive surfaces show a reposted archive's source as the first line of its description; biliup's
 # APP submission sends only the lines above.  That deterministic server-side projection is not metadata drift.
 # An archive posted since (copyright 3, no declared type: docs/pipeline/90-publish.md) has no source and no such

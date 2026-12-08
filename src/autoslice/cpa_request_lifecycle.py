@@ -614,10 +614,6 @@ class TextRequest:
                 if completed and completed != {hashlib.sha256(raw.encode()).hexdigest()}:
                     refuse('CPA_TEXT_COMPLETION_BINDING_DRIFT')
                 return owned(raw) if completed else raw
-            if len(completed) == 1 and ruling_cache_allowed():
-                raw = checkpoint.recover_request_response(next(iter(completed)))
-                if raw is not None:
-                    return owned(raw)
             if not completed and ruling_cache_allowed():
                 equivalent = find_equivalent_completion(self, checkpoint, physical, prompt)
                 if equivalent is not None:
@@ -935,7 +931,7 @@ def find_equivalent_completion(
         original_checkpoint = type(checkpoint)(checkpoint.root, {
             **checkpoint.binding, 'inputs': original,
         }, known_prompt or prompt)
-        raw = original_checkpoint.load(bound_only=True)
+        raw = original_checkpoint.load()
         if raw is None:
             unresolved = True
             continue

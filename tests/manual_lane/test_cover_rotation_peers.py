@@ -144,7 +144,7 @@ class LocalRemote(FakeRemote):
 
 
 def _clip_ctx(task: Path, cid: str, remote, cpa, n_cues: int) -> Ctx:
-    clip = {"cid": cid, "recording_date": "2026-10-24", "source_name": "src.flv", "start_ms": 0, "end_ms": 80_000,
+    clip = {"cid": cid, "recording_date": "2010-04-05", "source_name": "src.flv", "start_ms": 0, "end_ms": 80_000,
             "start_cue": 1, "end_cue": n_cues, "hook": "测试", "mac_bcut_srt": "", "remote_dir": str(task / "remote" / cid)}
     state = ClipState.create(task / "state" / f"{cid}.json", clip=clip, session=SESSION)
     state.save()
@@ -609,20 +609,20 @@ def test_screenshot_protects_faces_instead_of_the_whole_guest_body(monkeypatch):
 
 def test_the_ledger_decides_who_is_equal_for_a_recording_it_lists(tmp_path, monkeypatch):
     ctx = _rows_ctx(tmp_path)
-    ctx.state.data["clip"]["source_name"] = "22966160_24160221-72-56-41.flv"     # listed: CONFIRMED live collaboration
+    ctx.state.data["clip"]["source_name"] = "22966160_20100405-17-21-48.flv"     # listed: CONFIRMED live collaboration
     peers = si.cover_peers(ctx)
     assert peers["peers"] is True and peers["source"].startswith(
-        "session_relation_ledger:24160221-lidousha-girimi-live-collaboration:CONFIRMED")
+        "session_relation_ledger:20100405-lidousha-girimi-live-collaboration:CONFIRMED")
     # another collaboration the ledger lists (07-22, 南町), not used to build the fix: the same reader decides it
     other = _rows_ctx(tmp_path / "other", participants=[["李豆沙"], ["南町"]])
-    other.session["recording_date"] = "2026-07-22"
-    other.state.data["clip"].update(recording_date="2026-07-22", source_name="22966160_24080212-73-05-11.mp4")
+    other.session["recording_date"] = "2009-12-03"
+    other.state.data["clip"].update(recording_date="2009-12-03", source_name="22966160_20091203-17-24-49.mp4")
     assert si.cover_peers(other) == {"peers": True, "names": ["李豆沙", "南町"], "source":
-                                     "session_relation_ledger:24080212-lidousha-nancho-live-collaboration:CONFIRMED"}
+                                     "session_relation_ledger:20091203-lidousha-nancho-live-collaboration:CONFIRMED"}
     import src.autoslice.session_relation_authority as sra
 
-    claimed = dict(sra.resolve_session_relation(ledger_path=si_ledger(), date="2026-10-24",
-                                                recording_path="22966160_24160221-72-56-41.flv"), state="CLAIMED")
+    claimed = dict(sra.resolve_session_relation(ledger_path=si_ledger(), date="2010-04-05",
+                                                recording_path="22966160_20100405-17-21-48.flv"), state="CLAIMED")
     monkeypatch.setattr(sra, "resolve_session_relation", lambda **kw: claimed)
     assert si.cover_peers(ctx)["peers"] is False                                    # an unconfirmed relation is not
 
@@ -649,7 +649,7 @@ def test_the_lane_pins_no_style_and_sends_the_rotation_inputs(tmp_path):
         earlier = tmp_path / "clip" / "clips" / f"older{n}" / "title"
         earlier.mkdir(parents=True)
         earlier.joinpath("candidates.json").write_text(json.dumps({"cover_route": {
-            "method": "skill.candidates", "at": f"2026-11-02T00:0{n}:00Z", "recording_date": "2026-10-24",
+            "method": "skill.candidates", "at": f"2010-04-14T00:0{n}:00Z", "recording_date": "2010-04-05",
             "chosen": {"route": "cutout", "style_id": style, "host_side": "right"}}}), encoding="utf-8")
     assert si.step6_title_cover(ctx).ok
     job = json.loads(remote.files[f"{ctx.remote_dir}/cover/job.json"].decode("utf-8"))
@@ -680,7 +680,7 @@ def test_lane_copies_rotation_and_remote_renderer_consumes_actual_history(tmp_pa
         title = tmp_path / "clips" / f"old{n}" / "title"
         title.mkdir(parents=True)
         (title / "candidates.json").write_text(json.dumps({"cover_route": {
-            "method": "skill.candidates", "at": f"2026-11-02T00:0{n}:00Z", "recording_date": "2026-07-22",
+            "method": "skill.candidates", "at": f"2010-04-14T00:0{n}:00Z", "recording_date": "2009-12-03",
             "chosen": {"route": "cutout", "style_id": style, "host_side": "right"}}}), encoding="utf-8")
 
     out = si.step6_title_cover(ctx)
@@ -721,7 +721,7 @@ def _session_ctx(tmp_path, earlier=(), rows=None):
         d = tmp_path / "clip" / "clips" / f"older{n}" / "title"
         d.mkdir(parents=True)
         d.joinpath("candidates.json").write_text(json.dumps({"cover_route": {
-            "method": "skill.candidates", "at": f"2026-11-02T00:0{n}:00Z", "recording_date": date,
+            "method": "skill.candidates", "at": f"2010-04-14T00:0{n}:00Z", "recording_date": date,
             "chosen": dict({"style_id": "s4-orange-red-tm3-r70-dark", "host_side": "right"}, **chosen)}}),
             encoding="utf-8")
     return ctx, remote
@@ -734,7 +734,7 @@ GOOD_SHOT = [("screenshot", cover_verdict()), ("ai_sticker", cover_verdict())]
 def test_a_free_candidate_that_repeats_this_sessions_look_is_still_taken_without_drawing_a_picture(tmp_path):
     """70-cover 同场创新 orders the candidates of a stage (a repeat ranks behind one that does not repeat); it does not send a
     passing free candidate to the generated stage (U138: 不合格才出1张AI图).  The text style still rotates."""
-    ctx, remote = _session_ctx(tmp_path, earlier=[("2026-10-24", SAME_LOOK)], rows=GOOD_SHOT)
+    ctx, remote = _session_ctx(tmp_path, earlier=[("2010-04-05", SAME_LOOK)], rows=GOOD_SHOT)
     out = si.step6_title_cover(ctx)
     assert out.ok, out.note
     route = json.loads((ctx.clip_dir / "title/candidates.json").read_text(encoding="utf-8"))["cover_route"]
@@ -751,7 +751,7 @@ def test_a_free_candidate_that_repeats_this_sessions_look_is_still_taken_without
 
 
 def test_the_first_cover_of_a_session_and_another_sessions_look_keep_the_free_candidate(tmp_path):
-    for n, earlier in enumerate(([], [("2026-07-22", SAME_LOOK)], [("2026-10-24", {"route": "cutout"})])):
+    for n, earlier in enumerate(([], [("2009-12-03", SAME_LOOK)], [("2010-04-05", {"route": "cutout"})])):
         ctx, remote = _session_ctx(tmp_path / str(n), earlier=earlier, rows=GOOD_SHOT)
         out = si.step6_title_cover(ctx)
         assert out.ok, out.note

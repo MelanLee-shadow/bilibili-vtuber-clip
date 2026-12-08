@@ -4,7 +4,7 @@
   file `ops/recording/oci3-recording-topology.json` is the one place that names the root; docs/pipeline/10-source-recording.md).
   Only root can read it, so every listing, copy and read of a recording runs as root through `adapters.root_script`
   (`source_read` for the recording itself) and what it writes is handed back to the lane's user.
-- the day: a broadcast day D runs from D 04:00 to D+1 04:00 Beijing time (维护者, U429), and a recording
+- the day: a broadcast day D runs from D 04:00 to D+1 04:00 Beijing time (维护者 2010-05-19, U429), and a recording
   belongs to the day its stream started; `broadcast_days` is the one definition (selection, reclaim and the reclaimed-day
   skip all read the ledger days it makes).  The recorder's own directories are calendar days, so a day is read from the
   directories before, of and after it.
@@ -79,6 +79,14 @@ class Prepared(TypedDict):
     beat_duration_ms: NotRequired[int]
 
 
+# the provenance file a rescued recording (replay_rescue*.py) is landed with, beside its video, and what each says it was rescued from
+REPLAY_SUFFIX, COPY_SUFFIX = ".replay-provenance.json", ".copy-provenance.json"
+RESCUE_SUFFIXES = {REPLAY_SUFFIX: "replay", COPY_SUFFIX: "copy"}
+# what the spool mover leaves beside a rescued video once it has judged (Mover.may_leave) that every file of it is safe on 115 (and 123): the
+# lane removes its own copy of a rescued recording only where this is (ops/recording/recording_rescued_archive.py)
+RECEIPT_SUFFIX = ".archive-receipt.json"
+
+
 @dataclass(frozen=True)
 class Segment:
     """One recording file of a day, as the media host lists it."""
@@ -89,6 +97,7 @@ class Segment:
     xml_size: int | None        # None: no same-name XML
     xml_mtime: str | None
     stub: bool
+    rescued: str = ""           # "replay" / "copy": a recording this lane made from the official replay / another recorder's copy (its provenance file is beside it)
 
     @property
     def name(self) -> str:
@@ -170,7 +179,7 @@ def started_at(name: str) -> float:
 def stream_starts(recordings: Mapping[str, tuple[float, float]]) -> dict[str, float]:
     """Stream start for each (filename start, latest write) pair.  A recording ends no later than `recording_cut_minutes`
     after it started (the recorder cuts a file then); a later write time is not the recorder's (the cloud archive keeps
-    its upload time, and a danmaku file there was rewritten a day later:, 11-15's stream took in 11-16's)."""
+    its upload time, and a danmaku file there was rewritten a day later: 2010-06-03, 11-15's stream took in 11-16's)."""
     cfg = rules("discover")
     gap = float(cfg["stream_gap_minutes"]) * 60
     cut = float(cfg["recording_cut_minutes"]) * 60
@@ -196,7 +205,7 @@ def broadcast_date(start: float) -> str:
 
 
 def broadcast_days(recordings: Mapping[str, tuple[float, float]]) -> dict[str, str]:
-    """The broadcast day of each recording (stem -> (started, last written), epoch seconds).  维护者 (U429): a
+    """The broadcast day of each recording (stem -> (started, last written), epoch seconds).  维护者 2010-05-19 (U429): a
     stream started before 04:00 Beijing belongs to the day before, one started at or after 04:00 to that day.  A
     recording that starts within `stream_gap_minutes` of the previous one's last write continues its stream (the recorder
     cuts a stream into 30-minute files; a recording's last write counts at most `recording_cut_minutes` after its
@@ -251,12 +260,30 @@ def copy_direct(remote: Remote, done: Sequence[str] = ()) -> dict[str, str] | No
             f"if [ -f \"$mark\" ] && [ \"$(cat \"$mark\")\" != host ]; then continue; fi; "
             f"rsync -a --partial --chmod=Du+rwx,Fu+rw {source}\"$d\" {shlex.quote(room + '/')} || exit 22; echo host > \"$mark\"; done\n")
     body = (f"mkdir -p {shlex.quote(room)} || exit 20\n" + (fetch if host else "days=\n") +
+            # an old day is removed from the direct directory unless it holds a piece this lane made itself (a rescued recording: its
+            # provenance file beside it) that the archive does not hold whole - the video, its danmaku and the provenance, each under the
+            # same name and with the same size - or that the spool mover has not released (its receipt): no other copy, the day is kept and reported.  A provenance with no video
+            # beside it is what a landing killed half way left: nothing to archive, so the day goes, and says so once
+            f"same() {{ [ -f \"$1\" ] && [ -f \"$2\" ] && [ \"$(wc -c < \"$1\")\" -eq \"$(wc -c < \"$2\")\" ]; }}\n"
             f"ls {shlex.quote(room)} | grep -E '{day}' | sort | head -n -{int(cfg['direct_keep_days'])} | "
-            f"while read -r d; do rm -rf {shlex.quote(room)}/\"$d\"; done\n"
+            f"while read -r d; do keep=0; orphans=; here={shlex.quote(room)}/\"$d\"; there={shlex.quote(archive_room())}/\"$d\"; "
+            f"for p in \"$here\"/*{REPLAY_SUFFIX} \"$here\"/*{COPY_SUFFIX}; do "
+            f"[ -e \"$p\" ] || continue; stem=$(basename \"$p\"); stem=${{stem%{REPLAY_SUFFIX}}}; stem=${{stem%{COPY_SUFFIX}}}; "
+            f"if [ ! -e \"$here/$stem.flv\" ]; then [ -e \"$there/$stem.flv\" ] || orphans=\"$orphans $stem\"; continue; fi; "
+            f"for f in \"$stem.flv\" \"$stem.xml\" \"$(basename \"$p\")\"; do [ -e \"$here/$f\" ] && ! same \"$here/$f\" \"$there/$f\" && {{ keep=1; echo \"RESCUED_KEPT $d $f\"; }}; done; "
+            f"[ -e \"$here/$stem{RECEIPT_SUFFIX}\" ] || {{ keep=1; echo \"RESCUED_KEPT $d $stem{RECEIPT_SUFFIX}\"; }}; done; "
+            f"if [ \"$keep\" = 0 ]; then for o in $orphans; do echo \"RESCUE_ORPHAN_REMOVED $d $o\"; done; rm -rf \"$here\"; fi; done\n"
             "echo DIRECT_COPY_OK $days\n")
     result = remote.run_script(name="disc-direct-copy", body=body, timeout=7200)
     if result.rc != 0 or "DIRECT_COPY_OK" not in result.stdout:
         return {"status": "FAILED", "detail": f"rc={result.rc} {(result.stdout + result.stderr)[-300:]}"}
+    kept = [line.split(None, 1)[1] for line in result.stdout.splitlines() if line.startswith("RESCUED_KEPT ")]
+    if kept:
+        return {"status": "RESCUED_KEPT", "detail": "not removed, the archive does not hold these files of a rescued recording under the same name and size, or the spool mover has not released it (day file): " + "; ".join(kept)}
+    orphans = [line.split(None, 1)[1] for line in result.stdout.splitlines() if line.startswith("RESCUE_ORPHAN_REMOVED ")]
+    if orphans:      # said once: the day is gone with them
+        return {"status": "RESCUE_ORPHAN_REMOVED", "detail": "removed with their old day: a rescue's provenance with no video (a landing that was killed, "
+                "never completed) (day stem): " + "; ".join(orphans)}
     return {"status": "OK", "detail": result.stdout.strip().splitlines()[-1]}
 
 
@@ -316,7 +343,7 @@ def list_dates(remote: Remote) -> tuple[list[str], float, bool]:
             stem = PurePosixPath(name).stem
             recordings[stem] = (started_at(stem), float(mtime))
             read.add(PurePosixPath(directory).name)
-    # a day missing from a listing that failed is not a day that was never recorded (the old days were
+    # a day missing from a listing that failed is not a day that was never recorded (2010-06-03: the old days were
     # missing from the cloud drive's directory listing, and their stream events took them for days with no recording)
     if "LISTING_FAILED" in out.splitlines() or not read <= dirs:
         raise DiscoverError("ARCHIVE_LISTING_FAILED", f"the day directories were not all listed: {sorted(read - dirs)} {out[-300:]}")
@@ -332,7 +359,7 @@ def inventory(remote: Remote, date: str) -> DayInventory:
     from the recorder's spool is behind, oci3_lane_spool_copy.sh) in the day's own two directories only counts as a write."""
     def listing(directory: str, day: str) -> str:
         find = shlex.join(["find", directory, "-maxdepth", "1", "-type", "f", "(", "-name", "*.flv", "-o", "-name", "*.xml",
-                           "-o", "-name", ".copy_pending", ")"])
+                           *[a for suffix in RESCUE_SUFFIXES for a in ("-o", "-name", f"*{suffix}")], "-o", "-name", ".copy_pending", ")"])
         return f"printf 'DIR\\t%s\\n' {day}; {find}" + r" -printf 'F\t%p\t%s\t%T@\n'"
 
     direct, parts = direct_room(), []
@@ -356,7 +383,11 @@ def inventory(remote: Remote, date: str) -> DayInventory:
         files = {p: row for p, row in files.items()
                  if (flv_path := str(PurePosixPath(p).with_suffix(".flv"))) == chosen.get(PurePosixPath(p).stem, flv_path)}
     flv = {p for p in files if p.endswith(".flv")}
-    lone = {p for p in files if p.endswith(".xml") and str(PurePosixPath(p).with_suffix(".flv")) not in files}
+    # a rescued recording's provenance file is written before its danmaku and its video (replay_land): a danmaku file with a provenance and
+    # no video yet is a landing in progress, not a danmaku waiting for its recording
+    rescued = {p[: -len(suffix)]: kind for p in files for suffix, kind in RESCUE_SUFFIXES.items() if p.endswith(suffix)}
+    lone = {p for p in files if p.endswith(".xml") and str(PurePosixPath(p).with_suffix(".flv")) not in files
+            and str(PurePosixPath(p).with_suffix("")) not in rescued}
     written = {PurePosixPath(p).stem: max(float(m) for q, (_s, m) in files.items()
                                           if PurePosixPath(q).with_suffix("") == PurePosixPath(p).with_suffix(""))
                for p in flv | lone}
@@ -368,7 +399,8 @@ def inventory(remote: Remote, date: str) -> DayInventory:
         size, mtime = files[path]
         xml = files.get(str(PurePosixPath(path).with_suffix(".xml")))
         segments.append(Segment(date=date, path=path, size=size, mtime=mtime, xml_size=xml[0] if xml else None,
-                                xml_mtime=xml[1] if xml else None, stub=size < limit))
+                                xml_mtime=xml[1] if xml else None, stub=size < limit,
+                                rescued=rescued.get(str(PurePosixPath(path).with_suffix("")), "")))
     own_dirs = {PurePosixPath(p).parent.name for p in files} & {date, neighbour(date, 1)}
     newest = [written[stem] for stem, day in day_of.items() if day == date]
     newest += [float(m) for p, (_s, m) in files.items() if p.endswith(".copy_pending") and PurePosixPath(p).parent.name in own_dirs]

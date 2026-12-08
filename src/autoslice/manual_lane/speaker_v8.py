@@ -56,6 +56,7 @@ class AcousticRow(TypedDict):
 
 
 class SpeakerDecision(MillisecondSpan, AcousticRow, total=False):
+    outvoted: str                # the label route v8 and MAI together outvoted on this cue (fuse; the label is theirs)
     conf: float
     units: int
     host_prob: float | None
@@ -72,6 +73,7 @@ class SpeakerDecision(MillisecondSpan, AcousticRow, total=False):
     split: list[SpeakerPart]
     split_refused: str
     inclip_previous: dict[str, str | None]      # what the in-clip layer replaced (speaker, label_from, speaker_confidence)
+    presence_previous: dict[str, str | None]    # what presence.json's revert to the host replaced (speaker, label_from, speaker_confidence)
     screen_subtitles: list[str]
     screen_match: float
     video_subtitled: bool        # the watched video carries its own subtitles (step4_speaker._already_on_screen)
@@ -371,16 +373,19 @@ def cue_clusters(cues: Sequence[MillisecondSpan], segments: Sequence[EngineSegme
     return out
 
 
-def name_by_voiceprint(centroids: Mapping[str, Centroid]) -> dict[str, ClusterName] | None:
+def name_by_voiceprint(centroids: Mapping[str, Centroid], same_voice_gap: float = 0.0) -> dict[str, ClusterName] | None:
     """8c1 (TASK-14, test pre-registration TEST-PREREG / RESULT sections 12-13): each MOSS cluster's centroid of CAM++
     segment embeddings against the host's enrolled voiceprint (enroll_lds_1, v8's own embedder); only the cluster with
     the highest cosine is the host, every other cluster is the guest.  None when there is no choice to make (fewer than
-    two clusters): the caller keeps v8."""
+    two clusters): the caller keeps v8.  `same_voice_gap` (a session that registers no guest: presence.THRESHOLDS
+    cluster_cos_gap): a cluster whose cosine is within it of the closest one is the same voice split in two, and is the
+    host's too (the 12-06 witness: 0.641 and 0.619 named the second one the guest)."""
     if len(centroids) < 2:
         return None
     top = max(centroids, key=lambda k: float(centroids[k]["cos"]))
-    return {k: {"speaker": HOST if k == top else GUEST_LABEL, "cos": round(float(v["cos"]), 4)}
-            for k, v in centroids.items()}
+    best = float(centroids[top]["cos"])
+    return {k: {"speaker": HOST if k == top or best - float(v["cos"]) < same_voice_gap else GUEST_LABEL,
+                "cos": round(float(v["cos"]), 4)} for k, v in centroids.items()}
 
 
 DECISIVE = ("arrival",)     # label engines no other route outvotes: each cluster is one sound path by construction (arrival.py)
@@ -394,13 +399,24 @@ def host_voice_against(label: str, v8_speaker: str, v8_mid: str) -> bool:
     return label != HOST and v8_speaker == HOST and not v8_mid
 
 
+def outvoted_by_two_routes(label: str, v8_speaker: str, v8_mid: str, mai_speaker: str | None) -> bool:
+    """The label route (MOSS) against v8 and MAI together: both name the other side, and v8 is outside its two-person
+    mid band (inside it v8 is a coin toss by its own note, no vote).  Replayed on the sentences 维护者 labelled
+    (2010-06-10, effect.md): 66 such sentences, the two routes right on 58 and MOSS on 8 -- 18 on the six older collab
+    clips whose audio is left (14 against 4), 48 on the 11-23 trio batch (44 against 4); neither side of the session
+    (a guest registered, none registered) reverses.  v8 alone against MOSS is not enough (103 sentences, v8 right on 63,
+    MOSS on 40): MAI sided with MOSS on 32 of the 40 sentences where MOSS was right and v8 wrong."""
+    return bool(mai_speaker) and mai_speaker != label and v8_speaker != label and not v8_mid
+
+
 def fuse(decided: Sequence[SpeakerDecision], engines: Mapping[str, Sequence[ClusterCue | None]],
          primary: str = "moss") -> list[SpeakerDecision]:
     """The label is the primary engine's voiceprint-named cluster (8c1: held-out 7 older clips 491/556 against v8
     455/556, test three 239/279 against 234/279; thin: the test gain comes from one clip); v8 where that engine has no
-    cluster for the cue.  A cue is "低" and carries why, for CPA to read with the context, when the label and v8
-    disagree, when an engine hears two people inside it, or when another engine's cluster (MAI: an auxiliary signal
-    only, never a label) disagrees with the label.  Under a DECISIVE primary (the arrival groups) the reasons are its
+    cluster for the cue, and where v8 (outside its mid band) and MAI both name the other side (`outvoted_by_two_routes`:
+    the label is theirs, `outvoted` names the route, and the routes' own tally stays on the row).  A cue is "低" and
+    carries why, for CPA to read with the context, when the label and v8 disagree, when an engine hears two people
+    inside it, or when another engine's cluster (MAI) disagrees with the label.  Under a DECISIVE primary (the arrival groups) the reasons are its
     own hearing of two people inside the cue, its silence on the cue, and host_voice_against: v8 hears a third of the
     host's lines in a trio as someone else, so v8 saying a guest is not a doubt about the arrival, v8 saying the host
     is -- except on a cue the engine cut between two people by their words (`parts`): v8's one probability for the whole
@@ -411,10 +427,15 @@ def fuse(decided: Sequence[SpeakerDecision], engines: Mapping[str, Sequence[Clus
         here = {name: cast(ClusterCue, rows[i]) for name, rows in engines.items() if rows[i] is not None}
         lead = here.get(primary)
         label = lead["speaker"] if lead else row["speaker"]
+        outvoted = not decisive and lead is not None and outvoted_by_two_routes(
+            label, row["speaker"], str(row.get("v8_mid") or ""), (here.get("mai") or {}).get("speaker"))
+        label = row["speaker"] if outvoted else label
         others = not decisive or lead is None      # whether the other routes are heard on this cue
         why = []
         if lead is None and primary in engines:
             why.append(f"{primary} 簇没有覆盖本句，按 v8")
+        elif outvoted:
+            pass                                    # settled: the two routes' side is the label
         elif lead is not None and lead["speaker"] != row["speaker"] and not decisive:
             why.append(f"{primary} 簇（按主播声纹定名）判为{lead['speaker']}，v8 判为{row['speaker']}")
         elif lead is not None and "parts" not in lead and host_voice_against(label, row["speaker"], str(row.get("v8_mid") or "")):
@@ -425,7 +446,7 @@ def fuse(decided: Sequence[SpeakerDecision], engines: Mapping[str, Sequence[Clus
         why += [f"{k} 显示本句里不止一个人（{v['note']}）" if "note" in v else f"{k} 簇显示本句里有两个人（{v['ms']} 毫秒）"
                 for k, v in here.items() if v["spans"] and (k == primary or others)]
         out.append(cast(SpeakerDecision, dict(row, speaker=label, v8_speaker=row["speaker"], clusters={k: v["speaker"] for k, v in here.items()},
-                        label_from=primary if lead else "v8",
+                        label_from="v8" if outvoted or not lead else primary, **({"outvoted": primary} if outvoted else {}),
                         speaker_confidence="低" if why else "高", speaker_why="；".join(why))))
     return out
 
@@ -439,16 +460,40 @@ EVIDENCE_KINDS = ("自称", "只能出自一方")      # self-identification; co
 FIRST_PERSON = ("我", "咱", "俺", "本人")      # the quoted words must be the speaker speaking of themself
 
 
+ROUTE_NAMES = {"v8": "v8 ", "arrival": "到达时间"}
+
+
+def acoustic_ballots(row: AcousticRow) -> list[tuple[str, str]]:
+    """(route, speaker) of every acoustic route that casts a vote on one fused cue: the label's own route (8c1 MOSS
+    cluster, or v8 when MOSS gave none), v8 beside a cluster label, and every other engine's cluster (MAI).  v8 inside
+    its two-person mid band is a coin toss by its own account, so beside a cluster label it casts no vote."""
+    label_from = str(row.get("label_from", "v8"))
+    votes = [(label_from, str(row["speaker"]))]
+    if label_from in DECISIVE:     # v8 is heard beside it only as host_voice_against
+        return [*votes, ("v8", HOST)] if host_voice_against(votes[0][1], str(row.get("v8_speaker") or ""), str(row.get("v8_mid") or "")) else votes
+    if label_from != "v8" and not row.get("v8_mid"):
+        votes.append(("v8", str(row.get("v8_speaker") or row["speaker"])))
+    return votes + [(str(k), str(v)) for k, v in dict(row.get("clusters") or {}).items() if k != row.get("label_from")]
+
+
 def acoustic_votes(row: AcousticRow) -> list[str]:
-    """The acoustic routes heard for one fused cue: the label's own route (8c1 MOSS cluster, or v8 when MOSS gave none),
-    v8 beside a cluster label, and every other engine's cluster (MAI)."""
-    votes = [str(row["speaker"])]
-    if row.get("label_from") in DECISIVE:     # v8 is heard beside it only as host_voice_against
-        return [*votes, HOST] if host_voice_against(votes[0], str(row.get("v8_speaker") or ""), str(row.get("v8_mid") or "")) else votes
-    if row.get("label_from", "v8") != "v8":
-        votes.append(str(row.get("v8_speaker") or row["speaker"]))
-    votes += [str(v) for k, v in dict(row.get("clusters") or {}).items() if k != row.get("label_from")]
-    return votes
+    return [who for _, who in acoustic_ballots(row)]
+
+
+def vote_note(row: AcousticRow) -> str:
+    """What the acoustic routes said on one fused cue, as the CPA reading is told: who each route judged, with the
+    count -- never one side's lean (the label's route is one vote, not the verdict)."""
+    if mid_tie(row):     # the v8-only review shows no label (a coin toss would anchor the reading)
+        return "声音证据打平，可以按语境选一方"
+    ballots = acoustic_ballots(row)
+    said = "，".join(f"{ROUTE_NAMES.get(route, route.upper() + ' 簇')}判{who}" for route, who in ballots)
+    own = str(row.get("label_from", "v8"))
+    mid = "；v8 的主播概率落在两人中间带，不算一票" if row.get("v8_mid") and own != "v8" and own not in DECISIVE else ""
+    host = sum(1 for _, who in ballots if who == HOST)
+    if acoustic_tie(row):
+        return f"各路声音：{said}{mid}。声音证据打平，可以按语境选一方"
+    top, n, m = (HOST, host, len(ballots) - host) if host * 2 > len(ballots) else (GUEST_LABEL, len(ballots) - host, host)
+    return f"各路声音：{said}{mid}。声音证据按票数 {n} 比 {m}，多数判{top}，只有明确的内容证据才能改整句的说话人"
 
 
 MID_REVIEW = "v8_mid"    # review_route of the rows step 4 builds when no engine gives clusters (step4_speaker._v8_mid_rows)

@@ -1,7 +1,7 @@
 {
- "_doc": "Every (HTTP status, duration bucket, answer text or not, upstream error-code strings) combination the CPA gateway produced from 2026-12-01 to 2026-12-05, read-only: main.log on the CPA host for status, duration and error codes; for what main.log lacks (whether an answer text arrived) the usage db's non-credential columns only (failed, fail_status_code, latency_ms, model, endpoint, total_quality). No credential, request id, or auth text is in it. bucket: lt10s / lt120s / ge120s (provider_failure_class.duration_bucket). has_text for a 200 that had upstream failures on the way is expanded to every value the usage db shows for that model and bucket.",
- "window": "2026-12-01..2026-12-05",
- "generated": "2026-12-05",
+ "_doc": "Every (HTTP status, duration bucket, answer text or not, upstream error-code strings) combination the CPA gateway produced from 2010-06-03 to 2010-06-09, read-only: main.log on the CPA host for status, duration and error codes; for what main.log lacks (whether an answer text arrived) the usage db's non-credential columns only (failed, fail_status_code, latency_ms, model, endpoint, total_quality). No credential, request id, or auth text is in it. bucket: lt10s / lt120s / ge120s (provider_failure_class.duration_bucket). has_text for a 200 that had upstream failures on the way is expanded to every value the usage db shows for that model and bucket.",
+ "window": "2010-06-03..2010-06-09",
+ "generated": "2010-06-09",
  "combos": [
   {
    "http": 200,
@@ -9,8 +9,8 @@
    "has_text": true,
    "codes": [],
    "n": 12851,
-   "first": "2026-12-01",
-   "last": "2026-12-05",
+   "first": "2010-06-03",
+   "last": "2010-06-09",
    "sources": [
     "main.log",
     "main.log+usage"
@@ -22,8 +22,8 @@
    "has_text": true,
    "codes": [],
    "n": 11737,
-   "first": "2026-12-01",
-   "last": "2026-12-05",
+   "first": "2010-06-03",
+   "last": "2010-06-09",
    "sources": [
     "main.log",
     "main.log+usage"
@@ -35,8 +35,8 @@
    "has_text": false,
    "codes": [],
    "n": 2157,
-   "first": "2026-12-01",
-   "last": "2026-12-03",
+   "first": "2010-06-03",
+   "last": "2010-06-07",
    "sources": [
     "main.log",
     "usage"
@@ -48,8 +48,8 @@
    "has_text": false,
    "codes": [],
    "n": 1905,
-   "first": "2026-12-01",
-   "last": "2026-12-01",
+   "first": "2010-06-03",
+   "last": "2010-06-03",
    "sources": [
     "main.log",
     "usage"
@@ -61,8 +61,8 @@
    "has_text": true,
    "codes": [],
    "n": 1072,
-   "first": "2026-12-01",
-   "last": "2026-12-05",
+   "first": "2010-06-03",
+   "last": "2010-06-09",
    "sources": [
     "main.log",
     "main.log+usage"
@@ -76,8 +76,8 @@
     "auth_unavailable"
    ],
    "n": 451,
-   "first": "2026-12-02",
-   "last": "2026-12-02",
+   "first": "2010-06-04",
+   "last": "2010-06-04",
    "sources": [
     "main.log"
    ]
@@ -88,8 +88,8 @@
    "has_text": false,
    "codes": [],
    "n": 371,
-   "first": "2026-12-01",
-   "last": "2026-12-05",
+   "first": "2010-06-03",
+   "last": "2010-06-09",
    "sources": [
     "main.log",
     "usage"
@@ -101,8 +101,8 @@
    "has_text": false,
    "codes": [],
    "n": 368,
-   "first": "2026-12-01",
-   "last": "2026-12-01",
+   "first": "2010-06-03",
+   "last": "2010-06-03",
    "sources": [
     "usage"
    ]
@@ -115,8 +115,8 @@
     "UNAVAILABLE"
    ],
    "n": 318,
-   "first": "2026-12-02",
-   "last": "2026-12-05",
+   "first": "2010-06-04",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -129,8 +129,8 @@
     "UNAVAILABLE"
    ],
    "n": 265,
-   "first": "2026-12-02",
-   "last": "2026-12-05",
+   "first": "2010-06-04",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -141,8 +141,8 @@
    "has_text": false,
    "codes": [],
    "n": 236,
-   "first": "2026-12-01",
-   "last": "2026-12-01",
+   "first": "2010-06-03",
+   "last": "2010-06-03",
    "sources": [
     "usage"
    ]
@@ -153,8 +153,8 @@
    "has_text": false,
    "codes": [],
    "n": 223,
-   "first": "2026-12-01",
-   "last": "2026-12-05",
+   "first": "2010-06-03",
+   "last": "2010-06-09",
    "sources": [
     "main.log",
     "usage"
@@ -169,8 +169,8 @@
     "permission_error"
    ],
    "n": 215,
-   "first": "2026-12-04",
-   "last": "2026-12-05",
+   "first": "2010-06-08",
+   "last": "2010-06-09",
    "sources": [
     "main.log"
    ]
@@ -183,8 +183,8 @@
     "UNAVAILABLE"
    ],
    "n": 127,
-   "first": "2026-12-02",
-   "last": "2026-12-05",
+   "first": "2010-06-04",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -197,8 +197,8 @@
     "UNAVAILABLE"
    ],
    "n": 125,
-   "first": "2026-12-02",
-   "last": "2026-12-05",
+   "first": "2010-06-04",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -211,8 +211,8 @@
     "PERMISSION_DENIED"
    ],
    "n": 121,
-   "first": "2026-12-04",
-   "last": "2026-12-05",
+   "first": "2010-06-08",
+   "last": "2010-06-09",
    "sources": [
     "main.log"
    ]
@@ -223,8 +223,8 @@
    "has_text": false,
    "codes": [],
    "n": 114,
-   "first": "2026-12-02",
-   "last": "2026-12-05",
+   "first": "2010-06-04",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -238,8 +238,8 @@
     "service_unavailable_error"
    ],
    "n": 108,
-   "first": "2026-12-01",
-   "last": "2026-12-05",
+   "first": "2010-06-03",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -253,8 +253,8 @@
     "service_unavailable_error"
    ],
    "n": 108,
-   "first": "2026-12-01",
-   "last": "2026-12-05",
+   "first": "2010-06-03",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -265,8 +265,8 @@
    "has_text": false,
    "codes": [],
    "n": 102,
-   "first": "2026-12-01",
-   "last": "2026-12-01",
+   "first": "2010-06-03",
+   "last": "2010-06-03",
    "sources": [
     "usage"
    ]
@@ -279,8 +279,8 @@
     "UNAVAILABLE"
    ],
    "n": 102,
-   "first": "2026-12-02",
-   "last": "2026-12-05",
+   "first": "2010-06-04",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -293,8 +293,8 @@
     "UNAVAILABLE"
    ],
    "n": 102,
-   "first": "2026-12-02",
-   "last": "2026-12-05",
+   "first": "2010-06-04",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -307,8 +307,8 @@
     "RESOURCE_EXHAUSTED"
    ],
    "n": 102,
-   "first": "2026-12-02",
-   "last": "2026-12-03",
+   "first": "2010-06-04",
+   "last": "2010-06-07",
    "sources": [
     "main.log+usage"
    ]
@@ -321,8 +321,8 @@
     "RESOURCE_EXHAUSTED"
    ],
    "n": 91,
-   "first": "2026-12-02",
-   "last": "2026-12-03",
+   "first": "2010-06-04",
+   "last": "2010-06-07",
    "sources": [
     "main.log+usage"
    ]
@@ -336,8 +336,8 @@
     "service_unavailable_error"
    ],
    "n": 87,
-   "first": "2026-12-01",
-   "last": "2026-12-05",
+   "first": "2010-06-03",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -351,8 +351,8 @@
     "service_unavailable_error"
    ],
    "n": 87,
-   "first": "2026-12-01",
-   "last": "2026-12-05",
+   "first": "2010-06-03",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -363,8 +363,8 @@
    "has_text": false,
    "codes": [],
    "n": 61,
-   "first": "2026-12-01",
-   "last": "2026-12-01",
+   "first": "2010-06-03",
+   "last": "2010-06-03",
    "sources": [
     "usage"
    ]
@@ -375,8 +375,8 @@
    "has_text": false,
    "codes": [],
    "n": 46,
-   "first": "2026-12-01",
-   "last": "2026-12-05",
+   "first": "2010-06-03",
+   "last": "2010-06-09",
    "sources": [
     "main.log",
     "usage"
@@ -390,8 +390,8 @@
     "model_error"
    ],
    "n": 42,
-   "first": "2026-12-03",
-   "last": "2026-12-03",
+   "first": "2010-06-07",
+   "last": "2010-06-07",
    "sources": [
     "main.log+usage"
    ]
@@ -402,8 +402,8 @@
    "has_text": false,
    "codes": [],
    "n": 42,
-   "first": "2026-12-02",
-   "last": "2026-12-05",
+   "first": "2010-06-04",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -416,8 +416,8 @@
     "RESOURCE_EXHAUSTED"
    ],
    "n": 32,
-   "first": "2026-12-02",
-   "last": "2026-12-03",
+   "first": "2010-06-04",
+   "last": "2010-06-07",
    "sources": [
     "main.log+usage"
    ]
@@ -430,8 +430,8 @@
     "RESOURCE_EXHAUSTED"
    ],
    "n": 32,
-   "first": "2026-12-02",
-   "last": "2026-12-03",
+   "first": "2010-06-04",
+   "last": "2010-06-07",
    "sources": [
     "main.log+usage"
    ]
@@ -442,8 +442,8 @@
    "has_text": false,
    "codes": [],
    "n": 32,
-   "first": "2026-12-01",
-   "last": "2026-12-05",
+   "first": "2010-06-03",
+   "last": "2010-06-09",
    "sources": [
     "main.log",
     "usage"
@@ -455,8 +455,8 @@
    "has_text": false,
    "codes": [],
    "n": 32,
-   "first": "2026-12-01",
-   "last": "2026-12-05",
+   "first": "2010-06-03",
+   "last": "2010-06-09",
    "sources": [
     "main.log",
     "usage"
@@ -468,8 +468,8 @@
    "has_text": false,
    "codes": [],
    "n": 32,
-   "first": "2026-12-01",
-   "last": "2026-12-01",
+   "first": "2010-06-03",
+   "last": "2010-06-03",
    "sources": [
     "usage"
    ]
@@ -480,8 +480,8 @@
    "has_text": false,
    "codes": [],
    "n": 31,
-   "first": "2026-12-01",
-   "last": "2026-12-05",
+   "first": "2010-06-03",
+   "last": "2010-06-09",
    "sources": [
     "main.log"
    ]
@@ -494,8 +494,8 @@
     "RESOURCE_EXHAUSTED"
    ],
    "n": 27,
-   "first": "2026-12-02",
-   "last": "2026-12-05",
+   "first": "2010-06-04",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -508,8 +508,8 @@
     "RESOURCE_EXHAUSTED"
    ],
    "n": 26,
-   "first": "2026-12-02",
-   "last": "2026-12-03",
+   "first": "2010-06-04",
+   "last": "2010-06-07",
    "sources": [
     "main.log+usage"
    ]
@@ -523,8 +523,8 @@
     "UNAVAILABLE"
    ],
    "n": 17,
-   "first": "2026-12-02",
-   "last": "2026-12-05",
+   "first": "2010-06-04",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -537,8 +537,8 @@
     "RESOURCE_EXHAUSTED"
    ],
    "n": 16,
-   "first": "2026-12-02",
-   "last": "2026-12-02",
+   "first": "2010-06-04",
+   "last": "2010-06-04",
    "sources": [
     "main.log"
    ]
@@ -552,8 +552,8 @@
     "UNAVAILABLE"
    ],
    "n": 16,
-   "first": "2026-12-02",
-   "last": "2026-12-05",
+   "first": "2010-06-04",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -564,8 +564,8 @@
    "has_text": false,
    "codes": [],
    "n": 14,
-   "first": "2026-12-02",
-   "last": "2026-12-05",
+   "first": "2010-06-04",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -576,8 +576,8 @@
    "has_text": false,
    "codes": [],
    "n": 11,
-   "first": "2026-12-01",
-   "last": "2026-12-01",
+   "first": "2010-06-03",
+   "last": "2010-06-03",
    "sources": [
     "usage"
    ]
@@ -590,8 +590,8 @@
     "out_of_credit"
    ],
    "n": 8,
-   "first": "2026-12-02",
-   "last": "2026-12-03",
+   "first": "2010-06-04",
+   "last": "2010-06-07",
    "sources": [
     "main.log"
    ]
@@ -604,8 +604,8 @@
     "NOT_FOUND"
    ],
    "n": 6,
-   "first": "2026-12-03",
-   "last": "2026-12-05",
+   "first": "2010-06-07",
+   "last": "2010-06-09",
    "sources": [
     "main.log"
    ]
@@ -619,8 +619,8 @@
     "UNAVAILABLE"
    ],
    "n": 6,
-   "first": "2026-12-02",
-   "last": "2026-12-05",
+   "first": "2010-06-04",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -633,8 +633,8 @@
     "PERMISSION_DENIED"
    ],
    "n": 5,
-   "first": "2026-12-04",
-   "last": "2026-12-05",
+   "first": "2010-06-08",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -647,8 +647,8 @@
     "PERMISSION_DENIED"
    ],
    "n": 5,
-   "first": "2026-12-04",
-   "last": "2026-12-05",
+   "first": "2010-06-08",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -662,8 +662,8 @@
     "UNAVAILABLE"
    ],
    "n": 5,
-   "first": "2026-12-02",
-   "last": "2026-12-05",
+   "first": "2010-06-04",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -676,8 +676,8 @@
     "rate_limit_error"
    ],
    "n": 4,
-   "first": "2026-12-02",
-   "last": "2026-12-02",
+   "first": "2010-06-04",
+   "last": "2010-06-04",
    "sources": [
     "main.log+usage"
    ]
@@ -690,8 +690,8 @@
     "rate_limit_error"
    ],
    "n": 4,
-   "first": "2026-12-02",
-   "last": "2026-12-02",
+   "first": "2010-06-04",
+   "last": "2010-06-04",
    "sources": [
     "main.log+usage"
    ]
@@ -704,8 +704,8 @@
     "usage_limit_reached"
    ],
    "n": 4,
-   "first": "2026-12-02",
-   "last": "2026-12-05",
+   "first": "2010-06-04",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -718,8 +718,8 @@
     "usage_limit_reached"
    ],
    "n": 4,
-   "first": "2026-12-02",
-   "last": "2026-12-05",
+   "first": "2010-06-04",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -730,8 +730,8 @@
    "has_text": false,
    "codes": [],
    "n": 4,
-   "first": "2026-12-01",
-   "last": "2026-12-01",
+   "first": "2010-06-03",
+   "last": "2010-06-03",
    "sources": [
     "usage"
    ]
@@ -745,8 +745,8 @@
     "UNAVAILABLE"
    ],
    "n": 4,
-   "first": "2026-12-05",
-   "last": "2026-12-05",
+   "first": "2010-06-09",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -760,8 +760,8 @@
     "UNAVAILABLE"
    ],
    "n": 4,
-   "first": "2026-12-05",
-   "last": "2026-12-05",
+   "first": "2010-06-09",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -775,8 +775,8 @@
     "UNAVAILABLE"
    ],
    "n": 3,
-   "first": "2026-12-03",
-   "last": "2026-12-03",
+   "first": "2010-06-07",
+   "last": "2010-06-07",
    "sources": [
     "main.log+usage"
    ]
@@ -790,8 +790,8 @@
     "UNAVAILABLE"
    ],
    "n": 3,
-   "first": "2026-12-03",
-   "last": "2026-12-03",
+   "first": "2010-06-07",
+   "last": "2010-06-07",
    "sources": [
     "main.log+usage"
    ]
@@ -804,8 +804,8 @@
     "PERMISSION_DENIED"
    ],
    "n": 3,
-   "first": "2026-12-05",
-   "last": "2026-12-05",
+   "first": "2010-06-09",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -818,8 +818,8 @@
     "PERMISSION_DENIED"
    ],
    "n": 3,
-   "first": "2026-12-05",
-   "last": "2026-12-05",
+   "first": "2010-06-09",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -832,8 +832,8 @@
     "PERMISSION_DENIED"
    ],
    "n": 3,
-   "first": "2026-12-05",
-   "last": "2026-12-05",
+   "first": "2010-06-09",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -846,8 +846,8 @@
     "PERMISSION_DENIED"
    ],
    "n": 3,
-   "first": "2026-12-05",
-   "last": "2026-12-05",
+   "first": "2010-06-09",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -858,8 +858,8 @@
    "has_text": false,
    "codes": [],
    "n": 3,
-   "first": "2026-12-01",
-   "last": "2026-12-04",
+   "first": "2010-06-03",
+   "last": "2010-06-08",
    "sources": [
     "main.log",
     "usage"
@@ -871,8 +871,8 @@
    "has_text": false,
    "codes": [],
    "n": 3,
-   "first": "2026-12-01",
-   "last": "2026-12-01",
+   "first": "2010-06-03",
+   "last": "2010-06-03",
    "sources": [
     "main.log"
    ]
@@ -885,8 +885,8 @@
     "usage_limit_reached"
    ],
    "n": 2,
-   "first": "2026-12-02",
-   "last": "2026-12-02",
+   "first": "2010-06-04",
+   "last": "2010-06-04",
    "sources": [
     "main.log+usage"
    ]
@@ -899,8 +899,8 @@
     "usage_limit_reached"
    ],
    "n": 2,
-   "first": "2026-12-02",
-   "last": "2026-12-02",
+   "first": "2010-06-04",
+   "last": "2010-06-04",
    "sources": [
     "main.log+usage"
    ]
@@ -913,8 +913,8 @@
     "model_error"
    ],
    "n": 2,
-   "first": "2026-12-03",
-   "last": "2026-12-03",
+   "first": "2010-06-07",
+   "last": "2010-06-07",
    "sources": [
     "main.log+usage"
    ]
@@ -927,8 +927,8 @@
     "model_error"
    ],
    "n": 2,
-   "first": "2026-12-03",
-   "last": "2026-12-03",
+   "first": "2010-06-07",
+   "last": "2010-06-07",
    "sources": [
     "main.log+usage"
    ]
@@ -939,8 +939,8 @@
    "has_text": false,
    "codes": [],
    "n": 2,
-   "first": "2026-12-01",
-   "last": "2026-12-01",
+   "first": "2010-06-03",
+   "last": "2010-06-03",
    "sources": [
     "main.log"
    ]
@@ -953,8 +953,8 @@
     "permission_error"
    ],
    "n": 2,
-   "first": "2026-12-01",
-   "last": "2026-12-01",
+   "first": "2010-06-03",
+   "last": "2010-06-03",
    "sources": [
     "main.log"
    ]
@@ -968,8 +968,8 @@
     "UNAVAILABLE"
    ],
    "n": 2,
-   "first": "2026-12-04",
-   "last": "2026-12-05",
+   "first": "2010-06-08",
+   "last": "2010-06-09",
    "sources": [
     "main.log"
    ]
@@ -983,8 +983,8 @@
     "permission_error"
    ],
    "n": 2,
-   "first": "2026-12-05",
-   "last": "2026-12-05",
+   "first": "2010-06-09",
+   "last": "2010-06-09",
    "sources": [
     "main.log"
    ]
@@ -998,8 +998,8 @@
     "UNAVAILABLE"
    ],
    "n": 1,
-   "first": "2026-12-02",
-   "last": "2026-12-02",
+   "first": "2010-06-04",
+   "last": "2010-06-04",
    "sources": [
     "main.log+usage"
    ]
@@ -1013,8 +1013,8 @@
     "UNAVAILABLE"
    ],
    "n": 1,
-   "first": "2026-12-02",
-   "last": "2026-12-02",
+   "first": "2010-06-04",
+   "last": "2010-06-04",
    "sources": [
     "main.log+usage"
    ]
@@ -1027,8 +1027,8 @@
     "server_error"
    ],
    "n": 1,
-   "first": "2026-12-02",
-   "last": "2026-12-02",
+   "first": "2010-06-04",
+   "last": "2010-06-04",
    "sources": [
     "main.log+usage"
    ]
@@ -1041,8 +1041,8 @@
     "server_error"
    ],
    "n": 1,
-   "first": "2026-12-02",
-   "last": "2026-12-02",
+   "first": "2010-06-04",
+   "last": "2010-06-04",
    "sources": [
     "main.log+usage"
    ]
@@ -1056,8 +1056,8 @@
     "RESOURCE_EXHAUSTED"
    ],
    "n": 1,
-   "first": "2026-12-02",
-   "last": "2026-12-02",
+   "first": "2010-06-04",
+   "last": "2010-06-04",
    "sources": [
     "main.log+usage"
    ]
@@ -1071,8 +1071,8 @@
     "RESOURCE_EXHAUSTED"
    ],
    "n": 1,
-   "first": "2026-12-02",
-   "last": "2026-12-02",
+   "first": "2010-06-04",
+   "last": "2010-06-04",
    "sources": [
     "main.log+usage"
    ]
@@ -1085,8 +1085,8 @@
     "usage_limit_reached"
    ],
    "n": 1,
-   "first": "2026-12-04",
-   "last": "2026-12-04",
+   "first": "2010-06-08",
+   "last": "2010-06-08",
    "sources": [
     "main.log+usage"
    ]
@@ -1099,8 +1099,8 @@
     "usage_limit_reached"
    ],
    "n": 1,
-   "first": "2026-12-04",
-   "last": "2026-12-04",
+   "first": "2010-06-08",
+   "last": "2010-06-08",
    "sources": [
     "main.log+usage"
    ]
@@ -1114,8 +1114,8 @@
     "UNAVAILABLE"
    ],
    "n": 1,
-   "first": "2026-12-05",
-   "last": "2026-12-05",
+   "first": "2010-06-09",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -1129,8 +1129,8 @@
     "UNAVAILABLE"
    ],
    "n": 1,
-   "first": "2026-12-05",
-   "last": "2026-12-05",
+   "first": "2010-06-09",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -1143,8 +1143,8 @@
     "NOT_FOUND"
    ],
    "n": 1,
-   "first": "2026-12-05",
-   "last": "2026-12-05",
+   "first": "2010-06-09",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -1157,8 +1157,8 @@
     "DEADLINE_EXCEEDED"
    ],
    "n": 1,
-   "first": "2026-12-05",
-   "last": "2026-12-05",
+   "first": "2010-06-09",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -1172,8 +1172,8 @@
     "UNAVAILABLE"
    ],
    "n": 1,
-   "first": "2026-12-05",
-   "last": "2026-12-05",
+   "first": "2010-06-09",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -1187,8 +1187,8 @@
     "UNAVAILABLE"
    ],
    "n": 1,
-   "first": "2026-12-05",
-   "last": "2026-12-05",
+   "first": "2010-06-09",
+   "last": "2010-06-09",
    "sources": [
     "main.log+usage"
    ]
@@ -1199,8 +1199,8 @@
    "has_text": false,
    "codes": [],
    "n": 1,
-   "first": "2026-12-01",
-   "last": "2026-12-01",
+   "first": "2010-06-03",
+   "last": "2010-06-03",
    "sources": [
     "main.log"
    ]
@@ -1211,8 +1211,8 @@
    "has_text": false,
    "codes": [],
    "n": 1,
-   "first": "2026-12-01",
-   "last": "2026-12-01",
+   "first": "2010-06-03",
+   "last": "2010-06-03",
    "sources": [
     "usage"
    ]
@@ -1225,8 +1225,8 @@
     "rate_limit_error"
    ],
    "n": 1,
-   "first": "2026-12-02",
-   "last": "2026-12-02",
+   "first": "2010-06-04",
+   "last": "2010-06-04",
    "sources": [
     "main.log"
    ]
@@ -1237,8 +1237,8 @@
    "has_text": false,
    "codes": [],
    "n": 1,
-   "first": "2026-12-01",
-   "last": "2026-12-01",
+   "first": "2010-06-03",
+   "last": "2010-06-03",
    "sources": [
     "usage"
    ]
@@ -1249,8 +1249,8 @@
    "has_text": false,
    "codes": [],
    "n": 1,
-   "first": "2026-12-01",
-   "last": "2026-12-01",
+   "first": "2010-06-03",
+   "last": "2010-06-03",
    "sources": [
     "usage"
    ]

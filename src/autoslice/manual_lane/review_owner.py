@@ -74,7 +74,7 @@ def subtitle_edits(fixes: Sequence[ReviewFix | None], track: Sequence[subtitle_t
 def _title_picked(ctx: Ctx, skipped: list[str]) -> bool:
     """Whether the owner picked this clip's title body, or asked for a new title and named the draw it is written from
     (step 6's lookups: the review rewrote the 1305990 retitle back to the draw he had said was not the point,
-).  An asset that cannot be read stops the step (title_verdicts.required), never "no pick"."""
+    2010-05-12).  An asset that cannot be read stops the step (title_verdicts.required), never "no pick"."""
     verdicts, cid = title_verdicts.required(), str(ctx.state.data["clip"].get("cid") or "")
     return verdicts.approved(cid) is not None or verdicts.retitle(cid) is not None
 

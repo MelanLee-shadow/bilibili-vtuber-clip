@@ -16,7 +16,7 @@ from src.autoslice.manual_lane.reselect import (
 )
 from src.autoslice.manual_lane.state import ClipState
 
-ORIG = "auto_745652_049_846"
+ORIG = "auto_180426_049_846"
 
 
 def _orig_task(tmp_path: Path, adopted: dict | None):
@@ -24,9 +24,9 @@ def _orig_task(tmp_path: Path, adopted: dict | None):
     tmp_path.mkdir(parents=True, exist_ok=True)
     bcut = tmp_path / "bcut.srt"
     bcut.write_text(srt(40, step=10.0), encoding="utf-8")   # cue k spans (k-1)*10 .. k*10 seconds
-    clip = {"cid": ORIG, "recording_date": "2026-10-24", "source_name": "src.flv", "start_ms": 50_000,
+    clip = {"cid": ORIG, "recording_date": "2010-04-05", "source_name": "src.flv", "start_ms": 50_000,
             "end_ms": 120_000, "start_cue": 6, "end_cue": 12, "hook": "钩子", "mac_bcut_srt": str(bcut),
-            "remote_dir": f"/r/2026-10-24/{ORIG}", "proposal": {"start_cue": 6, "end_cue": 12}}
+            "remote_dir": f"/r/2010-04-05/{ORIG}", "proposal": {"start_cue": 6, "end_cue": 12}}
     orig = ClipState.create(task / "state" / f"{ORIG}.json", clip=clip, session={"speaker_mode": "uniform_host"})
     if adopted is not None:
         path = task / "clips" / ORIG / "boundary" / "decision.json"
@@ -67,14 +67,14 @@ def test_reselect_refuses_an_empty_authority(tmp_path):
 
 def test_supersede_marks_status_and_keeps_the_file(tmp_path):
     task, orig = _orig_task(tmp_path, None)
-    successor = ClipState.create(task / "state" / "auto_745652_1_2.json",
-                                 clip={"cid": "auto_745652_1_2"}, session={})
+    successor = ClipState.create(task / "state" / "auto_180426_1_2.json",
+                                 clip={"cid": "auto_180426_1_2"}, session={})
     assert successor is not None
-    result = supersede_candidate(task_dir=task, cid=ORIG, by="auto_745652_1_2", authority="U103",
+    result = supersede_candidate(task_dir=task, cid=ORIG, by="auto_180426_1_2", authority="U103",
                                  quote="按长窗口重选", reason="新窗口")
     assert result.ok
     raw = ClipState.load(task / "state" / f"{ORIG}.json").data["clip"]
-    assert raw["status"] == "SUPERSEDED" and raw["superseded_by"] == "auto_745652_1_2"
+    assert raw["status"] == "SUPERSEDED" and raw["superseded_by"] == "auto_180426_1_2"
     assert raw["superseded"]["reason"] == "新窗口"
     assert (task / "state" / f"{ORIG}.json").exists()
 
@@ -89,12 +89,12 @@ def test_cli_exposes_only_the_kept_subcommands():
 
 def test_cli_init_creates_the_state_from_a_selection_entry(tmp_path):
     sel = tmp_path / "selection.json"
-    sel.write_text(json.dumps({"input_pool": [{"cid": "c1", "segment_path": "/x/22966160_24160221-72-56-41.json",
+    sel.write_text(json.dumps({"input_pool": [{"cid": "c1", "segment_path": "/x/22966160_20100405-17-21-48.json",
                                                 "start_ms": 1000, "end_ms": 61000, "hook": "h",
                                                 "selection_scorecard": {"start_cue": 1, "end_cue": 5}}]}),
                    encoding="utf-8")
     session = tmp_path / "session.json"
-    session.write_text(json.dumps({"recording_date": "2026-10-24", "participants": [["李豆沙"]],
+    session.write_text(json.dumps({"recording_date": "2010-04-05", "participants": [["李豆沙"]],
                                    "own_uploader_mids": [1]}), encoding="utf-8")
     bcut = tmp_path / "b.srt"
     bcut.write_text(srt(5), encoding="utf-8")
@@ -117,7 +117,7 @@ def _siblings(tmp_path: Path) -> Path:
     """A task with the live candidate `live`, a replaced one `old` (SUPERSEDED by `live`) and the asking one `me`."""
     task = tmp_path / "task"
     for cid in ("me", "live", "old"):
-        clip = {"cid": cid, "recording_date": "2026-10-24", "source_name": "src.flv", "start_ms": 0, "end_ms": 1000,
+        clip = {"cid": cid, "recording_date": "2010-04-05", "source_name": "src.flv", "start_ms": 0, "end_ms": 1000,
                 "hook": "h", "remote_dir": f"/r/{cid}"}
         state = ClipState.create(task / "state" / f"{cid}.json", clip=clip, session={})
         if cid == "old":
@@ -147,7 +147,7 @@ def test_batch_titles_and_recent_covers_skip_a_superseded_candidate(tmp_path, mo
         (task / "clips" / cid / "title").mkdir(parents=True)
         (task / "clips" / cid / "title/title.txt").write_text(f"【李豆沙】{cid}的标题\n", encoding="utf-8")
         (task / "clips" / cid / "title/candidates.json").write_text(json.dumps({"cover_route": {
-            "method": "skill.candidates", "at": "2026-10-24T10:00:00Z", "recording_date": "2026-10-24",
+            "method": "skill.candidates", "at": "2010-04-05T10:00:00Z", "recording_date": "2010-04-05",
             "chosen": {"route": "cutout"}}}), encoding="utf-8")
     history = title_history.recent_titles(task / "state/me.json", task / "clips/me", "me")
     assert history.batch == ("【李豆沙】live的标题",)

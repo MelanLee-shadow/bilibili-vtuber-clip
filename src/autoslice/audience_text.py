@@ -18,5 +18,3 @@ def assert_audience_text(text: str, *, surface: str):
         if re.search(pattern, text, re.I):
             raise ContractRejection('AUDIENCE_INTERNAL_DISCLOSURE_FORBIDDEN:' + surface)
     return text
-
-

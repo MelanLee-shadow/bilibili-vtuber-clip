@@ -27,6 +27,11 @@ No audio is read and no recognition is run; the selection's notes only say which
 moments it chose, every fact is the subtitles'.  The result goes into title/candidates.json (`understanding`), a PROCESS line, and the title prompt
 (assets/manual_lane/prompts/title_mainline.md).
 
+Every reading prompt (the two readings and the merge of the long chain, the one reading of the lean chain) is given the same
+background, built in one place (`reading_background`): what the knowledge graph says of the words the subtitles and the
+chat use (people, relations, circle terms), what the chat said while the clip ran (chat_window, the chat selection reads), and
+for the lean chain the titles other clippers gave the stream.
+
 The lean chain (lane_rules title_chain) reads once (`understand_lean`): one reading at the merge's tier, no second reader and
 no merge, with what the two-reader chain looked up afterwards given up front instead: the knowledge graph's background of
 the people the subtitles name and the titles other clippers gave this stream, and each landing labelled with its layer
@@ -39,7 +44,8 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple, NotRequired, TypedDict, cast
 
-from . import channel, channel_facts, parallel, title_authority
+from . import channel, channel_facts, chat_window, parallel, title_authority
+from .graph_context import GraphContext
 from .clip_init import SelectionNotes, selection_notes
 from .runner import Ctx, StepOutcome
 from .srt_text import _json_from_text
@@ -57,7 +63,7 @@ SHAPE_REASON = "TITLE_UNDERSTANDING_SHAPE"
 NO_HOOK = "（无）"
 LANDINGS_MAX = 4
 PEER_TITLES_MAX = 12                # other clippers' titles of the stream shown to the lean reading
-GRAPH_INTRO = "知识图里的人物与关系（已认可的圈内背景：人物性格、彼此关系；只用来看懂指代和梗，事实以字幕为准）："
+GRAPH_INTRO = "知识图里的人物、关系和圈内梗义（人物性格、彼此关系、字幕和弹幕里出现的圈内词；只用来看懂指代和梗，事实以字幕为准）："
 PEERS_INTRO = "同场其他切片作者已发的切片标题（同一场直播；只作看点参考，不是本片内容，事实以本片字幕为准）："
 LEAD, PARTY, BYSTANDER = "主角", "参与", "旁观"     # how the host figures in the main line (the prompts' words)
 ROLES = (LEAD, PARTY, BYSTANDER)
@@ -276,16 +282,18 @@ def _read_inputs(ctx: Ctx, cpa_calls: list[CpaEvent]) -> _ReadInputs | StepOutco
     return _ReadInputs(persona, tiers, notes, selection, hooks)
 
 
-def understand(ctx: Ctx, lines: str, cpa_calls: list[CpaEvent]) -> Understanding | StepOutcome:
+def understand(ctx: Ctx, lines: str, cpa_calls: list[CpaEvent], *, graph: GraphContext) -> Understanding | StepOutcome:
     """Two readings of the clip and their merge.  `lines` is the numbered subtitles with speakers the title prompt
-    carries.  Returns the result, or the failed outcome (CPA_CALL_FAILED, CPA_RESPONSE_UNPARSEABLE,
+    carries; `graph` what the knowledge graph says of the words they use (`reading_background`).  Returns the result, or the failed outcome (CPA_CALL_FAILED, CPA_RESPONSE_UNPARSEABLE,
     TITLE_AUTHORITY_MISSING when persona.md cannot be read)."""
     got = _read_inputs(ctx, cpa_calls)
     if isinstance(got, StepOutcome):
         return got
     persona, tiers, notes, selection, hooks = got
+    background = reading_background(ctx, graph)
     read_prompt = _render("title_understand.md", persona=persona, tiers=tiers, selection=selection, hooks=hooks,
-                          landings_max=str(LANDINGS_MAX), layer_rule="", layer_field="", background="", context=lines)
+                          landings_max=str(LANDINGS_MAX), layer_rule="", layer_field="", background=background,
+                          context=lines)
     records = parallel.run(
         READ_RUNS, lambda run: _ask_cpa(ctx, f"title-read-{run}", read_prompt, run=run, purpose=READ_PURPOSE,
                                         accepts=_contract(reading_problem), json_object=True),
@@ -300,7 +308,8 @@ def understand(ctx: Ctx, lines: str, cpa_calls: list[CpaEvent]) -> Understanding
     merge_prompt = _render("title_understand_merge.md", persona=persona, tiers=tiers, selection=selection, hooks=hooks,
                            landings_max=str(LANDINGS_MAX),
                            reading_a=json.dumps(readings[0], ensure_ascii=False, indent=1),
-                           reading_b=json.dumps(readings[1], ensure_ascii=False, indent=1), context=lines)
+                           reading_b=json.dumps(readings[1], ensure_ascii=False, indent=1),
+                           background=background, context=lines)
     merged = _answer(_ask_cpa(ctx, "title-merge", merge_prompt, purpose=MERGE_PURPOSE,
                               accepts=_contract(merge_problem), json_object=True), cpa_calls)
     if isinstance(merged, StepOutcome):
@@ -314,17 +323,24 @@ def understand(ctx: Ctx, lines: str, cpa_calls: list[CpaEvent]) -> Understanding
             "merged": done, "hook": notes["hook"], "selection": notes}
 
 
-def background_block(graph_block: str, peers: Sequence[str]) -> str:
-    """What the lean reading is given before the subtitles: the knowledge graph's background of the people named (the
-    graph's own block, "" when it has none) and the titles the other clippers of this stream gave their clips (at most
-    PEER_TITLES_MAX); "" when there is neither, else ends with the blank line that separates it from the subtitles."""
-    parts = [f"{GRAPH_INTRO}\n{graph_block}" if graph_block else "",
+def background_block(graph_block: str, chat_block: str, peers: Sequence[str]) -> str:
+    """What a reading is given before the subtitles: the knowledge graph's background of the words the subtitles and the chat
+    use (the graph's own block, "" when it has none), what the chat said while the clip ran (`chat_window.reading_block`, ""
+    when there was none) and the titles the other clippers of this stream gave their clips (at most PEER_TITLES_MAX); ""
+    when there is none of them, else ends with the blank line that separates it from the subtitles."""
+    parts = [f"{GRAPH_INTRO}\n{graph_block}" if graph_block else "", chat_block,
              f"{PEERS_INTRO}\n" + "\n".join(f"- {t}" for t in peers[:PEER_TITLES_MAX]) if peers else ""]
     block = "\n\n".join(filter(None, parts))
     return block + "\n\n" if block else ""
 
 
-def understand_lean(ctx: Ctx, lines: str, cpa_calls: list[CpaEvent], *, graph_block: str,
+def reading_background(ctx: Ctx, graph: GraphContext, peers: Sequence[str] = ()) -> str:
+    """The one background every reading prompt of the title chain carries, long chain and lean chain alike (what each of
+    the three parts is: `background_block`)."""
+    return background_block(graph.block(), chat_window.reading_block(ctx.clip_dir), peers)
+
+
+def understand_lean(ctx: Ctx, lines: str, cpa_calls: list[CpaEvent], *, graph: GraphContext,
                     peers: Sequence[str]) -> Understanding | StepOutcome:
     """One reading of the clip (title-read-1, the merge's tier; no second reader, no merge) with the background given
     first (`background_block`) and each landing asked for its layer (prompts/title_read_layer.md).  The result has the
@@ -336,7 +352,7 @@ def understand_lean(ctx: Ctx, lines: str, cpa_calls: list[CpaEvent], *, graph_bl
     persona, tiers, notes, selection, hooks = got
     prompt = _render("title_understand.md", persona=persona, tiers=tiers, selection=selection, hooks=hooks,
                      landings_max=str(LANDINGS_MAX), layer_rule=channel.prompt("title_read_layer.md"),
-                     layer_field=', "layer": 1', background=background_block(graph_block, peers), context=lines)
+                     layer_field=', "layer": 1', background=reading_background(ctx, graph, peers), context=lines)
     answer = _answer(_ask_cpa(ctx, "title-read-1", prompt, purpose=MERGE_PURPOSE, accepts=_contract(reading_problem),
                               json_object=True), cpa_calls)
     if isinstance(answer, StepOutcome):
