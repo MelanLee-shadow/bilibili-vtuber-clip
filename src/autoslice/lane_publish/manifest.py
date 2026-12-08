@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from src.autoslice.manual_lane import intro_attestation
-from src.autoslice.unresolved_findings_gate import unresolved_findings_problem
+from src.autoslice.unresolved_findings_gate import lane_unresolved_findings_problem
 from src.autoslice.upload_tag_policy import apply_tag_policy
 
 from . import authority, cover_rotation
@@ -37,7 +37,7 @@ def _season() -> dict[str, Any]:
         if "season_routes" in channel.asset_files or channel.profile_id != DEFAULT_CHANNEL_PROFILE_ID:
             block = json.loads(channel.asset_file("season_routes").read_text(encoding="utf-8"))["routes"][ROUTE]
             title = block["season_title"]
-        else:     # the first real run refused the default channel, whose collection is clip_profile's own route
+        else:     # 2010-05-15: the first real run refused the default channel, whose collection is clip_profile's own route
             from src.autoslice import clip_profile
 
             block, title = clip_profile.season_ids()[ROUTE], clip_profile.SEASON_TITLES[ROUTE]
@@ -79,7 +79,7 @@ def make(*, video: Path, cover: Path, package_audit: Path, title: str, tags: str
     seal = read_json(package / "review_manifest.json", "封存清单")
     record_path = package / f"{name}.record.json"
     record = read_json(record_path, "record.json")
-    if doubt := unresolved_findings_problem(record):
+    if doubt := lane_unresolved_findings_problem(record):
         raise Refused(GATE, doubt)
     sealed_title = (package / f"{name}.title.txt").read_text(encoding="utf-8").rstrip("\n")
     if title != sealed_title:
@@ -142,7 +142,7 @@ def problems(doc: dict[str, Any]) -> list[str]:
 
 
     record = (attestation.get("record") or {}).get("path")
-    if record and not found and (doubt := unresolved_findings_problem(read_json(Path(record), "record.json"))):
+    if record and not found and (doubt := lane_unresolved_findings_problem(read_json(Path(record), "record.json"))):
         found.append(doubt)
     return found
 

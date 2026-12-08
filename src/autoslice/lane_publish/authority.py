@@ -46,8 +46,9 @@ def _binding(path: Path) -> dict[str, Any]:
     return {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "bytes": path.stat().st_size}
 
 
-def _source(binding: object) -> dict[str, Any]:
-    """The first-publication receipt `binding` names, replayed (see the module docstring)."""
+def _source(binding: object, entries: list[Mapping[str, Any]] | None = None) -> dict[str, Any]:
+    """The first-publication receipt `binding` names, replayed (see the module docstring).  `entries`: the registry rows the
+    caller has already read (title_history answers from one read of the registry); without them the registry is read here."""
     problem = drift(binding, "first-publication receipt")
     _need(problem is None, str(problem))
     assert isinstance(binding, Mapping)
@@ -57,7 +58,7 @@ def _source(binding: object) -> dict[str, Any]:
     evidence = source.get("evidence")
     _need(isinstance(evidence, Mapping) and drift(evidence.get("manifest"), "manifest") is None,
           "the first publication's manifest is missing or changed")
-    rows = registry.rows_for(registry.load()["entries"], bvid=str(source.get("bvid")))
+    rows = registry.rows_for(registry.load()["entries"] if entries is None else entries, bvid=str(source.get("bvid")))
     _need(len(rows) == 1, f"the registry holds {len(rows)} published rows for {source.get('bvid')}, not one")
     row = rows[0]
     _need(row.get("candidate_id") == source.get("candidate_id") and row.get("recording_date") == source.get("recording_date"),
@@ -68,20 +69,21 @@ def _source(binding: object) -> dict[str, Any]:
     return source
 
 
-def build(first_receipt: Path, *, candidate_id: str, title: str) -> dict[str, Any]:
+def build(first_receipt: Path, *, candidate_id: str, title: str,
+          entries: list[Mapping[str, Any]] | None = None) -> dict[str, Any]:
     binding = _binding(first_receipt)
-    source = _source(binding)
+    source = _source(binding, entries)
     value: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION, "source_kind": "verified_normal_first_publication",
         "candidate_id": source["candidate_id"], "recording_date": source["recording_date"], "bvid": source["bvid"],
         "aid": source["aid"], "cid": source["cid"], "observed_public_title": source["title"], "title": title,
         "title_mode": "verified_package_repair", "source_publication": binding}
     value["authority_sha256"] = _digest(value)
-    return validate(value, candidate_id=candidate_id, expected_final_title=title)
+    return validate(value, candidate_id=candidate_id, expected_final_title=title, entries=entries)
 
 
 def validate(value: object, *, candidate_id: str, expected_final_title: str | None = None,
-             replay_evidence: bool = True) -> dict[str, Any]:
+             replay_evidence: bool = True, entries: list[Mapping[str, Any]] | None = None) -> dict[str, Any]:
     _need(isinstance(value, Mapping) and set(value) == FIELDS, "same-BV authority: the fields are not the schema's")
     assert isinstance(value, Mapping)
     authority = dict(value)
@@ -96,15 +98,15 @@ def validate(value: object, *, candidate_id: str, expected_final_title: str | No
           and (expected_final_title is None or authority["title"] == expected_final_title),
           "same-BV authority: the final title differs")
     if replay_evidence:
-        source = _source(authority["source_publication"])
+        source = _source(authority["source_publication"], entries)
         _need(all(authority[k] == source[k] for k in ("candidate_id", "recording_date", "bvid", "aid", "cid"))
               and authority["observed_public_title"] == source["title"], "same-BV authority: the target differs from the receipt")
     return authority
 
 
-def replay_first(authority: Mapping[str, Any]) -> dict[str, Any]:
+def replay_first(authority: Mapping[str, Any], *, entries: list[Mapping[str, Any]] | None = None) -> dict[str, Any]:
     """The first publication's manifest (its video and cover are what was online first), after replaying `authority`."""
-    source = _source(authority.get("source_publication"))
+    source = _source(authority.get("source_publication"), entries)
     _need(all(authority.get(k) == source.get(k) for k in ("candidate_id", "recording_date", "bvid", "aid", "cid")),
           "same-BV authority: the target differs from the receipt")
     return json.loads(Path(str(source["evidence"]["manifest"]["path"])).read_text(encoding="utf-8"))

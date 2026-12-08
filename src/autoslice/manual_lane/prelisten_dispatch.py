@@ -228,7 +228,7 @@ def _carried(e, later):
 
 def prompt_events(events):
     """Keep detailed cost/interval audits in the trace and send only the evidence the agent can use.  One thing is
-    sent once (input-size diagnosis): an event a later tool result carries in full (`_carried`), and
+    sent once (input-size diagnosis 2010-06-09): an event a later tool result carries in full (`_carried`), and
     self-check hints identical to an earlier `hints` tool result; the trace itself keeps everything."""
     rendered, hints_seen = [], []
     for i, e in enumerate(events):

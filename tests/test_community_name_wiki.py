@@ -14,7 +14,7 @@ from src.autoslice import news_event_graph as store
 from src.autoslice.knowledge_graph import Edge, Graph, Node, Source, dump_graph, load_graph
 
 ROOT = Path(__file__).resolve().parents[1]
-NOW = dt.datetime(2026, 12, 2, tzinfo=dt.timezone.utc)
+NOW = dt.datetime(2010, 6, 4, tzinfo=dt.timezone.utc)
 OWNER = "李豆沙"
 YUA = "悠亚Yua"
 JOI = "轴伊Joi"
@@ -161,16 +161,16 @@ def _sources(item):
 @pytest.fixture
 def bilibili_pair(tmp_path):
     relation = {"entity_id": "bilibili:1", "canonical": OWNER, "surface": "悠豆沙",
-                "relation_kind": "pairing_of", "first_seen_at": "2026-12-01T00:00:00Z"}
+                "relation_kind": "pairing_of", "first_seen_at": "2010-06-03T00:00:00Z"}
     state = tmp_path / "community_name_state.json"
     _write_json(state, {"schema_version": names.STATE_SCHEMA, "mappings": [
         {"entity_id": "bilibili:1", "surface": "悠豆沙",
-         "evidence": [{"published_at": "2026-11-22T00:00:00Z", "url": VIDEO_URL}]}]})
+         "evidence": [{"published_at": "2010-05-23T00:00:00Z", "url": VIDEO_URL}]}]})
     return {"relations": [relation], "state": state}
 
 
 def test_person_pages_add_all_cp_names_and_registry_only_nicknames(roots):
-    router = FakeRouter({OWNER_PAGE: _owner_page() + "\n本页面最后编辑于2026年11月30日。",
+    router = FakeRouter({OWNER_PAGE: _owner_page() + "\n本页面最后编辑于2010年06月02日。",
                          JOI_PAGE: f"{JOI}\n{NICK_QUOTE}"})
     model = FakeModel({CP_QUOTE: [_pair("悠豆沙"), _pair("悠李")],
                        NICK_QUOTE: [_nick("小轴"), _nick("幽默小轴")]})
@@ -184,8 +184,8 @@ def test_person_pages_add_all_cp_names_and_registry_only_nicknames(roots):
         assert {graph.nodes[e.to_id].names["display"] for e in edges} == {OWNER, YUA}
         assert all(("search", OWNER_PAGE) in _sources(edge) for edge in edges)
         assert all(CP_QUOTE in (edge.note or "") for edge in edges)
-        assert all("2026年11月30日" in (edge.note or "") for edge in edges)
-        assert all(any(s.kind == "search" and s.ref == OWNER_PAGE and s.at.startswith("2026-12-02T")
+        assert all("2010年06月02日" in (edge.note or "") for edge in edges)
+        assert all(any(s.kind == "search" and s.ref == OWNER_PAGE and s.at.startswith("2010-06-04T")
                        for s in edge.sources) for edge in edges)
     yua, = graph.find(YUA)
     assert yua.kind == "person" and yua.status == "candidate"
@@ -325,7 +325,7 @@ def test_same_cp_from_bilibili_and_wiki_keeps_both_sources(roots, bilibili_pair)
                       FakeModel({CP_QUOTE: [_pair("悠豆沙")]}), **bilibili_pair)
 
     term, = graph.find("悠豆沙")
-    assert term.valid == {"from": "2026-11-22", "until": None}
+    assert term.valid == {"from": "2010-05-23", "until": None}
     evidence = {("crawler", VIDEO_URL), ("search", OWNER_PAGE)}
     edges = _edges(graph, term.id, "pairing_of")
     assert len(edges) == 2
@@ -363,7 +363,7 @@ def test_existing_candidate_pair_is_reported_without_changing_it(roots):
     assert term.status == "candidate"
     assert len(_edges(before, term.id, "pairing_of")) == 2
 
-    router.pages[OWNER_PAGE] += "\n本页面最后编辑于2026年12月3日。"
+    router.pages[OWNER_PAGE] += "\n本页面最后编辑于2010年06月7日。"
     result, report = _crawl(roots, router, model, day=1)
 
     assert result.nodes == before.nodes and result.edges == before.edges
@@ -512,7 +512,7 @@ def test_failed_wiki_pages_do_not_add_origin_model_calls_to_bilibili_path(roots)
     disabled = runtime.parent / "no-wiki"
     _make_repo(disabled)
     relation = {"entity_id": "bilibili:1", "canonical": OWNER, "surface": "豆小李",
-                "relation_kind": "alias_of", "first_seen_at": "2026-12-01T00:00:00Z"}
+                "relation_kind": "alias_of", "first_seen_at": "2010-06-03T00:00:00Z"}
     old_model, new_model = TrackingModel(), TrackingModel()
     old, old_report = _crawl((disabled, runtime.parent / "baseline-runtime"), FakeRouter({}), old_model,
                              relations=[relation], origin_limit=1)
@@ -532,7 +532,7 @@ def test_wiki_timeout_stops_optional_pass_without_changing_bilibili_results(root
     router.news_rows = [{"url": NEWS_URL, "title": "李豆沙参加冬日歌会", "snippet": "12月2日冬日歌会"}]
     model = FakeModel({NICK_QUOTE: [_nick("小轴")]})
     model.news_items = [{"url": NEWS_URL, "kind": "event", "name": "冬日歌会",
-                         "valid_from": "2026-12-02", "date_basis": "12月2日",
+                         "valid_from": "2010-06-04", "date_basis": "12月2日",
                          "participants": [{"name": OWNER, "kind": "person", "relation": "participates_in"}]}]
 
     baseline, _ = _crawl((disabled, runtime.parent / "baseline-runtime"), router, model, **bilibili_pair)

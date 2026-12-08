@@ -46,7 +46,16 @@ def receipt_attribution(payload: JsonMap) -> JsonObject:
             result["transport"] = "cpa_responses"
     if usd(amount := payload.get("cost_usd")) is not None:
         result["cost_usd"] = cast("int | float | str", amount)
+    result.update(_answering_route(payload.get("http_log")))
     return result
+
+
+def _answering_route(log: JsonValue) -> JsonObject:
+    """The salted route tag, reported model and (hybrid steps only) raw account segment the answering attempt recorded
+    (cpa_text.py): the last whole 200 reply.  Left out when absent or UNKNOWN; no channel or price is derived from them."""
+    rows = [row for row in log if isinstance(row, dict) and row.get("http") == 200 and row.get("status") == "FINISHED"
+            and row.get("complete") is True] if isinstance(log, list) else []
+    return {k: v for k in ("auth_index", "route_tag", "reported_model") if rows and isinstance(v := rows[-1].get(k), str) and v not in ("", "UNKNOWN")}
 
 
 def clip_key(state: JsonMap, clip_dir: Path, work_root: Path) -> str | None:

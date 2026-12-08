@@ -258,5 +258,3 @@ def effect_key(materials: object, *, channel: str, provider: str, model: object)
     return digest({'physical_question_sha256': value['physical_question_sha256'],
         'materials_sha256': value['materials_sha256'], 'channel': channel,
         'provider': provider, 'model': model})
-
-

@@ -1,4 +1,4 @@
-"""A channel's clips are written with its own names (owner 不愧是礼墨Sumi — 根据语境、根据这个写法…流水线也应该能做到).
+"""A channel's clips are written with its own names (owner 2010-05-12: 不愧是礼墨Sumi — 根据语境、根据这个写法…流水线也应该能做到).
 
 - the name tables (proper_nouns.json, mishearing_pairs.json) are the active channel's, never another channel's;
 - a full name made of a Chinese part and a Latin part is hinted when a recogniser wrote the Chinese part in loosely
@@ -51,7 +51,7 @@ def test_the_hint_reaches_the_name_doubt_reasons():
 
 @pytest.mark.parametrize("heard, name", [("我说看到阿娃娃在直播睡觉", "安晚awa"), ("苏米你来啦", "礼墨Sumi")])
 def test_a_latin_only_name_sounded_out_in_chinese_characters_is_hinted(heard, name):
-    # owner awawa 是安晚awa 的昵称 — three recognisers wrote 阿娃娃 (a-wa-wa) and nothing pointed at the name
+    # owner 2010-05-15: awawa 是安晚awa 的昵称 — three recognisers wrote 阿娃娃 (a-wa-wa) and nothing pointed at the name
     assert name in name_match.near_names(heard, [*NAMES, ("安晚awa", ("安晚", "awawa"))])
 
 

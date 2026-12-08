@@ -318,9 +318,13 @@ class ChannelProfile:
         return tuple(paths)
 
     def missing_runtime_paths(self) -> tuple[Path, ...]:
+        """Asset files and directories the pipeline reads that are not there.
+
+        `tools` is not in it: the one tool slot (`cover_regenerator`) names a script of the earlier pipeline, which
+        nothing runs any more; the slot stays in the manifest because every recorded manifest carries it.
+        """
         optional = {"channel_census_config", "selection_census_clues"}
-        required = [*(path for key, path in self.asset_files.items() if key not in optional),
-                    *self.tools.values()]
+        required = [path for key, path in self.asset_files.items() if key not in optional]
         required.extend(self.asset_directories.values())
         return tuple(path for path in required if not path.exists())
 

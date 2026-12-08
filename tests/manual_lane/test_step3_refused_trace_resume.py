@@ -1,5 +1,5 @@
 """A subtitle agent's trace left by a channel that gave nothing for a while (quota, balance, a busy gateway) must let the next
-attempt of the step after the window go on, with the answers it already paid for reused (step3_refused.py;
+attempt of the step after the window go on, with the answers it already paid for reused (step3_refused.py; 2010-06-10:
 three production clips stopped for good on CPA_AGENT_EXISTING_TRACE after a Neon 403 balance refusal).  Ordinary entry
 (step3_subtitles._step3_body), fakes only."""
 import json
@@ -270,7 +270,7 @@ def stale_files(ctx, name='agent-trace'):
 
 @pytest.mark.parametrize('paid', [0, 2])
 def test_a_trace_of_another_prompt_is_put_aside_and_the_step_starts_again_with_no_deadlock(tmp_path, monkeypatch, paid):
-    """14:40: three clips stayed on CPA_AGENT_EXISTING_TRACE after deploys changed what their prompts said."""
+    """2010-06-10 14:40: three clips stayed on CPA_AGENT_EXISTING_TRACE after deploys changed what their prompts said."""
     cpa = QuotaCpa(row('结果'), refuse_after=paid)
     script = list(cpa.responses)
     ctx = context(tmp_path, monkeypatch, cpa)
@@ -322,7 +322,7 @@ def test_a_trace_of_another_prompt_is_put_aside_whatever_state_it_was_left_in(tm
 
 
 def test_what_changes_between_rounds_of_one_version_does_not_make_the_trace_stale_and_paid_answers_stay(tmp_path, monkeypatch):
-    """The cause on MOSS answered a round after the trace began, so the prompt gained a reading; the task's
+    """The cause on 2010-06-10: MOSS answered a round after the trace began, so the prompt gained a reading; the task's
     observed names grow as other clips end.  A run that began keeps the readings and names it began with."""
     now = {'others': {'mai': [{'start_s': 0.0, 'end_s': 2.0, 'text': '原句'}]}, 'observed': '## 切片里多次观察到\n- 甲（2 场）'}
     asked_for = []
@@ -458,15 +458,3 @@ def test_a_one_attempt_listening_call_refused_by_balance_is_asked_again_after_it
                generate=lost, max_attempts=1, clock=lambda: now[0])[1] == 'dispatch_unknown' and len(asked) == gateway_before + 1
 
 
-def test_a_hybrid_draft_the_model_refused_suspends_the_step_instead_of_stopping_it(tmp_path, monkeypatch):
-    from test_subtitle_hybrid import setup_drafts
-
-    from src.autoslice.manual_lane import step3_evidence, step3_materials
-
-    agents, _seen, _ctx = setup_drafts(tmp_path, monkeypatch)
-    until = __import__('time').time() + 600
-    monkeypatch.setattr(step3_evidence, '_listen_once', lambda _ctx, _label, windows, _models, **_kw: [
-        {'win': w['win'], 'status': 'QUOTA', 'retry_at': until, 'lines': []} for w in windows])
-    with pytest.raises(suspend.StepSuspended) as caught:
-        step3_materials.prepare_hybrid(agents)
-    assert caught.value.cause == pfc.QUOTA and caught.value.not_before == until

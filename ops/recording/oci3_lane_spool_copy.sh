@@ -12,7 +12,7 @@
 #     --lane-root, link_to_lane: no second copy while 115 is still pending) and, once 115 has the segment, drops its own
 #     name instead of deleting the bytes (the channel's request).  123 holds the
 #     host's copy back, except in its refusal window / after its stall retries / on a low disk (backup_wait_waived):
-#     what 123 still lacks is then made from the 115 original (维护者 U340 / U422).  The
+#     what 123 still lacks is then made from the 115 original (维护者 2010-05-12 U340 / 2010-05-19 U422).  The
 #     mover is the only writer of those links (it re-bases the row's fingerprint with them).
 #     This script is the fallback for what the mover does not link: a stream piece it never seals (a reconnect stub),
 #     bytes a disposition binds, a lane on another file system.  So a chat file is copied as soon as it is closed (not

@@ -17,6 +17,20 @@
     "model": "/opt/bilive/speaker-env/v8/model/campp",
     "score": "/opt/bilive/speaker-env/v8/score_oci3.py"
   },
+  "replay_rescue": {
+    "_doc": "Automatic rescue of an open recording gap (src/autoslice/manual_lane/replay_rescue*.py, docs/pipeline/10-source-recording.md): first from another recorder's continuous copy, else from the room's official replay. The numbers are lane_rules.json `replay_rescue`; only the host's own facts are here. `enabled` stays false until the downloader is installed and the series is filled in: the round then says so in the gap event instead of running. `copies`: other recorders' copies, each `{name, root, rsync_from?, events?}` where root holds <room>/<date>/<stem>.flv|.xml, rsync_from (HOST:DIR holding <room>/) is fetched read-only into root first, and events is that recorder's own webhook journal. `downloader.argv` is the command with {bvid} {out_dir} {cookie_file} replaced (it must leave the replay as one media file in {out_dir}); cookie_file is only named to it and never opened by the code. `series`: the room's 「直播回放」 series, space mid, kind season|series, and its id (0 = not filled in: the streamer's own space and series ids are not in this file, which is published; set MANUAL_LANE_REPLAY_RESCUE_SERIES_MID / _ID in the lane's environment). Every key here can also be set by MANUAL_LANE_REPLAY_RESCUE_<KEY> (ENABLED, COOKIE_FILE, SERIES_MID, SERIES_KIND, SERIES_ID).",
+    "enabled": false,
+    "copies": [],
+    "downloader": {
+      "argv": [],
+      "cookie_file": "/opt/bilive/autoslice/vod_ingest_cookies.txt"
+    },
+    "series": {
+      "mid": 0,
+      "kind": "season",
+      "id": 0
+    }
+  },
   "free_asr": {
     "_doc": "BCUT / jianying pacing (U152). Basis: round 0b sent 16 whole-clip jobs back to back to jianying and 3 stayed on HTTP 429; the client's own retry (scripts/free_asr_client.py: 4 tries, 2, 4, 8 s apart, about 14 s in all) is inside one call and does not reach across clips. One call per provider at a time, at least min_interval_s apart across every clip and process on the host; a rate-limited answer waits rate_limit_cooldown_s before that provider is asked again, at most rate_limit_attempts times; any other failure is retried attempts times with the old 10/20/30 s steps. A clip ASR job takes 1-3 min, so a 60 s gap keeps the rate at or below about one job per provider per 1.5-4 min.",
     "min_interval_s": 60,

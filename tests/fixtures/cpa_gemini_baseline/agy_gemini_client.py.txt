@@ -19,9 +19,9 @@ What is deliberately NOT unified: each call site keeps its own prompt, its own
 answer schema, and its own key-ladder *policy knobs*.  Two different rulings
 are live at once —
 
-* 2026-07-19 (entity/LRC lanes): a pure-quota free-chain round may be repeated
+* 2009-11-29 (entity/LRC lanes): a pure-quota free-chain round may be repeated
   back-to-back inside one run until the >=3 strike policy is satisfiable.
-* 2026-07-20 (foreign-span lane): a fully-429 free chain is deterministic
+* 2009-11-30 (foreign-span lane): a fully-429 free chain is deterministic
   exhaustion, so the paid backup fires in the SAME round.
 
 Collapsing those into one shape would silently rewrite a production policy, so
@@ -467,7 +467,7 @@ def quota_fastpath_paid_gate(
 ) -> tuple[bool, str] | None:
     """Same-round paid admission after a fully quota-class free chain.
 
-    the channel's request; 2026-07-20: a free chain that came back entirely HTTP 429 is
+    the channel's request; 2009-11-30: a free chain that came back entirely HTTP 429 is
     deterministic quota exhaustion, so the paid key steps in within the same
     round (the >= 3 strikes rule only applies to non-quota failures).
     Returns ``None`` when the chain was not purely quota-class; otherwise the
@@ -510,12 +510,12 @@ def run_gemini_key_ladder(
 
     ``max_free_rounds``
         Repeat the free chain up to N times inside one run, but only while
-        every failure in the round was quota-class (2026-07-19).  Defaults to
+        every failure in the round was quota-class (2009-11-29).  Defaults to
         ``gemini_backup_policy.MIN_FREE_CHAIN_STRIKES``.
     ``quota_fastpath``
         Single round; if the whole free chain came back quota-class, treat the
         strike requirement as already met and let the paid key fire in this
-        same round (2026-07-20).
+        same round (2009-11-30).
     """
 
     rounds = (
@@ -528,9 +528,9 @@ def run_gemini_key_ladder(
     # Two different quota notions, both load-bearing and NOT interchangeable:
     #   categories -> gemini_backup_policy.quota_exhausted_round, the strict
     #     "was this whole round GEMINI_API_QUOTA_EXHAUSTED" test that decides
-    #     whether another free round may run (2026-07-19).
+    #     whether another free round may run (2009-11-29).
     #   flags      -> the broad 429/resource-exhausted sniff that decides the
-    #     same-round paid fastpath (2026-07-20).
+    #     same-round paid fastpath (2009-11-30).
     categories: list[str] = []
     quota_flags: list[bool] = []
     format_exhausted = False

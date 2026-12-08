@@ -13,7 +13,7 @@ EDITORIAL_RESEARCH_METHOD_PROVENANCE: tuple[dict[str, str], ...] = (
         "schema": "research-source-consumption.v2",
         "version": "research-source-consumption.v2",
         "path": (
-            "reports/lidousha-performance-24141018/title-packaging-followup/"
+            "reports/lidousha-performance-20100315/title-packaging-followup/"
             "active-editorial-consumption/source-manifest.json"
         ),
         "sha256": "sha256:64c138eef0ff239aec284e0a8101fc0efc05312e95a09d1e4a41543c8c7c943d",
@@ -24,7 +24,7 @@ EDITORIAL_RESEARCH_METHOD_PROVENANCE: tuple[dict[str, str], ...] = (
         "schema": "research-editorial-applications.v1",
         "version": "research-editorial-applications.v1",
         "path": (
-            "reports/lidousha-performance-24141018/title-packaging-followup/"
+            "reports/lidousha-performance-20100315/title-packaging-followup/"
             "active-editorial-consumption/candidate-applications.json"
         ),
         "sha256": "sha256:ce7c96aed115e7787d53b5b99e1d627a6f5ffad7fbc60e82f3f6070bc62c8561",

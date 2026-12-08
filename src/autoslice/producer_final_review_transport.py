@@ -45,5 +45,3 @@ def closure_invoke_with_quota_fallback(
             fb_raw = send(fb_route)
         ans = wrap_completion(str(fb_raw), CPA_QUOTA_FALLBACK_MODEL)
         return None, (ans, bool(getattr(fb_raw, "ruling_cache_hit", False)), checkpoints[CPA_QUOTA_FALLBACK_MODEL])
-
-

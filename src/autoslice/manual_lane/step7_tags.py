@@ -12,11 +12,11 @@ from pathlib import Path
 from typing import Any
 
 from src.autoslice.authorized_upload_metadata import validate_tags
-from src.autoslice.upload_tag_policy import apply_tag_policy
+from src.autoslice.upload_tag_policy import apply_tag_policy, load_selected_upload_tag_policy
 
 from . import revision_authority
 from .adapters import remote_python, root_script
-from .input_guard import optional_json
+from .input_guard import InputUnreadable, optional_json
 from .runner import Ctx, StepOutcome
 from .step_io import REMOTE_TOOLS, _fail, _local, _run_remote
 
@@ -104,6 +104,93 @@ def apply_review_tags(ctx: Ctx, tags: Any, skipped: list[str] | None = None) -> 
     return True
 
 
+class TagToolFailed(Exception):
+    """The tag tool's run or its answer did not pass; `code` is the step's failure code."""
+
+    def __init__(self, code: str, detail: str):
+        super().__init__(f"{code}: {detail}")
+        self.code, self.detail = code, detail
+
+
+def reading_of(clip_dir: Path) -> dict[str, Any] | None:
+    """What the title chain already read of the clip (title/candidates.json `understanding.merged`: main line, landings, who-is-who,
+    side topics), cut down to what a tag may rest on.  Only the existing record is read: no reading is made or asked for here.
+    None when the clip has no title-chain record (an imported title); a record that is there but not a reading stops."""
+    cands = optional_json(clip_dir / "title/candidates.json", "标题链记录 candidates.json（读片结果）")
+    if cands is None:
+        return None
+    merged = (cands.get("understanding") or {}).get("merged") if isinstance(cands, dict) else None
+    if merged is None:
+        return None
+    try:
+        return {"main_line": str(merged["main_line"]).strip(),
+                "landings": [{k: row[k] for k in ("quote", "who", "why", "picked") if k in row} for row in merged["landings"]],
+                "who_is_who": [{"term": row["term"], "means": row["means"]} for row in merged["who_is_who"]],
+                "side_topics": list(merged.get("side_topics") or [])}
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise InputUnreadable(f"{clip_dir.name} 的读片结果（candidates.json understanding.merged，出标签要用）", exc) from exc
+
+
+def reading_for_tags(ctx: Ctx) -> dict[str, Any] | None:
+    """`reading_of` plus the knowledge graph's accepted lines for the words this clip's subtitles and chat name: the one reading
+    interface the title chain uses (`graph_context.read`, the same texts), not a second lookup.  An unreadable graph is the graph's
+    own answer (no lines), never a stop.  None when there is neither."""
+    from . import graph_context, name_consistency, subtitle_track, title_authority
+
+    reading = reading_of(ctx.clip_dir)
+    graph = graph_context.read(ctx, [title_authority.subtitle_text(subtitle_track.read_track(ctx.clip_dir))],
+                               chat=name_consistency.danmaku_pool(ctx.clip_dir))
+    forms = {f.node: f for f in load_selected_upload_tag_policy().node_tag_forms}   # the circle's way of writing a word's tags
+    rows = [line.text + _tag_forms_of(line, forms) for line in graph.lines if line.verified]
+    if not rows:
+        return reading
+    return {**(reading or {}), "graph": "\n".join(["知识图里这片提到的词条（" + graph_context.VERIFIED_HEAD + "）：", *(f"- {r}" for r in rows)])}
+
+
+def _tag_forms_of(line: Any, forms: dict[str, Any]) -> str:
+    """The end of a node's own graph line when the circle file says how that node's tags are written (policy `node_tag_forms`)."""
+    tags = dict.fromkeys(t for node in line.ids if line.own and node in forms for t in forms[node].tags)
+    return f"　标签写法：{'、'.join(tags)}" if tags else ""
+
+
+def run_tag_tool(ctx: Ctx, *, rd: str, title: Path, srt: Path, reading: dict[str, Any] | None, local_out: Path,
+                 name: str = "s7-tags") -> dict[str, Any]:
+    """The one way a title and its final subtitles become tags: the tool on the media host (CPA inside it), given the title
+    chain's reading when there is one, then the policy's validation of what it answered.  Step 7 and a published title edit
+    both come here, so a title that goes out has tags made from it by the same tool.  Raises TagToolFailed."""
+    remote = ctx.adapters.remote
+    remote.put(title, f"{rd}/tags/title.txt")
+    remote.put(srt, f"{rd}/tags/final.srt")
+    remote.put(REMOTE_TOOLS / "tags_remote.py", f"{rd}/tools/tags_remote.py")
+    read_arg = ""
+    if reading is not None:
+        reading_file = local_out.with_name("reading.json")
+        reading_file.write_text(json.dumps(reading, ensure_ascii=False, indent=2), encoding="utf-8")
+        remote.put(reading_file, f"{rd}/tags/reading.json")
+        read_arg = f" {rd}/tags/reading.json"
+    body = (f"mkdir -p {rd}/tags {rd}/tools\n"
+            + root_script(remote_python(f"{rd}/tools/tags_remote.py {rd}/tags/title.txt {rd}/tags/final.srt "
+                                        f"{rd}/tags/tags.json{read_arg}"),
+                          env=["cpa"], owned=f"{rd}/tags", recursive=True))      # the tool's own files in tags/ too (it writes .normal-text-generations)
+    res = _run_remote(ctx, name, body, timeout=1800)
+    if res.rc != 0:
+        raise TagToolFailed("TAGS_TOOL_FAILED", (res.stdout + res.stderr)[-400:])
+    remote.get(f"{rd}/tags/tags.json", local_out)
+    tags = json.loads(local_out.read_text(encoding="utf-8"))
+    if not isinstance(tags, dict):
+        raise TagToolFailed("TAGS_POLICY_INVALID", "tags.json root must be an object")
+    if tags.get("status") != "OK":
+        # OK_NO_LLM is the tool's degraded run (base tags only): a tool failure, not a judgement.
+        raise TagToolFailed("TAGS_TOOL_DEGRADED", f"status={tags.get('status')!r}")
+    generated = tags.get("final_tags")
+    if not isinstance(generated, list) or not generated or any(not isinstance(t, str) or not t.strip() for t in generated):
+        raise TagToolFailed("TAGS_POLICY_INVALID",
+                            f"generated final_tags must be a non-empty list of non-empty strings: {generated!r}"[:400])
+    if problems := validate_tags(generated):
+        raise TagToolFailed("TAGS_POLICY_INVALID", f"generated final_tags invalid: {'; '.join(problems)}"[:400])
+    return tags
+
+
 # ----- step 7: tags (tool; CPA inside the tool) -----------------------------------------------
 def _keep_online_tags(ctx: Ctx, online: list[str]) -> StepOutcome:
     """A successor of a published manuscript takes the tags online as its tags: nothing is generated, no model is asked."""
@@ -135,40 +222,13 @@ def step7_tags(ctx: Ctx) -> StepOutcome:
             t for t in _prior_proper_noun_tags(ctx.clip_dir / "tags/tags.json") if t.casefold() in kept_keys
         ]
         ctx.state.put("reviewed_tags", {**reviewed, "proper_noun_tags": migrated})
-    rd = ctx.remote_dir
-    ctx.adapters.remote.put(ctx.clip_dir / "title/title.txt", f"{rd}/tags/title.txt")
-    ctx.adapters.remote.put(ctx.clip_dir / "subs/final.srt", f"{rd}/tags/final.srt")
-    ctx.adapters.remote.put(REMOTE_TOOLS / "tags_remote.py", f"{rd}/tools/tags_remote.py")
-    body = (f"mkdir -p {rd}/tags {rd}/tools\n"
-            + root_script(remote_python(f"{rd}/tools/tags_remote.py {rd}/tags/title.txt {rd}/tags/final.srt "
-                                        f"{rd}/tags/tags.json"),
-                          env=["cpa"], owned=f"{rd}/tags", recursive=True))      # the tool's own files in tags/ too (it writes .normal-text-generations)
-    res = _run_remote(ctx, "s7-tags", body, timeout=1800)
-    if res.rc != 0:
-        return _fail("TAGS_TOOL_FAILED", (res.stdout + res.stderr)[-400:])
     local_tags = _local(ctx, "tags/tags.json")
-    ctx.adapters.remote.get(f"{rd}/tags/tags.json", local_tags)
-    tags = json.loads(local_tags.read_text(encoding="utf-8"))
-    if not isinstance(tags, dict):
-        return _fail("TAGS_POLICY_INVALID", "tags.json root must be an object")
-    if tags.get("status") != "OK":
-        # OK_NO_LLM is the tool's degraded run (base tags only): a tool failure, not a judgement.
-        return _fail("TAGS_TOOL_DEGRADED", f"status={tags.get('status')!r}")
-    raw_generated = tags.get("final_tags")
-    if (
-        not isinstance(raw_generated, list)
-        or not raw_generated
-        or any(not isinstance(t, str) or not t.strip() for t in raw_generated)
-    ):
-        return _fail(
-            "TAGS_POLICY_INVALID",
-            f"generated final_tags must be a non-empty list of non-empty strings: {raw_generated!r}"[:400],
-        )
-    if raw_problems := validate_tags(raw_generated):
-        return _fail(
-            "TAGS_POLICY_INVALID",
-            f"generated final_tags invalid: {'; '.join(raw_problems)}"[:400],
-        )
+    try:
+        tags = run_tag_tool(ctx, rd=ctx.remote_dir, title=ctx.clip_dir / "title/title.txt", srt=ctx.clip_dir / "subs/final.srt",
+                            reading=reading_for_tags(ctx), local_out=local_tags)
+    except TagToolFailed as exc:
+        return _fail(exc.code, exc.detail)
+    raw_generated = tags["final_tags"]
     extra_process: list[str] = []
     reviewed = ctx.state.data.get("reviewed_tags")
     if reviewed:

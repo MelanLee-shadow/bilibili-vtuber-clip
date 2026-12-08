@@ -1,4 +1,4 @@
-"""The lean title chain (lane_rules title_pipeline.chain = "lean", admin after the owner's blind test):
+"""The lean title chain (lane_rules title_pipeline.chain = "lean", admin 2010-06-10 after the owner's blind test):
 one reading with the background and the landings' layers, the writer answering its polish and the owner-taste pick in
 the same answer, the blind read, the fact judge alone, the chain's call counts recorded.
 

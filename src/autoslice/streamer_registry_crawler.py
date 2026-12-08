@@ -442,5 +442,3 @@ def validate_snapshot(payload: object, *, as_of: dt.datetime | None = None) -> d
 
 def snapshot_json(payload: Mapping[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-
-

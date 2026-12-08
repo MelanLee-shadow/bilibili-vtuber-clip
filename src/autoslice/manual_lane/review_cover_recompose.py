@@ -15,7 +15,7 @@ from PIL import Image
 
 from .. import cover_layout_rotation
 from ..title_cover_scoring import AXES, TEXT_ON_FACE_MAX_SHARE
-from . import cover_column, cover_guests, parallel, step6_cover
+from . import cover_blocks, cover_column, cover_guests, parallel, step6_cover
 from .adapters import remote_python, root_script
 from .config import participant_names
 from .cover_pick import valid_box
@@ -153,7 +153,8 @@ def _source_result(ctx, choice, row):
     """Tie the current cover to a successful, per-run screenshot result and its exact job."""
     previous = row.get("recomposition") or {}
     source_sha = _digest(previous.get("source_image_sha256") or row.get("source_image_sha256") or row.get("image_sha256"))
-    if _sha((ctx.clip_dir / "cover/cover.png").read_bytes()) != row["image_sha256"]:
+    shown = (ctx.clip_dir / "cover/cover.png").read_bytes()
+    if _sha(shown) != row["image_sha256"] and not cover_blocks.is_written_cover(choice, shown):       # a step-6 blocks cover is the picture of record
         raise RecompositionError("REVIEW_RECOMPOSE_SELECTED_IMAGE_MISMATCH")
     root = ctx.clip_dir / "cover"
     matches = [
@@ -230,7 +231,7 @@ def _tools() -> dict[str, Path]:
     if outdated := step6_cover.renderer_outdated(step6_cover.COVER_RENDERER):
         raise RecompositionError(f"COVER_RENDERER_OUTDATED: {outdated}")
     return {
-        **{name: REMOTE_TOOLS / name for name in _MODULES},
+        **{name: REMOTE_TOOLS / name for name in _MODULES}, **cover_blocks.skill_modules(step6_cover.COVER_RENDERER),
         "render_cover.py": step6_cover.COVER_RENDERER, "redraw_background.py": step6_cover.COVER_REDRAW,
         "styles.json": step6_cover.COVER_STYLES, "cover_style_rotation.py": step6_cover.COVER_ROTATION,
         "layouts.json": step6_cover.cover_layout_table(), "cover_layout_rotation.py": step6_cover.COVER_LAYOUT_ROTATION,

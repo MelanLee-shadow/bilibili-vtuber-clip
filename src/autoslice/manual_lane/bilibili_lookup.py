@@ -1,7 +1,7 @@
 """Bilibili in-site search as a lookup layer (the layer every in-circle lookup of the lane must consult).
 
 Streamer duets, collabs, covers and clips of the circle mostly exist only on Bilibili: moegirl, Baidu and a general web
-search do not index them .
+search do not index them (2010-06-08: 「コネクト/羁绊 【礼墨x轴伊】」 BV1006662309, found only by Bilibili's own search).
 A lookup of a person, a CP name or a work/duet/collab name may therefore conclude NOT_FOUND only after this layer was
 tried, and when it fails (PUBLIC_SEARCH_UNAVAILABLE, a v_voucher challenge, a network error) the conclusion is FAILED
 ("查询失败"), never NOT_FOUND.  work_lookup.lookup (the doubt lane's lookup) and circle_context.look_up (the title and
@@ -23,8 +23,8 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
-from src.autoslice.bounded_http import BoundedHttpClient
-from src.autoslice.public_bilibili_search import PublicBilibiliSearch
+from src.autoslice.net.bounded_http import BoundedHttpClient
+from src.autoslice.net.public_bilibili_search import PublicBilibiliSearch
 
 if TYPE_CHECKING:
     from .work_lookup import LookupRow

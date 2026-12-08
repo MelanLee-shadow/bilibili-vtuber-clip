@@ -38,10 +38,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from src.autoslice.knowledge_graph import Graph, Node
+from src.autoslice.knowledge.knowledge_graph import Graph, Node
 
 from . import entity_pronoun as ep
-from . import read_aloud_copy, writing_canon
+from . import chat_window, read_aloud_copy, writing_canon
 from .config import participant_names
 from .graph_context import named
 from .runner import Ctx, StepOutcome
@@ -67,7 +67,7 @@ CLASS_DEFAULT, GROUP_RULE, CONFLICT, NO_GENDER, NO_SOURCE = "class_default", "gr
 SETTLED, DEFAULT, OPEN = "settled", "default", "open"      # the state of a binding
 GROUPS = ("single", "same_gender", *ep.GROUP_MARKERS)     # same_gender: a group of one gender is settled like its class
 
-# Admin ruling code writes a glyph only where it can say why.  A pronoun is changed when (a) it is bound to
+# Admin ruling 2010-06-09: code writes a glyph only where it can say why.  A pronoun is changed when (a) it is bound to
 # exactly one object, a specific one (the model did not call the word generic and named no second candidate), and
 # (b) that object's gender has a source: graph, observed fact, search result, a quote of the clip - or the class default
 # of a class that has its own source (the session's host and guests, a graph node).  A class that is only the model's
@@ -75,12 +75,12 @@ GROUPS = ("single", "same_gender", *ep.GROUP_MARKERS)     # same_gender: a group
 KEPT_AMBIGUOUS, KEPT_GENERIC, KEPT_CONFLICT, KEPT_GROUP, KEPT_GUESSED_CLASS, KEPT_NO_GENDER, KEPT_NO_SOURCE = (
     "ambiguous", "generic", "conflict", "group", "guessed_class", "no_gender", "no_source")
 KEPT_UNKNOWN = "unknown"      # a noun nothing could say what it is (noun_settle)
-# Administrator ruling an open item blocks the clip only when it AFFECTS THE MEANING, and that means one thing for
+# Administrator ruling 2010-06-09: an open item blocks the clip only when it AFFECTS THE MEANING, and that means one thing for
 # pronouns and nouns alike: WHICH OBJECT is meant is not determined.  A near-sound spelling of the same object, a gender nobody
 # found for a known person, a generic word, a spelling without a source: the object is the same, so they do not block.
 # This set and `affects_meaning` are the only definition; the record's `affects_meaning` field and the step 8 gate read it.
 # `unknown` (nothing could say what a noun is) is not in the set: what the name is and which object the sentence means are
-# two questions (a viewer thanked for a light board is that viewer, whatever the name; noun measurement, ruling
+# two questions (a viewer thanked for a light board is that viewer, whatever the name; noun measurement 2010-06-10, ruling
 # "按 §6 只有影响意思才拦，修判据不加白名单").  The agent that heard the place and asked answers the second
 # (`affects_meaning` of its question); only where nobody asked does the code's own reading stand (`affects_meaning`).
 OBJECT_UNCLEAR = frozenset({KEPT_AMBIGUOUS, KEPT_GROUP})
@@ -262,6 +262,19 @@ def bind_known(fresh: Sequence[Obj], objects: Sequence[Obj], graph: Graph) -> tu
     return kept, remap
 
 
+def viewers_from_chat(fresh: Sequence[Obj], senders: Sequence[str]) -> None:
+    """维护者 2010-06-11 (U718): a name the recorded chat file has is a viewer.  A new object of the model's whose name (or its
+    canonical writing, `writing_canon.canonical_form`) is, whitespace aside, a sender of the clip's chat file
+    (`chat_window.senders`) becomes class VIEWERS and the file is its class source; the object is then settled like any
+    class-sourced one.  Exact match only.  An object with a class source already (a graph person, the host, a guest) is left
+    as it is, and a name the file does not have keeps the model's class and no source (the glyph is kept)."""
+    key = {writing_canon.canonical_form(s): s for s in senders}
+    for obj in fresh:
+        spelled = [writing_canon.canonical_form(" ".join(n.split())) for n in obj.names]
+        if not obj.class_ref and (found := next((key[k] for k in spelled if k in key), "")):
+            obj.cls, obj.class_ref = "VIEWERS", f"{chat_window.LINES_FILE}:sender:{found}"
+
+
 def _reason_text(reason: dict[str, Any]) -> str:
     """The words of a group's reason that name what kind of group it is: the clip quote, the common-sense category, the search quote."""
     return str(reason.get("text") or reason.get("quote") or "")
@@ -374,12 +387,8 @@ def readings(clip_dir: Path, cues: Sequence[TrackCue]) -> dict[int, str]:
     they are: 「念的是SC，发送者X」 or 「念的是弹幕」.  The words of a reading speak for its sender - its 我 is the sender and
     a pronoun about the one who wrote it is that viewer, not the host (12-05 u1542160 句113-114: a reading's sender was
     bound to the host).  No chat file: nothing is read."""
-    try:
-        rows = json.loads((clip_dir / "danmaku/lines.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
     plain = [cast("Mapping[str, object]", dict(c, text=writing_canon.join_lines(str(c["text"])))) for c in cues]
-    found = read_aloud_copy.read_records(plain, [r for r in rows if isinstance(r, dict) and r.get("text")])
+    found = read_aloud_copy.read_records(plain, [r for r in chat_window.rows(clip_dir) if r.get("text")])
     return {n: (f"念的是SC，发送者「{' '.join(str(r['sender']).split())}」" if r.get("type") == "sc" and r.get("sender")
                 else "念的是SC" if r.get("type") == "sc" else "念的是弹幕") for n, r in found.items()}
 
@@ -478,17 +487,19 @@ def _ask(ctx: Ctx, call_id: str, table: Sequence[Obj], occs: Sequence[ep.Occurre
 # ----- the settlement -------------------------------------------------------------------------------------------
 def settle(ctx: Ctx, texts: Sequence[str], table: Sequence[Obj], defaults: dict[str, str], *, call_id: str = PURPOSE,
            lookup: Callable[[Obj, Sequence[str]], list[Evidence]] | None = None, human: frozenset[int] = frozenset(),
-           graph: Graph | None = None, kinds: Sequence[str] | None = None, read: Mapping[int, str] | None = None) -> Settled:
+           graph: Graph | None = None, kinds: Sequence[str] | None = None, read: Mapping[int, str] | None = None,
+           senders: Sequence[str] = ()) -> Settled:
     """`_settle` with every model call of it - the pronoun answer and each lookup - recorded in `Settled.cpa` (see `ask`).
-    `read`: the sentences that read a chat record aloud and whose words they are (`readings`)."""
+    `read`: the sentences that read a chat record aloud and whose words they are (`readings`).  `senders`: the names the clip's
+    chat file has (`chat_window.senders`), whose new objects are viewers (`viewers_from_chat`)."""
     with recording() as cpa:
         return _settle(ctx, texts, table, defaults, cpa, call_id=call_id, lookup=lookup, human=human, graph=graph, kinds=kinds,
-                       read=read or {})
+                       read=read or {}, senders=senders)
 
 
 def _settle(ctx: Ctx, texts: Sequence[str], table: Sequence[Obj], defaults: dict[str, str], cpa: list[CpaEvent], *, call_id: str,
             lookup: Callable[[Obj, Sequence[str]], list[Evidence]] | None, human: frozenset[int], graph: Graph | None,
-            kinds: Sequence[str] | None, read: Mapping[int, str]) -> Settled:
+            kinds: Sequence[str] | None, read: Mapping[int, str], senders: Sequence[str]) -> Settled:
     """Every pronoun of `texts` (one per sentence) bound and written.  `table` is the clip's known objects; `lookup`
     gives search evidence for a person the clip names but the graph does not know (None: no search).  `human`: the
     1-based numbers of the sentences a person decided; their pronouns are neither masked nor bound nor written (TASK-107)
@@ -502,6 +513,7 @@ def _settle(ctx: Ctx, texts: Sequence[str], table: Sequence[Obj], defaults: dict
     if occs:
         value = _ask(ctx, call_id, table, occs, ep.mask(texts, occs), read)
         fresh, remap = bind_known(_new_objects(value), objects, graph) if graph is not None else (_new_objects(value), {})
+        viewers_from_chat(fresh, senders)
         objects += fresh
         answers = {str(r["id"]): {"object": remap.get(str(r["object"]), str(r["object"])), "why": str(r.get("why") or "").strip(),
                                   "also": [remap.get(str(a), str(a)) for a in r.get("also") or []],
@@ -650,7 +662,8 @@ def settle_step3(ctx: Ctx, outcome: StepOutcome, *, imported: ImportRecord | Non
     defaults = ep.load_class_defaults(PKG_ROOT)
     try:
         res = settle(ctx, joined, object_table(ctx, joined, graph), defaults, lookup=lookup, human=human_cues(ctx, imported, cues),
-                     graph=graph, read=readings(ctx.clip_dir, cues))
+                     graph=graph, read=readings(ctx.clip_dir, cues),
+                     senders=chat_window.senders(ctx.clip_dir))
         changed = [n for n, (was, now) in enumerate(zip(joined, res.texts, strict=True)) if was != now]
         wrapped = {n: writing_canon._wrap(res.texts[n], n + 1) for n in changed}
     except EntitySettleFailed as exc:
@@ -727,7 +740,8 @@ def settle_edits(ctx: Ctx, edited: dict[int, TrackCue], track: Sequence[TrackCue
     try:
         res = settle(ctx, texts, object_table(ctx, texts, graph), ep.load_class_defaults(PKG_ROOT),
                      call_id=f"{PURPOSE}-review", lookup=lookup,
-                     human=frozenset(record.get("human") or []), graph=graph, read=readings(ctx.clip_dir, track))
+                     human=frozenset(record.get("human") or []), graph=graph, read=readings(ctx.clip_dir, track),
+                     senders=chat_window.senders(ctx.clip_dir))
         wrapped = {n: writing_canon._wrap(res.texts[n - 1], n) for n in numbers if res.texts[n - 1] != texts[n - 1]}
     except EntitySettleFailed as exc:
         changed["cpa"].extend(exc.cpa)

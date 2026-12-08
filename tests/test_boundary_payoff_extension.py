@@ -1,10 +1,10 @@
-"""观众 payoff 后延。
+"""观众 payoff 后延（2009-12-24 `auto_193801_078_654` 真值案）。
 
 真值出处：公开规则盲审 8/7 四条 tier-1（不看分数直接看原片），判定评分器排最低的
-`auto_784850_078_654` 是唯一该发的，并要求「再往后面切一点，补全剧情」。integrator 按此
+`auto_193801_078_654` 是唯一该发的，并要求「再往后面切一点，补全剧情」。integrator 按此
 重切、频道的要求，正确边界 **578030 → 734200**（原流水线 578030 → 654170）。
 本文件的 cue 栅格与弹幕桶直方图逐条抄自 free 上的真实产物
-（`cache/2026-08-07/22966160_24090501-78-48-50.bcut.srt` 与同名 blrec 弹幕 XML）。
+（`cache/2009-12-20/22966160_20091220-19-38-01.bcut.srt` 与同名 blrec 弹幕 XML）。
 
 公开规则确认的三条收敛判据（按可靠性排序）在这里逐条有测试：
 1. 落点必须在人声边界（恒为某条 cue 的结束）；
@@ -108,7 +108,7 @@ REAL_DANMAKU_BUCKETS: tuple[tuple[int, int], ...] = (
 REAL_START_MS = 578030
 REAL_PIPELINE_END_MS = 654170  # 流水线切出来的（包袱之前）
 REVIEWER_CONFIRMED_END_MS = 734230
-NEXT_CANDIDATE_START_MS = 734400  # `auto_784850_034_822` 的起点＝下一话题
+NEXT_CANDIDATE_START_MS = 734400  # `auto_193801_034_822` 的起点＝下一话题
 
 
 def _cues(rows=REAL_CUE_ROWS) -> tuple[SourceCue, ...]:
@@ -176,7 +176,7 @@ def _real_pair() -> tuple[tuple[SourceCue, ...], list[FullSessionCandidate]]:
     ]
 
 
-def test_real_24090501_case_extends_to_reviewer_confirmed_boundary() -> None:
+def test_real_20091220_case_extends_to_reviewer_confirmed_boundary() -> None:
     """真值回归：流水线的 654170 后延到 维护者 复核确认的 734230。"""
 
     cues, candidates = _real_pair()
@@ -463,7 +463,7 @@ def test_semantic_recall_lane_wires_the_extension(with_danmaku: bool, tmp_path) 
 def test_sharded_recall_also_gets_the_extension(tmp_path) -> None:
     """长场分片路径同样接线：后延挂在聚合层，用的是全场 cue 栅格与全场弹幕。
 
-    分片存在的理由就是两小时场，生产必走这条分支。补一条尾部
+    分片存在的理由就是两小时场（2009-12-03 案），生产必走这条分支。补一条尾部
     dummy cue 把覆盖终点顶过单次召回上限即可触发分片；真实那 51 条 cue 全部落在
     0 号分片窗口内，所以 cue 编号与全局一致，历史 payload 原样可用。
     """

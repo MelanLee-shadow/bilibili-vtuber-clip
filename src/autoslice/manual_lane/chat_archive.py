@@ -65,7 +65,7 @@ class RecordingDirChat:
 
 def session_chat(adapter: Any, recording_date: str, source_dir: str | None) -> tuple[Any, str]:
     """(reader, directory) of a session's chat: the directory the clip's recording is read from when its chat is there,
-    else the recorder's room directory through the adapter.  OCI3 recorded the day itself and N100, recording
+    else the recorder's room directory through the adapter.  2010-05-15: OCI3 recorded the day itself and N100, recording
     as a backup, uploaded nothing; the recorder's archive had no such day and every clip of it went without chat."""
     if source_dir and any(Path(source_dir).glob("*.xml")):
         return RecordingDirChat(), source_dir

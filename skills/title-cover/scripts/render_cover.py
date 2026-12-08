@@ -8,9 +8,16 @@ usage: render_cover.py SPEC.json --styles PATH --layouts PATH [--recent-template
                        [--font PATH] [--out-dir DIR]                            (render)
        render_cover.py SPEC.json --grid [--out-dir DIR]                         (crop + 100px grid, to read the face box)
 font: --font, else env LIDOUSHA_COVER_FONT (锐字真言体 ZhenyanGB file). The font file is never committed.
-latin font: env LIDOUSHA_COVER_LATIN_FONT, else ZCOOLKuaiLe-Regular.ttf beside the font. 锐字真言体 draws every
-        lowercase a as ɑ ("awawa" reads "qwqwq"): a Latin word with a lowercase a is drawn in this font
-        (vtuber-slice assets/<channel>/fonts, OFL). Needed only by such a word; missing then: COVER_LATIN_FONT_MISSING.
+second font: env LIDOUSHA_COVER_LATIN_FONT, else ZCOOLKuaiLe-Regular.ttf beside the font (vtuber-slice assets/<channel>/fonts, OFL).
+        A word of Latin letters or digits that the cover font draws like another character of them (glyph_twins.py measures it
+        from the font file, the glyphs as this renderer draws them: 锐字真言体's a and o, I and l) is drawn in the first font that
+        does not; when none does, the cover is still made and render.json says COVER_GLYPH_AMBIGUOUS with the reason (the writer is told once).
+        O and 0 are not told apart by a font: a lone 0 (no digit beside it) is drawn with a slash, sized to its counter and checked at
+        thumbnail size AND measured as drawn against every character (glyph_twins.zero_measure: the slash settles no pair by rule; a 0
+        that reads as an O or an 8 goes to the second font) (spec "zero_slash": always (default) | never, or env LIDOUSHA_COVER_ZERO_SLASH); a 0 inside a number is not slashed
+        (its word goes to the second font, where the 0 is an oval): glyph_twins.lone_zeros is the one definition. Only the drawing
+        changes, never the text.
+        spec "glyph_fonts": ["狗"]: characters a reader doubted that are drawn in the second font (glyph_twins.doubt says which).
 styles: --styles, else env LIDOUSHA_COVER_STYLES. Required for render. A missing or invalid table exits with an error;
         there is no built-in default.
 layouts: --layouts, else env LIDOUSHA_COVER_LAYOUTS: the channel's composition templates (vtuber-slice
@@ -59,19 +66,23 @@ SPEC (pixel values are in the 1920x1080 output unless noted):
   "main_face": [1100, 300, 1600, 760],    # optional: the host's face when "face" is a different text-avoidance box;
                                           # the actual layout (where the ink landed relative to it) is measured on it
   "keep": [[400, 500, 900, 1000]],        # optional: other boxes the text may not cover (the other person, the event)
-  "tilt": 4                                # optional, degrees (-4 -3 -2 2 3 4). Written tilt overrides the style.
+  "tilt": 4,                               # optional, degrees (-4 -3 -2 2 3 4). Written tilt overrides the style.
+  "blocks": [{"rows": ["不要！"], "zone": "head", "punch": true, "who": "李豆沙"}]   # optional: 2-3 blocks of text on the picture
+                                          # (instead of "lines"), each in its own colour and tilt, by the person who says it; see cover_blocks.py
 }
 Hand-written line "color", line "size" and top-level "tilt" always win over the style. Rotation never overrides them.
 The text's actual place relative to the host's face is measured after layout (cover-actual-layout.v1) and recorded as
 cover_layout.actual_layout / family; a written "layout" the ink did not land on exits COVER_LAYOUT_MISMATCH.
 """
 import argparse
+import contextvars
 import hashlib
 import importlib.util
 import json
 import os
 import re
 import sys
+import types
 from collections import deque
 from pathlib import Path
 
@@ -98,6 +109,17 @@ FIGURE_CUT = 'FIGURE_CUT_ENDS_ABOVE_FRAME_BOTTOM'   # a ranked taste penalty, ne
 
 def _fail(code):
     raise SystemExit(code)
+
+def sibling(name):
+    """A module shipped beside this script (face_zones.py, cover_blocks.py), loaded by path like the style selector."""
+    module_spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().with_name(name + '.py'))
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+    return module
+
+FACE, BLOCKS = sibling('face_zones'), sibling('cover_blocks')   # what text may cover of a face (one definition); text blocks
+GLYPHS = sibling('glyph_twins')    # which characters a font draws alike (one definition); the font each word is drawn in
+BLOCKS_SCHEMA = BLOCKS.SCHEMA
 
 def _rgb(value):
     if not isinstance(value, list) or len(value) != 3 or any(isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 255 for v in value):
@@ -216,40 +238,120 @@ def default_content_sha256(spec):
 
 def font_at(path, size): return ImageFont.truetype(path, size)
 
-LATIN_FONT = 'ZCOOLKuaiLe-Regular.ttf'   # two-storey a; drawn at 锐字's x-height, on its baseline, faux-bold to its weight
-LATIN_BOLD = 0.03                        # faux-bold stroke, of the text size
-LATIN_WORD = re.compile(r'[A-Za-z]+')
+LATIN_FONT = 'ZCOOLKuaiLe-Regular.ttf'   # the second font; drawn at the cover font's height, on its baseline, faux-bold to its weight
+LATIN_BOLD = GLYPHS.LATIN_BOLD           # faux-bold stroke, of the text size (glyph_twins measures a second font's glyphs the same way)
+# What the cover being drawn asks of its drawing, set once by render_templated from the spec (every layout, the pixel audit's
+# replays and the blocks' rows read it): rule = the zero-slash rule (glyph_twins.zero_marks says which 0s carry a slash), slash = whether
+# any does, forced = the characters a reader doubted that are drawn in the second font (spec "glyph_fonts").
+COVER = {'rule': GLYPHS.SLASH_DEFAULT, 'slash': None, 'forced': ()}
+
+def cover_texts(spec):
+    """Every text of a spec the way it is drawn: lines, column rows, the rows of the blocks."""
+    return [ln['text'] for ln in spec.get('lines') or []] + [r['text'] for r in spec.get('column_rows') or []] + \
+           [row for b in spec.get('blocks') or [] for row in b['rows']]
+
+def set_cover(spec):
+    """Make the cover's whole text the context of every line drawn from now on: the zero-slash rule (spec "zero_slash" or env
+    LIDOUSHA_COVER_ZERO_SLASH: always | never; default always: every lone 0, glyph_twins.lone_zeros) and which characters go to
+    the second font (spec "glyph_fonts")."""
+    rule = spec.get('zero_slash') or os.environ.get('LIDOUSHA_COVER_ZERO_SLASH') or GLYPHS.SLASH_DEFAULT
+    COVER.update(rule=rule, slash=GLYPHS.wants_slash(cover_texts(spec), rule), forced=tuple(spec.get('glyph_fonts') or ()))
+
+def slash_marks(text):
+    """One flag per character of `text`: that 0 is drawn with a slash (the one definition, glyph_twins.zero_marks, under the cover's rule)."""
+    return GLYPHS.zero_marks(text, COVER['rule'])
 
 def latin_font(path):
-    """The font a Latin word with a lowercase a is drawn in (module docstring)."""
+    """The second font a word may be drawn in (module docstring)."""
     return os.environ.get('LIDOUSHA_COVER_LATIN_FONT') or os.path.join(os.path.dirname(os.path.abspath(path)), LATIN_FONT)
 
-def runs(text):
-    """text as (piece, latin) runs: the Latin words that have a lowercase a are latin, the rest is not."""
-    out, last = [], 0
-    for m in LATIN_WORD.finditer(text):
-        if 'a' in m.group():
-            if m.start() > last:
-                out.append((text[last:m.start()], False))
-            out.append((m.group(), True))
-            last = m.end()
-    if last < len(text):
-        out.append((text[last:], False))
-    return out
+def font_chain(path):
+    """The fonts a word of Latin letters or digits may be drawn in, by preference: the cover font, then the second font (left out
+    when it is the cover font itself; kept when missing, glyph_twins.report names it)."""
+    second = latin_font(path)
+    return [path] if os.path.abspath(second) == os.path.abspath(path) else [path, second]
 
-def latin_used(lines):
-    """Whether the lines have a word drawn in the latin font."""
-    return any(latin for ln in lines for _t, latin in runs(ln['text']))
+_RUNS = {}
 
-def _latin_at(path, size):
-    """(latin font, faux-bold px, baseline shift) matching 锐字真言体 at size."""
-    lp = latin_font(path)
-    if not os.path.exists(lp):
-        _fail(f'COVER_LATIN_FONT_MISSING: {lp} (set LIDOUSHA_COVER_LATIN_FONT, or put {LATIN_FONT} beside the font)')
-    x = font_at(path, size).getbbox('x', anchor='ls')
-    probe = font_at(lp, size).getbbox('x', anchor='ls')
-    lf = font_at(lp, max(1, round(size * (x[3] - x[1]) / (probe[3] - probe[1]))))
-    return lf, max(1, round(size * LATIN_BOLD)), x[3] - lf.getbbox('x', anchor='ls')[3]
+def runs(path, text):
+    """text as (piece, font) runs: each word of Latin letters or digits in the font glyph_twins.choose gives it, the rest in the
+    cover font (font None); the characters a reader doubted (spec "glyph_fonts") in the second font."""
+    chain, slash, forced = tuple(font_chain(path)), slash_marks(text), COVER['forced']
+    if (chain, text, slash, forced) not in _RUNS:
+        _RUNS[chain, text, slash, forced] = GLYPHS.split(text, list(chain), slash, forced)
+    return _RUNS[chain, text, slash, forced]
+
+def second_font_used(path, texts):
+    """Whether a word of the texts is drawn in a font other than the cover font."""
+    return any(font for text in texts for _t, font in runs(path, text))
+
+def glyph_report(path, texts):
+    """GLYPHS.report for the texts under the fonts of `path`: {} when there is no word of Latin letters or digits."""
+    return GLYPHS.report(font_chain(path), texts, COVER['rule'])
+
+_SETTLED = {}
+
+def zero_result(path, text, size, second=None):
+    """One lone 0 drawn at `size` in the cover font (`second` None) or in the second font `second`: the counter check (glyph_twins.zero_check:
+    the slash neither fills the counter nor goes unseen at thumbnail size) AND the glyph measure (glyph_twins.zero_measure: the 0 as drawn,
+    with its slash, is like no character of the class, an O or an 8 included).  A 0 is accepted in a font only when both hold; the numbers
+    of both are kept ("counter_ok", "measure")."""
+    if second is None:
+        check, measure = GLYPHS.zero_check(font_at(path, size)), GLYPHS.zero_measure(path, size, held=text)
+    else:
+        lf, bold, _dy = GLYPHS.match(path, second, '0', size, LATIN_BOLD)
+        check, measure = GLYPHS.zero_check(lf, bold), GLYPHS.zero_measure(second, size, main=path, held=text)
+    return {**check, 'ok': check['ok'] and measure['ok'], 'counter_ok': check['ok'], 'measure': measure,
+            'why': '; '.join(w for w in (check['why'], measure['why']) if w)}
+
+def zero_pieces(path, text, size):
+    """(pieces, records) of one line drawn at `size`: the pieces (text, second font or None, the slash flag of each character, the second
+    font as `match` sets it or None) the line is painted in, and the check of every lone 0 (`zero_result`, measured on the drawn glyph at
+    this size).  A lone 0 that fails in the cover font (its slash fills the counter or cannot be seen at thumbnail size, or the measure calls it a twin of
+    another character) is drawn in the second font (with its slash); when it fails there too it stays there and the record says
+    COVER_GLYPH_AMBIGUOUS (the cover is still made).  The record holds both results ("first" = the cover font's, flattened = the font it
+    is drawn in)."""
+    chain = tuple(font_chain(path))
+    key = (os.path.abspath(path), chain, text, size, COVER['rule'], COVER['forced'])
+    if key in _SETTLED:
+        return _SETTLED[key]
+    marks, second = slash_marks(text), chain[1] if len(chain) > 1 and os.path.exists(chain[1]) else None
+    items, off = [], 0
+    for t, alt in runs(path, text):
+        items += [[c, alt, marks[off + i]] for i, c in enumerate(t)]
+        off += len(t)
+    records = []
+    for i, item in enumerate(items):
+        if not (item[2] and item[0] in GLYPHS.ZERO):
+            continue
+        rec = {'text': text, 'index': i, 'size': size}
+        first = zero_result(path, text, size)
+        if item[1] is None:
+            if first['ok']:
+                records.append({**rec, 'font': 'cover', 'status': 'OK', **first})
+                continue
+            if second is None or not GLYPHS.drawable(second, item[0]):
+                records.append({**rec, 'font': 'cover', 'status': GLYPHS.STATUS_AMBIGUOUS, **first, 'reason': first['why'] + '; no second font draws it'})
+                continue
+            item[1] = second
+        moved = {'first': first}       # the cover font's own result is always kept (the word may have been sent to the second font by the reference-size pass, `runs`)
+        again = zero_result(path, text, size, item[1])
+        records.append({**rec, 'font': 'second', 'status': ('OK' if first['ok'] else 'MOVED_TO_SECOND') if again['ok'] else GLYPHS.STATUS_AMBIGUOUS,
+                        **again, **moved, **({} if again['ok'] else {'reason': again['why'] + '; the second font is no better'})})
+    pieces = []
+    for ch, alt, mark in items:
+        if pieces and pieces[-1][1] == alt:
+            pieces[-1][0] += ch
+            pieces[-1][2].append(mark)
+        else:
+            pieces.append([ch, alt, [mark]])
+    out = [(t, alt, tuple(mk), GLYPHS.match(path, alt, t, size, LATIN_BOLD) if alt else None) for t, alt, mk in pieces]
+    _SETTLED[key] = out, records
+    return _SETTLED[key]
+
+def zero_records(path, drawn):
+    """The counter-check records of the lone 0s of the lines a render finally drew: `drawn` = [(text, size)]."""
+    return [r for text, size in dict.fromkeys(drawn) if GLYPHS.lone_zeros(text) for r in zero_pieces(path, text, size)[1]]
 
 def missing_glyphs(path, text):
     f = font_at(path, 64)
@@ -271,9 +373,8 @@ def line_layer(path, text, size, colorway, stroke='white'):
     w1 = max(6, size // 9)
     extra = _outer_extra(recipe, size)
     pad = w1 + extra + 12
-    pieces = runs(text)
-    lf, bold, dy = _latin_at(path, size) if any(latin for _t, latin in pieces) else (None, 0, 0)
-    width = sum(lf.getlength(t) + 2 * bold if latin else f.getlength(t) for t, latin in pieces)
+    pieces = zero_pieces(path, text, size)[0]
+    width = sum(GLYPHS.advance(t, sec[0], mk) + 2 * sec[1] if sec else GLYPHS.advance(t, f, mk) for t, _alt, mk, sec in pieces)
     tw = int(width) + 2 * pad
     th = int(size * 1.35) + 2 * pad
     org = (pad, pad - int(size * 0.12))
@@ -282,14 +383,13 @@ def line_layer(path, text, size, colorway, stroke='white'):
         m = Image.new('L', (tw, th), 0)
         d = ImageDraw.Draw(m)
         x = org[0]
-        for t, latin in pieces:
-            if latin:
-                d.text((x + bold, base + dy), t, font=lf, fill=255, anchor='ls', stroke_width=stroke_width + bold, stroke_fill=255)
-                x += lf.getlength(t) + 2 * bold
+        for t, _alt, mk, sec in pieces:
+            if sec:
+                lf, bold, dy = sec
+                x += GLYPHS.paint(d, (x + bold, base + dy), t, lf, anchor='ls', bold=bold, stroke_width=stroke_width, slash=mk) + 2 * bold
             else:
-                d.text((x, org[1]), t, font=f, fill=255, stroke_width=stroke_width, stroke_fill=255)
-                x += f.getlength(t)
-        return m.point(lambda v: 255 if v > 110 else 0)
+                x += GLYPHS.paint(d, (x, org[1]), t, f, anchor='la', stroke_width=stroke_width, slash=mk)
+        return m.point(lambda v: 255 if v > GLYPHS.THRESHOLD else 0)
     def ring(stroke_width):
         m = mask(stroke_width)
         ext = m.copy()
@@ -385,6 +485,31 @@ def _placed(strip, size, side):
     layer.paste(strip, (size[0] - strip.width, 0) if side == 'R' else (0, 0))
     return layer
 
+def _max_run(img, n, axis):
+    """out[i] = max(img[i - n//2 .. i + n//2]) along one axis, 0 beyond the edge (n odd, >= 3).  The picture sits in n//2 of zeros on
+    both sides; run[j] = the maximum of 2**k pixels from j on, doubled k times; two overlapping runs cover the window."""
+    w, h = img.size
+    r = n // 2
+    padded = Image.new('L', (w + 2 * r, h) if axis == 0 else (w, h + 2 * r), 0)
+    padded.paste(img, (r, 0) if axis == 0 else (0, r))
+    pw, ph = padded.size
+    def ahead(im, d, extent):        # pixels d on, `extent` of them along the axis; crop() fills what lies outside with 0
+        return im.crop((d, 0, d + extent, ph) if axis == 0 else (0, d, pw, d + extent))
+    run, size = 1, w if axis == 0 else h
+    while run * 2 <= n:
+        padded = ImageChops.lighter(padded, ahead(padded, run, pw if axis == 0 else ph))
+        run *= 2
+    return ImageChops.lighter(ahead(padded, 0, size), ahead(padded, n - run, size))
+
+def max_filter(mask, size):
+    """`mask.filter(ImageFilter.MaxFilter(size))` for a mode L mask, as one 1-D maximum along x then one along y: the same bytes,
+    without PIL's size**2 compares a pixel (169 for the 13 px sticker outline).  A square window's maximum is the maximum of its
+    row maxima.  At an edge PIL's window repeats the edge pixel, mine counts 0 beyond it: the same maximum, since no value is
+    below 0 and the edge pixel is in the window either way.  Any other mode or size (even sizes PIL refuses) is PIL's own."""
+    if mask.mode != 'L' or size < 3 or size % 2 == 0:
+        return mask.filter(ImageFilter.MaxFilter(size))
+    return _max_run(_max_run(mask, size, 0), size, 1)
+
 def paste_sticker(can, st):
     img = cutout(Image.open(st['src']), st.get('cutout', 'dark'))
     if st.get('crop'):
@@ -403,7 +528,7 @@ def paste_sticker(can, st):
         pad = ol + 4
         big = Image.new('RGBA', (img.width + 2 * pad, img.height + 2 * pad), (0, 0, 0, 0))
         big.alpha_composite(img, (pad, pad))
-        ring = big.getchannel('A').filter(ImageFilter.MaxFilter(2 * (ol // 2) + 1))
+        ring = max_filter(big.getchannel('A'), 2 * (ol // 2) + 1)
         base = Image.new('RGBA', big.size, (255, 255, 255, 0))
         base.putalpha(ring)
         base.alpha_composite(big)
@@ -439,7 +564,7 @@ def background(spec):
             ImageDraw.Draw(m).rectangle(tuple(box), fill=255)
         # The mask is the box blurred by BLUR_FEATHER: half blurred at the box's edge, nearly full a pad inside it, nearly
         # none a pad outside it.  A mask that is full inside and nothing outside shows the box's straight border on a
-        # screenshot (2026-11-30: the vision judge vetoed such covers for clean_layers); measured UI boxes carry a pad
+        # screenshot (the vision judge vetoed such covers for clean_layers); measured UI boxes carry a pad
         # (12 px) so that the UI itself is inside the full part.
         can = Image.composite(can.filter(ImageFilter.GaussianBlur(BLUR_RADIUS)), can, m.filter(ImageFilter.GaussianBlur(BLUR_FEATHER)))
     if spec.get('stickers') and spec.get('subdue_frame', True):
@@ -472,6 +597,20 @@ def background_mean(img, box):
 def _line_color(line, index, style):
     return line['color'] if 'color' in line else style['colors'][index]
 
+_LAYERS = contextvars.ContextVar('tilted_layers', default=None)      # the lines drawn in the render running in this thread; None outside one
+
+def tilted(font, text, size, colorway, stroke, tilt):
+    """One line painted at `size` and tilted.  Inside render_templated the layer is remembered for that render: fit tries the same
+    (line, size) again for every layout, region, template and style attempt.  Shared, never drawn on: callers read its bbox and
+    composite it.  Outside a render (a caller using _attempt or _styled on its own) every call draws, as before."""
+    layers = _LAYERS.get()
+    if layers is None:
+        return line_layer(font, text, size, colorway, stroke).rotate(tilt, resample=Image.BICUBIC, expand=True)
+    key = (font, text, size, colorway, stroke, tilt)
+    if key not in layers:
+        layers[key] = line_layer(font, text, size, colorway, stroke).rotate(tilt, resample=Image.BICUBIC, expand=True)
+    return layers[key]
+
 def _attempt(spec, lines, font, base_rgba, spec_bg, style):
     """Lay out and paint the cover with one style. Exits with SystemExit when that style does not fit."""
     tilt = spec['tilt'] if 'tilt' in spec else style['tilt']
@@ -492,7 +631,7 @@ def _attempt(spec, lines, font, base_rgba, spec_bg, style):
             return (SAFE_X0 + TEXT_PIXEL_PAD, SAFE_X1 - TEXT_PIXEL_PAD, fy1 + 10, H - 48)
         return (SAFE_X0 + TEXT_PIXEL_PAD, SAFE_X1 - TEXT_PIXEL_PAD, 30, fy0 - 10)
     def paint(i, size):
-        return line_layer(font, lines[i]['text'], size, colors[i], stroke).rotate(tilt, resample=Image.BICUBIC, expand=True)
+        return tilted(font, lines[i]['text'], size, colors[i], stroke, tilt)
     def plan(layout, bounds):
         x0, x1, y0, y1 = bounds
         if x1 - x0 < 300 or y1 - y0 < 150:
@@ -576,7 +715,7 @@ def _attempt(spec, lines, font, base_rgba, spec_bg, style):
             ln = lines[i]
             size = ln.get('size') or (SIZE[0] if i == 0 else SIZE[1] + 20)
             while True:
-                lay = line_layer(font, ln['text'], size, colors[i], stroke).rotate(tilt, resample=Image.BICUBIC, expand=True)
+                lay = tilted(font, ln['text'], size, colors[i], stroke, tilt)
                 ink = lay.getbbox()
                 if (ink[2] - ink[0] <= x1_ - x0_ and ink[3] - ink[1] <= y1_ - y0_) or size <= 60:
                     break
@@ -585,7 +724,7 @@ def _attempt(spec, lines, font, base_rgba, spec_bg, style):
         if not lines[0].get('size') and out[0][0] > out[1][0] * ratio:
             ln = lines[0]
             size = int(out[1][0] * ratio)
-            lay = line_layer(font, ln['text'], size, colors[0], stroke).rotate(tilt, resample=Image.BICUBIC, expand=True)
+            lay = tilted(font, ln['text'], size, colors[0], stroke, tilt)
             out[0] = (size, lay, lay.getbbox())
         return {'layout': 'diagonal', 'zone': (za, zb), 'fitted': out, 'punch': out[1][0]}
     wanted = spec.get('layout', 'auto')
@@ -656,11 +795,8 @@ def _attempt(spec, lines, font, base_rgba, spec_bg, style):
         record.append(dict(text=ln['text'], size=size, x=x, y=y, w=iw, h=ih, color=colors[i], layout=layout, tilt=tilt, stroke=stroke, **({'at': ln['at']} if 'at' in ln else {})))
         y += ih + int(size * 0.02)
     for rr in record:
-        for (kx0, ky0, kx1, ky1) in [spec['face']] + spec.get('keep', []):
-            ox = min(rr['x'] + rr['w'], kx1) - max(rr['x'], kx0)
-            oy = min(rr['y'] + rr['h'], ky1) - max(rr['y'], ky0)
-            if ox > 0 and oy > 0 and ox * oy > 0.04 * (kx1 - kx0) * (ky1 - ky0):
-                raise SystemExit(f'「{rr["text"]}」压到脸或要保留的画面上了：换版式、换裁切或缩短文字')
+        if any(FACE.overlap_share((rr['x'], rr['y'], rr['x'] + rr['w'], rr['y'] + rr['h']), box) > FACE.BOX_SHARE for box in [spec['face']] + spec.get('keep', [])):
+            raise SystemExit(f'「{rr["text"]}」压到脸或要保留的画面上了：换版式、换裁切或缩短文字')
     if len(record) == 2 and record[1]['size'] < record[0]['size']:
         warnings.append(f'WARN 笑点行「{record[1]["text"]}」({record[1]["size"]}px) 比第一行小：缩短笑点行，或把第一行写短')
     return {'style': style, 'layout': layout, 'canvas': can, 'record': record, 'low_contrast': low_contrast, 'warnings': warnings, 'overridden': overridden,
@@ -820,10 +956,33 @@ def template_spec(spec, template):
     return out
 
 def render_templated(spec, font, recent_style_ids=(), content_sha256=None, template_history=(), session_history=()):
+    """_render_templated, with selection['glyph']: which font each word of Latin letters or digits was drawn in, and, when no font
+    draws one of them unlike another, COVER_GLYPH_AMBIGUOUS and the reason (the cover is still made; the caller tells the writer)."""
+    set_cover(spec)
+    token = _LAYERS.set({})          # the tilted lines this render paints, shared by every attempt of it and gone with it
+    try:
+        cover, record, selection, final = _render_templated(spec, font, recent_style_ids, content_sha256, template_history, session_history)
+    finally:
+        _LAYERS.reset(token)
+    if glyph := glyph_report(font, [ln['text'] for ln in final['lines']]):
+        selection['glyph'] = glyph
+        drawn = [(row, r['size']) for r in record for row in (r.get('rows') or [r['text']])]
+        if zeros := zero_records(font, drawn):         # every lone 0 the render drew, with the counter check at the size it was drawn
+            glyph['zeros'] = zeros
+            if bad := [z for z in zeros if z['status'] == GLYPHS.STATUS_AMBIGUOUS]:
+                glyph['status'] = GLYPHS.STATUS_AMBIGUOUS
+                glyph['reason'] = '；'.join(['封面字里单独的「0」画不清：' + z['reason'] for z in bad] + ([glyph['reason']] if glyph.get('reason') else []))
+        if glyph['status'] != 'OK':
+            print(f'WARN {glyph["status"]}: {glyph["reason"]}', file=sys.stderr)
+    return cover, record, selection, final
+
+def _render_templated(spec, font, recent_style_ids=(), content_sha256=None, template_history=(), session_history=()):
     """Return (cover RGB, record, selection, the spec as laid out). Without a written "layout" the composition comes
     from the channel's template table (load_layouts) through the repo's selector: the templates that apply, the recent
     ones last, each tried until one fits with its punchline at the table's floor; selection['cover_layout'] says which
     and why the others were passed over, and the actual layout the ink landed on (actual_layout, family)."""
+    if spec.get('blocks'):      # blocks of text on the picture: cover_blocks.py lays them out (no template table, no strip)
+        return BLOCKS.render(types.SimpleNamespace(**globals()), spec, font, recent_style_ids, content_sha256)
     sha = content_sha256 or default_content_sha256(spec)
     if spec.get('layout'):
         res, selection = _styled(spec, font, recent_style_ids, sha)
@@ -902,19 +1061,7 @@ def main():
     if a.grid:
         spec = json.loads(Path(a.spec).read_text(encoding='utf-8'))
         os.makedirs(a.out_dir, exist_ok=True)
-        g = background(spec).convert('RGB')
-        d = ImageDraw.Draw(g)
-        f = ImageFont.load_default(size=28) if hasattr(ImageFont, 'load_default') else None
-        for x in range(0, W, 100):
-            d.line([(x, 0), (x, H)], fill=(255, 0, 0) if x % 500 == 0 else (255, 170, 170), width=2)
-            d.text((x + 4, 4), str(x), fill='red', font=f)
-        for y in range(0, H, 100):
-            d.line([(0, y), (W, y)], fill=(255, 0, 0) if y % 500 == 0 else (255, 170, 170), width=2)
-            d.text((4, y + 4), str(y), fill='red', font=f)
-        d.rectangle((SAFE_X0, 0, SAFE_X1, H - 1), outline=(0, 200, 0), width=4)
-        out = os.path.join(a.out_dir, spec.get('id', 'cover') + '.grid.png')
-        g.save(out)
-        print(out)
+        print(FACE.grid(background(spec).convert('RGB'), os.path.join(a.out_dir, spec.get('id', 'cover') + '.grid.png'), (W, H, SAFE_X0, SAFE_X1)))
         return
     styles_path = a.styles or os.environ.get('LIDOUSHA_COVER_STYLES')
     if not styles_path:
@@ -940,7 +1087,7 @@ def main():
     layout_selection = selection.pop('cover_layout')
     selection.pop('actual_layout')
     latin = {'latin_font': latin_font(a.font), 'latin_font_sha256': hashlib.sha256(Path(latin_font(a.font)).read_bytes()).hexdigest()} \
-        if latin_used(laid['lines']) else {}
+        if second_font_used(a.font, [ln['text'] for ln in laid['lines']]) or any(z['font'] == 'second' for z in selection.get('glyph', {}).get('zeros', [])) else {}
     record = dict(spec=laid, font=a.font, font_sha256=hashlib.sha256(Path(a.font).read_bytes()).hexdigest(), **latin, lines=rec, size=[W, H],
                    cover_style=selection, cover_layout=layout_selection)
     Path(base + '.render.json').write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding='utf-8')

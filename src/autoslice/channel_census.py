@@ -9,7 +9,7 @@ The census measures recorded streams with the *same* dimensions that
 exactly one definition.  A census never produces a Tier, a score, or a
 ``candidate_quality`` verdict.  Its only product besides a report is a
 ``CensusClueSet``: observation questions telling the recall prompt where to
-look and how to recognize a payoff.  维护者 (H47) forbids turning the
+look and how to recognize a payoff.  维护者 2010-04-05 (H47) forbids turning the
 census into category weights, penalties, exclusions or quotas; that ban is
 structural here: no clue type has a field able to carry such a number.
 """

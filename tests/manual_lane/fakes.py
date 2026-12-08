@@ -28,7 +28,7 @@ from src.autoslice.manual_lane.runner import Ctx
 from src.autoslice.manual_lane.state import ClipState
 from src.autoslice.manual_lane.step_io import vision_models
 
-SESSION = {"recording_date": "2026-10-24", "speaker_mode": "uniform_host", "enablement_evidence": None,
+SESSION = {"recording_date": "2010-04-05", "speaker_mode": "uniform_host", "enablement_evidence": None,
            "participants": [["李豆沙"], ["雾深Girimi"]], "own_uploader_mids": [1]}
 
 
@@ -644,7 +644,7 @@ def make_ctx(tmp_path: Path, *, remote, cpa, session=None, released=(), reviewer
     tmp_path.mkdir(parents=True, exist_ok=True)
     srt_path = tmp_path / "bcut.srt"
     srt_path.write_text(bcut_text if bcut_text is not None else srt(), encoding="utf-8")
-    clip = {"cid": "clip", "recording_date": "2026-10-24", "source_name": "src.flv", "start_ms": 10_000,
+    clip = {"cid": "clip", "recording_date": "2010-04-05", "source_name": "src.flv", "start_ms": 10_000,
             "end_ms": 80_000, "start_cue": 6, "end_cue": 40, "hook": "测试钩子",
             "mac_bcut_srt": str(srt_path), "remote_dir": remote_dir}
     state = ClipState.create(tmp_path / "state" / "clip.json", clip=clip, session=session or SESSION)
@@ -794,7 +794,8 @@ class RootOnlyRegistry:
       registry is a stub (rows in a lambda, no files) so there is nothing to make unreadable."""
 
     def __init__(self, monkeypatch, *, root_fails: str | None = None, unreadable=None):
-        from src.autoslice import new_bv_repair_authority, publication_registry
+        from src.autoslice import publication_registry
+        from src.autoslice.lane_publish import authority as same_bv_authority
         from src.autoslice.manual_lane import title_history
 
         self.calls: list[tuple[str, dict]] = []
@@ -816,8 +817,8 @@ class RootOnlyRegistry:
                             guarded(publication_registry.load_publication_registry, "publication_registry.runtime.v1.json"))
         monkeypatch.setattr(title_history, "load_publication_registry",
                             guarded(title_history.load_publication_registry, "publication_registry.runtime.v1.json"))
-        for name in ("build_new_bv_repair_authority", "replay_first_publication_manifest"):
-            monkeypatch.setattr(new_bv_repair_authority, name, guarded(getattr(new_bv_repair_authority, name), "the first-publication receipt"))
+        for name in ("build", "replay_first"):
+            monkeypatch.setattr(same_bv_authority, name, guarded(getattr(same_bv_authority, name), "the first-publication receipt"))
 
     def lock(self, roots) -> None:
         import pytest

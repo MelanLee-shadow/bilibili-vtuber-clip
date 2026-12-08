@@ -1,7 +1,7 @@
 """One rule for every model judge whose "no" costs something: a free cover candidate sent away, a picture drawn again,
 a clip held back.
 
-One reading of a borderline case says no where the next says yes (2026-11-21: the same thumbnail, read seven times, was
+One reading of a borderline case says no where the next says yes (2010-05-22: the same thumbnail, read seven times, was
 called unreadable twice; six stored cover judgements read again gave two other answers).  So a reading that is not a
 clean pass is asked again until READINGS are taken, and an axis fails only when most of the judged readings fail it.
 A single no with nothing to confirm it is no verdict (the caller decides what no verdict means for it); a single pass

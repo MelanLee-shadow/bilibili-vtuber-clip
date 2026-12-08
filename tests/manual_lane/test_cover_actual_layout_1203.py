@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from assets.manual_lane.remote import cover_fast_text
 from src.autoslice.manual_lane import stage_impl as si
 
 ASSETS = Path(__file__).resolve().parents[2] / "assets/lidousha"
@@ -24,7 +25,7 @@ def renderer():
     module_spec.loader.exec_module(module)
     module.install_table(module.load_styles(ASSETS / "cover_style_rotation.json"))
     module.load_layouts(ASSETS / "cover_layout_templates.json")
-    return module
+    return cover_fast_text.fast_renderer(module)   # as the media host renders it: the same pixels, each line painted once
 
 
 @pytest.fixture

@@ -34,7 +34,7 @@ def share(part: str, whole: str, *, min_run: int = 1, empty: float = 1.0) -> flo
 
 def stands(word: str, text: str) -> bool:
     """`word` is written in `text`.  A place where it is only the seam of another word said twice in a row is not
-    one: 「晚安晚安」 holds 安晚 where 晚安 meets 晚安 and names nobody (four of the eleven chat lines counted as
+    one: 「晚安晚安」 holds 安晚 where 晚安 meets 晚安 and names nobody (2010-05-26: four of the eleven chat lines counted as
     naming 安晚awa were this, shown to the judge of who is in the call as lines about her).  The seam after the second
     saying counts the same (晚安晚安晚...).  The word itself said twice (安晚安晚) stands: its first writing has no such
     word before it; so does a word that merely follows a like character (今晚安晚来吗)."""

@@ -68,7 +68,7 @@ def transport(monkeypatch):
 
 def invoke(name, audio, outdir):
     digest = hashlib.sha256(audio.read_bytes()).hexdigest()
-    return witness.record(name, witness.provider_call(name), audio, outdir, 1000, digest)
+    return witness.record(name, witness.provider_call(name, ()), audio, outdir, 1000, digest, ())
 
 
 @pytest.mark.parametrize(
@@ -144,7 +144,7 @@ def test_changed_audio_does_not_reuse_unavailable_result(tmp_path, transport):
 
 
 def test_mai_reply_with_unusable_word_times_still_gives_its_phrases_from_the_one_call(tmp_path, transport):
-    # measured one training clip in twelve lost MAI altogether because two word times overlapped
+    # measured 2010-05-10: one training clip in twelve lost MAI altogether because two word times overlapped
     reply, calls = transport
     reply["payload"] = mai_payload(bad_words=True)
     audio = tmp_path / "audio.mp3"
@@ -204,3 +204,64 @@ def test_provider_namespaces_are_independent(tmp_path, transport):
     assert invoke("mai", audio, tmp_path) == mai
     assert invoke("moss", audio, tmp_path) == moss
     assert len(calls) == 2
+
+
+_ZERO_PHRASE = Path(__file__).resolve().parents[1] / "fixtures" / "mai_zero_duration_phrase.json"
+
+
+def test_mai_reply_with_instant_punctuation_phrase_is_a_whole_clip_ok(tmp_path, transport):
+    # real 2.5 replies carried a lone "。" phrase of duration 0; it used to void the reply and store a terminal UNAVAILABLE
+    reply, calls = transport
+    reply["payload"] = json.loads(_ZERO_PHRASE.read_text(encoding="utf-8"))
+    audio = tmp_path / "audio.mp3"
+    audio.write_bytes(b"fixture audio")
+    digest = hashlib.sha256(audio.read_bytes()).hexdigest()
+    first = witness.record("mai", witness.provider_call("mai", ()), audio, tmp_path, 1400, digest, ())
+    assert first["status"] == "OK" and [s["text"] for s in first["segments"]] == ["你好吗。", "我很好。"]
+    assert {"phrase_index": 2, "reason_code": "MAI_INSTANT_PUNCTUATION_FOLDED"} in first["diagnostics"]
+    assert len(calls) == 1
+
+
+def _stored(tmp_path, transport, status, adapter):
+    reply, calls = transport
+    reply["payload"] = mai_payload()
+    audio = tmp_path / "audio.mp3"
+    audio.write_bytes(b"fixture audio")
+    prior = {"status": status, "http_status": 200, "model": mai_transcription.MAI_MODEL, "segments": [],
+             "input_sha256": hashlib.sha256(audio.read_bytes()).hexdigest()}
+    if adapter is not None:
+        prior["adapter_sha256"] = adapter
+    (tmp_path / "mai.json").write_text(json.dumps(prior), encoding="utf-8")
+    return audio, calls
+
+
+@pytest.mark.parametrize("adapter", [None, "0" * 64])
+def test_unavailable_result_of_another_adapter_source_is_not_reused(tmp_path, transport, adapter):
+    audio, calls = _stored(tmp_path, transport, "UNAVAILABLE", adapter)
+    fresh = invoke("mai", audio, tmp_path)
+    assert len(calls) == 1 and fresh["status"] == "OK"
+    assert fresh["adapter_sha256"] == witness.adapter_sha256("mai")
+
+
+def test_unavailable_result_of_the_same_adapter_source_is_still_reused(tmp_path, transport):
+    audio, calls = _stored(tmp_path, transport, "UNAVAILABLE", witness.adapter_sha256("mai"))
+    assert invoke("mai", audio, tmp_path)["status"] == "UNAVAILABLE" and not calls
+
+
+@pytest.mark.parametrize("adapter", [None, "0" * 64])
+def test_ok_result_is_reused_whatever_the_adapter_source(tmp_path, transport, adapter):
+    audio, calls = _stored(tmp_path, transport, "OK", adapter)
+    assert invoke("mai", audio, tmp_path)["status"] == "OK" and not calls
+
+
+def test_adapter_hash_covers_every_file_that_parses_a_reply(tmp_path, monkeypatch):
+    """The punctuation rule lives outside the provider module: a change there must also retire a stored UNAVAILABLE."""
+    rule = Path(mai_transcription.mai_instant_punctuation.__file__)
+    assert str(rule) in mai_transcription.ADAPTER_SOURCES
+    before = witness.adapter_sha256("mai")
+    changed = tmp_path / rule.name
+    changed.write_bytes(rule.read_bytes() + b"\n# a parser change\n")
+    monkeypatch.setattr(mai_transcription, "ADAPTER_SOURCES", (mai_transcription.__file__, str(changed)))
+    assert witness.adapter_sha256("mai") != before
+    monkeypatch.delattr(moss_transcription, "ADAPTER_SOURCES", raising=False)
+    assert witness.adapter_sha256("moss") == hashlib.sha256(Path(moss_transcription.__file__).read_bytes()).hexdigest()

@@ -33,7 +33,7 @@
    trigger；打 call、唱歌欢呼和主播名应援不得仅凭重复量制造选题。证据必须携带
    `algorithm_id + policy/source/evidence SHA-256`，并受链数、反应组数和文本长度硬帽；
    XML 缺失或不可解析必须在 diagnostics 明示，不能退回“前三条弹幕样本”后自称完整。
-3. CPA 观众视角审查：每个候选无条件过 `scripts/cpa_semantic_qa_llm.py` 判官（`viewer_context_ok` 语境自足性 + 自动扩窗建议），失败即 BLOCK（`live_source_review.py::_merge_cpa_semantic_review_into_decision`）。
+3. CPA 观众视角审查：每个候选无条件过 `scripts/cpa_semantic_qa_llm.py` 判官（`viewer_context_ok` 语境自足性 + 自动扩窗建议），失败即 BLOCK。
 4. 候选是内容锚点不是最终边界；边界由 [30-boundary.md](30-boundary.md) 决定。
 
 ## 同日场级配额
@@ -48,8 +48,8 @@
   `RESOLVED game > event > talk`；范围只决定记账身份，**不自带放宽数字**。
   唯一配额数字 authority 是 `assets/lidousha/talk_quota_policy_authority.v1.json`，按
   `(recording_date, scope)` 精确匹配，不能用最近日期、另一场特批或历史全局常量。
-- 当前资产的缺省为 5 条、无额外席；已登记的 2026-08-07 game 为 10 条/第 6 席起 85，
-  2026-08-08 event 为 15 条/第 6 席起 85，同日 talk 仍独立 5 条。以后具体数字以经授权
+- 当前资产的缺省为 5 条、无额外席；已登记的 2009-12-20 game 为 10 条/第 6 席起 85，
+  2009-12-21 event 为 15 条/第 6 席起 85，同日 talk 仍独立 5 条。以后具体数字以经授权
   更新的资产为准，不从本段复制旧快照。无条目的游戏/事件日也回落缺省 5 条。
 - 默认总量口径是每天 5 条（公开规则原话），只有明确特批的日期/范围才独立放宽。
   未经另行授权，不能用同日多场或场景分类自动叠出多个 5 条。
@@ -57,7 +57,7 @@
   同一特批范围的多个 session 也共享该范围额度。合法旧准入回执按相同日期与 lane 识别，
   不重写历史回执；已交付、已预留和新准入都进入实际额度消费。部署状态须现场核对。
 - 旧“游戏一律 20、事件一律 15”是把特定日期放宽扩成了全局默认，已过时；
-  `talk_quota_policy.py` / `talk_quota_authority.py` 已使用上述 dated authority，本文同步
+  `talk_quota_authority.py` 已使用上述 dated authority，本文同步
   这一现有实现。8/8 的 20/85 旧裁定亦不能覆盖其较晚 15/85 条目。
 
 场次联动关系的现行 authority 是
@@ -67,23 +67,6 @@
 `NO_TRIGGER` 只表示该旁路没有触发，**不等于非联动**，也不能覆盖 ledger 的 `CONFIRMED`。
 
 ## 候选状态与人工点选
-
-### 关闭直播后的历史日一次性运行
-
-历史日不能用 `AUTOSLICE_IGNORE_LIVE_HOLD`、移走 `DISABLED` 或直接调用
-`process_date()` 绕过 tick。
-
-历史日一次性运行由普通 runner 启动：
-`session_autoslice.py --once --historical-authority <receipt>`。该 flag 只能
-与 `--once` 连用，外层持 `tick.lock`，再由普通 runner 的短
-`RunnerCommitLease` 跑既有 gates；cron 无此 flag，因此全局 `DISABLED` 不会被自动
-激活。receipt 在 provider 前耐久地推进到 `STARTED`；START 时会在昂贵 source 重验后重新
-读取 fresh clean adapter status 并直接查询 recorder idle，记录第二份观察但不会把正常的
-heartbeat 字节变化误判为漂移。任何 crash 留下的 STARTED、过期、nonce 重用、
-source/state/deploy/adapter 漂移均拒绝重放；live=True/unknown 仍走普通 live hold，成功或
-失败只写 terminal receipt。
-它不授予上传（v2 scope 结构中也没有 `upload_allowed`），不改变 upload.lock 或任何
-发布 gate。
 
 - `picks`、`pending_talk`、`talk_backlog`、拒绝记录必须互斥投影；一个 candidate
   只能处于 `CURRENT`、`PENDING`、`PENDING_COVER`、`FAILURE`、`MISSING` 或
@@ -293,15 +276,6 @@ source/state/deploy/adapter 漂移均拒绝重放；live=True/unknown 仍走普�
   `failure_recoverable=false`。恢复指纹不变或计算失败一律 BLOCK；指纹漂移或已经进入
   Talk 队列才保持 OUTSTANDING，只有最终交付/拒绝后 CONVERGED。scope 全程 Talk-only，
   五个 Song 集合的入口快照必须逐项深等值保留。
-- `src/autoslice/candidate_selection.py::exact_talk_contract_closure` 是 exact 状态的共同
-  判定器。终态验收要求：每个 contract ID 恰有一条 `rc=0 + CURRENT + COMPLIANT`
-  delivery；没有 pending、failure、missing、重复/冲突记录或 outside-contract active pick。
-  任一条件不成立都只能是 `recovery_incomplete`，不得保留/生成 `review_ready`。
-- `src/autoslice/batch_terminal_state.py::project_terminal_batch_state` 是普通/恢复批次唯一
-  终态投影器。retry 时间只是元数据，不能覆盖 exact closure；有 future retry 但 exact 集合
-  未闭合时仍为 `recovery_incomplete`。`review_ready`、`review_ready_with_failures`、
-  `review_ready_retry_wait`、`retry_wait` 与 `no_delivery` 只能由该投影器按当前 delivery、
-  failure、cover-pending、exact closure 和 retry state 共同得出，报告层不得自行猜状态。
   只有严格晚于当前时间的 retry epoch 能产生 `*_retry_wait`；已到期的旧时间戳不能把批次
   永久伪装成“仍在等待”。
 - exact contract 中的直接 gate 拒绝必须规范化为带 `failure_stage + failure_kind +
@@ -337,30 +311,6 @@ source/state/deploy/adapter 漂移均拒绝重放；live=True/unknown 仍走普�
 - 校准资产内固定了一组量尺 canary 候选，各自锁定期望 Tier 与有效分区间，并锁定
   相互间的分数排序；这些 canary 只用于验证评分器未漂移，不构成 recovery
   allowlist；exact 集合只能来自当前 v7 plan 的 selection contract。
-
-### selection metric v2 production shadow（不改 v1）
-
-- `src/autoslice/selection_metric_v2_shadow.py` 只在报告阶段生成独立
-  `SELECTION_METRIC_V2_SHADOW.json`，并在批次 Markdown 显示 v1/v2 对照；它不得写回
-  candidate row，也不在 `prioritize`、配额、发布或上传调用链上。v1 scorecard/Tier/
-  effective score 仍是唯一生产选片与排序口径。
-- v2 只有在 `selection_metric_v2_shadow_inputs` 中存在 candidate-scoped typed input，
-  且候选 ID/边界、有效 v1 scorecard、topic fingerprint 的 schema/policy/source hash，
-  以及当前 `host_occupancy` schema/estimator/threshold/config/attribution 全部匹配时才写
-  `AVAILABLE`。缺任何一项都写 `UNAVAILABLE + reason_codes`；不得从 hook、scene、名义
-  “单人场”、`event_key` 或旧 centrality 分猜 topic/说话人。
-- 当前 semantic recall 尚未把 topic claim 映射到最终 candidate，host occupancy 也尚无
-  production runner producer；因此 bridge policy 必须写
-  `production_input_producer_status=NOT_WIRED`，所有候选保持 `UNAVAILABLE`。手工填入外形像
-  schema/SHA 的 mapping 不得把它升级为 `AVAILABLE`；只有 topic 与 host producer 各自落地
-  source/runtime/boundary-bound receipt 并同步收紧 consumer 后，才能修订该状态。
-- topic fatigue 只在同一 session 的当前 Talk 候选都有 typed topic input 时计算；覆盖不全
-  必须 `SESSION_TOPIC_COVERAGE_INCOMPLETE`，不能把缺证候选当作不存在。所有 candidate、
-  scorecard、topic、host-occupancy 与 bridge policy 都写 canonical SHA-256 绑定。
-- production 尚无 hash-bound standalone proof atoms 时，shadow 只观察 broad path；不能把
-  v1 的 `level=4` 直接升级成已验证单轴 OR。v2 仍标 `provisional_calibration`，无论
-  AVAILABLE、GATED、PARKED 或 UNAVAILABLE，`decision_influence / selection_authorized /
-  quota_authorized / release_gate / upload_authorized` 都必须为 false。
 
 ## 历史弹幕证据评分刷新
 

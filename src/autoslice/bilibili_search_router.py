@@ -11,7 +11,7 @@ from collections.abc import Sequence
 
 from src.autoslice.public_bilibili_search import Json, RouterSearch
 
-ROWS_ASKED = 10
+from .net.bilibili_search_router import ROWS_ASKED as ROWS_ASKED
 
 
 def router_search(lookup: object | None = None) -> RouterSearch:

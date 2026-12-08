@@ -1,6 +1,6 @@
 """Which models the subtitle steps use: one definition, lane_rules `subtitle_models` (docs/pipeline/40 says the same).
 
-维护者 approved the hybrid subtitles for production (U626,): Hydrogen hears (three whole-clip drafts and every
+维护者 approved the hybrid subtitles for production (U626, 2010-06-08): Hydrogen hears (three whole-clip drafts and every
 relisten) and reads the screen, Neon judges at the tier Sol had.  The choice belongs to the steps that make the
 subtitles (`steps`, the runner's step keys), not to a purpose name: a purpose such as `writing-canon` also runs in the
 cover step, which keeps the ordinary models.  `mode` "sol" keeps the earlier path, where the subtitle steps use the

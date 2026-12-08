@@ -33,26 +33,26 @@
    候选专属授权不扩大成全局规则，实验/诊断路线不自动晋升为日常默认。
 
 本轮逐字出处、冲突处理及实现/部署差异见
-2026-09-06 要求核对（`../reviews/2026-09-06-pipeline-requirements-reconciliation.md`；历史引用，未随公开仓分发）。
+2010-01-31 要求核对（`../reviews/2010-01-31-pipeline-requirements-reconciliation.md`；历史引用，未随公开仓分发）。
 该报告是证据索引；规则正文仍只在下面各 step。
 
-提速并行设计的历史证据与当前映射见 source-bound review（`../reviews/2026-08-23-pipeline-speedup-source-bound.md`；历史引用，未随公开仓分发）；
+提速并行设计的历史证据与当前映射见 source-bound review（`../reviews/2010-01-11-pipeline-speedup-source-bound.md`；历史引用，未随公开仓分发）；
 该页仅作 provenance/入口，不增加分步规则；并行与发布边界见 [80-package-delivery.md](80-package-delivery.md)、
 [90-publish.md](90-publish.md) 及上述 speedup source-bound 文档。这里不写死任何当前
 runtime 状态。
 
 | 步 | 文件 | 职责 | 代码入口 |
 |---|---|---|---|
-| 10 | [10-source-recording.md](10-source-recording.md) | 录制、源健康、mount 看门狗 | `ops/recording/bililive_recorder_adapter.py`、`scripts/session_autoslice.py`（源门）、`src/autoslice/source_integrity.py` |
-| 20 | [20-selection.md](20-selection.md) | 候选召回、Tier/量化校准、exact 状态、**同主题合并** | `src/autoslice/semantic_candidate_selector.py`、`selection_scorecard.py`、`candidate_selection.py`、`batch_terminal_state.py` |
-| 30 | [30-boundary.md](30-boundary.md) | 双层语义边界：source full-window 见证、resolver 与 final-delivery 重审 | `src/autoslice/boundary_resolver.py`、`boundary_semantic_review.py`、`producer_boundary_review_stage.py`、`producer_boundary_resolution.py`、`producer_boundary_owner_contract.py`、`private_boundary_package.py` |
-| 40 | [40-subtitle-text.md](40-subtitle-text.md) | 字幕文本链：ASR→专名→弹幕→语义修复→materialize 后精确 SRT 终审 | `src/autoslice/producer_text_pipeline.py`、`producer_source_truth_authority.py`、`chat_read_aloud_candidates.py`、`chat_event_timing.py`、`entity_audio_verifier.py`、`clip_context.py`、`topic_entity_graph.py`、`chat_alignment_context.py`、`final_review_contract.py` |
-| 41 | [41-semantic-repair.md](41-semantic-repair.md) | 语义修复、专名/幻听/长程呼应与权威裁决 | `src/autoslice/producer_text_finalization.py`、`source_subtitle_truth.py` |
-| 50 | [50-song-lane.md](50-song-lane.md) | 歌切专线：识别、LRC 对齐、host-vocal 证明、完整性 | `src/autoslice/song_lane.py`、`song_alignment.py`、`song_completion.py` |
-| 60 | [60-title.md](60-title.md) | 标题（谈话 + 歌切铁律） | `src/autoslice/title_policy.py`、`publish_staging.py` |
-| 70 | [70-cover.md](70-cover.md) | 封面路由、最终像素、人物与真实字形 | `src/autoslice/cover_generation.py`、`publish_staging.py`、`cover_repair.py`、`cover_title_rendering.py`、`cover_text_pixel_evidence.py`、`cover_route_evidence.py` |
-| 80 | [80-package-delivery.md](80-package-delivery.md) | 打包、片头、严格 SRT、raw-byte 与双层边界回执闭包 | `src/autoslice/producer_package_finalization.py`、`subtitle_validation.py`、`review_package_ass_audit.py`、`review_package_boundary_contract.py`、`private_boundary_package.py`、`scripts/verify_private_boundary_package.py`、`scripts/build_recovery_review_manifest.py`、`scripts/audit_review_package.py` |
-| 90 | [90-publish.md](90-publish.md) | authorized upload、最终感知复核 receipt、durable 同 BV 修复、合集与公开验证 | `scripts/build_final_human_review.py`、`scripts/authorized_upload.py`、`src/autoslice/final_human_review.py`、`src/autoslice/same_bv_repair.py`、`bilibili_member_api.py` |
+| 10 | [10-source-recording.md](10-source-recording.md) | 录制、源健康、mount 看门狗 | `ops/recording/bililive_recorder_adapter.py` |
+| 20 | [20-selection.md](20-selection.md) | 候选召回、Tier/量化校准、exact 状态、**同主题合并** | `src/autoslice/semantic_candidate_selector.py`、`selection_scorecard.py` |
+| 30 | [30-boundary.md](30-boundary.md) | 双层语义边界：source full-window 见证、resolver 与 final-delivery 重审 | `src/autoslice/boundary_resolver.py` |
+| 40 | [40-subtitle-text.md](40-subtitle-text.md) | 字幕文本链：ASR→专名→弹幕→语义修复→materialize 后精确 SRT 终审 | `chat_event_timing.py`、`entity_audio_verifier.py`、`topic_entity_graph.py` |
+| 41 | [41-semantic-repair.md](41-semantic-repair.md) | 语义修复、专名/幻听/长程呼应与权威裁决 | — |
+| 50 | [50-song-lane.md](50-song-lane.md) | 歌切专线：识别、LRC 对齐、host-vocal 证明、完整性 | `src/autoslice/song_name_pin.py` |
+| 60 | [60-title.md](60-title.md) | 标题（谈话 + 歌切铁律） | `src/autoslice/title_policy.py` |
+| 70 | [70-cover.md](70-cover.md) | 封面路由、最终像素、人物与真实字形 | `src/autoslice/cover_generation.py`、`cover_title_rendering.py`、`cover_text_pixel_evidence.py`、`cover_route_evidence.py` |
+| 80 | [80-package-delivery.md](80-package-delivery.md) | 打包、片头、严格 SRT、raw-byte 与双层边界回执闭包 | `subtitle_validation.py`、`review_package_ass_audit.py` |
+| 90 | [90-publish.md](90-publish.md) | authorized upload、最终感知复核 receipt、durable 同 BV 修复、合集与公开验证 | `scripts/lane_publish.py`、`bilibili_member_api.py` |
 
 ## 本版接口兼容说明
 

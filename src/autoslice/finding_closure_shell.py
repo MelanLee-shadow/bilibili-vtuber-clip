@@ -610,5 +610,3 @@ _PROVIDER_CALLS_ALLOWED: ContextVar[bool] = ContextVar('closure_provider_calls_a
 def ensure_provider_calls_allowed() -> None:
     if not _PROVIDER_CALLS_ALLOWED.get():
         raise ClosureContractError('FINDING_CLOSURE_COLD_REPLAY_FORBIDS_CALL')
-
-

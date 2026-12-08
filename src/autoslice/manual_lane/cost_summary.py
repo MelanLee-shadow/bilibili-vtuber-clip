@@ -235,7 +235,7 @@ def list_rate(model: str) -> tuple[Decimal, Decimal] | None:
 
 def cash_rate(model: str) -> tuple[Decimal, Decimal] | None:
     """(input, output) in CNY per 1M tokens of the route the model's paid calls really take once the free and
-    subscription channels are used up (维护者: the real channel's cash price is the yardstick). That is the
+    subscription channels are used up (维护者 2010-06-09: the real channel's cash price is the yardstick). That is the
     route of its unrecorded-pool channel in the table (cpa_gpt_unknown, cpa_gemini_unknown): the dearer pool when the
     pool is not recorded. None for a model the table does not price this way."""
     table = price_table()
@@ -405,7 +405,7 @@ def _physical_replies(e: Evidence) -> Iterator[Evidence]:
         key = repr(_identity(e)) + f"/rejected/{attempt}{before}"
         retry: JsonObject = {**row, **reply, "call_id": key, "usage": reply.get("usage")}
         for field in ("request_id", "agy_conversation_id", "cost_usd", "billing_tier", "key_tier",
-                      "transport", "agy_model", "recorded_at", "timestamp_utc", "at", "timestamp", "completed_at",
+                      "transport", "agy_model", "auth_index", "route_tag", "reported_model", "recorded_at", "timestamp_utc", "at", "timestamp", "completed_at",
                       *(("wire_model", "identity_model", "requested_model", "response_model", "fallback_from") if before else ())):
             if field not in reply:
                 retry.pop(field, None)
@@ -494,7 +494,7 @@ def summarize_clip(state_data: ClipData | JsonMap, clip_dir: Path, *, remote: Re
     sub_day = _day(_obj(_obj(state.get("steps")).get("subtitles")))
     receipts = {p.name: row for p in sorted((clip_dir / "listen/receipts").glob("*.json")) if (row := _read(p))}
     by_id = _receipt_ids(receipts)
-    cutoff = date.fromisoformat(os.environ.get("MANUAL_LANE_SOL_PAID_AFTER", "2026-12-04")).isoformat()
+    cutoff = date.fromisoformat(os.environ.get("MANUAL_LANE_SOL_PAID_AFTER", "2010-06-08")).isoformat()
     retained: dict[tuple[str, ...], Evidence] = {}
     # The trace drops some physical identity fields. Its text/frame results supplement missing state calls only.
     in_state: dict[str, list[str]] = {}
@@ -544,13 +544,13 @@ def _list_price(calls: Iterable[Call]) -> str:
 
 
 def _cash_totals(calls: Iterable[Call]) -> tuple[Decimal, Decimal, int]:
-    """USD the alert counts: recorded amounts and estimates at the cash price table, plus calls of unknown payment."""
+    """CNY (the per-clip table's currency) of recorded amounts and of estimates at the cash price table, plus the calls of unknown payment."""
     recorded, estimated, unknown = ZERO, ZERO, 0
     for call in calls:
-        if call.payment == "recorded" and call.paid_usd is not None:
-            recorded += call.paid_usd
-        elif call.payment == "estimated" and call.paid_usd is not None:
-            estimated += call.paid_usd
+        if call.payment == "recorded" and call.cash_cny is not None:
+            recorded += call.cash_cny
+        elif call.payment == "estimated" and call.cash_cny is not None:
+            estimated += call.cash_cny
         elif call.payment == "unknown":
             unknown += 1
     return recorded, estimated, unknown
@@ -658,6 +658,6 @@ def daily_paid_line(task_dir: Path, *, today_utc: str | None = None, remote: Rem
     """One plain log line of a UTC day's recorded and estimated paid amount. It records; it never blocks or notifies."""
     day = date.fromisoformat(today_utc).isoformat() if today_utc else datetime.now(timezone.utc).date().isoformat()
     recorded, estimated, unknown = _cash_totals(_daily_calls(task_dir, day, remote))
-    return (f"{day} UTC 付费合计 {_amount([recorded + estimated], money=True)}"
-            f"（回执实付 {_amount([recorded], money=True)}，付费估算 {_amount([estimated], money=True)}，"
+    return (f"{day} UTC 付费合计 {_amount([recorded + estimated], cny=True)}"
+            f"（回执实付 {_amount([recorded], cny=True)}，付费估算 {_amount([estimated], cny=True)}，"
             f"现金未知 {unknown} 次；按现金价表，美元按 {price_table().usd_cny} 折算）。")

@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
-from . import text_overlap
+from . import cover_blocks, text_overlap
 from .. import cover_layout_rotation, cover_style_rotation
 from ..cover_style_rotation import REPO_TABLE as COVER_STYLE_TABLE
 from .adapters import REMOTE_REPO, remote_python, root_script
@@ -16,7 +16,7 @@ from . import channel, cover_column, cover_guests, cover_scope
 from .cover_pick import ROW_FACTS, actual_template, face_view, source_host_box
 from .cover_redo import RetryBudget
 from .cover_run import TEXT_TOO_LONG_RC
-from .cover_thumb import ThumbVerdict, check_thumb
+from .cover_thumb import ThumbVerdict
 from .input_guard import optional_json
 from .lane_rules import rules
 from .layout import REPO_ROOT, layout
@@ -53,12 +53,10 @@ if TYPE_CHECKING:
 
 COVER_RENDERER = layout().cover_skill_scripts / "render_cover.py"
 
-
 COVER_STYLES = COVER_STYLE_TABLE
 COVER_ROTATION = Path(cover_style_rotation.__file__)
 COVER_RECENT_STYLES = 3            # skill: a style the last three covers used is skipped
-# The one composition table (owner,, the covers all looked the same): the channel's
-# template table and the shared selector, uploaded as they are; the media-host tool and the skill renderer both use them.
+# The one composition table (owner 2010-04-12..11-25: the covers all looked the same), uploaded with its selector.
 COVER_LAYOUT_ROTATION = Path(cover_layout_rotation.__file__)
 SKILL_PIN = REPO_ROOT / "config" / "title_skill_source.json"   # the title-cover skill commit the deploy installs
 
@@ -98,8 +96,8 @@ def skill_install_advice() -> str:
     return (f"先装新版 {lane.cover_skill_name} 技能：装到 profile 配的 cover_skill_scripts {lane.cover_skill_configured}"
             f"（现在解析到 {root}，{installed}）；{pinned}")
 COVER_FONT_REMOTE = layout().cover_font   # the cover font on the media host
-# The skill renderer draws a Latin word with a lowercase a in this font (锐字真言体's a is a single-storey ɑ: "awawa"
-# read "qwqwq"), found beside the cover font; the channel's committed copy (OFL) is sent there with every cover.
+# The skill renderer draws a Latin word the cover font draws like another character (glyph_twins.py: 锐字真言体's a, O, I, l) in this
+# font, found beside the cover font; the channel's committed copy (OFL) is sent there with every cover.
 COVER_LATIN_FONT = channel.asset("fonts/ZCOOLKuaiLe-Regular.ttf")
 COVER_FACE_BOX = [560, 150, 1360, 850]
 
@@ -210,7 +208,7 @@ COVER_FRAME_W, COVER_FRAME_H = 1920, 1080
 COVER_DANMAKU_FALLBACK = [[1650, 700, 1830, 1060]]
 COVER_PERSON_FALLBACK = [[1200, 0, 1700, 1080]]
 # A danmaku box CPA reads from the frame is widened by one chat line above and below (and a little at the sides) before
-# the people are cut out: a box one line short left a readable line on 907000's cover (U452 ledger,).
+# the people are cut out: a box one line short left a readable line on 907000's cover (U452 ledger, 2010-05-12).
 COVER_DANMAKU_PAD_X, COVER_DANMAKU_PAD_Y = 12, 48
 HEAD_SHARE = 0.4                 # the head of a person box, when CPA gave no face box: the part the blur keeps off
 FRAME_OFFSETS_S = (0, -4, 4, -8, 8, -12, 12)   # candidate cover frames around the default moment
@@ -244,7 +242,7 @@ def subtract_rect(rect: Sequence[int], hole: Sequence[int]) -> list[list[int]]:
 def blur_boxes(danmaku: Sequence[Sequence[int]] | None, person: Sequence[Sequence[int]] | None,
                face: Sequence[int], faces: Sequence[Sequence[int]] | None = None) -> list[list[int]]:
     """Boxes to blur, clamped to the frame.  The relation: every block of viewers' text on the frame is blurred, and no
-    face is (U453 #12,).
+    face is (U453 #12, 2010-05-24).
 
     With the blocks CPA read from this frame, each one a chat line larger, only the faces are cut out: the faces CPA read
     (`faces`), else the head of each person box (its top HEAD_SHARE).  The body under a chat column is blurred with the
@@ -555,7 +553,7 @@ def _lane_covers(ctx: Ctx) -> list[RecentCover]:
 
 
 def legacy_template(chosen: Mapping[str, object]) -> str | None:
-    """The composition template a cover chosen before the template table  was made in, read off its record:
+    """The composition template a cover chosen before the template table (2010-05-27) was made in, read off its record:
     the column layouts are the column templates, a split screen or equal layers the panels with the words on top,
     every other top cover the two lines on top.  None when the record does not say."""
     key = chosen.get("composition_key")
@@ -684,14 +682,14 @@ def cover_composition_key(route: str, render: CoverRender | None, main_emote: st
 
 
 def on_action(row: CoverCandidate, plan: CoverPlan, frame_t: float | None) -> bool:
-    """A screenshot taken at the host's signature move (owner 片中有经典动作优先截它)."""
+    """A screenshot taken at the host's signature move (owner 2010-05-12: 片中有经典动作优先截它)."""
     action = plan.get("action_frame")
     return (row["route"] == "screenshot" and action is not None and frame_t is not None
             and abs(frame_t - action["t"]) < 0.01)
 
 
 def cover_repeats(row: CoverCandidate, plan: CoverPlan) -> str | None:
-    """Why this candidate repeats the covers before it, or None (70-cover-layout 构图样板, owner):
+    """Why this candidate repeats the covers before it, or None (70-cover-layout 构图样板, owner 2010-05-27):
     its composition template is one the last covers or this stream's last covers used and the media-host tool took it
     only because the other templates did not fit this picture (rotation tier 2 or legacy forced-repeat markers; a cover
     of several people too: its split screen or its people side by side repeat as much
@@ -756,7 +754,7 @@ def _scored_rows(result_rows: Sequence[CoverCandidate], plan: CoverPlan
             current["guest_faces_measured"] = row["guest_faces_measured"]
         if "expected_guest_count" in row:
             current["expected_guest_count"] = row["expected_guest_count"]
-        for fact in ("guests_on_cover", "guest_assets_dropped"):
+        for fact in ("guests_on_cover", "guest_assets_dropped", "spec"):       # spec: the picture cover_blocks lays blocks on (not in choose.json)
             if fact in row:
                 current[fact] = row[fact]
         current["score"] = (cast(CoverScore, score_candidate(current, participants=list(plan["participants"]), recent=plan["recent"],
@@ -943,10 +941,11 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
         return CoverRenderResult(False, reason="COVER_RENDERER_OUTDATED", note=outdated)
     for local, remote in ((local_spec, "cover/spec.json"), (local_job, "cover/job.json"), (COVER_RENDERER, "cover/render_cover.py"),
                           (COVER_REDRAW, "cover/redraw_background.py"), (COVER_STYLES, "cover/styles.json"),
+                          *((p, f"cover/{n}") for n, p in cover_blocks.skill_modules(COVER_RENDERER).items()),
                           (COVER_ROTATION, "cover/cover_style_rotation.py"), (COVER_CANDIDATES_TOOL, "cover/cover_candidates.py"),
                           (cover_layout_table(), "cover/layouts.json"), (COVER_LAYOUT_ROTATION, "cover/cover_layout_rotation.py"),
                           (COVER_LATIN_FONT, f"cover/fonts/{COVER_LATIN_FONT.name}"),
-                          *((REMOTE_TOOLS / m, f"cover/{m}") for m in ("pick_frame.py", "cover_host_frame_search.py", "cover_vision.py", "agy_cli.py", "cover_face_crop.py", "cover_text_fit.py", "cover_layout.py", "cover_clock.py", "cover_fast_text.py", "veto.py", "cover_confirm.py", "cover_emote_layer.py", "cover_dead_panel.py", "cover_side.py", "cover_pack_guests.py", "cover_split.py", "cover_collab_layouts.py", "cover_pixel_audit.py", "cover_capacity.py", "cover_compose.py"))):
+                          *((REMOTE_TOOLS / m, f"cover/{m}") for m in ("pick_frame.py", "cover_host_frame_search.py", "cover_vision.py", "agy_cli.py", "cover_face_crop.py", "cover_text_fit.py", "cover_layout.py", "cover_clock.py", "cover_fast_text.py", "veto.py", "cover_confirm.py", "cover_emote_layer.py", "cover_dead_panel.py", "cover_side.py", "cover_pack_guests.py", "cover_split.py", "cover_collab_layouts.py", "cover_pixel_audit.py", "cover_capacity.py", "cover_compose.py", "cover_blocks_run.py"))):
         ctx.adapters.remote.put(local, f"{rd}/{remote}")
     prep = _run_remote(ctx, "s6-cover-frame",
                        f"mkdir -p {rd}/cover/fonts {rd}/cover/cand\ncp {COVER_FONT_REMOTE} {rd}/cover/fonts/{Path(COVER_FONT_REMOTE).name}\n"
@@ -1017,7 +1016,8 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
             cv.process.append(f"免费候选 {picked.chosen} 合格且缩略图过关：不出 AI 图（U138：不合格才出 1 张）")
     except (CpaVisionUnavailable, LayoutRetry) as exc:     # LayoutRetry: every free face under 25 %, next composition
         return getattr(exc, "result", None) or CoverRenderResult(False, reason="CPA_CALL_FAILED", note=str(exc), cpa=cv.calls, process=cv.process)
-    return record_cover(cv, picked, cover_lines, boxes, frame_s=frame_s, thumb_s=thumb_s, started=started)
+    return record_cover(cv, picked, cover_lines, boxes, frame_s=frame_s, thumb_s=thumb_s, started=started, title=title,
+                        identity=identity, names=names)
 
 def _frame_times(t0: float, cut_len: float) -> list[float]:
     """The frames around the default cover moment that the frame step looks at (nearest first)."""
@@ -1029,8 +1029,8 @@ def _frame_times(t0: float, cut_len: float) -> list[float]:
     return times
 
 
-def _thumb(ctx: Ctx, cid: str, width: int, lines: Sequence[str], identity: str, calls: list[CpaEvent]) -> ThumbVerdict:
-    verdict, made = check_thumb(ctx, cid, width=width, lines=list(lines), identity=identity)
+def _thumb(ctx: Ctx, cid: str, width: int, lines: Sequence[str], identity: str, calls: list[CpaEvent], *, job: Mapping[str, object] | None = None, expect_sha: str | None = None) -> ThumbVerdict:
+    verdict, made = cover_blocks.candidate_check(ctx, cid, width, lines, identity, job, expect_sha)       # cover_thumb.post_render
     calls.extend(made)
     return verdict
 

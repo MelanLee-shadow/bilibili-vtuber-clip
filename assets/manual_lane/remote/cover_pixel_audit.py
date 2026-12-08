@@ -4,11 +4,10 @@ This is a local pixel check for the manual lane, not a CPA verdict or the portab
 """
 
 import hashlib
+import json
 
 from PIL import Image, ImageChops, ImageFilter
 
-FACE_MARGIN = 10  # the renderer's existing top/bottom clearance in output pixels
-FACE_COVER_MAX_SHARE = 0.05  # the existing measured-face edge tolerance (70-cover-layout)
 
 
 def _sha_pixels(image):
@@ -16,8 +15,13 @@ def _sha_pixels(image):
 
 
 def audit(renderer, spec, rows, font, result):
-    """Return the background, full glyph/shadow mask and a receipt, or refuse inconsistent or unsafe pixels."""
+    """Return the background, full glyph/shadow mask and a receipt, or refuse inconsistent or unsafe pixels.  What the text
+    may cover of a face is the skill's one definition (renderer.FACE, face_zones.py): the host's eyes and nose never, her whole
+    face unless a text-block layout took the mouth and chin to keep its words big, other people's eyes and nose never; a
+    line layout's check tolerates the slack of a measured box."""
     width, height = renderer.W, renderer.H
+    if spec.get("blocks"):
+        return _audit_blocks(renderer, spec, rows, font, result)
     if result.size != (width, height) or len(rows) != len(spec["lines"]) or not rows:
         raise ValueError("PIXEL_AUDIT_INPUT_MISMATCH")
     background = renderer.background(spec).convert("RGBA")
@@ -55,14 +59,8 @@ def audit(renderer, spec, rows, font, result):
         if not (isinstance(face, (list, tuple)) and len(face) == 4
                 and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in face)):
             raise ValueError("PIXEL_AUDIT_INVALID_FACE")
-        x0, y0, x1, y1 = (int(round(v)) for v in face)
-        box_face = (max(0, x0 - FACE_MARGIN), max(0, y0 - FACE_MARGIN),
-                    min(width, x1 + FACE_MARGIN), min(height, y1 + FACE_MARGIN))
-        if box_face[0] < box_face[2] and box_face[1] < box_face[3]:
-            covered = mask.crop(box_face)
-            pixels = covered.width * covered.height - covered.histogram()[0]
-            if pixels > max(0, x1 - x0) * max(0, y1 - y0) * FACE_COVER_MAX_SHARE:
-                raise ValueError("PIXEL_AUDIT_TEXT_ON_FACE")
+        if renderer.FACE.line_layout_covers(mask, face):
+            raise ValueError("PIXEL_AUDIT_TEXT_ON_FACE")
     for item in spec.get("live_face_masks") or []:
         face = item["face"]
         with Image.open(item["path"]) as image:
@@ -71,7 +69,7 @@ def audit(renderer, spec, rows, font, result):
             raise ValueError("PIXEL_AUDIT_INVALID_FACE_MASK")
         overlap = ImageChops.multiply(mask, visible)
         pixels = width * height - overlap.histogram()[0]
-        if pixels > (face[2] - face[0]) * (face[3] - face[1]) * FACE_COVER_MAX_SHARE:
+        if pixels > (face[2] - face[0]) * (face[3] - face[1]) * renderer.FACE.SLACK_SHARE:
             raise ValueError("PIXEL_AUDIT_TEXT_ON_FACE")
     regions = spec.get("unverified_face_regions") or []
     if regions:
@@ -98,3 +96,27 @@ def audit(renderer, spec, rows, font, result):
                               "font_sha256": font_sha256, "background_rgb_sha256": _sha_pixels(background.convert("RGB")),
                               "mask_pixel_sha256": _sha_pixels(mask), "final_rgb_sha256": _sha_pixels(result.convert("RGB")),
                               "scope": "manual-lane skill pixel replay; not the portable package audit"}
+
+
+def _audit_blocks(renderer, spec, rows, font, result):
+    """The same replay for a cover of text blocks: the blocks painted again from the record (renderer.BLOCKS.replay), the
+    pixels equal to the render, inside the safe zone, and the faces by the one definition on the glyph mask itself."""
+    width, height = renderer.W, renderer.H
+    if result.size != (width, height) or not rows:
+        raise ValueError("PIXEL_AUDIT_INPUT_MISMATCH")
+    rebuilt, mask = renderer.BLOCKS.replay(renderer, font, spec, rows)
+    box = mask.getbbox()
+    if not box or box[0] < renderer.SAFE_X0 or box[2] > renderer.SAFE_X1:
+        raise ValueError("PIXEL_AUDIT_OUTSIDE_SAFE_ZONE")
+    if ImageChops.difference(rebuilt.convert("RGB"), result.convert("RGB")).getbbox() is not None:
+        raise ValueError("PIXEL_AUDIT_RECOMPOSITION_MISMATCH")
+    guests = [g["face"] for g in spec.get("block_guests") or []] or list(spec.get("live_faces") or [])
+    faces = renderer.FACE.audit(mask, spec["face"], guests, lower_ok=bool(rows[0].get("lower_ok")))
+    if not faces["ok"]:
+        raise ValueError("PIXEL_AUDIT_TEXT_ON_FACE: " + json.dumps(faces))
+    with open(font, "rb") as handle:
+        font_sha256 = hashlib.sha256(handle.read()).hexdigest()
+    return renderer.background(spec).convert("RGBA"), mask, {"status": "PASS", "canvas": [width, height], "text_pixel_bbox": list(box), "faces": faces,
+                           "font_sha256": font_sha256, "mask_pixel_sha256": _sha_pixels(mask),
+                           "final_rgb_sha256": _sha_pixels(result.convert("RGB")), "blocks": len(rows),
+                           "scope": "manual-lane skill pixel replay of text blocks; not the portable package audit"}

@@ -1,7 +1,7 @@
 """Step 6 cover: the rows of a column of cover words.
 
 The column templates of the channel's composition table (cover_layout_templates.json, cover_layout_rotation; owner
-the words all in a column on the left, or all on the right) need the cover lines broken into short rows at
+2010-05-11: the words all in a column on the left, or all on the right) need the cover lines broken into short rows at
 word boundaries: the cover brief (one model call, which reads the lines anyway) proposes the rows, and `rows_of` keeps
 them only when they are the cover lines, letter for letter, within the row lengths the column has room for.  Whether a
 column then fits beside the person is the media-host tool's to find out (cover_candidates.Run.compose).

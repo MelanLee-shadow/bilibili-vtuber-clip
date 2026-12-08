@@ -29,7 +29,7 @@ def _before(final_cues: Sequence[SrtCue], i: int) -> str:
 
 def _unshown(fused: list[speaker_v8.SpeakerDecision], final_cues: Sequence[SrtCue], frames: Sequence[ov.FrameReading]) -> None:
     """A watched video that carries its own subtitles shows what its people say, so words that are not on the screen
-    are the host talking over it or a sound the video left unsubtitled (owner a line of hers said over the
+    are the host talking over it or a sound the video left unsubtitled (owner 2010-05-11: a line of hers said over the
     video was given to the video).  Her voice and the video's are then one mixture and the voiceprint has no direction
     (851360: the video's own lines scored 0.05 to 0.998 for her): such a cue is a tie, its `unshown` words are shown to
     the review, and the review decides from what is said.  Only cues the voiceprint did not give to the host."""
@@ -185,7 +185,7 @@ def _already_on_screen(fused: list[speaker_v8.SpeakerDecision], final_cues: Sequ
                        frames: Sequence[ov.FrameReading],
                        answers: Mapping[int, speaker_v8.SpeakerReview] | None = None,
                        asr_dir: Path | None = None) -> list[str]:
-    """A watched video that carries its own subtitles (owner what the video already shows as a subtitle is
+    """A watched video that carries its own subtitles (owner 2010-05-11: what the video already shows as a subtitle is
     not written again; only the host's own words get subtitles).  This decides what is burned, never who spoke: the
     speaker is the one the review ended on and is not written here (926880: the review and the voiceprint both said
     host for a line she asked after the video's, and a fuzzy 'the words are on the screen' share handed the whole

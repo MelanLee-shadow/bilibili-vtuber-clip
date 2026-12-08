@@ -345,7 +345,7 @@ def _finding(row: JsonValue, seed_of_url: Mapping[str, str]) -> Finding:
 
 
 def _window(row: Mapping[str, JsonValue]) -> dict[str, str | None]:
-    """The item's time as news (owner each item carries its own real validity): a start is required and
+    """The item's time as news (owner 2010-05-16: each item carries its own real validity): a start is required and
     must be read from the result (date_basis), an end may be open; an item with no date is not placed in time."""
     start, end = _date(row.get("valid_from")), _date(row.get("valid_until"))
     if start is None:

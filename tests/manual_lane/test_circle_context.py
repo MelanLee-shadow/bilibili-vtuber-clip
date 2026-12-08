@@ -263,7 +263,7 @@ def test_a_revision_of_a_published_clip_is_titled_as_it_is_online(tmp_path):
 
 
 def test_a_revision_the_owner_asked_to_retitle_takes_the_new_pick(tmp_path, monkeypatch):
-    """Owner (the 撒娇 was not in the title): his request to retitle lets the revision drop the online title."""
+    """Owner 2010-05-12 (the 撒娇 was not in the title): his request to retitle lets the revision drop the online title."""
     from src.autoslice.manual_lane import title_verdicts
 
     cpa = FakeCpa([_answer(_cand("她半分钟后真的破防了")), _answer(_cand("她半分钟后真的破防了"))])

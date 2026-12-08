@@ -8,7 +8,7 @@
 
 当前音频分工先读 [40](40-subtitle-text.md)：BCUT 常驻、音频证据可叠加、CPA 最终文字裁决，
 普通 AGY 只用于局部窗口。下文点名 AGY、Gemini API 或 web 的条目同时描述已实现的
-协议/兼容分支，不能据此把某个模型永久锁为唯一证人。2026-09-04 的模型对照要求优先验证
+协议/兼容分支，不能据此把某个模型永久锁为唯一证人。2010-01-29 的模型对照要求优先验证
 Anti Gravity/API 的可靠性和内容一致性，网页暂不纳入该轮比较；这个实验范围不自动授予
 或取消独立网页接入的生产授权。web 路线仍须保留真实来源、失败回退和费用边界，
 不能凭开关存在认定它已获默认推广。
@@ -18,7 +18,7 @@ Anti Gravity/API 的可靠性和内容一致性，网页暂不纳入该轮比较
 `needs_audio=false` 可沿已有 mutation audit 落字；念弹幕还须通过绑定整句的 CPA 闭集
 判决才能取得整句 owner，不能把一次“像是在念”的检测当成原文照搬权。见 [40](40-subtitle-text.md)。
 
-### 内层媒体声源证据的消费顺序（2026-09-24）
+### 内层媒体声源证据的消费顺序（2010-02-23）
 
 内层播放器字幕归属固定走：**未烧字源帧证据 → caption/SRT 时间与词面投影 → 独立声学
 `source_media/host/overlap/unknown` 裁决 → 私有候选 → 现有文本 authority / final SRT / ASS
@@ -33,7 +33,7 @@ ASR 近似和屏内第一人称都没有单独删除权。尤其当前 CAM++ 整
 修复授权。只有后续当前规则下的文本 owner、exact-final、ASS/burn、package audit 与发布权限
 全部重新闭合，才可能进入交付；已公开稿的诊断默认只记录，不触发线上修改。
 
-### 同词面候选去重不能删除来源（2026-09-09）
+### 同词面候选去重不能删除来源（2010-02-03）
 
 `candidate_blind_transcript` 的闭集构造中，原始 BCUT 等来源候选若逐字等于 CURRENT，
 可从 PROPOSED 可选列表去重，但它携带的来源、时间/hash 绑定仍须送达 CPA。
@@ -50,7 +50,7 @@ CPA 改字和 owner；这同时适用于有声学证词与明确的 context-only
 
 ## CPA 模型与推理档位
 
-当前文字与看图质量默认 `gpt-6.2-sol`（仅主路由明确额度不足时回退 `gemini-4-neon`，恢复后切回；超时、5xx、截断或普通限流不回退）；`gpt-6-luna` 仅作健康探针，`gpt-6-astra` 仅限显式授权单次实验。普通 `correct=cpa` 首轮与代词专项保持 `low`，复杂裁决/终审保持原有 `medium` 或 `high`；模型迁移不取消 BCUT、独立声学条件、CPA 终裁或最终字节验收。初代选型与样本见 [`2026-09-25-gpt6-model-selection.md`](../reviews/2026-09-25-gpt6-model-selection.md)。`llm_via_cpa.sh` 不隐式回退 GPT-5.6/5.5/5.4，旧 GPT-5 路由请求前拒绝，历史回执保留原模型身份。
+当前文字与看图质量默认 `gpt-6.2-sol`（仅主路由明确额度不足时回退 `gemini-4-neon`，恢复后切回；超时、5xx、截断或普通限流不回退）；`gpt-6-luna` 仅作健康探针，`gpt-6-astra` 仅限显式授权单次实验。普通 `correct=cpa` 首轮与代词专项保持 `low`，复杂裁决/终审保持原有 `medium` 或 `high`；模型迁移不取消 BCUT、独立声学条件、CPA 终裁或最终字节验收。初代选型与样本见 [`2010-02-24-gpt6-model-selection.md`](../reviews/2010-02-24-gpt6-model-selection.md)。`llm_via_cpa.sh` 不隐式回退 GPT-5.6/5.5/5.4，旧 GPT-5 路由请求前拒绝，历史回执保留原模型身份。
 
 CPA judge 缓存 v2 同时绑定完整 prompt、实际调用模型和思考档位；未知调用身份不得
 探测或写入共享 judge 缓存，不能借迁移复用旧模型裁决。预算用尽后的 cache-only
@@ -63,7 +63,7 @@ CPA judge 缓存 v2 同时绑定完整 prompt、实际调用模型和思考档�
 
 是否已在生产生效须读部署和实际请求，不能从本页或测试分支推断。
 
-## 显式原生整 cue 听证接入（2026-09-09）
+## 显式原生整 cue 听证接入（2010-02-03）
 
 `producer_text_pipeline._adjudicate_final_language(..., native_provider="mai"|"moss")`
 只对`source_language=False`的现有mixed-script裁决入口开放；缺省`None`保留原AGY/Gemini
@@ -241,7 +241,7 @@ CPA 的原闭集 prompt 消费同一范围说明，继续考虑片段词形及�
    - 其他局部声学路线的接入/替换必须区分待测候选与已验收默认。BCUT span 重转写、
      MAI 或 Gemini 输出只能按真实来源进入候选闭集；不按模型名先验偏信，不以拼音距离
      单独裁定汉字，不因为增加一路就声称 AGY 已被替换。当前实际版本/验证差异见
-     要求核对报告（`../reviews/2026-09-06-pipeline-requirements-reconciliation.md`；历史引用，未随公开仓分发）。
+     要求核对报告（`../reviews/2010-01-31-pipeline-requirements-reconciliation.md`；历史引用，未随公开仓分发）。
    - **删除专线**：`acoustic_delete` 仅提议删除一个有界疑似幻听 span，`acoustic_drop_cue`
      仅提议整条无声。AGY 的“不可闻”仍只是证据；一旦 typed witness 明示
      `target_audible=false`，CPA 必须在 `CURRENT / PROPOSED / DROP` 中显式三选一。只有
@@ -361,24 +361,6 @@ CPA 的原闭集 prompt 消费同一范围说明，继续考虑片段词形及�
   必须明写这套语法，parser/validator 继续拒绝泛化标签；不得因为 provider 连续返回同一种坏格式
   就放宽 binding。说话人裁定也不取得 selection hook/title 的事实修复权。
 
-## 谈话歌名歌词语义门（F19）
-
-- `song_name_semantic_verification.py` 是谈话歌名的歌词证据 owner；它不处理歌切边界或歌切
-  canonical 标题。输入只取 pin 前 SRT、候选闭集、标题引语/selection hook 与歌名语境邻近
-  cue，逐候选从本地歌词缓存取证。
-- `song-name-semantic-verification.v1` 必须逐候选披露证据行、歌词 provider/ref/hash、实际
-  matched surface、semantic score 与 verdict，并以 receipt SHA 绑定所有字段。receipt 或输入
-  hash 被改、候选集合漂移，`song_name_pin.py` 直接拒绝。
-- `MATCH` 只接受至少 8 个规范化字符的完整短语，或至少 8 字且覆盖率/相似度同时过门的共享
-  短语；这条确定性面用于歌词行/近似复述，不能把歌名字符串自身、franchise 名或搜索排序当作
-  歌词证据。歌词存在但不吻合记 `DISPUTED`；没有 reviewed lyrics 记
-  `LYRICS_UNAVAILABLE`，两者都只会降候选、不得抬置信。
-- 唯一歌词语义 winner 可以在另一个候选更像当前误听表面时纠正它，并把
-  `lyrics_semantic_override` 与两边分数写入 pin audit；仍要求当前尾句强匹配候选闭集中的某一
-  表面，避免把“下一首还没想好”之类普通句子强塞成歌名。
-- 外部检索不在默认生产路径。typed provider 只有显式 `allow_external_lookup=true` 才能被
-  调用；默认只生成 disabled request，后续接 provider 时不得绕过同一 receipt 与 hash 门。
-
 ## 两次审查不可合并
 
 - correction pass 输出 `final-review-audit.v1`，用途是发现问题、决定是否需要同音修复或声学
@@ -458,8 +440,8 @@ CPA 的原闭集 prompt 消费同一范围说明，继续考虑片段词形及�
   少行、重复、错位或单双数非法互换一律 typed BLOCK。REWRITE 只生成普通 final-review
   finding，继续走既有 CPA mutation/self-heal 收据，审计器本身不改字。因为 self-heal 每次
   改字后都会重扫，晚期新引入的代词也不能越过本规则；他/她、他们/她们严格同音时按 维护者
-  2026-07-10 书面指代政策走文字语义正字车道，声学拼音不冒充性别证据。（维护者
-  2026-08-08，truth-harvest synthesis F2）
+  2009-11-11 书面指代政策走文字语义正字车道，声学拼音不冒充性别证据。（维护者
+  2009-12-21，truth-harvest synthesis F2）
   如果 finding 的初始 span 因改动幅度过大而没有形成 `proposed_full_cue`，但后续
   hash-bound 声学闭集请求已构造完整 `proposed_cue`、CPA 明确选中 `PROPOSED`
   且 mutation/timing 收据全部合法，同轮自愈和 carryover 必须使用该请求内的完整目标句。
@@ -505,29 +487,9 @@ CPA 的原闭集 prompt 消费同一范围说明，继续考虑片段词形及�
 | 职责 | 模块 |
 |---|---|
 | 词表/专名权威 | `term_authority.py`、`assets/lidousha/glossary.txt`（含方言节）、`entity_confusables.json` |
-| 弹幕/SC 证据修复 | `chat_proposals.py`、`chat_repair.py`（阈值 score≥0.68/coverage≥0.60/precision≥0.52） |
-| 见证人规则 | `subtitle_fidelity.py`（通用 mutation 的候选/fidelity 门；同音/近音正字法另须 `final_review_auditor.py` 的 typed textual authority receipt） |
-| 终审审片员 | `pronoun_consistency.py`（候选级代词逐项完整性回执，只发现不改字）+ `final_review_auditor.py`（发现器；同音/近音候选、typed mutation receipt、声学仲裁路由与插入契约）+ `deferred_same_cue_resolution.py`（同窗 fresh-base 复审、typed supersession 与 owner chain） |
-| 最终字节放行 | `final_review_contract.py`（验 `final-review-audit.v2` 的精确 SRT hash、完整 discovery、零 finding、correction mutation audit 与 final boundary endpoint binding） |
-| 声学证人/裁决 | `entity_audio_verifier.py`（显式启用的 `WITNESS_REQUEST_SCHEMA` 统一按 consumer web → AGY → 既有 Gemini API ladder 调用；web 失败在本轮熔断；web label/backend `UNVERIFIED`、receipt 绑定 manifest 且不跨请求缓存；AGY/Gemini 只复用 provider+model 隔离的 `OBSERVED` 成功缓存）+ `scripts/gemini_web_subscription.py`（复用已登录 consumer profile，不读写 cookies/storage，直接 CDP+临时 Xvfb 并保证子进程回收）+ `exact_source_transcript_contract.py` / `exact_source_transcript_provider.py` / `exact_source_transcript_provider_policy.py` / `exact_source_transcript_runtime.py` / `exact_source_transcript_authority.py`（exact target-marked 全文第三候选、独立 paid purpose/ledger gate、typed provider/cache receipt 与 mutation-bound 再验）+ `acoustic_pinyin.py` / `acoustic_witness_protocol.py`（公共拼音贴合与 blind/legacy 协议）+ `read_aloud_llm_verifier.py` / `acoustic_witness_adjudication.py`（CPA 仅看文字闭集并最终选边，任何音频 provider 都无落字权）+ `exact_final_witness_authority.py`（历史收敛见证强绑定与 package 再验） |
-| 源真值 ledger | `source_subtitle_truth.py` + `subtitle_truth_ledger.v1.json`（维护者 审定钉子，唯一不受 provider 故障影响的通道；已审定完整口播必须用 `replace_cue`，不能假设 ASR 仍保留待替换误词；整 cue 静音幻听用严格包含语义的 `drop_cue`，跨界即冲突停用；官方回放等替代源只能用 ledger 内显式 alias，且候选 piece 必须同时精确绑定替代源 SHA-256 与审定时间轴偏移，文件名相似不继承真值） |
+| 声学证人/裁决 | `entity_audio_verifier.py`（显式启用的 `WITNESS_REQUEST_SCHEMA` 统一按 consumer web → AGY → 既有 Gemini API ladder 调用；web 失败在本轮熔断；web label/backend `UNVERIFIED`、receipt 绑定 manifest 且不跨请求缓存；AGY/Gemini 只复用 provider+model 隔离的 `OBSERVED` 成功缓存）+ `scripts/gemini_web_subscription.py`（复用已登录 consumer profile，不读写 cookies/storage，直接 CDP+临时 Xvfb 并保证子进程回收）+ `acoustic_pinyin.py` / `acoustic_witness_protocol.py`（公共拼音贴合与 blind/legacy 协议） |
+| 源真值 ledger | `subtitle_truth_ledger.v1.json`（维护者 审定钉子，唯一不受 provider 故障影响的通道；已审定完整口播必须用 `replace_cue`，不能假设 ASR 仍保留待替换误词；整 cue 静音幻听用严格包含语义的 `drop_cue`，跨界即冲突停用；官方回放等替代源只能用 ledger 内显式 alias，且候选 piece 必须同时精确绑定替代源 SHA-256 与审定时间轴偏移，文件名相似不继承真值） |
 | 梗词铁律 | `surface_canon.py`（直女→侄女等 hard canon） |
-
-## 确定性怀疑编译器（`phonetic_scan.py`）
-
-人工审片二审阶段的教训机制化——人工审片能抓近音变体靠的是「拼音近似 + 弹幕零背书」，这两条都能编译：
-
-- **词表拼音候选发现**（原欠账 #5）：逐 cue 滑窗 vs 注册实体 readings 的音节序列相似度；命中未注册面→临时混淆组送声学仲裁。校准夹具取自真实历史误听案例（多组近音变体→登记词面映射）。已注册面/钦定词面（含被窗口包含）一律跳过——那是精确通道的辖区。cap=4/片、按分取前 N（噪声不许饿死真命中）。
-- **短语级重复分歧编译器**（原欠账 #0，即「语义编译器」）：跨句 3-6 字 n-gram 重复 + 单字近音差 → 混淆组（例如同音或近音字造成的短语重复分歧）。语气词对儿（了/啦）不编、分歧字位落在钦定词面（侄女/和成天下）让位词表权威、长 gram 先行去重。
-- **上线纪律：两条 lane 目前为披露专用（phase 1）**——产出只写进 `post_semantic_entity_policy.*_disclosure_only` 审计字段供审片员/人工复核，不进声学仲裁、不产生改写。首次接入黑帧强制二选一的生产实证表明：叠名场景下（滑窗骑在重复称呼上）单次黑帧确认会让仲裁顺从确认伪候选并落盘改写——单次黑帧确认不满足保向铁律的证据门（本句音节+结构化弹幕/重复槽位支持）。扫描器已加叠名守卫（窗口与注册面出现位置重叠即跳过）。phase 2（见证充分的裁决通道）记欠账 #11。
-
-## 答谢完整性 + 称呼串（`chat_repair.py`/`surface_canon.py`）
-
-- **断点吸附标点**：SC 对齐重排的相似度 DP 会把断点切进词中间；`_snap_split_to_punct` 把 ≤2 字尾巴挪过标点——完整的词在完整的 cue 里。
-- **谢谢还原**：SC 字幕卡式行丢答谢动词时按同时轴 draft 见证还原前缀（T1 见证语义）；draft 没听到不动。
-- **未答谢披露**：窗口内送礼人/SC 发送者无答谢锚点→披露名单（不改写），给审片员和音频仲裁当「刚刚没念过的送礼人」候选。
-- **`_THANK_NAME` 收录「的钢镚」**（钢镚=2元SC 的她式称法）。
-- **称呼串等价类**：{姐姐、妈妈、宝宝、老公、主人(、宝贝)} 式内、顿号包夹的单字近音 token 确定性补全（吗→妈妈）；句尾疑问形态不碰。
 
 ## 预算分配铁律
 

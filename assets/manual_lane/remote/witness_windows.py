@@ -2,12 +2,14 @@
 """witness_windows.py WINDOWS.json CUT.mp4 OUTDIR PROVIDERS [--reuse-only]
 
 Window-level ASR witnesses (TASK-11): the doubt windows of step 3 (the same windows the Gemini listening uses, one
-sentence each, stage_impl.listen_windows) transcribed by MAI-Transcribe-2 and MOSS Pro through the repo's evidence
+sentence each, stage_impl.listen_windows) transcribed by MAI (mai_transcription.MAI_MODEL) and MOSS Pro through the repo's evidence
 APIs (transcribe_mai_evidence / transcribe_moss_evidence: the provider's native segments, overlap kept as evidence,
 never forced into one track).  PROVIDERS is a comma list of mai, moss.
 
-KEY: one call per (provider, excerpt bytes).  The excerpt is the window's audio cut from CUT.mp4 (mono 16 kHz mp3);
-its sha256 names the cached result OUTDIR/cache/<provider>-<sha>.json.  An OK or NO_SPEECH result, or an answer the
+KEY: one call per (provider, model, hot words, excerpt bytes).  The excerpt is the window's audio cut from CUT.mp4 (mono
+16 kHz mp3); its sha256 names the cached result OUTDIR/cache/<provider>-<model>-<sha>.json, and a MAI call that carries the
+channel's hot words (mai_hotwords) adds their hash: <provider>-<model>-<hotwords sha>-<sha>.json, so a result heard with
+another list (or none) is never read for this one and is not deleted.  An OK or NO_SPEECH result, or an answer the
 parser rejected, is reused; a transport failure is recorded in this run's output and asked again on a later run.
 
 USAGE: each new call records what the provider returned about the audio it billed: MAI `durationMilliseconds`, MOSS
@@ -20,6 +22,7 @@ Run on OCI3 as root with moss.env / mai.env loaded by the caller's sudo wrapper 
 repo is read-only.
 """
 import hashlib
+import importlib
 import json
 import os
 import subprocess
@@ -44,9 +47,13 @@ def _sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def _provider_fn(name):
+def _repo_on_path():
     if os.environ[REPO_ENV] not in sys.path:     # once per process, not once per call
         sys.path.insert(0, os.environ[REPO_ENV])
+
+
+def _provider_fn(name):
+    _repo_on_path()
     if name == "mai":
         from src.autoslice.mai_transcription import (
             transcribe_mai_evidence as fn,
@@ -58,6 +65,16 @@ def _provider_fn(name):
     else:
         raise ValueError(f"unknown provider {name}")
     return fn
+
+
+def _model(name):
+    """The provider's model, from its module's one definition (part of the cache key: a new model is a new answer)."""
+    _provider_fn(name)     # puts the repo on sys.path
+    if name == "mai":
+        from src.autoslice.mai_transcription import MAI_MODEL as model
+    else:
+        from src.autoslice.moss_transcription import MOSS_MODEL as model
+    return model
 
 
 def billed(name, raw):
@@ -80,11 +97,17 @@ def segments_of(meta):
     return rows
 
 
-def call(name, mp3, duration_ms):
+def _mai_hotwords():
+    """The hot-word module (not the MAI client): it decides which provider takes the channel's list and what its identity is."""
+    _repo_on_path()
+    return importlib.import_module("src.autoslice.mai_hotwords")
+
+
+def call(name, mp3, duration_ms, hotwords):
     fn = _provider_fn(name)
     started = time.monotonic()
     try:
-        meta = fn(mp3, duration_ms=duration_ms)
+        meta = fn(mp3, duration_ms=duration_ms, **_mai_hotwords().hotword_kwargs(name, hotwords))
     except Exception as exc:  # noqa: BLE001 - the module's own error type carries reason_code
         meta = getattr(exc, "metadata", None) or {}
         return {"status": "ERROR", "reason_code": getattr(exc, "reason_code", None) or type(exc).__name__,
@@ -96,22 +119,25 @@ def call(name, mp3, duration_ms):
             "diagnostics": meta.get("diagnostics") or []}
 
 
-def run_one(win, name, cut, out, reuse_only):
+def run_one(win, name, cut, out, reuse_only, hotwords):
     audio_dir = out / "audio"
     mp3 = excerpt(win, cut, audio_dir)
     digest = _sha(mp3)
-    cache = out / "cache" / f"{name}-{digest}.json"
+    model = _model(name)
+    identity = _mai_hotwords().hotwords_identity(name, hotwords)
+    cache = out / "cache" / ("-".join(part for part in (name, model, identity, digest) if part) + ".json")
     dur_ms = int(round((win["audio"][1] - win["audio"][0]) * 1000))
-    base = {"win": win["win"], "provider": name, "audio_sha256": digest, "excerpt_ms": dur_ms}
+    base = {"win": win["win"], "provider": name, "model": model, "audio_sha256": digest, "excerpt_ms": dur_ms,
+            "hotwords_sha256": identity}
     if cache.exists():
         return dict(base, **json.loads(cache.read_text(encoding="utf-8")), reused=True)
     if reuse_only:
         return dict(base, status="MISSING", reused=False)
-    rec = call(name, mp3, dur_ms)
+    rec = call(name, mp3, dur_ms, hotwords)
     # a provider that answered (HTTP 200) with a response the evidence parser rejects (MOSS zero-length segment) would
     # answer the same bytes the same way and bill again: that answer is kept too; transport failures are retried
     if rec["status"] in ("OK", "NO_SPEECH") or rec.get("http_status") == 200:
-        cache.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+        cache.write_text(json.dumps({**rec, "hotwords_sha256": identity}, ensure_ascii=False), encoding="utf-8")
     return dict(base, **rec, reused=False)
 
 
@@ -123,8 +149,9 @@ def main(argv):
     (out / "audio").mkdir(parents=True, exist_ok=True)
     (out / "cache").mkdir(parents=True, exist_ok=True)
     jobs = [(w, p) for w in windows for p in providers]
+    hotwords = _mai_hotwords().channel_hotwords(Path(os.environ[REPO_ENV]))
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        records = list(pool.map(lambda job: run_one(job[0], job[1], cut, out, reuse_only), jobs))
+        records = list(pool.map(lambda job: run_one(job[0], job[1], cut, out, reuse_only, hotwords), jobs))
     name = Path(argv[1]).stem
     (out / f"result-{name}.json").write_text(json.dumps(records, ensure_ascii=False, indent=1), encoding="utf-8")
     counts = {"reused": sum(1 for r in records if r.get("reused"))}

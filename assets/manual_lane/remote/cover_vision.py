@@ -82,7 +82,7 @@ def _agy_vision(question, images, model, effort, raw_path, key_path, key, calls,
     if not pfc.agy_usable(agy, model, effort):
         return None
     started = time.monotonic()
-    agy_text, agy_receipt = agy.ask_vision(question, images, model, effort=effort, timeout=240)
+    agy_text, agy_receipt = agy.ask_vision(question, images, model, effort=effort)
     agy_payload = {"status": "completed", "output_text": agy_text, "usage": agy_receipt.get("usage") or {},
                    "transport": "agy_cli", "agy_model": agy_receipt.get("agy_model")}
     for p_raw, p_key in ((raw_path, key_path), *also_cache):

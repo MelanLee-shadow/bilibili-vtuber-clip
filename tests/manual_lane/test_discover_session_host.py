@@ -15,14 +15,14 @@ def _with_profile(monkeypatch, **identity):
 
 def test_the_host_is_named_by_her_display_name_even_when_she_calls_herself_otherwise(tmp_path, monkeypatch):
     fake = _with_profile(monkeypatch, display_name='枝堇Sumire', self_reference_aliases=('枝堇', 'sumire'))
-    session, _ = discover.resolve_session(tmp_path, '2026-11-15')
+    session, _ = discover.resolve_session(tmp_path, '2010-05-15')
     assert config.participant_names({'participants': session.participants}) == ['枝堇Sumire']
     assert [list(g) for g in session.participants] == [['枝堇Sumire', '枝堇', 'sumire']]
     assert fake.display_name == '枝堇Sumire'
 
 
 def test_the_default_channel_session_is_unchanged(tmp_path):
-    session, _ = discover.resolve_session(tmp_path, '2026-11-15')
+    session, _ = discover.resolve_session(tmp_path, '2010-05-15')
     profile = load_channel_profile(discover.REPO_ROOT)
     assert [list(g) for g in session.participants] == [list(profile.self_reference_aliases)]
     assert config.participant_names({'participants': session.participants}) == [channel.HOST]

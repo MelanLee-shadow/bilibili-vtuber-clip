@@ -34,44 +34,34 @@ def load_repair_authority(
     """Validate a same-BV repair authority file for this package; return its canonical form.
 
     Interface only: the authority names the already published BV this package may
-    replace (built from the first publication's reconciliation by
-    ``new_bv_repair_authority.build_new_bv_repair_authority``).  It adds no review gate.
+    replace (built from the first publication's receipt by ``lane_publish.authority.build``).  It adds no review gate.
     ``replay_evidence=False`` is for a maker host that cannot see the first publication's
     evidence files; make-manifest, verify and repair-plan replay the full closure regardless.
     """
-    from src.autoslice.new_bv_repair_authority import (
-        NewBvRepairAuthorityError,
-        validate_new_bv_repair_authority,
-    )
+    from src.autoslice.lane_publish import authority as same_bv_authority
 
     value = load_json(path)
     try:
-        return validate_new_bv_repair_authority(
+        return same_bv_authority.validate(
             value, candidate_id=cid, expected_final_title=title, replay_evidence=replay_evidence)
-    except NewBvRepairAuthorityError as exc:
+    except same_bv_authority.AuthorityError as exc:
         raise FmrError(f"FMR_REPAIR_AUTHORITY_INVALID: {exc}") from exc
 
 
 def load_title_receipt_reference(
     path: str | Path, *, authority: Mapping[str, Any], cid: str, title: str, replay_evidence: bool = True,
 ) -> dict[str, str]:
-    """Validate an FMR title receipt through the shared title-chain replayer.  ``replay_evidence=False`` (with
-    ``--authority-shape-only``) skips only that replay, which reads root-only files: title_receipt_shape checks the rest."""
+    """Validate an old-format title receipt: a sealed receipt of the edit that gave this clip `title`
+    (lane_publish.title_receipt).  The check reads the receipt file alone, so `replay_evidence` changes nothing."""
     raw_path = Path(path)
     if raw_path.is_symlink() or not raw_path.is_file():
         raise FmrError("FMR_TITLE_RECEIPT_INVALID: TITLE_REPAIR_PREDECESSOR_TITLE_RECEIPT_ATTESTATION_MISSING")
     receipt_path = raw_path.resolve()
     reference = {"path": str(receipt_path), "sha256": file_sha(receipt_path).removeprefix("sha256:")}
-    from src.autoslice.authorized_upload_title_repair import TitleRepairError, validate_title_repair_successor
-    from .title_receipt_shape import validate_title_receipt_shape
+    from src.autoslice.lane_publish.title_receipt import TitleReceiptError, validate_sealed_title_receipt
     try:
-        if replay_evidence:
-            validate_title_repair_successor(
-                {"receipt": reference}, authority=authority, candidate_id=cid, title=title,
-            )
-        else:
-            validate_title_receipt_shape(receipt_path, authority=authority, candidate_id=cid, title=title)
-    except TitleRepairError as exc:
+        validate_sealed_title_receipt(receipt_path, authority=authority, candidate_id=cid, title=title)
+    except TitleReceiptError as exc:
         raise FmrError(f"FMR_TITLE_RECEIPT_INVALID: {exc}") from exc
     return reference
 

@@ -1,4 +1,4 @@
-"""Every model call step 3's end-of-clip settlement makes is in `outcome.cpa`, so the cost summary sees it (acceptance finding
+"""Every model call step 3's end-of-clip settlement makes is in `outcome.cpa`, so the cost summary sees it (acceptance finding 2010-06-09:
 the pronoun gender lookup was in the journal and cpa/*.txt only).  One clip holds a pronoun of a named person (answer + gender lookup)
 and a heard noun (answer + spelling search): four calls, and the guard counts the calls that reached the CPA client."""
 
@@ -47,7 +47,7 @@ def test_the_lookups_of_both_settlements_are_in_outcome_cpa_with_their_purpose(t
     assert any(i.startswith("entity-settle-lookup-") and "noun" not in i for i in ids), ids      # the gender lookup
     assert any(i.startswith("entity-settle-noun-lookup-") for i in ids), ids                      # the spelling search
     assert {c["purpose"] for c in outcome.cpa} == {es.PURPOSE}
-    calls = [cost._call(cost.Evidence(c, "subtitles", "2026-12-05", f"subtitles/cpa/{n}", "subtitles"), "2026-12-05")
+    calls = [cost._call(cost.Evidence(c, "subtitles", "2010-06-09", f"subtitles/cpa/{n}", "subtitles"), "2010-06-09")
              for n, c in enumerate(outcome.cpa)]
     assert [c.purpose for c in calls] == [es.PURPOSE] * len(ids)                                  # the summary files each under its purpose
 

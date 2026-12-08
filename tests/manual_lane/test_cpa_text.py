@@ -498,8 +498,8 @@ def _held_back_or_answer(kind):
 
 
 @pytest.mark.parametrize(("script", "asked", "streak"), [
-    # 1493180 on Neon : empty, filtered, empty ... ten times, 498 s.  Now three in a row end the tries and
-    # the caller moves to the fallback model (行政, from the measured randomness of the filter).
+    # 1493180 on Neon (2010-06-07): empty, filtered, empty ... ten times, 498 s.  Now three in a row end the tries and
+    # the caller moves to the fallback model (行政 2010-06-07, from the measured randomness of the filter).
     (["empty", "filter", "empty", "empty", "empty"], 3, 3),
     # Hydrogen on the same prompt: empty, filtered, then the answer -- the few tries that stay are what let it through
     (["empty", "filter", "answer"], 3, None),

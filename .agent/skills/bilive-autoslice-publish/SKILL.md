@@ -34,24 +34,23 @@ B 站 public/Creator/section 状态。本地 checkout、旧包、某个状态字
 canonical auditor。机械验收、具体异常局部复核与真实人工 receipt 的分流只按 80/90 step；
 不得在 step 之外新增逐片完整观看前置，也不得伪造观看。
 
-需要 exact same-BV repair 时，按 90 step 先选机械验收 `--mechanical` 或真实人工复核路线。
-正常机械路线复用当前 package/audit，不新建全片观看任务；只有选择真实人工复核时才使用
-`--prepare-evidence-template` 并由实际 reviewer 填写 observations。两种路线均通过原 builder
-create-only 构建各自独立的 receipt，不互相冒充。具体输入、证据与绑定规则
+需要 exact same-BV repair 时，按 90 step 先选机械验收或真实人工复核路线。
+正常机械路线复用当前 package/audit，不新建全片观看任务；只有选择真实人工复核时才由实际
+reviewer 填写 observations。两种路线的 receipt 各自独立，不互相冒充。具体输入、证据与绑定规则
 只读 [90-publish.md](../../../docs/pipeline/90-publish.md) 和脚本当前 `--help`。无上传授权时
 停在 `NO_UPLOAD`，仍可完成打包、审计与诊断。
 
 ## 4. 新投稿
 
-用户明确授权后，只通过 `scripts/authorized_upload.py` 的 `make-manifest`、`verify`、
-`upload`、必要时 `season-add` 操作。完整准入、配额、合集与公开验收顺序只读
+用户明确授权后，只通过 `scripts/lane_publish.py` 的 `make-manifest`、`verify`、
+`upload` 操作。完整准入、配额、合集与公开验收顺序只读
 [90-publish.md](../../../docs/pipeline/90-publish.md)；不得裸调 uploader 或 legacy 脚本。
 
 ## 5. 已发稿同 BV 修复
 
 先确认当前修复代码已部署、最终包通过当前 80/90 step，再按第 3 节与 90 step 选择适用的
 机械验收或真实人工复核 receipt；这里不另加完整观看前置。旧进行中事务按原封存 receipt
-接续，不为切换验收类型重发。然后：
+接续，不为切换验收类型重发。然后（均为 `scripts/lane_publish.py` 的子命令）：
 
 1. 用 `make-manifest --final-human-review <receipt>` 与 `verify` 冻结并重验当前包、receipt 和授权；
    `--final-human-review` 是兼容参数名，可承载 90 step 允许的独立机械 schema，不等于必须填写人工模板；

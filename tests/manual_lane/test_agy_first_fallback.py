@@ -316,7 +316,7 @@ def test_cover_vision_uses_agy_first_then_falls_back_to_cpa(tmp_path: Path, monk
     assert txt_fb == "CPA_VISION_OK" and reused_fb is False and calls2[0]["rc"] == 0
 
 
-# agy's own refusal once the account's quota is spent (OCI3, T04:2xZ, exit code 3, 1.8 s).
+# agy's own refusal once the account's quota is spent (OCI3, 2010-06-04T04:2xZ, exit code 3, 1.8 s).
 REAL_QUOTA_STDOUT = json.dumps({
     "conversation_id": "e5daef11", "status": "ERROR", "response": "",
     "error": "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h2m53s.",
@@ -502,7 +502,7 @@ def _logging_agy(tmp_path: Path, log: Path) -> Path:
 
 def test_text_model_fallback_comes_only_after_every_channel_of_the_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """U600 + REQUIREMENTS §8: a text purpose on Hydrogen asks Antigravity's Hydrogen, then CPA's Hydrogen.  Its
-    non-listening fallback is Sol (维护者, lane_rules `cpa.fallback_models`), so when CPA refuses Hydrogen too
+    non-listening fallback is Sol (维护者 2010-06-09, lane_rules `cpa.fallback_models`), so when CPA refuses Hydrogen too
     the call moves to Sol and Neon is never asked.  Runs step_io._ask_cpa over the real SshCpaJudge body in local bash."""
     import types
 
@@ -563,7 +563,7 @@ def test_cover_model_fallback_comes_only_after_every_channel_of_the_model(tmp_pa
     monkeypatch.setattr(cover_vision, "_load_agy_cli", lambda: agy_cli)
     agy_answers: dict[str, str] = {}
 
-    def ask_vision(_q, _imgs, model, *, effort, timeout):
+    def ask_vision(_q, _imgs, model, *, effort, timeout=None):
         order.append(f"agy {model}")
         if model in agy_answers:
             return agy_answers[model], {"agy_model": f"{model}-{effort}", "usage": {}}
@@ -625,7 +625,7 @@ def test_pick_frame_asks_each_model_on_antigravity_before_cpa(tmp_path: Path, mo
     agy_answers: dict[str, str] = {}
     seen_images: list[tuple[int, int]] = []
 
-    def ask_vision(_q, images, model, *, effort, timeout):
+    def ask_vision(_q, images, model, *, effort, timeout=None):
         order.append(f"agy {model}")
         (path, width), = images
         with Image.open(path) as im:

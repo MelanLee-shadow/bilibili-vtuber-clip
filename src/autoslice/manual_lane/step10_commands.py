@@ -1,6 +1,6 @@
 """The script text of each command step 10 sends to the media host, one function per command.
 
-These are the commands the nine-clip hand run used , in the same spelling: the upload tool (lane_rules upload.tools:
+These are the commands the nine-clip hand run used (2010-05-07), in the same spelling: the upload tool (lane_rules upload.tools:
 this deployment's authorized_upload.py, or lane_publish.py, which implements the same commands) is run as root with
 AUTOSLICE_BASE set, from the deployed repo, through `adapters.root_script` (its wrapper hands what the command wrote back to
 the lane's user).  Arguments, their order and the output files follow that run's drivers; only the paths are the clip's
@@ -176,11 +176,12 @@ def duration(path: Path) -> str:
 RETITLE_TOOL = ("lane_publish.py",)
 
 
-def retitle_plan(out: Path, *, cid: str, title: str, authorized_by: str, quote: str, plan: Path, journal: Path,
+def retitle_plan(out: Path, *, cid: str, title: str, tags: str, authorized_by: str, quote: str, plan: Path, journal: Path,
                  dry_run: bool) -> str:
-    """The same-manuscript plan of the new title (declared type to read back unchanged); the dry run only prints it."""
-    args: list[object] = ["metadata-plan", "--cid", cid, "--title", title, "--authorized-by", authorized_by, "--quote", quote,
-                          "--out", plan, "--journal", journal, "--preserve-type"]
+    """The same-manuscript plan of the new title and the tags made from it (declared type to read back unchanged); the dry run
+    only prints it.  `tags` has no default: a title edit that names no tags is not a call this can express."""
+    args: list[object] = ["metadata-plan", "--cid", cid, "--title", title, "--tags", tags, "--authorized-by", authorized_by,
+                          "--quote", quote, "--out", plan, "--journal", journal, "--preserve-type"]
     if dry_run:
         return _tool_at(out, RETITLE_TOOL, [*args, "--dry-run"], "", read_only=True)
     return _tool_at(out, RETITLE_TOOL, args, "")

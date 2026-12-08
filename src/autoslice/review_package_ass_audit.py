@@ -533,7 +533,7 @@ def _pair_issues(
     for index, (actual, wanted) in enumerate(
         zip(events, expected, strict=False), start=1
     ):
-        # A guest named by step 4 is burned in her own colour (owner): GUEST-<id>, the guest style with
+        # A guest named by step 4 is burned in her own colour (owner 2010-05-27): GUEST-<id>, the guest style with
         # her outline (subtitle_rendering.PERSON_STYLE_PREFIX).
         if actual.style != wanted.style and not (
             wanted.style == "GUEST" and actual.style.startswith(PERSON_STYLE_PREFIX)
@@ -738,5 +738,3 @@ def audit_review_package_ass(
         speaker_srt_path=speaker_srt_path,
         issues=tuple(issues),
     )
-
-

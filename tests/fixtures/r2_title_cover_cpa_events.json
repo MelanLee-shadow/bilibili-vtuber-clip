@@ -17,8 +17,8 @@
    "attempts": 1,
    "stderr_tail": "AGY_FALLBACK_TO_CPA: cooldown hydrogen cooling until 1796709872",
    "fallback_from": "gemini-4-neon",
-   "fallback_reason": "TERMINAL error: {\"code\": 503, \"message\": \"upstream_overloaded，上游服务暂时繁忙或不可用，请稍后重试。 (request id: 202612051319585398561518268d9d6eTK8TLZc)\", \"status\": \"UNAVAILABLE\"}",
-   "fallback_note": "原模型 gemini-4-neon 没答成（TERMINAL error: {\"code\": 503, \"message\": \"upstream_overloaded，上游服务暂时繁忙或不可用，请稍后重试。 (request id: 202612051319585398561518268d9d6eTK8TLZc)\", \"status\": \"UNAVAILABLE\"}），改用 gemini-4-hydrogen",
+   "fallback_reason": "TERMINAL error: {\"code\": 503, \"message\": \"upstream_overloaded，上游服务暂时繁忙或不可用，请稍后重试。 (request id: 201006091319585398561518268d9d6eTK8TLZc)\", \"status\": \"UNAVAILABLE\"}",
+   "fallback_note": "原模型 gemini-4-neon 没答成（TERMINAL error: {\"code\": 503, \"message\": \"upstream_overloaded，上游服务暂时繁忙或不可用，请稍后重试。 (request id: 201006091319585398561518268d9d6eTK8TLZc)\", \"status\": \"UNAVAILABLE\"}），改用 gemini-4-hydrogen",
    "requests": 11
   },
   {
@@ -42,10 +42,10 @@
    "effort": "low",
    "rc": 1,
    "complete": false,
-   "reason": "TERMINAL error: {\"code\": 503, \"message\": \"upstream_overloaded，上游服务暂时繁忙或不可用，请稍后重试。 (request id: 202612051421579268660608268d9d6hC0PruJL)\", \"status\": \"UNAVAILABLE\"}",
+   "reason": "TERMINAL error: {\"code\": 503, \"message\": \"upstream_overloaded，上游服务暂时繁忙或不可用，请稍后重试。 (request id: 201006091421579268660608268d9d6hC0PruJL)\", \"status\": \"UNAVAILABLE\"}",
    "elapsed_s": 3637.8,
    "attempts": 10,
-   "stderr_tail": "CPA_NOT_COMPLETE TERMINAL error: {\"code\": 503, \"message\": \"upstream_overloaded，上游服务暂时繁忙或不可用，请稍后重试。 (request id: 202612051421579268660608268d9d6hC0PruJL)\", \"status\": \"UNAVAILABLE\"}\nAGY_FALLBACK_TO_CPA: cooldown hydrogen cooling until 1796709872",
+   "stderr_tail": "CPA_NOT_COMPLETE TERMINAL error: {\"code\": 503, \"message\": \"upstream_overloaded，上游服务暂时繁忙或不可用，请稍后重试。 (request id: 201006091421579268660608268d9d6hC0PruJL)\", \"status\": \"UNAVAILABLE\"}\nAGY_FALLBACK_TO_CPA: cooldown hydrogen cooling until 1796709872",
    "tolerated": true,
    "requests": 10
   },

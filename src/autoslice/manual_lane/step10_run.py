@@ -52,7 +52,7 @@ from .step10_check import (
     tail,
 )
 from .step10_route import FIRST, NONE, Route, RouteRefused
-from .step10_rules import COMMAND_TIMEOUT_S, RULES_UNSET, UploadRules, UploadRulesUnset
+from .step10_rules import COMMAND_TIMEOUT_S, RULES_UNSET, Authorization, UploadRules, UploadRulesUnset, basis
 from .step10_rules import load as load_rules
 from .step_io import _fail, _run_remote
 
@@ -61,6 +61,7 @@ if TYPE_CHECKING:
 
 STATE_FILE, ONLINE_FILE, SCHEMA = "upload_state.json", "online.json", "manual-lane.upload-state.v1"
 COMMAND_FAILED = "UPLOAD_COMMAND_FAILED"
+QUOTE_MISSING = "UPLOAD_QUOTE_MISSING"
 AUDIT_FAILED = "UPLOAD_AUDIT_FAILED"
 PACKAGE_UNREADABLE = "UPLOAD_PACKAGE_UNREADABLE"
 WAITING_LIVE = "UPLOAD_WAITING_LIVE"
@@ -199,8 +200,21 @@ class _Run:
             self._save()
         return route
 
+    def _authorization(self, route: Route) -> Authorization:
+        """The authorization this upload goes out under and records (step10_rules.basis).  Chosen once with the route and kept in
+        the progress file: a resumed run sends and records what the manifest already made was made with."""
+        if kept := self.state.get("authorization"):
+            return Authorization(**kept)
+        hand = not self.ctx.unattended
+        if hand and route.kind != NONE and not (self.ctx.upload_quote or "").strip():
+            stop(QUOTE_MISSING, "手动上传没有带授权原话（--quote）：不用常设规则顶替，也不发任何命令")
+        auth = basis(self.rules, first=route.kind == FIRST, quote=self.ctx.upload_quote if hand else None)
+        if route.kind != NONE:
+            self.state["authorization"] = auth.record()
+        return auth
+
     def _job(self, route: Route) -> commands.Job:
-        auth = self.rules.first_publication if route.kind == FIRST else self.rules.revision
+        auth = self._authorization(route)
         name = self.package.name
         try:
             title = (self.package / f"{name}.title.txt").read_text(encoding="utf-8").rstrip("\n")
@@ -502,11 +516,11 @@ class _Run:
         files = {} if route.kind == NONE else {
             "manifest": job.manifest, "package_audit": job.audit, "plan": job.plan, "completed": job.completed, "uploaded": job.uploaded,
             "revision": self.ctx.clip_dir / "revision.json"}
-        auth = self.rules.first_publication if route.kind == FIRST else self.rules.revision
+        auth = self._authorization(route)
         doc = {"schema_version": "manual-lane-online.v1", "written_at": stamp(), "route": route.kind, "why": route.why,
                "manuscript": route.manuscript, "bvid": job.bvid, "title": job.title, "package": str(self.package),
                "package_seal_sha256": self.state.get("seal_sha256"), "flags": list(route.flags),
-               "authorization": {"by": auth.by, "quote": auth.quote, "rule_date": auth.rule_date},
+               "authorization": auth.record(),
                "artifacts": {k: {"path": str(p), "sha256": sha(p), "bytes": p.stat().st_size} for k, p in files.items() if p.is_file()},
                "commands": self.state["commands"], "readback": record, "problems": problems,
                "title_objections": self._title_objections()}
@@ -560,7 +574,7 @@ class _Run:
                            + (f"；沿用的线上标题有 {n} 条异议，交频道主" if (n := len(self._title_objections())) else ""))
 
     def _streak(self) -> str:
-        """The unattended-upload count after this upload (review_streak.json beside the task's state; owner)."""
+        """The unattended-upload count after this upload (review_streak.json beside the task's state; owner 2010-05-24)."""
         from . import channel, review_streak
 
         try:

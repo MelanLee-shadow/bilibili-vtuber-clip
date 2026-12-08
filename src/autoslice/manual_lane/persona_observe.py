@@ -1,6 +1,6 @@
 """After a clip is sealed: what it shows of the host that stays true in other clips.
 
-Owner (人设资料应当随切片更新) and ("流水线做片时顺带补全人物性格，写进人设").  The accepted persona (persona.md, rendered from the fact
+Owner 2010-05-06 (人设资料应当随切片更新) and 2010-05-11 ("流水线做片时顺带补全人物性格，写进人设").  The accepted persona (persona.md, rendered from the fact
 ledger) changes only by a commit; what the clips show in between is kept here, with the lane's task:
 
 - `after_run` (every run of a clip ends in cli._finish_run): once the review is done, one model call reads the final

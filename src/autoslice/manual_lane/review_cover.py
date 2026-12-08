@@ -6,12 +6,16 @@ import json
 import re
 import shlex
 import shutil
+import sys
 
 from . import cover_import, cover_layout_feedback, judge_reuse, title_acceptance, writing_canon
 from .adapters import remote_python
 from .config import participant_names
+from . import cover_blocks, review_cover_layout
+from .cover_thumb import write_cover
 from .runner import StepOutcome
 from .step6_cover import cover_line
+from .written_cover_review import cover_record
 from .step_io import (REMOTE_TOOLS, _ask_cpa, _cpa_ok, _fail, _json_from_text, _local, _log,
                       _run_remote, _write_atomic, failure_line)
 
@@ -190,12 +194,13 @@ def _chosen_input(ctx):
     chosen = choice["chosen"]
     if not isinstance(chosen, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", chosen):
         raise ValueError("invalid selected cover id")
-    image = (cand / f"{chosen}.png").read_bytes()
-    if image != (ctx.clip_dir / "cover/cover.png").read_bytes():
+    candidate = (cand / f"{chosen}.png").read_bytes()
+    shown = (ctx.clip_dir / "cover/cover.png").read_bytes()
+    if not cover_blocks.is_written_cover(choice, shown, candidate):     # what step 6 (or the review) recorded it wrote, not a guess by file name
         raise ValueError("selected candidate and cover.png differ")
-    digest = hashlib.sha256(image).hexdigest()
+    digest = hashlib.sha256(candidate).hexdigest()
     previous = choice.get("review_render") or {}
-    if previous.get("image_sha256") == digest and previous.get("spec") and previous.get("pixel_audit"):
+    if previous.get("image_sha256") == hashlib.sha256(shown).hexdigest() and previous.get("spec") and previous.get("pixel_audit"):
         return choice, previous
     matches = []
     for path in sorted(cand.glob("result-*.json")):
@@ -223,7 +228,7 @@ def _kept_published_cover(ctx):
 def review_asked(pending):
     """Why the review asked for the new cover text, in its own words: the sentences of its review_md about the cover.
     Every rewrite of the review's lines gets them with the rendering reasons, so shortening the lines keeps what the
-    review changed them for.  (926880, the channel's request;
+    review changed them for.  2010-06-07 (926880, the channel's request;
     a rewrite told only 「字太多」 and 「不能和旧字相同」 may give the same ending away in other words."""
     call = (pending or {}).get("review_call") or {}
     try:
@@ -261,7 +266,7 @@ def _render_applicable(ctx, lines, options, process, **kwargs):
     ctx._review_layout_inapplicable = tried
     while True:
         try:
-            return _render(ctx, lines, **kwargs)
+            return _choose_and_check(ctx, lines, **kwargs)
         except CoverLayoutInapplicable as exc:
             tried.add(ctx._review_layout_target)
             how = "按文字区容量判定" if isinstance(exc, CoverCapacityUnusable) else "渲染器按墨迹落点判定"
@@ -307,6 +312,11 @@ def _protected_faces(row, spec):
     if not unique:
         raise ValueError("selected cover has no protected face")
     return unique
+
+
+def _choose_and_check(ctx, lines, *, allow_soft=False, title=None, cpa_calls=None):
+    """The layout choice again for the changed words, then the one post-render check (review_cover_layout)."""
+    return review_cover_layout.choose_and_check(sys.modules[__name__], ctx, lines, allow_soft=allow_soft, title=title, cpa_calls=cpa_calls)
 
 
 def _render(ctx, lines, *, allow_soft=False, title=None, cpa_calls=None):
@@ -371,6 +381,8 @@ def _render(ctx, lines, *, allow_soft=False, title=None, cpa_calls=None):
         job["target_layout"] = template["text"]
         job["punch_floor_px"] = table["punch_floor_px"]
     preferred_floor = job["punch_floor_px"]
+    if switched := getattr(ctx, "_review_glyph_fonts", None):
+        job["spec"] = {**spec, "glyph_fonts": list(switched)}
     if allow_soft:
         job["punch_floor_px"] = cap["font_min_px"]
     if template["rows"] == "column":
@@ -623,7 +635,7 @@ def _apply(ctx, fixes, changed, title_fix, *, review_call=None):
                     process.append(f"改试未近期使用的构图 {ctx._review_layout_target}：{options[0]['template_id']} 上改短字仍放不下"
                                    f"（实际各行字数 {[len(x) for x in lines]}，容量见上一条），才换构图")
                     try:
-                        choice, rendered, image = _render(ctx, lines, title=prepared["title"], cpa_calls=changed["cpa"])
+                        choice, rendered, image = _choose_and_check(ctx, lines, title=prepared["title"], cpa_calls=changed["cpa"])
                         break
                     except CoverFaceEvidenceMissing as exc:
                         return _stop(ctx, changed, f"COVER_FACE_EVIDENCE_MISSING：{exc}", process)
@@ -641,7 +653,7 @@ def _apply(ctx, fixes, changed, title_fix, *, review_call=None):
                         size, ctx._review_layout_target, lines, ctx._review_column_rows, prepared, title_changed, canon_note = max(soft, key=lambda item: item[0])
                         process.append(f"新鲜构图未达优选字号；采用 {ctx._review_layout_target} 的 {size}px（达到硬下限）")
                         try:
-                            choice, rendered, image = _render(ctx, lines, allow_soft=True, title=prepared["title"], cpa_calls=changed["cpa"])
+                            choice, rendered, image = _choose_and_check(ctx, lines, allow_soft=True, title=prepared["title"], cpa_calls=changed["cpa"])
                             break
                         except CoverFaceEvidenceMissing as exc:
                             return _stop(ctx, changed, f"COVER_FACE_EVIDENCE_MISSING：{exc}", process)
@@ -746,7 +758,9 @@ def _apply(ctx, fixes, changed, title_fix, *, review_call=None):
                            else "复审改换文字构图时沿用原底图和裁切；人物未重新合成")
             from .step6_cover import utc_now_iso
             route["at"] = utc_now_iso()
-    (ctx.clip_dir / "cover/cover.png").write_bytes(image)
+    checked = rendered.pop("_checked", None)
+    write_cover(ctx.clip_dir / "cover/cover.png", image, checked)
+    choice["cover"] = cover_record(image, "review", f"{choice['chosen']}.png", checked, (rendered.get("selection") or {}).get("glyph"))
     (ctx.clip_dir / "cover/cand" / f"{choice['chosen']}.png").write_bytes(image)
     for name in ("cover.jpg", "pre-overlay.png", "title-mask.png"):
         suffix = "jpg" if name == "cover.jpg" else name
@@ -762,4 +776,4 @@ def _apply(ctx, fixes, changed, title_fix, *, review_call=None):
     if title_changed:
         (ctx.clip_dir / "title/title.txt").write_text(prepared["title"] + "\n", encoding="utf-8")
     changed["title"], changed["cover"] = title_changed, True
-    changed.setdefault("cover_notes", []).extend([*process, canon_note])
+    changed.setdefault("cover_notes", []).extend([*process, *getattr(ctx, "_review_blocks_notes", []), canon_note])

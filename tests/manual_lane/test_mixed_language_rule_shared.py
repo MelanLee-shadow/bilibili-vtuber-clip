@@ -26,7 +26,7 @@ NOT_SPEECH = {
     "listen_sound_event.md": "只判断有没有非说话的声音事件，不写听写稿",
 }
 # Listening prompts that write speech down but do not carry the rule yet. Each changes production transcripts, so it
-# changes only after its own measured runs (admin listed, not changed in this fix).
+# changes only after its own measured runs (admin 2010-06-08: listed, not changed in this fix).
 PENDING_MEASUREMENT = {
     "listen_wide.md": "宽窗补听（wide_held）的听写，现写「用简体中文逐字听写」；改写法会改生产听写，待单独实测",
     "listen_blind.md": "疑点盲听的默认听写提示词，现写「用简体中文逐字听写」；改写法会改生产听写，待单独实测",

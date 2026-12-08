@@ -10,7 +10,7 @@ manuscript, so it also takes the verdict the owner gave the source clip):
 - `liked_and_disliked`: what he accepted, and what he rejected with his words, for the title prompt;
 - `corpus`: clip by clip, for the ranking prompt (title_pick).
 
-On the current manuscript itself, what he graded bad is read by why he refused it (`refused`, U608 行政 on
+On the current manuscript itself, what he graded bad is read by why he refused it (`refused`, U608 行政 2010-06-07 on
 676950, whose four titles he called 「写得都不太好」 while praising the topic): a moment he refused as such (这一句不是笑点) is not written on again, by the title or the cover text alike (`refused_lines`); a title he faulted for its
 writing leaves the moment open and goes to the writer and the title polish as what to write better (`writing_feedback`).
 
@@ -277,7 +277,7 @@ class OwnerVerdicts:
     def refused_moments(self, cid: str, cue_texts: Sequence[str], names: Sequence[str]) -> list[RefusedMoment]:
         """Where the titles of this manuscript whose moment the owner refused (refused == REFUSED_MOMENT) land in its
         subtitles (`_landing`; a run also in a title he liked or picked is not theirs).  A title or cover text written
-        there is written on the moment he refused (on 897000: 这一句不是笑点), however it is
+        there is written on the moment he refused (2010-05-27 on 897000: 这一句不是笑点), however it is
         reworded around it (`refused_lines`).  A title he faulted only for its writing refuses no moment."""
         refused, kept = self._graded(cid)
         cues = [text_overlap.key(t) for t in cue_texts]
@@ -333,7 +333,7 @@ class OwnerVerdicts:
 
 def required(load: Callable[[], OwnerVerdicts] | None = None) -> OwnerVerdicts:
     """load_verdicts (or `load`) for a check that rests on them (the owner's pick, a moment he refused, his reading): an
-    asset that cannot be read or is malformed stops the step as INPUT_UNREADABLE, never "he decided nothing" ."""
+    asset that cannot be read or is malformed stops the step as INPUT_UNREADABLE, never "he decided nothing" (2010-06-09)."""
     from .input_guard import InputUnreadable
 
     try:

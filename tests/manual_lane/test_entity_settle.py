@@ -237,7 +237,7 @@ def test_a_singular_pronoun_is_still_ta_and_a_group_rule_does_not_reach_it(tmp_p
     assert [b["state"] for b in res.record["bindings"]] == ["default", "open"] and res.record["bindings"][1]["kept"] == "group"
 
 
-# ----- the reason a group is called mixed (admin ruling): a quote of the clip or a common-sense category -----
+# ----- the reason a group is called mixed (admin ruling 2010-06-09): a quote of the clip or a common-sense category -----
 def test_a_mixed_group_with_a_common_sense_reason_is_mixed_and_the_reason_is_on_record(tmp_path):
     res = _group(tmp_path, ["她们来了"], "mixed")
     obj = res.record["objects"][0]
@@ -323,7 +323,7 @@ def test_groups_with_a_class_default_the_channel_gives_are_written(tmp_path):
     assert res.texts == rows and [b["state"] for b in res.record["bindings"]] == ["default"] * 3
 
 
-# ----- the ruling: a glyph is written only for one specific object whose gender has a source ----------
+# ----- the 2010-06-09 ruling: a glyph is written only for one specific object whose gender has a source ----------
 def test_a_class_that_is_only_the_models_guess_keeps_the_draft_and_is_open(tmp_path):
     answer = {"objects": [{"id": "n1", "class": "VIEWERS", "names": ["观众"], "group": "single"}],
               "bindings": [{"id": "p001", "object": "n1", "why": ""}]}
@@ -341,7 +341,7 @@ def test_a_class_with_its_own_source_is_written_and_says_where_from(tmp_path):
 
 
 def test_a_graph_person_without_a_recorded_gender_is_not_turned_into_TA(tmp_path):
-    """R1 : xxsk, kmx, 奈奈莉娅 are graph nodes with no pronoun; the class NAMED is evidenced but the channel's
+    """R1 (2010-06-09): xxsk, kmx, 奈奈莉娅 are graph nodes with no pronoun; the class NAMED is evidenced but the channel's
     rule for it is "look it up", so with nothing found there is no gender and the draft stays (it was TA before)."""
     named = es.Obj("o1", "NAMED", ["某某"], class_ref="graph:person:某某")
     _ctx, res = run(tmp_path, ["她来了，他们走了"], bind(p001="o1", p002="o1"), [named])
@@ -498,7 +498,7 @@ def test_an_open_pronoun_that_leaves_the_object_unclear_blocks_and_an_old_record
 
 def test_the_package_check_blocks_only_a_settlement_that_did_not_run(tmp_path):
     # open items that do not change WHICH object is meant (a generic word, a gender nobody found): the settlement ran, the
-    # check passes; one that does (bound to two possible people) blocks (admin, es.affects_meaning)
+    # check passes; one that does (bound to two possible people) blocks (admin 2010-06-09, es.affects_meaning)
     ctx, out = step(tmp_path / "open", ["他今天来了，他们说话"],
                     ScriptCpa({"bindings": [{"id": "p001", "object": "o1", "generic": True, "why": ""},
                                             {"id": "p002", "object": "o2", "generic": True, "why": ""}]}))
@@ -587,7 +587,7 @@ def test_the_purpose_is_registered_so_no_unregistered_note_is_written():
 
 
 def test_a_graph_person_with_a_pronoun_is_a_known_object_even_when_it_is_no_detection_name(tmp_path):
-    """R1 on a published clip : 小室 carries detection_name=false in the graph (a plain-word risk for the
+    """R1 on a published clip (2010-06-09): 小室 carries detection_name=false in the graph (a plain-word risk for the
     spelling detector), so the object table lacked her and the model made a new object that defaulted to TA."""
     root = tmp_path / "g"
     (root / "knowledge").mkdir(parents=True)

@@ -1,75 +1,80 @@
 # 官方录播补救（official-replay-rescue）
 
-录制字节丢失（写缓存蒸发/上传 Fatal/磁盘事故）而弹幕 sidecar 与 BCUT 缓存幸存时，
-从主播官方直播回放重建 session 源文件并复活候选。规则权威见
-[docs/pipeline/10-source-recording.md](../../../docs/pipeline/10-source-recording.md)
-（`SOURCE_MEDIA_MISSING` 语义）；本文件只是操作配方。
+录像缺口（录播姬只留下碎片、写缓存蒸发、上传 Fatal）由 lane 自己补救：**能拼别处录像就拼，拼不出就用官方直播回放补**。
+规则权威见 [docs/pipeline/10-source-recording.md](../../../docs/pipeline/10-source-recording.md)；本文件只是操作配方：
+怎么手动触发、怎么读它的事件和落地回执。实现是 `src/autoslice/manual_lane/replay_rescue*.py`，自动和手动**同一个入口、同一份配置**。
 
-## 前提清单（缺一不可）
+## 它做什么（一句话一步）
 
-- 丢失 stem 的 `.xml`（弹幕）幸存 → chat authority 与 wall t0 可恢复；
-- `cache/<date>/<stem>.bcut.srt` 幸存 → 精确对齐的文本真值；
-- 同场 ≥1 个幸存 session 带媒体 → 音频锚点绝对标定；
-- 官方回放覆盖丢失区间（B站空间 → 合集「直播回放」，标题含日期场次）。
+1. 下播并稳定（默认 10 分钟）之后，discover 的一轮把账本里 OPEN、没放弃的缺口交给它；直播中绝不动手。
+2. 先拼：用 `replay_rescue.copies` 登记的别处录像（只用被连续性定义判为连续的），关键帧复制切、按墙钟命名，和普通录像一样落地。
+3. 拼不出：到房间「直播回放」合集找该场回放，用配置的下载器取回，过三道门（体积、时长窗、视频音频独立全解码零错），
+   用音频锚点对齐，名字误差按锚点能证明的范围声明（超过容差的件拒收），关键帧复制切，查接缝，落地。
+4. 落地不覆盖，每件旁有 `<stem>.replay-provenance.json`（拼的是 `.copy-provenance.json`）；之后缺口由 discover 既有规则记为已补上，
+   等它的片由既有代码接手。补救件和录像一样进归档、传网盘、回收（先在网盘有同名同大小才回收本机）。
 
-## 步骤
+## 手动触发
 
-1. **找回放 BV**：space.bilibili.com/<UID>/lists → 系列·直播回放。
-   record API（xlive/…/record/getList）常年为空且机房 IP 会 -352，别依赖。
-2. **下载**（录制主机）：BBDown + SESSDATA cookies（模板与校验见 [docs/credentials.md](../../../docs/credentials.md) 第 6 条）
-   + `--upos-host upos-sz-mirroraliov.bilivideo.com`（yt-dlp/aria2 会拿坏字节）。
-   门：时长窗 + 全片视频流解码零损伤（rescue 脚本第 3 步会对终件独立复验这两条）。
-3. **重建切割**：`scripts/rescue_from_official_replay.py`（先 STAGED，核对后 `--apply`）。
-   关键设计（勿退化成单一仿射切割）：
-   - 回放会在段边界**无缝吞秒**（幅度不可预测）→ 双音频锚点
-     不一致即拒绝单映射；
-   - 每个丢失 session 独立收敛：锚点外推粗定位 → 音频-only 切割 → BCUT →
-     与缓存 BCUT 逐 cue 文本对齐（中位差 ≤0.35s 收敛；头尾漂移 ≤0.6s 证明
-     切割件内部无跳秒）→ 终视频编码 → probe/时长/解码扫描 → 终件独立 BCUT 复验；
-   - `--apply` no-clobber 落 canonical + `<stem>.rescue-provenance.json` 披露
-     （回放 sha、切割区间、锚点证据、收敛轨迹、复验统计）。**不伪造 .meta.json**
-     （session 身份已冻结在 day state 的 segment_sessions）。
-4. **复活候选**：唯一 sanctioned 通道 `scripts/revive_rejected_candidates.py`
-   （`candidate_rejected/source_media_missing` → failed+recoverable → cron 自跑）。
-   `failed` 态候选在下一次部署指纹变化时自动 requeue，无需复活脚本。
-5. **验收**：候选按完整流水线正常交付（字幕/边界/封面全链门照跑）；上传证据 commit。
+```
+python -m src.autoslice.manual_lane.cli discover --task-dir <任务目录> --date YYYY-MM-DD --rescue-now
+```
+
+这就是自动那一轮，只多一个意思：这一天的缺口现在就办（不等下播稳定、不等重试时钟、重新给一份尝试次数）。**直播中仍然不动手。**
+配置只有一份：频道档案 `manual_lane.json` 的 `replay_rescue`（别处录像、下载器命令与 cookie 路径、合集）加 lane_rules 的 `replay_rescue`（数字）。
+合集号和开关走环境变量 `MANUAL_LANE_REPLAY_RESCUE_*`，不进档案。没有第二条路径、第二份配置。
+
+## 读事件和回执
+
+缺口事件的「官方回放」一栏就是当前真状态（`replay_rescue_state.describe`）：
+
+| 状态 | 意思 | 接下来 |
+|---|---|---|
+| 未启用 / 已停用 | 档案的开关没开 / 曾开过又关了 | 无 |
+| 进行中 | 任务在主机上跑 | 等下一轮读结果 |
+| 还没发布 | 合集里还没有该场回放 | 按退避再查（`retry_minutes`） |
+| 标题读不懂 | 合集里有开播之后的新投稿，标题格式不认识 | 人看标题格式 |
+| 回放不够长 / 翻页没翻到 | 已发布但盖不到缺口末端 / 没翻到开播之前 | 再查 |
+| 找到、没下完 | 下载器出错或超时 | 看工作目录里的 `downloader.log`（0600） |
+| 下载器缺失 | 没配或没装 | 装下载器（不算一次尝试） |
+| 拒收 | 门、对齐或接缝没过，什么都没落 | 输入不变就不再自动重试，经事件交给人 |
+| 部分落地 | 一部分件落地，其余被拒收 | 同上 |
+| 已落地 / 已用别处录像拼上 | 完成 | 缺口下一轮记为已补上 |
+| 试了 N 次，停下了 | 次数用尽 | 人处理，或手动触发重新给次数 |
+| 程序错误 | 补救自己的缺陷，不重试 | 看工作目录里的 `traceback-<job>.txt` |
+
+- 账本 `ledger.json` 的 `days[日期].replay_rescue` 是每个缺口的状态；每天的 `replay-rescue.json` 是持久的尝试状态，同一目录下的
+  `recording-continuity.json` 记它量得的连续开头（旧碎片的缺口因此缩小）。
+- 落地回执 `<stem>.replay-provenance.json`：来源（回放号、sha256）、切点（含真实的首个包时间）、锚点和名字误差界、
+  接缝核对、门的读数、弹幕行数与没有 xml 的空洞。账本里被补救的录像带 `rescued` 字段，缺口带 `filled_by`。
+- 下载器、rsync 的原话只写进工作目录里 0600 的日志，事件和账本里只有返回码和归类后的代码。
+
+## 开启之前：只读演练
+
+```
+python -m src.autoslice.manual_lane.replay_rescue rehearse --date YYYY-MM-DD --start HH:MM --scratch <新建的空目录>
+```
+
+在真实的一天上列合集、选回放、下载、过三道门、关键帧切几段，打印三件只有真回放才知道的事：合集列表按它自己的日期是哪个方向、
+有哪些字段；按关键帧的打印时间和按 GOP 中间要求起点时，真实起点各是多少（是否整整早了一个 GOP）；关键帧到关键帧切出来的长度是否在门的一秒之内。**不落地，不写 scratch 以外的任何地方。**
+演练过了再开 `replay_rescue.enabled`。
+
+## 从零造 session 源（没有任何幸存件时）
+
+补救靠幸存录像的音频定位回放；一件都没有时无法自动命名。这时由人给**已切好段的第一秒的墙钟**（读画面里的钟，比标题的场次可靠），
+同一个入口的 `import` 动词做出 lane 读的那几个文件：
+
+```
+python -m src.autoslice.manual_lane.replay_rescue import --segment <段文件> --replay-media <回放> --replay-xml <回放弹幕xml> \
+  --bvid <回放号> --room <房间号> --window-start <起点秒> --window-end <终点秒> --t0-wall <带时区的ISO时间>
+```
+
+文本与相对时间逐字来自回放 xml，绝对时间＝锚点＋真实偏移，回放自带的 epoch（批量导入时刻）不用，不伪造任何字段；
+推导全部写进 `.replay-provenance.json`。**至少造两个连续段**：单段源的段尾因边界见证不足交付不了。
 
 ## 已知边界
 
-- 回放画质 ≤1080P 转码（非原画）；provenance 里披露 encoder，源完整性门照过。
-- 回放弹幕 xml（BBDown -dd）**相对时间轴实测可信**：抽帧对照直播间弹幕
-  overlay，xml 时间戳与画面出现时刻一致（±1-2s），可用作选题热度信号与名场面
-  定位。但**绝对 epoch 不可信**——批量导入时刻会整体覆盖发送时刻，绝对轴必须
-  另行锚定；音频锚点+BCUT 仍是字幕对齐的唯一权威。
-- **绝对时间锚点优先级：画面内时钟 > 官方标题的场次时间**。不少直播间 overlay
-  自带 TIME 时钟——抽两帧读钟（间隔几百秒交叉验证）推 t0，比「标题写 18 点场」
-  可靠得多（标题场次实测能偏差半小时量级）。stem 时间戳按画面时钟锚定。
-  注意 **overlay 时钟自身相对回放轴会漂**（实测 ~8 秒/小时）：两点外推的绝对
-  误差按锚点如实写进 provenance（≤10s 量级可接受——段内时间轴与弹幕轴同源
-  于回放轴，内部一致性是精确的）。
-- 回放缺失区间（开播前/断流丢帧）无法重建——BCUT 对齐门会把这种情况打成
-  drift/收敛失败并拒绝，此时按段内分片人工裁定。
-- 挑场次时**先确认横屏**（16:9）：回放列表里可能混着竖屏场（1080x1920），
-  封面/烧录链的构图默认按横屏设计。
-
-## 从零造 session 源（只有官方回放、无任何幸存件时）
-
-> **全新用户的主路径就是这一节**（没有任何录播姬幸存件时，上面的补洞流程都
-> 用不上）。配套脚本：`scripts/build_session_from_replay.py`——切好段 mp4、
-> 用画面时钟定好 t0 之后，三件套 sidecar + provenance 一条命令生成。
-> **至少造两个连续段**：边界复核需要看到终点之后的下一个话题，单段源的段尾
-> 候选会因 `BOUNDARY_SOURCE_WITNESS_RESERVE_INCOMPLETE` 交付不了。
-
-上面的主流程覆盖"局部补洞"（.xml/BCUT 缓存/邻段幸存）。若**只有官方回放**，
-需要自己把三件套造出来，消费端（`docs/pipeline/10-source-recording.md`）只认：
-`<room>_YYYYMMDD-HH-MM-SS.mp4` + 同 stem `.jsonl` + `.meta.json`。要点：
-
-- 官方回放的弹幕 xml **没有录播姬的 raw 协议载荷**，
-  `ops/recording/bililive_recorder_adapter.py` 的 `xml_to_jsonl()` 会直接拒绝
-  （lacks required raw evidence）。消费端（`src/autoslice/chat_evidence.py`）
-  实际只读 `info[0][4]`（epoch ms）与 `info[1]`（文本）：可以据此写忠实转换——
-  文本与相对时间逐字来自回放 xml，绝对时间＝画面时钟锚点＋真实偏移。
-- **不伪造任何字段**：uid/uname 留空（管线本就把发送者存空串）；epoch 只做
-  锚点平移，不做内容修改。
-- 全部推导落一份 `.replay-provenance.json` 披露（回放 BV/sha、锚点证据帧、
-  t0 推导、条数统计），随源文件入库。
+- 回放画质 ≤1080P 转码（非原画）；没有 SC/礼物/上船证据，依赖它们的修复路径会 fail-closed。
+- 回放会在段边界无缝吞秒（实测一次 4.3 秒）：两端锚点不能证明中间的名字时，该件拒收，缺口留着，不凑。
+- 只有两个锚点、且它们的偏移差超过约 2 秒时，离两端远的件证明不了，会被拒收；缺口内开始的片段化录像的连续开头会补锚点。
+- 回放缺失的区间（开播前、断流丢帧）无法重建。
+- 挑场次先确认横屏（16:9）：回放合集里可能混着竖屏场。

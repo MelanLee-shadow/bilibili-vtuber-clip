@@ -1,6 +1,6 @@
 {
   "schema_version": "vtuber-slice.lidousha-asset-catalog.v1",
-  "catalog_as_of": "2026-10-03",
+  "catalog_as_of": "2010-03-10",
   "profile_id": "lidousha",
   "asset_root": "assets/lidousha",
   "profile_manifest": "profiles/lidousha/profile.json",

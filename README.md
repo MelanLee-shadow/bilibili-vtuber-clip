@@ -157,5 +157,5 @@ set +a
 
 本项目提供可复现的配置与验证流程：先跑离线检查，再接真实录像和外部服务。
 运行时回收的统一入口是 `scripts/runtime_gc.py`，Linux service/timer 示例在 `config/runtime-gc/`；
-旧的 `terminal_out_gc.py` 已被它取代。用之前读
+用之前读
 [当前生命周期接口](docs/pipeline/10-source-recording.md#当前生命周期-gc-接口)。

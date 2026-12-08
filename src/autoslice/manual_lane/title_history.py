@@ -270,7 +270,7 @@ def edited_title(ctx: Ctx, manuscript: str) -> str | None:
     """The title an in-place edit gave the published manuscript (lane_publish metadata-plan/-run/-verify-live rebinds the
     registry row to its receipt, with the new title), or None when the row is not bound to such an edit.  The lane's own
     upload records (upload/online.json) do not know of that edit: a revision that kept their title would put the old
-    title back on the BV (a cover revision carried the title the edit had just replaced)."""
+    title back on the BV (2010-05-22: a cover revision carried the title the edit had just replaced)."""
     row = published_row(ctx, manuscript)
     if row and row.get("reconciliation_status") == METADATA_EDITED and str(row.get("reconciliation_title") or "").strip():
         return str(row["reconciliation_title"]).strip()
@@ -346,8 +346,8 @@ def online_tags(ctx: Ctx, manuscript: str) -> list[str]:
 
 
 def verify_title_receipt(ctx: Ctx, manuscript: str, *, package: str, title: str, path: str) -> tuple[dict[str, Any], bool]:
-    """(the answer of the full replay of the `VERIFIED_TITLE_ONLY` receipt at `path` as the edit that gave the manuscript the title
-    `title`, whether it was made inside the root boundary), `through_boundary`'s way.  The answer says `refused` (why) or carries
+    """(whether the `VERIFIED_TITLE_ONLY` receipt at `path` is accepted as the edit that gave the manuscript the title `title`,
+    whether the answer was made inside the root boundary), `through_boundary`'s way.  The answer says `refused` (why) or carries
     `receipt` ({path, sha256}), `content_b64` (the receipt's bytes: this process may not be able to read the file), `bvid`,
     `final_title`.  RuntimeError / OSError / ValueError as for the other questions."""
     data, via_boundary = read_through_boundary(
@@ -359,16 +359,16 @@ def verify_title_receipt(ctx: Ctx, manuscript: str, *, package: str, title: str,
 
 
 def _title_receipt_answer(manuscript: str, ask: dict[str, str]) -> dict[str, Any]:
-    """The full replay behind `verify_title_receipt`, where the first-publication closure is readable: the receipt must be a
-    verified title-only edit of this manuscript's BV that gave the title `ask["title"]`, and replay through the shared
-    title-chain validator against the authority built from the first receipt (the one the upload tool and the reconciliation
-    run on the successor's record)."""
+    """The check behind `verify_title_receipt`, where the first-publication closure is readable: the receipt must be a
+    verified title-only edit of this manuscript's BV that gave the title `ask["title"]`, and one of the receipts that were
+    sealed after their full replay (lane_publish.title_receipt), checked against the authority built from the first receipt.
+    A receipt nobody sealed is refused: a title changed since is verified live (lane_publish.py metadata-verify-live)."""
     import base64
     import hashlib
 
-    from src.autoslice.authorized_upload_title_repair import TitleRepairError, validate_title_repair_successor
+    from src.autoslice.lane_publish.title_receipt import TitleReceiptError, validate_sealed_title_receipt
     from src.autoslice.manual_lane.receipt_chain import resolve
-    from src.autoslice.new_bv_repair_authority import build_new_bv_repair_authority
+    from src.autoslice.lane_publish import authority as same_bv_authority
 
     path = Path(ask["path"])
     if not path.is_absolute() or path.is_symlink() or not path.is_file():
@@ -386,15 +386,15 @@ def _title_receipt_answer(manuscript: str, ask: dict[str, str]) -> dict[str, Any
     if binding.get("final_title") != ask["title"]:
         return {"refused": f"the receipt's title after the edit is {binding.get('final_title')!r}, the manuscript's title now "
                            f"(its clip's title/title.txt) is {ask['title']!r} (改后标题与稿件现标题不同)"}
-    authority = build_new_bv_repair_authority(resolve(bound_receipt(manuscript)).first_receipt,
-                                              candidate_id=ask["package"], title=ask["title"])
+    authority = same_bv_authority.build(resolve(bound_receipt(manuscript)).first_receipt, candidate_id=ask["package"],
+                                        title=ask["title"], entries=load_publication_registry()["entries"])
     if binding.get("bvid") != authority["bvid"]:
         return {"refused": f"the receipt is for {binding.get('bvid')}, the manuscript {manuscript} is {authority['bvid']} (BV 不符)"}
     reference = {"path": str(path.resolve()), "sha256": hashlib.sha256(content).hexdigest()}
     try:
-        validate_title_repair_successor({"receipt": reference}, authority=authority, candidate_id=ask["package"], title=ask["title"])
-    except TitleRepairError as exc:
-        return {"refused": f"the receipt does not replay as the verified title edit of {manuscript}: {exc}"}
+        validate_sealed_title_receipt(path, authority=authority, candidate_id=ask["package"], title=ask["title"])
+    except TitleReceiptError as exc:
+        return {"refused": f"the receipt is not accepted as the verified title edit of {manuscript}: {exc}"}
     return {"receipt": reference, "content_b64": base64.b64encode(content).decode("ascii"),
             "bvid": authority["bvid"], "final_title": ask["title"]}
 
@@ -433,11 +433,12 @@ def serve(request_data: HistoryRequest) -> dict[str, Any]:
         return {"row": _row_projection(manuscript)}
     if "build_authority" in request_data:
         from src.autoslice.manual_lane.receipt_chain import resolve
-        from src.autoslice.new_bv_repair_authority import build_new_bv_repair_authority
+        from src.autoslice.lane_publish import authority as same_bv_authority
 
         ask = request_data["build_authority"]
         chain = resolve(bound_receipt(manuscript))       # a repaired manuscript's row binds a completion: back to the first receipt
-        return {"authority": build_new_bv_repair_authority(chain.first_receipt, candidate_id=ask["package"], title=ask["title"])}
+        return {"authority": same_bv_authority.build(chain.first_receipt, candidate_id=ask["package"], title=ask["title"],
+                                                     entries=load_publication_registry()["entries"])}
     if request_data.get("used_packages"):
         from src.autoslice.manual_lane.receipt_chain import resolve, used_packages
 
@@ -455,9 +456,9 @@ def serve(request_data: HistoryRequest) -> dict[str, Any]:
         return {"tags": tags}
     if "first_digests" in request_data:
         from src.autoslice.manual_lane.receipt_chain import resolve
-        from src.autoslice.new_bv_repair_authority import replay_first_publication_manifest
+        from src.autoslice.lane_publish import authority as same_bv_authority
 
-        first = replay_first_publication_manifest(request_data["first_digests"])
+        first = same_bv_authority.replay_first(request_data["first_digests"], entries=load_publication_registry()["entries"])
         chain = resolve(bound_receipt(manuscript))
         done = chain.predecessor_completed
         return {"digests": {"video_sha256": chain.online_video_sha256 or first["video"]["sha256"],

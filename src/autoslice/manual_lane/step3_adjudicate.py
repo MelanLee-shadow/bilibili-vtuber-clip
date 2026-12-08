@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from ..topic_entity_graph_load import load_topic_entity_graph
+from ..knowledge.topic_entity_graph_load import load_topic_entity_graph
 from . import (
     channel,
     doubt_policy,

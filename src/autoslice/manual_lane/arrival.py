@@ -1,6 +1,6 @@
 """Step 4: who speaks in a voice collab, from the order the same words reach two streams (A12).
 
-the channel's request;, of the clip published that day: 「字幕归属有问题」.  With three
+the channel's request; 2010-05-26, of the clip published that day: 「字幕归属有问题」.  With three
 people the host voiceprint alone hears about a third of her lines as someone else (step 4's lane_rules note), and no
 threshold or retraining on his labels moved that.  The evidence that does separate them is physical: in a collab over a
 voice call each participant streams their own sound, so a line reaches its speaker's own stream at once and every other
@@ -48,7 +48,7 @@ the 140 one-speaker lines 10 are wrong against 9: two new ones lie on another pe
 (「现在只有两条哦」, 「为什么我完全没有在赚钱」), one old one is reviewed now; by label before the review (fuse) 4 of them
 are labelled wrong unreviewed against 3 (「现在只有两条哦」), 15 reviewed against 20.
 
-Who each group is does not need as many groups as registered people (784080 showed three groups, about
+Who each group is does not need as many groups as registered people (2010-05-26: 784080 showed three groups, about
 -2 / +487 / +597 ms, with two people registered, and the evidence was dropped: that evening 安晚awa sat with 礼墨Sumi
 and shared her sound path, and the host's call latency changed once mid-clip).  Each group is a sound path, and a
 group is the host's, a guests' path, or given to nobody:
@@ -523,7 +523,7 @@ def line_persons(cues: Sequence[Mapping[str, object]], segments: Sequence[Engine
             if row["person"] and row["person"] != UNNAMED and not row["mixed"] and not row["parts"]}
 
 
-# ----- what someone says into another person's sentence (owner, step 4's review decides) -----------------
+# ----- what someone says into another person's sentence (owner 2010-05-27, step 4's review decides) -----------------
 INTERJECTION_GAP_MS = 300       # the main speaker's words on both sides of it lie this near (a neighbouring line of theirs)
 INTERJECTION_MAX_LETTERS = 6    # it holds at most this many content letters ...
 MAIN_MIN_SHARE = 2 / 3          # ... and the main speaker holds this share of the line's placed content letters
@@ -553,7 +553,7 @@ class Interjection(TypedDict):
 
 def interjections(lines: Sequence[TextSpan], segments: Sequence[EngineSegment], persons: Mapping[str, str],
                   letters: Mapping[str, Sequence[Sequence[str | int]]]) -> list[Interjection]:
-    """The phrases of the clip said into another person's sentence (owner an interjection need not be
+    """The phrases of the clip said into another person's sentence (owner 2010-05-27: an interjection need not be
     subtitled).  Only candidates: whether the words are an interjection (附和、感叹、无实义、说了半句) or a line of their
     own is a reading of meaning, step 4's review's (step4_speaker._interjection_rows).
 
@@ -565,7 +565,7 @@ def interjections(lines: Sequence[TextSpan], segments: Sequence[EngineSegment], 
     between the main speaker's words around it.  A stretch where nobody is heard is no evidence of who said what and
     gives no candidate: 897000 「挖矿挖的」 (14.5-14.9 s on no stretch, between the host's 「要不我们今天，」 and
     「我们今天先玩到这」) is 安晚awa's own sentence with the host's words in the background, which the recognitions did
-    not take (the owner's note of her main sentence, the host's words behind it need no subtitle);
+    not take (the owner's note of 2010-05-27: her main sentence, the host's words behind it need no subtitle);
     reading it as the host's sentence with an interjection left 安晚awa's line out.  Letters the recognitions do not
     time while the main speaker goes on are no interjection by themselves.  A line cut between two people
     (line_words' parts) or mixed is not one person's sentence.

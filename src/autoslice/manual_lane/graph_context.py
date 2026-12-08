@@ -18,11 +18,19 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict
 from urllib.parse import urlparse
 
-from src.autoslice import name_initials
+from src.autoslice.text import name_initials
 from src.autoslice.profile.channel_profile import load_channel_profile
-from src.autoslice.knowledge_graph import EDGES_FILE, NODES_FILE, Edge, Graph, Node, Source, load_graph
-from src.autoslice.combined_knowledge_graph import load_layers
-from src.autoslice.crawl_window import CrawlWindow
+from src.autoslice.knowledge.knowledge_graph import (
+    EDGES_FILE,
+    NODES_FILE,
+    Edge,
+    Graph,
+    Node,
+    Source,
+    load_graph,
+)
+from src.autoslice.knowledge.combined_knowledge_graph import load_layers
+from src.autoslice.net.crawl_window import CrawlWindow
 
 from . import text_overlap
 from .lane_rules import rules
@@ -146,9 +154,12 @@ def load(ctx: Ctx) -> GraphContext:
 def _spelled(surface: str, text: str, least: int, common: set[str]) -> bool:
     """detection's exclusions: a Latin spelling needs `latin_min_letters` letters, is no common word and matches as a
     whole word in any case; a spelling in other scripts needs two characters and is not the seam of another word said
-    twice (text_overlap.stands: 「晚安晚安」 does not name 安晚)."""
+    twice (text_overlap.stands: 「晚安晚安」 does not name 安晚).  A spelling of digits and signs only (a circle's 「0」
+    for 受) has no letters to count: it is named where it stands alone, not inside a longer number (10, 2020, 0.4)."""
     if not surface.isascii():
         return len(surface) >= 2 and text_overlap.stands(surface, text)
+    if any(ch.isdigit() for ch in surface) and not any(ch.isalpha() for ch in surface):
+        return re.search(rf"(?<![A-Za-z0-9.]){re.escape(surface)}(?![A-Za-z0-9]|\.\d)", text, re.ASCII) is not None
     if sum(ch.isalpha() for ch in surface) < least or surface.lower() in common:
         return False
     return re.search(rf"(?<![A-Za-z0-9]){re.escape(surface)}(?![A-Za-z0-9])", text, re.ASCII | re.IGNORECASE) is not None
@@ -192,7 +203,7 @@ def _ranked(lines: list[Line]) -> list[Line]:
 
 def _when(valid: dict[str, str | None] | None, on: dt.date | None) -> str:
     """The item's time as news, said against the clip's day: an item over by then is said to be over, one not begun
-    is said to be ahead (owner a festival event is news only around its own weeks)."""
+    is said to be ahead (owner 2010-05-16: a festival event is news only around its own weeks)."""
     window = valid or {}
     start, end = window.get("from"), window.get("until")
     if not start and not end:

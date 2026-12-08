@@ -7,7 +7,7 @@
 ``candidate_rejected``，到点必被 ``_talk_retry_decision`` 重排。缺的是**间隔**：
 此前一律 ``SONG_INFRA_RETRY_BASE_SECONDS``（15 分钟）且不随次数增长，而一次
 produce 要 15–55 分钟——于是一次多小时的上游故障里，每个候选都在"产完即刻重
-产"，机时全烧在必然重复的失败上（free state 实测：
+产"，机时全烧在必然重复的失败上（2009-12-20 free state 实测：
 ``provider_transient`` 一天 8 条 superseded 尝试）。
 
 本模块只决定"等多久"，不决定"要不要等"——可恢复性仍归 ``talk_lane`` 的分类面，
@@ -45,7 +45,7 @@ _terminal_retry_scope: ContextVar[dict[str, object] | None] = ContextVar(
 )
 
 
-# Administrative ruling, one-shot CPA TEXT requests with no
+# Administrative ruling, 2010-04-05: one-shot CPA TEXT requests with no
 # response, or an explicit 429/503, may retry within the same call. Audio
 # STARTED/UNKNOWN is governed by K22 and never enters here. Existing terminal
 # wall-clock scopes keep their own policy instead of multiplying this budget.
@@ -606,8 +606,6 @@ __all__ = [
     "cpa_text_retry_call",
     "TERMINAL_RETRY_DEFAULT_WALLCLOCK_SECONDS",
     "TERMINAL_RETRY_WALLCLOCK_EXHAUSTED",
-    "talk_infra_retry_delay_seconds",
-    "talk_infra_retry_schedule",
     "terminal_failure_is_transient",
     "terminal_retry_call",
     "terminal_retry_delay_seconds",

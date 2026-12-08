@@ -21,7 +21,7 @@ posts is kept on a quote from a post that holds such a tie.  The live room's tit
 day too (11-23 「？！女大矿工？！」, in the recorder's header of the clip's chat file, `room_title`): it is shown beside
 her dynamics and its words count as hers around the day.
 
-That one judgement is not the only way onto the day's list (安晚awa sat in 礼墨Sumi's room and spoke through
+That one judgement is not the only way onto the day's list (2010-05-26: 安晚awa sat in 礼墨Sumi's room and spoke through
 her stream; the room title, the dynamics and the chat lines by name did not say so, the judge answered 礼墨Sumi alone, the
 day's file was kept as asked, and the eight clips with guests were titled 【李豆沙×礼墨Sumi】 with her lines nobody's).  The lane had
 measured her presence three other ways by then, and each clip in which someone else is heard now adds what it holds of

@@ -32,5 +32,5 @@
 只输出一个 JSON 对象，不要任何其他文字：
 {"agree": 两份的主线和落点是否实质一致（true/false）, "main_line": "", "landings": [{"quote": "", "who": "", "cues": [], "why": "", "picked": false}], "who_is_who": [{"term": "", "means": "", "cues": []}], "side_topics": [], "hook_holds": 选片理由在字幕里是否成立（true/false；为空填 null）, "conflicts": ["两份不一致、且你回到字幕也判断不了的地方；选片点出却在字幕里没找到的那一下；没有就空"], "unexplained": [{"term": "指称原样", "cues": [字幕序号], "why": "为什么不知道它就看不懂主线或落点"}], "host_role": "主角/参与/旁观 三选一", "host_role_why": ""}
 
-全片字幕（序号 时间 [说话人] 文字）：
+{background}全片字幕（序号 时间 [说话人] 文字）：
 {context}

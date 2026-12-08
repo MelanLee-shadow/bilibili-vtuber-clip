@@ -1,4 +1,4 @@
-"""Several independent runs of the subtitle agent, one text (维护者).
+"""Several independent runs of the subtitle agent, one text (维护者 2010-05-07).
 
 Measured on the deployed lane: the same version on the same clip writes 3-16 different characters from run to run, and
 of 75 places some run got wrong 55 were right in another run - a single run is partly luck.  The runs cut the clip
@@ -156,7 +156,7 @@ def union_noun_questions(rows: list[Row], samples: Sequence[Sequence[Row]]) -> N
     spelling).  The questions are not votes: a run whose wording lost the vote may still have heard a noun the others
     did not, and the settlement at the end of step 3 decides.  A question whose spelling does not stand in the row's final
     text is that run's hearing of a place the final text spells otherwise (154540: 小琳琳 and 小何琳娜 beside the final
-    小琳; noun measurement): it is never dropped silently.  With exactly one standing question of its kind on
+    小琳; noun measurement 2010-06-10): it is never dropped silently.  With exactly one standing question of its kind on
     the row it is that question's place - its spelling joins `candidates` and its `affects_meaning` counts; otherwise it
     stays as it was, and noun_settle.collect lists it among the rejected questions (not a quote of the sentence)."""
     for row in rows:
@@ -395,7 +395,7 @@ def _count_agreement(rows: Sequence[Row], said: Sequence[str]) -> None:
         r["runs_same"] = count
 
 
-# How likely a sentence is to hold a real error, from what is known when it is written.  Measured on 3321
+# How likely a sentence is to hold a real error, from what is known when it is written.  Measured 2010-05-11 on 3321
 # sentences of clips with the owner's final text (11 rounds; calib.py of the subtitle-accuracy tools): the share of
 # sentences with a real error is 1% at score 0, 9% at 1, 24% at 2, 25% at 3, 39% at 4 and 71% at 5; the sentences
 # scoring 2 or more are 14% of all and hold 62% of the wrong letters.

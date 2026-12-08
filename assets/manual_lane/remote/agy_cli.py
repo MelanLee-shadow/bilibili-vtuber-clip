@@ -30,8 +30,8 @@ MAX_INLINE_PROMPT_BYTES = 96_000
 DEFAULT_COOLDOWN_S = 1800.0
 MAX_COOLDOWN_S = 8 * 86400.0
 STATE_DIR_ENV = "MANUAL_LANE_AGY_STATE_DIR"
-DEFAULT_TIMEOUT_S = 240
 COOLDOWN_FILENAME = "agy-cooldown.json"
+BRAIN_DIR_ENV = "MANUAL_LANE_AGY_BRAIN_DIR"      # where agy keeps each conversation's transcript (default: the login's ~/.gemini/antigravity-cli/brain)
 
 _FAMILIES = ("hydrogen", "neon", "carbon")
 _CARBON_EFFORTS = frozenset({"low", "medium", "high"})
@@ -362,6 +362,40 @@ def clear_cooldown(cooldown_dir: str | Path | None, family: str) -> None:
             os.chmod(path, 0o644)
 
 
+def _brain_dir(binary: str, env: Mapping[str, str]) -> Path:
+    override = str(env.get(BRAIN_DIR_ENV, "") or "").strip()
+    if override:
+        return Path(override)
+    user = _owning_home_user(binary)
+    return (Path("/home") / user if user else Path.home()) / ".gemini" / "antigravity-cli" / "brain"
+
+
+def finished_answer(stdout: str, binary: str, env: Mapping[str, str]) -> str | None:
+    """The whole answer of a run that agy ended with `print timeout after …` although the model had finished writing (12-06: 7 of
+    37 timeouts, answers of 100-2600 characters complete in the transcript within seconds, then the turn hung until the time was
+    out), else None.  Whether the answer is whole is agy's own record, not a guess from the text: the conversation's last planner
+    step is DONE, asks for no tool, nothing follows it, and its text is the `response` the run printed.  A cut one (CANCELED, or
+    a response shorter than the step's) is no answer.  The test of a whole answer is pfc.is_terminal_answer, the one definition."""
+    try:
+        doc = _extract_agy_json(stdout, "")
+        conv = str(doc.get("conversation_id") or "")
+        response = doc.get("response")
+        if str(doc.get("status") or "").upper() != "ERROR" or "print timeout" not in str(doc.get("error") or "") \
+                or not re.fullmatch(r"[0-9a-fA-F-]{8,64}", conv) or not isinstance(response, str):
+            return None
+        path = _brain_dir(binary, env) / conv / ".system_generated" / "logs" / "transcript.jsonl"
+        steps = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except (AgyFallbackError, OSError, ValueError):
+        return None
+    planner = [(i, st) for i, st in enumerate(steps) if isinstance(st, dict) and st.get("type") == "PLANNER_RESPONSE"]
+    if not planner:
+        return None
+    at, last = planner[-1]
+    whole = (at == len(steps) - 1 and str(last.get("status") or "").upper() == "DONE" and not last.get("tool_calls")
+             and isinstance(last.get("content"), str) and last["content"].strip() == response.strip())
+    return response if pfc.is_terminal_answer({"complete": whole, "text": response}) else None
+
+
 QUOTA_PROBE_PROMPT = "Reply with the single word OK."
 QUOTA_PROBE_TIMEOUT_S = 60
 
@@ -452,13 +486,17 @@ def invoke_agy(
     add_dirs: Iterable[Path] = (),
     cwd: Path | None = None,
     cooldown_dir: str | Path | None = None,
-    timeout: int = DEFAULT_TIMEOUT_S,
+    timeout: int | None = None,
+    output_tokens: int | None = None,
     runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
     env: Mapping[str, str] | None = None,
     probing: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """Execute one headless `agy -p --output-format json` call. Returns (response_text, receipt).  `probing`: this call is
-    the quota probe (recovered_by_probe), so the family's own window does not stop it."""
+    the quota probe (recovered_by_probe), so the family's own window does not stop it.  `timeout` None: the time the call's
+    model and the `output_tokens` it may write are given (pfc.agy_call_seconds, the one definition); a caller whose own wait is
+    shorter passes pfc.agy_within(its wait).  A run that agy ended by its print timeout with the answer whole (finished_answer)
+    returns that answer, the receipt saying the turn had not ended."""
     e = os.environ if env is None else env
     if not is_enabled(e):
         raise AgyFallbackError("disabled", "MANUAL_LANE_AGY_FIRST is off")
@@ -481,7 +519,7 @@ def invoke_agy(
     if cooldown_until > 0:
         raise AgyFallbackError("cooldown", f"{family} cooling until {int(cooldown_until)}")
 
-    timeout_s = max(15, int(timeout or DEFAULT_TIMEOUT_S))
+    timeout_s = max(15, int(timeout or pfc.agy_call_seconds(family, output_tokens)))
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="agy-cli-") as tmpd_str:
         tmpd = Path(tmpd_str)
@@ -529,7 +567,7 @@ def invoke_agy(
                     env=sub_env,
                     capture_output=True,
                     text=True,
-                    timeout=timeout_s + 15,
+                    timeout=timeout_s + pfc.AGY_STOP_GRACE_S,
                     check=False,
                 )
         except subprocess.TimeoutExpired as exc:
@@ -541,6 +579,13 @@ def invoke_agy(
             raise AgyFallbackError("subprocess_error", str(exc)) from exc
 
     elapsed = round(time.monotonic() - started, 3)
+    whole = finished_answer(proc.stdout or "", binary, e)
+    if whole is not None:
+        doc = _extract_agy_json(proc.stdout, "")
+        return whole, {"transport": "agy_cli", "agy_model": agy_model, "requested_model": model,
+                       "agy_conversation_id": doc.get("conversation_id"), "usage": {}, "duration_seconds": doc.get("duration_seconds", elapsed),
+                       "elapsed_seconds": elapsed, "status": "RESPONDED", "turn_ended": False,
+                       "note": "turn not ended at the print timeout; answer whole per agy's transcript"}
     if proc.returncode != 0:
         _refuse(f"{proc.stdout or ''}\n{proc.stderr or ''}".strip(), f"rc={proc.returncode}", "subprocess_error",
                 cooldown_dir, family, owner, proc.returncode, seconds=elapsed, probe=probe)
@@ -573,7 +618,7 @@ def listen_audio(
     mp3_path: str | Path,
     *,
     cooldown_dir: str | Path | None = None,
-    timeout: int = DEFAULT_TIMEOUT_S,
+    timeout: int | None = None,
     runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
     env: Mapping[str, str] | None = None,
 ) -> tuple[str, dict[str, Any]]:
@@ -640,7 +685,7 @@ def ask_vision(
     effort: str = "low",
     *,
     cooldown_dir: str | Path | None = None,
-    timeout: int = DEFAULT_TIMEOUT_S,
+    timeout: int | None = None,
     runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
     env: Mapping[str, str] | None = None,
 ) -> tuple[str, dict[str, Any]]:
@@ -695,9 +740,7 @@ def _matches_previous_terminal(path: Path, prompt: str, *, model: str, effort: s
         or doc.get("effort") != effort
         or doc.get("max_output_tokens", 16000) != max_tokens
         or doc.get("stream") is not True
-        or doc.get("complete") is not True
-        or not isinstance(doc.get("text"), str)
-        or not doc["text"].strip()
+        or not pfc.is_terminal_answer(doc)
     ):
         return None
     return doc
@@ -718,7 +761,7 @@ def run_text_cli(
     ap.add_argument("--journal-dir")
     ap.add_argument("--logical-id")
     ap.add_argument("--source", help="JSON: where this request came from (task, call, cid); relayed into the record, never read")
-    ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_S)
+    ap.add_argument("--timeout", type=int, help="seconds; default: what the model and --max-tokens are given (pfc.agy_call_seconds)")
     args = ap.parse_args(argv)
 
     prompt = Path(args.prompt_file).read_text(encoding="utf-8")
@@ -750,6 +793,7 @@ def run_text_cli(
             model=args.model,
             effort=args.effort,
             timeout=args.timeout,
+            output_tokens=args.max_tokens,
             runner=runner,
             env=env,
         )
@@ -774,6 +818,7 @@ def run_text_cli(
         "text": text,
         "partial_chars": 0,
         "usage": receipt["usage"],
+        **({"turn_ended": False, "note": receipt["note"]} if receipt.get("turn_ended") is False else {}),
         "attempts": 1,
         "budget_attempts": 1,
         "elapsed_seconds": receipt["elapsed_seconds"],

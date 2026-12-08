@@ -12,7 +12,7 @@ review let 「ten」 pass.  The voiceprint does not tell them apart either (a ga
   listening tool does not hand back its first answer (`AGAIN`), told the line and asked which of its parts a person in
   the stream said (reading along or counting with the game included) and which the game, the software or a video
   played by itself (prompts/listen_game_sound.md).  The second hearing of the first level is what makes two: since
-  the second level names no served model (lane_rules listening.models, 维护者: no Carbon), so it never
+  2010-05-16 the second level names no served model (lane_rules listening.models, 维护者: no Carbon), so it never
   answers -- the first version of this check asked the two levels only and, on 11-24, removed none of the four
   countdowns of 850930, 397290 and 1493180 that the first level placed in the game;
 - a foreign clause every answering hearing places in a game part, two hearings or more answering, is removed with the

@@ -30,7 +30,7 @@ RD = "/r/clip"
 REPO = layout_mod.REPO_ROOT
 STYLE = REPO / "assets/lidousha/title_style.md"
 CORPUS = REPO / "assets/lidousha/manual_title_overrides.v1.json"
-SESSION = {"recording_date": "2026-10-24", "speaker_mode": "uniform_host", "enablement_evidence": None,
+SESSION = {"recording_date": "2010-04-05", "speaker_mode": "uniform_host", "enablement_evidence": None,
            "participants": [["李豆沙", "小李"], ["雾深Girimi", "雾深"]], "own_uploader_mids": [1]}
 GOOD = "【李豆沙】她半分钟后真的破防了"
 CONTRARY = ("写出转折", "最好引她的原话")   # the lane's own rules that contradicted the skill (TASK-25 brief)

@@ -184,7 +184,7 @@ def test_a_wording_two_runs_wrote_is_decided_and_a_sentence_without_a_count_is_h
 
 
 
-# 0_290910_trim d065 : the review, with the whole clip, judged 「到，到底是」 low confidence and meaning-changing;
+# 0_290910_trim d065 (2010-06-09): the review, with the whole clip, judged 「到，到底是」 low confidence and meaning-changing;
 # three runs had written it, every one from the same Gemini listening (38m, two windows), and is_hold released it.
 REVIEW = "复审最终判断：“到，到底是”与“倒倒点水”有来源分歧，现有材料无法通过上下文裁定"
 D065 = {"id": "trim-d065", "state": "FIT_CONTEXT", "current": "倒倒就是", "final_text": "到，到底是", "confidence": "低",
