@@ -7,12 +7,26 @@ SRT files without this binding are deliberately not imported into the cache.
 
 from __future__ import annotations
 
+from src.autoslice.evidence_identity import file_sha256 as _evidence_file_sha256
 from contextlib import contextmanager
 import fcntl
+import hashlib
+import json
 import os
 from pathlib import Path
 import stat
 import time
+from typing import Any
+
+
+def _digest(value: Any) -> str:
+    return hashlib.sha256(
+        json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def _file_sha(path: Path) -> str:
+    return _evidence_file_sha256(path)
 
 
 def _no_links(path: Path) -> None:

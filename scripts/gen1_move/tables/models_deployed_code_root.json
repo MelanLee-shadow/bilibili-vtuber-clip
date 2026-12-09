@@ -8,14 +8,16 @@
    "old_name": "_VERSION_TARGET_RX",
    "new_file": "src/autoslice/models/deployed_code_root.py",
    "new_name": "_VERSION_TARGET_RX",
-   "kind": "const"
+   "kind": "const",
+   "old_removed": true
   },
   {
    "old_module": "deployed_code_root",
    "old_name": "DEFAULT_RUNTIME_BASE",
    "new_file": "src/autoslice/models/deployed_code_root.py",
    "new_name": "DEFAULT_RUNTIME_BASE",
-   "kind": "const"
+   "kind": "const",
+   "old_removed": true
   },
   {
    "old_module": "deployed_code_root",
@@ -26,49 +28,56 @@
    "parents_delta": 1,
    "warn": [
     "uses __file__"
-   ]
+   ],
+   "old_removed": true
   },
   {
    "old_module": "deployed_code_root",
    "old_name": "_VERSION_ENV",
    "new_file": "src/autoslice/models/deployed_code_root.py",
    "new_name": "_VERSION_ENV",
-   "kind": "const"
+   "kind": "const",
+   "old_removed": true
   },
   {
    "old_module": "deployed_code_root",
    "old_name": "DeployedCodeRootError",
    "new_file": "src/autoslice/models/deployed_code_root.py",
    "new_name": "DeployedCodeRootError",
-   "kind": "class"
+   "kind": "class",
+   "old_removed": true
   },
   {
    "old_module": "deployed_code_root",
    "old_name": "deployed_code_root",
    "new_file": "src/autoslice/models/deployed_code_root.py",
    "new_name": "deployed_code_root",
-   "kind": "function"
+   "kind": "function",
+   "old_removed": true
   },
   {
    "old_module": "deployed_code_root",
    "old_name": "deployed_code_root_reference",
    "new_file": "src/autoslice/models/deployed_code_root.py",
    "new_name": "deployed_code_root_reference",
-   "kind": "function"
+   "kind": "function",
+   "old_removed": true
   },
   {
    "old_module": "deployed_code_root",
    "old_name": "deployed_code_root_bootstrap",
    "new_file": "src/autoslice/models/deployed_code_root.py",
    "new_name": "deployed_code_root_bootstrap",
-   "kind": "function"
+   "kind": "function",
+   "old_removed": true
   },
   {
    "old_module": "deployed_code_root",
    "old_name": "main",
    "new_file": "src/autoslice/models/deployed_code_root.py",
    "new_name": "main",
-   "kind": "function"
+   "kind": "function",
+   "old_removed": true
   }
  ]
 }

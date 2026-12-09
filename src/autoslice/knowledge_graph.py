@@ -25,7 +25,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .knowledge.knowledge_graph import JsonValue as JsonValue, NAME_USES as NAME_USES, NODE_KEYS as NODE_KEYS, EDGE_KEYS as EDGE_KEYS, NODE_OPTIONAL as NODE_OPTIONAL, EDGE_OPTIONAL as EDGE_OPTIONAL, NODES_FILE as NODES_FILE, EDGES_FILE as EDGES_FILE, GraphError as GraphError, Source as Source, Node as Node, Edge as Edge, _key as _key, Graph as Graph, load_graph as load_graph  # noqa: F401
+from .knowledge.knowledge_graph import JsonValue as JsonValue, EDGE_TYPES as EDGE_TYPES, NAME_USES as NAME_USES, NODE_KEYS as NODE_KEYS, EDGE_KEYS as EDGE_KEYS, NODE_OPTIONAL as NODE_OPTIONAL, EDGE_OPTIONAL as EDGE_OPTIONAL, NODES_FILE as NODES_FILE, EDGES_FILE as EDGES_FILE, GraphError as GraphError, Source as Source, Node as Node, Edge as Edge, _key as _key, Graph as Graph, validate_graph as validate_graph, load_graph as load_graph  # noqa: F401
+
+
+def _validate(graph: Graph, node_ids: list[str], edge_ids: list[str]) -> None:
+    validate_graph(graph, node_ids, edge_ids)
 
 
 def _source_json(source: Source) -> dict[str, JsonValue]:

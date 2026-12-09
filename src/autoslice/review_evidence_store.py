@@ -9,6 +9,7 @@ from __future__ import annotations
 from .review_errors import ContractRejection
 from .continuation_subchecks import session_cached_validation, _session_validation_memo
 
+from contextvars import ContextVar
 from .validation_memo import (memoized_validation, capture_validation_dependencies,
                               replay_validation_dependencies, _graph_size)
 import hashlib
@@ -24,6 +25,34 @@ REFERENCE_FIELDS = frozenset({'request', 'check_request', 'terminal_check_reques
     'prior_audio_adjudication', 'terminal_review', 'pass_receipts', 'attempts',
     'rebuilt_finding', 'terminal_question_originals', 'whole_clip_current_srt',
     'adjudication'})
+_cold_active = ContextVar('review_evidence_cold_consumer', default=False)
+
+# Domain seals are checked against the original expanded record BEFORE this
+# comparison-only boundary. Upgrades never enter load_review/persist_review:
+# changing their bytes would invalidate nested receipts and authority hashes.
+_PERSISTED_UPGRADES = {}
+
+
+def persisted_upgrade(record_type, schema_version):
+    """Register one ordered representation upgrade, owned by its record writer."""
+    def register(function):
+        key = (record_type, schema_version)
+        _PERSISTED_UPGRADES.setdefault(key, []).append(function)
+        return function
+    return register
+
+
+def persisted_view(record_type, sealed_record, value):
+    """Return a comparison view; unknown types/versions retain strict equality.
+
+    The caller must validate the record's seal first. Each upgrade can derive
+    only from that record's authenticated material; explicit values and inputs
+    without an unambiguous legacy representation remain unchanged.
+    """
+    key = (record_type, sealed_record.get('schema_version'))
+    for upgrade in _PERSISTED_UPGRADES.get(key, ()):
+        value = upgrade(value, sealed_record)
+    return value
 
 
 def encoded(value):
@@ -129,6 +158,12 @@ def evidence_store_root(directory):
     return Path(directory) / 'evidence-store'
 
 
+def review_from_bytes(payload, *, directory):
+    """Decode exactly the captured bytes, using the co-located store if present."""
+    root = evidence_store_root(directory)
+    return _cold_decode(payload, store_root=str(root) if root.is_dir() else None)
+
+
 def _small_owner(result):
     # Large one-off mutable envelopes must not evict reusable immutable blobs
     # from the shared session budget. Admission never limits valid inputs.
@@ -203,6 +238,11 @@ def _compact_review(audit, root):
         # Recursive pack closes over this memo. Release its original and
         # compacted graphs when the call returns or raises.
         packed.clear()
+
+
+def persist_review(path, audit):
+    """One atomic audit publisher for serial and parallel ordinary callers."""
+    return persist_document(path, audit)
 
 
 def project_document(document, output):

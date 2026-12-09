@@ -103,3 +103,33 @@ def test_a_name_the_viewers_use_only_in_the_chat_is_kept_from_the_chat(tmp_path,
     assert "「甲宝」是「主播甲」的另一个叫法" in line and "乙乙乙" not in line
     prompt = ctx.adapters.cpa.prompts[0]
     assert "甲宝晚上好" in prompt and "观众丙" not in prompt and "舰长" not in prompt.split("醒目留言（")[-1]
+
+
+def test_sealed_clips_harvest_mishearings_and_promote_after_two_sessions(tmp_path, monkeypatch):
+    node = Node(id="community:abc", kind="community", names={"display": "abc", "subtitle": "abc"},
+                aliases=(), summary="", status="accepted", sources=(Source("owner", "test", None),))
+    monkeypatch.setattr(ko, "graph", lambda: Graph([node], []))
+    monkeypatch.setattr(references, "offer_seeds", lambda _s: None)
+    task_dir = tmp_path / "shared-task"
+    monkeypatch.setattr(ko.persona_observe, "task_of", lambda _c: task_dir)
+    for idx, (cid, day) in enumerate([("clip-one", "2010-05-01"), ("clip-two", "2010-05-02")], 1):
+        ctx = make_ctx(tmp_path / cid, remote=FakeRemote(), cpa=Cpa([]))
+        ctx.session["recording_date"] = day
+        ctx.state.data["clip"]["cid"] = cid
+        (ctx.clip_dir / "speaker").mkdir(parents=True, exist_ok=True)
+        (ctx.clip_dir / "speaker/speaker.srt").write_text(
+            f"1\n00:00:01,000 --> 00:00:03,000\n[{H}] 然后abc账号已封禁\n", encoding="utf-8"
+        )
+        (ctx.clip_dir / "subs").mkdir(parents=True, exist_ok=True)
+        (ctx.clip_dir / "subs/doubts.json").write_text(json.dumps([{
+            "id": "d001",
+            "final_text": "然后abc账号已封禁",
+            "readings": {"bcut": "然后请问熊账号已封禁", "jianying": "然后请问熊账号已封禁"},
+        }], ensure_ascii=False), encoding="utf-8")
+        ctx.state.record("review", ok=True, reason="", products={}, cpa=[], note="")
+        ko.after_run(ctx)
+        if idx == 1:
+            assert ko.observed_mishearing_pairs(task_dir) == []
+        else:
+            promoted = ko.observed_mishearing_pairs(task_dir)
+            assert len(promoted) == 1 and promoted[0]["misheard"] == "请问熊" and promoted[0]["standard"] == "abc"

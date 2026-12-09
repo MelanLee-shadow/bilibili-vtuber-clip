@@ -6,7 +6,7 @@ import threading
 import pytest
 
 from agent_fakes import AgentCpa, answer_rows
-from fakes import FakeRemote, make_ctx
+from fakes import FakeRemote, make_ctx, with_cut_probe
 from src.autoslice.manual_lane import playbook_step3 as pb, step3_subtitles as step
 
 REQUEST = {'tool': 'listen', 'start': 0, 'end': 2, 'cue_ids': [1], 'reason': '核实读音', 'model': '38m'}
@@ -19,7 +19,7 @@ def row(text):
 
 
 def context(tmp_path, monkeypatch, cpa):
-    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
+    ctx = with_cut_probe(make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa))
     ctx.session['participants'] = [['single speaker']]
     for name, text in [('bcut', '原句'), ('jianying', '另一句')]:
         path = ctx.clip_dir / f'asr/{name}.srt'
@@ -43,10 +43,10 @@ def test_error_without_receipt_is_returned_to_cpa_and_the_clip_continues(tmp_pat
     monkeypatch.setattr(pb, '_listen', lambda _ctx, windows, *_a: [dict(ERROR, win=windows[0]['win'])])
     assert step._step3_body(ctx).ok
     trace = trace_of(ctx)
-    result = next(e['result'] for e in trace['events'] if e['event'] == 'tool_result')
+    result, = next(e['result'] for e in trace['events'] if e['event'] == 'tool_result')['blocks']
     assert result['usage_unavailable_on_error'] is True and result['usage'] is None
     assert result['record']['error'] == 'CpaGeminiError: CPA_GEMINI_EMPTY_RESPONSE'
-    assert result['window']['audio'] == [0.0, 2.0] and 'CPA_GEMINI_EMPTY_RESPONSE' in cpa.prompts[1]
+    assert result['window']['audio'] == [0.0, 2.7] and 'CPA_GEMINI_EMPTY_RESPONSE' in cpa.prompts[1]
     assert trace['status'] == 'COMPLETE' and trace['listening_calls'] == {'38m': 1, 'argon': 0}
     assert 'completed_listens' not in trace and trace['total_tokens'] == 40     # four text turns, listening 0
     assert '结果' in (ctx.clip_dir / 'subs/final.srt').read_text()
@@ -97,13 +97,13 @@ def test_agent_listening_uses_the_pipeline_retry_and_reports_earlier_failed_trie
         suffix = hashlib.sha256(models[0]['name'].encode()).hexdigest()[:12]
         ctx.adapters.remote.files[f'{ctx.remote_dir}/listen/out/audio/{label}.{suffix}.receipt.json'] = (
             json.dumps({'usage': {'totalTokenCount': 12}}).encode())
-        return [{'win': label, 'status': 'OK', 'lines': [], 'attempts': 2}]
+        return [{'win': label, 'status': 'OK', 'lines': [{'start_s': 0, 'text': '听到的话'}], 'attempts': 2}]
 
     monkeypatch.setattr(pb, '_listen_pass', listen_pass)
     assert step._step3_body(ctx).ok
     assert not seen.get('one_attempt')
     trace = trace_of(ctx)
-    result = next(e['result'] for e in trace['events'] if e['event'] == 'tool_result')
+    result, = next(e['result'] for e in trace['events'] if e['event'] == 'tool_result')['blocks']
     assert result['earlier_failed_attempts_without_receipt'] == 1 and trace['total_tokens'] == 42
 
 
@@ -351,7 +351,7 @@ def test_a_pending_window_lets_the_agent_go_on_and_is_heard_before_its_final_sta
     trace = trace_of(ctx)
     kinds = [e['event'] for e in trace['events']]
     assert deferred == [True, False]                     # the agent's own call did not wait; the final's did
-    first = next(e['result'] for e in trace['events'] if e['event'] == 'tool_result')
+    first, = next(e['result'] for e in trace['events'] if e['event'] == 'tool_result')['blocks']
     assert first['record']['status'] == 'PENDING' and 'other_recognisers' in first
     assert kinds.index('listen_pending_settle') < kinds.index('pending_settled')
     settled = next(e for e in trace['events'] if e['event'] == 'pending_settled')

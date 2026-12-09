@@ -6,6 +6,7 @@ material) and writes choose.json, the route record and the PROCESS lines."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from collections.abc import Callable, Mapping, Sequence

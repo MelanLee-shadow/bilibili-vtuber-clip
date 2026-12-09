@@ -128,7 +128,7 @@ def test_attempt_identities_partial_trace_and_unknown_usage(tmp_path):
     calls = cost.summarize_clip(state, tmp_path)
     assert len(calls) == 5
     assert sorted(c.tokens.input for c in calls if c.tokens.input is not None) == [10, 11, 200, 200]
-    assert next(c for c in calls if c.tokens.input == 11).channel == "cpa_sol_paid"
+    assert next(c for c in calls if c.tokens.input == 11).channel == "cpa_sol_moeai"
     assert next(c for c in calls if c.tokens.input is None).cost_usd is None
 
 
@@ -304,11 +304,14 @@ def text(model, **fields):
     (text("gpt-6.2-sol", billing_tier="subscription"), "cpa_gpt_sub", "zero", "0"),
     (native("gemini-4-neon", key_tier="free"), "cpa_gemini_free", "zero", "0"),
     ({**text("gemini-4-neon-low"), "transport": "agy_cli", "agy_model": "gemini-4-neon-low"}, "agy", "zero", "0"),
-    # moeai: pool recorded, or unrecorded and then the dearer enterprise pool
+    # historical moeai (2010-06-09..07) and current sudocode (2010-06-12+ U738: Codex-Plus active on CPA, Codex-Pro 0.4x)
     (text("gpt-6.2-sol", billing_tier="moeai_plus"), "cpa_sol_plus", "estimated", "0.224"),
-    (text("gpt-6.2-sol", billing_tier="moeai_enterprise"), "cpa_sol_paid", "estimated", "0.56"),
-    (text("gpt-6.2-sol", billing_tier="moeai"), "cpa_sol_paid", "estimated", "0.56"),
-    (text("gpt-6.2-sol"), "cpa_sol_paid", "estimated", "0.56"),
+    (text("gpt-6.2-sol", billing_tier="moeai_enterprise"), "cpa_sol_moeai", "estimated", "0.56"),
+    (text("gpt-6.2-sol", billing_tier="moeai"), "cpa_sol_moeai", "estimated", "0.56"),
+    (text("gpt-6.2-sol"), "cpa_sol_moeai", "estimated", "0.56"),
+    (text("gpt-6.2-sol", recorded_at="2010-06-12"), "cpa_sol_paid", "estimated", "0.448"),
+    (text("gpt-6.2-sol", billing_tier="sudocode_plus"), "cpa_sol_paid", "estimated", "0.448"),
+    (text("gpt-6.2-sol", billing_tier="sudocode_pro"), "cpa_sol_sudocode_pro", "estimated", "0.896"),
     # an official key is the USD list price (Sol 2 / 0.10 / 10) at 7.2: cached input has its own price
     (text("gpt-6.2-sol", billing_tier="paid"), "cpa_sol_paid_key", "estimated", "16.128"),
     # Gemini relay pool: Hydrogen 0.75 / 0.0375 / 3.75, Neon 1.5 / 0.075 / 7.5; thinking tokens are output
@@ -316,7 +319,7 @@ def text(model, **fields):
     (native("gemini-4-neon", key_tier="relay"), "cpa_gemini_relay", "estimated", "1.68"),
     (native("gemini-4-neon", key_tier="paid_backup"), "cpa_gemini_paid_key", "estimated", "32.4"),
     # a recorded receipt amount is evidence (USD x 7.2)
-    (text("gpt-6.2-sol", billing_tier="moeai", cost_usd="0.5"), "cpa_sol_paid", "recorded", "3.6"),
+    (text("gpt-6.2-sol", billing_tier="moeai", cost_usd="0.5"), "cpa_sol_moeai", "recorded", "3.6"),
 ])
 def test_cash_by_channel_price_table(tmp_path, row, channel, payment, cny):
     [call] = cost.summarize_clip({"steps": {"s": step([row], PAID)}}, tmp_path)
@@ -327,10 +330,10 @@ def test_unknown_evidence_is_not_cash_but_shows_the_channel_cap(tmp_path):
     old = text("gpt-6.2-sol", recorded_at=SUB)           # before the subscription cutoff, no tier
     gemini = native("gemini-4-hydrogen", key_tier="UNKNOWN")
     [a, b] = cost.summarize_clip({"steps": {"s": step([old, {**gemini, "request_id": "g"}], SUB)}}, tmp_path)
-    assert (a.payment, a.paid_usd, a.cash_cny) == ("unknown", None, Decimal("0.56"))        # enterprise cap
+    assert (a.payment, a.paid_usd, a.cash_cny) == ("unknown", None, Decimal("0.448"))       # active sudocode_plus cap
     assert (b.payment, b.paid_usd, b.cash_cny) == ("unknown", None, Decimal("0.84"))        # relay cap
     section = cost.render_process_cost_section([a, b])
-    assert "现金 ¥0.00（回执实付 ¥0.00，付费估算 ¥0.00），未知档按通道上限另计 ¥1.40" in section
+    assert "现金 ¥0.00（回执实付 ¥0.00，付费估算 ¥0.00），未知档按通道上限另计 ¥1.288" in section
     assert "cpa_gemini_unknown 1 次 ¥0.00（未知档上限 ¥0.84）" in section
     # the daily total counts evidence only: a cap is never an observed payment
     state_file(tmp_path, "s", [old, native("gemini-4-neon", key_tier="UNKNOWN", recorded_at=SUB)], SUB)
@@ -410,7 +413,7 @@ def test_every_route_of_the_price_table_names_its_source_and_cash_rate_follows_t
     assert all(str(route.get("source", "")).strip() for route in doc["routes"].values())
     assert "source" in doc["fx"] and "planning rate" in doc["fx"]["source"]
     # the route a model's paid calls take when the pool is not recorded, in CNY (no price number of its own)
-    assert cost.cash_rate("gpt-6.2-sol") == (Decimal("0.5"), Decimal("2.5"))
+    assert cost.cash_rate("gpt-6.2-sol") == (Decimal("0.4"), Decimal("2"))
     assert cost.cash_rate("gemini-4-hydrogen") == (Decimal("0.75"), Decimal("3.75"))
     assert cost.cash_rate("gemini-4-neon") == (Decimal("1.5"), Decimal("7.5"))
     assert cost.cash_rate("some-unknown-model") is None

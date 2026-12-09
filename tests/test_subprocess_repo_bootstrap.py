@@ -357,6 +357,10 @@ def scan_runpy_directory(root):
     return found
 
 
+def test_all_runpy_repo_imports_have_fixed_version_bootstrap():
+    found = scan_runpy_directory(ROOT)
+    assert sum(row[3] == 'lease bootstrap' for row in found) == 2
+    assert {row[0] for row in found if row[3] == 'stdlib lease bootstrap'} == LEASE_BOOTSTRAP_CALLERS
 
 
 @pytest.mark.parametrize('load', [

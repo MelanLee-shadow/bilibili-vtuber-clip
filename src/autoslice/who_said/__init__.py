@@ -30,10 +30,50 @@ reference has no voice sample: the voice cannot name her, only say a line is one
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping, Sequence
 
-from .types import Opinion, Person  # noqa: F401
+import numpy as np
 
-__all__ = ["Opinion", "Person", 
-]
+from . import channel
+from .combine import Said, decide
+from .context import read as read_context, prompt as context_prompt
+from .main import main_speakers
+from .types import Line, Opinion, Person, Window
+from .voice import VoiceOpinion, bootstrap, references
+
+__all__ = ["Line", "Opinion", "Person", "Said", "VoiceOpinion", "Window", "attribute", "bootstrap", "context_prompt",
+           "decide", "read_context", "references"]
 
 
+def attribute(lines: Sequence[Line], people: Sequence[Person], windows: Sequence[Window], *,
+              ask: Callable[[str], str] | None = None, setting: str = "", cards: bool = True,
+              plugged: Mapping[str, Sequence[Opinion]] | None = None, rounds: int = 3,
+              audio: tuple[np.ndarray, int] | None = None
+              ) -> tuple[list[Said], list[VoiceOpinion], list[Opinion] | None]:
+    """The whole method: context reading (when `ask` is given) -> voice references bootstrapped from the lines the
+    context and the plugged evidence settle -> one decision per line -> the channel's veto (when `audio` is given)
+    -> each line's main speaker.  Returns (said, voice, context)."""
+    context = None
+    if ask is not None:
+        context = read_context(ask(context_prompt(lines, people, setting=setting, cards=cards)), lines, people)
+    seeds = _seeds(lines, context, plugged)
+    voice = bootstrap(lines, people, windows, seeds=seeds, rounds=rounds)
+    names = [p["name"] for p in people]
+    said = decide(lines, names, voice, context, plugged)
+    if audio is not None:
+        said = channel.veto(lines, said, channel.features(audio[0], audio[1], lines), voice)
+    return main_speakers(lines, said, voice, context, names), voice, context
+
+
+def _seeds(lines: Sequence[Line], context: Sequence[Opinion] | None,
+           plugged: Mapping[str, Sequence[Opinion]] | None) -> dict[int, str]:
+    """{line: person} the voice may learn each person's voice from: plugged evidence of the strongest kind, else a
+    context reading with a cue it can point at."""
+    from .combine import seed_of
+
+    out: dict[int, str] = {}
+    for i in range(len(lines)):
+        person = seed_of(i, context, plugged)
+        if person is not None:
+            out[i] = person
+    return out

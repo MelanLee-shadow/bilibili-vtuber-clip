@@ -47,6 +47,7 @@ _VALID_STATUSES = {
     "hold_pending_review",
     "released_for_upload",
 }
+_BLOCKING_STATUSES = {"published", "hold_pending_review"}
 
 
 VERIFIED_RECONCILIATION = frozenset({"VERIFIED_PUBLIC", "VERIFIED_SAME_BV", "VERIFIED_SAME_BV_COVER", "VERIFIED_SAME_BV_METADATA"})

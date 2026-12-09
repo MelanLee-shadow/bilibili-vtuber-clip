@@ -12,5 +12,5 @@
 | `bilive-record-health.cron` | 录制健康巡检 cron | 与本仓 `record_health_audit.py` 一起部署；可选的 root-owned env 文件用于覆盖宿主机路径 |
 
 录制层的规则权威在 [docs/pipeline/10-source-recording.md](../../docs/pipeline/10-source-recording.md)：
-源健康门、mount 看门狗语义、录制段命名约定（`<room_id>_YYYYMMDD-HH-MM-SS`）
+源健康门、录制段命名约定（`<room_id>_YYYYMMDD-HH-MM-SS`）
 都在那里。

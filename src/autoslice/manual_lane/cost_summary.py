@@ -27,7 +27,8 @@ HEADING = "## 花费汇总（按用途 × 通道 × 模型）"
 END = "<!-- /manual-lane-cost-summary -->"
 ZERO = Decimal(0)
 MILLION = 1_000_000
-RELAY = {"paid_relay", "relay", "moeai", "moeai_plus", "moeai_enterprise"}
+RELAY = {"paid_relay", "relay", "moeai", "moeai_plus", "moeai_enterprise", "sudocode", "sudocode_plus", "sudocode_pro"}
+SUDOCODE_FROM = "2010-06-12"  # U738: CPA switched Sol fallback from moeai back to sudocode codex (Codex-Plus)
 PAID_KEY = {"paid", "paid_backup", "paid_key"}
 SOL = ("gpt-6.2-sol", "gpt-6.1-sol")
 TABLE_FILE = Path(__file__).resolve().parents[3] / "assets/manual_lane/price_table.v1.json"
@@ -121,10 +122,15 @@ def _billing(row: JsonMap, model: str, day: str, cutoff: str) -> tuple[str, bool
             return ("cpa_gpt_free" if free else "cpa_gpt_sub"), False
         if relay and "moeai_plus" in tiers and "moeai_enterprise" not in tiers:
             return "cpa_sol_plus", True
+        if relay and "sudocode_pro" in tiers:
+            return "cpa_sol_sudocode_pro", True
+        if relay and ("moeai" in tiers or "moeai_enterprise" in tiers):
+            return "cpa_sol_moeai", True
         if paid_key and not relay:
             return "cpa_sol_paid_key", True
         if relay or (day and day > cutoff):
-            # An unrecorded pool is priced as the dearer enterprise pool.
+            if not (tiers & {"sudocode", "sudocode_plus"}) and day and day < SUDOCODE_FROM:
+                return "cpa_sol_moeai", True
             return "cpa_sol_paid", True
         return "cpa_gpt_unknown", None
     if model.startswith("gemini") or row.get("transport") == "cpa_gemini_native":

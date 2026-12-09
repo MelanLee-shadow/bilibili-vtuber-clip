@@ -1,0 +1,135 @@
+import hashlib
+import json
+import runpy
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+from src.autoslice import branding_intro as bi
+
+
+A = {"recording_date": "2010-04-26", "candidate_id": "semantictalk_086120_762640"}
+B = {"recording_date": "2010-04-20", "candidate_id": "semantictalk_032500_775610"}
+
+
+def _entry(root, name, clip=None):
+    media = root / f"{name}.mp4"
+    media.write_bytes(name.encode())
+    entry = {"intro_id": name, "video": {"sha256": hashlib.sha256(media.read_bytes()).hexdigest(),
+                                          "duration_ms": 1000}, "runtime_media_paths": [str(media)]}
+    if clip is not None:
+        entry["one_shot"] = {"clips": [clip]}
+    return entry
+
+
+def _write(path, intros):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"schema_version": bi.BRANDING_INTRO_SCHEMA_V2, "enabled": True,
+                               "rotation": {"mode": "main-sha256", "launch_boost_days": 3,
+                                            "launch_weight": 4}, "intros": intros}))
+
+
+@pytest.fixture
+def roster(tmp_path, monkeypatch):
+    monkeypatch.setattr(bi, "_utc_now", lambda: datetime(2010, 5, 1, 20, tzinfo=timezone.utc))
+    monkeypatch.delenv(bi.BRANDING_INTRO_PICK_ENV, raising=False)
+    entries = [_entry(tmp_path, f"z{i}") for i in range(1, 5)]
+    entries[3]["introduced_at"] = "2010-05-01T18:25:10Z"
+    manifest = tmp_path / bi.BRANDING_INTRO_MANIFEST_RELPATH
+    _write(manifest, entries)
+    old = bi.require_branding_intro(tmp_path, manifest_path=manifest)
+    entries.extend([_entry(tmp_path, "A", A), _entry(tmp_path, "B", B)])
+    _write(manifest, entries)
+    return tmp_path, manifest, entries, old
+
+
+def test_exact_binding_and_rotation_preserved(roster, monkeypatch):
+    root, manifest, entries, old = roster
+    for clip, name in ((A, "A"), (B, "B")):
+        ctx = bi.require_branding_intro(root, manifest_path=manifest, clip_identity=clip)
+        picked, receipt = bi._pick_intro(ctx, "0" * 64)
+        assert picked["intro_id"] == name
+        assert receipt["selector"] == "clip_identity" and receipt["clip_identity"] == clip
+        assert {p.name for p in ctx["required_media_paths"]} == {f"z{i}.mp4" for i in range(1, 5)} | {f"{name}.mp4"}
+    other = dict(A, recording_date="2010-04-27")
+    ctx = bi.require_branding_intro(root, manifest_path=manifest, clip_identity=other)
+    assert ctx["rotation_effective_weights"] == old["rotation_effective_weights"] == {
+        "z1": 1, "z2": 1, "z3": 1, "z4": 4}
+    for bucket in range(128):
+        digest = f"{bucket:016x}" + "0" * 48
+        assert bi._pick_intro(ctx, digest)[0]["intro_id"] == bi._pick_intro(old, digest)[0]["intro_id"]
+    monkeypatch.setenv(bi.BRANDING_INTRO_PICK_ENV, "A")
+    with pytest.raises(bi.BrandingIntroError, match="names no manifest intro"):
+        bi._pick_intro(ctx, "0" * 64)
+    bound = bi.require_branding_intro(root, manifest_path=manifest, clip_identity=A)
+    assert bi._pick_intro(bound, "0" * 64)[0]["intro_id"] == "A"
+
+
+def test_missing_and_drift_only_block_bound_clip(roster):
+    root, manifest, entries, _ = roster
+    path = Path(entries[4]["runtime_media_paths"][0])
+    path.unlink()
+    with pytest.raises(bi.BrandingIntroError, match="unavailable"):
+        bi.require_branding_intro(root, manifest_path=manifest, clip_identity=A)
+    assert bi.require_branding_intro(root, manifest_path=manifest, clip_identity=B)["intro_id"] == "B"
+    assert bi.require_branding_intro(root, manifest_path=manifest, clip_identity=dict(A, recording_date="2010-04-21"))
+    path.write_bytes(b"wrong")
+    with pytest.raises(bi.BrandingIntroError, match="sha256 drift"):
+        bi.require_branding_intro(root, manifest_path=manifest, clip_identity=A)
+
+
+def test_ambiguous_or_invalid_one_shot_binding_is_rejected(roster):
+    root, manifest, entries, _ = roster
+    entries[5]["one_shot"]["clips"] = [A]
+    _write(manifest, entries)
+    with pytest.raises(bi.BrandingIntroError, match="duplicate one-shot"):
+        bi.load_branding_intro_policy(manifest)
+    entries[5]["one_shot"]["clips"] = [{"recording_date": "2026-02-30", "candidate_id": "x"}]
+    _write(manifest, entries)
+    with pytest.raises(bi.BrandingIntroError, match="date is invalid"):
+        bi.load_branding_intro_policy(manifest)
+
+
+def test_manual_remote_helper_resolves_the_real_clip_identity(roster, monkeypatch, tmp_path):
+    root, _, _, _ = roster
+    source = tmp_path / "main.mp4"
+    source.write_bytes(b"main")
+    result = tmp_path / "result.json"
+    output = tmp_path / "out.mp4"
+    helper = Path(__file__).resolve().parents[2] / "assets/manual_lane/remote/prepend_intro.py"
+    monkeypatch.setenv("MANUAL_LANE_REMOTE_REPO", str(root))
+    monkeypatch.setenv("MANUAL_LANE_INTRO_DIR", str(tmp_path / "no-local-copy"))
+    monkeypatch.setattr(sys, "argv", [str(helper), str(source), str(output), str(tmp_path / "work"),
+                                     str(result), B["recording_date"], B["candidate_id"]])
+    def fake_prepend(*, context, main_path, work_dir):
+        picked, receipt = bi._pick_intro(context, "0" * 64)
+        assert picked["intro_id"] == "B" and receipt["clip_identity"] == B
+        return {"status": "PREPENDED", "intro_id": picked["intro_id"], "intro_offset_ms": 1000}
+    monkeypatch.setattr(bi, "prepend_branding_intro", fake_prepend)
+    runpy.run_path(str(helper), run_name="__main__")
+    assert json.loads(result.read_text())["intro_id"] == "B"
+
+
+@pytest.mark.parametrize("clip,expected", [(A, "A"), (B, "B"),
+                                          (dict(A, recording_date="2010-04-27"), None)])
+def test_real_prepend_uses_only_the_selected_intro(roster, clip, expected):
+    root, manifest, entries, _ = roster
+    source = root / "synthetic.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=size=160x90:rate=30",
+                    "-f", "lavfi", "-i", "sine=sample_rate=48000", "-t", "0.5", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "2", str(source)], check=True)
+    data = source.read_bytes()
+    for entry in entries:
+        Path(entry["runtime_media_paths"][0]).write_bytes(data)
+        entry["video"]["sha256"] = hashlib.sha256(data).hexdigest()
+    _write(manifest, entries)
+    context = bi.require_branding_intro(root, manifest_path=manifest, clip_identity=clip)
+    receipt = bi.prepend_branding_intro(context=context, main_path=source, work_dir=root / "render")
+    assert receipt["status"] == "PREPENDED"
+    if expected is None:
+        assert receipt["intro_id"] in {"z1", "z2", "z3", "z4"}
+    else:
+        assert receipt["intro_id"] == expected

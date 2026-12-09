@@ -355,7 +355,7 @@ def test_lag_groups_are_histogram_peaks_and_a_wide_stretch_s_groups_are_moved_on
 def test_a_guest_s_recording_is_one_published_after_the_broadcast_day_began_that_names_her_and_no_other_date():
     tool = _script("guest_recording_audio")
     day = 1795377600.0       # any start
-    row = {"title": "【录播】【礼墨】黄金矿工三人组！【2010.05.24-17:43】", "author": "礼墨录播组", "pubdate": day + 20 * 3600,
+    row = {"title": "【录播】【礼墨】黄金矿工三人组！【2010.05.24-20:00】", "author": "礼墨录播组", "pubdate": day + 20 * 3600,
            "duration": "274:25"}
     names = ("礼墨Sumi", tool.short_name("礼墨Sumi"))
     assert names[1] == "礼墨" and tool.wanted(row, names, day, "20100524")

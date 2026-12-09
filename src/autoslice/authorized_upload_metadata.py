@@ -90,7 +90,17 @@ def validate_tag_generation(upload_tags: object) -> list[str]:
     return ["CONTENT_TAG_GENERATION_INCOMPLETE: topic generation failed or was skipped; review tags before publishing"]
 
 
+def normalise_tags(value: object) -> list[str]:
+    """Normalize accepted tag input shapes without asserting validity."""
+
+    if isinstance(value, str):
+        return [part.strip() for part in value.split(",") if part.strip()]
+    if isinstance(value, list):
+        return [str(part).strip() for part in value if str(part).strip()]
+    return []
+
+
 __all__ = [
     "PLATFORM_MAX_TAGS", "PLATFORM_MAX_TAG_CHARS", 
-    "validate_tags", "validate_tag_generation", "validate_tag_policy_limits",
+    "normalise_tags", "validate_tags", "validate_tag_generation", "validate_tag_policy_limits",
 ]

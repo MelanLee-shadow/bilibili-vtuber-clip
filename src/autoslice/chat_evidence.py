@@ -10,16 +10,48 @@ decides whether the exact source survived into the delivered subtitle.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import json
 from pathlib import Path
 import re
 
 from src.autoslice.channel_profile import load_channel_profile
+from src.autoslice.chat_event_timing import recording_start_epoch_ms as recording_start_epoch_ms  # noqa: F401
+from src.autoslice.surface_canon import canonicalize_hard_meme_surfaces as canonicalize_hard_meme_surfaces, canonicalize_japanese_native_script_surfaces as canonicalize_japanese_native_script_surfaces  # noqa: F401
+from src.autoslice.chat_read_aloud_match import normalize_chat_text as normalize_chat_text
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHANNEL_PROFILE = load_channel_profile(REPO_ROOT)
 PROFILE_ID = CHANNEL_PROFILE.profile_id
+_CANONICAL_SURFACE_RULES = CHANNEL_PROFILE.canonical_surface_rules
+
+
+def canonicalize_hard_surfaces(text: str) -> str:
+    """对普通字符串（标题/封面文案/hook）应用同一套无条件表面规范。"""
+    normalized = text
+    for rule in _CANONICAL_SURFACE_RULES:
+        if rule.surface in normalized:
+            normalized = normalized.replace(rule.surface, rule.canonical)
+    return normalized
+
+
+@dataclass(frozen=True)
+class ChatEvidence:
+    kind: str  # danmaku | superchat | gift | guard
+    offset_ms: int
+    text: str
+    sender: str = ""
+    source: str = ""
+    source_sha256: str = ""
+    source_event_id: str = ""
+
+    @property
+    def evidence_id(self) -> str:
+        raw = (
+            f"{self.kind}\0{self.offset_ms}\0{self.sender}\0{self.text}\0{self.source_event_id}"
+        ).encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -57,6 +89,8 @@ class ReferentGroup:
     # 正当别名（海铃/八幡海铃），不含误听面——多槽位命中=一句提了多个角色，
     # 无可改写直接放行；静态组不打此标（母鸡卡类误听面多槽仍歧义熔断）。
     alias_surfaces: bool = False
+
+
 
 
     association_core_chars: tuple[str, ...] = ()

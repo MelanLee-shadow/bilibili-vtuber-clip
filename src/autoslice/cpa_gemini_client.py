@@ -123,6 +123,12 @@ def _said(raw: bytes, key: str) -> str:
     return re.sub(r"\s+", " ", text).strip()[:240]
 
 
+def require_operation(operation: str) -> None:
+    """Never fall through to direct Google for an unsupported CPA protocol."""
+    if operation not in {'generateContent', 'inline_media'}:
+        raise CpaGeminiError(None, 'CPA_GEMINI_UNSUPPORTED_OPERATION:' + operation)
+
+
 def _append(path: Path, row: JsonMap) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
@@ -323,3 +329,16 @@ def files_body(*, prompt: str, model: str, files: Sequence[Path],
     return {'contents': [{'parts': parts}], 'generationConfig': config}
 
 
+def validate_file_receipt(*, receipt: JsonMap, prompt: str, model: str,
+                          files: Sequence[Path], text: str,
+                          generation_config: JsonMap | None = None) -> None:
+    expected = hashlib.sha256(json.dumps(files_body(prompt=prompt, model=model, files=files,
+                                                   generation_config=generation_config),
+                                        ensure_ascii=False).encode('utf-8')).hexdigest()
+    if (receipt.get('schema_version') != 'cpa-gemini-attempt.v1'
+            or receipt.get('transport') != 'cpa_gemini_native'
+            or receipt.get('identity_model') != model or receipt.get('wire_model') != wire_model(model)
+            or receipt.get('status') != 'RESPONDED' or receipt.get('http_status') != 200
+            or receipt.get('request_sha256') != expected
+            or receipt.get('text_sha256') != hashlib.sha256(text.encode('utf-8')).hexdigest()):
+        raise ValueError('CPA_GEMINI_INPUT_RECEIPT_MISMATCH')

@@ -5,13 +5,13 @@ import json
 import pytest
 
 from agent_fakes import AgentCpa, FaultyCpa, answer_rows
-from fakes import FakeRemote, make_ctx
+from fakes import FakeRemote, make_ctx, with_cut_probe
 from src.autoslice.manual_lane import playbook_step3 as pb, step3_subtitles as step
 from src.autoslice.manual_lane.adapters import CPA_TEXT_TRIES
 
 
 def context(tmp_path, monkeypatch, cpa):
-    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
+    ctx = with_cut_probe(make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa))
     ctx.session['participants'] = [['single speaker']]
     for name, text in [('bcut', '原句'), ('jianying', '另一句')]:
         path = ctx.clip_dir / f'asr/{name}.srt'
@@ -174,7 +174,7 @@ def test_cpa_receives_malformed_listening_then_selects_retry(tmp_path, monkeypat
         if len(calls) == 1:
             ctx.adapters.remote.files[f'{ctx.remote_dir}/listen/out/{win}.38m.raw.txt'] = raw.encode()
             return [{'win': win, 'status': 'ERROR', 'error': 'JSONDecodeError'}]
-        return [{'win': win, 'status': 'OK', 'lines': []}]
+        return [{'win': win, 'status': 'OK', 'lines': [{'start_s': 0, 'text': '听到的话'}]}]
 
     monkeypatch.setattr(pb, '_listen', listen)
     monkeypatch.setattr(pb, 'upload_listen_tools', lambda *_args: None)

@@ -194,6 +194,10 @@ def physical_question(check: object, *, codepoint_span: object = None) -> Physic
     return physical_question_value(check, codepoint_span=codepoint_span).to_document()
 
 
+def question_key(check: object, *, codepoint_span: object = None) -> str:
+    return digest(physical_question(check, codepoint_span=codepoint_span))
+
+
 def _validate_material_shape(raw: dict[str, JsonValue]) -> None:
     if (set(raw) != set(FindingMaterials.__annotations__) or raw.get('schema_version') != MATERIAL_SCHEMA
             or any(not isinstance(raw.get(k), dict) or not raw[k]

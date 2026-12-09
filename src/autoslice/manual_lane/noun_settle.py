@@ -211,6 +211,13 @@ def collect(clip_dir: Path, texts: Sequence[str]) -> tuple[list[Noun], list[dict
 
 
 # ----- the question to the model ---------------------------------------------------------------------------------
+def _spoken_surfaces(node: Node) -> tuple[str, ...]:
+    rules = (node.subtitle or {}).get("profile_surface_rules")
+    extra = [str(r["surface"]).strip() for r in (rules if isinstance(rules, list) else ())
+             if isinstance(r, Mapping) and isinstance(r.get("surface"), str) and str(r["surface"]).strip()]
+    return tuple(dict.fromkeys([*node.surfaces(), *extra]))
+
+
 def candidates_of(graph: Graph, texts: Sequence[str], nouns: Sequence[Noun]) -> list[Node]:
     """The graph nodes the model may name: those the clip's texts spell, those any asked spelling (or the spelling the
     asker proposed) is a name or alias of, and those with a spelling that sounds like an asked one (a mishearing is no
@@ -221,12 +228,12 @@ def candidates_of(graph: Graph, texts: Sequence[str], nouns: Sequence[Noun]) -> 
             for node in graph.find(name) + graph.find(writing_canon.canonical_form(name)):
                 found[node.id] = node
         found.update({n.id: n for n in graph.nodes.values()
-                      if any(len(s) >= 2 and _same_sound(noun.surface, s, loose=True) for s in n.surfaces())})
+                      if any(len(s) >= 2 and _same_sound(noun.surface, s, loose=True) for s in _spoken_surfaces(n))})
     return [n for _, n in sorted(found.items()) if n.status != "retired"]
 
 
 def _node_json(node: Node) -> dict[str, Any]:
-    return {"id": node.id, "kind": node.kind, "names": list(dict.fromkeys(node.surfaces())), "status": node.status,
+    return {"id": node.id, "kind": node.kind, "names": list(_spoken_surfaces(node)), "status": node.status,
             **({"summary": node.summary} if node.summary else {})}
 
 
@@ -401,10 +408,11 @@ def _by_alias(heard: str, node: Node, cite: str, found: Found | None) -> Found |
     clip.  Otherwise `found` stays as it was and the gate refuses what does not sound alike."""
     if found is not None and _same_sound(heard, found.spelling):
         return _judged(found, heard)
-    if node.status != "accepted" or not node.sources or cite not in node.aliases or not _same_sound(heard, cite, loose=True):
+    spoken = tuple(s for s in _spoken_surfaces(node) if s not in node.names.values())
+    if node.status != "accepted" or not node.sources or cite not in (*node.aliases, *spoken) or not _same_sound(heard, cite, loose=True):
         return found
     spelling = writing_canon.canonical_form(cite)
-    if not _same_sound(heard, spelling, loose=True):
+    if not (_same_sound(heard, spelling, loose=True) or _same_sound(heard, cite, loose=True)):
         return found
     # an alias that only sounds blurred alike goes on to the sound gate like the node's own name: it passes there only with
     # an independent confirmation of the object (`_independent`); 0_290910: 小绿 -> 小李 (noun measurement 2010-06-10)
@@ -564,20 +572,37 @@ def settle(ctx: Ctx, texts: Sequence[str], nouns: Sequence[Noun], graph: Graph, 
         return _settle(ctx, texts, nouns, graph, rejected, cpa, fits=fits, call_id=call_id, clip=clip or ClipTexts())
 
 
+def _known_canonical_node(graph: Graph, token: str) -> Node | None:
+    node, many = _unique_node(graph, token)
+    if node is None or many or node.status != "accepted" or not node.sources or noun_common.is_common(token):
+        return None
+    return node if _key(token) in {_key(v) for v in node.names.values()} else None
+
+
 def _settle(ctx: Ctx, texts: Sequence[str], nouns: Sequence[Noun], graph: Graph, rejected: Sequence[dict[str, Any]],
             cpa: list[CpaEvent], *, fits: Callable[[int, str], bool] | None, call_id: str, clip: ClipTexts) -> Settled:
     marks = [ep.Occurrence(p.id, p.cue - 1, p.start, p.end, texts[p.cue - 1][p.start:p.end]) for n in nouns for p in n.places]
-    answers: dict[str, dict[str, Any]] = {}
-    if marks:
-        masked = ep.mask(texts, marks)
-        answers = _ask_model(ctx, call_id, nouns, candidates_of(graph, texts, nouns), masked, marks, _hints(nouns, clip))
+    pre_nodes = {m.id: node for m in marks if (node := _known_canonical_node(graph, m.token)) is not None}
+    to_ask = [m for m in marks if m.id not in pre_nodes]
+    answers: dict[str, dict[str, Any]] = {
+        mid: {"id": mid, "answer": "node", "node": node.id, "cite": next(iter(node.names.values())), "why": "已是图谱规范专名"}
+        for mid, node in pre_nodes.items()
+    }
+    if to_ask:
+        masked = ep.mask(texts, to_ask)
+        asked_nouns = [n for n in nouns if any(p.id not in pre_nodes for p in n.places)]
+        raw = _ask_model(ctx, call_id, asked_nouns, candidates_of(graph, texts, asked_nouns), masked, to_ask, _hints(asked_nouns, clip))
+        answers.update({k: _cited(v, graph) for k, v in raw.items()})
     else:
         masked = list(texts)
-    answers = {k: _cited(v, graph) for k, v in answers.items()}
     cache: dict[str, tuple[Found | None, str]] = {}
     owner = {p.id: n for n in nouns for p in n.places}
     chosen: dict[str, tuple[Found | None, str]] = {}
     for occ in marks:
+        if occ.id in pre_nodes:
+            node = pre_nodes[occ.id]
+            chosen[occ.id] = (Found(occ.token, "graph", ref=node.id, node=node.id), "")
+            continue
         answer = answers[occ.id]
         chosen[occ.id] = (None, "") if answer["answer"] == "not_noun" else _decide(ctx, owner[occ.id], answer, graph, masked, clip, cache)
     # the sound gate, two passes: exact first; a blurred sound passes only with independent confirmation (which may be
@@ -645,7 +670,7 @@ def _cited(answer: dict[str, Any], graph: Graph) -> dict[str, Any]:
     if answer["answer"] != "node":
         return answer
     cite = answer.get("cite")
-    if isinstance(cite, str) and cite.strip() and _key(cite) in {_key(x) for x in graph.nodes[str(answer["node"])].surfaces()}:
+    if isinstance(cite, str) and cite.strip() and _key(cite) in {_key(x) for x in _spoken_surfaces(graph.nodes[str(answer["node"])])}:
         return answer
     return {**answer, "answer": "not_noun", "node": None, "demoted": f"answered node {answer['node']} without a citation found in its names: {cite!r}"}
 

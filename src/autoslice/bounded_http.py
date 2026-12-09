@@ -5,4 +5,4 @@ timely_term_crawler re-exports every name here; nothing about the client changed
 
 from __future__ import annotations
 
-from .net.bounded_http import BILIBILI_USER_AGENT as BILIBILI_USER_AGENT, CrawlError as CrawlError, FetchLimitError as FetchLimitError, HttpCache as HttpCache, WHOLE_RANGE as WHOLE_RANGE, BoundedHttpClient as BoundedHttpClient  # noqa: F401
+from .net.bounded_http import BILIBILI_USER_AGENT as BILIBILI_USER_AGENT, CrawlError as CrawlError, FetchLimitError as FetchLimitError, CachedResponse as CachedResponse, HttpCache as HttpCache, WHOLE_RANGE as WHOLE_RANGE, BoundedHttpClient as BoundedHttpClient  # noqa: F401

@@ -35,7 +35,7 @@ from src.autoslice.public_bilibili_search import (
     RouterSearch,
     search_for,
 )
-from src.autoslice.bounded_http import BILIBILI_USER_AGENT, WHOLE_RANGE, BoundedHttpClient, CrawlError, FetchLimitError, HttpCache  # noqa: F401
+from src.autoslice.bounded_http import BILIBILI_USER_AGENT, WHOLE_RANGE, BoundedHttpClient, CachedResponse, CrawlError, FetchLimitError, HttpCache  # noqa: F401
 
 
 SCHEMA_VERSION = "lidousha-timely-term-sources.v2"

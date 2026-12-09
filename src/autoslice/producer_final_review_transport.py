@@ -3,13 +3,30 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
+import os
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
+from pathlib import Path
 
+from src.autoslice.llm_client import runtime_cpa_command_environment  # noqa: F401
 
 if TYPE_CHECKING:
     from src.autoslice.finding_closure_shell import CanonicalCheckpoint, FinalReviewCall, Route
     from src.autoslice.provider_admission import ProviderController, RateFeedback
+
+_RUNTIME_ROOT_ENV = "AUTOSLICE_FINAL_REVIEW_RUNTIME_ROOT"
+
+
+def _resolved_runtime_root(runtime_root: str | Path | None) -> Path | None:
+    raw = runtime_root
+    if raw is None:
+        raw = os.environ.get(_RUNTIME_ROOT_ENV) or os.environ.get("AUTOSLICE_BASE")
+    if raw is None or not str(raw).strip():
+        return None
+    runtime = Path(str(raw)).expanduser()
+    if not runtime.is_absolute():
+        raise ValueError("final-review runtime root must be absolute")
+    return runtime.absolute()
 
 
 def closure_call_with_quota_fallback(

@@ -96,7 +96,10 @@ def _tail(agent, old):
     while i and events[i - 1].get('event') == 'listen_quota_wait':      # a listening pass suspended for its window
         i -= 1
     if old['status'] == 'RUNNING':
-        return i - 2 if i < n and i > 1 and [e.get('event') for e in events[i - 2:i]] == ['tool_request', 'listen_dispatch'] else None
+        k = i                                   # one `listen_dispatch` for each block of the request, all before any hearing
+        while k and events[k - 1].get('event') == 'listen_dispatch':
+            k -= 1
+        return k - 1 if i < n and k < i and k > 0 and events[k - 1].get('event') == 'tool_request' else None
     result = last.get('result')               # a picture lookup that found both routes refused (CpaVisionUnavailable)
     return n - 2 if (n > 1 and last.get('event') == 'tool_result' and events[-2].get('event') == 'tool_request'
                      and last.get('request') == events[-2].get('request') and failed(result)
@@ -130,8 +133,9 @@ def _healed(old, cut):
             healed['text_calls'] = old['text_calls'] - int(tail[1]['requests'])
         else:
             healed['tool_calls'] = old['tool_calls'] - 1
-            if tail[1]['event'] == 'listen_dispatch':
-                healed['listening_calls'] = {**old['listening_calls'], tail[1]['model']: old['listening_calls'][tail[1]['model']] - 1}
+            healed['listening_calls'] = dict(old['listening_calls'])
+            for dispatch in (e for e in tail[1:] if e['event'] == 'listen_dispatch'):
+                healed['listening_calls'][dispatch['model']] -= 1
             healed['replay'] = _unfinished(events[:cut], tail[0]['request'])
             if healed['replay'] is None:
                 return None

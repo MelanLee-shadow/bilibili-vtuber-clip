@@ -6,10 +6,15 @@ from src.autoslice.evidence_identity import file_sha256 as _evidence_file_sha256
 import json
 import os
 import re
+import urllib.error
+import urllib.request  # noqa: F401 — existing transport monkeypatch surface
 from pathlib import Path
-from typing import Callable, Mapping, Sequence
+from typing import Callable, Mapping, NamedTuple, Sequence
 
 from src.autoslice.cover_image_models import DEFAULT_CANDIDATES as _COVER_DEFAULT_CANDIDATES, PRIMARY_MODEL as _COVER_PRIMARY_MODEL
+from src.autoslice.cover_punch_semantics import PUNCH_LINE_MAX_EM, wrap_approved_punch_line, validate_cover_punch_semantic_review  # noqa: F401
+from src.autoslice.cover_font_paths import cover_fallback_font_candidates, resolve_cover_fonts_dir
+from src.autoslice.cover_story_direction import _COVER_BG_BUSY as _COVER_BG_BUSY, _COVER_BG_CALM  # noqa: F401
 from src.autoslice.provider_slots import provider_transport
 from src.autoslice.cpa_image_edit import perform_image_edit
 from src.autoslice.cover_profile_assets import CHANNEL_PROFILE, ROOT  # noqa: F401
@@ -19,6 +24,25 @@ from src.autoslice.cover_canvas import _COVER_CANVAS, _COVER_REQUEST_SIZE
 def _sha256(path: Path) -> str:
     digest = _evidence_file_sha256(path)
     return digest
+
+
+def _profile_fontsdir(media_path: Path | None = None) -> Path | None:
+    return resolve_cover_fonts_dir(media_path, channel_profile=CHANNEL_PROFILE, root=ROOT)
+
+
+_COVER_TALK_LAYOUTS = ("left-split", "right-split", "banner")
+_COVER_SONG_LAYOUT = "song-clean"
+_COVER_BASE_FILL = (255, 246, 214)
+
+
+_COVER_HOOK_COLORS = {
+    "yellow": (255, 198, 41),
+    "pink": (255, 92, 138),
+    "purple": (150, 106, 245),
+    "blue": (58, 141, 237),
+    "orange": (255, 140, 60),
+    "red": (233, 69, 69),
+}
 
 
 def _cpa_image_model_candidates() -> tuple[str, ...]:
@@ -133,3 +157,65 @@ def _multipart_form_data(
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
+_COVER_SCRIM_SIDE = {"color": (8, 16, 44), "alpha": 172, "pad": 48, "feather": 26}
+_COVER_SCRIM_BAR = {"color": (8, 16, 44), "alpha": 168, "pad": 44, "feather": 24}
+_COVER_SCRIM_SOFT = {"color": (6, 12, 34), "alpha": 140, "pad": 58, "feather": 34}
+_COVER_LAYOUT_RENDER = {
+
+
+
+
+
+
+
+    "left-split": {"zone": (960, 66, 1660, 1014), "angle": -4.0, "scrim": _COVER_SCRIM_SIDE, "max_lines": 8, "max_size": 360},
+    "right-split": {"zone": (260, 66, 960, 1014), "angle": -3.0, "scrim": _COVER_SCRIM_SIDE, "max_lines": 8, "max_size": 360},
+    "banner": {"zone": (260, 16, 1660, 486), "angle": -2.0, "scrim": _COVER_SCRIM_BAR, "max_lines": 4, "max_size": 360},
+    "footer": {"zone": (260, 730, 1660, 1060), "angle": 0.0, "scrim": _COVER_SCRIM_BAR, "max_lines": 2, "max_size": 300},
+    "song-clean": {"zone": (260, 110, 1000, 940), "angle": -4.0, "scrim": _COVER_SCRIM_SOFT, "max_lines": 7, "max_size": 320},
+}
+
+
+
+
+
+
+COVER_MIN_TALK_FONT_SIZE = 120
+_COVER_MIN_EMPH = COVER_MIN_TALK_FONT_SIZE
+_COVER_OPENING_PUNCT = "“‘《〈「『（(【[｛{"
+_COVER_CLOSING_PUNCT = "”’》〉」』）)】]｝}，,、；;：:！!？?。…"
+
+
+class _CoverFontChoice(NamedTuple):
+    """One concrete whole-cover font face: a font file plus a TTC face index."""
+
+    path: Path
+    face_index: int = 0
+
+    @property
+    def name(self) -> str:
+        if self.face_index:
+            return f"{self.path.name}#{self.face_index}"
+        return self.path.name
+
+    @property
+    def stem(self) -> str:
+        return self.path.stem
+
+
+def _cover_fallback_font_path():
+    """Return the first committed whole-cover fallback (never mix fonts)."""
+    candidates = _cover_fallback_font_candidates()
+    return candidates[0] if candidates else None
+
+
+def _cover_fallback_font_candidates() -> list[Path]:
+    return cover_fallback_font_candidates(channel_profile=CHANNEL_PROFILE, root=ROOT)
+
+
+def _punch_wrap(
+    fragment: str, *, max_em: float = PUNCH_LINE_MAX_EM, max_lines: int = 2
+) -> list[str]:
+    """Legacy entry point for the immutable reviewed-punch line contract."""
+    del max_lines
+    return wrap_approved_punch_line(fragment, max_em=max_em)

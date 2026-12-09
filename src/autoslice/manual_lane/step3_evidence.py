@@ -642,8 +642,12 @@ def witness_status_line(status: Mapping[str, WitnessStatus]) -> str:
 LAST_ASR_WINDOW_STATS: dict[str, int] = {}   # the most recent window ASR pass: requested, reused, new, statuses
 
 
+from .context_hotwords import dynamic_mai_hotwords as dynamic_mai_hotwords
+
+
 def _asr_window_pass(ctx: Ctx, label: str, windows: Sequence[ListeningWindow], providers: Sequence[str],
-                     *, stats_out: dict[str, int] | None = None
+                     *, stats_out: dict[str, int] | None = None,
+                     extra_hotwords: Sequence[str] | None = None
                      ) -> list[WindowAsrRecord] | None:
     """One window-level ASR pass (witness_windows.py): each doubt window re-recognised by MAI / MOSS, the same window
     the Gemini listening uses.  Cached on OCI3 by (provider, excerpt bytes); MANUAL_LANE_REUSE_ONLY=1 reads the cache
@@ -660,9 +664,17 @@ def _asr_window_pass(ctx: Ctx, label: str, windows: Sequence[ListeningWindow], p
     local_w.write_text(json.dumps(list(windows), ensure_ascii=False, indent=1), encoding="utf-8")
     ctx.adapters.remote.put(REMOTE_TOOLS / "witness_windows.py", f"{rd}/witness/witness_windows.py")
     ctx.adapters.remote.put(local_w, f"{rd}/witness/win/windows-{label}.json")
+    extra_flag = ""
+    if extra_hotwords is None and "mai" in providers:
+        extra_hotwords = dynamic_mai_hotwords(ctx, include_settled_subtitles=label.startswith("wide-held"))
+    if extra_hotwords and "mai" in providers:
+        local_hw = _local(ctx, f"witness/hotwords-{label}.json")
+        local_hw.write_text(json.dumps(list(extra_hotwords), ensure_ascii=False, indent=1), encoding="utf-8")
+        ctx.adapters.remote.put(local_hw, f"{rd}/witness/win/hotwords-{label}.json")
+        extra_flag = f" --extra-hotwords {rd}/witness/win/hotwords-{label}.json"
     body = (f"mkdir -p {rd}/witness/win\n"
             + root_script(remote_python(f"{rd}/witness/witness_windows.py {rd}/witness/win/windows-{label}.json "
-                                        f"{rd}/cut/cut.mp4 {rd}/witness/win {','.join(providers)}{reuse_flag}"),
+                                        f"{rd}/cut/cut.mp4 {rd}/witness/win {','.join(providers)}{reuse_flag}{extra_flag}"),
                           env=WITNESS_ENV, optional=True, owned=f"{rd}/witness/win", recursive=True))
     res = _run_remote(ctx, f"s3-asrwin-{label}", body, timeout=5400)
     done = next((ln for ln in reversed(res.stdout.splitlines()) if ln.startswith("WITNESS_WINDOWS_DONE")), "")

@@ -164,14 +164,18 @@ def _leads(found: Sequence[TermContext]) -> list[dict[str, Any]]:
 
 def _graph_clue(graph: Any, row: dict[str, Any], name: str) -> dict[str, Any]:
     """What candidate knowledge-graph material says about a reference, never reading accepted nodes or canonical wording."""
+    from .graph_context import STREAM_SOURCE
+
     nodes = [n for n in graph.graph.find(name) if n.status == "candidate"]
     ids = {n.id for n in nodes}
-    about = [line.text for line in graph.lines if not line.verified and (ids & set(line.ids))]
+    lines = [line for line in graph.lines if not line.verified and (ids & set(line.ids))]
+    about = [line.text for line in lines]
     other = bool(nodes) and name not in nodes[0].names.values()
     alias_note = f"{name}可能是{nodes[0].names['display']}的另一个叫法（未核实）" if other else ""
     return {"heard": row["term"], "cues": row["cues"],
             "is": "；".join([*([alias_note] if alias_note else []), *about])[:300],
-            "wording": "", "verified": False, "status": "candidate", "sources": ["知识图（未核实候选）"]}
+            "wording": "", "verified": False, "status": "candidate",
+            "sources": [STREAM_SOURCE if any(line.stream for line in lines) else "知识图（未核实候选）"]}   # a name the stream wrote is not the crawler's
 
 
 def _graph_lead(graph: Any, row: dict[str, Any], name: str) -> dict[str, Any]:

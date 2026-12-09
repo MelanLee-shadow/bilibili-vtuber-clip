@@ -37,6 +37,15 @@ from __future__ import annotations
 from types import MappingProxyType
 
 
+CLIP_PROFILE_SCHEMA = "clip-profile.v1"
+
+
+INPUT_KINDS = ("full_recording", "approved_window", "external_vod")
+
+
+INTRO_REQUIRED_CODE = "BRANDING_INTRO_REQUIRED_FOR_PROFILE"
+INTRO_FORBIDDEN_CODE = "BRANDING_INTRO_FORBIDDEN_FOR_PROFILE"
+
 # Collection titles and the maintainer account's collection/section IDs, keyed
 # by delivery kind.  The IDs are account-bound (public export: deployer
 # supplied); the title is what the public archive view must display.
@@ -90,3 +99,5 @@ if _CHANNEL_ROUTES is not None:
                   for route, b in _CHANNEL_ROUTES.items()}
 
 
+class ClipProfileError(ValueError):
+    """A declared clip profile is malformed or has no governing rule."""

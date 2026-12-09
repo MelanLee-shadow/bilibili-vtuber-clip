@@ -458,3 +458,79 @@ def test_a_one_attempt_listening_call_refused_by_balance_is_asked_again_after_it
                generate=lost, max_attempts=1, clock=lambda: now[0])[1] == 'dispatch_unknown' and len(asked) == gateway_before + 1
 
 
+def test_a_hybrid_draft_the_model_refused_suspends_the_step_instead_of_stopping_it(tmp_path, monkeypatch):
+    from test_subtitle_hybrid import setup_drafts
+
+    from src.autoslice.manual_lane import step3_evidence, step3_materials
+
+    agents, _seen, _ctx = setup_drafts(tmp_path, monkeypatch)
+    until = __import__('time').time() + 600
+    monkeypatch.setattr(step3_evidence, '_listen_once', lambda _ctx, _label, windows, _models, **_kw: [
+        {'win': w['win'], 'status': 'QUOTA', 'retry_at': until, 'lines': []} for w in windows])
+    with pytest.raises(suspend.StepSuspended) as caught:
+        step3_materials.prepare_hybrid(agents)
+    assert caught.value.cause == pfc.QUOTA and caught.value.not_before == until
+
+
+@pytest.mark.parametrize('blocks, suspended_at', [(2, 0), (2, 1), (1, 1)],
+                         ids=['first block', 'second block', 'second sample of the one block'])
+def test_a_listen_suspended_for_its_window_is_run_again_and_every_usage_is_in_the_resumed_trace_exactly_once(
+        tmp_path, monkeypatch, blocks, suspended_at):
+    """A listen over two blocks (or a second sample) stopped by a rate limit after some of it was heard: the pass is run again by
+    the same trace; what was heard is in the clip's table, and its usage is recorded by the trace that records it, once
+    (listen_obs.claim), so the trace's total is the text calls and the observations' usage, nothing more or less."""
+    import hashlib
+    import time
+
+    from fakes import rules_with
+    from src.autoslice.manual_lane import step3_evidence as si
+    from src.autoslice.manual_lane.subtitle_models import running
+
+    sections = {'blocks': {'cap_s': 5, 'min_s': 1, 'source': 'a test: one cue a block'}}
+    if blocks == 1:       # the name rule asks for a second sample of the one cue
+        sections = {'second_sample': {'rules': {'sample0_empty': True, 'name_candidate': True}}}
+        monkeypatch.setattr(pb._Agent, 'hints', lambda self, ids=None: {'checked_cues': [1], 'hints': [
+            {'id': 1, 'near_names': [{'name': '某某', 'spellings': ['某某']}]}]})
+    rules_with(tmp_path, monkeypatch, listen_obs=sections)
+    calls = []
+
+    def once(ctx, label, windows, models, **_kw):
+        win = windows[0]['win']
+        calls.append(win)
+        if len(calls) == suspended_at + 1:
+            return [{'win': win, 'status': 'QUOTA', 'retry_at': time.time() + 40, 'lines': [], 'error': '429 on attempt 1'}]
+        suffix = hashlib.sha256(models[0]['name'].encode()).hexdigest()[:12]
+        ctx.adapters.remote.files[f'{ctx.remote_dir}/listen/out/audio/{win}.{suffix}.receipt.json'] = (
+            json.dumps({'usage': {'totalTokenCount': 12}}).encode())
+        return [{'win': win, 'status': 'OK', 'lines': [{'start_s': 0.0, 'text': '结果'}]}]
+
+    monkeypatch.setattr(si, '_listen_once', lambda ctx, *a, **k: once(ctx, *a, **k))
+    monkeypatch.setattr(pb, 'upload_listen_tools', lambda *_args: None)
+    answers = listen_answers()
+    two = row('结果')
+    if blocks == 2:
+        answers[0]['tools'][0]['cue_ids'] = [1, 2]
+        two = [*two, {**two[0], 'id': 'd002'}]
+    answers[1]['rows'], answers[2]['rows'] = two, two
+    cpa = AgentCpa([], answers=answers)
+    ctx = context(tmp_path, monkeypatch, cpa)
+    if blocks == 2:
+        for name, text in [('bcut', '原句'), ('jianying', '另一句')]:
+            (ctx.clip_dir / f'asr/{name}.srt').write_text(
+                f'1\n00:00:00,000 --> 00:00:02,000\n{text}\n\n2\n00:00:12,000 --> 00:00:14,000\n{text}\n')
+    with running('subtitles'), pytest.raises(suspend.StepSuspended):
+        step._step3_body(ctx)
+    suspended = trace_of(ctx)
+    assert suspended['total_tokens'] == 10 and not [e for e in suspended['events'] if e['event'] == 'listen_result']   # the plan call only: nothing heard is taken
+    with running('subtitles'):
+        out = step._step3_body(ctx)
+    assert out.ok, (out.reason, out.note)
+    trace = trace_of(ctx)
+    assert trace['listening_calls'] == {'38m': blocks, 'argon': 0} and trace['tool_calls'] == 1 and trace['status'] == 'COMPLETE'
+    recorded = [e for e in trace['events'] if e['event'] == 'listen_result']
+    assert len(recorded) == 2 and not any(e['reused'] for e in recorded)
+    assert sum(e['result']['usage']['totalTokenCount'] for e in recorded) == 24
+    assert trace['total_tokens'] == 3 * 10 + 24                       # three text calls and the two observations, each once
+    tables = [json.loads(p.read_text()) for p in sorted((ctx.clip_dir / 'listen/obs').glob('*.json'))]
+    assert len(tables) == 2 and all(t['usage_recorded'] for t in tables)
+    assert sum(t['result']['usage']['totalTokenCount'] for t in tables) == 24

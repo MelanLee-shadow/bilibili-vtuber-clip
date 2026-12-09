@@ -453,3 +453,5 @@ def _ass_escape_text(text: str) -> str:
     return text.replace("{", "（").replace("}", "）")
 
 
+def _escape_ffmpeg_filter_path(path: Path | str) -> str:
+    return str(path).replace("\\", "\\\\").replace("'", "\\'").replace(":", "\\:")

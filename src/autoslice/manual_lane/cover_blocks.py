@@ -96,14 +96,49 @@ def faces_of(row: Mapping[str, Any]) -> tuple[list[int], list[list[int]], list[l
     return list(host), [list(g) for g in guests], [list(k) for k in keep]
 
 
+def _clamp_canvas(box: object) -> list[int] | None:
+    if not isinstance(box, Sequence) or isinstance(box, (str, bytes)) or len(box) != 4:
+        return None
+    x0, y0, x1, y1 = (max(0, min(1920, int(round(float(box[0]))))), max(0, min(1080, int(round(float(box[1]))))),
+                      max(0, min(1920, int(round(float(box[2]))))), max(0, min(1080, int(round(float(box[3]))))))
+    return [x0, y0, x1, y1] if x1 > x0 and y1 > y0 else None
+
+
+def host_body_boxes(row: Mapping[str, Any], host_face: Sequence[int]) -> tuple[list[int] | None, list[int] | None]:
+    """(host_person, host_head) in cover pixels from already-measured frame data (live_host_blur.region and crop_plan.head_top)."""
+    raw_spec = row.get("spec")
+    spec: Mapping[str, Any] = raw_spec if isinstance(raw_spec, Mapping) else {}
+    raw_blur = spec.get("live_host_blur")
+    blur: Mapping[str, Any] = raw_blur if isinstance(raw_blur, Mapping) else {}
+    person = _clamp_canvas(spec.get("host_person")) or _clamp_canvas(blur.get("region"))
+    if person is not None and _iou(person, host_face) <= 0:
+        person = None
+    head = _clamp_canvas(spec.get("host_head"))
+    head_top = spec.get("host_head_top")
+    raw_cp = row.get("crop_plan")
+    crop_plan: Mapping[str, Any] = raw_cp if isinstance(raw_cp, Mapping) else {}
+    crop = spec.get("crop")
+    if head_top is None and isinstance(crop_plan.get("head_top"), (int, float)) and isinstance(crop, Sequence) and len(crop) == 3 and float(crop[2]) > 0:
+        head_top = max(0, round((float(crop_plan["head_top"]) - float(crop[1])) * 1920 / float(crop[2])))
+    if head is None:
+        if person is not None and person[1] < host_face[1]:
+            top = min(person[1], int(round(head_top))) if isinstance(head_top, (int, float)) else person[1]
+            head = [person[0], max(0, top), person[2], int(host_face[1])]
+        elif isinstance(head_top, (int, float)) and int(round(head_top)) < host_face[1]:
+            head = [int(host_face[0]), max(0, int(round(head_top))), int(host_face[2]), int(host_face[1])]
+    return person, head
+
+
 def block_spec(row: Mapping[str, Any]) -> dict[str, Any] | str:
     """The chosen candidate's spec as the picture the blocks go on, or why it cannot be."""
     found = faces_of(row)
     if isinstance(found, str):
         return found
     host, guests, keep = found
+    person, head = host_body_boxes(row, host)
     spec = {k: v for k, v in row["spec"].items() if k not in ("lines", "layout", "column_rows", "rows", "at")}
-    return {**spec, "face": host, "main_face": host, "keep": keep, "block_guests": [{"name": None, "face": g} for g in guests]}
+    body = {**({"host_person": person} if person is not None else {}), **({"host_head": head} if head is not None else {})}
+    return {**spec, **body, "face": host, "main_face": host, "keep": keep, "block_guests": [{"name": None, "face": g} for g in guests]}
 
 
 def shape_problem(value: Any) -> str:

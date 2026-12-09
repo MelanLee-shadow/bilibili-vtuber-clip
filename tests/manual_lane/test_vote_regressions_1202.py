@@ -19,6 +19,11 @@ def recurring(name):
             row(4, f"再说一次{name}"), row(5, f"{name}刚出场"), row(6, f"{name}已经到了")]
 
 
+def uncounted(rows):
+    """The rows without the two-run agreement count (`runs_same`), to compare wording with a run's own rows."""
+    return [{k: v for k, v in r.items() if k != "runs_same"} for r in rows]
+
+
 def three_with_lead(first, second):
     lead = [row(1, first), row(2, "他们刚才走到了院子"), row(3, "那我们就在这里等着吧")]
     other1 = [row(1, second), row(2, "他们刚才走到了院子"), row(3, "那我们就去门口等着呀")]
@@ -64,8 +69,9 @@ def test_ordinary_typo_still_votes_and_two_runs_do_not_change():
     rows, record = vote.merge(runs)
     assert record["lead"] == 0 and rows[0]["final_text"] == "我们明天去公园玩"
     assert record["applied"]
-    two, record = vote.merge(copy.deepcopy(runs[:2]))
-    assert two == runs[0] and not record["applied"]
+    two, record = vote.merge(copy.deepcopy(runs[:2]))                # two runs: no majority patch, agreement counted
+    assert uncounted(two) == runs[0] and not record["applied"]
+    assert [r["runs_same"] for r in two] == [1, 2, 1]
 
 
 def test_paired_part_cannot_be_partially_mutated():
@@ -104,7 +110,8 @@ def test_name_disagreement_is_held_even_when_the_lead_already_has_the_majority()
     assert record["lead"] == 0 and rows[2]["final_text"] == lead[2]["final_text"]
     assert rows[2]["vote_conflicts"] and not record["applied"]
     two, _record = vote.merge([lead, c])
-    assert two == lead and all("vote_conflicts" not in r for r in two)
+    assert uncounted(two) == lead and all("vote_conflicts" not in r for r in two)
+    assert two[2]["runs_same"] == 1                                   # the two runs differ on the name: not settled by count
 
 
 def test_name_repeated_by_other_majority_patches_is_also_protected():

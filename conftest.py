@@ -177,6 +177,20 @@ def _never_production_runtime():
         yield
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _no_production_private_title_cover(tmp_path_factory):
+    """题封私有素材（封面字体绑定、沙按钮表情清单）不读生产目录。
+
+    两者都在 title_cover_private.private_root() 之下；生产根 /opt/bilive/private 只有 root 能读，
+    测试在别的用户下一碰就是 PermissionError（OCI3 CI 上 18 个 error，2010-05-21）。这里把根指到
+    一个不存在的临时目录：等于“主机上没装这些可选素材”；需要它们的测试自己 setenv 具体文件。
+    会话级：模块级、会话级的夹具也在它之后才跑（函数级的 monkeypatch 来不及）。
+    """
+    from src.autoslice import title_cover_private
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(title_cover_private.ROOT_ENV, str(tmp_path_factory.getbasetemp() / "no-private-title-cover"))
+        yield
 
 
 def _absent_default_base() -> str:
@@ -199,7 +213,7 @@ os.environ["AUTOSLICE_DEFAULT_BASE"] = _absent_default_base()
 
 
 # ---- The lane's host paths in tests (brief I, 2010-06-09) -------------------------------------------------------------
-# Incident: on 12-05 OCI3's CI candidate tree wrote <the media host's production work root>/speaker-v8/clip-chunks (the production work
+# Incident: on 12-05 OCI3's CI candidate tree wrote /home/user/manual-work/speaker-v8/clip-chunks (the production work
 # root): tests/manual_lane/test_redo_recut_subtitles.py runs speaker_v8_run.sh through a real LocalRemote in the workdir
 # layout().speaker_v8_root names, and layout() read the profile's production paths.  The relation (one definition,
 # here): in a test process every host path the lane's layout() yields -- work_root and what derives from it
@@ -216,7 +230,7 @@ _LANE_SPEAKER_KEYS = {"CODE_DIR": "", "PYTHON": "venv/bin/python", "MODEL": "mod
 # temporary root (tests/title_skill_pin.py: the one definition; none = a tree that pins nothing keeps the profile's own).
 if str(ROOT / "tests") not in sys.path:
     sys.path.insert(0, str(ROOT / "tests"))
-import title_skill_pin  # noqa: E402
+import title_skill_pin
 
 _TITLE_SKILL_VAR = "MANUAL_LANE_COVER_SKILL_SCRIPTS"
 
@@ -477,7 +491,7 @@ def _restore_process_scoped_evaluator_env():
             os.environ[name] = value
 
 
-from src.autoslice import llm_client as _llm_client  # noqa: E402  (after the environment above is set)
+from src.autoslice import llm_client as _llm_client
 
 # conftest.py is executed a second time by tests/test_pytest_arg_grouping.py (to reach _grouped_by_directory);
 # take the real channel through `.real` so the second run does not record the first guard as the real one
@@ -517,28 +531,3 @@ def _never_real_agy(monkeypatch, _agy_stub_dir):
     monkeypatch.setenv("MANUAL_LANE_AGY_FIRST", "0")
     monkeypatch.setenv("MANUAL_LANE_AGY_BIN", str(_agy_stub_dir / "agy"))
     monkeypatch.setenv("MANUAL_LANE_AGY_STATE_DIR", str(_agy_stub_dir / "state"))
-
-
-# ---- tests that cannot hold in the public tree (tests/public_expected_failures.txt) ----------------------------
-def _public_expected_failures():
-    from pathlib import Path as _Path
-
-    path = _Path(__file__).resolve().parent / "tests" / "public_expected_failures.txt"
-    rows = []
-    if path.is_file():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.strip() and not line.startswith("#") and "|" in line:
-                prefix, reason = (part.strip() for part in line.split("|", 1))
-                rows.append((prefix, reason))
-    return rows
-
-
-def pytest_collection_modifyitems(config, items):
-    import pytest as _pytest
-
-    rows = _public_expected_failures()
-    for item in items:
-        for prefix, reason in rows:
-            if item.nodeid.startswith(prefix):
-                item.add_marker(_pytest.mark.xfail(reason=reason, strict=False))
-                break

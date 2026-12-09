@@ -23,6 +23,7 @@ import stat
 import struct
 import sys
 import time
+from typing import Callable
 
 from src.autoslice.base_default import default_base
 from src.autoslice.batch_items import ItemBatch
@@ -43,7 +44,9 @@ MEDIA = frozenset({
     ".wav", ".mp3", ".m4a", ".flac", ".aac", ".ogg", ".opus", ".pcm",
     ".f32le", ".s16le", ".raw", ".png", ".jpg", ".jpeg", ".webp", ".gif",
 })
+TEXT = frozenset({".json", ".jsonl", ".md", ".txt", ".srt", ".ass", ".lrc", ".xml", ".csv", ".yaml", ".yml"})
 MEDIA_ROLES = frozenset({"video", "audio", "cover", "cover_title_mask", "cover_pre_overlay", "cover_route_background"})
+TERMINAL = frozenset({"published", "covered_by_publication", "candidate_rejected", "rejected", "abandoned", "superseded", "blocked", "failed"})
 ACTIVE = frozenset({"running", "processing", "in_progress", "producing", "rendering"})
 RECORDING = re.compile(r"\d+_\d{8}-\d{2}-\d{2}-\d{2}\.(mp4|flv|mkv|ts|m4s)$", re.I)
 BY_CID = frozenset({"out", "delivery", "manual-work"})  # <date>/<cid> workspaces; a lane work root's date dirs hold clips whose state is <root>/lane/task/state
@@ -96,6 +99,15 @@ def under(path: Path, parent: Path) -> bool:
     # predicate is hot for every media × live-path/publication/group lookup.
     return (not path.is_absolute() if not parent.parts else
             path.parts[:len(parent.parts)] == parent.parts)
+
+
+def terminal_candidates(state: dict) -> dict[str, str]:
+    result = {}
+    for key in ("talk_superseded_attempts", "song_superseded_attempts", "picks", "songs"):
+        for row in state.get(key, []) if isinstance(state.get(key), list) else []:
+            if isinstance(row, dict) and row.get("status") in TERMINAL and (cid := str(row.get("candidate_id") or row.get("cid") or "")):
+                result[cid] = str(row["status"])
+    return result
 
 
 def _authority_path(row: dict) -> Path | None:
@@ -883,6 +895,26 @@ def apply_plan(plan: dict) -> dict:
             "alert_below_10gib": free_after < 10 * GIB}
 
 
+def request_terminal_gc(base: Path, state: dict, *, before: dict | None = None,
+                        log: Callable[[str], None] = print) -> None:
+    """Normal producer/runner hook; a missing policy leaves existing runs alone."""
+    try:
+        changed = {cid for cid, status in terminal_candidates(state).items()
+                   if terminal_candidates(before if isinstance(before, dict) else {}).get(cid) != status}
+        if not changed or not (base / "runtime-gc.json").is_file():
+            return
+        policy = read_json(base / "runtime-gc.json")
+        # Never enabled by the installer; apply needs its own user authorization.
+        if policy.get("apply_enabled") is not True:  # the registry/closure walk (11-16 s) would buy only a log line
+            log("RUNTIME_GC_TERMINAL " + json.dumps({"status": "DRY_RUN_SKIPPED", "candidate_ids": sorted(changed)}))
+            return
+        plan = collect(base, home=Path(policy.get("home", "/home/user")),
+                       preserve=set(policy.get("preserve", [])), candidate_ids=changed)
+        log("RUNTIME_GC_TERMINAL " + json.dumps(apply_plan(plan), ensure_ascii=False))
+    except Exception as exc:
+        log(f"RUNTIME_GC_TERMINAL_DEFERRED {type(exc).__name__}: {exc}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", type=Path, default=Path(default_base()))
@@ -933,3 +965,5 @@ def main(argv: list[str] | None = None) -> int:
     return 0 if result["status"] in {"DRY_RUN", "APPLIED"} else 1
 
 
+if __name__ == "__main__":
+    raise SystemExit(main())

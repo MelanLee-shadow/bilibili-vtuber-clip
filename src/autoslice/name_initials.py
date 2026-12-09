@@ -20,4 +20,4 @@ Owner 2010-05-22, after the lane and the crawler both failed to place 「香蕉�
 
 from __future__ import annotations
 
-from .text.name_initials import letters as letters, signs as signs, written as written, listed as listed  # noqa: F401
+from .text.name_initials import PASSAGE_CHARS as PASSAGE_CHARS, letters as letters, signs as signs, same_letters as same_letters, written as written, passage as passage, listed as listed  # noqa: F401

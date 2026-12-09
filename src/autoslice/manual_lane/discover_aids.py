@@ -21,11 +21,8 @@ import re
 from collections.abc import Sequence
 
 from src.autoslice.text.acoustic_pinyin import text_pinyin_tokens
-from src.autoslice.profile.channel_profile import load_channel_profile
-from src.autoslice.knowledge.combined_knowledge_graph import load_layers
 
 from . import graph_context, mishearing
-from .layout import REPO_ROOT
 
 HEAD = ("读这份字幕和弹幕时可以参考（字幕是机器转写，人名常被写成同音字；下面只用来读懂在说谁，不改字幕，"
         "每条都要按上下文判断，不是替换规则）：")
@@ -68,10 +65,11 @@ def same_sound(transcript: str, names: Sequence[str]) -> dict[str, list[str]]:
 
 def reading_aids(transcript: str, danmaku: Sequence[str]) -> str | None:
     """The block for the selection prompt, or None when the channel's assets have nothing to say about this recording."""
-    graph = load_layers([graph_context.SHARED_ROOT, load_channel_profile(REPO_ROOT).asset_root])
+    loaded = graph_context.load_repo()
     text = "\n".join([transcript, *danmaku])
-    people = [n for n in graph.nodes.values() if n.kind == "person" and n.status == "accepted"
-              and any(_written(surface, text) for surface in n.surfaces())]
+    people = ([n for n in loaded.graph.nodes.values() if n.kind == "person" and n.status == "accepted"
+               and any(_written(surface, text) for surface in n.surfaces())]
+              if loaded.graph is not None else [])
     other_names = {s.casefold() for n in people for s in n.surfaces() if s != n.names["display"]}
     lines = []
     for node in people:
