@@ -48,7 +48,7 @@ from src.autoslice.selection_scorecard import (
 )
 from src.autoslice.talk_quota_authority import resolve_quota_grant
 
-from . import core_draws, discover_aids, discover_beats, discover_voices
+from . import core_draws, discover_aids, discover_beats, discover_overlap, discover_voices
 from .discover_media import DiscoverError, Prepared, is_date, write_json
 from .gates import CLIP_MAX_SECONDS
 from .lane_rules import rules
@@ -548,8 +548,8 @@ def _with_lead_in(entry: Mapping[str, Any]) -> Mapping[str, Any]:
                 topic_why=entry.get("topic_why") or str(entry["lead_in"][0].get("hook", "")))
 
 
-def _overlaps(entry: Mapping[str, Any], taken: Sequence[tuple[str, int, int]]) -> bool:
-    return any(name == n and start < e and s < end for name, start, end in _spans(entry) for n, s, e in taken)
+def _overlaps(entry: Mapping[str, Any], taken: Sequence[tuple[str, int, int]], *, exempt: bool = False) -> bool:
+    return discover_overlap.overlaps_taken(entry, _spans(entry), taken, exempt_min_duration=exempt)
 
 
 def _fold_topics(marked: list[Mapping[str, Any]], ranked: list[Mapping[str, Any]], reject: Callable[..., None],
@@ -724,7 +724,7 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
 
     # a built clip joined from several candidates (`covers`) holds every one of them: none is seated again
     done = {str(b["cid"]) for b in built} | {str(c["cid"]) for b in built for c in b.get("covers", [])}
-    taken = [(str(c["segment"]), int(c["start_ms"]), int(c["end_ms"])) for b in built for c in b.get("covers") or [b]]
+    taken = list(built_spans := [(str(c["segment"]), int(c["start_ms"]), int(c["end_ms"])) for b in built for c in b.get("covers") or [b]])
     per_segment = Counter(str(b["segment"]) for b in live)
     seated: list[dict[str, Any]] = []
     # The owner's marks first (2010-05-15 弹幕里标记的那一段，流水线要自己切出来): the marked candidate is made whatever its score,
@@ -734,7 +734,7 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
                     key=_rank)
     _fold_topics(marked, ranked, reject, unleading)
     for entry in marked:
-        if _overlaps(entry, taken):
+        if _overlaps(entry, taken, exempt=True):
             reject(entry, OWNER_MARK_ALREADY_BUILT, "a built or seated clip of the same recording already covers the mark")
         elif entry.get("kind") != "talk":
             reject(entry, OWNER_MARK_NOT_TALK, f"kind={entry.get('kind')}: marked, but the song lane is not discover's")
@@ -749,7 +749,7 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
     for entry in seated_cut:
         ranked.remove(entry)
     for entry in [e for e in seated_cut if not core_draws.takes_seat(e)]:
-        if _overlaps(entry, taken):
+        if _overlaps(entry, taken, exempt=True):
             reject(entry, OVERLAPS_SEATED, "overlaps a seated or built candidate of the same recording")
         else:
             seated.append(dict(entry, seat_reason=MUST_CUT, must_cut=core_draws.must_cut(entry)))
@@ -757,7 +757,7 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
     owner_seats = len(seated)                       # marks and seat-free must-cut draws take no seat of the day's quota
     policy["must_cut"] = owner_seats - policy["owner_marked"]
     for entry in [e for e in seated_cut if core_draws.takes_seat(e)]:      # already in rank order: content points first
-        if _overlaps(entry, taken):
+        if _overlaps(entry, taken, exempt=True):
             reject(entry, OVERLAPS_SEATED, "overlaps a seated or built candidate of the same recording")
         elif len(seated) - owner_seats >= slots:
             reject(entry, QUOTA_FULL, f"must-cut {core_draws.must_cut(entry)} takes a seat: {grant.cap} seats on {date} "
@@ -796,4 +796,4 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
             seat(entry)
         else:
             reject(entry, EXTRA_SEAT_BELOW_SCORE, f"seat {len(live) + len(seated) - owner_seats + 1} needs score >= {grant.extra_slot_min_score}")
-    return Seating(seated=seated, rejected=rejected, policy=policy)
+    return Seating(seated=discover_overlap.attach_seat_bounds(seated, built_spans, _spans), rejected=rejected, policy=policy)

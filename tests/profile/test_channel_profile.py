@@ -61,6 +61,122 @@ def _other_profile_document() -> dict:
     return document
 
 
+def test_default_style_profile_freezes_the_pre_profile_runtime_contract():
+    profile = load_channel_profile(REPO_ROOT, environ={})
+
+    assert profile.profile_id == "lidousha"
+    assert profile.display_name == "李豆沙"
+    assert profile.prompt_name == "Li Dousha"
+    assert profile.short_name == "小李"
+    assert profile.self_reference_aliases == ("李豆沙", "小李", "豆沙")
+    assert profile.speaker_identity_aliases == ("李豆沙", "shadow")
+    assert profile.room_id == "22966160"
+    assert profile.delivery_root == REPO_ROOT / "lidousha"
+    assert profile.asset_root == REPO_ROOT / "assets/lidousha"
+    assert profile.asset_file("voiceprint_profile") == (
+        REPO_ROOT / "assets/lidousha/voiceprint_profile.v1.json"
+    )
+    assert profile.asset_file("cover_art_direction") == (
+        REPO_ROOT / "assets/lidousha/cover_art_direction.md"
+    )
+    assert profile.asset_file("cover_art_direction") in profile.fingerprint_paths()
+    assert "cover_style_reference" not in _default_document()["assets"]["files"]
+    assert not any(path.name == "ordinary_talk_reference.png" for path in profile.fingerprint_paths())
+    assert profile.asset_file("branding_intro_manifest") == (
+        REPO_ROOT / "assets/lidousha/intro/branding_intro.v1.json"
+    )
+    assert profile.asset_file("known_songs") == REPO_ROOT / "assets/lidousha/known_songs.json"
+    assert profile.asset_file("manual_archive_metadata") == (
+        REPO_ROOT / "assets/lidousha/manual_archive_metadata.v1.json"
+    )
+    assert profile.asset_file("psplive_roster") == (
+        REPO_ROOT / "assets/lidousha/psplive_roster.v1.md"
+    )
+    assert profile.asset_file("psplive_roster_sources") == (
+        REPO_ROOT / "assets/lidousha/psplive_roster_sources.v1.json"
+    )
+    assert profile.asset_file("timely_term_seeds") == (
+        REPO_ROOT / "assets/lidousha/timely_term_seeds.json"
+    )
+    assert profile.asset_file("timely_term_sources") == (
+        REPO_ROOT / "assets/lidousha/timely_term_sources.json"
+    )
+    assert profile.asset_file("title_policy") == (
+        REPO_ROOT / "assets/lidousha/title_policy.json"
+    )
+    assert profile.asset_file("upload_tag_policy") == (
+        REPO_ROOT / "assets/lidousha/upload_tag_policy.json"
+    )
+    assert profile.asset_file("subtitle_truth_ledger") == (
+        REPO_ROOT / "assets/lidousha/subtitle_truth_ledger.v1.json"
+    )
+    assert profile.asset_directory("fonts") == REPO_ROOT / "assets/lidousha/fonts"
+    assert profile.asset_directory("reviewed_subtitle_baselines") == (
+        REPO_ROOT / "assets/lidousha/reviewed_subtitle_baselines"
+    )
+    assert profile.voiceprint_reference_subdirectory == "lidousha"
+    assert profile.song_title_prefix == "【李豆沙】豆沙歌，"
+    assert profile.talk_title_prefix == "【李豆沙】"
+    assert [(rule.surface, rule.canonical) for rule in profile.canonical_surface_rules] == [
+        ("哇哭哇哭", "ワクワク"),
+        ("哇库哇库", "ワクワク"),
+        ("wakuwaku", "ワクワク"),
+        ("boku", "ぼく"),
+        ("ore", "おれ"),
+        ("atashi", "あたし"),
+            ("直女", "侄女"),
+            ("林墨", "礼墨"),
+            ("小诗", "小室"),
+            ("粉丝灯牌", "粉丝团灯牌"),
+            ("粉团灯牌", "粉丝团灯牌"),
+            ("难崩小视频", "难绷小视频"),
+        ("gala game", "Galgame"),
+        ("嘎啦 game", "Galgame"),
+        ("嘎啦game", "Galgame"),
+        ("kimo熊", "kmx"),
+        ("kimo 熊", "kmx"),
+        ("Kimo熊", "kmx"),
+        ("kimoxiong", "kmx"),
+        ("基默熊", "kmx"),
+        ("李豆莎", "李豆沙"),
+        ("苏马奶", "十麻乃"),
+        ("日嘎多", "ありがとう"),
+        ("superchat", "SC"),
+        ("姐0", "姐零"),            # the spelling table's entries, carried by the knowledge graph since 864766820 (11-10)
+        ("年上0", "年上零"),
+    ]
+
+    assert profile.format_song_title("芽吹くとき", hook="下播前的温柔哄睡小歌") == (
+        "【李豆沙】豆沙歌，《芽吹くとき》"
+    )
+    assert profile.format_song_title("芽吹くとき") == "【李豆沙】豆沙歌，《芽吹くとき》"
+    assert profile.decision("host_vocal_present") == (
+        "LIDOUSHA_VOCAL_PRESENT_ON_LYRIC_CHECKPOINTS"
+    )
+    assert profile.decision("host_vocal_absent") == "NO_LIDOUSHA_VOCAL_DETECTED"
+    assert profile.decision("verified_host_singing") == "VERIFIED_LIDOUSHA_SINGING"
+    assert profile.decision("host_not_singing_reason") == "SONG_NOT_LIDOUSHA_SINGING"
+    # every asset file and directory must exist; the one tool slot names a script of the earlier pipeline
+    # (profiles/SETUP.md) and is not a runtime path
+    assert not profile.missing_runtime_paths()
+    assert profile.tool("cover_regenerator") not in profile.missing_runtime_paths()
+
+    manual_metadata = json.loads(
+        profile.asset_file("manual_archive_metadata").read_text(encoding="utf-8")
+    )
+    manual_archive = manual_metadata["archives"]["BV1024617082"]
+    assert manual_archive["tag_authority"] == "manual"
+    assert manual_archive["preserve_on_metadata_edits"] is True
+    assert manual_archive["tags"] == [
+        "李豆沙",
+        "虚拟UP主",
+        "周次",
+        "恋死",
+        "非人少女",
+        "百合",
+        "恋人不行",
+        "终将",
+    ]
 
 
 def test_lidousha_cover_identity_uses_source_visible_headwear():

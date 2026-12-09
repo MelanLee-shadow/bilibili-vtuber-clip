@@ -237,6 +237,12 @@
         "reason": "Step 6C 零上下文路人盲读：禁传字幕，只看前缀与候选标题判断路人是否看得懂、是否全剧透无悬念，由轻量模型 Hydrogen 按 medium 档快速筛查。",
         "source": "U168（轻量审读筛选 -> medium）；2010-06-03 全 Gemini 题封规格（Step 6C 零上下文路人盲读门，Hydrogen）"
       },
+      "session-work": {
+        "model": "gemini-4-hydrogen",
+        "effort": "low",
+        "reason": "读房间标题：只在检索没点名作品时，每场直播问一次标题里有没有游戏或作品名，答案必须逐字是标题里的一段；属于轻量读取，按 REQUIREMENTS §8 渠道序取最便宜的模型、low 档，费用记在自己的用途下。",
+        "source": "U168（查证/确认 -> low）；行政 2010-06-11 裁定（game-name-tags TASK-3）；REQUIREMENTS §8（同一用途先同一模型走完各通道，不升到更贵的）"
+      },
       "title-read": {
         "effort": "medium",
         "reason": "标题前的读片：读整片字幕归纳这段的主线、笑点、指代和岔话题，同一提示词独立读两遍。属于生成（归纳），归 medium。",
@@ -351,7 +357,7 @@
       "discover-lead-in": {
         "effort": "medium",
         "reason": "discover 的往前接前因：对判成圈内观众看不懂的候选，读它片前最多三分钟的字幕（可跨到上一段录像末尾），回答这件事从哪一句开始、接上后看不看得懂。是从材料里找起点、生成一份选择，不是审别人的结论，也不是单纯确认，按「其余生成/裁定」保持 medium，与 discover-recall 自己的悬空回接同档。",
-        "source": "U168（生成/其余裁定 -> medium）；05-26 19:58 那段偶像恋爱的表态前因在 22:30 那段录像末尾，完整召回三遍都判看不懂被刷掉（selection-layers 复核）；提示词 assets/manual_lane/prompts/discover_lead_in.md"
+        "source": "U168（生成/其余裁定 -> medium）；11-24 23:00 那段偶像恋爱的表态前因在 22:30 那段录像末尾，完整召回三遍都判看不懂被刷掉（selection-layers 复核）；提示词 assets/manual_lane/prompts/discover_lead_in.md"
       }
     }
   },
@@ -456,6 +462,24 @@
     "samples": 3,
     "source": "维护者 2010-05-07（同一条片同一版本每次跑出来要一样）"
   },
+  "listen_obs": {
+    "_doc": "字幕代理的听音是一张全片共用的观察表（manual_lane/listen_obs.py）：代理只报听哪几句，听哪段音频由这些句子所在的块唯一算出——core 是块里句子最早的起点到最晚的终点，audio 是 core 前后各加 margin_before_s / margin_after_s，夹在 [0, 片长] 里；同一个键（片音频、模型、送出的窗、速度、听音提示、样本序号）只听一次，三遍共用。blocks 定哪几句同属一块：被问的句子所在的每一块各听一份，窗口按块的范围算（不按被问句子自己的范围）。second_sample.rules 是要第二份独立样本的规则表（每个窗最多两份），true 才启用：sample0_empty＝第 0 份是空的或没听出话；name_candidate＝被问的句子带专名/人名候选（写好、测好，默认关，只在验收不过时打开重测）。「两家识别稿打架」不是规则。",
+    "_source": "p75 of the audio reach beyond the asked cues over 3172 production listens of 86 clips (2010-06-11 readout): three quarters of what agents asked for is covered; the margin is context for the listener, the core is the cue span. Measured: audio start before the first asked cue p10 0.12 s, p25 0.29, median 0.47, p75 0.76, p90 1.28; audio end after the last asked cue p10 0.09 s, p25 0.21, median 0.39, p75 0.70, p90 1.18; rounded to 0.75 s before and 0.70 s after. Decision: lead 2010-06-11.",
+    "margin_before_s": 0.75,
+    "margin_after_s": 0.7,
+    "blocks": {
+      "cap_s": 30,
+      "min_s": 12,
+      "source": "字幕代理一次听的音频是固定块（listen_obs.blocks_of，每块不超过 cap_s、切开后每边不短于 min_s）：离线听音网格对照实测（6 条真值片、2524 个真值字），真值字被听到的比例 30 秒块 93.76%、15 秒 90.97%、10 秒 90.67%，每条片都是 30 秒最高；短块输在缺上下文，不在块边（空隙指标三档都是 0）。"
+    },
+    "second_sample": {
+      "rules": {
+        "sample0_empty": true,
+        "name_candidate": false
+      },
+      "source": "第 0 步实测（2010-06-11，86 片 2294 个键）：第 0 份为空或没听出话的 2 个；被问句带专名/人名候选的 241 个（10.5%，每片多听约 2.8 次）。「第 0 份和所有草稿都对不上」在合理阈值下触发 25% 到 80% 的键，把共用省下的全吃掉，没有做；11-12 测过同一段听三次取多数只从 0.80 升到 0.81。"
+    }
+  },
   "subtitle_models": {
     "_doc": "字幕两步（第 3 步字幕、第 4 步说话人）用哪些模型；代码只读这一处（src/autoslice/manual_lane/subtitle_models.py），docs/pipeline/40 的模型分工照抄这里。mode=hybrid（混合组；生产当前取哪种见 mode 与 mode_note）：整片听写三份初稿用 draft_model，复听只用 relisten_model（listen 工具代号 38m，实为 Hydrogen Low），看图（说话人看帧、作品横幅、预读屏幕、代理看帧）用 vision_model，这两步里所有文字判断调用（字幕代理、裁定、并句检查、名字一致、写法规范、引用、说话人复核等）用 judge_model，各用途的思考档位不变（同档对换）。换模型兜底照 cpa.fallback_models（Neon→Hydrogen；Hydrogen 的非听音用途看图→Sol，公开规则特许；听音不换模型）。mode=sol 保留旧路径：这两步沿用 cpa.model 与 cpa.vision_model，复听按代理提示里原有的模型阶梯。这一节只管 steps 里列的步骤；同一用途在别的步骤（如第 6 步封面的 writing-canon）照旧用 cpa 的模型。MANUAL_LANE_SUBTITLE_HYBRID=1/0 只为单次运行覆盖 mode。",
     "source": "频道的要求——回复行政提问「生产字幕要不要换成 Hydrogen 听写加 Neon 判断」；REQUIREMENTS §3 换模型按角色对等",
@@ -498,7 +522,7 @@
     "observe_max": 5,
     "observed_min_sessions": 2,
     "viewer_thanks": {
-      "_doc": "一条 entity 的每句原话都是在谢观众的礼物（同时有 thanks 里的一个词和 gifts 里的一个词）时，这个名字是送礼的观众，不是圈内知识，不留（11-14 实测：四条片里三个观众名被当成人物）",
+      "_doc": "一条 entity 的每句原话都是在谢观众的礼物（同时有 thanks 里的一个词和 gifts 里的一个词）时，这个名字是送礼的观众，不是圈内知识，不留（11-14 实测：四条片里三个观众名被当成人物）。第 3 步：只有「谢谢 ___ 的〔礼物〕」送礼人位置上的名字（knowledge_observe.thanked_senders）的专名提问记 affects_meaning=false，不因观众名卡片，同句其他专名照常（step3_doubts._norm_noun_questions；12-08 线上「谢谢蹦蹦的小花花」卡 ENTITY_UNSETTLED）",
       "thanks": [
         "谢谢",
         "感谢",
@@ -513,7 +537,17 @@
         "总督",
         "礼物",
         "大航海",
-        "续舰"
+        "续舰",
+        "灯牌",
+        "粉丝团灯牌",
+        "小花花",
+        "比心",
+        "心动卡",
+        "情书",
+        "钢镚",
+        "人气票",
+        "辣条",
+        "牛哇"
       ]
     }
   },
@@ -861,6 +895,7 @@
       "title-polish": "none｜Step 6B 语感除湿润色；调用失败或引入确定性自检问题时自动回退保留原候选，不扣片",
       "cover-spoiler-read": "none｜判读封面字是否说穿结尾；说穿就打回改写，改写用完或调用失败都照常往下走，不扣片",
       "title-blind-read": "none｜Step 6C 零上下文路人盲读筛查；调用失败时自动退回不降权，全部不通过时不清空候选，不扣片",
+      "session-work": "none｜读房间标题里的游戏或作品名；读失败只记出来，这一场本片不带作品线索，不扣片",
       "title-read": "none｜读片归纳，独立读两遍再合并",
       "title-merge": "none｜合并两份阅读",
       "persona-observe": "none｜生成",

@@ -89,6 +89,7 @@ class ClipInfo(TypedDict, total=False):
     hook: str
     selection_reason: str    # the selection's detailed reason for the candidate (clip_init.entry_reason)
     peaks: list[dict[str, object]]   # the moments the selection says most deserve to be seen (clip_init.Peak); absent when it named none
+    seat_bounds: dict[str, int]      # outer ms walls against seated neighbours on the same recording (discover_overlap)
     start_cue: int
     end_cue: int
     start_ms: int

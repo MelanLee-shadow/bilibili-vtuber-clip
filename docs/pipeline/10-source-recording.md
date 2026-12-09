@@ -34,14 +34,9 @@ launchd/报告仍写 `free` 就把退役主机当成当前生产面。监控默�
 
 - free 上的该录制栈仅使用官方 BililiveRecorder/录播姬
   `ghcr.io/bililiverecorder/bililiverecorder:2.18.0`，部署锁定镜像 digest。
-  `bilive_record` 仅保留为旧脚本的工具容器，里面不得启动 `blrec`。
-  旧 `/etc/cron.d/bilive-live-watchdog` 必须不存在；否则它会绕过 compose，
-  重新在工具容器中启动第二套录制器。
 - 仓库配置权威为
   `ops/recording/bililive_recorder.config.v3.json` 和
-  `ops/recording/docker-compose.bililive-recorder.yml`。旧
-  `ops/blrec-patches/`、`ops/recording/blrec_live_watchdog.py` 只作事故回溯/
-  回滚材料，不再是生产启动或恢复权威。
+  `ops/recording/docker-compose.bililive-recorder.yml`。
 - 画质顺序固定为
   `avc10000 → avc400 → avc250`。即首发默认先要 AVC 原画，再要 AVC
   1080P 蓝光，最后才降到 720P。HEVC 在取得真实 codec-12 FLV 并通过当前
@@ -220,40 +215,8 @@ launchd/报告仍写 `free` 就把退役主机当成当前生产面。监控默�
 
 ## 源健康与恢复
 
-- CloudDrive 恢复事件若在本地 reports 树写入
-  `clouddrive-source-recovery-*/HOLD.json`，watchdog 的普通模式和 `--probe-only`
-  必须在 runner、`findmnt`、目录 `ls`、Docker 或 FUSE connection 操作之前消费它。
-  只接受当前 uid、0600、regular/no-symlink 且 schema 为
-  `clouddrive-source-recovery-hold.v1` 的 JSON；`ACTIVE_MAINTENANCE_HOLD` 还必须
-  明确 `restoration_required=true`。合法 active hold、损坏 JSON、危险类型/权限或
-  hold 检查器异常均以 `EX_TEMPFAIL=75` fail-closed，且不得产生 repair、alert、
-  cooldown、容器或状态副作用。`RELEASED` hold 不阻断。record-health cron 使用
-  `watchdog --probe-only && record_health_audit.py`，因此 rc75 同时阻止后半段继续
-  触碰挂起 provider；解除 hold 必须由恢复流程在真实 provider 目录与 host/容器
-  FUSE 探针全绿后显式完成，不能由容器 running 或根 mount 存在自动推断。
-- `bilive_record`、`bililive_adapter`、`bililive_recorder` 固定使用
-  `restart: on-failure:5`，不得用 `always`/`unless-stopped` 在 Docker daemon
-  重启时抢在 CloudDrive 前启动。宿主
-  `bilive-recording-consumers.service` 在开机时运行 watchdog；只有真实 CloudFS
-  挂载通过后才 `docker compose up --force-recreate`；该 unit 以
-  `PartOf=docker.service` 跟随显式 Docker service restart，并逐容器用
-  `stat -f` 验证 `/app/Videos`、`/adapter/Videos`、`/rec/Videos` 都是 FUSE。
-- 挂载失败时顺序固定为：先停三个消费者 → 从宿主 PID 1 的 `mountinfo` 唯一解析
-  该 exact CloudFS mount 对应的 FUSE device minor → 停止 `clouddrive2`，解除其 `rshared`
-  mount peer → 写对应 `/sys/fs/fuse/connections/<minor>/abort` → lazy-unmount → 将未挂载目录中的系统盘残件
-  移动到 `/opt/bilive/mount-fallback-quarantine/` 保留 → 启动 `clouddrive2` → 等真实
-  CloudFS → recreate 三个消费者 → 逐容器验证。mountinfo 多义、source/fstype 不符或
-  connection 路径不安全时 fail closed；不得枚举或批量 abort 其他 FUSE connection。
-  detach 后 mountpoint 本身随旧 endpoint 消失表示没有系统盘 fallback 可搬运，是合法空状态；
-  随后必须用独立的 CloudDrive2 compose 配置、固定本地镜像、
-  `--pull never --no-build --no-deps --force-recreate` 只重建 `clouddrive2`；不得误用消费者
-  `/opt/bilive/compose.yml`，也不得 `start/restart` 复用旧容器的 rshared mount peer。
-  该步骤用于清理 userspace 重启后仍占据 PID 1 namespace、并导致 CloudDrive 持续报告
-  `mount syscall failed in PID 1 namespace` 的旧 endpoint。不得删除残件，也不得在 ext4
-  目录上继续录制。`bilive-record-health` cron 也须先通过同一 `--probe-only` 门，避免
-  健康报告反过来制造非空挂载点；随后只读
-  `record_health_audit.py --lookback-hours 96` 对 status/state freshness、服务/
-  错误及 OPEN/CLOSED 与 finalized/source-disposition unresolved inventory fail-closed。
+- 录制健康检查通过只读 `record_health_audit.py` 核对本地 `status.json`/`adapter-state.json`、
+  `OPEN`/`CLOSED` 与 `finalized`/source-disposition 状态；本地录制不依赖外部 FUSE 挂载探针。
 - **CloudFS 写缓存可读 ≠ 云端已持久化。** 录播姬直写 FUSE，字节先落
   clouddrive2 本地写缓存；若上传全部 Fatal（etag/md5 不一致、分片 URL 失效），
   FUSE 视图仍展示文件、选片照常通过，但缓存一丢（如容器重启）字节即蒸发。
@@ -264,7 +227,7 @@ launchd/报告仍写 `free` 就把退役主机当成当前生产面。监控默�
   `reports/ALERT_UPLOAD_FATAL.txt`（NEEDS HUMAN）。抢救副本是止损证据；
   重新入云仍是人工决策。
 - producer 源缺失语义（`producer_media._absent_source_media_error`）：挂载根
-  不可读 → `SOURCE_RECORDING_ROOT_UNAVAILABLE`（基础设施等待，watchdog 修复
+  不可读 → `SOURCE_RECORDING_ROOT_UNAVAILABLE`（基础设施等待，归档可读恢复
   后按 timer 重试）；挂载健康但源文件消失 → `SOURCE_MEDIA_MISSING`（终态
   `candidate_rejected/source_media_missing`，不自动复跑，复活只走 sanctioned
   `scripts/revive_rejected_candidates.py`）。sanctioned revival 必须写入与最新
@@ -330,18 +293,7 @@ launchd/报告仍写 `free` 就把退役主机当成当前生产面。监控默�
   CloudFS host/container mount 都为绿时才能重启 `bililive_adapter`；安装后的任一
   deploy 失败必须原子恢复 preimage 并在同样安全门下重启，无法证明时保留
   `DISABLED` 与 deploy guard。
-- 若 watchdog、upload sentinel、uploader 与 adapter 四个 external payload 都与已切换 repo、各自
-  backup preimage 的 regular/non-symlink、字节及安装 mode 完全相等，部署走 no-external-change
-  路径：只读重验 adapter host/container SHA、容器 running/healthy、command/bind mount 与 host/container
-  CloudFS，并要求 status regular/non-symlink、fresh 且 `streaming`/`recording`/`finalizing` 都是 bool；
-  `service_reachable` 可为 true/false、`error` 必须存在且只能为 null/string。八条 managed cron command family 也必须各恰
-  一条且整行精确等于 canonical；缺失、重复、stale 或 legacy 行均退回 strict。该 repo-only zero-touch 路径只可
-  `crontab -l`，不调用 `install_atomic`、`crontab -`、restart 或 recorder state 写入，因此 live recording 可继续；
-  结束前必须重跑同一只读 closure，否则 TOCTOU 漂移失败。rollback 只在 strict 路径先写入的 mutation marker
-  存在时才回写 external 文件或 crontab。故 OCI3 迁移不改变 free runtime authority，但无关 adapter business error
-  不能阻塞已验证的 repo-only zero-touch deploy。任一 payload、mode、type、link、backup、cron、container 或
-  status-structure 条件漂移，必定退回下述 strict 路径，不能以 repo-only flag 绕过。
-- strict 路径在 adapter 外部字节未变化时，部署前状态必须 fresh、idle、
+- adapter 外部字节未变化时，部署前状态必须 fresh、idle、
   `service_reachable=true` 且 `error=null`。只有待安装 adapter 字节确实变化时，才允许
   用单一修复例外越过旧 adapter 自己制造的错误：旧状态仍须 fresh/idle，且必须精确为
   `service_reachable=false`，且 `error` 为前缀 `source disposition drift:`，或精确等于

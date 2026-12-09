@@ -423,3 +423,40 @@ def test_the_switch_in_lane_rules_turns_blocks_off(monkeypatch):
     lane_rules(monkeypatch, blocks_enabled=False)
     out = lane.try_blocks(Cv(), WINNER, ["甲", "乙"], run=fake_run([], []), ask=fake_ask([], []), **KW)
     assert not out.applied and "blocks_enabled" in out.reason and out.writes == 0
+
+
+def test_block_spec_carries_host_person_and_head_from_measured_frame_data():
+    row = {
+        **WINNER,
+        "face_measured": [932, 636, 1420, 1043],
+        "crop_plan": {"crop": [340, 350, 1298], "head_top": 350},
+        "spec": {**WINNER["spec"], "crop": [340, 350, 1298], "live_host_blur": {"region": [695, -8, 1650, 1080]}},
+    }
+    spec = lane.block_spec(row)
+    assert isinstance(spec, dict)
+    assert spec["host_person"] == [695, 0, 1650, 1080]
+    assert spec["host_head"] == [695, 0, 1650, 636]
+
+
+@needs_skill
+def test_blocks_use_open_side_space_instead_of_covering_hosts_head(renderer, tmp_path):
+    """Witness: 1060170_1193660 — head reaches the top edge while the left half is open background.
+    With host_person/host_head supplied, both blocks stay on the left (only lightly grazing hair if needed)
+    instead of placing a block directly over her head."""
+    face = [932, 636, 1420, 1043]
+    person = [695, 0, 1650, 1080]
+    head = [695, 0, 1650, 636]
+    blocks = [
+        {"rows": ["忘拿", "电脑了"], "zone": "left", "punch": False, "who": "李豆沙"},
+        {"rows": ["决定无视"], "zone": "head", "punch": True, "who": "李豆沙"},
+    ]
+    spec = spec_of(tmp_path, face=face, host_person=person, host_head=head, blocks=blocks)
+    image, rows, selection = renderer.render(spec, str(FONT))
+    audit = remote("cover_pixel_audit.py")
+    _, _, receipt = audit.audit(renderer, spec, rows, str(FONT), image)
+    assert receipt["status"] == "PASS" and selection["face_audit"]["ink_px_host_face"] == 0
+    assert [r["zone"] for r in rows] == ["left", "left"]
+    scene = renderer.BLOCKS.Scene(renderer, spec, selection["face_audit"]["lower_ok"])
+    for r in rows:
+        ink = (r["x"], r["y"], r["x"] + r["w"], r["y"] + r["h"])
+        assert scene.head_overlap_share(ink) <= renderer.BLOCKS.HEAVY_HEAD_SHARE

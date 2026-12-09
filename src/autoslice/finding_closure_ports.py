@@ -11,7 +11,7 @@ import hashlib
 import math
 from typing import cast
 
-from .finding_closure import ClosureContractError, TaskSpec, sha
+from .finding_closure import ClosureContractError, CueVersion, Patch, State, TaskSpec, sha
 
 from .canonical_json_hash import canonical_sha256
 from .retained_json_graph import (JsonValue as JsonValue, CanonicalStorage, CanonicalText,
@@ -259,6 +259,25 @@ class PreparedFinding:
 
 
 @dataclass(frozen=True)
+class ScanResult:
+    findings: tuple[PreparedFinding, ...]
+    coverage: tuple[CueVersion, ...]
+    lanes: tuple[RetainedObject, ...]
+
+
+@dataclass(frozen=True)
+class PrefetchResult:
+    receipts: tuple[RetainedObject, ...]
+
+
+@dataclass(frozen=True)
+class ReviewResult:
+    finding: PreparedFinding
+    state: State
+    receipt: RetainedObject
+
+
+@dataclass(frozen=True)
 class ConsumedRuling:
     stage: str
     check: RetainedObject
@@ -279,3 +298,41 @@ class ConsumedRuling:
             'checkpoint':self.checkpoint.read_view()})
 
 
+@dataclass(frozen=True)
+class PatchResult:
+    patch: Patch
+    findings: tuple[PreparedFinding, ...]
+    repair: RetainedObject
+
+
+@dataclass(frozen=True)
+class ProjectionBasis:
+    before_srt: str
+    after_srt: str
+    repair: RetainedObject
+    ruling: RetainedObject
+
+
+@dataclass(frozen=True)
+class RebaseRequest:
+    srt_text: str
+    findings: tuple[PreparedFinding, ...]
+    basis: tuple[ProjectionBasis,...] = ()
+
+
+@dataclass(frozen=True)
+class ArtifactSet:
+    objects: tuple[RetainedObject, ...]
+
+    def get(self, digest: str) -> RetainedObject:
+        for obj in self.objects:
+            if obj.sha256 == digest:
+                return obj
+        raise ClosureContractError("FINDING_CLOSURE_ARTIFACT_MISSING:" + digest)
+
+
+@dataclass(frozen=True)
+class ConfirmationResult:
+    output_sha256: str
+    audit: RetainedObject
+    release_ready: bool = True

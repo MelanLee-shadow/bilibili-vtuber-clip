@@ -37,7 +37,7 @@ ALLOWED_DEARER = {
 }
 ALLOWED_DEARER[('gpt-6.1-sol', NEON)] = ALLOWED_DEARER[(SOL, NEON)]      # the previous Sol, same list price, same tier
 # every purpose the lane asks on Hydrogen as its primary model; each is a use that does not listen to audio
-NON_LISTENING_HYDROGEN_USES = {'cover-spoiler-read', 'title-blind-read', 'cover-text'}
+NON_LISTENING_HYDROGEN_USES = {'cover-spoiler-read', 'title-blind-read', 'cover-text', 'session-work'}
 
 
 def _wire(name: str) -> str:

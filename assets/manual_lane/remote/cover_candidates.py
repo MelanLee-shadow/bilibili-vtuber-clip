@@ -690,6 +690,8 @@ class Run:
         if (dead := dead_panel.widest_dead_block(frame, spec.get("crop"), self.rules)) >= self.rules["dead_panel_max_frac"]:
             self.plans.setdefault("screenshot", {})["dead_panel_frac"] = dead
         guest_measured = frame_face(gf, spec["crop"]) if gf else None
+        if head_top is not None and spec.get("crop") and len(spec["crop"]) == 3 and spec["crop"][2]:
+            spec["host_head_top"] = max(0, round((head_top - spec["crop"][1]) * 1920 / spec["crop"][2]))
         spec["face"], spec["keep"], spec["free_text_zones"] = cover_compose.cover_capacity.face_text_zones(frame_face(hf, spec["crop"]), [guest_measured], spec.get("keep") or [])
         self.specs.append(("screenshot", spec, "本片直播截图，文字直接叠在画面上", None,
                            {"kind": "picture", "src": frame, "face": hf}, guest_measured))

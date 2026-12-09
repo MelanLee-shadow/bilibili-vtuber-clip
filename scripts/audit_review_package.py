@@ -7,6 +7,13 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from src.autoslice.branding_intro import load_branding_intro_policy, policy_intros  # noqa: F401
+from src.autoslice.qixi_corrected_package_finalization import QixiCorrectedPackageError  # noqa: F401
+from src.autoslice.normal_first_publication_media_successor import NormalFirstPublicationMediaSuccessorError  # noqa: F401
+from src.autoslice.subtitle_display_limits import DEFAULT_MAX_VISUAL_LINE_CHARS  # noqa: F401
+AUDIT_SCHEMA_VERSION = "lidousha-review-package-audit.v2"
+AUDIT_POLICY_EPOCH = "2010-02-12.host-only-v4-package-binding.v7"
+
 
 def _text_len(text: str) -> int:
     return sum(1 for ch in text if not ch.isspace())
@@ -39,3 +46,20 @@ def _parse_srt(path: Path) -> list[dict[str, Any]]:
     return cues
 
 
+def _add_issue(
+    issues: list[dict[str, Any]],
+    code: str,
+    *,
+    stem: str = "",
+    path: Path | None = None,
+    detail: str = "",
+    severity: str = "BLOCK",
+) -> None:
+    issue: dict[str, Any] = {"code": code, "severity": severity}
+    if stem:
+        issue["stem"] = stem
+    if path is not None:
+        issue["path"] = str(path)
+    if detail:
+        issue["detail"] = detail
+    issues.append(issue)

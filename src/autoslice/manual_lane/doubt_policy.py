@@ -48,6 +48,8 @@ class DecisionView(TypedDict, total=False):
     confidence: str | None
     dropped: bool | None
     runs_same: int               # how many of the step's independent runs wrote this wording (playbook_vote)
+    runs_high: int               # how many of those agreeing runs stated high confidence
+    high_prior: str
     vote_pending: bool           # a post-vote clip-name conflict still requires audio adjudication
     vote_conflicts: list[VoteConflict]
 
@@ -126,6 +128,8 @@ class CpaAnswer(TypedDict, total=False):
     work_query: JsonValue
     noun_questions: JsonValue
     listen_requests: JsonValue
+    runs_same: JsonValue
+    runs_high: JsonValue
 
 
 _DecisionRow = TypeVar("_DecisionRow", bound=DecisionView)
@@ -414,17 +418,21 @@ def decide(row: CpaAnswer | None, current: str, *, maintained: bool) -> Decision
     elif raw_state == "UNRESOLVED" and final_text:   # CPA said it could not settle, but gave its best guess
         state, confidence = "FIT_CONTEXT", "低"
     affects = row.get("affects_meaning") is not False
-    agreement = {"runs_same": row["runs_same"]} if type(row.get("runs_same")) is int else {}
-    return {"state": state, "final_text": final_text, "affects_meaning": affects,
+    out: Decision = {"state": state, "final_text": final_text, "affects_meaning": affects,
             "source": "CPA", "maintained": maintained, "confidence": confidence, "dropped": dropped,
-            "drop_refused_written": False, "drop_routed": False, "drop_said": said if asked else "", **agreement}
+            "drop_refused_written": False, "drop_routed": False, "drop_said": said if asked else ""}
+    if type(row.get("runs_same")) is int:
+        out["runs_same"] = cast(int, row["runs_same"])
+    if type(row.get("runs_high")) is int:
+        out["runs_high"] = cast(int, row["runs_high"])
+    return out
 
 
 
 
 
 
-SETTLE_RULE = ("定字与改判是同一条规则（第 3 步、复审、宽窗仲裁都按它）：按全片上下文和主播惯用说法取最可能的读法，"
+SETTLE_RULE = ("定字与改判是同一条规则（第 3 步、复审、宽窗仲裁都按它）：按全片上下文取最可能的读法，"
                "有听音证据且通顺即定，不因是现稿就留，也不因多几家识别器写法一致就换。第 3 步已按语境定下的字，"
                "复审和仲裁要改它，必须指出它在语境里错在哪（讲不通，或与前后文、听音证据矛盾）；别的读法也讲得通、"
                "或有几家识别器写成那样，都不是错处，识别器常共有同一个高频词偏置，一致不等于对。"
@@ -480,6 +488,9 @@ def is_hold(doubt: DecisionView) -> bool:
         return False
     low = str(doubt.get("confidence") or "") == "低" and doubt.get("affects_meaning") is not False
     if low and str(cast("Mapping[str, object]", doubt).get("review_note") or "").startswith(REVIEW_VERDICT):
+        return len(agreeing_vendors(doubt)) < MIN_INDEPENDENT_FAMILIES
+    runs_high = doubt.get("runs_high")
+    if low and type(runs_high) is int and runs_high == 0:
         return len(agreeing_vendors(doubt)) < MIN_INDEPENDENT_FAMILIES
     agreed = type(doubt.get("runs_same")) is int and cast(int, doubt.get("runs_same")) >= 2
     return low and not agreed

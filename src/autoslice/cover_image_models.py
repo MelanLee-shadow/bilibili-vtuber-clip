@@ -9,6 +9,16 @@ from typing import Final
 
 PRIMARY_MODEL: Final = "gpt-image-2.6-sunburst"
 FALLBACK_MODEL: Final = "gpt-image-2.5"
+RETIRED_FALLBACK_MODEL: Final = "gpt-image-2"   # receipts only: never asked any more
 
 DEFAULT_CANDIDATES: Final = (PRIMARY_MODEL, FALLBACK_MODEL)
 
+REDRAW_MODELS: Final = frozenset({
+    PRIMARY_MODEL, "gpt-image-2.6-flare", FALLBACK_MODEL, RETIRED_FALLBACK_MODEL,
+})
+FALLBACK_CHAINS: Final = frozenset({
+    DEFAULT_CANDIDATES,
+    (PRIMARY_MODEL, RETIRED_FALLBACK_MODEL),          # receipts from before the fallback became 2.5
+    (FALLBACK_MODEL, RETIRED_FALLBACK_MODEL),
+    (RETIRED_FALLBACK_MODEL, "gpt-image-1.5"),
+})

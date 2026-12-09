@@ -560,7 +560,7 @@ def _pronoun_rule() -> str:
     known = [n for n in load_graph(root).nodes.values() if n.status == "accepted" and n.pronoun]
     if not known:
         return rule
-    rows = "；".join(f"{n.names['display']}" + (f"（{'、'.join(n.aliases)}{'；' + n.summary if n.summary else ''}）"
+    rows = "；".join(f"{n.names['display']}" + (f"（{'；'.join(p for p in ('、'.join(n.aliases), n.summary) if p)}）"
                                               if n.aliases or n.summary else "") + f"→{n.pronoun}" for n in known)
     return f"{rule}\n- **知识图记了代词的人，指的是这位时按图写（优先于上面的默认）**：{rows}"
 

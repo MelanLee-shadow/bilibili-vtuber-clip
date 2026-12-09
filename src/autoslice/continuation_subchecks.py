@@ -17,9 +17,40 @@ production prediction.  Outside ``audit`` (production) nothing changes.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import Any
 
+_ROWS: ContextVar[list[dict[str, Any]] | None] = ContextVar("continuation_subcheck_rows", default=None)
+_COLLECT: ContextVar[bool] = ContextVar("continuation_subcheck_collect", default=False)
 _SESSION: ContextVar[dict[str, dict] | None] = ContextVar("continuation_cold_read_session", default=None)
+
+
+@contextmanager
+def cold_read_session():
+    """One producer cold read of persisted authority.
+
+    The same immutable persisted content is validated by several ingress
+    validators (snapshot, source clock, current checkpoint, continuation).
+    Inside one session a content-addressed replay that already passed is not
+    recomputed. Only explicitly selected completed results (including typed
+    release blockers) are remembered, never exceptions. Provider stages run outside
+    (:func:`end_cold_read`), so a live review revalidates everything.
+    """
+    if _SESSION.get() is not None:
+        yield
+        return
+    token = _SESSION.set({})
+    try:
+        yield
+    finally:
+        _SESSION.reset(token)
+
+
+def end_cold_read() -> None:
+    """Leave the session for the rest of this stage (its owner restores on exit)."""
+    if _SESSION.get() is not None:
+        _SESSION.set(None)
 
 
 def session_memo(kind: str) -> dict | None:
@@ -70,3 +101,28 @@ def session_cached_validation(kind: str, *, cache_result, evict=True, named_blob
     return decorate
 
 
+def session_validated(kind: str):
+    """Reuse only successful ``None`` validators; failures always run again."""
+    return session_cached_validation(kind, cache_result=lambda result: result is None)
+
+
+@contextmanager
+def audit(*, collect: bool = False):
+    """Record every sub-check of the enclosed continuation validations.
+
+    ``collect=True`` (offline whole-path observation only) records a failed
+    group instead of raising it; see the module docstring.
+    """
+    rows: list[dict[str, Any]] = []
+    token = _ROWS.set(rows)
+    collect_token = _COLLECT.set(bool(collect))
+    try:
+        yield rows
+    finally:
+        _COLLECT.reset(collect_token)
+        _ROWS.reset(token)
+
+
+def collecting() -> bool:
+    """True only inside ``audit(collect=True)``."""
+    return _ROWS.get() is not None and _COLLECT.get()

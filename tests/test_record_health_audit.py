@@ -265,7 +265,7 @@ def _closed_row(duration: float, opened: str, closed: str) -> dict[str, object]:
 def test_health_audit_reports_a_fragmented_closed_file_without_making_the_recorder_unhealthy(tmp_path: Path) -> None:
     """The three slow-stream files of 12-05 kept 11-18% of their wall-clock span; they are whole files, so the recorder is
     healthy, but their stretches are not recorded: the audit names them for the monitor."""
-    slow = "2010-01-27/22966160_20100127-18-47-02.flv"
+    slow = "2010-01-27/22966160_20100127-22-00-07.flv"
     whole = "2010-01-27/22966160_20100127-22-30-07.flv"
     status, state = _write_ledgers(tmp_path, webhook={
         slow: _closed_row(55.0, "2010-01-27T22:00:07.465+08:00", "2010-01-27T22:08:22.769+08:00"),

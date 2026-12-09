@@ -89,10 +89,10 @@ def _rows(selection):
 # 2010-06-04: discover joined three groups whose members share lines (members' own first/last cue, broadcast order);
 # every one stopped on COMPILATION_OVERLAP and stayed stopped, since the grouping answer is kept and reused
 @pytest.mark.parametrize("cues,members,union", [
-    (647, [(269, 294), (277, 308)], (269, 308)),                     # 09-54-42: semantictalk_095910_977680_12021200_m
-    (647, [(455, 564), (545, 630)], (455, 630)),                     # 09-54-42: semantictalk_0533470_1748520_12021200_m
+    (647, [(269, 294), (277, 308)], (269, 308)),                     # 12-00-37: semantictalk_095910_977680_12021200_m
+    (647, [(455, 564), (545, 630)], (455, 630)),                     # 12-00-37: semantictalk_0533470_1748520_12021200_m
     (647, [(455, 564), (545, 630), (574, 647)], (455, 647)),         # the same, with its third member (now within 10 min)
-    (728, [(325, 435), (401, 501)], (325, 501)),                     # 10-37-58: semantictalk_026880_1175880_12021300_m
+    (728, [(325, 435), (401, 501)], (325, 501)),                     # 13-00-46: semantictalk_026880_1175880_12021300_m
 ])
 def test_members_that_share_lines_are_cut_once_as_their_union(cues, members, union):
     chosen = comp.parse_selection(_answer(*[(1, a, b) for a, b in members]), [_cues(cues)])

@@ -43,7 +43,7 @@ runtime 状态。
 
 | 步 | 文件 | 职责 | 代码入口 |
 |---|---|---|---|
-| 10 | [10-source-recording.md](10-source-recording.md) | 录制、源健康、mount 看门狗 | `ops/recording/bililive_recorder_adapter.py` |
+| 10 | [10-source-recording.md](10-source-recording.md) | 录制、源健康 | `ops/recording/bililive_recorder_adapter.py` |
 | 20 | [20-selection.md](20-selection.md) | 候选召回、Tier/量化校准、exact 状态、**同主题合并** | `src/autoslice/semantic_candidate_selector.py`、`selection_scorecard.py` |
 | 30 | [30-boundary.md](30-boundary.md) | 双层语义边界：source full-window 见证、resolver 与 final-delivery 重审 | `src/autoslice/boundary_resolver.py` |
 | 40 | [40-subtitle-text.md](40-subtitle-text.md) | 字幕文本链：ASR→专名→弹幕→语义修复→materialize 后精确 SRT 终审 | `chat_event_timing.py`、`entity_audio_verifier.py`、`topic_entity_graph.py` |

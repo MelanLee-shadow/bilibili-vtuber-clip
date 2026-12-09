@@ -209,6 +209,27 @@ def _artifact_paths_for_stem(output_dir: Path, stem: str) -> dict[str, Path]:
     }
 
 
+def subtitle_audio_artifact_paths(
+    record: Mapping[str, object], *, candidate_id: str | None = None
+) -> tuple[Path, ...]:
+    """Return the four canonical evidence files bound by a captured record."""
+
+    evidence = record.get("subtitle_audio_correspondence")
+    if not isinstance(evidence, Mapping):
+        return ()
+    stem = candidate_id or str(evidence.get("candidate_id") or "")
+    if not stem:
+        return ()
+    output = evidence.get("output_dir")
+    if not isinstance(output, str) or not output:
+        paths = {
+            key: evidence.get(f"{key}_path")
+            for key in ("witness_srt", "provenance", "correspondence", "raw_result")
+        }
+        return tuple(Path(str(value)) for value in paths.values() if value)
+    return tuple(_artifact_paths(Path(output), stem).values())
+
+
 def _intro_offset_ms(record: Mapping[str, object]) -> int:
     preview = record.get("burned_preview")
     if not isinstance(preview, Mapping):

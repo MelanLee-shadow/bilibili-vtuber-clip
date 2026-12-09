@@ -16,7 +16,7 @@ from src.autoslice.branding_intro_one_shot import (
     one_shot_bindings as _one_shot_bindings,
 )
 
-from .profile.branding_intro import BRANDING_INTRO_MANIFEST_RELPATH as BRANDING_INTRO_MANIFEST_RELPATH, COPY_CONCAT_DURATION_TOLERANCE_MS as _COPY_CONCAT_DURATION_TOLERANCE_MS, REENCODE_DURATION_TOLERANCE_MS as _REENCODE_DURATION_TOLERANCE_MS, _parse_utc_timestamp as _parse_utc_timestamp, _run as _run, load_branding_intro_policy as load_branding_intro_policy, policy_intros as policy_intros, _validate_rotation as _validate_rotation, probe_media as _probe_media, stream_contract as _stream_contract  # noqa: F401
+from .profile.branding_intro import CHANNEL_PROFILE as CHANNEL_PROFILE, BRANDING_INTRO_SCHEMA as BRANDING_INTRO_SCHEMA, BRANDING_INTRO_SCHEMA_V2 as BRANDING_INTRO_SCHEMA_V2, BRANDING_INTRO_MANIFEST_RELPATH as BRANDING_INTRO_MANIFEST_RELPATH, COPY_CONCAT_DURATION_TOLERANCE_MS as _COPY_CONCAT_DURATION_TOLERANCE_MS, REENCODE_DURATION_TOLERANCE_MS as _REENCODE_DURATION_TOLERANCE_MS, _parse_utc_timestamp as _parse_utc_timestamp, _run as _run, load_branding_intro_policy as load_branding_intro_policy, policy_intros as policy_intros, _validate_rotation as _validate_rotation, probe_media as _probe_media, stream_contract as _stream_contract  # noqa: F401
 
 
 BRANDING_INTRO_ENV_SWITCH = "AUTOSLICE_BRANDING_INTRO"
@@ -39,6 +39,12 @@ def _utc_now() -> datetime:
 
 def _iso_utc(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def resolve_intro_media(policy: Mapping[str, object], repo_root: Path) -> Path:
+    """Find the first intro's bytes at a declared runtime path, hash-verified."""
+
+    return _resolve_intro_entry(policy_intros(policy)[0], repo_root)
 
 
 def _resolve_intro_entry(entry: Mapping[str, object], repo_root: Path, media_dir: Path | None = None) -> Path:

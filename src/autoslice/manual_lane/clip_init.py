@@ -59,6 +59,7 @@ class SelectionEntry(TypedDict):
     owner_mark: NotRequired[JsonValue]   # discover_select: the owner's mark in the chat this candidate was seated for
     peaks: NotRequired[JsonValue]        # core_draws.label: the candidate's key moments [{quote, who, at_ms, why}], at_ms on
                                          # the recording's clock (a joined clip: on the joined clock); the title step's landing
+    seat_bounds: NotRequired[dict[str, int]]  # discover_overlap: outer ms walls against seated neighbours on the same recording
 
 
 class SelectionDocument(TypedDict):
@@ -165,6 +166,7 @@ def clip_from_entry(entry: SelectionEntry, *, cid: str, recording_date: str, bcu
         "hook": str(entry.get("hook", "")),
         "selection_reason": entry_reason(entry),
         **({"peaks": entry["peaks"]} if entry.get("peaks") else {}),
+        **({"seat_bounds": dict(entry["seat_bounds"])} if entry.get("seat_bounds") else {}),
         "mac_bcut_srt": str(bcut_srt),
         "bcut_source_zero_ms": bcut_source_zero_ms,
         "remote_dir": f"{remote_root or layout().session_root(recording_date)}/{cid}",

@@ -7,8 +7,9 @@ import re
 from itertools import groupby
 from typing import TYPE_CHECKING, cast
 
-from . import channel
+from . import channel, listen_obs
 from .config import participant_names
+from .lane_rules import rules
 from .text_overlap import letters, shared
 
 if TYPE_CHECKING:
@@ -45,12 +46,9 @@ def requested_range(req, duration, *, before=False):
 
 
 def window_request(req, duration, bcut, argon_down, completed):
-    """Validate the original request before deciding whether its audio can be narrowed."""
-    a, b = requested_range(req, duration)
-    core = req.get('core', [a, b])
-    if (not isinstance(core, list) or len(core) != 2 or any(type(x) not in (int, float) for x in core)
-            or not a <= core[0] < core[1] <= b):
-        raise ValueError('core must be inside the requested window')
+    """Validate the original request, then give what it hears: ([block, ...], model).  The audio follows from the cue ids
+    alone (listen_obs.ask_blocks: the fixed block holding each asked cue, in time order, each {cue_ids, asked, audio,
+    core}); a start, end or core in the request is not read."""
     ids = req.get('cue_ids')
     valid_ids = {c['id'] for c in bcut}
     if not isinstance(ids, list) or not ids or any(type(i) is not int or i not in valid_ids for i in ids):
@@ -60,11 +58,20 @@ def window_request(req, duration, bcut, argon_down, completed):
     slug = req.get('model')
     if slug not in ('38m', 'argon'):
         raise ValueError('model must be 38m or argon')
+    blocks = listen_obs.ask_blocks(ids, bcut, duration, rules('listen_obs'))
     if slug == 'argon' and argon_down:
         raise ValueError('argon cannot be heard now; decide this from the other evidence')
-    if slug == 'argon' and not any(r['model'] == '38m' and r['start'] < b and a < r['end'] for r in completed):
+    if slug == 'argon' and not all(any(r['model'] == '38m' and r['start'] < w['audio'][1] and w['audio'][0] < r['end']
+                                       for r in completed) for w in blocks):
         raise ValueError('argon requires an overlapping completed 3.8 observation first')
-    return a, b, list(core), ids, slug
+    return blocks, slug
+
+
+def screen_audit(req, block, screen, bcut, jianying):
+    """The screen's decision on one block of the ask: resolve about the cues the agent asked in it, over their own range
+    (not the block's), or None.  A block is heard whole or not at all; the screen decides only which."""
+    return resolve({**req, 'cue_ids': block['asked']}, block['asked_window']['audio'], block['asked_window']['core'],
+                   screen, bcut, jianying)
 
 
 def _keys(rows):
@@ -210,20 +217,28 @@ def _listen_tool_result(e):
             and isinstance(e.get('result'), dict))
 
 
+def _listen_views(x):
+    """The listening results a listen tool result holds in full: those of its blocks, and their second samples."""
+    blocks = [b for b in x['result'].get('blocks') or [] if isinstance(b, dict)]
+    return [*blocks, *(b['second_sample'] for b in blocks if isinstance(b.get('second_sample'), dict))]
+
+
 def _carried(e, later):
     """An event a later tool result carries in full: a tool request (its result holds the same request), a listening
     dispatch without a prelisten audit (the listen result holds its window and the model that answered), a listening
-    result (the listen tool result holds every item of it).  One that nothing later carries -- a request still unanswered,
+    result (the listen tool result holds every item of it, or its second sample does).  One that nothing later carries -- a request still unanswered,
     a dispatch that failed -- is sent as it is."""
     kind = e.get('event')
     if kind == 'tool_request':
         return any(x.get('event') == 'tool_result' and x.get('request') == e.get('request') for x in later)
-    if kind == 'listen_dispatch' and 'prelisten' not in e and isinstance(e.get('window'), dict):
-        return any(_listen_tool_result(x) and isinstance(x['result'].get('window'), dict)
-                   and all(x['result']['window'].get(k) == v for k, v in e['window'].items()) for x in later)
+    if kind == 'listen_dispatch' and isinstance(e.get('window'), dict):
+        return any(_listen_tool_result(x) and any(isinstance(v.get('window'), dict)
+                                                  and all(v['window'].get(k) == w for k, w in e['window'].items())
+                                                  for v in _listen_views(x)) for x in later)
     result = e.get('result')
     return kind == 'listen_result' and isinstance(result, dict) and any(
-        _listen_tool_result(x) and all(x['result'].get(k) == v for k, v in result.items()) for x in later)
+        _listen_tool_result(x) and any(all(v.get(k) == w for k, w in result.items()) for v in _listen_views(x))
+        for x in later)
 
 
 def prompt_events(events):
@@ -239,18 +254,22 @@ def prompt_events(events):
             continue
         if e.get('event') == 'tool_result' and isinstance(e.get('request'), dict) and e['request'].get('tool') == 'hints':
             hints_seen.append(e.get('result'))
-        if e.get('event') == 'listen_dispatch' and 'prelisten' in e:
-            rendered.append({k: v for k, v in e.items() if k != 'prelisten'})
-            continue
         result = e.get('result')
-        if e.get('event') == 'tool_result' and isinstance(result, dict) and 'prelisten' in result:
-            audit = result['prelisten']
-            evidence = ([[r['start'], r['end'], r['text'], r['cue_ids']] for r in audit['screen']]
-                        if 'column_spelling' not in audit else {'字词': audit['column_spelling'], '范围': '仅单栏写法'})
-            rendered.append({**e, 'result': {'record': result['record'], 'screen_words': evidence}})
+        if _listen_tool_result(e) and any('prelisten' in b for b in result.get('blocks') or [] if isinstance(b, dict)):
+            rendered.append({**e, 'result': {**result, 'blocks': [_screened(b) for b in result['blocks']]}})
         else:
             rendered.append(e)
     return json.dumps(rendered, ensure_ascii=False)
+
+
+def _screened(block):
+    """A block answered from the screen, as the agent reads it: the words on screen, not the audit."""
+    if 'prelisten' not in block:
+        return block
+    audit = block['prelisten']
+    evidence = ([[r['start'], r['end'], r['text'], r['cue_ids']] for r in audit['screen']]
+                if 'column_spelling' not in audit else {'字词': audit['column_spelling'], '范围': '仅单栏写法'})
+    return {'cue_ids': block['cue_ids'], 'asked': block['asked'], 'record': block['record'], 'screen_words': evidence}
 
 
 # The screen's own outcomes (prelisten_screen, prelisten_screen_frames): it looked, and found or did not find the
@@ -368,26 +387,9 @@ def _covers_audio(audio, core, rows, bcut, jianying):
     return False
 
 
-def _shorten(spans, rows, audio, core, bcut, jianying):
-    start, end = audio
-    for left, right in spans:
-        # A short gap at the outside edge may be padding. Any independent recognition in that gap
-        # bars the cut, and unknown gaps inside a request are never jumped over.
-        trim_start = round(right - CONTEXT_S, 6)
-        trim_end = round(left + CONTEXT_S, 6)
-        if (trim_start > start and left <= start + CONTEXT_S and right < core[1]
-                and (left <= start or _padding_clear(start, left, (left, right), rows, bcut, jianying))):
-            start = trim_start
-            core = [max(core[0], right), core[1]]
-        if (trim_end < end and end - CONTEXT_S <= right and core[0] < left
-                and (end <= right or _padding_clear(right, end, (left, right), rows, bcut, jianying))):
-            end = trim_end
-            core = [core[0], min(core[1], left)]
-    return [start, end], core
-
-
 def resolve(req, audio, core, screen, bcut, jianying):
-    """Return an auditable changed dispatch, or None to preserve the exact normal route."""
+    """Whether the screen has answered the cues asked (`req['cue_ids']`) over the given window: an auditable decision not to
+    listen, or None (listen).  The window is the asked cues' own range, never what is heard (that is the whole block)."""
     if (not screen or not _is_wording(req)
             or any(r.get('extra_asr') and r['start'] < audio[1] and audio[0] < r['end'] for r in screen)):
         return None
@@ -403,40 +405,38 @@ def resolve(req, audio, core, screen, bcut, jianying):
             and _covered_ids(ids, full, core)):
         answered = [r for r in full if r['start'] < core[1] and core[0] < r['end']]
     if answered and _covers_audio(audio, core, answered, bcut, jianying):
-        return _audit(audio, core, None, None, 'same_time_screen_words', answered)
+        return _audit(audio, core, 'same_time_screen_words', answered)
     if column := _column_spelling(req, audio, matching, focus):
-        return {**_audit(audio, core, None, None, 'same_time_column_spelling', column), 'column_spelling': focus}
-    actual, actual_core = _shorten(spans, full, audio, core, bcut, jianying)
-    if actual != audio:
-        used = [r for r in full if r['start'] < actual[0] or actual[1] < r['end']]
-        return _audit(audio, core, actual, actual_core, 'verified_dialogue_at_window_edge', used)
+        return {**_audit(audio, core, 'same_time_column_spelling', column), 'column_spelling': focus}
     return None
 
 
-def _audit(audio, core, actual, actual_core, reason, evidence):
-    return {'requested_audio': audio, 'requested_core': core, 'sent_audio': actual, 'sent_core': actual_core,
-            'requested_audio_s': round(audio[1] - audio[0], 6),
-            'sent_audio_s': round(actual[1] - actual[0], 6) if actual else 0.,
+def _audit(audio, core, reason, evidence):
+    return {'requested_audio': audio, 'requested_core': core, 'requested_audio_s': round(audio[1] - audio[0], 6),
             'reason': reason, 'screen': evidence}
 
 
 def valid_replay(req, event, agent):
-    """An edited or partial screen decision cannot silently stand in for a provider receipt."""
+    """An edited or partial screen decision cannot silently stand in for a provider receipt.  `event` is a listening
+    dispatch (one block's window) or a tool result (its blocks)."""
     if not isinstance(event, dict):
         return True
-    if 'prelisten' not in event:
-        return event.get('record') != {'status': 'SCREEN_TEXT_ALREADY_VERIFIED'}
-    if req.get('tool') != 'listen':
+    return all(_stands(req, entry, agent) for entry in (event['blocks'] if isinstance(event.get('blocks'), list) else [event]))
+
+
+def _stands(req, entry, agent):
+    """One entry stands when it is a heard observation, or a block the screen answered that the screen still answers."""
+    if not isinstance(entry, dict):
+        return False
+    skipped = entry.get('record') == {'status': 'SCREEN_TEXT_ALREADY_VERIFIED'}
+    if 'prelisten' not in entry:
+        return not skipped
+    if req.get('tool') != 'listen' or not skipped or 'usage' in entry or 'window' in entry:
         return False
     try:
-        a, b, core, _, slug = window_request(req, agent.cut_len, agent.bcut, False, [])
+        blocks, slug = window_request(req, agent.cut_len, agent.bcut, False, [])
     except ValueError:
         return False
-    audit = resolve(req, [a, b], core, agent.screen, agent.bcut, agent.jianying)
-    if slug != '38m' or audit is None or event['prelisten'] != audit:
-        return False
-    if audit['sent_audio'] is None:
-        return event.get('record') == {'status': 'SCREEN_TEXT_ALREADY_VERIFIED'} and 'usage' not in event
-    window = event.get('window') or {}
-    return (isinstance(window, dict) and event.get('model') == slug and window.get('audio') == audit['sent_audio']
-            and window.get('core') == audit['sent_core'])
+    block = next((b for b in blocks if b['cue_ids'] == entry.get('cue_ids')), None)
+    return (slug == '38m' and block is not None
+            and entry['prelisten'] == screen_audit(req, block, agent.screen, agent.bcut, agent.jianying))

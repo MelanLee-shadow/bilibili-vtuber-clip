@@ -95,9 +95,11 @@ _TITLE_BANNED_SUFFIX_RE = re.compile(
 )
 
 
+
 _TITLE_MIN_LEN = _positive_int(_POLICY, "min_length")
 _TITLE_MAX_LEN = _positive_int(_POLICY, "max_length")
 _TITLE_PLATFORM_MAX_LEN = _positive_int(_POLICY, "platform_max_length")
+_TITLE_MAX_ATTEMPTS = _positive_int(_POLICY, "max_attempts")
 # Candidate comparison and advisory body budget belong to this prompt contract;
 # the final archive length and banned vocabulary remain profile-owned above.
 _TITLE_MIN_CANDIDATES = 2
@@ -157,6 +159,19 @@ def _title_policy_violations(title: str) -> list[str]:
         if stack:
             violations.append("unbalanced_title_marks")
     return violations
+
+
+def canonicalize_automatic_title_fillers(title: str) -> str:
+    """Remove only profile-declared filler words from an automatic title.
+
+    The profile already declares these exact words semantically disposable.
+    Broader hype/regex violations remain model-owned and fail closed.
+    """
+
+    repaired = str(title or "").strip()
+    for word in _TITLE_BANNED_FILLER_WORDS:
+        repaired = repaired.replace(word, "")
+    return repaired
 
 
 def _automatic_title_bans_prompt() -> str:
@@ -364,6 +379,27 @@ def publish_title_lane(title: str, *, explicit_lane: str | None = None) -> str:
 _SONG_NAME_IN_TITLE_RX = re.compile(r"《([^《》]{1,80})》")
 
 
+def canonicalize_song_catalog_title(title: str) -> str:
+    """Collapse an automatic song draft to the fixed catalog form.
+
+    维护者 2009-11-19 / 2009-11-29 铁律：歌切标题 = 歌切前缀 + 《歌名》，前缀与
+    《歌名》之间、《歌名》之后都不允许任何字符（含「｜副标题」/hook 尾巴）。
+    这是所有自动标题的最终 choke point——无论标题来自 LLM、兜底模板还是恢复
+    路径，只要带歌切前缀就在这里折叠定形。谈话标题与不含《歌名》的标题原样
+    通过。人工正文可以不经过这个 draft helper，但所有人工/自动最终标题都会再走
+    ``canonicalize_publish_title`` 与 ``publish_title_policy_violations``。
+    """
+
+    stripped = title.strip()
+    prefix = CHANNEL_PROFILE.song_title_prefix
+    if not stripped.startswith(prefix):
+        return stripped
+    match = _SONG_NAME_IN_TITLE_RX.search(stripped[len(prefix) :])
+    if match is None:
+        return stripped
+    return f"{prefix}《{match.group(1)}》"
+
+
 def _ensure_title_prefix(title: str, partners: Sequence[str] | None = None) -> str:
     """Script-rendered talk prefix; see ``channel_envelope.ensure_talk_title``."""
 
@@ -413,6 +449,12 @@ def publish_title_length_violations(title: str, *, lane: str) -> list[str]:
     if len(stripped) > _TITLE_PLATFORM_MAX_LEN:
         codes.append("publish_title_platform_length_exceeded")
     return codes
+
+
+def talk_title_length_ok(title: str) -> bool:
+    """Whether a prefixed (or bare-body) talk title passes the length gate."""
+
+    return not publish_title_length_violations(title, lane="talk")
 
 
 def publish_title_policy_violations(

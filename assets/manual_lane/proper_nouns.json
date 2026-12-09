@@ -21,7 +21,7 @@
    {
     "order": 20,
     "surface": "李豆莎",
-    "authority": "公开规则-confirmed-self-name.v1"
+    "authority": "维护者-confirmed-self-name.v1"
    }
   ]
  },
@@ -158,7 +158,7 @@
    "mujica"
   ],
   "condition": "确指该作品或乐队，不把同音的其他词替换",
-  "source": "公开规则U232-U234; assets/lidousha/entity_confusables.json"
+  "source": "维护者 U232-U234; assets/lidousha/entity_confusables.json"
  },
  {
   "name": "xxsk",
@@ -175,7 +175,7 @@
    "xxsk"
   ],
   "condition": "确指星汐且使用这些写法或念法；其他独立昵称不合并",
-  "source": "公开规则U232-U234"
+  "source": "维护者 U232-U234"
  },
  {
   "name": "七宝",
@@ -186,7 +186,7 @@
    "七宝"
   ],
   "condition": "说的是七宝这个昵称，即使与另一称呼同指一人也保留",
-  "source": "公开规则U234"
+  "source": "维护者 U234"
  },
  {
   "name": "kmx",
@@ -223,32 +223,32 @@
    "KY小红"
   ],
   "condition": "确指该观众，近音误听不能无语境机械替换",
-  "source": "公开规则U233-U234; assets/lidousha/glossary.txt",
+  "source": "维护者 U233-U234; assets/lidousha/glossary.txt",
   "profile_surface_rules": [
    {
     "order": 15,
     "surface": "kimo熊",
-    "authority": "公开规则-confirmed-kmx-pronunciation.v1"
+    "authority": "维护者-confirmed-kmx-pronunciation.v1"
    },
    {
     "order": 16,
     "surface": "kimo 熊",
-    "authority": "公开规则-confirmed-kmx-pronunciation.v1"
+    "authority": "维护者-confirmed-kmx-pronunciation.v1"
    },
    {
     "order": 17,
     "surface": "Kimo熊",
-    "authority": "公开规则-confirmed-kmx-pronunciation.v1"
+    "authority": "维护者-confirmed-kmx-pronunciation.v1"
    },
    {
     "order": 18,
     "surface": "kimoxiong",
-    "authority": "公开规则-confirmed-kmx-pronunciation.v1"
+    "authority": "维护者-confirmed-kmx-pronunciation.v1"
    },
    {
     "order": 19,
     "surface": "基默熊",
-    "authority": "公开规则-confirmed-kmx-pronunciation.v1"
+    "authority": "维护者-confirmed-kmx-pronunciation.v1"
    }
   ],
   "glossary_expected_surfaces": [
@@ -307,7 +307,7 @@
    "大走"
   ],
   "condition": "说的是 Big Walk 的中文直译；独立读音和语境须支持",
-  "source": "公开规则U239"
+  "source": "维护者 U239"
  },
  {
   "name": "由菜Yuna",
@@ -319,7 +319,7 @@
    "油菜优娜"
   ],
   "condition": "确实说该主播完整称呼；不将简称展开",
-  "source": "TASK-104 candidate rows, 公开规则note"
+  "source": "TASK-104 candidate rows, 维护者 note"
  },
  {
   "name": "由菜",
@@ -331,7 +331,7 @@
    "油菜"
   ],
   "condition": "确指该主播并说简称；真正的蔬菜油菜不改",
-  "source": "TASK-104 candidate rows, 公开规则note"
+  "source": "TASK-104 candidate rows, 维护者 note"
  },
  {
   "name": "茶百道",
@@ -342,7 +342,7 @@
    "茶百道"
   ],
   "condition": "说的是这个昵称；不与主播其他称呼互相展开",
-  "source": "TASK-104 candidate rows, 公开规则note"
+  "source": "TASK-104 candidate rows, 维护者 note"
  },
  {
   "name": "马有利",
@@ -364,7 +364,7 @@
    "安晚awa"
   ],
   "condition": "确实说完整称呼；单独的 awa 不自动展开",
-  "source": "TASK-104 candidate rows, 公开规则note"
+  "source": "TASK-104 candidate rows, 维护者 note"
  },
  {
   "name": "硬",
@@ -377,7 +377,7 @@
    "摁"
   ],
   "condition": "语义明确为硬做、硬炒等该词义；其他同音词保留",
-  "source": "TASK-104 candidate rows, 公开规则note"
+  "source": "TASK-104 candidate rows, 维护者 note"
  },
  {
   "name": "嗑",
@@ -390,7 +390,7 @@
    "磕"
   ],
   "condition": "指喜欢、沉迷某对配对或恋爱内容（嗑CP、嗑糖、嗑恋爱）；碰撞、磕头义的磕不改",
-  "source": "公开规则U245"
+  "source": "维护者 U245"
  },
  {
   "name": "明日方舟",
@@ -402,7 +402,7 @@
    "明方"
   ],
   "condition": "本次声学证据确认说完整作品名；真正简称不展开",
-  "source": "TASK-104 candidate rows, 公开规则note"
+  "source": "TASK-104 candidate rows, 维护者 note"
  },
  {
   "name": "少女歌剧",
@@ -414,7 +414,7 @@
    "少女歌"
   ],
   "condition": "本次声学证据确认说完整作品名；真正简称不展开",
-  "source": "TASK-104 candidate rows, 公开规则note"
+  "source": "TASK-104 candidate rows, 维护者 note"
  },
  {
   "name": "侄女",
@@ -728,7 +728,7 @@
    {
     "order": 21,
     "surface": "苏马奶",
-    "authority": "公开规则-confirmed-sc-sender.v1"
+    "authority": "维护者-confirmed-sc-sender.v1"
    }
   ]
  },
@@ -2356,7 +2356,7 @@
    "艾丽达人"
   ],
   "condition": "确指这个称呼；近音误听不能无语境机械替换",
-  "source": "公开规则"
+  "source": "维护者 2010-05-12"
  },
  {
   "name": "魔法少女的魔女审判",
@@ -2375,7 +2375,7 @@
    "魔法少女的魔女裁判"
   ],
   "condition": "确指该视觉小说/推理 ADV 作品",
-  "source": "公开规则"
+  "source": "维护者 2010-05-30"
  },
  {
   "name": "黑部奈叶香",
@@ -2392,7 +2392,7 @@
    "奈葉香"
   ],
   "condition": "确指《魔法少女的魔女审判》角色黑部奈叶香（如提及该角色或其表情包）；普通词「内向」不替换",
-  "source": "公开规则",
+  "source": "维护者 2010-05-30",
   "context_mishearings": [
    {
     "misheard": "内向",
@@ -2446,6 +2446,20 @@
    "幽默小轴"
   ],
   "condition": "仅在语音与语境确定使用这个词或称呼时适用；念 SC/弹幕卡面照原文逐字写",
-  "source": "公开规则"
+  "source": "维护者 2010-06-08"
+ },
+ {
+  "name": "TD",
+  "aliases": [
+   "退订"
+  ],
+  "role": "词形",
+  "detection_name": false,
+  "canonical": "TD",
+  "variants": [
+   "TD"
+  ],
+  "condition": "确指退订（取关）缩写梗时写作大写 TD；其他英文缩写不混用",
+  "source": "维护者 2010-06-12（TD=退订，圈内高频缩写）"
  }
 ]

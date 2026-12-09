@@ -5,6 +5,29 @@ from __future__ import annotations
 from typing import Mapping
 
 
+COVER_BINDING_REQUIRED_KEYS = (
+    "schema_version",
+    "relation_state",
+    "participants",
+    "cover_counterpart_reference_available",
+    "cover_reference_authority",
+    "source_media_sha256s",
+    "clip_context_binding",
+    "cover_fallback_mode",
+)
+COVER_BINDING_KEYS = (
+    "schema_version",
+    "selection_hook",
+    "relation_state",
+    "participants",
+    "cover_counterpart_reference_available",
+    "cover_reference_authority",
+    "source_media_sha256s",
+    "clip_context_binding",
+    "boundary_semantic_review",
+    "human_boundary_authority",
+    "cover_fallback_mode",
+)
 _PUBLIC_TEXT_RELATION_TERMS = (
     "联动",
     "连麦",
@@ -13,6 +36,14 @@ _PUBLIC_TEXT_RELATION_TERMS = (
     "当面追问",
     "搭档",
 )
+
+
+def cover_story_contract_binding(
+    story_contract: Mapping[str, object],
+) -> dict[str, object]:
+    """Return the stable StoryContract projection embedded in cover evidence."""
+
+    return {key: story_contract.get(key) for key in COVER_BINDING_KEYS}
 
 
 def public_text_relation_prompt(story_contract: object) -> str:

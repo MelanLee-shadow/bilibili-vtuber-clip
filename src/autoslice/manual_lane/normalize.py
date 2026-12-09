@@ -112,11 +112,26 @@ def strip_laughter(text: str) -> str:
     return re.sub(r"\s{2,}", " ", text).strip()
 
 
+_BILIBILI_STICKER = re.compile(r"\[[\u4e00-\u9fffA-Za-z0-9]{1,12}_[\u4e00-\u9fffA-Za-z0-9]{1,12}\]")
+
+
+def strip_bilibili_stickers(text: str) -> tuple[str, list[CanonHit]]:
+    """Strip Bilibili official emote codes (e.g. [兔兔岛_睡觉]) from rendered subtitle/display text while raw danmaku evidence keeps them."""
+    hits: list[CanonHit] = []
+    for m in _BILIBILI_STICKER.finditer(text):
+        hits.append({"surface": m.group(0), "canonical": "", "authority": "bilibili-sticker-strip", "count": 1})
+    if not hits:
+        return text, []
+    cleaned = _BILIBILI_STICKER.sub("", text)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return cleaned, hits
+
+
 def canon_text(text: str) -> tuple[str, list[CanonHit]]:
     """Apply the repo's surface canon with its own rule functions; returns the text and every replacement.
     The expected-value canon (names and works, TASK-5 item 4) runs too, so 写法 is unified and 念法 is not touched."""
     replacements: list[CanonHit] = []
-    for fn in (canonicalize_hard_meme_surfaces, canonicalize_caption_display_surfaces,
+    for fn in (strip_bilibili_stickers, canonicalize_hard_meme_surfaces, canonicalize_caption_display_surfaces,
                canonicalize_expected_value_surfaces):
         text, hits = fn(text)
         replacements.extend(cast(list[CanonHit], hits))

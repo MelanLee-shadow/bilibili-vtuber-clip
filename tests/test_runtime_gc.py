@@ -602,3 +602,14 @@ def test_directory_holding_a_profile_path_is_never_collected(tmp_path, where):
     assert not held["targets"] and held["retained_logical_bytes"]["profile-configured"] == len(b"media")
 
 
+def test_profiles_name_their_host_roots_in_one_place(tmp_path):
+    from src.autoslice.manual_lane.layout import configured_host_paths
+    profile = tmp_path / "chan" / "manual_lane.json"
+    profile.parent.mkdir()
+    profile.write_text(json.dumps({"work_root": "/home/u/fish/work/", "_note": "/home/u/not-a-path",
+                                   "speaker_v8": {"python": "/opt/x/venv/bin/python", "model": ""},
+                                   "cover_skill_scripts": "../skills/s"}))
+    assert configured_host_paths(tmp_path) == {"/home/u/fish/work", "/opt/x/venv/bin/python"}
+    repo = configured_host_paths()
+    assert {"/home/user/goldfish3/work", "/home/user/sumi-snap", "/home/user/huali-rec/Videos",
+            "/home/user/goldfish4/archive"} <= repo

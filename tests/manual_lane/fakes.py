@@ -661,6 +661,14 @@ def _push_srt(rows):
     return "\n".join(f"{i}\n{si.fmt_ts(a)} --> {si.fmt_ts(b)}\n{t}\n" for i, (a, b, t) in enumerate(rows, 1))
 
 
+def with_cut_probe(ctx: Ctx) -> Ctx:
+    """The clip's cut record step 2 writes (ffprobe of cut.mp4): the clip's audio identity the listening table's keys carry."""
+    probe = ctx.clip_dir / "cut" / "probe.json"
+    probe.parent.mkdir(parents=True, exist_ok=True)
+    probe.write_text(json.dumps({"format": {"duration": "70.000000", "size": "1234567"}}), encoding="utf-8")
+    return ctx
+
+
 def push_dir(tmp_path, clip, rows):
     """A hand push on disk (subs/final.srt, speaker/speaker.srt, subs/review.tsv, boundary/decision.json) for rows
     (start, end, speaker, text), every row high confidence."""

@@ -40,6 +40,31 @@ def _validate_sha_entry(value: object, label: str) -> Path:
     return validate(value, label)
 
 
+def runtime_registry_path(base: Path) -> Path:
+    return base.resolve() / "state" / "publication_registry.runtime.v1.json"
+
+
+def publication_recovery_sidecar_path(base: Path, recording_date: str) -> Path:
+    """Return the non-authoritative projection path for a missing daily state.
+
+    The sidecar deliberately lives below a nested directory.  Existing state
+    discovery and terminal-date checks only inspect ``state/<date>.json``;
+    publishing evidence must therefore never make a missing day appear
+    complete by accident.
+    """
+
+    if not _DATE_RX.fullmatch(str(recording_date)):
+        raise PublicationReconciliationError(
+            f"invalid publication recovery recording date: {recording_date}"
+        )
+    return (
+        base.resolve()
+        / "state"
+        / "publication-recovery"
+        / f"{recording_date}.json"
+    )
+
+
 @contextmanager
 def _reconciliation_lock(base: Path):
     path = base.resolve() / "state" / "publication-reconciliation.lock"

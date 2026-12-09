@@ -10,6 +10,9 @@ from src.autoslice.text.text_scripts import character_script
 _CHAT_CASEFOLD_SURFACES = frozenset("İıſK")
 
 
+
+
+
 READ_ALOUD_MIN_DELAY_MS = 2_000
 
 

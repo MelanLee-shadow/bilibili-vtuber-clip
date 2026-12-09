@@ -141,6 +141,16 @@ def deployed_code_root_bootstrap(
     )
 
 
+def task_code_root_bootstrap(base: Path = DEFAULT_RUNTIME_BASE, *, bind_repo: bool = True) -> str:
+    """deployed_code_root_bootstrap for a program a task runs on the host: ``repo`` is the task's pinned version when it
+    has one (task_code_root_reference), else the published pointer as before."""
+    text = deployed_code_root_bootstrap(base, bind_repo=bind_repo)
+    pinned = task_code_root_reference(base)
+    if pinned == deployed_code_root_reference(base):
+        return text
+    return text.replace("_EXECUTING_REPO = None\n", f"_EXECUTING_REPO = Path({os.fspath(pinned)!r})\n", 1)
+
+
 def main() -> None:
     """Stdlib-only entry for shell consumers, including remote references."""
     import argparse
@@ -158,3 +168,5 @@ def main() -> None:
         print(deployed_code_root(args.base))
 
 
+if __name__ == "__main__":
+    main()

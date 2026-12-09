@@ -16,6 +16,11 @@ timing-identical to the input draft by construction.
 from __future__ import annotations
 
 
-from .text.jingting_chunker import parse_srt_cues as parse_srt_cues  # noqa: F401
+from .text.jingting_chunker import SrtCue as SrtCue, parse_srt_cues as parse_srt_cues  # noqa: F401
 
 
+def _format_srt_time(ms: int) -> str:
+    seconds, millis = divmod(max(0, ms), 1000)
+    minutes, sec = divmod(seconds, 60)
+    hours, minute = divmod(minutes, 60)
+    return f"{hours:02d}:{minute:02d}:{sec:02d},{millis:03d}"
