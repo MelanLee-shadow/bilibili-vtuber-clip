@@ -174,7 +174,7 @@ def load_rules() -> Rules:
 
 def _override(raw: Mapping[str, Any], env: Mapping[str, str]) -> dict[str, Any]:
     """The profile's `replay_rescue` block with `MANUAL_LANE_REPLAY_RESCUE_<KEY>` taken over it (layout.py's convention: nested keys joined
-    with "_"): the streamer's own space and series ids, and the switch, are set where the lane runs, not in the published profile."""
+    with "_"): the switch and the streamer's space and series ids can be set where the lane runs without editing the profile."""
     prefix = f"{ENV_PREFIX}{SECTION.upper()}_"
     out = {**_mapping(raw, "the block"), "downloader": dict(_mapping(raw.get("downloader") or {}, "downloader")),
            "series": dict(_mapping(raw.get("series") or {}, "series"))}
