@@ -103,7 +103,7 @@ def test_without_clusters_v8_stands_and_no_cpa_is_asked(tmp_path):
     ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=None)
     rows, calls, process = si._speaker_clusters(ctx, [{"text": "a"}] * 3, _cues(), _v8_rows())
     assert [r["speaker"] for r in rows] == [r["speaker"] for r in _v8_rows()] and calls == []
-    assert process == ["到达时间证据：没找到嘉宾当天的公开录播，说话人照旧按声纹"]
+    assert process == ["到达时间证据：无（搜索未找到；没取到搜索结果），说话人照旧按声纹"]     # the host printed no search answer: said, not silent
 
 
 def test_an_answer_the_step_cannot_read_is_not_kept_in_the_cache(tmp_path):

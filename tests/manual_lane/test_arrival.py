@@ -252,7 +252,7 @@ def test_without_a_recording_or_when_the_clip_is_not_in_it_or_one_side_speaks_st
         assert [r["speaker"] for r in rows] == [r["speaker"] for r in _v8()] and calls == []
         said += [p for p in process if p.startswith("到达时间证据：") and "照旧按声纹" in p]
         assert arrival.load(ctx.clip_dir) is None
-    assert "没找到嘉宾当天的公开录播" in said[0] and "BV1guest 里没找到这一段" in said[1]
+    assert "到达时间证据：无（搜索未找到" in said[0] and "BV1guest 里没找到这一段" in said[1]
     assert "只量到 1 组时间差（全片只有一边在说话时就是一组，要两组才分得出人）" in said[2]
     # groups the voiceprint says nothing of are nobody's: no "the highest is the host" without it
     assert "量到 3 组时间差，但每组的声纹结论都不够定它是谁（听成李豆沙:听成别人的秒数 0.0:0.0、0.0:0.0、0.0:0.0）" in said[3]
