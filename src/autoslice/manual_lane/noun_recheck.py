@@ -1,4 +1,4 @@
-"""Step 4's frame readings as a source for the nouns step 3 could not settle (administrator 2010-06-09).
+"""Step 4's frame readings as a source for the nouns step 3 could not settle (administrator).
 
 The nouns are settled in step 3 (noun_settle), before step 4 has read the video frames, so a name that is on the screen could
 not be a source then.  After step 4, with no model call, the nouns still `open` are looked at once more against what the

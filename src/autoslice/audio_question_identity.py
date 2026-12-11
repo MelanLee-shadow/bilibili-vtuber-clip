@@ -1,6 +1,6 @@
 """G6 shared judgment: do two acoustic check requests ask the same audio question?
 
-Identity sweep 2010-04-01 (G6) and the admin rulings of the same day: a needs-audio
+Identity sweep (G6) and the admin rulings of the same day: a needs-audio
 gate or pending audio obligation asked under one request stays the obligation of a
 later request (another round, lane, mode or clock) exactly when the question is
 the same:
@@ -15,7 +15,7 @@ the same:
   SHA-256 and source window).
 
 Representation and mode fields never enter the question, on one clock or across
-a source/delivery clock change (admin 2010-04-01, G6 class ruling; 41 updated):
+a source/delivery clock change (admin, G6 class ruling; 41 updated):
 the mode flag ``require_complete_utterance_support`` (collection authority only;
 a text change still needs the current judge under the current mode),
 ``evidence_id`` (whole-SRT hash + wording), cue ordinals, the local clock and the

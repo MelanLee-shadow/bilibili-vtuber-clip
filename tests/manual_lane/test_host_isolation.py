@@ -40,7 +40,7 @@ def test_every_host_path_of_the_layout_is_this_tests_own():
     assert work.name == "manual-work" and work.parent.name.startswith("lane-host")      # the fixture's directory
     assert _conf._layout_off_production(lay, _roots()) == []
     # everything derived from work_root follows it
-    for derived in (lay.speaker_v8_root, lay.cpa_journal_dir, lay.free_asr_state_dir, lay.session_root("2009-02-22"),
+    for derived in (lay.speaker_v8_root, lay.cpa_journal_dir, lay.free_asr_state_dir, lay.session_root("2026-01-01"),
                     lay.intro_dir, lay.cover_font, lay.people_dir, lay.host_shared_root):
         assert derived == str(work) or derived.startswith(f"{work}/"), derived
     # the profile's host paths come from the fixture too

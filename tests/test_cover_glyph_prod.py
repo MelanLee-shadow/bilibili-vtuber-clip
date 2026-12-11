@@ -100,7 +100,7 @@ def test_the_0_is_slashed_beside_an_o_instead_of_going_to_another_font_and_with_
     assert done.returncode == 0, done.stderr
     glyph = record["cover_style"]["glyph"]
     assert glyph["status"] == "OK" and glyph["zero_slash"] is True
-    (zero,) = glyph["zeros"]                                                   # the slashed 0 is measured as drawn, no pair is settled by rule (2010-06-11)
+    (zero,) = glyph["zeros"]                                                   # the slashed 0 is measured as drawn, no pair is settled by rule
     assert zero["ok"] and zero["measure"]["twins"] == [] and zero["counter_ok"], zero
     kept = sha(MAIN) if zero["font"] == "cover" else sha(SECOND)               # it stays in the cover font only if that measure finds no twin; else the second font
     assert {w["word"]: w["font_sha256"] for w in glyph["words"]}["0"] == kept
@@ -115,7 +115,7 @@ def test_the_0_is_slashed_beside_an_o_instead_of_going_to_another_font_and_with_
 
 @needs_skill
 def test_a_lone_0_is_slashed_with_or_without_an_o_a_0_inside_a_number_is_not(tmp_path):
-    """维护者 2010-06-11 (his only words: O和0简单区分就是加斜线嘛); Fable's interpretation (2010-06-11), not 维护者's wording: a number of two or more
+    """维护者 (his only words: O 和 0 简单区分，就是加斜线); Fable's interpretation , not 维护者's wording: a number of two or more
     digits has no O to confuse, so its 0s are not slashed (the number goes to the second font, as before).  One definition: the skill's
     glyph_twins.lone_zeros.  A cover without a 0 has nothing to slash."""
     for name, text, expect in (("lone", "看成0键", True), ("both", "把O看成0", True), ("number", "一共100个", False), ("none", "一共18个", False)):
@@ -162,7 +162,7 @@ def test_the_lane_ships_glyph_twins_with_the_renderer():
 @needs_skill
 def test_the_media_hosts_glyph_op_asks_the_same_one_definition_which_zero_is_slashed(tmp_path):
     """cover_blocks_run.py's `glyph` op reports `zero_slash` and settles a 0/O doubt by the skill's one rule (glyph_twins.lone_zeros): a lone 0 is slashed,
-    so 「0 读成 O」 is measured with the slash (no pair is settled by rule); a 0 inside a number is not slashed, so the pair is measured like any other (Fable's interpretation, 2010-06-11)."""
+    so 「0 读成 O」 is measured with the slash (no pair is settled by rule); a 0 inside a number is not slashed, so the pair is measured like any other (Fable's interpretation,)."""
     results = {}
     for name, lines in (("lone", ["看成0键"]), ("number", ["拿了100分"])):
         job = {"op": "glyph", "renderer": str(RENDERER), "styles": str(STYLES), "font": str(MAIN), "out": str(tmp_path / name), "id": "g",

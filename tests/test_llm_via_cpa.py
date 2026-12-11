@@ -118,7 +118,7 @@ if status == "empty":
 GROUPCAP_ZH = (
     "当前分组不支持本次请求所需"
     "能力，请调整请求或切换分组"
-    "后重试。 (request id: 20091224-test-req-id)"
+    "后重试。 (request id: 20260810-test-req-id)"
 )
 GROUPCAP_EN = (
     "The current group does not support the capability required by this request. "
@@ -435,7 +435,7 @@ def test_bridge_usage_records_answering_model(tmp_path):
 def test_stage_can_bound_one_attempt_per_model_to_fit_outer_deadline(tmp_path):
     """attempts_per_model=1 still means one attempt per model.
 
-    2009-12-24 起服务类失败另有一条 transient floor（见下面的用例），所以这条
+    2026-08-10 起服务类失败另有一条 transient floor（见下面的用例），所以这条
     "一模型一枪"的原始保证要显式关掉 floor 才成立；调用方的 600s 外层期限
     现在由 ``CPA_DEADLINE_SECONDS`` 独立守住。
     """
@@ -466,7 +466,7 @@ def _sleeps(tmp_path: Path) -> list[int]:
 def test_service_class_failures_retry_the_same_model_and_then_succeed(tmp_path):
     """金丝雀①：注入 503 序列 → 退避重试后成功（修复前是整条候选判死）。
 
-    终审面按 attempts_per_model=1 调用；2009-12-24 上游落到次级 leg 后
+    终审面按 attempts_per_model=1 调用；上游落到次级 leg 后
     503/408 混着来，一枪打空就把 15–55 分钟的 produce 判死。服务类失败必须
     自带 transient floor。
     """
@@ -534,7 +534,7 @@ def test_backoff_total_budget_is_bounded(tmp_path):
 def test_deterministic_rejection_stops_without_retry_or_fallback(tmp_path):
     """金丝雀②：注入请求类 400 → 终止整条调用，不重试或降级。
 
-    2009-12-24 的 400 是次级 leg 的 ``group_capability_unavailable``：同一请求
+    的 400 是次级 leg 的 ``group_capability_unavailable``：同一请求
     再发一次仍然被拒，重试只是浪费时间与配额。
     """
 
@@ -564,7 +564,7 @@ def _cpa_lines(completed: subprocess.CompletedProcess[str]) -> list[str]:
 
 
 def test_group_capability_400_retries_the_same_model_and_then_succeeds(tmp_path):
-    """金丝雀⑤（2009-12-24 实测）：分组抽签 400 必须退避重试，不是判死候选。
+    """金丝雀⑤：分组抽签 400 必须退避重试，不是判死候选。
 
  上游 sudocode 把凭据分成两组（公开规则裁定 #8：一组带 gpt-image 能力、一组带
  gpt-5.6-sol 能力）。请求轮询落到没有该能力的分组就 400
@@ -810,7 +810,7 @@ def test_first_attempt_always_runs_even_with_a_zero_length_budget(tmp_path):
 
 
 def test_empty_completion_also_honors_the_transient_floor(tmp_path):
-    """金丝雀④（2009-12-24 补漏）：空补全在 attempts_per_model=1 下同样退避重试。
+    """金丝雀④（补漏）：空补全在 attempts_per_model=1 下同样退避重试。
 
     ``transient_failure()`` 早就把空补全算进服务类，但此前有一条**先于它**的
     特例分支把上限钉回 ``ATTEMPTS_PER_MODEL``。于是恰恰是唯一按

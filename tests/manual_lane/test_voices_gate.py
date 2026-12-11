@@ -9,7 +9,7 @@ from src.autoslice.manual_lane import stage_impl as si, step4_speaker, voices
 from src.autoslice.manual_lane.adapters import RemoteResult
 
 real_others_heard = voices.others_heard       # the suite's default replaces it (conftest); these tests use the real one
-SOLO = {"recording_date": "2010-04-05", "speaker_mode": "uniform_host", "enablement_evidence": None,
+SOLO = {"recording_date": "2026-10-24", "speaker_mode": "uniform_host", "enablement_evidence": None,
         "participants": [["主播"]], "own_uploader_mids": [1]}
 
 

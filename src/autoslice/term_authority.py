@@ -1,4 +1,4 @@
-"""词表权威的唯一加载源（2009-11-19 屎山盘点整改第一刀）。
+"""词表权威的唯一加载源（屎山盘点整改第一刀）。
 
 盘点实证：`subtitle_fidelity.sanctioned_respell_pairs` 与
 `final_review_auditor.protected_terms` 函数体近乎复制——都各自读

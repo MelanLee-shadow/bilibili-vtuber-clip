@@ -5,7 +5,7 @@ The manual-lane CPA text client.  Same request shape and streaming aggregation a
 cpa_text.py (lidousha-title-cover judge-prompt.md): /responses, gpt-6.2-sol, effort medium, stream on.
 Non-streaming long outputs hit the ~100-125 s Cloudflare/sudocode limit and come back as 524.
 
-Deviation from the title judge's copy, per the 10-31 CPA diagnosis (cpa-503-20100412/RESULT.md):
+Deviation from the title judge's copy, per the 10-31 CPA diagnosis (cpa-503-20261031/RESULT.md):
 after a 524 or a 503 auth_unavailable the client waits 150 s before any retry.  Re-sending at once only
 gets a local 503 and keeps the credential cooling.
 
@@ -44,7 +44,7 @@ from pathlib import Path
 
 COOLDOWN_SECONDS = 150.0
 # A model whose answers to this request were held back this many times in a row is not asked again: the caller moves
-# to the fallback model (step_io._ask_cpa, REQUIREMENTS §8).  Filtering is random (2010-06-07 1493180: Hydrogen gave an
+# to the fallback model (step_io._ask_cpa, REQUIREMENTS §8).  Filtering is random (2026-12-03 1493180: Hydrogen gave an
 # empty answer, a content_filter, then the answer), so a few tries stay; Neon's ten held-back answers took 498 s.
 FILTER_STREAK = 3
 IDLE_TIMEOUT_SECONDS = 600
@@ -433,7 +433,7 @@ def dispatch(a, prompt, body, request_key, base, key):
     if any(row.get("complete") is True for row in log):
         raise SystemExit("CPA_TERMINAL_ANSWER_MISSING")
     window = pfc.window_until(pfc.channel_key("cpa", a.model))
-    if window:        # a refusal of this model's channel is still in force: nothing is asked (2010-06-09: 444 repeats in an hour)
+    if window:        # a refusal of this model's channel is still in force: nothing is asked (2026-12-05: 444 repeats in an hour)
         completion = {"complete": False, "reason": (
             f"CPA_QUOTA_REFUSED: channel window open ({window.get('kind')} {window.get('code') or '-'}) until "
             f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(float(window['until'])))}, not asked")}

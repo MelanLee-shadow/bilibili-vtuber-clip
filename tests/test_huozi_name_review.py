@@ -50,7 +50,7 @@ def _inputs(tmp_path, *, written="kmx", heard_a="q为什么", heard_b="提莫熊
         "reviewer_text": target, "proper_name_spelling": written,
     })
     source = {
-        "source_id": "test-source", "source_date": "2010-04-26",
+        "source_id": "test-source", "source_date": "2026-11-06",
         "media_path": str(media), "media_sha256": media_sha, "asr_json_path": str(a_path),
         "speaker": "lidousha", "speaker_authority": "reviewer_confirmed_solo_session",
         "speaker_confidence": 1.0, "speaker_evidence": [{"authority": "human", "path": str(speaker)}],

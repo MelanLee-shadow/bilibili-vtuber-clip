@@ -1,6 +1,6 @@
 """Noun settlement: a noun nobody could hear clearly is settled once for the whole clip, by the same machinery as the pronouns.
 
-维护者 2010-06-09: the agent making the subtitles notes "this is a name, I am not sure of it", the later agents ask the same,
+维护者: the agent making the subtitles notes "this is a name, I am not sure of it", the later agents ask the same,
 the questions are summed up and everything is settled together at the end; heard-unclearly nouns and doubts take the same
 road as the pronouns (docs/pipeline/45-entity-settle.md).  So here, after the pronouns and before the writing table:
 
@@ -9,7 +9,7 @@ road as the pronouns (docs/pipeline/45-entity-settle.md).  So here, after the pr
    twice is one object; its places are found by exact search in subs/final.srt.
 2. each place is hidden as `〔n001〕` (entity_pronoun.mask); the model (purpose entity-settle, prompts/entity_noun.md)
    only says what it is: a graph node, a named thing for code to look up, not a noun, unknown.  It writes no spelling.
-3. code decides the spelling from a source (administrator 2010-06-09).  Alone enough: the accepted graph, an observed fact, the
+3. code decides the spelling from a source (administrator).  Alone enough: the accepted graph, an observed fact, the
    clip's own text (an SC's words, a record she reads aloud, text seen on the screen), a free-source search whose quote stands
    letter for letter in a row with an openable link (entity_lookup.rows_of).  Only corroboration: the recorded chat (viewers
    misspell names): it adds weight to a source that already holds and settles nothing alone.  A spelling must sound like the
@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from src.autoslice.knowledge.knowledge_graph import NODE_KINDS, Graph, Node
 
-from . import entity_lookup, knowledge_observe, name_match, noun_common, persona_observe, text_overlap, writing_canon
+from . import entity_lookup, knowledge_observe, name_match, name_sound, noun_common, persona_observe, text_overlap, writing_canon
 from . import entity_pronoun as ep
 from . import entity_settle as es
 from .config import participant_names
@@ -211,9 +211,16 @@ def collect(clip_dir: Path, texts: Sequence[str]) -> tuple[list[Noun], list[dict
 
 
 # ----- the question to the model ---------------------------------------------------------------------------------
+def _spoken_surfaces(node: Node) -> tuple[str, ...]:
+    rules = (node.subtitle or {}).get("profile_surface_rules")
+    extra = [str(r["surface"]).strip() for r in (rules if isinstance(rules, list) else ())
+             if isinstance(r, Mapping) and isinstance(r.get("surface"), str) and str(r["surface"]).strip()]
+    return tuple(dict.fromkeys([*node.surfaces(), *extra]))
+
+
 def candidates_of(graph: Graph, texts: Sequence[str], nouns: Sequence[Noun]) -> list[Node]:
     """The graph nodes the model may name: those the clip's texts spell, those any asked spelling (or the spelling the
-    asker proposed) is a name or alias of, and those with a spelling that sounds like an asked one (a mishearing is no
+    asker proposed) is a name or alias of, and those with a spelling that sounds like an asked one, nearly or exactly (a mishearing is no
     spelling of the node, so its sound is how the node is found); retired nodes never."""
     found = {n.id: n for n, _ in named(graph, texts)}
     for noun in nouns:
@@ -221,12 +228,13 @@ def candidates_of(graph: Graph, texts: Sequence[str], nouns: Sequence[Noun]) -> 
             for node in graph.find(name) + graph.find(writing_canon.canonical_form(name)):
                 found[node.id] = node
         found.update({n.id: n for n in graph.nodes.values()
-                      if any(len(s) >= 2 and _same_sound(noun.surface, s, loose=True) for s in n.surfaces())})
+                      if any(len(s) >= 2 and (_same_sound(noun.surface, s, loose=True) or name_sound.near_sound(noun.surface, s))
+                             for s in _spoken_surfaces(n))})
     return [n for _, n in sorted(found.items()) if n.status != "retired"]
 
 
 def _node_json(node: Node) -> dict[str, Any]:
-    return {"id": node.id, "kind": node.kind, "names": list(dict.fromkeys(node.surfaces())), "status": node.status,
+    return {"id": node.id, "kind": node.kind, "names": list(_spoken_surfaces(node)), "status": node.status,
             **({"summary": node.summary} if node.summary else {})}
 
 
@@ -296,7 +304,7 @@ def clip_texts(clip_dir: Path) -> ClipTexts:
     for row in _read_json(clip_dir / "danmaku/lines.json") or []:
         text = " ".join(str(row.get("text") or "").split())
         sender = " ".join(str(row.get("sender") or "").split()) if row.get("type") == "sc" else ""
-        if sender:      # 0_290910: 「谢谢叹七的SC」 thanks the SC sent as 叹十七 (noun measurement 2010-06-10)
+        if sender:      # 0_290910: 「谢谢叹七的SC」 thanks the SC sent as 叹十七 (noun measurement)
             out.standalone.append(("sc_sender", f"sc@{row.get('t_s')}s:sender", sender))
         if text and row.get("type") == "sc":
             out.standalone.append(("sc", f"sc@{row.get('t_s')}s", text))
@@ -343,7 +351,7 @@ class Found:
     common: str = ""          # heard | spelling: the heard word, or the written one, is an ordinary word (noun_common) - the spelling itself must stand in the clip
     seen: str = ""            # where the spelling itself stands in the clip (subtitle | sc | read_aloud | screen | danmaku): what lets it over a common word
     unjudged: bool = False    # a graph spelling over a heard word that is neither in the phrase dictionary nor in the published subtitles: the prompt alone stood
-    fuzzy: str = ""           # why a blurred sound was allowed: the other source that confirms the object (screen, sc, read_aloud, guest, elsewhere, graph_text)
+    fuzzy: str = ""           # why a blurred sound was allowed: near_sound (the line's ordinary recognisers wrote a near sound) or the other source that confirms the object (screen, sc, read_aloud, guest, elsewhere, graph_text)
     short_of: str = ""        # the source's full name the heard spelling is a short form of (`_short_form`): the heard glyphs are confirmed
 
 
@@ -367,7 +375,7 @@ def _same_sound(heard: str, written: str, *, loose: bool = False) -> bool:
 def _short_form(heard: str, full: str) -> bool:
     """Whether the heard spelling is a short form of a source's name, written in that name's own glyphs: two or more
     characters, the name's first character first, the rest in the name's order (叹七 of the SC sender 叹十七; 0_290910, noun
-    measurement 2010-06-10).  The sound gate compares syllable for syllable and refuses it; this does not rewrite either -
+    measurement).  The sound gate compares syllable for syllable and refuses it; this does not rewrite either -
     what was said keeps its length (that was the listening's), the source only confirms its glyphs.  An ordinary word is no
     short form (noun_common.is_common)."""
     if len(heard) < 2 or len(heard) >= len(full) or heard[0] != full[0] or noun_common.is_common(heard):
@@ -395,19 +403,20 @@ def _judged(found: Found, heard: str) -> Found:
 
 def _by_alias(heard: str, node: Node, cite: str, found: Found | None) -> Found | None:
     """The node's own written name when it sounds like `heard`; else the registered ALIAS the answer cited, written, when both
-    hold (administrator 2010-06-09): (a) it is an alias of this accepted node, which carries sources (code checks the graph);
+    hold (administrator): (a) it is an alias of this accepted node, which carries sources (code checks the graph);
     (b) `heard` and the alias sound the same syllable for syllable (`_same_sound`, tones aside).  Either way the spelling is
     judged (`_judged`): over an ordinary word it passes the sound gate in `settle` only when the spelling itself stands in the
     clip.  Otherwise `found` stays as it was and the gate refuses what does not sound alike."""
     if found is not None and _same_sound(heard, found.spelling):
         return _judged(found, heard)
-    if node.status != "accepted" or not node.sources or cite not in node.aliases or not _same_sound(heard, cite, loose=True):
+    spoken = tuple(s for s in _spoken_surfaces(node) if s not in node.names.values())
+    if node.status != "accepted" or not node.sources or cite not in (*node.aliases, *spoken) or not _same_sound(heard, cite, loose=True):
         return found
     spelling = writing_canon.canonical_form(cite)
-    if not _same_sound(heard, spelling, loose=True):
+    if not (_same_sound(heard, spelling, loose=True) or _same_sound(heard, cite, loose=True)):
         return found
     # an alias that only sounds blurred alike goes on to the sound gate like the node's own name: it passes there only with
-    # an independent confirmation of the object (`_independent`); 0_290910: 小绿 -> 小李 (noun measurement 2010-06-10)
+    # an independent confirmation of the object (`_independent`); 0_290910: 小绿 -> 小李 (noun measurement)
     return _judged(Found(spelling, "graph", ref=node.id, node=node.id, alias=cite), heard)
 
 
@@ -506,7 +515,7 @@ def _entity(graph: Graph, spelling: str) -> tuple[str, tuple[str, ...]]:
 
 
 def _independent(ctx: Ctx, found: Found, clip: ClipTexts, graph: Graph, confirmed: set[str], masked: Sequence[str]) -> str:
-    """Why `found` counts as independently confirmed in this clip (administrator 2010-06-09), or "": the same OBJECT (not the
+    """Why `found` counts as independently confirmed in this clip (administrator), or "": the same OBJECT (not the
     same spelling) is confirmed in the clip by a source other than the one that gave `found` - written in an SC, a record
     she reads aloud or on the screen (`clip.standalone`), a guest of this session, settled by an exact sound at another
     place (`confirmed`, object keys), or spelled by one of its graph names where nobody asked (`masked`)."""
@@ -555,29 +564,49 @@ def _observe(ctx: Ctx, bindings: Sequence[Mapping[str, Any]], kinds: Mapping[str
 
 def settle(ctx: Ctx, texts: Sequence[str], nouns: Sequence[Noun], graph: Graph, rejected: Sequence[dict[str, Any]] = (), *,
            fits: Callable[[int, str], bool] | None = None, call_id: str = es.PURPOSE + "-noun",
-           clip: ClipTexts | None = None) -> Settled:
+           clip: ClipTexts | None = None, heard: Mapping[int, Sequence[str]] | None = None) -> Settled:
     """Every asked place of `texts` (one per sentence) bound and, where a source gives a spelling that sounds like it, written.
     `clip`: the clip's own texts (clip_texts); `fits(cue, text)` says whether a sentence still fits its display lines with
-    the new spelling.  Raises es.EntitySettleFailed when the model cannot be had or never answers in the contract.
+    the new spelling.  `heard`: {index of a sentence: what its ordinary recognisers wrote} (name_sound.ordinary_by_cue); given,
+    a graph or observed name is written over a word only where one of them is a near sound of the name (`name_sound.line_near`),
+    a sentence without any reading keeps its word.  Raises es.EntitySettleFailed when the model cannot be had or never answers in the contract.
     Every model call of it - the noun answer and each spelling search - is recorded in `Settled.cpa` (es.ask)."""
     with es.recording() as cpa:
-        return _settle(ctx, texts, nouns, graph, rejected, cpa, fits=fits, call_id=call_id, clip=clip or ClipTexts())
+        return _settle(ctx, texts, nouns, graph, rejected, cpa, fits=fits, call_id=call_id, clip=clip or ClipTexts(), heard=heard)
+
+
+def _known_canonical_node(graph: Graph, token: str) -> Node | None:
+    node, many = _unique_node(graph, token)
+    if node is None or many or node.status != "accepted" or not node.sources or noun_common.is_common(token):
+        return None
+    return node if _key(token) in {_key(v) for v in node.names.values()} else None
 
 
 def _settle(ctx: Ctx, texts: Sequence[str], nouns: Sequence[Noun], graph: Graph, rejected: Sequence[dict[str, Any]],
-            cpa: list[CpaEvent], *, fits: Callable[[int, str], bool] | None, call_id: str, clip: ClipTexts) -> Settled:
+            cpa: list[CpaEvent], *, fits: Callable[[int, str], bool] | None, call_id: str, clip: ClipTexts,
+            heard: Mapping[int, Sequence[str]] | None = None) -> Settled:
     marks = [ep.Occurrence(p.id, p.cue - 1, p.start, p.end, texts[p.cue - 1][p.start:p.end]) for n in nouns for p in n.places]
-    answers: dict[str, dict[str, Any]] = {}
-    if marks:
-        masked = ep.mask(texts, marks)
-        answers = _ask_model(ctx, call_id, nouns, candidates_of(graph, texts, nouns), masked, marks, _hints(nouns, clip))
+    pre_nodes = {m.id: node for m in marks if (node := _known_canonical_node(graph, m.token)) is not None}
+    to_ask = [m for m in marks if m.id not in pre_nodes]
+    answers: dict[str, dict[str, Any]] = {
+        mid: {"id": mid, "answer": "node", "node": node.id, "cite": next(iter(node.names.values())), "why": "已是图谱规范专名"}
+        for mid, node in pre_nodes.items()
+    }
+    if to_ask:
+        masked = ep.mask(texts, to_ask)
+        asked_nouns = [n for n in nouns if any(p.id not in pre_nodes for p in n.places)]
+        raw = _ask_model(ctx, call_id, asked_nouns, candidates_of(graph, texts, asked_nouns), masked, to_ask, _hints(asked_nouns, clip))
+        answers.update({k: _cited(v, graph) for k, v in raw.items()})
     else:
         masked = list(texts)
-    answers = {k: _cited(v, graph) for k, v in answers.items()}
     cache: dict[str, tuple[Found | None, str]] = {}
     owner = {p.id: n for n in nouns for p in n.places}
     chosen: dict[str, tuple[Found | None, str]] = {}
     for occ in marks:
+        if occ.id in pre_nodes:
+            node = pre_nodes[occ.id]
+            chosen[occ.id] = (Found(occ.token, "graph", ref=node.id, node=node.id), "")
+            continue
         answer = answers[occ.id]
         chosen[occ.id] = (None, "") if answer["answer"] == "not_noun" else _decide(ctx, owner[occ.id], answer, graph, masked, clip, cache)
     # the sound gate, two passes: exact first; a blurred sound passes only with independent confirmation (which may be
@@ -591,6 +620,10 @@ def _settle(ctx: Ctx, texts: Sequence[str], nouns: Sequence[Noun], graph: Graph,
         if _short_form(occ.token, found.spelling):
             found.short_of, found.spelling = found.spelling, occ.token      # confirmed as heard, nothing rewritten
             continue
+        if heard is not None and found.basis in ("graph", "observed") and not any(
+                name_sound.line_near(heard.get(occ.cue, ()), name) for name in (found.spelling, found.alias) if name):
+            chosen[occ.id] = (None, KEPT_SOUND)          # the ordinary recognisers did not write anything near this name here
+            continue
         if found.basis == "graph" and (found.common or noun_common.is_common(occ.token)):
             # an ordinary word: only the spelling ITSELF in the clip lets it over; another name of the object does not
             if not _same_sound(occ.token, found.spelling, loose=True):
@@ -601,6 +634,12 @@ def _settle(ctx: Ctx, texts: Sequence[str], nouns: Sequence[Noun], graph: Graph,
                 chosen[occ.id] = (None, KEPT_COMMON)
             continue
         if _same_sound(occ.token, found.spelling):
+            continue
+        if heard is not None and found.basis in ("graph", "observed"):
+            # a recogniser's usual miss (a vowel or a nasal off) is no exact sound: the line's ordinary recognisers having written a near
+            # sound, and this word being one, is what lets it over (checked above and here), not a second source
+            near = any(name_sound.near_sound(occ.token, name) for name in (found.spelling, found.alias) if name)
+            chosen[occ.id] = (replace_fuzzy(found, "near_sound"), "") if near else (None, KEPT_SOUND)
             continue
         why = _independent(ctx, found, clip, graph, confirmed, masked) if _same_sound(occ.token, found.spelling, loose=True) else ""
         chosen[occ.id] = (replace_fuzzy(found, why), "") if why else (None, KEPT_SOUND)
@@ -640,12 +679,12 @@ def _settle(ctx: Ctx, texts: Sequence[str], nouns: Sequence[Noun], graph: Graph,
 
 def _cited(answer: dict[str, Any], graph: Graph) -> dict[str, Any]:
     """A `node` answer must cite the alias or reference it rests on (`cite`), and the quote must be one of that node's names
-    or aliases in the graph (administrator 2010-06-09); an answer whose quote is missing or not there is `not_noun` - the
+    or aliases in the graph (administrator); an answer whose quote is missing or not there is `not_noun` - the
     model's word that a node is meant is no evidence without it."""
     if answer["answer"] != "node":
         return answer
     cite = answer.get("cite")
-    if isinstance(cite, str) and cite.strip() and _key(cite) in {_key(x) for x in graph.nodes[str(answer["node"])].surfaces()}:
+    if isinstance(cite, str) and cite.strip() and _key(cite) in {_key(x) for x in _spoken_surfaces(graph.nodes[str(answer["node"])])}:
         return answer
     return {**answer, "answer": "not_noun", "node": None, "demoted": f"answered node {answer['node']} without a citation found in its names: {cite!r}"}
 
@@ -715,7 +754,10 @@ def settle_step3(ctx: Ctx, outcome: StepOutcome, *, graph: Graph) -> StepOutcome
         return True
 
     try:
-        res = settle(ctx, joined, nouns, graph, rejected, fits=fits, clip=clip_texts(ctx.clip_dir))
+        doubts = _read_json(ctx.clip_dir / "subs/doubts.json")
+        heard = name_sound.ordinary_by_cue([r for r in doubts if isinstance(r, dict)], joined) if isinstance(doubts, list) else {}
+        heard = heard or None             # a clip that recorded no ordinary recogniser text at all cannot be checked
+        res = settle(ctx, joined, nouns, graph, rejected, fits=fits, clip=clip_texts(ctx.clip_dir), heard=heard)
         changed = [n for n, (was, now) in enumerate(zip(joined, res.texts, strict=True)) if was != now]
         wrapped = {n: writing_canon._wrap(res.texts[n], n + 1) for n in changed}
     except es.EntitySettleFailed as exc:

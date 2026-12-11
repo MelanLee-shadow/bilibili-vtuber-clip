@@ -173,7 +173,7 @@ def _cue_pass(cut, frame_dir, doc, out_json):
 
     def read(item):
         # The window's scene (its OCR and probes) is worked out once; each frame then settles on its own, so a long
-        # window keeps its rows as they come and a round's budget stops between frames (926880_r2, 2010-06-10).
+        # window keeps its rows as they come and a round's budget stops between frames (926880_r2, 2026-12-06).
         fid = item["id"]
         if fid in plan["failures"]:
             return plan["failures"][fid]

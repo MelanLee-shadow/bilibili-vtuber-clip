@@ -57,20 +57,24 @@ def hybrid_agent(base):
             relisten = subtitle_models.table()['relisten_model']
             if req.get('model') != relisten:
                 raise ValueError(f'hybrid relisten only supports model={relisten} (Hydrogen Low)')
-            a, b, core, ids, _slug = prelisten_dispatch.window_request(
+            blocks, _slug = prelisten_dispatch.window_request(
                 req, self.cut_len, self.bcut, self.argon_down, self.trace.get('completed_listens', []))
-            audio = [a, b]
+            audio = [block['audio'] for block in blocks]
             seen = any(event.get('event') == 'tool_result'
                        and isinstance(event.get('result'), dict)
                        and event['result'].get('stage') == 'asr_first'
-                       and event['result'].get('window', {}).get('audio') == audio
+                       and [b.get('window', {}).get('audio') for b in event['result'].get('blocks', [])] == audio
                        for event in self.trace['events'])
             if seen:
                 return super().listening(req)
-            window = {'win': f"HY{self.tag.upper()}{self.trace['tool_calls']:04d}",
-                      'audio': audio, 'core': core, 'cue_ids': ids, 'tempo': 1.,
-                      'triggers': [{'reason': req['reason'], 'cue_ids': ids}]}
-            return {'stage': 'asr_first', 'window': window, 'other_recognisers': self.other_recognisers(window),
+            entries = []
+            for i, block in enumerate(blocks):
+                window = {'win': f"HY{self.tag.upper()}{self.trace['tool_calls']:04d}{i:02d}",
+                          'audio': block['audio'], 'core': block['core'], 'cue_ids': block['cue_ids'], 'tempo': 1.,
+                          'triggers': [{'reason': req['reason'], 'cue_ids': block['asked']}]}
+                entries.append({'cue_ids': block['cue_ids'], 'asked': block['asked'], 'window': window,
+                                'other_recognisers': self.other_recognisers(window)})
+            return {'stage': 'asr_first', 'blocks': entries,
                     'note': '先看 MAI、MOSS 的窗口识别；若疑点仍未解决，原样再请求 listen 才复听。'}, ''
 
     return HybridAgent

@@ -2,7 +2,7 @@
 
 The labelling call (core_draws) says where the host stands in each candidate, and before step 4 no line has a speaker.
 In a call of three the model then credits her with a colleague's line: 11-23 21:41 「一个破石头到底有什么好吵的」 was a
-guest's, and the clip, in which she has two incidental lines, was labelled hers and made (the channel's request); told to name a line that only she can be meant by, it also dropped 20:11, where her own 「我们是
+guest's, and the clip, in which she has two incidental lines, was labelled hers and made (看不出这个片跟李豆沙有什么关系；); told to name a line that only she can be meant by, it also dropped 20:11, where her own 「我们是
 团队」「我们不是敌人啊」 are the point and nobody says her name (with the marks, a highlight marked hers is such a line).
 The frozen v8 classifier step 4 uses (speaker_v8_run.sh,
 ~1.2 s chunks, compute on the media host, no paid model) is run once over every line of the recording's candidates, and

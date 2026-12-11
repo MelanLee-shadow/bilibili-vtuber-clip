@@ -15,7 +15,7 @@ from .channel_profile import LABEL_RE
 
 
 SRT_RELEASE_POLICY_SCHEMA = "lidousha-srt-release-policy.v1"
-# 2010-05-29: 62 sealed clips (recorded on/after 11-18), 3,125 cues: p99 8.60,
+# 62 sealed clips (recorded on/after 11-18), 3,125 cues: p99 8.60,
 # p99.9 12.82 alphanumeric characters/s. Five cues exceed 12; the witness is 16.07.
 MAX_READ_CHARS_PER_SECOND = 12
 
@@ -206,7 +206,7 @@ def validate_srt_text(
         else:
             problem["code"] = "SRT_CUE_READ_FAST_OWNER" if owner else "SRT_CUE_READ_FAST_PACKED"
             warnings.append(problem)
-    # Name-echo exemption (2009-12-08 秦秦/秦 case): a lone CJK character is a
+    # Name-echo exemption (秦秦/秦 case): a lone CJK character is a
     # real utterance when the SAME character appears inside a >=2-char run of
     # an adjacent cue (呼名回声/结巴 onset). Isolated content-word fragments
     # keep failing closed.

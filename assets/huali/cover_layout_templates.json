@@ -1,0 +1,386 @@
+{
+  "schema_version": "cover-layout-templates.v3",
+  "authority_note": "Full-bleed clip frames with outlined text and optional foreground figures. Layouts and styles rotate independently.",
+  "recent_covers": 3,
+  "recent_covers_source": "Rank families used on the last three channel covers after fresh families. Try eligible repeats with free imagery before generating a new image.",
+  "session_recent_covers": 2,
+  "session_recent_covers_source": "Rank families used on the last two covers of the same stream and text positions used on the previous channel or stream cover behind other eligible layouts. Record the reason when a repeated layout is chosen.",
+  "route_run_max": 2,
+  "route_run_max_source": "After two consecutive covers using one route, prefer another eligible route. A repeat alone never calls for image generation.",
+  "punch_floor_px": 140,
+  "punch_floor_px_source": "Same number as assets/manual_lane/lane_rules.json cover.punch_floor_px (lowered from 200px to 140px per 2026-12-01 spec to unlock side columns and 3-person collab templates for 7-9 char punchlines while keeping text clear and off faces). A template whose punchline stays under it is passed over, not made with smaller words; only when no template reaches it is the largest one taken. The hard floor of 120px stays the renderer's.",
+  "short_punch_chars_people_min": 3,
+  "short_punch_chars": 6,
+  "short_punch_chars_source": "Three-person covers use the same bounded text feedback when a chosen composition cannot fit; 140px is preferred and 120px remains the hard minimum.",
+  "rank_source": "A template's optional rank (default 0) orders the compositions that may be tried: every applicable rank-0 composition comes before a rank-1 one, and so on; within a rank the least recently used family comes first. U608 行政 2026-12-03: the split screen (big official art, everyone the same size) goes before the official bodies beside the live frame (two guests stand smaller than the host), and both before the round portraits over the game screen, whose faces fall under the 25 % line (1627860, 397290: 「人物不再是画面主体」).",
+  "templates": [
+    {
+      "template_id": "column-left",
+      "name": "字全在左侧竖列",
+      "text": "left",
+      "rows": "column",
+      "framing": {
+        "face_frac": 0.36,
+        "face_x_frac": 0.72,
+        "face_top_frac": null
+      },
+      "applies": {
+        "people": [
+          "solo",
+          "together"
+        ],
+        "needs": [
+          "column_rows"
+        ],
+        "routes": [
+          "screenshot",
+          "emote",
+          "cutout",
+          "ai_sticker"
+        ]
+      },
+      "basis": "Short rows directly beside the face in the live frame.",
+      "family": "left-column"
+    },
+    {
+      "template_id": "side-left",
+      "name": "截图左侧原行",
+      "text": "left",
+      "rows": "lines",
+      "framing": {
+        "face_frac": 0.36,
+        "face_x_frac": 0.72,
+        "face_top_frac": null
+      },
+      "applies": {
+        "people": [
+          "solo",
+          "together"
+        ],
+        "routes": [
+          "screenshot",
+          "emote",
+          "cutout",
+          "ai_sticker"
+        ]
+      },
+      "basis": "Keep the written lines together beside the face.",
+      "family": "left-lines"
+    },
+    {
+      "template_id": "column-right",
+      "name": "字全在右侧竖列",
+      "text": "right",
+      "rows": "column",
+      "framing": {
+        "face_frac": 0.36,
+        "face_x_frac": 0.28,
+        "face_top_frac": null
+      },
+      "applies": {
+        "people": [
+          "solo",
+          "together"
+        ],
+        "needs": [
+          "column_rows"
+        ],
+        "routes": [
+          "screenshot",
+          "emote",
+          "cutout",
+          "ai_sticker"
+        ]
+      },
+      "basis": "Short rows directly beside the face in the live frame.",
+      "family": "right-column"
+    },
+    {
+      "template_id": "side-right",
+      "name": "截图右侧原行",
+      "text": "right",
+      "rows": "lines",
+      "framing": {
+        "face_frac": 0.36,
+        "face_x_frac": 0.28,
+        "face_top_frac": null
+      },
+      "applies": {
+        "people": [
+          "solo",
+          "together"
+        ],
+        "routes": [
+          "screenshot",
+          "emote",
+          "cutout",
+          "ai_sticker"
+        ]
+      },
+      "basis": "Keep the written lines together beside the face.",
+      "family": "right-lines"
+    },
+    {
+      "template_id": "top-two",
+      "name": "上方横排两行",
+      "text": "top",
+      "rows": "lines",
+      "framing": {
+        "face_frac": 0.43,
+        "face_x_frac": null,
+        "face_top_frac": null
+      },
+      "applies": {
+        "people": [
+          "solo",
+          "together"
+        ]
+      },
+      "basis": "The approved batch's composition (lane_rules cover.face_target_frac 0.43): two lines above the face, the face below them. It was every cover until 2026-11-25 (18 of the 20 covers before it).",
+      "family": "top-lines"
+    },
+    {
+      "template_id": "diagonal",
+      "name": "斜对角（上一句、下一句）",
+      "text": "diagonal",
+      "rows": "lines",
+      "framing": {
+        "face_frac": 0.34,
+        "face_x_frac": 0.5,
+        "face_top_frac": 0.24
+      },
+      "applies": {
+        "people": [
+          "solo",
+          "together"
+        ],
+        "lines": 2,
+        "max_punch_chars": 7
+      },
+      "basis": "The renderer's diagonal layout (line 1 above the face on the left, the punchline under the face on the right); the face in the middle third, a little smaller, so both lines have room.",
+      "family": "diagonal-lines"
+    },
+    {
+      "template_id": "bottom",
+      "name": "截图下方排字",
+      "text": "bottom",
+      "rows": "lines",
+      "framing": {
+        "face_frac": 0.3,
+        "face_x_frac": 0.5,
+        "face_top_frac": 0.04
+      },
+      "applies": {
+        "people": [
+          "solo",
+          "together"
+        ]
+      },
+      "basis": "Keep the whole face above the text.",
+      "family": "bottom-lines"
+    },
+    {
+      "template_id": "emote-collage",
+      "name": "表情包拼贴（主表情包加粉丝贴纸）",
+      "text": "top",
+      "rows": "lines",
+      "framing": {
+        "face_frac": 0.43,
+        "face_x_frac": 0.333,
+        "face_top_frac": null
+      },
+      "applies": {
+        "people": [
+          "solo"
+        ],
+        "needs": [
+          "fans_emote"
+        ],
+        "routes": [
+          "emote"
+        ]
+      },
+      "basis": "The approved emote collage (lane_rules cover.fans_*): her main emote left of centre, the audience's sticker on the right, the words above.",
+      "family": "top-lines"
+    },
+    {
+      "template_id": "reaction-inset",
+      "name": "看别人内容：被看的画面做主体，她在角落小窗",
+      "text": "top",
+      "rows": "lines",
+      "framing": {
+        "face_frac": 0.25,
+        "face_x_frac": 0.82,
+        "face_top_frac": 0.55
+      },
+      "applies": {
+        "people": [
+          "solo",
+          "together"
+        ],
+        "needs": [
+          "watching"
+        ]
+      },
+      "basis": "Skill section 3 (她看别人的内容: the watched picture is the subject, her face in a corner, spec inset). The lane does not tell such clips apart yet, so it never takes this template; it is for covers made with the skill.",
+      "family": "top-lines"
+    },
+    {
+      "template_id": "panels-top",
+      "name": "多格分屏，字在上方",
+      "family": "split-top-lines",
+      "pack_layout": "split",
+      "text": "top",
+      "rows": "lines",
+      "framing": {
+        "face_frac": 0.43,
+        "face_x_frac": null,
+        "face_top_frac": null
+      },
+      "applies": {
+        "people": [
+          "panels"
+        ]
+      },
+      "basis": "Owner's blind rating 2026-11-30: every split-screen collaboration cover we had (1627860, 397290, 1493180, 1254550, 1696920) got a good composition; U608 行政 2026-12-03 restores it ahead of the round portraits (REQUIREMENTS §6: 「人物占主体」「联动带上嘉宾，同等地位同大」). One panel per person, equal faces at or above the 25 % line; a guest stands on the clip's own frame, blurred (no gradient ground). Each line over its speaker."
+    },
+    {
+      "template_id": "panels-bottom",
+      "name": "多格分屏，字在底部",
+      "family": "split-bottom-lines",
+      "pack_layout": "split",
+      "text": "bottom",
+      "rows": "lines",
+      "framing": {
+        "face_frac": 0.36,
+        "face_x_frac": null,
+        "face_top_frac": 0.06
+      },
+      "applies": {
+        "people": [
+          "panels"
+        ]
+      },
+      "basis": "The same split screen with the faces high and the words in a band along the bottom, each line under its speaker; so two collaboration covers in a row do not look the same."
+    },
+    {
+      "template_id": "panels-diagonal",
+      "name": "多格分屏，上一句、下一句",
+      "family": "split-diagonal-lines",
+      "pack_layout": "split",
+      "text": "diagonal",
+      "rows": "lines",
+      "framing": {
+        "face_frac": 0.34,
+        "face_x_frac": null,
+        "face_top_frac": null
+      },
+      "applies": {
+        "people": [
+          "panels"
+        ],
+        "lines": 2,
+        "max_punch_chars": 7
+      },
+      "basis": "The same split screen, line 1 above the faces and the punchline under the chests (397290's and 1696920's covers of 2026-11-23/24)."
+    },
+    {
+      "template_id": "collab-portraits",
+      "name": "直播截图与两侧嘉宾头像",
+      "family": "portraits-top-lines",
+      "pack_layout": "portraits",
+      "text": "top",
+      "rows": "lines",
+      "framing": {
+        "face_frac": 0.38,
+        "face_x_frac": null,
+        "face_top_frac": null
+      },
+      "applies": {
+        "people": [
+          "panels"
+        ],
+        "routes": [
+          "screenshot"
+        ],
+        "needs": [
+          "small_game_host"
+        ]
+      },
+      "basis": "Official portraits on a game screen with a small or absent host model.",
+      "rank": 2
+    },
+    {
+      "template_id": "collab-stacked",
+      "name": "直播截图与右侧嘉宾头像",
+      "family": "stacked-top-lines",
+      "pack_layout": "stacked",
+      "text": "top",
+      "rows": "lines",
+      "framing": {
+        "face_frac": 0.38,
+        "face_x_frac": null,
+        "face_top_frac": null
+      },
+      "applies": {
+        "people": [
+          "panels"
+        ],
+        "routes": [
+          "screenshot"
+        ],
+        "needs": [
+          "small_game_host"
+        ]
+      },
+      "basis": "Official portraits on a game screen with a small or absent host model.",
+      "rank": 2
+    },
+    {
+      "template_id": "collab-bodies-bottom",
+      "name": "直播截图与两侧立绘，字在下方",
+      "family": "bodies-bottom-lines",
+      "pack_layout": "bodies",
+      "text": "bottom",
+      "rows": "lines",
+      "framing": {
+        "face_frac": 0.38,
+        "face_x_frac": null,
+        "face_top_frac": null
+      },
+      "applies": {
+        "people": [
+          "panels"
+        ],
+        "routes": [
+          "screenshot"
+        ]
+      },
+      "basis": "The live host stays in her own frame; official guest figures flank her and each quote follows its speaker.",
+      "rank": 1
+    },
+    {
+      "template_id": "collab-bodies-top",
+      "name": "直播截图与两侧立绘，字在上方",
+      "family": "bodies-top-lines",
+      "pack_layout": "bodies",
+      "text": "top",
+      "rows": "lines",
+      "framing": {
+        "face_frac": 0.38,
+        "face_x_frac": null,
+        "face_top_frac": null
+      },
+      "applies": {
+        "people": [
+          "panels"
+        ],
+        "routes": [
+          "screenshot"
+        ]
+      },
+      "basis": "The live host stays in her own frame; official guest figures flank her and each quote follows its speaker.",
+      "rank": 1
+    }
+  ]
+}

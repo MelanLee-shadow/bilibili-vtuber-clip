@@ -1,5 +1,5 @@
 """A fallback is never a dearer model bar two named exceptions, and listening never changes model (owner ruling of
-2010-06-09, recorded in docs/pipeline/44-models.md and REQUIREMENTS §3).
+, recorded in docs/pipeline/44-models.md and REQUIREMENTS §3).
 
 The rule: a model that does not answer moves to one of the same or a lower price (assets/manual_lane/price_table.v1.json
 is the one price table: the cash price of the route each pays on, and the list price), with two exceptions that the
@@ -32,12 +32,12 @@ ALLOWED_DEARER = {
                   '"换模型按角色对等"; lane_rules cpa._doc; brief L1 "高智力判断/审核同档换 Sol→Neon").  Neon is also asked '
                   'on its own channels first (Antigravity, then CPA).'),
     (HYDROGEN_WIRE, SOL): ('Hydrogen use that is NOT listening only (NON_LISTENING_HYDROGEN_USES): owner ruling '
-                           '2010-06-09 (docs/pipeline/44-models.md, fallback table).  Listening never takes it: it is '
+                           '2026-12-05 (docs/pipeline/44-models.md, fallback table).  Listening never takes it: it is '
                            'marked 待听 and the clip is suspended (provider_failure_class / manual_lane.suspend).'),
 }
 ALLOWED_DEARER[('gpt-6.1-sol', NEON)] = ALLOWED_DEARER[(SOL, NEON)]      # the previous Sol, same list price, same tier
 # every purpose the lane asks on Hydrogen as its primary model; each is a use that does not listen to audio
-NON_LISTENING_HYDROGEN_USES = {'cover-spoiler-read', 'title-blind-read', 'cover-text'}
+NON_LISTENING_HYDROGEN_USES = {'cover-spoiler-read', 'title-blind-read', 'cover-text', 'session-work'}
 
 
 def _wire(name: str) -> str:
@@ -48,7 +48,7 @@ def _wire(name: str) -> str:
 
 def _no_dearer(model: str, than: str) -> bool:
     """Is `model` no dearer than `than`?  Measured by the cash price of the route each really pays on (owner
-    ruling 2010-06-09: the real channel's cash price; cost_summary.cash_rate, the same table the cost summary bills by),
+    ruling the real channel's cash price; cost_summary.cash_rate, the same table the cost summary bills by),
     not by list price."""
     mine, theirs = cash_rate(_wire(model)), cash_rate(_wire(than))
     assert mine is not None and theirs is not None, f'no cash price for {model} or {than} in price_table.v1.json'
@@ -210,7 +210,7 @@ def test_every_listening_model_is_no_dearer_than_hydrogen():
 
 
 def test_every_listening_model_is_hydrogen():
-    """Listening never changes model (owner ruling 2010-06-09): judged by identity, not by price."""
+    """Listening never changes model (owner ruling): judged by identity, not by price."""
     names = _listening_names()
     assert names
     for name in names:

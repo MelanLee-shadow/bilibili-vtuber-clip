@@ -88,7 +88,7 @@ def _ctx(tmp_path, answers, *, frames=None):
     remote = FakeRemote(on_script=script)
     cpa = FakeCpa(answers)
     ctx = make_ctx(tmp_path, remote=remote, cpa=cpa, session={
-        "recording_date": "2010-04-05", "speaker_mode": "uniform_host", "enablement_evidence": None,
+        "recording_date": "2026-10-24", "speaker_mode": "uniform_host", "enablement_evidence": None,
         "participants": [["李豆沙", "小李"], ["雾深Girimi", "雾深"]], "own_uploader_mids": [1]})
     (ctx.clip_dir / "subs").mkdir(parents=True, exist_ok=True)
     (ctx.clip_dir / "subs" / "final.srt").write_text(srt(3), encoding="utf-8")
@@ -101,7 +101,7 @@ def _answer(cands, recommended=0):
 
 
 def test_all_candidates_failing_self_check_get_two_regeneration_rounds_then_the_step_stops(tmp_path):
-    """Skill 八.4 (owner 2010-05-26, U471): after the rewrites no title is taken by score; the old code took the
+    """Skill 八.4 (owner, U471): after the rewrites no title is taken by score; the old code took the
     highest-scored candidate and went on to the cover."""
     bad_word = _cand("【李豆沙】她半分钟后直接破防了")                                           # a banned word
     bad_name = _cand("【李豆沙】她和弹幕吵起来了", on_stage=("李豆沙", "雾深Girimi"))   # fails names

@@ -1,5 +1,5 @@
 """A column's rows are the cover lines, and a candidate is placed and worded as its composition template says (owner
-2010-05-11: not every cover one line top left and one line bottom right)."""
+not every cover one line top left and one line bottom right)."""
 
 from __future__ import annotations
 

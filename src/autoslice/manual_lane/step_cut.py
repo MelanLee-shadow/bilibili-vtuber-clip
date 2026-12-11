@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 from . import (
     compilation,
+    discover_overlap,
     gates,
     normalize,
 )
@@ -495,9 +496,14 @@ def step1_boundary(ctx: Ctx) -> StepOutcome:
     if manifest is not None:
         return _compilation_boundary(ctx, manifest)
     clip = _clip(ctx)
-    cues = _mac_bcut_cues(ctx)
     proposal = clip.get("proposal") or {"start_cue": clip["start_cue"], "end_cue": clip["end_cue"]}
     p_start, p_end = int(proposal["start_cue"]), int(proposal["end_cue"])
+    cues = discover_overlap.bounded_cues(
+        _mac_bcut_cues(ctx),
+        (p_start, p_end),
+        clip.get("seat_bounds"),
+        zero_ms=int(clip.get("bcut_source_zero_ms") or 0),
+    )
     peaks = _peak_cues(cues, clip.get("peaks") or [])
     judged_res = _judge_boundary(ctx, clip, cues, p_start=p_start, p_end=p_end, peaks=peaks)
     if isinstance(judged_res, StepOutcome):

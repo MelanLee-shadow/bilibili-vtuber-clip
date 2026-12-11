@@ -1,5 +1,5 @@
 # The 150 most frequent English words, in frequency order: /usr/share/dict/connectives as shipped by
-# FreeBSD/macOS (4.4BSD share/dict, BSD licence), copied unchanged below this header on 2010-06-09.
+# FreeBSD/macOS (4.4BSD share/dict, BSD licence), copied unchanged below this header on 2026-12-05.
 # src/autoslice/romaji_kana._COMMON_ENGLISH is the subset of these words that parses as Hepburn syllables;
 # tests/test_romaji_kana.py re-derives it from this file, so Linux CI does not need the system dictionary.
 the

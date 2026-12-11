@@ -34,10 +34,16 @@ SCHEMA = "cover-blocks.v1"
 GAP = 28                    # clear space between two blocks
 TEXT_TOP, TEXT_BOTTOM = 30, 48      # the renderer's top margin; the shadow needs 48 px below the ink
 GRID = 16                   # position search step
-MAX_BLOCKS, MAX_ROWS, MAX_ROW_CHARS = 4, 2, 9     # the renderer's own per-row cap is 9
+BLOCKS_SAFE_X0, BLOCKS_SAFE_X1 = 96, 1824   # multi-block horizontal safe zone (corners protected by FEED_UI_MASKS)
+MAX_BLOCKS, MAX_ROWS, MAX_ROW_CHARS = 4, 3, 12    # 1-3 rows/block, up to 12 chars/row, total <=5 rows across cover
+MAX_TOTAL_ROWS = 5
 OTHER_FLOOR = 120
-SIZE_OTHER = (OTHER_FLOOR, 170)     # (floor, start) of a block that is not the punchline; the punchline's floor is MIN_PUNCH, start 250
+SIZE_OTHER = (OTHER_FLOOR, 170)     # (floor, start) of a block that is not the punchline; the punchline's floor is MIN_PUNCH, start renderer.SIZE[1] (250)
+OTHER_RATIO_CAP = 0.88      # non-punchline blocks stay visibly subordinate to the punchline
+FEED_UI_MASKS = ((1480, 885, 1920, 1080), (0, 920, 760, 1080), (1660, 0, 1920, 175), (0, 0, 96, 96))
 ZONES = ("head", "left", "right", "chest")
+SIDE_HEAD_GRAZE_MAX = 0.45  # max share of a left/right block above the face that may graze the host's hair/head
+HEAVY_HEAD_SHARE = 0.50     # a block covering more than this share of its own area on the host's head is "on the head"
 
 
 def refuse(code, why):
@@ -46,6 +52,20 @@ def refuse(code, why):
 
 def _center(box):
     return (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+
+
+def _clamp_box(box, w, h):
+    if not isinstance(box, (list, tuple)) or len(box) != 4:
+        return None
+    x0, y0, x1, y1 = (max(0, min(w, int(round(box[0])))), max(0, min(h, int(round(box[1])))),
+                      max(0, min(w, int(round(box[2])))), max(0, min(h, int(round(box[3])))))
+    return (x0, y0, x1, y1) if x1 > x0 and y1 > y0 else None
+
+
+def _overlap_area(a, b):
+    ox = min(a[2], b[2]) - max(a[0], b[0])
+    oy = min(a[3], b[3]) - max(a[1], b[1])
+    return ox * oy if ox > 0 and oy > 0 else 0
 
 
 class Scene:
@@ -58,11 +78,32 @@ class Scene:
         guests = spec.get("block_guests") or [{"name": None, "face": f} for f in spec.get("live_faces") or []]
         self.guests = [(g.get("name"), tuple(g["face"])) for g in guests]
         self.keep = [tuple(k) for k in spec.get("keep") or []]
+        raw_person = spec.get("host_person") or ((spec.get("live_host_blur") or {}).get("region") if isinstance(spec.get("live_host_blur"), dict) else None)
+        self.person = _clamp_box(raw_person, renderer.W, renderer.H)
+        raw_head = spec.get("host_head")
+        self.head = _clamp_box(raw_head, renderer.W, renderer.H)
+        if self.head is None and self.person is not None and self.person[1] < self.host[1]:
+            self.head = (self.person[0], self.person[1], self.person[2], int(self.host[1]))
+        elif self.head is None and isinstance(spec.get("host_head_top"), (int, float)):
+            top = max(0, min(int(self.host[1]), int(round(spec["host_head_top"]))))
+            if top < self.host[1]:
+                self.head = (int(self.host[0]), top, int(self.host[2]), int(self.host[1]))
+        self.bodies = [self.person] if self.person is not None else ([self.head] if self.head is not None else [])
         self.protected = [face.pad(face.protected(self.host, whole=not lower_ok), face.PAD),
                           *[face.pad(face.eyes_nose(g), face.PAD) for _, g in self.guests],
-                          *[face.pad(k, face.PAD) for k in self.keep]]
-        self.x0, self.x1 = renderer.SAFE_X0 + renderer.TEXT_PIXEL_PAD, renderer.SAFE_X1 - renderer.TEXT_PIXEL_PAD
+                          *[face.pad(k, face.PAD) for k in self.keep],
+                          *FEED_UI_MASKS]
+        self.x0, self.x1 = BLOCKS_SAFE_X0 + renderer.TEXT_PIXEL_PAD, BLOCKS_SAFE_X1 - renderer.TEXT_PIXEL_PAD
         self.y0, self.y1 = TEXT_TOP, renderer.H - TEXT_BOTTOM
+
+    def head_overlap_area(self, ink):
+        return _overlap_area(ink, self.head) if self.head is not None else 0
+
+    def head_overlap_share(self, ink):
+        if self.head is None:
+            return 0.0
+        area = max(1, (ink[2] - ink[0]) * (ink[3] - ink[1]))
+        return _overlap_area(ink, self.head) / area
 
     def zones(self):
         return [*ZONES, *[f"guest:{k}" for k in range(len(self.guests))]]
@@ -70,13 +111,19 @@ class Scene:
     def zone_ok(self, zone, ink):
         host = self.protected[0]
         if zone == "head":
-            return ink[3] <= host[1]
+            return ink[3] <= host[1] and ink[2] > self.host[0] and ink[0] < self.host[2]
         if zone == "chest":
             return ink[1] >= host[3]
         if zone == "left":
-            return ink[2] <= host[0]
+            if ink[2] <= host[0]:
+                return True
+            return (self.head is not None and ink[3] <= host[1] and (ink[0] + ink[2]) / 2 <= host[0]
+                    and self.head_overlap_share(ink) <= SIDE_HEAD_GRAZE_MAX)
         if zone == "right":
-            return ink[0] >= host[2]
+            if ink[0] >= host[2]:
+                return True
+            return (self.head is not None and ink[3] <= host[1] and (ink[0] + ink[2]) / 2 >= host[2]
+                    and self.head_overlap_share(ink) <= SIDE_HEAD_GRAZE_MAX)
         k = int(zone.split(":")[1])         # beside guest k: that face is the nearest one
         faces = [self.host, *[g for _, g in self.guests]]
         cx, cy = _center(ink)
@@ -88,13 +135,14 @@ class Scene:
         host = self.protected[0]
         x, y = [self.x0, self.x1 - w], [self.y0, self.y1 - h]
         if zone == "head":
+            x = [max(x[0], int(self.host[0]) - w + 1), min(x[1], int(self.host[2]) - 1)]
             y[1] = min(y[1], host[1] - h)
         elif zone == "chest":
             y[0] = max(y[0], host[3])
         elif zone == "left":
-            x[1] = min(x[1], host[0] - w)
+            x[1] = min(x[1], int(host[0] - w / 2) if self.head is not None else host[0] - w)
         elif zone == "right":
-            x[0] = max(x[0], host[2])
+            x[0] = max(x[0], int(host[2] - w / 2) if self.head is not None else host[2])
         return x, y
 
     def anchor(self, zone, w, h):
@@ -138,6 +186,17 @@ def block_layer(renderer, font, rows, size, colorway, stroke, tilt):
 
 
 _INKS = {}
+_LAYERS = {}
+
+
+def cached_block_layer(renderer, font, rows, size, colorway, stroke, tilt):
+    chain = getattr(renderer, "font_chain", lambda f: [f])(font)
+    key = (id(renderer), tuple(chain), tuple(rows), size, colorway, stroke, tilt)
+    if key not in _LAYERS:
+        if len(_LAYERS) > 512:
+            _LAYERS.clear()
+        _LAYERS[key] = block_layer(renderer, font, rows, size, colorway, stroke, tilt)
+    return _LAYERS[key]
 
 
 def ink_of(renderer, font, rows, size, stroke, tilt):
@@ -153,13 +212,19 @@ def ink_of(renderer, font, rows, size, stroke, tilt):
 def check_blocks(blocks):
     if not isinstance(blocks, list) or not 1 <= len(blocks) <= MAX_BLOCKS:
         refuse("BLOCKS_INVALID", f"{MAX_BLOCKS} blocks at most, at least one")
+    total_rows = 0
     for block in blocks:
         rows = block.get("rows") if isinstance(block, dict) else None
         if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_ROWS:
             refuse("BLOCKS_INVALID", f"a block has 1-{MAX_ROWS} rows")
+        total_rows += len(rows)
         for text in rows:
             if not isinstance(text, str) or not text.strip() or len(text) > MAX_ROW_CHARS:
                 refuse("BLOCKS_INVALID", f"「{text}」 must be 1-{MAX_ROW_CHARS} characters; shorten it, do not shrink it")
+            if text.count("（") != text.count("）") or text.count("(") != text.count(")"):
+                refuse("BLOCKS_INVALID", f"「{text}」 has unbalanced parentheses")
+    if total_rows > MAX_TOTAL_ROWS:
+        refuse("BLOCKS_INVALID", f"cover has {total_rows} rows across blocks (at most {MAX_TOTAL_ROWS})")
 
 
 def reads_before(a, b):
@@ -171,7 +236,7 @@ def reads_before(a, b):
 
 
 def _search(scene, w, h, zone, placed, ok=None):
-    """The free position of a w x h ink box in `zone` nearest the zone's anchor (and acceptable to `ok`): (x, y) or None."""
+    """The free position of a w x h ink box in `zone` with the least overlap on the host's head, then nearest the zone's anchor: (x, y) or None."""
     ax, ay = scene.anchor(zone, w, h)
     best = None
     (xlo, xhi), (ylo, yhi) = scene.span(zone, w, h)
@@ -180,9 +245,9 @@ def _search(scene, w, h, zone, placed, ok=None):
             ink = (x, y, x + w, y + h)
             if not scene.zone_ok(zone, ink) or not scene.free(ink, placed) or (ok and not ok(ink)):
                 continue
-            d = (x + w / 2 - ax) ** 2 + (y + h / 2 - ay) ** 2
-            if best is None or d < best[0]:
-                best = (d, x, y)
+            key = (scene.head_overlap_area(ink), (x + w / 2 - ax) ** 2 + (y + h / 2 - ay) ** 2)
+            if best is None or key < best[0]:
+                best = (key, x, y)
     return best and best[1:]
 
 
@@ -255,9 +320,22 @@ def _entry(scene, font, background, style, block, i, tilt, zone, found):
         alt = next((c for c in palette if contrast_ok(renderer, background, ink, c)), None)
         flags.append(f"colour {first} too close to the picture" + (f", took {alt}" if alt else ", none better"))
         color = alt or first
-    layer, lay_ink = block_layer(renderer, font, block["rows"], found["size"], color, style["stroke"], tilt)
-    return {**found, "zone": zone, "layer": layer, "ink": lay_ink, "color": color, "tilt": tilt,
-            "stroke": style["stroke"], "requested": block.get("zone"), "rows": list(block["rows"]),
+    eff_stroke = getattr(renderer, "stroke_for_box", lambda _b, _i, s: s)(background, ink, style["stroke"])
+    if eff_stroke != style["stroke"]:
+        ink2 = ink_of(renderer, font, block["rows"], found["size"], eff_stroke, tilt)
+        w2, h2 = ink2[2] - ink2[0], ink2[3] - ink2[1]
+        ink_cand = (found["x"], found["y"], found["x"] + w2, found["y"] + h2)
+        if ink_cand[2] <= scene.x1 and ink_cand[3] <= scene.y1 and scene.zone_ok(zone, ink_cand) and scene.free(ink_cand, []):
+            found = {**found, "w": w2, "h": h2}
+            lay_ink = ink2
+            flags.append(f"stroke white->{eff_stroke} over bright background")
+        else:
+            eff_stroke = style["stroke"]
+            lay_ink = ink_of(renderer, font, block["rows"], found["size"], eff_stroke, tilt)
+    else:
+        lay_ink = ink_of(renderer, font, block["rows"], found["size"], eff_stroke, tilt)
+    return {**found, "zone": zone, "layer": None, "font": font, "ink": lay_ink, "color": color, "tilt": tilt,
+            "stroke": eff_stroke, "requested": block.get("zone"), "rows": list(block["rows"]),
             "index": i, "who": block.get("who"), "punch": bool(block.get("punch")),
             "moved": zone != block.get("zone"), "flags": flags,
             "contrast_ok": contrast_ok(renderer, background, ink, color)}
@@ -315,25 +393,44 @@ def _place(scene, font, blocks, style, background, **how):
     for _ in range(3):
         ps = layout(scene, font, blocks, style, background, cap=cap, **how)
         top = _punch_size(ps)
-        if top is None or all(p["size"] <= top for p in ps):
+        sub_cap = None if top is None else max(OTHER_FLOOR, int(top * OTHER_RATIO_CAP))
+        if top is None or all(p["punch"] or p["size"] <= sub_cap for p in ps):
             break
-        cap = top
+        cap = sub_cap
     return ps
+
+
+def _heavy_head_count(scene, ps):
+    if scene.head is None:
+        return 0
+    return sum(1 for p in ps if scene.head_overlap_share((p["x"], p["y"], p["x"] + p["w"], p["y"] + p["h"])) > HEAVY_HEAD_SHARE)
+
+
+def _head_overlap_ratio(scene, ps):
+    if scene.head is None:
+        return 0.0
+    ov = sum(scene.head_overlap_area((p["x"], p["y"], p["x"] + p["w"], p["y"] + p["h"])) for p in ps)
+    area = max(1, sum(p["w"] * p["h"] for p in ps))
+    return round(ov / area, 2)
 
 
 def enlarge(scene, font, blocks, style, background, placements, ordered):
     """Each block grows into the room left, up to its start size: the punchline first, then the others, which never pass the
-    punchline.  The blocks keep their zones (and, `ordered`, the order they are read in)."""
+    punchline.  The blocks keep their zones (and, `ordered`, the order they are read in) without moving a clear block onto the head."""
     out = list(placements)
     for k in sorted(range(len(out)), key=lambda k: not out[k]["punch"]):
         p, block = out[k], blocks[out[k]["index"]]
         if block.get("size"):
             continue
-        cap = None if p["punch"] else _punch_size(out)
+        top_now = _punch_size(out)
+        cap = None if p["punch"] else (None if top_now is None else max(OTHER_FLOOR, int(top_now * OTHER_RATIO_CAP)))
         sizes = [*range(sizes_of(scene.renderer, block, cap=cap)[1], p["size"], -6)]
         others = [(q["index"], (q["x"], q["y"], q["x"] + q["w"], q["y"] + q["h"])) for j, q in enumerate(out) if j != k]
-        found = sizes and _fit(scene, font, block, p["zone"], style["stroke"], p["tilt"], [b for _, b in others], sizes,
-                               _in_order(p["index"], others) if ordered else None)
+        was_clear = scene.head is not None and scene.head_overlap_share((p["x"], p["y"], p["x"] + p["w"], p["y"] + p["h"])) <= HEAVY_HEAD_SHARE
+        order_ok = _in_order(p["index"], others) if ordered else None
+        ok = ((lambda ink, o=order_ok: (o is None or o(ink)) and scene.head_overlap_share(ink) <= HEAVY_HEAD_SHARE)
+              if was_clear else order_ok)
+        found = sizes and _fit(scene, font, block, p["zone"], style["stroke"], p["tilt"], [b for _, b in others], sizes, ok)
         if found:
             out[k] = _entry(scene, font, background, style, block, p["index"], p["tilt"], p["zone"], found)
     return out
@@ -368,12 +465,15 @@ def void_share(scene, faces, inks):
     return best / (cols * rows)
 
 
-def paint(base, placements):
+def paint(base, placements, renderer=None):
     """The picture with the blocks (shadow, then block, as the renderer paints a line) and the glyph mask alone."""
     canvas = base.convert("RGBA").copy()
     mask = Image.new("L", canvas.size, 0)
     for p in placements:
-        layer, ink = p["layer"], p["ink"]
+        if p.get("layer") is not None:
+            layer, ink = p["layer"], p["ink"]
+        else:
+            layer, ink = cached_block_layer(renderer, p["font"], p["rows"], p["size"], p["color"], p["stroke"], p["tilt"])
         px, py = p["x"] - ink[0], p["y"] - ink[1]
         shadow = Image.new("RGBA", layer.size, (0, 0, 0, 0))
         shadow.putalpha(layer.getchannel("A").point(lambda a: int(a * 0.4)))
@@ -420,8 +520,9 @@ def _qualified_layouts(scene, font, blocks, style, background):
         if not any(_fit(scene, font, block, z, style["stroke"], tilt, [], [floor]) for z in scene.zones()):
             refuse("BLOCKS_NO_ROOM", f"「{'/'.join(block['rows'])}」 at its floor size; no zone has room for it alone")
     for ordered in (True, False):
+        found = []
         for scale in (SCALES if ordered else SCALES[:1]):               # the biggest words at which a layout of the kind exists
-            found = []
+            at_scale = []
             for seq, share, force in _variants(scene, blocks, ordered):
                 try:
                     ps = _place(scene, font, blocks, style, background, seq=seq, ordered=ordered, share=share, scale=scale, force=force)
@@ -430,9 +531,12 @@ def _qualified_layouts(scene, font, blocks, style, background):
                     continue
                 tried.append(ps)
                 if qualified(renderer, blocks, ps):
-                    found.append(ps)
-            if found:
+                    at_scale.append(ps)
+            found.extend(at_scale)
+            if found and (scene.head is None or any(_heavy_head_count(scene, ps) == 0 for ps in found)):
                 return found, ordered
+        if found:
+            return found, ordered
     if not tried:
         raise refusal
     near = max(tried, key=lambda ps: sum(p["size"] for p in ps))
@@ -442,26 +546,34 @@ def _qualified_layouts(scene, font, blocks, style, background):
 
 
 def _arrangement(renderer, spec, font, base, background, style, lower_ok):
-    """The blocks laid out with the host's face as `lower_ok` says: among the qualified layouts (in order when any is) the one
-    that leaves the least empty room, then the bigger punchline, then the bigger total; its other blocks then enlarged into the
-    room that is left.  Refuses when no layout qualifies."""
+    """The blocks laid out with the host's face as `lower_ok` says: among the qualified layouts (in order when any is), when the
+    host's head/body box is known, prefer layouts that keep blocks off her head (allowing light side grazing for bigger text),
+    then a bigger punchline, then the least genuine empty background; otherwise keep the legacy void-first choice.  Its blocks
+    are then enlarged into the room that is left.  Refuses when no layout qualifies."""
     scene = Scene(renderer, spec, lower_ok)
     blocks = spec["blocks"]
     found, ordered = _qualified_layouts(scene, font, blocks, style, background)
+    occupied = [*_faces(scene), *scene.bodies]
     def void_of(ps):
-        return round(void_share(scene, _faces(scene), [(p["x"], p["y"], p["x"] + p["w"], p["y"] + p["h"]) for p in ps]), 2)
-    best = min(found, key=lambda ps: (void_of(ps), -(_punch_size(ps) or 0), -sum(p["size"] for p in ps)))
+        return round(void_share(scene, occupied, [(p["x"], p["y"], p["x"] + p["w"], p["y"] + p["h"]) for p in ps]), 2)
+    if scene.head is not None:
+        best = min(found, key=lambda ps: (_heavy_head_count(scene, ps), -((_punch_size(ps) or 0) // PUNCH_STEP),
+                                          void_of(ps), _head_overlap_ratio(scene, ps), -(_punch_size(ps) or 0),
+                                          -sum(p["size"] for p in ps)))
+    else:
+        best = min(found, key=lambda ps: (void_of(ps), -(_punch_size(ps) or 0), -sum(p["size"] for p in ps)))
     placements = enlarge(scene, font, blocks, style, background, best, ordered)
-    canvas, mask = paint(base, placements)
+    canvas, mask = paint(base, placements, renderer)
     guests = [g for _, g in scene.guests]
     return {"lower_ok": lower_ok, "placements": placements, "canvas": canvas, "mask": mask, "ordered": ordered,
-            "void": void_of(placements), "punch": _punch_size(placements) or 0,
+            "void": void_of(placements), "heavy_head": _heavy_head_count(scene, placements),
+            "head_overlap": _head_overlap_ratio(scene, placements), "punch": _punch_size(placements) or 0,
             "total": sum(p["size"] for p in placements), "guests": guests}
 
 
 def attempt(renderer, spec, font, base, background, style):
     """Lay the blocks out in one style: first with the host's whole face clear, then with her mouth and chin free; the
-    second arrangement is taken only when it makes the words bigger.  Exits when the style does not fit."""
+    second arrangement is taken only when it makes the words bigger (or moves blocks off the head).  Exits when the style does not fit."""
     reasons = []
     clear = lower = None
     try:
@@ -472,7 +584,8 @@ def attempt(renderer, spec, font, base, background, style):
         lower = _arrangement(renderer, spec, font, base, background, style, True)
     except SystemExit as exc:
         reasons.append(str(exc))
-    if clear and lower and (lower["ordered"], lower["punch"] // PUNCH_STEP, lower["total"]) <= (clear["ordered"], clear["punch"] // PUNCH_STEP, clear["total"]):
+    if clear and lower and (lower["ordered"], -lower["heavy_head"], lower["punch"] // PUNCH_STEP, lower["total"]) <= (
+            clear["ordered"], -clear["heavy_head"], clear["punch"] // PUNCH_STEP, clear["total"]):
         lower = None                        # no gain: the face stays whole
     taken = lower or clear
     if taken is None:
@@ -536,9 +649,9 @@ def capacity(renderer, spec, font, style):
             entry = out.setdefault(zone, {})
             for label, size in (("punch", big), ("other", SIZE_OTHER[0])):
                 best = None
-                for rows in (2, 1):
+                for rows in range(MAX_ROWS, 0, -1):
                     for chars in range(MAX_ROW_CHARS, 0, -1):
-                        _, ink = block_layer(renderer, font, ["国" * chars] * rows, size, next(iter(renderer.PAL)), style["stroke"], style["tilt"])
+                        ink = ink_of(renderer, font, ["国" * chars] * rows, size, style["stroke"], style["tilt"])
                         w, h = ink[2] - ink[0], ink[3] - ink[1]
                         if w <= scene.x1 - scene.x0 and h <= scene.y1 - scene.y0 and _search(scene, w, h, zone, []):
                             best = {"rows": rows, "chars": chars}

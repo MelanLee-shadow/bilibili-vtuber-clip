@@ -44,7 +44,7 @@ def _row() -> dict:
         "schema_version": "recording-connection-stub.v1",
         "status": "IGNORED_CONNECTION_STUB",
         "reason_code": "RECORDER_CONNECTION_STUB_NO_DECODABLE_VIDEO",
-        "source_relative_path": "2010-01-05/22966160_20100105-19-00-28.flv",
+        "source_relative_path": "2026-08-18/22966160_20260818-19-00-28.flv",
         "source": {"path": "old-source", "sha256": "0" * 64},
         "xml": {"path": "old-xml", "sha256": "1" * 64},
         "webhook": {"opening_event_id": "open-old", "closing_event_id": "close-old"},
@@ -56,10 +56,10 @@ def _row() -> dict:
                 "closing_event_id": "close-successor",
             },
             "successor_finalized_ledger": {
-                "target": "/old/2010-01-05/old.mp4",
+                "target": "/old/2026-08-18/old.mp4",
                 "target_sha256": "2" * 64,
                 "source_size": 1150361870,
-                "finalized_at": "2010-01-05T19:00:35Z",
+                "finalized_at": "2026-08-18T19:00:35Z",
             },
         },
         "source_action": {"finalized": False},
@@ -76,10 +76,10 @@ def _row() -> dict:
 def _fixture(tmp_path: Path) -> tuple[dict, Path, Path]:
     record_root = tmp_path / "recording"
     replacement_paths = {
-        "source": "2010-01-05/22966160_20100105-19-00-30.flv",
-        "xml": "2010-01-05/22966160_20100105-19-00-30.xml",
-        "successor_source": "2010-01-05/22966160_20100105-16-59-57.flv",
-        "successor_mp4": "2010-01-05/22966160_20100105-16-59-57.mp4",
+        "source": "2026-08-18/22966160_20260818-19-00-30.flv",
+        "xml": "2026-08-18/22966160_20260818-19-00-30.xml",
+        "successor_source": "2026-08-18/22966160_20260818-19-00-32.flv",
+        "successor_mp4": "2026-08-18/22966160_20260818-19-00-32.mp4",
     }
     contents = {
         "source": b"replacement-source-0e1ca21d",
@@ -107,7 +107,7 @@ def _fixture(tmp_path: Path) -> tuple[dict, Path, Path]:
     state = {
         "schema_version": "bililive-recorder-adapter-state.v1",
         "managed_since_epoch": 1.0,
-        "finalized": {f"2010-01-05/final-{i}.flv": {"target": f"final-{i}.mp4"} for i in range(6)},
+        "finalized": {f"2026-08-18/final-{i}.flv": {"target": f"final-{i}.mp4"} for i in range(6)},
         "source_dispositions": {row["source_relative_path"]: row},
         "webhook_event_ids": {
             event_id: {"event_type": "fixture"}
@@ -169,7 +169,7 @@ def test_different_mapping_rejected_without_overwrite(tmp_path):
     receipt_path = tmp_path / "receipt.json"
     migrate(request, record_root=record_root, receipt_path=receipt_path, write=True)
     changed = deepcopy(request)
-    changed["replacement"]["source"]["relative_path"] = "2010-01-05/other.flv"
+    changed["replacement"]["source"]["relative_path"] = "2026-08-18/other.flv"
     with pytest.raises(MigrationError, match="different mapping|missing"):
         migrate(changed, record_root=record_root, receipt_path=receipt_path, write=True)
 
@@ -203,7 +203,7 @@ def test_old_state_drift_is_rejected(tmp_path):
 def test_glob_duplicate_and_ambiguous_paths_rejected(tmp_path):
     request, record_root, _ = _fixture(tmp_path)
     globbed = deepcopy(request)
-    globbed["replacement"]["xml"]["relative_path"] = "2010-01-05/*.xml"
+    globbed["replacement"]["xml"]["relative_path"] = "2026-08-18/*.xml"
     with pytest.raises(MigrationError, match="glob"):
         migrate(globbed, record_root=record_root, receipt_path=None, write=False)
     duplicate = deepcopy(request)
@@ -215,16 +215,16 @@ def test_glob_duplicate_and_ambiguous_paths_rejected(tmp_path):
 def test_symlink_and_hardlink_are_rejected(tmp_path):
     request, record_root, _ = _fixture(tmp_path)
     source = record_root / request["replacement"]["source"]["relative_path"]
-    symlink = record_root / "2010-01-05/symlink.flv"
+    symlink = record_root / "2026-08-18/symlink.flv"
     symlink.symlink_to(source)
     changed = deepcopy(request)
-    changed["replacement"]["source"]["relative_path"] = "2010-01-05/symlink.flv"
+    changed["replacement"]["source"]["relative_path"] = "2026-08-18/symlink.flv"
     with pytest.raises(MigrationError, match="symlink"):
         migrate(changed, record_root=record_root, receipt_path=None, write=False)
-    hardlink = record_root / "2010-01-05/hardlink.flv"
+    hardlink = record_root / "2026-08-18/hardlink.flv"
     os.link(source, hardlink)
     changed = deepcopy(request)
-    changed["replacement"]["source"]["relative_path"] = "2010-01-05/hardlink.flv"
+    changed["replacement"]["source"]["relative_path"] = "2026-08-18/hardlink.flv"
     with pytest.raises(MigrationError, match="hardlink|fingerprint"):
         migrate(changed, record_root=record_root, receipt_path=None, write=False)
 

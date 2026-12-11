@@ -16,8 +16,8 @@ def test_profile_declares_game_glossary_asset() -> None:
 
 
 def _write_day(tmp_path: Path, chat: str, title: str = "呃呃呃呃呀沙") -> tuple[Path, Path]:
-    day_source = tmp_path / "rec" / "2009-12-20"
-    day_cache = tmp_path / "cache" / "2009-12-20"
+    day_source = tmp_path / "rec" / "2026-08-07"
+    day_cache = tmp_path / "cache" / "2026-08-07"
     day_source.mkdir(parents=True)
     day_cache.mkdir(parents=True)
     (day_source / "seg1.xml").write_text(

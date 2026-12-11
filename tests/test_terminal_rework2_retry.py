@@ -1,4 +1,4 @@
-# Removed 2010-05-22 (U279): tests of the old lane, which no service runs and the manual lane does not go through,
+# Removed (U279): tests of the old lane, which no service runs and the manual lane does not go through,
 # red on the CI host in the full run of 61cf65c87 and again at b2315ffc1 with production hidden from the test process.
 # 3 that assert behaviour the code no longer has (as reported on the CI host; not re-derived by hand):
 #   test_pressure_wrapper_preserves_native_retry_and_recorder_does_not_double_retry, test_recorder_wrap_retains_unknown_after_transport_exhaustion, test_recorder_wrap_retries_plain_callable_as_one_logical_attempt

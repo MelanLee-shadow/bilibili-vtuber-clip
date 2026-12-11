@@ -4,18 +4,18 @@
   "basis": {
     "rule": "nearest-rank P90 of per-clip call counts, zero where a clip made none in the step",
     "clips": [
-      "semantictalk_0621740_1804080_11242159",
-      "semantictalk_020110_1077360_11252030",
-      "semantictalk_051510_337540_11252000",
-      "semantictalk_098620_487180_11242159",
-      "semantictalk_0542160_1710440_12021330_m",
-      "semantictalk_095910_977680_12021200_m",
-      "semantictalk_026880_1175880_12021300_m",
-      "semantictalk_026880_1175880_12021300_m_r2",
-      "semantictalk_0_090910_12052208_trim",
-      "semantictalk_042750_937220_12052208"
+      "semantictalk_1621740_1804080_11242159",
+      "semantictalk_920110_1077360_11252030",
+      "semantictalk_251510_337540_11252000",
+      "semantictalk_298620_487180_11242159",
+      "semantictalk_1542160_1710440_12021330_m",
+      "semantictalk_895910_977680_12021200_m",
+      "semantictalk_926880_1175880_12021300_m",
+      "semantictalk_926880_1175880_12021300_m_r2",
+      "semantictalk_0_290910_12052208_trim",
+      "semantictalk_842750_937220_12052208"
     ],
-    "built_at": "2010-06-10T03:58:44Z"
+    "built_at": "2026-12-06T03:58:44Z"
   },
   "steps": {
     "boundary": {

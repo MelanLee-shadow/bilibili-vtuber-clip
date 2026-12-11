@@ -89,8 +89,8 @@ def rechoose(host, ctx, lines, title, cpa_calls):
                 "selection": {"style_id": result["style_id"]}, "template_id": template,
                 "rendered": [{"size": r["size"], "layout": r["layout"], "text": r["text"]} for r in result["blocks"]],
                 "punch_floor_px": row.get("punch_floor_px") or base_job["rules"]["punch_floor_px"], "protected_faces": host._protected_faces(row, spec),
-                "face_measured": row.get("face_measured"), "guest_faces_measured": row.get("guest_faces_measured") or [row.get("guest_face_measured")],
-                "route": row.get("route") or choice["chosen"], "layout": "blocks", "blocks": result["blocks"], "glyph": result.get("glyph"),
+                "face_measured": row.get("face_measured"), "guest_faces_measured": [g for g in (row.get("guest_faces_measured") or [row.get("guest_face_measured")]) if g],
+                "route": row.get("route") or choice["chosen"], "layout": "blocks", "blocks": result["blocks"], "blocks_result": result, "glyph": result.get("glyph"),
                 "source_image_sha256": row.get("source_image_sha256") or (row.get("recomposition") or {}).get("source_image_sha256") or row["image_sha256"],
                 "_checked": outcome.verdict}
     return choice, rendered, image

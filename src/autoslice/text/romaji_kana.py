@@ -24,7 +24,7 @@ _PLAIN = {
 
 
 _SYLLABLES = dict(_PLAIN)
-# The contracted sounds (きょ, しゃ, ちゃ …) are added here, where the table lives: until 2010-06-11 they were added by the
+# The contracted sounds (きょ, しゃ, ちゃ …) are added here, where the table lives: until they were added by the
 # old-location module at its import, so a process that imported only this module did not have them.
 _YOON_ROWS = {  # onset -> kana of the row; the vowel picks ゃ/ゅ/ょ
     "ky": "き", "gy": "ぎ", "ny": "に", "hy": "ひ", "my": "み", "ry": "り", "by": "び", "py": "ぴ",

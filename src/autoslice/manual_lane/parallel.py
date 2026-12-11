@@ -1,6 +1,6 @@
 """One parallel executor for the lane's independent provider calls (TASK-31).
 
-维护者's rule (2010-04-01/10-22): API calls belong in parallel; a concurrency bound comes from the provider's own
+维护者's rule (/10-22): API calls belong in parallel; a concurrency bound comes from the provider's own
 limit (429, quota), a local number is only a guard against one clip's fan-out starving everything else; the call
 itself runs outside any lock, and a cache is written to a temporary place and renamed into place.
 

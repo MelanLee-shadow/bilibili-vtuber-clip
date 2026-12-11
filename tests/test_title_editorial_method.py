@@ -243,12 +243,12 @@ def _quality_answer(whose, banned):
             "pronouns": [], "swap": {"holds_with_other_host": False, "why": ""}, "overall": "PASS", "fail_reasons": []}
 
 
-@pytest.mark.parametrize("channel,landing", [("lidousha", ("host", "to_host", "material")),
+@pytest.mark.parametrize("channel,landing", [("lidousha", ("host", "to_host", "material", "event_action")),
                                               ("sumi", ("host", "to_host", "material")),
                                               ("huali", ("host", "to_host", "material")),
                                               ("sumire", ("host", "to_host", "material"))])
 def test_each_channels_writing_judge_lets_only_its_own_section_four_endings_close_a_title(monkeypatch, channel, landing):
-    """Review 2010-05-26: the other channels and the public template carried lidousha's writing judge (kmx, endings
+    """Review the other channels and the public template carried lidousha's writing judge (kmx, endings
     only hers or said to her), though their own section 四 also ends a title on a fan's line, a question or a verdict
     made of the clip's material.  The endings allowed are the ones the channel's template offers."""
     from src.autoslice.manual_lane import title_authority
@@ -260,7 +260,7 @@ def test_each_channels_writing_judge_lets_only_its_own_section_four_endings_clos
     template = json.loads(path.read_text(encoding="utf-8"))["quality_template"]
     shape = title_authority.quality_shape(template)
     assert shape.landing == landing and "catalog" in shape.banned and "flow_list" in shape.banned
-    for whose in ("host", "to_host", "material", "others", "editor"):
+    for whose in ("host", "to_host", "material", "event_action", "others", "editor"):
         verdict = title_authority.quality_verdict(_quality_answer(whose, shape.banned))
         assert (verdict["overall"] == "PASS") == (whose in landing), (whose, verdict)
     # a judge that leaves one of the banned styles unanswered has not judged it: FAIL, not a pass by omission

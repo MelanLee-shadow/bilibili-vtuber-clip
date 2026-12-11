@@ -205,7 +205,7 @@ exit_if_maintenance_hold_blocks_probes() {
 tick_lock_holders() {
     # /proc/locks identifies the locked file by MAJ:MIN:INODE (the kernel
     # prints "%02x:%02x:%lu"), so derive the same key from the lock file.
-    # 2009-12-23: the tick lock was held for seven hours by an orphaned process
+    # the tick lock was held for seven hours by an orphaned process
     # and every blocked cron tick exited silently — nobody could name the
     # holder afterwards because nothing ever recorded it.
     [ -e "$TICK_LOCK" ] || return 0
@@ -231,7 +231,7 @@ tick_lock_holders() {
 
 check_runner_not_starved() {
     # A cron tick rejected by `flock -n tick.lock` writes NOTHING: no log line, no
-    # heartbeat, no alert.  On 2009-12-23 that silence hid a seven-hour outage.
+    # heartbeat, no alert.  On that silence hid a seven-hour outage.
     # The heartbeat's own age is the only signal that survives starvation.
     [ -e "$DISABLED_FLAG" ] && return 0   # paused on purpose (deploy/operator)
     [ -f "$HEARTBEAT" ] || return 0       # fresh base: nothing to compare yet
@@ -241,7 +241,7 @@ check_runner_not_starved() {
     [ "$age" -gt "$STALL_AFTER_S" ] || return 0
     holders=$(tick_lock_holders)
     # The heartbeat is only written at tick END, and a marathon batch legitimately
-    # runs for hours (2009-12-23: one healthy tick spanned 09:40→11:42).  A tick
+    # runs for hours (one healthy tick spanned 09:40→11:42).  A tick
     # holding its own lock is working, not starved — the incident shape is a
     # FOREIGN holder, so only that raises the alarm.  Crying wolf on every long
     # batch would retire this alert within a week.

@@ -1,0 +1,633 @@
+"""`discover`: the recordings of a day become candidate clips (inventory -> subtitles -> selection -> clip states)."""
+import dataclasses
+import json
+import os
+import types
+
+import pytest
+
+from fakes import FakeDanmaku, FakeRemote
+from src.autoslice.manual_lane import discover as dv, discover_media as dm, discover_select as ds, layout as layout_module
+from src.autoslice.manual_lane.adapters import Adapters, RemoteResult
+
+@pytest.fixture(autouse=True)
+def _no_core_draws(monkeypatch):
+    """These tests are about the recordings and the seats; the core-draw labels and points have their own (test_core_draws)."""
+    monkeypatch.setattr(ds.core_draws, "load", lambda: None)
+
+
+DATE = "2026-11-09"
+ARCHIVE = dm.archive_dir(DATE)
+# a real scorecard of the trial (texts shortened); raw = sum(dimension * weight) / 4
+CARD = json.loads('{"schema_version": "lidousha-selection-scorecard.v1", "status": "VALID", "tier": 1, "requested_tier": 1, '
+                  '"tier_basis": "generic_event", "tier_reason": "窗内完整交代起因、误会和她的辩解。", '
+                  '"tier_evidence_cues": [176, 183, 186, 190, 242, 246, 248], "dimensions": {"lidousha_centrality": 3, '
+                  '"stance_intensity": 2, "audience_salience": 2, "relationship_interaction": 3, "persona_reversal": 3, '
+                  '"comedic_payoff": 3, "self_contained": 4}, "weights": {"lidousha_centrality": 25, "stance_intensity": 20, '
+                  '"audience_salience": 15, "relationship_interaction": 15, "persona_reversal": 10, "comedic_payoff": 10, '
+                  '"self_contained": 5}, "raw_score": 67.5, "uncertainty_penalty": 0.0, "fatigue_penalty": 0.0, '
+                  '"effective_score": 67.5, "reason_codes": [], "candidate_quality": {"schema_version": '
+                  '"candidate-selection-quality.v1", "watchability": "STRONG", "differentiation": "DISTINCTIVE", '
+                  '"production_disposition": "PRODUCTION", "reason": "面向路人也能理解的故事，主事件成立。", '
+                  '"evidence_cues": [176, 179, 181, 183]}, "admission_policy": "selection-scorecard-admission.v4", '
+                  '"start_cue": 2, "end_cue": 4}')
+
+
+def card(level=3, *, floor=True):
+    """A valid scorecard whose score moves with one dimension (level 0-4; this one keeps the card admitted at every level).
+    With `floor` the three strongest dimensions are raised so every level clears min_effective_score (80 + 2.5 * level);
+    without it the card scores 60 + 2.5 * level, under the floor (the trial's own card scored 67.5)."""
+    doc = json.loads(json.dumps(CARD))
+    if floor:
+        doc["dimensions"].update(lidousha_centrality=4, stance_intensity=4, audience_salience=3)
+    doc["dimensions"]["persona_reversal"] = level
+    doc["raw_score"] = doc["effective_score"] = sum(doc["dimensions"][k] * w for k, w in doc["weights"].items()) / 4
+    return doc
+
+
+def entry(cid, segment, start, end, *, confidence=0.9, kind="talk", level=3, floor=True):
+    return {"cid": cid, "candidate_id": cid, "kind": kind, "start_ms": start, "end_ms": end, "confidence": confidence,
+            "hook": cid, "selection_scorecard": card(level, floor=floor),
+            "source": {"name": segment, "path": f"{ARCHIVE}/{segment}.flv"}}
+
+
+def test_without_a_draws_asset_the_effective_score_is_no_floor():
+    """维护者: the basic quality gate passes or fails; the floor is on the content points, which a channel
+    without a draws asset does not have (before 11-18 every seat needed effective score 75)."""
+    pool = [entry("high", "segA", 0, 500, level=4), *(entry(f"low{n}", "segB", n * 1000, n * 1000 + 500, level=4, floor=False)
+                                                       for n in range(4))]
+    seating = ds.seat_day(DATE, pool, built=[])
+    assert [e["cid"] for e in seating.seated][0] == "high" and len(seating.seated) == 5 and seating.rejected == []
+
+
+def test_clip_id_carries_the_recording_start_and_fits_the_package_slug():
+    assert ds.lane_cid("semantictalk_544690_710640", "22966160_20261109-21-49-17") == "semantictalk_544690_710640_11092149"
+    with pytest.raises(dm.DiscoverError, match="SEGMENT_NAME_UNRECOGNISED"):
+        ds.lane_cid("semantictalk_1_2", "recording")
+    with pytest.raises(dm.DiscoverError, match="CLIP_ID_UNUSABLE"):
+        ds.lane_cid("semantictalk_" + "9" * 30, "22966160_20261109-21-49-17")
+
+
+def test_seats_go_by_rank_then_the_soft_limit_per_recording_is_refilled():
+    pool = [entry(f"a{n}", "segA", n * 1000, n * 1000 + 500, level=4) for n in range(4)]        # four strong ones in one recording
+    pool += [entry("b0", "segB", 0, 500, level=2), entry("b1", "segB", 1000, 1500, level=1)]
+    seating = ds.seat_day(DATE, pool, built=[])
+    assert seating.policy["cap"] == 5 and seating.policy["free_seats"] == 5
+    # two of segA first (soft limit), then segB's two, then the slack goes back to segA's third
+    assert [e["cid"] for e in seating.seated] == ["a0", "a1", "b0", "b1", "a2"]
+    assert [(r["cid"], r["reason"]) for r in seating.rejected] == [("a3", ds.QUOTA_FULL)]
+
+
+def test_candidates_that_cannot_be_seated_keep_the_reason():
+    pool = [entry("song", "segA", 0, 500, kind="song"), entry("unsure", "segA", 1000, 1500, confidence=0.7),
+            entry("top", "segA", 2000, 3000, level=4), entry("inside", "segA", 2500, 2800, level=3)]
+    held = entry("held", "segB", 0, 500)
+    held["selection_scorecard"]["candidate_quality"]["production_disposition"] = "RESERVE"
+    seating = ds.seat_day(DATE, [*pool, held], built=[])
+    assert [e["cid"] for e in seating.seated] == ["top"]
+    assert {r["cid"]: r["reason"] for r in seating.rejected} == {
+        "song": ds.NOT_TALK, "unsure": ds.BELOW_MIN_CONFIDENCE, "inside": ds.OVERLAPS_SEATED, "held": ds.ADMISSION_HOLD}
+
+
+def test_clips_already_built_keep_their_seats_and_are_not_seated_again():
+    built = [{"cid": f"old{n}", "segment": "segA", "start_ms": n * 1000, "end_ms": n * 1000 + 500} for n in range(4)]
+    pool = [entry("old0", "segA", 0, 500), entry("new1", "segB", 0, 500, level=4), entry("new2", "segB", 1000, 1500),
+            entry("clash", "segA", 1200, 1400, level=4)]
+    seating = ds.seat_day(DATE, pool, built)
+    assert seating.policy["free_seats"] == 1 and [e["cid"] for e in seating.seated] == ["new1"]
+    assert {r["cid"]: r["reason"] for r in seating.rejected} == {"clash": ds.OVERLAPS_SEATED, "new2": ds.QUOTA_FULL}
+
+
+
+def test_the_bursts_of_a_day_go_as_far_as_their_candidates_and_their_points_say_whom_they_seated_instead(monkeypatch):
+    """Every burst of the day, how far it got (found -> nominated -> past the gates -> seated -> made), and what the burst
+    points changed: the day seated again without them (the 11-25 「十个活男人／方大同」 was nominated and lost its seat to
+    QUOTA_FULL; which seat a burst takes, or does not, is said, not guessed)."""
+    monkeypatch.setattr(ds.core_draws, "burst_points", lambda e, asset=None: 100.0 if e.get("bursts") else 0.0)
+    pool = [entry("a0", "segA", 0, 500, level=4), entry("a1", "segB", 0, 500, level=4), entry("a2", "segC", 0, 500, level=3),
+            entry("a3", "segD", 0, 500, level=3), dict(entry("a4", "segH", 0, 500, level=2), bursts=["B4"]),
+            dict(entry("twin", "segH", 200, 400, level=1), bursts=["B5"]),
+            dict(entry("hot", "segH", 1000, 1500, level=1), bursts=["B1"]),
+            dict(entry("song", "segH", 2000, 2500, kind="song"), bursts=["B3"])]
+    seating = ds.seat_day(DATE, pool, built=[])
+    assert sorted(e["cid"] for e in seating.seated) == ["a0", "a1", "a2", "a4", "hot"]
+    assert ds.burst_swaps(DATE, pool, [], seating) == {"in": ["hot"], "out": ["a3"]}
+    held = {"disposition": ds.BURST_IN_CANDIDATE, "start_ms": 0, "end_ms": 30_000, "count": 9}
+    segments = [{"name": "segH", "bursts": [dict(held, id="B1"), dict(held, id="B2", disposition=ds.BURST_NOT_SELECTED, reason="打卡刷屏"),
+                                            dict(held, id="B3"), dict(held, id="B4"), dict(held, id="B5"),
+                                            dict(held, id="B6", disposition=ds.BURST_UNANSWERED)]}]
+    rows = ds.burst_funnel(segments, pool, seating, made={"hot"})
+    assert [(r["id"], r["stage"], r["cid"], r["why"]) for r in rows] == [
+        ("B1", ds.BURST_MADE, "hot", ""), ("B2", ds.BURST_NOT_SELECTED, None, "打卡刷屏"), ("B3", ds.BURST_GATED, "song", ds.NOT_TALK),
+        ("B4", ds.BURST_SEATED, "a4", ""), ("B5", ds.BURST_PAST_GATE, "twin", ds.OVERLAPS_SEATED), ("B6", ds.BURST_UNANSWERED, None, "")]
+    assert ds.burst_swaps(DATE, [{k: v for k, v in e.items() if k != "bursts"} for e in pool], [], seating) == {"in": [], "out": []}
+
+# ----- a whole day through a fake media host ---------------------------------------------------------------------
+
+SRT = "".join(f"{n}\n00:00:{n:02d},000 --> 00:00:{n + 1:02d},000\n第{n}句\n\n" for n in range(1, 7))
+SEGMENTS = {"22966160_20261109-21-00-51": 90_000,          # the empty shell of the stream's first moment (under stub_max_bytes)
+            "22966160_20261109-21-00-52": 700_000_000,
+            "22966160_20261109-21-30-00": 600_000_000,
+            "22966160_20261109-23-59-05": 1_282_220}        # a second of silence after the stream: recognised, nothing said
+
+
+class Host:
+    """What the media host answers: the archive listing, the audio, the recognition, the danmaku copy."""
+
+    def __init__(self, now=2_000_000_000.0, written=1_000_000_000.0, arrived=None):
+        self.now, self.written, self.asr_calls, self.failing = now, written, [], set()
+        self.arrived = set(SEGMENTS) if arrived is None else set(arrived)        # the recordings in the archive; danmaku always is
+        self.copy_rc, self.bodies, self.listing, self.extra = 0, {}, None, ""
+
+    def __call__(self, name, body, remote):
+        self.bodies[name] = body
+        if name == "disc-direct-copy":                      # the recorder's newest days, copied straight to the host
+            return RemoteResult(self.copy_rc, "DIRECT_COPY_OK\n" if self.copy_rc == 0 else "", "ssh: no route" if self.copy_rc else "")
+        if name.startswith("disc-dates"):
+            if self.listing is not None:                    # a host with no recordings root, or no directory for the room yet
+                return RemoteResult(0, f"NOW {self.now}\n{self.listing}\n", "")
+            return RemoteResult(0, f"NOW {self.now}\nD\t2026-11-07\nD\t{DATE}\n", "")       # 11-07: made by hand, before auto_not_before
+        if name.startswith("disc-inv-"):
+            rows = "".join((f"F\t{ARCHIVE}/{seg}.flv\t{size}\t{self.written}\n" if seg in self.arrived else "")
+                           + f"F\t{ARCHIVE}/{seg}.xml\t10\t{self.written}\n" for seg, size in SEGMENTS.items())
+            return RemoteResult(0, f"NOW {self.now}\nDIR\t{DATE}\n{rows}{self.extra}", "")
+        if name == "disc-recorder-events":
+            return RemoteResult(0, "" if self.listing == "NO_ROOM_DIR" else self.events("21-00-52", "23-59-02"), "")
+        if name == f"disc-gap-audio-{DATE}":
+            durations = {"21-00-52": 1748, "21-30-00": 8942, "23-59-05": 1, "00-00-03": 1200}
+            return RemoteResult(0, "\n".join(f"{seg}\t{durations[seg[-8:]]}" for seg in SEGMENTS if seg[-8:] in durations), "")
+        segment = name.split("-", 2)[2]
+        rd = f"{dm.layout().session_root(DATE)}/discover/{segment}"
+        if name.startswith("disc-audio-"):
+            return RemoteResult(0, "AUDIO_OK\n", "")
+        if name.startswith("disc-asr-"):
+            self.asr_calls.append(segment)
+            if segment in self.failing:
+                return RemoteResult(1, "FREE_ASR bcut FAILED\nASR_MISSING\n", "")
+            if segment.endswith("23-59-05"):
+                return RemoteResult(0, "FREE_ASR bcut OK\nASR_MISSING\n", "")
+            remote.files[f"{rd}/asr/bcut.srt"], remote.files[f"{rd}/asr/bcut.json"] = SRT.encode(), b"{}"
+            return RemoteResult(0, "FREE_ASR bcut OK\nASR_OK\n", "")
+        if name.startswith("disc-xml-"):
+            remote.files[f"{rd}/source.xml"] = b"<i></i>"
+            return RemoteResult(0, "", "")
+        raise AssertionError(name)
+
+    @staticmethod
+    def events(start, end):
+        return "\n".join(json.dumps({
+            "EventType": kind, "EventTimestamp": f"{DATE}T{clock.replace('-', ':')}+08:00",
+            "EventData": {"RoomId": 22966160},
+        }) for kind, clock in (("StreamStarted", start), ("StreamEnded", end)))
+
+def selector(cues, *, llm_call, max_candidates, danmaku_hints, danmaku_xml):
+    """Two talk candidates per recording (cues 2-4 and 5-6), the first the better one."""
+    def candidate(cid, first, last):
+        mine = [types.SimpleNamespace(cue_id=c.cue_id, text=c.text) for c in cues if first <= int(c.cue_id) <= last]
+        return types.SimpleNamespace(anchor=types.SimpleNamespace(candidate_id=cid), content_type_hint="talk", cues=mine,
+                                     boundary=types.SimpleNamespace(resolved_start_ms=first * 1000, resolved_end_ms=(last + 1) * 1000,
+                                                                    start_boundary_score=0.9))
+    found = [candidate("semantictalk_2000_5000", 2, 4), candidate("semantictalk_5000_7000", 5, 6)]
+    cards = {"semantictalk_2000_5000": dict(card(4), start_cue=2, end_cue=4), "semantictalk_5000_7000": dict(card(2), start_cue=5, end_cue=6)}
+    return found, {"hooks": {c.anchor.candidate_id: "钩子" for c in found}, "scorecards": cards}
+
+
+def run(tmp_path, host, **kwargs):
+    adapters = Adapters(remote=FakeRemote(on_script=host), cpa=None, danmaku=FakeDanmaku())
+    return dv.discover(task=tmp_path / "task", adapters=adapters, selector=selector, **kwargs)
+
+
+class CoverageHost(Host):
+    def __init__(self, recordings, *, windows=(("21-00-52", "21-15-52"),), has_dir=True, event_rc=0):
+        super().__init__()
+        self.recordings, self.windows, self.has_dir, self.event_rc = recordings, windows, has_dir, event_rc
+        self.write_offsets = {}
+
+    def __call__(self, name, body, remote):
+        if name == "disc-recorder-events":
+            return RemoteResult(self.event_rc, "\n".join(self.events(*w) for w in self.windows), "")
+        if name.startswith("disc-dates") and not self.has_dir:
+            return RemoteResult(0, f"NOW {self.now}\nNO_ROOM_DIR\n", "")
+        if name == f"disc-inv-{DATE}":
+            self.bodies[name] = body
+            rows = ""
+            for clock, (size, audio) in self.recordings.items():
+                stem = f"22966160_20261109-{clock}"
+                written = dm.started_at(stem) + self.write_offsets.get(clock, audio or 0)
+                rows += f"F\t{ARCHIVE}/{stem}.flv\t{size}\t{written}\n"
+            directory = f"DIR\t{DATE}\n" if self.has_dir else ""
+            return RemoteResult(0, f"NOW {self.now}\n{directory}{rows}", "")
+        if name.startswith("disc-inv-"):
+            return RemoteResult(0, f"NOW {self.now}\n", "")
+        if name == f"disc-gap-audio-{DATE}":
+            self.bodies[name] = body
+            rows = "".join(f"22966160_20261109-{clock}\t{audio}\n"
+                           for clock, (_, audio) in self.recordings.items() if audio is not None)
+            return RemoteResult(0, rows, "")
+        return super().__call__(name, body, remote)
+
+
+FULL = (700_000_000, 300)
+
+
+@pytest.mark.parametrize(("recordings", "gap", "file_time"), [
+    ({"21-00-52": FULL, "21-05-52": (377632, 2), "21-10-52": FULL}, ("21:05:54", "21:10:52", 298), "21-05-52"),
+    ({"21-00-52": FULL, "21-10-52": FULL}, ("21:05:52", "21:10:52", 300), "21-00-52"),
+    ({"21-05-52": FULL, "21-10-52": FULL}, ("21:00:52", "21:05:52", 300), "21-05-52"),
+    ({"21-00-52": FULL, "21-05-52": FULL, "21-10-52": (20_000_000, 100)}, ("21:12:32", "21:15:52", 200), "21-10-52"),
+    ({"21-00-52": FULL, "21-05-52": (700_000_000, 40), "21-10-52": FULL}, ("21:06:32", "21:10:52", 260), "21-05-52"),
+    ({"21-00-52": FULL, "21-05-52": (110_000, None), "21-10-52": FULL}, ("21:05:52", "21:10:52", 300), "21-05-52"),
+    ({}, ("21:00:52", "21:15:52", 900), None),
+], ids=["short-file", "missing-file", "missing-start", "truncated-tail", "short-audio", "interior-stub", "no-files"])
+def test_a_live_window_with_missing_media_reports_but_allows_discover_and_reclaim(tmp_path, recordings, gap, file_time):
+    from src.autoslice.manual_lane import auto_run
+
+    task = tmp_path / "task"
+    host = CoverageHost(recordings)
+    report = run(tmp_path, host, dates=[DATE])
+    days = dv.load_ledger(task)["days"]
+    assert days[DATE]["status"] == (dv.COMPLETE if recordings else dv.NO_CONTENT)
+    assert not report.failures and report.exit_code == 0
+    row, = days[DATE]["recording_coverage"]["gaps"]
+    start, end, seconds = gap
+    assert (row["start"], row["end"], row["seconds"]) == (f"{DATE}T{start}.000+08:00", f"{DATE}T{end}.000+08:00", seconds)
+    assert row["status"] == "OPEN"
+    if file_time:
+        assert f"22966160_20261109-{file_time}.flv" in " ".join(row["files"])
+    for _ in range(2):
+        assert any("录像缺口" in line and start in line and end in line for line in dv.ledger_lines(task))
+    assert auto_run.recordings_released(task, days, {}, {}) == [DATE]
+    assert bool(days[DATE]["built"]) == bool(host.asr_calls) == bool(recordings)
+    assert not any("show_packets" in body for body in host.bodies.values())
+
+
+def test_live_window_ignores_edge_shells_and_separates_two_broadcasts(tmp_path):
+    host = CoverageHost({
+        "21-00-49": (90_000, None), "21-00-52": FULL,
+        "23-59-00": FULL, "23-59-05": (1_282_220, 2),
+    }, windows=(("21-00-52", "21-05-52"), ("23-59-00", "23-59-05")))
+    report = run(tmp_path, host, dates=[DATE])
+    day = dv.load_ledger(tmp_path / "task")["days"][DATE]
+    assert day["status"] == dv.COMPLETE and not report.failures
+    assert day["recording_coverage"]["gaps"] == []
+    assert [s["status"] for s in day["segments"]] == ["STUB_SKIPPED", "SELECTED", "SELECTED", "NO_SPEECH"]
+
+
+def test_waiver_must_match_exact_interval_and_only_changes_gap_status(tmp_path):
+    task = tmp_path / "task"
+    host = CoverageHost({"21-00-52": FULL})
+    run(tmp_path, host)
+    waiver = dv.root_of(task) / DATE / "recording-gap-waivers.json"
+    row, = dv.load_ledger(task)["days"][DATE]["recording_coverage"]["gaps"]
+    waiver.write_text(json.dumps([{**row, "start": row["end"], "reason": "checked the alternate recorder"}]))
+    run(tmp_path, host)
+    assert "录像缺口" in "\n".join(dv.ledger_lines(task))
+    waiver.write_text(json.dumps([{**row, "reason": "checked the alternate recorder"}]))
+    assert not run(tmp_path, host).days
+    day = dv.load_ledger(task)["days"][DATE]
+    assert day["status"] == dv.COMPLETE
+    assert day["recording_coverage"]["gaps"][0]["status"] == "WAIVED"
+    assert "录像缺口" not in "\n".join(dv.ledger_lines(task))
+
+
+@pytest.mark.parametrize("event_rc", [0, 1], ids=["empty", "unreadable"])
+def test_missing_events_skip_only_edges_and_do_not_fail(tmp_path, event_rc):
+    host = CoverageHost({"21-03-52": FULL, "21-10-52": (700_000_000, 100)}, windows=(), event_rc=event_rc)
+    report = run(tmp_path, host)
+    task = tmp_path / "task"
+    assert report.days[0]["status"] == dv.COMPLETE and not report.failures
+    row, = dv.load_ledger(task)["days"][DATE]["recording_coverage"]["gaps"]
+    assert row["seconds"] == 120
+    lines = "\n".join(dv.ledger_lines(task))
+    assert "21:08:52" in lines and "开下播时间读不到，开头和尾段没查" in lines
+
+
+def test_short_reconnect_or_offline_interval_is_not_reported(tmp_path):
+    host = CoverageHost({"21-00-52": FULL, "21-07-51": FULL, "23-17-00": FULL}, windows=())
+    run(tmp_path, host)
+    assert dv.load_ledger(tmp_path / "task")["days"][DATE]["recording_coverage"]["gaps"] == []
+
+
+def test_measured_audio_confirms_a_continuation_when_the_reconnect_files_write_clock_is_short(tmp_path):
+    host = CoverageHost({"21-05-51": (700_000, 5), "21-05-52": (377632, 0.144), "21-35-55": FULL}, windows=())
+    host.write_offsets = {"21-05-51": 0, "21-05-52": 0.28}
+    run(tmp_path, host)
+    row, = dv.load_ledger(tmp_path / "task")["days"][DATE]["recording_coverage"]["gaps"]
+    assert row["seconds"] == 1802.856
+
+
+def test_missing_audio_duration_cannot_turn_into_an_assumed_gap_or_hold_selection(tmp_path):
+    host = CoverageHost({"21-00-52": (700_000_000, None), "21-10-52": FULL})
+    report = run(tmp_path, host)
+    task = tmp_path / "task"
+    assert report.days[0]["status"] == dv.COMPLETE and not report.failures
+    assert dv.load_ledger(task)["days"][DATE]["recording_coverage"]["gaps"] == []
+    assert "未读到转写音频时长" in "\n".join(dv.ledger_lines(task))
+
+
+def test_a_broadcast_with_no_media_directory_is_reported_from_the_stream_events(tmp_path):
+    host = CoverageHost({}, has_dir=False)
+    report = run(tmp_path, host)
+    assert report.days[0]["status"] == dv.NO_CONTENT and report.exit_code == 0
+    assert "900 秒" in "\n".join(dv.ledger_lines(tmp_path / "task"))
+
+
+def test_a_day_in_the_ledger_is_not_taken_back_up_by_its_stream_events_when_a_listing_leaves_it_out(tmp_path):
+    """the cloud drive's listing came back without the old days; their stream events took them for days with
+    no recording, and 11-15 and 11-18 were reopened from the archive copies.  A day the ledger has is not such a day."""
+    host = CoverageHost({"21-00-52": FULL}, windows=(("21-00-52", "21-05-52"),))
+    assert run(tmp_path, host).days[0]["status"] == dv.COMPLETE
+    assert dv.load_ledger(tmp_path / "task")["days"][DATE]["recording_coverage"]["gaps"] == []
+    host.listing = "D\t2026-11-10\nD\t2026-11-11\nD\t2026-11-12"      # the day is missing from this listing
+    host.bodies.clear()
+    assert not run(tmp_path, host).days
+    assert f"disc-inv-{DATE}" not in host.bodies
+
+
+def test_a_late_recording_is_recalled_and_fills_a_gap_after_the_completed_day_was_reclaimed(tmp_path):
+    task = tmp_path / "task"
+    host = CoverageHost({"21-00-52": FULL, "21-10-52": FULL})
+    assert run(tmp_path, host).days[0]["status"] == dv.COMPLETE
+    dv.mark_recordings_reclaimed(task, DATE)
+    host.recordings = {"21-05-52": FULL}                       # only the late file is visible now
+    host.listing = "D\t2026-11-10\nD\t2026-11-11\nD\t2026-11-12"  # beyond the usual automatic window
+    assert run(tmp_path, host).days[0]["status"] == dv.COMPLETE
+    day = dv.load_ledger(task)["days"][DATE]
+    assert day["segments"][0]["status"] == "SELECTED"
+    row, = day["recording_coverage"]["gaps"]
+    assert row["status"] == "FILLED" and row["seconds"] == 300
+    assert host.asr_calls.count("22966160_20261109-21-05-52") == 1
+    assert "录像缺口" not in "\n".join(dv.ledger_lines(task))
+    assert not run(tmp_path, host, dates=[DATE]).failures
+    assert dv.load_ledger(task)["days"][DATE]["recording_coverage"]["gaps"][0]["status"] == "FILLED"
+
+
+def test_a_day_of_recordings_becomes_clip_states_and_a_ledger(tmp_path):
+    host = Host()
+    report = run(tmp_path, host, dates=[DATE])
+    assert report.exit_code == 0 and not report.failures
+    day = dv.load_ledger(tmp_path / "task")["days"][DATE]
+    assert {s["name"][-8:]: s["status"] for s in day["segments"]} == {
+        "21-00-51": "STUB_SKIPPED", "21-00-52": "SELECTED", "21-30-00": "SELECTED", "23-59-05": "NO_SPEECH"}
+    assert day["status"] == dv.COMPLETE                     # a recording nobody speaks in is finished, not a failure
+    assert sorted(day["selection"]["seated"]) == [
+        "semantictalk_2000_5000_11092100", "semantictalk_2000_5000_11092130",
+        "semantictalk_5000_7000_11092100", "semantictalk_5000_7000_11092130"]
+    state = json.loads((tmp_path / "task/state/semantictalk_2000_5000_11092130.json").read_text())
+    clip = state["clip"]
+    assert (clip["source_name"], clip["start_ms"], clip["end_ms"], clip["start_cue"], clip["end_cue"]) == (
+        "22966160_20261109-21-30-00.flv", 2000, 5000, 2, 4)
+    assert clip["recording_date"] == DATE and clip["source_dir"] == ARCHIVE and clip["hook"] == "钩子"
+    assert state["session"]["speaker_mode"] == "uniform_host" and not state["steps"]
+    assert "已选片 2" in dv.ledger_lines(tmp_path / "task")[0] and "无人声 1" in dv.ledger_lines(tmp_path / "task")[0]
+
+
+def test_running_again_recognises_nothing_twice_and_builds_nothing_twice(tmp_path):
+    host = Host()
+    run(tmp_path, host, dates=[DATE])
+    states = sorted((tmp_path / "task/state").iterdir())
+    stamps = [p.stat().st_mtime_ns for p in states]
+    spoken = [s for s in host.asr_calls if not s.endswith("23-59-05")]
+    report = run(tmp_path, host, dates=[DATE])
+    assert [s for s in host.asr_calls if not s.endswith("23-59-05")] == spoken          # kept subtitles are not made again
+    assert sorted((tmp_path / "task/state").iterdir()) == states and [p.stat().st_mtime_ns for p in states] == stamps
+    assert report.days[0]["built"] == 4 and report.days[0]["seated"] == 0
+
+
+def test_a_danmaku_burst_is_against_the_days_baseline_and_one_nobody_accounts_for_is_the_recordings_failure(tmp_path):
+    """the channel's request: the baseline is the day's, over every recording of it; a burst neither
+    in a candidate nor explained, asked about again, is the recording's failure -- named, not passed over -- and the others
+    are seated as before.  Asking a third time would not change it, so it does not keep the day open: a PARTIAL day is
+    never done, and its recordings would never be reclaimed (auto_run.recordings_released)."""
+    quiet = "".join(f'<d p="{30 * b + 1},1,25,16777215,0,0,7,0">路过</d>' for b in range(12))
+    xml = {"22966160_20261109-21-00-52": quiet,
+           "22966160_20261109-21-30-00": quiet + "".join(f'<d p="{301 + i},1,25,16777215,0,0,7,0">哈哈哈{i}</d>' for i in range(7))}
+
+    class Danmaku(Host):
+        def __call__(self, name, body, remote):
+            if name.startswith("disc-xml-"):
+                segment = name.split("-", 2)[2]
+                remote.files[f"{dm.layout().session_root(DATE)}/discover/{segment}/source.xml"] = f"<i>{xml.get(segment, '')}</i>".encode()
+                return RemoteResult(0, "", "")
+            return super().__call__(name, body, remote)
+
+    report = run(tmp_path, Danmaku(), dates=[DATE])
+    assert [(f["segment"][-8:], f["code"]) for f in report.failures] == [("21-30-00", ds.BURSTS_UNACCOUNTED)]
+    assert "B1 300-330s (8)" in report.failures[0]["detail"]
+    day = dv.load_ledger(tmp_path / "task")["days"][DATE]
+    bursts = {s["name"][-8:]: s.get("bursts") for s in day["segments"] if s["status"] == "SELECTED"}
+    assert bursts["21-00-52"] is None and [(b["id"], b["baseline"], b["disposition"]) for b in bursts["21-30-00"]] == [
+        ("B1", 1.0, ds.BURST_UNANSWERED)]
+    assert day["status"] == dv.COMPLETE and len(day["built"]) == 4
+    assert any("21-30-00 弹幕突发区没交代 B1" in line for line in dv.ledger_lines(tmp_path / "task"))
+
+
+def test_a_days_bursts_are_reported_as_a_funnel_and_the_shadow_counts_are_written_down(tmp_path):
+    """The ledger says, per burst, how far it got, and what the burst points changed; the two shadow counts' bursts are
+    written next to the recording's (recorded only: the model is not told of them, the seating does not see them)."""
+    quiet = "".join(f'<d p="{30 * b + 1},1,25,16777215,0,0,7,0">路过</d>' for b in range(12))
+    xml = {"22966160_20261109-21-00-52": quiet,
+           "22966160_20261109-21-30-00": quiet + "".join(f'<d p="{2 + i},1,25,16777215,0,0,{100 + i},0">哈哈哈{i}</d>' for i in range(7))}
+
+    class Danmaku(Host):
+        def __call__(self, name, body, remote):
+            if name.startswith("disc-xml-"):
+                segment = name.split("-", 2)[2]
+                remote.files[f"{dm.layout().session_root(DATE)}/discover/{segment}/source.xml"] = f"<i>{xml.get(segment, '')}</i>".encode()
+                return RemoteResult(0, "", "")
+            return super().__call__(name, body, remote)
+
+    report = run(tmp_path, Danmaku(), dates=[DATE])
+    assert not report.failures
+    day = dv.load_ledger(tmp_path / "task")["days"][DATE]
+    assert [(r["segment"][-8:], r["id"], r["stage"], r["cid"]) for r in day["selection"]["bursts"]] == [
+        ("21-30-00", "B1", ds.BURST_MADE, "semantictalk_2000_5000_11092130")]
+    assert day["selection"]["burst_swaps"] == {"in": [], "out": []}          # no draws asset here: no burst points
+    shadows = {s["name"][-8:]: s.get("shadow_bursts") for s in day["segments"] if s["status"] == "SELECTED"}
+    assert shadows["21-00-52"] == {"users": [], "laughs": []}
+    assert [(k, b["start_ms"], b["count"], b["main"], b["candidate_id"]) for k, found in shadows["21-30-00"].items() for b in found] == [
+        ("users", 0, 8, True, "semantictalk_2000_5000"), ("laughs", 0, 7, True, "semantictalk_2000_5000")]
+    lines = dv.ledger_lines(tmp_path / "task")
+    assert "    弹幕突发区 1：模型不选 0、没交代 0；提名 1 → 过门 1 → 入座 1 → 成片 1" in lines
+    assert any(line.strip().startswith("22966160_20261109-21-30-00 B1 00:00 8 条 成片") for line in lines)
+    assert "    必切：不占席 0 条，占席 0 条；主人标记 0 条" in lines
+    assert "    突发区加分换座：没有（不加也是这几席）" in lines and "    影子（只记下）：数人多出 0 个，数笑多出 0 个" in lines
+
+
+def test_a_burst_whose_second_question_fails_keeps_the_recordings_candidates_and_the_day_open(tmp_path):
+    """The second question about a burst comes after the recall has its candidates: when the model does not answer it, the
+    recording's candidates are seated as before and only the burst waits -- the day stays PARTIAL and the next round asks
+    it again; answered then (here: still silent), the day is done."""
+    from src.autoslice.llm_client import LlmCallError
+
+    quiet = "".join(f'<d p="{30 * b + 1},1,25,16777215,0,0,7,0">路过</d>' for b in range(12))
+    xml = {"22966160_20261109-21-00-52": quiet,
+           "22966160_20261109-21-30-00": quiet + "".join(f'<d p="{91 + i},1,25,16777215,0,0,7,0">哈哈哈{i}</d>' for i in range(7))}
+
+    class Danmaku(Host):
+        def __call__(self, name, body, remote):
+            if name.startswith("disc-xml-"):
+                segment = name.split("-", 2)[2]
+                remote.files[f"{dm.layout().session_root(DATE)}/discover/{segment}/source.xml"] = f"<i>{xml.get(segment, '')}</i>".encode()
+                return RemoteResult(0, "", "")
+            return super().__call__(name, body, remote)
+
+    down = [True]
+
+    def asking(cues, *, llm_call, max_candidates, danmaku_hints, danmaku_xml):
+        if danmaku_hints and max_candidates == 3 and down[0]:          # the second question, while the model is down
+            raise LlmCallError("semantic recall completion has no candidates array")
+        return selector(cues, llm_call=llm_call, max_candidates=max_candidates, danmaku_hints=danmaku_hints, danmaku_xml=danmaku_xml)
+
+    adapters = Adapters(remote=FakeRemote(on_script=Danmaku()), cpa=None, danmaku=FakeDanmaku())
+    report = dv.discover(task=tmp_path / "task", adapters=adapters, selector=asking, dates=[DATE])
+    assert [(f["segment"][-8:], f["code"]) for f in report.failures] == [("21-30-00", ds.BURST_REASK_FAILED)]
+    day = dv.load_ledger(tmp_path / "task")["days"][DATE]
+    assert day["status"] == dv.PARTIAL and len(day["built"]) == 4          # both recordings' candidates were seated
+    down[0] = False
+    report = dv.discover(task=tmp_path / "task", adapters=adapters, selector=asking, dates=[DATE])
+    assert [(f["segment"][-8:], f["code"]) for f in report.failures] == [("21-30-00", ds.BURSTS_UNACCOUNTED)]
+    assert dv.load_ledger(tmp_path / "task")["days"][DATE]["status"] == dv.COMPLETE
+
+
+def test_a_failed_recording_leaves_the_day_partial_and_the_others_go_on(tmp_path):
+    host = Host()
+    host.failing.add("22966160_20261109-21-30-00")
+    report = run(tmp_path, host, dates=[DATE])
+    assert report.exit_code == 0 and [f["code"] for f in report.failures] == ["ASR_MISSING_SOURCE"]
+    day = dv.load_ledger(tmp_path / "task")["days"][DATE]
+    assert day["status"] == dv.PARTIAL and len(day["built"]) == 2
+    host.failing.clear()
+    assert run(tmp_path, host, dates=[DATE]).days[0]["status"] == dv.COMPLETE and len(list((tmp_path / "task/state").iterdir())) == 4
+
+
+def test_a_room_never_recorded_is_said_and_a_wrong_recordings_root_stops(tmp_path):
+    never = Host()
+    never.listing = "NO_ROOM_DIR"                           # the root is there, the room has no directory yet
+    report = run(tmp_path, never)
+    assert [d["reason"] for d in report.deferred] == ["NO_RECORDINGS_YET"] and "does not exist yet" in report.deferred[0]["detail"]
+    assert not report.days and not report.failures
+    wrong = Host()
+    wrong.listing = "NO_ARCHIVE_ROOT"                       # a mistyped archive_root must not look like a quiet room
+    with pytest.raises(dv.DiscoverError, match="ARCHIVE_ROOT_MISSING"):
+        run(tmp_path, wrong)
+
+
+def test_without_a_date_a_day_that_may_still_be_recording_is_left_alone(tmp_path):
+    recording = Host(now=1_000_000_600.0, written=1_000_000_000.0)       # last written ten minutes ago
+    report = run(tmp_path, recording)
+    assert report.deferred == [{"date": DATE, "reason": "RECORDING_MAY_BE_IN_PROGRESS"}] and not report.days
+    report = run(tmp_path, Host())                                       # long finished: taken up without being named
+    assert [d["date"] for d in report.days] == [DATE] and report.days[0]["status"] == dv.COMPLETE      # not the earlier day
+    assert not run(tmp_path, Host()).days                                # and a finished day is not looked at again
+
+
+def test_a_named_day_takes_its_finished_recordings_and_leaves_the_one_still_being_written(tmp_path):
+    # goldfish 4: with --date, discover read the recorder's growing last file; it now waits for it
+    last = sorted(SEGMENTS)[-1]
+    def seg(name, mtime):
+        return dm.Segment(date=DATE, path=f"{ARCHIVE}/{name}.flv", size=10**9, mtime=str(mtime),
+                          xml_size=10, xml_mtime=str(mtime), stub=False)
+
+    inv = dm.DayInventory(date=DATE, now=1000.0, exists=True, segments=(seg("a", 100), seg(last, 990)))
+    kept, held = inv.finished(5)
+    assert [s.name for s in kept.segments] == ["a"] and [s.name for s in held] == [last]
+    assert inv.finished(5)[0] is not inv and dm.DayInventory(date=DATE, now=2000.0, exists=True, segments=inv.segments).finished(5)[1] == ()
+    recording = Host(now=1_000_000_600.0, written=1_000_000_000.0)       # last written ten minutes ago
+    report = run(tmp_path, recording, dates=[DATE])
+    assert {"date": DATE, "segment": last, "reason": "RECORDING_MAY_BE_IN_PROGRESS"} in report.deferred
+    paths = [s["path"] for s in dv.load_ledger(tmp_path / "task")["days"][DATE]["segments"]]
+    assert report.days and paths and not any(p.endswith(f"{last}.flv") for p in paths)
+
+    # goldfish 5: the recorder's next file went into the next calendar directory.  It is the same broadcast day (U429:
+    # started before 04:00), so the file before it is closed and it is the one that may still be growing
+    after = f"{dm.archive_dir('2026-11-10')}/22966160_20261110-00-00-03"
+    recording.extra = f"F\t{after}.flv\t700000000\t{recording.written}\n"
+    deferred = [d.get("segment") for d in run(tmp_path, recording, dates=[DATE]).deferred]
+    assert last not in deferred and "22966160_20261110-00-00-03" in deferred
+    assert run(tmp_path / "a", Host(now=1_000_000_600.0, written=1_000_000_000.0)).deferred and not run(tmp_path / "b", recording).days
+    recording.extra += f"F\t{dm.archive_dir('2026-11-10')}/22966160_20261110-20-00-00.flv\t700000000\t{recording.written}\n"
+    assert run(tmp_path / "c", recording).days                         # the next broadcast day's stream began: this one is over
+
+
+def test_a_day_whose_danmaku_came_before_its_recordings_waits_for_them_and_a_late_recording_reopens_it(tmp_path):
+    shell = [next(iter(SEGMENTS))]                                       # only the empty shell has arrived; the danmaku of all four has
+    hours = 3600.0
+    written = dm.started_at("22966160_20261109-23-59-05")
+    report = run(tmp_path, Host(now=written + 5 * hours, written=written, arrived=shell))
+    assert report.deferred == [{"date": DATE, "reason": "RECORDING_MAY_BE_IN_PROGRESS"}] and not report.days
+    report = run(tmp_path, Host(now=written + 30 * hours, written=written, arrived=shell))
+    assert [d["status"] for d in report.days] == [dv.NO_CONTENT]
+    assert not report.failures and "录像缺口" in "\n".join(dv.ledger_lines(tmp_path / "task"))
+    assert not run(tmp_path, Host(now=written + 31 * hours, written=written, arrived=shell)).days
+    report = run(tmp_path, Host(now=written + 32 * hours, written=written))            # they came after all
+    assert [d["status"] for d in report.days] == [dv.COMPLETE] and len(list((tmp_path / "task/state").iterdir())) == 4
+
+
+
+def test_a_finished_day_whose_recordings_were_reclaimed_is_not_rediscovered(tmp_path):
+    # deleting 11-15/11-16's videos after their clips went out made them look changed: rediscovered as NO_CONTENT
+    shell = [next(iter(SEGMENTS))]
+    assert [d["status"] for d in run(tmp_path, Host()).days] == [dv.COMPLETE]
+    assert run(tmp_path, Host(arrived=shell)).days                     # unmarked, fewer recordings reopen the day
+    assert [d["status"] for d in run(tmp_path, Host()).days] == [dv.COMPLETE]
+    dv.mark_recordings_reclaimed(tmp_path / "task", DATE)
+    assert not run(tmp_path, Host(arrived=shell)).days
+    assert dv.load_ledger(tmp_path / "task")["days"][DATE]["status"] == dv.COMPLETE
+
+
+def test_without_a_recorder_host_nothing_is_fetched_and_copy_keeps_the_main_retention(tmp_path):
+    # the channel's request
+    assert not dm.layout().recordings_direct_host and "N100" not in dm.layout().danmaku_host
+    topology = json.loads(layout_module.TOPOLOGY_FILE.read_text(encoding="utf-8"))
+    assert dm.archive_room() == dm.layout().archive_room_dir   # the media host's own archive, not the recorder's
+    unpinned = {k: v for k, v in os.environ.items() if k != "MANUAL_LANE_ARCHIVE_ROOT"}      # the suite pins it to a fixture directory
+    assert layout_module.load_layout(unpinned).archive_room_dir == f"{topology['archive_root']}/{dm.layout().room_id}"
+    host = Host()
+    run(tmp_path, host)
+    copy = host.bodies["disc-direct-copy"]
+    assert "rsync" not in copy and "rm -rf" in copy and "head -n -3" in copy and "DIRECT_COPY_OK" in copy
+
+
+def test_the_recorders_own_copy_is_fetched_first_and_read_before_the_archive(tmp_path, monkeypatch):
+    monkeypatch.setattr(dm, "layout", lambda real=dm.layout(): dataclasses.replace(real, recordings_direct_host="recorder"))
+    host = Host()
+    report = run(tmp_path, host)
+    assert [d["status"] for d in report.days] == [dv.COMPLETE] and not report.failures
+    direct = dm.direct_room()
+    copy, listing, days = host.bodies["disc-direct-copy"], host.bodies[f"disc-inv-{DATE}"], host.bodies["disc-dates"]
+    assert "rsync -a --partial" in copy and f"{dm.layout().recordings_direct_host}:{dm.layout().room_id}/" in copy
+    assert copy.index('!= host ]; then continue') < copy.index("rsync -a --partial") < copy.index('echo host > "$mark"')   # one source a day
+    assert listing.index(f"{direct}/{DATE}") < listing.index(f"{ARCHIVE}")
+    common, late = list(SEGMENTS)[1:3]
+    host.extra = (f"F\t{direct}/{DATE}/{common}.flv\t700000001\t{host.written}\n"
+                  f"F\t{direct}/{DATE}/{common}.xml\t10\t{host.written}\n")
+    segments = {s.name: s for s in dm.inventory(FakeRemote(on_script=host), DATE).segments}
+    assert segments[common].path.startswith(direct) and segments[late].path.startswith(ARCHIVE)
+    assert direct in days and dm.archive_room() in days                                             # days of either place count
+    assert DATE not in copy.split("for skip in", 1)[1].split(";", 1)[0]       # the first round: the day is not completed yet
+    again = Host()
+    assert not run(tmp_path, again).days                                       # completed: not looked at again ...
+    assert DATE in again.bodies["disc-direct-copy"].split("for skip in", 1)[1].split(";", 1)[0]     # ... and not copied again
+    assert dm.rules("discover")["auto_not_before"] in again.bodies["disc-direct-copy"]            # nor a day made by hand
+
+
+def test_a_day_is_the_same_wherever_its_recordings_are_read_from():
+    seg = dm.Segment(date=DATE, path="/direct/room/2026-11-09/a_20261109-21-00-52.flv", size=700, mtime="5.0",
+                     xml_size=None, xml_mtime=None, stub=False)
+    inv = dm.DayInventory(date=DATE, now=10.0, exists=True, segments=(seg,))
+    assert inv.same_recordings([{"path": "/archive/room/2026-11-09/a_20261109-21-00-52.flv", "size": 700, "mtime": "9.0"}])
+    assert inv.same_recordings([
+        {"path": "/archive/room/2026-11-09/a_20261109-21-00-51.flv", "size": 90000, "mtime": "1.0", "stub": True},
+        {"path": "/archive/room/2026-11-09/a_20261109-21-00-52.flv", "size": 700, "mtime": "9.0"},
+    ])
+    assert not inv.same_recordings([{"path": "/archive/room/2026-11-09/a_20261109-21-00-52.flv", "size": 701, "mtime": "5.0"}])
+    assert not inv.same_recordings([])
+
+
+def test_a_failed_copy_is_said_and_the_archive_is_still_read(tmp_path):
+    host = Host()
+    host.copy_rc = 22
+    report = run(tmp_path, host)
+    assert [d["status"] for d in report.days] == [dv.COMPLETE]
+    assert [f["code"] for f in report.failures] == ["DIRECT_COPY_FAILED"] and report.exit_code == 0

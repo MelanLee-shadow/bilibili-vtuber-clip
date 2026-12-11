@@ -1,4 +1,4 @@
-"""A near-sound spelling of an established term is a doubt, not a rewrite (行政 2010-06-08 裁定；U328 抽象修复).
+"""A near-sound spelling of an established term is a doubt, not a rewrite (行政 裁定；U328 抽象修复).
 
 Witness: one clip wrote 「幽默小轴」 and 「唱25时」 many times and, in two other sentences, 「幽默小丑」 and 「25首」.  Nothing
 raised them: the multi-run vote (playbook_vote._name_conflict) only looks where the runs disagree, name_consistency groups

@@ -84,14 +84,10 @@ def test_prefix_holds_when_a_request_is_cut_off_before_its_result():
     assert broken_cuts([request, answer]) == []
 
 
-@pytest.mark.xfail(strict=True, reason="FINDING: a listen dispatch/result is sent until the listen tool result arrives, then "
-                   "dropped (_carried), so the earlier prompt is not a prefix of the later one")
 def test_prefix_holds_when_a_listen_is_cut_off_before_its_tool_result():
     assert broken_cuts(list(_listen_pair("W1"))) == []
 
 
-@pytest.mark.xfail(strict=True, reason="FINDING: a failed listen dispatch already sent is dropped later when the agent asks "
-                   "the same window again and hears it (_carried), even between two ordinary asks")
 def test_prefix_holds_when_a_failed_dispatch_is_later_carried_by_a_retry_of_the_same_window():
     failed, *_ = _listen_pair("W1")
     retry = _listen_pair("W1")

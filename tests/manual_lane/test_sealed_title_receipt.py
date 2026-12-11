@@ -10,7 +10,7 @@ import pytest
 
 from src.autoslice.lane_publish import title_receipt as tr
 
-CID = "fm-20100512-clip-a"
+CID = "fm-20261114-clip-a"
 AUTHORITY = {"bvid": "BV1sealed0000", "aid": 111, "cid": 222, "candidate_id": CID}
 
 
@@ -48,7 +48,7 @@ def test_a_sealed_receipt_edited_afterwards_is_refused(tmp_path, monkeypatch):
 @pytest.mark.parametrize(("authority", "candidate_id"), [
     ({**AUTHORITY, "bvid": "BV1another000"}, CID),
     ({**AUTHORITY, "cid": 999}, CID),
-    ({**AUTHORITY, "candidate_id": "fm-20100512-clip-b"}, "fm-20100512-clip-b"),
+    ({**AUTHORITY, "candidate_id": "fm-20261114-clip-b"}, "fm-20261114-clip-b"),
 ])
 def test_a_sealed_receipt_of_another_clip_or_bv_is_refused(tmp_path, monkeypatch, authority, candidate_id):
     receipt = _seal(monkeypatch, _write(tmp_path / "receipt.json"))

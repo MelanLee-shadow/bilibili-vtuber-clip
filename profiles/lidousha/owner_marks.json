@@ -1,0 +1,11 @@
+{
+  "schema_version": "owner-marks.v1",
+  "_doc": "频道主在弹幕里留下的标记就是切片要求：这些账号发的、含下列字样的弹幕，选片把它所在的那段切出来（src/autoslice/manual_lane/discover_select.py owner_marks）。",
+  "source": "the channel's request；该用户 uid 55006782 即本频道投稿账号（assets/lidousha/published_songs.v1.json account_mid）",
+  "owner_mids": [55006782],
+  "mark_text_contains": ["标记"],
+  "before_ms": 900000,
+  "before_ms_source": "标记是看到那一段时或刚看完时发的；召回没覆盖到时，只拿标记前 15 分钟到后 3 分钟的字幕再召回一次（一个话题通常在 15 分钟内）",
+  "after_ms": 180000,
+  "after_ms_source": "候选在标记前至多 3 分钟结束，也算被标记的那段（看完才点标记）"
+}

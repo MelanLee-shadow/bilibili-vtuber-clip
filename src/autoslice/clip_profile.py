@@ -43,25 +43,17 @@ from types import MappingProxyType
 SEASON_TITLES = MappingProxyType(
     {"talk": "小李切片", "song": "小李歌唱", "independent_related": "李豆沙相关"}
 )
-_SEASON_IDS_ENV = "AUTOSLICE_SEASON_IDS"
+SEASON_IDS = {
+    "talk": {"season_id": 8383206, "section_id": 9320779},
+    "song": {"season_id": 8410735, "section_id": 9364628},
+    "independent_related": {"season_id": 9392625, "section_id": 10514534},
+}
 
 
 def season_ids() -> dict[str, dict[str, int]]:
-    """入集校验的合集/小节 ID——账号专属，强制部署方自填，无默认值。"""
-    import json
-    import os
+    """Account-bound season/section IDs for every collection route."""
 
-    raw = os.environ.get(_SEASON_IDS_ENV)
-    if not raw:
-        raise SystemExit(
-            "AUTOSLICE_SEASON_IDS 未配置：发布入集校验需要你自己账号的合集/小节 ID。\n"
-            '格式：{"talk": {"season_id": 0, "section_id": 0}, '
-            '"song": {"season_id": 0, "section_id": 0}, '
-            '"independent_related": {"season_id": 0, "section_id": 0}}\n'
-            "获取：在创作中心手动把任一稿件加入目标合集，再用 "
-            "scripts/bili_archive_tool.py view 回读该稿件的 season_id/section_id。"
-        )
-    return json.loads(raw)
+    return {route: dict(ids) for route, ids in SEASON_IDS.items()}
 
 
 def _channel_season_routes() -> dict[str, dict[str, object]] | None:

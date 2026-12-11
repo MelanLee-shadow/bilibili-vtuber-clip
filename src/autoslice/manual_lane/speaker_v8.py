@@ -402,7 +402,7 @@ def host_voice_against(label: str, v8_speaker: str, v8_mid: str) -> bool:
 def outvoted_by_two_routes(label: str, v8_speaker: str, v8_mid: str, mai_speaker: str | None) -> bool:
     """The label route (MOSS) against v8 and MAI together: both name the other side, and v8 is outside its two-person
     mid band (inside it v8 is a coin toss by its own note, no vote).  Replayed on the sentences 维护者 labelled
-    (2010-06-10, effect.md): 66 such sentences, the two routes right on 58 and MOSS on 8 -- 18 on the six older collab
+    (effect.md): 66 such sentences, the two routes right on 58 and MOSS on 8 -- 18 on the six older collab
     clips whose audio is left (14 against 4), 48 on the 11-23 trio batch (44 against 4); neither side of the session
     (a guest registered, none registered) reverses.  v8 alone against MOSS is not enough (103 sentences, v8 right on 63,
     MOSS on 40): MAI sided with MOSS on 32 of the 40 sentences where MOSS was right and v8 wrong."""

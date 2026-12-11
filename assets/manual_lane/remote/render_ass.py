@@ -5,9 +5,9 @@ burn/speaker.persons.json): {"styles": {style name: ASS style value}, "cues": [p
 null]}, the guests told apart in their own colours (manual_lane.person_colours).
 
 Then every character the ASS shows must have a glyph in a font the burn can use: a character no font draws is burned
-as an empty box (2010-05-15: 「南町的🔑」 read from a danmaku came out 「南町的□」).  libass falls back to a character's
+as an empty box (2026-11-15: 「南町的🔑」 read from a danmaku came out 「南町的□」).  libass falls back to a character's
 glyph only through fontconfig (step 5 adds the lane's own fonts to it, FONTCONFIG_FILE); a FONTSDIR font draws only the
-characters of a style that names it (2010-05-16: an emoji font in FONTSDIR still burned 🥺 as a box).  Characters no
+characters of a style that names it (2026-11-16: an emoji font in FONTSDIR still burned 🥺 as a box).  Characters no
 such font covers are printed after GLYPH_MISSING and the tool exits 3, so step 5 stops instead of burning the box."""
 import os
 import re

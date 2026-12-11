@@ -38,7 +38,7 @@ WAIT_S = 10.0
 def _make_clip(task: Path, cid: str, steps: dict | None = None) -> ClipState:
     info = {
         "cid": cid,
-        "recording_date": "2010-05-02",
+        "recording_date": "2026-11-09",
         "source_name": "s.flv",
         "start_ms": 0,
         "end_ms": 1000,
@@ -96,7 +96,7 @@ def _hold_stale_flock_with_dead_owner(state_path: Path, dead_pid: int) -> subpro
         "fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
         "os.ftruncate(fd, 0)\n"
         "os.lseek(fd, 0, os.SEEK_SET)\n"
-        "os.write(fd, (json.dumps({'pid': int(sys.argv[2]), 'started_at': '2010-04-13T00:00:00Z'}) + '\\n').encode())\n"
+        "os.write(fd, (json.dumps({'pid': int(sys.argv[2]), 'started_at': '2026-11-01T00:00:00Z'}) + '\\n').encode())\n"
         "print('held', flush=True)\n"
         "sys.stdin.readline()\n"
     )
@@ -175,7 +175,7 @@ def test_unheld_lock_with_dead_owner_metadata_is_taken_over_and_logged(tmp_path,
     assert inspect_clip_run_lock(state_path).leftover is False
 
 
-@pytest.mark.parametrize("raw", [b"not-valid-json\n", b'{"started_at": "2010-04-13T00:00:00Z"}\n'])
+@pytest.mark.parametrize("raw", [b"not-valid-json\n", b'{"started_at": "2026-11-01T00:00:00Z"}\n'])
 def test_unheld_lock_with_corrupt_or_missing_pid_metadata_is_taken_over_gracefully(tmp_path, capsys, raw):
     task = tmp_path / "task"
     state_path = _make_clip(task, "corrupt").path

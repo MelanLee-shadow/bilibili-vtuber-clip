@@ -36,7 +36,7 @@ def test_share_is_of_the_first_text() -> None:
 
 
 def test_a_word_stands_where_it_is_written_and_not_at_the_seam_of_another_word_said_twice() -> None:
-    # 2010-05-26: 「晚安晚安」 was counted as a chat line naming 安晚 (four of the eleven shown to the judge)
+    # 「晚安晚安」 was counted as a chat line naming 安晚 (four of the eleven shown to the judge)
     for text in ("晚安晚安", "大家晚安晚安啦", "晚安晚安晚安", "晚安晚安晚"):
         assert not text_overlap.stands("安晚", text), text
     for text in ("安晚来了", "安晚安晚", "晚安安晚", "晚安晚安，安晚也晚安", "今晚安晚来吗"):

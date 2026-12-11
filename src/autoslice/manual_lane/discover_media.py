@@ -4,7 +4,7 @@
   file `ops/recording/oci3-recording-topology.json` is the one place that names the root; docs/pipeline/10-source-recording.md).
   Only root can read it, so every listing, copy and read of a recording runs as root through `adapters.root_script`
   (`source_read` for the recording itself) and what it writes is handed back to the lane's user.
-- the day: a broadcast day D runs from D 04:00 to D+1 04:00 Beijing time (维护者 2010-05-19, U429), and a recording
+- the day: a broadcast day D runs from D 04:00 to D+1 04:00 Beijing time (维护者, U429), and a recording
   belongs to the day its stream started; `broadcast_days` is the one definition (selection, reclaim and the reclaimed-day
   skip all read the ledger days it makes).  The recorder's own directories are calendar days, so a day is read from the
   directories before, of and after it.
@@ -179,7 +179,7 @@ def started_at(name: str) -> float:
 def stream_starts(recordings: Mapping[str, tuple[float, float]]) -> dict[str, float]:
     """Stream start for each (filename start, latest write) pair.  A recording ends no later than `recording_cut_minutes`
     after it started (the recorder cuts a file then); a later write time is not the recorder's (the cloud archive keeps
-    its upload time, and a danmaku file there was rewritten a day later: 2010-06-03, 11-15's stream took in 11-16's)."""
+    its upload time, and a danmaku file there was rewritten a day later:, 11-15's stream took in 11-16's)."""
     cfg = rules("discover")
     gap = float(cfg["stream_gap_minutes"]) * 60
     cut = float(cfg["recording_cut_minutes"]) * 60
@@ -205,7 +205,7 @@ def broadcast_date(start: float) -> str:
 
 
 def broadcast_days(recordings: Mapping[str, tuple[float, float]]) -> dict[str, str]:
-    """The broadcast day of each recording (stem -> (started, last written), epoch seconds).  维护者 2010-05-19 (U429): a
+    """The broadcast day of each recording (stem -> (started, last written), epoch seconds).  维护者 (U429): a
     stream started before 04:00 Beijing belongs to the day before, one started at or after 04:00 to that day.  A
     recording that starts within `stream_gap_minutes` of the previous one's last write continues its stream (the recorder
     cuts a stream into 30-minute files; a recording's last write counts at most `recording_cut_minutes` after its
@@ -343,7 +343,7 @@ def list_dates(remote: Remote) -> tuple[list[str], float, bool]:
             stem = PurePosixPath(name).stem
             recordings[stem] = (started_at(stem), float(mtime))
             read.add(PurePosixPath(directory).name)
-    # a day missing from a listing that failed is not a day that was never recorded (2010-06-03: the old days were
+    # a day missing from a listing that failed is not a day that was never recorded (the old days were
     # missing from the cloud drive's directory listing, and their stream events took them for days with no recording)
     if "LISTING_FAILED" in out.splitlines() or not read <= dirs:
         raise DiscoverError("ARCHIVE_LISTING_FAILED", f"the day directories were not all listed: {sorted(read - dirs)} {out[-300:]}")

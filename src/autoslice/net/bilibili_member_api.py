@@ -354,7 +354,7 @@ class BiliSession:
     ) -> Mapping[str, Any]:
         """Edit one existing collection episode without removing membership.
 
-        契约来源 = 创作中心前端自身（2009-12-24 抓取 bundle
+        契约来源 = 创作中心前端自身（抓取 bundle
         ``creativecenter-v3.9825/3543.a015bef9.js`` 反编译，见
         （内部设计文档留存）：
 

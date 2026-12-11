@@ -1,6 +1,6 @@
 """F2a ordinary-path relations and authorization controls; no business models."""
 
-# Removed 2010-05-22 (U279): tests of the old lane, which no service runs and the manual lane does not go through,
+# Removed (U279): tests of the old lane, which no service runs and the manual lane does not go through,
 # red on the CI host in the full run of 61cf65c87 and again at b2315ffc1 with production hidden from the test process.
 # 2 that need a git checkout or a deployment seal; the CI host's tree is an export with neither:
 #   test_legacy_checkpoint_enters_shared_consumer_without_manual_conversion, test_old_explanation_generators_fail_the_same_structured_route_controls

@@ -77,6 +77,11 @@ def test_shape_never_is_disjoint_from_phrases_and_every_entry_has_a_known_reason
     assert {w for w, why in never.items() if why == "glued_account_name"} == {w for w in never if violations(w)}
 
 
+def test_shape_the_channel_profile_serves_exactly_the_files_phrases(monkeypatch):
+    monkeypatch.delenv("AUTOSLICE_PROFILE", raising=False)
+    assert mai_hotwords.channel_hotwords(ROOT) == tuple(PHRASES)
+    monkeypatch.setenv("AUTOSLICE_PROFILE", "huali")      # a channel whose profile registers no list sends none
+    assert mai_hotwords.channel_hotwords(ROOT) == ()
 
 
 @pytest.mark.parametrize("text", [None, "not json", "[]", "{}",

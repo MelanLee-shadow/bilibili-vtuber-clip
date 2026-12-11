@@ -1,6 +1,6 @@
 """按录制日期的配额授权面——话题与歌切名额的唯一政策来源。
 
-2009-12-21 `PUBLIC_CASE_ID` 事故：频道的要求是一条
+`4af4a88` 事故：频道的要求是一条
 **按日期**的裁定，却被写进了游戏 lane 的全局常量（`GAME_SESSION_TALK_PICK_CAP`
 10→20、`GAME_SESSION_EXTRA_SLOT_MIN_SCORE` 90→85）。8/8 的 session_game_context
 是 NO_MATCH，游戏 lane 根本不触发——那次改动**没管到 8/8**，却把全库唯一

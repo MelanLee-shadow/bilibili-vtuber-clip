@@ -1,6 +1,6 @@
 """Text blocks on the chosen cover and the one face rule (70-cover; skill face_zones.py / cover_blocks.py, step 6 cover_blocks.py).
 
-维护者 2010-06-10 chose blocks of text on one picture (seven of ten samples), with no strip and no mask, and the host's eyes and
+维护者 chose blocks of text on one picture (seven of ten samples), with no strip and no mask, and the host's eyes and
 nose never covered.  The renderer tests run the pinned skill's script as the lane runs it (render_cover.py on the command
 line, the media host's pixel audit) with the committed Smiley Sans font, so they need no private font."""
 from __future__ import annotations
@@ -242,7 +242,7 @@ def production_row():
     """The candidate row the lane really holds: a row of the media host's result-screenshot.json (clip 426670, 12-06, copied
     whole, its judge answer left out) put through step 6's own scoring, as step6_cover_round does."""
     from src.autoslice.manual_lane import step6_cover
-    raw = json.loads((REPO / "tests/fixtures/cover_row_screenshot_426670_20100610.json").read_text(encoding="utf-8"))
+    raw = json.loads((REPO / "tests/fixtures/cover_row_screenshot_426670_20261206.json").read_text(encoding="utf-8"))
     plan = {"participants": ["李豆沙"], "recent": {}, "peers": {"peers": False, "names": ["李豆沙"]}, "roster": {"required": []}}
     rows, _ = step6_cover._scored_rows([raw], plan)
     return raw, rows[0]
@@ -325,7 +325,7 @@ def test_every_row_must_be_found_in_the_subtitles_the_cover_lines_or_the_title()
     made_up = [{"rows": ["编出来的话"]}, {"rows": ["礼墨：", "两边都有仇"]}]
     assert lane.ungrounded(made_up, pool, ["李豆沙", "礼墨"]) == ["编出来的话"]
     assert lane.shape_problem({"blocks": [GOOD["blocks"][0]]}) and not lane.shape_problem(GOOD)
-    assert lane.shape_problem({"blocks": [dict(GOOD["blocks"][0], rows=["一二三四五六七八九十"]), GOOD["blocks"][1]]})
+    assert lane.shape_problem({"blocks": [dict(GOOD["blocks"][0], rows=["一二三四五六七八九十一二三"]), GOOD["blocks"][1]]})
 
 
 def test_blocks_are_taken_when_they_render(monkeypatch):
@@ -414,6 +414,12 @@ def test_words_that_are_not_in_the_subtitles_are_not_rendered_and_a_failed_thumb
     out = lane.try_blocks(Cv(), WINNER, ["李豆沙再温和", "两边都有仇"], run=fake_run([], ran), ask=fake_ask([made_up, made_up], asked), **KW)
     assert not out.applied and [k for k, _ in ran] == ["capacity"] and "编出来的话" in out.reason
     asked, ran = [], []
+    paraphrased = {"blocks": [dict(GOOD["blocks"][0], rows=["两边都有仇", "（已拔耳机线）"]), GOOD["blocks"][1]]}
+    out_ok = lane.try_blocks(Cv(), WINNER, ["李豆沙再温和", "两边都有仇"], run=fake_run([rendered()], []), ask=fake_ask([paraphrased], []),
+                             fact_check=lambda lines: (True, ""), thumb=lambda cid: {"status": "PASS"}, **KW)
+    assert out_ok.applied
+    out_single = lane.try_blocks(Cv(), WINNER, ["两边都有仇"], run=fake_run([], []), ask=fake_ask([{"blocks": []}], []), **KW)
+    assert not out_single.applied and "单句" in out_single.reason
     out = lane.try_blocks(Cv(), WINNER, ["李豆沙再温和", "两边都有仇"], run=fake_run([rendered()], ran), ask=fake_ask([GOOD], asked),
                           thumb=lambda cid: {"status": "FAIL", "reason": "笑点字读不清"}, **KW)
     assert not out.applied and "缩略图" in out.reason
@@ -423,3 +429,40 @@ def test_the_switch_in_lane_rules_turns_blocks_off(monkeypatch):
     lane_rules(monkeypatch, blocks_enabled=False)
     out = lane.try_blocks(Cv(), WINNER, ["甲", "乙"], run=fake_run([], []), ask=fake_ask([], []), **KW)
     assert not out.applied and "blocks_enabled" in out.reason and out.writes == 0
+
+
+def test_block_spec_carries_host_person_and_head_from_measured_frame_data():
+    row = {
+        **WINNER,
+        "face_measured": [932, 636, 1420, 1043],
+        "crop_plan": {"crop": [340, 350, 1298], "head_top": 350},
+        "spec": {**WINNER["spec"], "crop": [340, 350, 1298], "live_host_blur": {"region": [695, -8, 1650, 1080]}},
+    }
+    spec = lane.block_spec(row)
+    assert isinstance(spec, dict)
+    assert spec["host_person"] == [695, 0, 1650, 1080]
+    assert spec["host_head"] == [695, 0, 1650, 636]
+
+
+@needs_skill
+def test_blocks_use_open_side_space_instead_of_covering_hosts_head(renderer, tmp_path):
+    """Witness: 1060170_1193660 — head reaches the top edge while the left half is open background.
+    With host_person/host_head supplied, both blocks stay on the left (only lightly grazing hair if needed)
+    instead of placing a block directly over her head."""
+    face = [932, 636, 1420, 1043]
+    person = [695, 0, 1650, 1080]
+    head = [695, 0, 1650, 636]
+    blocks = [
+        {"rows": ["忘拿", "电脑了"], "zone": "left", "punch": False, "who": "李豆沙"},
+        {"rows": ["决定无视"], "zone": "head", "punch": True, "who": "李豆沙"},
+    ]
+    spec = spec_of(tmp_path, face=face, host_person=person, host_head=head, blocks=blocks)
+    image, rows, selection = renderer.render(spec, str(FONT))
+    audit = remote("cover_pixel_audit.py")
+    _, _, receipt = audit.audit(renderer, spec, rows, str(FONT), image)
+    assert receipt["status"] == "PASS" and selection["face_audit"]["ink_px_host_face"] == 0
+    assert [r["zone"] for r in rows] == ["left", "left"]
+    scene = renderer.BLOCKS.Scene(renderer, spec, selection["face_audit"]["lower_ok"])
+    for r in rows:
+        ink = (r["x"], r["y"], r["x"] + r["w"], r["y"] + r["h"])
+        assert scene.head_overlap_share(ink) <= renderer.BLOCKS.HEAVY_HEAD_SHARE

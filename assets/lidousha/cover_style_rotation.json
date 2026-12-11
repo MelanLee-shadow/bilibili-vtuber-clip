@@ -1,6 +1,6 @@
 {
   "schema_version": "lidousha-cover-style-rotation.v1",
-  "authority_note": "Single source for cover text palette, stroke recipes and per-cover style rotation. Read by src/autoslice/lidousha_cover_style.py and by the skill script scripts/render_cover.py (--styles). Neither side keeps its own copy. Basis: CVR-07 (2010-03-30 V1819: pink and blue mostly, change colour now and then) and owner request 2010-04-12 (cover style and size should rotate).",
+  "authority_note": "Single source for cover text palette, stroke recipes and per-cover style rotation. Read by src/autoslice/lidousha_cover_style.py and by the skill script scripts/render_cover.py (--styles). Neither side keeps its own copy. Basis: CVR-07 (2026-10-19 V1819: pink and blue mostly, change colour now and then) and owner request 2026-10-31 (cover style and size should rotate).",
   "palette": {
     "pink": {"top": [255, 138, 196], "bottom": [255, 40, 130]},
     "blue": {"top": [110, 205, 255], "bottom": [30, 100, 255]},

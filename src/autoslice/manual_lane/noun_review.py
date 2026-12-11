@@ -1,4 +1,4 @@
-"""The nouns the step 9 review wrote, verified like the rest of the clip (administrator 2010-06-09).
+"""The nouns the step 9 review wrote, verified like the rest of the clip (administrator).
 
 The noun settlement (noun_settle) ran in step 3.  The review may rewrite a sentence afterwards and put a name where there was
 none or another one, and that name must not go unchecked.  So the cues the review changed - only those, the whole clip is not

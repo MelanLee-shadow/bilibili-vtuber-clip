@@ -180,7 +180,7 @@ def remote_python(args: str, *, python: str = REMOTE_PY) -> str:
     """The one way a lane body runs a Python tool on the media host: the deployed repo's location goes to the tool in
     MANUAL_LANE_REMOTE_REPO (the tools name no host path); the interpreter runs without writing bytecode.  The tool
     works for the channel this process works for (PROFILE_ENV): without it a tool on the media host reads the default
-    profile, and another channel's clip got the example channel's tags (2010-05-12)."""
+    profile, and another channel's clip got the example channel's tags ."""
     return f"{PROFILE_ENV} MANUAL_LANE_REMOTE_REPO={REMOTE_REPO} {python} -B {args}"
 
 

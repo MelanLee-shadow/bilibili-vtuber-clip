@@ -21,7 +21,7 @@ only where it is stored (:func:`same_binding`, :func:`authority_identity`).
 
 A row with ``content_coverage`` is recognised by its sealed digest
 (``publication_content_coverage``) and reads no further file.  The rows written
-before this store existed were moved into it on 2010-06-10 by a one-time
+before this store existed were moved into it by a one-time
 migration that is no longer here.
 """
 

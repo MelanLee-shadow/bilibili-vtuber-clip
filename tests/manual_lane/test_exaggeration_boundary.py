@@ -18,8 +18,13 @@ from src.autoslice.manual_lane import step6_title, title_authority
 REPO = Path(__file__).resolve().parents[2]
 CASES = json.loads((Path(__file__).parent / "exaggeration_judge_cases.json").read_text(encoding="utf-8"))["cases"]
 EXPECT = {"supported": "PASS", "invented": "FAIL", "guest_label": "FAIL"}
-FIVE_RULES = ("顺着她当场表演的方向放大", "只用在直播间里的玩笑和反差上", "标签栏仍不打这类词", "理由要能核对",
-              "用在嘉宾和别的主播身上更保守")
+
+
+def five_rules(method) -> list[str]:
+    """The boundary's five numbered rules, read from the deployed text itself: the tests pin that there are five, that the
+    writer and the judge are handed each of them, and where the support field lives, not their wording (the wording is the
+    skill's to change, and a rule keyed on literal phrases fails the day the owner rewords it)."""
+    return re.findall(r"^\d+\. \*\*(.+?)\*\*", method.exaggeration, flags=re.M)
 
 
 # ----- the cases the real judge is run on -------------------------------------------------------------------------------
@@ -51,7 +56,7 @@ def test_the_supported_cases_name_a_support_line_that_the_subtitle_holds():
 # ----- the boundary reaches the writer and the judge --------------------------------------------------------------------
 def test_the_deployed_boundary_states_the_five_rules_and_asks_for_the_support_field():
     method = tem.load_title_editorial_method()
-    assert all(rule in method.exaggeration for rule in FIVE_RULES)
+    assert len(five_rules(method)) == 5 and all(rule.strip() for rule in five_rules(method))
     assert "exaggeration_support" in method.exaggeration
     assert "upload_tag_policy.json" in method.exaggeration       # rule 3 points at the tag table, which this does not touch
     assert "例子只是例子" in method.exaggeration
@@ -71,7 +76,7 @@ def test_the_writer_is_given_the_boundary_and_the_output_field():
 
 def test_the_fact_judge_is_told_a_supported_amplification_is_not_forgery_and_an_unsupported_one_is():
     template = tem.load_title_editorial_method().judge_template
-    assert "顺着片里当场的言行方向放大" in template and "找得到支撑" in template
+    assert "找得到支撑" in template and "找不到" in template and "写手声明的夸张支撑" in template   # supported passes, unsupported fails; the writer's line is a clue
     assert "夸张一档、3 剪 1" not in template        # the old blanket pass for any exaggeration is gone
 
 
@@ -81,7 +86,7 @@ def test_the_rendered_judge_prompt_holds_the_boundary_the_case_and_its_support(c
                                              participants=case["participants"].split("、"), premise=case["premise"],
                                              exaggeration_support=case["exaggeration_support"])
     assert "@@" not in prompt
-    assert prompt.count("=== 夸张的边界 ===") == 1 and all(rule in prompt for rule in FIVE_RULES)
+    assert prompt.count("=== 夸张的边界 ===") == 1 and all(rule in prompt for rule in five_rules(tem.load_title_editorial_method()))
     assert case["subtitle"] in prompt and case["title"].removeprefix("【李豆沙】") in prompt
     assert ("=== 写手声明的夸张支撑" in prompt) == bool(case["exaggeration_support"])
     if case["exaggeration_support"]:

@@ -70,7 +70,7 @@ CHANNEL_PROFILE = load_channel_profile(REPO_ROOT)
 DEFAULT_MIN_TALK_WINDOW_MS = 60_000
 DEFAULT_MAX_TALK_WINDOW_MS = 300_000
 MAX_CONTEXT_BACKTRACK_MS = 120_000
-# 开头悬空（第一句以承接词开头，或指回片外的话）由规则查，不等模型自己报：2010-05-24、11-24 两场 32 条谈话候选
+# 开头悬空（第一句以承接词开头，或指回片外的话）由规则查，不等模型自己报：、11-24 两场 32 条谈话候选
 # 模型一条都没往前挪，「试玩局被冻住」那条从「但是，但是刚刚那个试玩局……」起，前因在 124 秒之前。查到的候选连同
 # 起点前 DANGLING_LOOKBACK_MS 的字幕另问一次“这件事从哪一句开始”，只在合起来不超过谈话时长上限时前移。
 DANGLING_LOOKBACK_MS = 180_000
@@ -1017,7 +1017,7 @@ def select_semantic_session_candidates(
         hooks[anchor.candidate_id] = spec["hook"]
         scorecard = spec.get("selection_scorecard")
         if isinstance(scorecard, dict):
-            # 狍哥案修复（2009-12-20 design §3.5）：start_cue/end_cue 此前只
+            # 狍哥案修复（design §3.5）：start_cue/end_cue 此前只
             # 活在这个函数的局部 spec 里，重评分车道需要它们在 pick 行上
             # 持久化才能重建 cue 窗；缺失时下游走 tier_evidence_cues
             # min/max 兜底（与 apply_reviewed_selection_calibration 同款）。
@@ -1176,7 +1176,7 @@ def plan_semantic_recall_shards(
 ) -> list[dict[str, object]]:
     """Plan bounded semantic-recall windows over an absolute source timeline.
 
-    One huge two-hour prompt under-recalled the 2009-12-03 stream: it returned
+    One huge two-hour prompt under-recalled the stream: it returned
     two events and even missed three already-known strong events in the first
     half hour.  Long sessions therefore get independent 30-minute recall
     opportunities.  Two minutes of overlap preserves triggers and payoffs at
@@ -1252,7 +1252,7 @@ def select_semantic_session_candidates_covered(
     fallback remains authoritative instead of silently accepting partial
     semantic coverage.
 
-    观众 payoff 后延（2009-12-24 `auto_193801_078_654` 案）挂在这一层而不是分片内层：
+    观众 payoff 后延挂在这一层而不是分片内层：
     分片的 cue 列表是截断的，包袱可能整个落在分片边界之外；这里拿得到全场 cue 栅格和
     全场弹幕。详见 ``boundary_payoff_extension``。
     """

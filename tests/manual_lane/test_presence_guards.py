@@ -1,4 +1,4 @@
-"""Guards for the 12-06 witness's two holes (维护者 2010-06-11), through step 4's public entry and nothing of the new
+"""Guards for the 12-06 witness's two holes (维护者), through step 4's public entry and nothing of the new
 modules: they fail on the code before the repair (labels, files) and pass on it, and the controls pass on both.
 
   1. a lone sub-second sound the voiceprint calls not-the-host, in a clip where nothing in the session says anyone else is

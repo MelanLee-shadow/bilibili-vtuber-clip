@@ -53,7 +53,7 @@ QUALITY_DISPOSITION_VALUES = frozenset({"PRODUCTION", "RESERVE", "HOLD"})
 LEGACY_ADMISSION_POLICY = "selection-scorecard-admission.v2"
 PREVIOUS_ADMISSION_POLICY = "selection-scorecard-admission.v3"
 CUTE_ADMISSION_POLICY = "selection-scorecard-admission.v4"
-# v5 (2010-05-26): Tier 1 no longer asks self_contained >= 3, for a channel whose
+# v5 : Tier 1 no longer asks self_contained >= 3, for a channel whose
 # selection has its own pass/fail gate of whether a viewer of the circle who missed
 # the stream can follow a clip (its draws asset names stories: manual_lane/core_draws.gate
 # `understood`).  A channel without that gate keeps v4: the threshold inside the

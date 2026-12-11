@@ -1,4 +1,4 @@
-"""A group's pronoun is rewritten by the group rule only where the group's kind has a source (ES2, 2010-06-09).
+"""A group's pronoun is rewritten by the group rule only where the group's kind has a source (ES2,).
 
 The first four tests are the model answers of the real-model acceptance run (pinned bc49bc562) that the old code turned
 into a wrong glyph: 290040 (「每一家人」: a family is mixed by common sense, written 她们), 690400 (「两个电竞选手」: two men, a new

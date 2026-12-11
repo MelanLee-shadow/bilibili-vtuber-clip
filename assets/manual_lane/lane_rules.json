@@ -53,10 +53,10 @@
     "latin_source": "TASK-29 行政裁定第 6 条：latin_unknown 只认至少 latin_min_letters 个字母、且不在 latin_common_words 里的拉丁字母词（比较不分大小写）。例词 ok、no、get、my、oh 出自该裁定（TASK-28 RESULT 对 6 片输入、不看真值统计的误报）；其余是同类的英文常用短词和感叹词，不取自任何片的真值"
   },
   "listening": {
-    "_doc": "The listening ladder and the whole-clip ASR witnesses: the production defaults TASK-11 measured and accepted, with level 38m switched from Gemini 3.8 Flash (Low) to Gemini 4 Hydrogen (Low) on 2010-06-03 per 维护者's ruling to retire 3.8.  asr_first: each doubt window is first re-recognised by MAI and MOSS, Gemini 4 Hydrogen Low (level key 38m) then argon only for what that leaves unsettled; the whole clip is also recognised by MAI and MOSS (step 4 then labels speakers by the MOSS clusters named by the host voiceprint, 8c1).  escalate_without_reading (COACH e05 §1.2): on a listening level that has a next level, a doubt whose window gave no reading from that level stays open for the next one even when CPA wrote 高.  change_needs_listening (TASK-30, COACH e05 §2/§4; change_source): on a level that does not listen (window ASR, text only) and has a listening level after it, a doubt CPA decided to change in content while no Gemini reading of it exists stays open for that listening level.  MANUAL_LANE_LADDER / MANUAL_LANE_WHOLE_WITNESS still override for experiments.",
-    "source": "TASK-11 (ladder asr_first, whole_witness mai,moss); COACH-ADVICE e05 §1.2 (escalate_without_reading); 维护者 2010-06-03 (38m -> Gemini 4 Hydrogen Low, retire 3.8)",
+    "_doc": "The listening ladder and the whole-clip ASR witnesses: the production defaults TASK-11 measured and accepted, with level 38m switched from Gemini 3.8 Flash (Low) to Gemini 4 Hydrogen (Low) on 2026-12-01 per 维护者's ruling to retire 3.8.  asr_first: each doubt window is first re-recognised by MAI and MOSS, Gemini 4 Hydrogen Low (level key 38m) then argon only for what that leaves unsettled; the whole clip is also recognised by MAI and MOSS (step 4 then labels speakers by the MOSS clusters named by the host voiceprint, 8c1).  escalate_without_reading (COACH e05 §1.2): on a listening level that has a next level, a doubt whose window gave no reading from that level stays open for the next one even when CPA wrote 高.  change_needs_listening (TASK-30, COACH e05 §2/§4; change_source): on a level that does not listen (window ASR, text only) and has a listening level after it, a doubt CPA decided to change in content while no Gemini reading of it exists stays open for that listening level.  MANUAL_LANE_LADDER / MANUAL_LANE_WHOLE_WITNESS still override for experiments.",
+    "source": "公开规则",
     "models": {
-      "_doc": "Which CPA models each listening level asks, in order; the first that answers is the level's hearing, and one the account or the route refuses is skipped (listen_windows.py, LEVELS); so is one that gives no answer (an empty reply or a timeout after minutes: 2010-05-12 the first level's model did that all afternoon and a clip's subtitles took five hours), so a level with two or more skips the one that does not answer, and a level with one model asks it once more at once and then marks the window 待听 (PENDING): the same model only, never a dearer one (维护者 2010-06-09), asked again after a bounded backoff while the clip goes on; it becomes 听音缺失 for the final review only when the backoff runs out (STALL / PENDING in listen_windows.py; admin rulings 2010-06-09 after Hydrogen stalled on every route for hours and each 8 s window waited four times ten minutes).  The keys are the level labels and do not change with the model.  No Carbon or Argon (the channel's request, it cost about 0.3 USD a clip and doubles on 2010-06-03).  Measured 2010-05-16 on the six training clips (reports/listening-cost-live-20100516/): the second level unavailable, so the agent is handed the MAI and MOSS readings of the window instead, gave 17 and 20 true errors against 16, 17, 16, 18 with Carbon, and 23 and 22 against 21-24 right in the regression set; Gemini 3.8 Flash (High) as the second level left most windows empty.  argon therefore names two models no route serves, so the level is always UNAVAILABLE at once.  Measured 2010-05-11 on 14 windows against the finals (pinyin similarity): 3.8 Low 0.88, Argon 0.91, Carbon low/medium/high 0.92/0.93/0.93, Hydrogen low 0.93; 2010-05-28 shared-window weighted pinyin similarity on 1024780_1219950: Hydrogen Low 0.866 vs 3.8 Low 0.784 (~0.15 USD/clip at 1.50/7.50 USD per 1M, half of Carbon; 2010-05-11 six-clip run gave 24 true errors vs 19-27 on 3.8 Low), not Gemini 4 Neon (Low) (3.00/15.00 USD per 1M, ~1.04 USD/clip, 75.6 s/window, 6/14 empty or timed out on CPA) and not 3.6/3.5 Flash (CPA pool silently downgrades 12/13 calls to 3.1-flash-lite) or 3.5-transcribe (HTTP 400 on JSON mode).  Switched 38m to [\"Gemini 4 Hydrogen (Low)\"] on 2010-06-03 (维护者: retire 3.8 and use Hydrogen for listening after CPA's Ultra pool dropped gemini-3.8-flash and AI Studio prepaid balance depleted): cpa_gemini_client.wire_model / model_thinking maps Gemini 4 Hydrogen (Low) to wire model gemini-4-hydrogen with thinkingLevel LOW (~15.9 s/window on CPA gemini-moeapi), and listen_windows.py rejects missing-audio error payloads instead of recording empty lines as OK.",
+      "_doc": "Which CPA models each listening level asks, in order; the first that answers is the level's hearing, and one the account or the route refuses is skipped (listen_windows.py, LEVELS); so is one that gives no answer (an empty reply or a timeout after minutes: 2026-11-14 the first level's model did that all afternoon and a clip's subtitles took five hours), so a level with two or more skips the one that does not answer, and a level with one model asks it once more at once and then marks the window 待听 (PENDING): the same model only, never a dearer one (公开规则), asked again after a bounded backoff while the clip goes on; it becomes 听音缺失 for the final review only when the backoff runs out (STALL / PENDING in listen_windows.py; admin rulings 2026-12-05 after Hydrogen stalled on every route for hours and each 8 s window waited four times ten minutes). The keys are the level labels and do not change with the model. No Carbon or Argon (the channel's request, it cost about 0.3 USD a clip and doubles on 2026-12-01). Measured 2026-11-16 on the six training clips (reports/listening-cost-live-20261116/): the second level unavailable, so the agent is handed the MAI and MOSS readings of the window instead, gave 17 and 20 true errors against 16, 17, 16, 18 with Carbon, and 23 and 22 against 21-24 right in the regression set; Gemini 3.8 Flash (High) as the second level left most windows empty. argon therefore names two models no route serves, so the level is always UNAVAILABLE at once. Measured 2026-11-13 on 14 windows against the finals (pinyin similarity): 3.8 Low 0.88, Argon 0.91, Carbon low/medium/high 0.92/0.93/0.93, Hydrogen low 0.93; 2026-11-26 shared-window weighted pinyin similarity on 1024780_1219950: Hydrogen Low 0.866 vs 3.8 Low 0.784 (~0.15 USD/clip at 1.50/7.50 USD per 1M, half of Carbon; 2026-11-13 six-clip run gave 24 true errors vs 19-27 on 3.8 Low), not Gemini 4 Neon (Low) (3.00/15.00 USD per 1M, ~1.04 USD/clip, 75.6 s/window, 6/14 empty or timed out on CPA) and not 3.6/3.5 Flash (CPA pool silently downgrades 12/13 calls to 3.1-flash-lite) or 3.5-transcribe (HTTP 400 on JSON mode). Switched 38m to [\"Gemini 4 Hydrogen (Low)\"] on 2026-12-01 (公开规则: retire 3.8 and use Hydrogen for listening after CPA's Ultra pool dropped gemini-3.8-flash and AI Studio prepaid balance depleted): cpa_gemini_client.wire_model / model_thinking maps Gemini 4 Hydrogen (Low) to wire model gemini-4-hydrogen with thinkingLevel LOW (~15.9 s/window on CPA gemini-moeapi), and listen_windows.py rejects missing-audio error payloads instead of recording empty lines as OK.",
       "38m": [
         "Gemini 4 Hydrogen (Low)"
       ],
@@ -111,7 +111,7 @@
     "review_mid": true
   },
   "speaker_inclip": {
-    "_doc": "2010-05-31 三场回放的 MOSS 严格档（11-23、10-24、11-24，实验错句从 32/61/22 到 30/55/13；生产仍须保护人工锁与原有拆分，实际结果可能不同）。到达时间已定的句不另设保护：到达时间在短句和一句里有两个人处最弱，这层只在这些句上起作用，且上述验证本来就没有这条保护，带保护的变体在两场上更差，故选无保护；到达时间已定的句和别的句一样按下面的句长、旧声纹强度判据决定可否改标，改动清单照记。锚点须有至少 min_anchor_chars 个字母或数字（含汉字）；旧路过 baseline_min_coverage 且各次严格多数才给一票。声纹离 score_midpoint 至少 margin，旧路门槛恰为 host_margin_v8_threshold 时主播锚点改看该门槛再加 host_margin_v8。相反旧标签达到 opposite_split_max_ms 与句长乘 opposite_split_fraction 的较小值、邻句重叠、主簇覆盖不足 anchor_min_cluster_coverage 或第二簇超过 anchor_max_competing_coverage，均不作锚点。每簇至少 min_anchors 票，单向达到 purity 才定名。两个簇各达到 cross_cluster_max_ms 与句长乘 cross_cluster_min_fraction 的较小值即为跨簇，至少 min_word_coverage 的逐字位置有结论时取严格多数，否则按时长；有名一方须达到 min_named_coverage 且分别超过另一方的总时长和无名簇的总时长。不超过 max_short_chars 个字的短句或旧声纹未达强分的句才可改标。缺轨、错钟或证据不足时整片保留旧路；时间点超出本片时长超过 clock_tolerance_ms（识别音频比名义时长长几十毫秒）视为错钟。",
+    "_doc": "2026-11-29 三场回放的 MOSS 严格档（11-23、10-24、11-24，实验错句从 32/61/22 到 30/55/13；生产仍须保护人工锁与原有拆分，实际结果可能不同）。到达时间已定的句不另设保护：到达时间在短句和一句里有两个人处最弱，这层只在这些句上起作用，且上述验证本来就没有这条保护，带保护的变体在两场上更差，故选无保护；到达时间已定的句和别的句一样按下面的句长、旧声纹强度判据决定可否改标，改动清单照记。锚点须有至少 min_anchor_chars 个字母或数字（含汉字）；旧路过 baseline_min_coverage 且各次严格多数才给一票。声纹离 score_midpoint 至少 margin，旧路门槛恰为 host_margin_v8_threshold 时主播锚点改看该门槛再加 host_margin_v8。相反旧标签达到 opposite_split_max_ms 与句长乘 opposite_split_fraction 的较小值、邻句重叠、主簇覆盖不足 anchor_min_cluster_coverage 或第二簇超过 anchor_max_competing_coverage，均不作锚点。每簇至少 min_anchors 票，单向达到 purity 才定名。两个簇各达到 cross_cluster_max_ms 与句长乘 cross_cluster_min_fraction 的较小值即为跨簇，至少 min_word_coverage 的逐字位置有结论时取严格多数，否则按时长；有名一方须达到 min_named_coverage 且分别超过另一方的总时长和无名簇的总时长。不超过 max_short_chars 个字的短句或旧声纹未达强分的句才可改标。缺轨、错钟或证据不足时整片保留旧路；时间点超出本片时长超过 clock_tolerance_ms（识别音频比名义时长长几十毫秒）视为错钟。",
     "enabled": true,
     "min_anchor_chars": 6,
     "max_short_chars": 5,
@@ -156,7 +156,7 @@
     "shared_path_min_clips": 2
   },
   "cpa": {
-    "_doc": "CPA 文本与看图调用的模型和换模型兜底（step_io._ask_cpa、pick_frame.py、cover_vision.py）。model 是所有未单独指定模型的文本调用默认模型，vision_model 是看图调用默认模型，默认均为 gpt-6.2-sol。一个模型先走完自己的各条通道（Antigravity → CPA；CPA 内部免费 → 中转 → 付费由 CPA 管）仍没答成——明确额度不足、空答案、内容被拒、截断、超时、5xx 都算——就换兜底模型再走一遍通道，不停工（REQUIREMENTS §8、§3，U600；2010-06-07 1493180 的 cover-brief 在 Neon 上十次空答案或内容过滤、没换模型就停在第 6 步）。兜底模型按主模型查 fallback_models（Neon→Hydrogen；Hydrogen→Sol，写空串＝没有兜底），表里没有的用 fallback_model（gemini-4-neon，即 Sol→Neon）；兜底只许同价或更便宜，不往更贵的模型走，仅两条例外：Sol→Neon 同档判断模型互换，Hydrogen 的非听音用途（标题盲读、封面剧透读、封面字、混合字幕看图）→Sol（频道的要求）；听音永不换模型，只标待听挂起（频道的要求；守卫 tests/test_fallback_never_dearer.py 按 assets/manual_lane/price_table.v1.json 的 list_route 核对，只放行这两条），思考档按 fallback_efforts 一对一对应（low→low、medium→medium、high→high）；fallback_min_output_tokens 为回退模型保底输出上限（11-26 实测 gemini-4-neon 的 reasoning_tokens 计入 max_output_tokens，high 档在默认 16000 上限下有 2/30 次判官调用因思考用满 16000 token 被截断，而 32768 上限下思考到 16757 token 的 5/5 次复审均完整返回）。每次新调用都先试主模型，恢复后自然回到主模型；缓存键带实际作答模型，不互相冒充。回退模型也不可用时：账号拒绝（余额、花费上限、额度）可再走下一级（Neon→Hydrogen→Sol，同一次调用内，每级不比首选模型的现金价贵，走过的不再走），走尽仍不通则整片挂起、下一轮续跑；其余失败停下并同时写出两条路失败的原因。judge_purposes 列出按主模型校准过的判官类用途（title-judge、review）：采用保守做法允许回退以免一条路由断流停摆整条线，但在 PROCESS、cpa[]、title/accepted.json、REVIEW.md 与 FMR reviewer_id 里标出回退模型，并由 manual_lane.py status 单列“由回退模型判定的片”供人工抽查。",
+    "_doc": "CPA 文本与看图调用的模型和换模型兜底（step_io._ask_cpa、pick_frame.py、cover_vision.py）。model 是所有未单独指定模型的文本调用默认模型，vision_model 是看图调用默认模型，默认均为 gpt-6.2-sol。一个模型先走完自己的各条通道（Antigravity → CPA；CPA 内部免费 → 中转 → 付费由 CPA 管）仍没答成——明确额度不足、空答案、内容被拒、截断、超时、5xx 都算——就换兜底模型再走一遍通道，不停工（REQUIREMENTS §8、§3，U600；2026-12-03 1493180 的 cover-brief 在 Neon 上十次空答案或内容过滤、没换模型就停在第 6 步）。兜底模型按主模型查 fallback_models（Neon→Hydrogen；Hydrogen→Sol，写空串＝没有兜底），表里没有的用 fallback_model（gemini-4-neon，即 Sol→Neon）；兜底只许同价或更便宜，不往更贵的模型走，仅两条例外：Sol→Neon 同档判断模型互换，Hydrogen 的非听音用途（标题盲读、封面剧透读、封面字、混合字幕看图）→Sol（频道的要求）；听音永不换模型，只标待听挂起（频道的要求；守卫 tests/test_fallback_never_dearer.py 按 assets/manual_lane/price_table.v1.json 的 list_route 核对，只放行这两条），思考档按 fallback_efforts 一对一对应（low→low、medium→medium、high→high）；fallback_min_output_tokens 为回退模型保底输出上限（11-26 实测 gemini-4-neon 的 reasoning_tokens 计入 max_output_tokens，high 档在默认 16000 上限下有 2/30 次判官调用因思考用满 16000 token 被截断，而 32768 上限下思考到 16757 token 的 5/5 次复审均完整返回）。每次新调用都先试主模型，恢复后自然回到主模型；缓存键带实际作答模型，不互相冒充。回退模型也不可用时：账号拒绝（余额、花费上限、额度）可再走下一级（Neon→Hydrogen→Sol，同一次调用内，每级不比首选模型的现金价贵，走过的不再走），走尽仍不通则整片挂起、下一轮续跑；其余失败停下并同时写出两条路失败的原因。judge_purposes 列出按主模型校准过的判官类用途（title-judge、review）：采用保守做法允许回退以免一条路由断流停摆整条线，但在 PROCESS、cpa[]、title/accepted.json、REVIEW.md 与 FMR reviewer_id 里标出回退模型，并由 manual_lane.py status 单列“由回退模型判定的片”供人工抽查。",
     "source": "docs/pipeline/41-semantic-repair.md（CPA 模型、推理档位与换模型兜底）",
     "model": "gpt-6.2-sol",
     "vision_model": "gpt-6.2-sol",
@@ -177,7 +177,7 @@
     ]
   },
   "effort": {
-    "_doc": "CPA 文本调用按用途分思考档位（U168）。purposes 的 key 是用途（这一次调用要 CPA 做什么），每条给 effort（low/medium/high）与理由/出处；step_io._ask_cpa 按 purpose 读这里，档位随调用写进记录（cpa[].effort）与缓存键（换档不命中旧缓存）；没传或没登记的用途用 default，并在 PROCESS 写一行提示（runner.write_process 打 cpa[].effort_note），不静默。Gemini 听写的档位不在这一段：step3_evidence.LISTEN_MODELS 已是 Low（2010-04-13 协调员），argon 没有思考 token。某用途与另一用途是同一件事时，不再各写 model/effort/max_output_tokens，写 same_as: 另一用途的名字，取值随它走（lane_rules.resolve_purposes 在读取时统一解析；引用不存在的用途、引用成环、同条里又写了 model/effort/max_output_tokens 都当场报错）。",
+    "_doc": "CPA 文本调用按用途分思考档位（U168）。purposes 的 key 是用途（这一次调用要 CPA 做什么），每条给 effort（low/medium/high）与理由/出处；step_io._ask_cpa 按 purpose 读这里，档位随调用写进记录（cpa[].effort）与缓存键（换档不命中旧缓存）；没传或没登记的用途用 default，并在 PROCESS 写一行提示（runner.write_process 打 cpa[].effort_note），不静默。Gemini 听写的档位不在这一段：step3_evidence.LISTEN_MODELS 已是 Low（2026-11-01 协调员），argon 没有思考 token。某用途与另一用途是同一件事时，不再各写 model/effort/max_output_tokens，写 same_as: 另一用途的名字，取值随它走（lane_rules.resolve_purposes 在读取时统一解析；引用不存在的用途、引用成环、同条里又写了 model/effort/max_output_tokens 都当场报错）。",
     "source": "频道的要求归类：想一想自己有没有做错（整片自查复审、判官、复核）-> high；单纯确认（查证、拼接检查、格式化）-> low；其余逐句裁定、生成 -> medium（保持不变）",
     "default": "medium",
     "purposes": {
@@ -211,7 +211,7 @@
       "speaker-video": {
         "effort": "high",
         "reason": "有他人声音的单人场（看视频、看动画）的说话人复核：整片逐句过一遍声纹和被看视频画面字幕的读数，定每句是主播还是视频里的人，要权衡两路证据冲突的句子。这是 频道的要求一类，与 speaker-review 同档。",
-        "source": "U168（复核 -> high）；维护者 2010-05-02：看动画的切片里有主播之外的声音，应尽最大努力分辨说话人"
+        "source": "公开规则"
       },
       "title": {
         "effort": "medium",
@@ -223,7 +223,7 @@
         "effort": "high",
         "max_output_tokens": 32768,
         "reason": "Step 6B 标题语感除湿润色：保留各自母型骨架，剃口水连接词、斩油腻尾巴、补防懵锚点并修顺单一口气，属于审改润色把关，归 high。",
-        "source": "U168（审改/把关 -> high）；2010-06-03 全 Gemini 题封规格（Step 6B Hemingway 除湿润色，Neon）"
+        "source": "U168（审改/把关 -> high）；2026-12-01 全 Gemini 题封规格（Step 6B Hemingway 除湿润色，Neon）"
       },
       "cover-spoiler-read": {
         "model": "gemini-4-hydrogen",
@@ -235,7 +235,13 @@
         "model": "gemini-4-hydrogen",
         "effort": "medium",
         "reason": "Step 6C 零上下文路人盲读：禁传字幕，只看前缀与候选标题判断路人是否看得懂、是否全剧透无悬念，由轻量模型 Hydrogen 按 medium 档快速筛查。",
-        "source": "U168（轻量审读筛选 -> medium）；2010-06-03 全 Gemini 题封规格（Step 6C 零上下文路人盲读门，Hydrogen）"
+        "source": "U168（轻量审读筛选 -> medium）；2026-12-01 全 Gemini 题封规格（Step 6C 零上下文路人盲读门，Hydrogen）"
+      },
+      "session-work": {
+        "model": "gemini-4-hydrogen",
+        "effort": "low",
+        "reason": "读房间标题：只在检索没点名作品时，每场直播问一次标题里有没有游戏或作品名，答案必须逐字是标题里的一段；属于轻量读取，按 REQUIREMENTS §8 渠道序取最便宜的模型、low 档，费用记在自己的用途下。",
+        "source": "U168（查证/确认 -> low）；行政 2026-12-07 裁定（game-name-tags TASK-3）；REQUIREMENTS §8（同一用途先同一模型走完各通道，不升到更贵的）"
       },
       "title-read": {
         "effort": "medium",
@@ -250,12 +256,12 @@
       "persona-observe": {
         "effort": "medium",
         "reason": "一条片封存后读最终字幕，提炼她的稳定特点并给出原话；是整片的理解与生成，按生成档。",
-        "source": "U168（生成 -> medium）；频道主 2010-05-11：做片时顺带补人设"
+        "source": "U168（生成 -> medium）；频道主 2026-11-13：做片时顺带补人设"
       },
       "reference-spot": {
         "effort": "medium",
         "reason": "定字幕之前读一遍识别底稿，找出指向底稿之外的指称（作品、人名、圈内事件、被引用或化用的现成说法）并给出检索线索。是整片的理解与生成，不是裁决，按生成档。",
-        "source": "U168（生成 -> medium）；频道主 2010-05-11：认梗是整条流水线通用的能力，不该只在标题里做"
+        "source": "U168（生成 -> medium）；频道主 2026-11-13：认梗是整条流水线通用的能力，不该只在标题里做"
       },
       "title-context": {
         "effort": "high",
@@ -294,12 +300,12 @@
       },
       "cover-blocks": {
         "effort": "medium",
-        "reason": "多块字封面字：同一张图放两三块字，每块写明是谁说的、放在谁旁边、是不是笑点；每行都要在成品字幕、现行封面字或标题里找得到。属于生成，档位、模型与 cover-text-fix 相同（维护者 2010-06-10 选定多块字版式，不换模型）。",
+        "reason": "多块字封面字：同一张图放两三块字，每块写明是谁说的、放在谁旁边、是不是笑点；每行都要在成品字幕、现行封面字或标题里找得到。属于生成，档位、模型与 cover-text-fix 相同（公开规则选定多块字版式，不换模型）。",
         "source": "U168（生成 -> medium）"
       },
       "review": {
         "effort": "high",
-        "reason": "整片自查复审（第 9 步）：全片字幕、说话人、标题、标签、定不下的句子一起看，找自己前面几步做错的地方并直接改。U168 点名的第一类（自查有没有做错）。",
+        "reason": "整片自查复审（第 9 步）：全片字幕、说话人、标题、标签、定不下的句子一起看，找自己前面几步做错的地方并直接改。频道的要求。",
         "source": "U168（整片自查复审 -> high）"
       },
       "review-c": {
@@ -315,13 +321,13 @@
       "writing-canon": {
         "effort": "high",
         "reason": "规范写法：每片一次，逐处判一个非规范写法是不是词表里那个词的同音/谐音/大小写写法（要改成规范形），还是另一个称呼或别的词（要保留）。判错会把别的词改掉，或让同一个词留下两种写法，是对字幕、标题、封面字的把关判断，不是单纯确认。",
-        "source": "U168（判官/复核 -> high）；维护者 2010-05-01：同音词、同义词的两种写法统一用规范写法"
+        "source": "公开规则"
       },
       "entity-settle": {
         "model": "gpt-6.2-sol",
         "effort": "medium",
         "reason": "实体定案：每片一次，把字幕里遮蔽后的每一处第三人称代词绑到一个指代对象（已知对象、新对象或不是代词），并只在字幕明文说了性别时给出逐字引文。不判对错也不写代词字：写哪个字由代码按知识图、检索、片内引文和频道 §六 的类默认决定。是逐处指代裁定，不是自查复审也不是单纯确认，按「其余逐句裁定」保持 medium，与 name-consistency 同档；模型固定 Sol（频道主要求的裁定类用途）。若实跑里出现绑错（同一个人被拆成两个对象、群体被当成个人）再按证据升档，不先行抬高。",
-        "source": "U168（其余逐句裁定 -> medium）；行政 2010-06-09：登记 entity-settle，模型 Sol；prompts/entity_settle.md"
+        "source": "U168（其余逐句裁定 -> medium）；行政 2026-12-05：登记 entity-settle，模型 Sol；prompts/entity_settle.md"
       },
       "name-consistency": {
         "effort": "medium",
@@ -330,7 +336,7 @@
       },
       "trim": {
         "same_as": "boundary",
-        "reason": "片中剪除判定：对一条已定边界的切片，判断其中哪几句是和主线无关、也没人接的致谢，或中途岔开的与主线无关的话题段（频道主 2010-05-12：中间无关的话题…最好还是剪掉），只有这两类可以剪。问两遍、两遍都提议才算数，错剪会丢内容。属于审别人已定稿内容有没有可删之处的判官类，与「定边界」同档。",
+        "reason": "片中剪除判定：对一条已定边界的切片，判断其中哪几句是和主线无关、也没人接的致谢，或中途岔开的与主线无关的话题段（频道主 2026-11-14：中间无关的话题…最好还是剪掉），只有这两类可以剪。问两遍、两遍都提议才算数，错剪会丢内容。属于审别人已定稿内容有没有可删之处的判官类，与「定边界」同档。",
         "source": "U168（判官/审查 -> high，与 boundary 同档同模型）；判定提示词 assets/manual_lane/prompts/trim.md"
       },
       "discover-recall": {
@@ -346,18 +352,18 @@
       "discover-topics": {
         "effort": "medium",
         "reason": "discover 的同场同话题归并：读当天全部候选的选片理由和最关键的几句，回答哪几条的看点是同一件事。是从材料里归类、生成一份选择，不是审别人的结论，也不是单纯确认，按「其余生成/裁定」保持 medium。",
-        "source": "U168（生成/其余裁定 -> medium）；同话题的两条应合并成一条；提示词 assets/manual_lane/prompts/discover_topics.md"
+        "source": "U168（生成/其余裁定 -> medium）；频道的要求（对两条隔 20 分钟的同话题片）；提示词 assets/manual_lane/prompts/discover_topics.md"
       },
       "discover-lead-in": {
         "effort": "medium",
         "reason": "discover 的往前接前因：对判成圈内观众看不懂的候选，读它片前最多三分钟的字幕（可跨到上一段录像末尾），回答这件事从哪一句开始、接上后看不看得懂。是从材料里找起点、生成一份选择，不是审别人的结论，也不是单纯确认，按「其余生成/裁定」保持 medium，与 discover-recall 自己的悬空回接同档。",
-        "source": "U168（生成/其余裁定 -> medium）；05-26 19:58 那段偶像恋爱的表态前因在 22:30 那段录像末尾，完整召回三遍都判看不懂被刷掉（selection-layers 复核）；提示词 assets/manual_lane/prompts/discover_lead_in.md"
+        "source": "U168（生成/其余裁定 -> medium）；11-24 23:00 那段偶像恋爱的表态前因在 22:30 那段录像末尾，完整召回三遍都判看不懂被刷掉（selection-layers 复核）；提示词 assets/manual_lane/prompts/discover_lead_in.md"
       }
     }
   },
   "title_pipeline": {
-    "_doc": "Step 6 纯 Gemini 题封全链路配置（2010-06-03 全 Gemini 题封规格）：pure_gemini 为 true（或 MANUAL_LANE_TITLE_PURE_GEMINI=1）时，不仅标题全链路（title-read / title-merge / title-context / title / title-polish / title-blind-read / title-pick / title-judge）走 Neon + Hydrogen，封面文本（cover-brief / cover-emote / cover-text / cover-text-fix）与封面视觉看图（cover_vision_model=gemini-4-neon，fallback=gemini-4-hydrogen）同样纯走 Gemini 系列，彻底消除第 6 步对 gpt-6.2-sol 或 Claude 的主路依赖（生图仍按需低频走 gpt-image-2.6-sunburst/2.5）。chain 决定标题链：lean（2010-06-10 起；读片一遍并前置知识图、同场他人标题和看点分档，写手一次答完候选、润色和替频道主挑定，盲读，只留事实判官，不做圈内语境查询）或 full（读两遍加合并、圈内语境、润色与挑选各一次调用、事实与写法两位判官）；缺省按 full。",
-    "source": "2010-06-03 全 Gemini 题封与治理松绑规格（一.3 纯 Gemini 三段式生成与选拔链：Neon 主写/润色/挑题 + Hydrogen 零上下文路人盲读）",
+    "_doc": "Step 6 纯 Gemini 题封全链路配置（2026-12-01 全 Gemini 题封规格）：pure_gemini 为 true（或 MANUAL_LANE_TITLE_PURE_GEMINI=1）时，不仅标题全链路（title-read / title-merge / title-context / title / title-polish / title-blind-read / title-pick / title-judge）走 Neon + Hydrogen，封面文本（cover-brief / cover-emote / cover-text / cover-text-fix）与封面视觉看图（cover_vision_model=gemini-4-neon，fallback=gemini-4-hydrogen）同样纯走 Gemini 系列，彻底消除第 6 步对 gpt-6.2-sol 或 Claude 的主路依赖（生图仍按需低频走 gpt-image-2.6-sunburst/2.5）。chain 决定标题链：lean（2026-12-06 起；读片一遍并前置知识图、同场他人标题和看点分档，写手一次答完候选、润色和替频道主挑定，盲读，只留事实判官，不做圈内语境查询）或 full（读两遍加合并、圈内语境、润色与挑选各一次调用、事实与写法两位判官）；缺省按 full。",
+    "source": "2026-12-01 全 Gemini 题封与治理松绑规格（一.3 纯 Gemini 三段式生成与选拔链：Neon 主写/润色/挑题 + Hydrogen 零上下文路人盲读）",
     "chain": "lean",
     "polish_enabled": true,
     "polish_min_candidates": 2,
@@ -448,19 +454,37 @@
     ]
   },
   "screen_work": {
-    "_doc": "字幕代理开工前从画面认出在看/在玩的作品并取角色名（work_context.py）。开（维护者 U257：看视频先认作品）。实测（2010-05-07，三遍取多数各跑两次）：看视频的只测片关着是 30、30 个错字，开着是 27、23；没有画面文字栏的普通片读到的是 NONE，训练六条真错 18/2704（关着的整轮九条 32/4442），不变差。此前默认关的依据是一次单遍对比（24 对 26），单遍波动比这个差大，不成立。",
+    "_doc": "字幕代理开工前从画面认出在看/在玩的作品并取角色名（work_context.py）。开（公开规则U257：看视频先认作品）。实测（2026-11-11，三遍取多数各跑两次）：看视频的只测片关着是 30、30 个错字，开着是 27、23；没有画面文字栏的普通片读到的是 NONE，训练六条真错 18/2704（关着的整轮九条 32/4442），不变差。此前默认关的依据是一次单遍对比（24 对 26），单遍波动比这个差大，不成立。",
     "enabled": true
   },
   "subtitle_agent": {
-    "_doc": "单人场字幕代理每条片独立跑几遍（playbook_step3.run），再逐句取多数写法（playbook_vote）。实测（2010-05-07，部署版同版本同片重跑）：每条片每遍有 3–16 个字不同，6 轮里出过真错的 75 处有 55 处在别的遍里是对的；同版本三遍取多数的真错数约等于最好的一遍。1＝只跑一遍（旧行为）。",
+    "_doc": "单人场字幕代理每条片独立跑几遍（playbook_step3.run），再逐句取多数写法（playbook_vote）。实测（2026-11-11，部署版同版本同片重跑）：每条片每遍有 3–16 个字不同，6 轮里出过真错的 75 处有 55 处在别的遍里是对的；同版本三遍取多数的真错数约等于最好的一遍。1＝只跑一遍（旧行为）。",
     "samples": 3,
-    "source": "维护者 2010-05-07（同一条片同一版本每次跑出来要一样）"
+    "source": "公开规则"
+  },
+  "listen_obs": {
+    "_doc": "字幕代理的听音是一张全片共用的观察表（manual_lane/listen_obs.py）：代理只报听哪几句，听哪段音频由这些句子所在的块唯一算出——core 是块里句子最早的起点到最晚的终点，audio 是 core 前后各加 margin_before_s / margin_after_s，夹在 [0, 片长] 里；同一个键（片音频、模型、送出的窗、速度、听音提示、样本序号）只听一次，三遍共用。blocks 定哪几句同属一块：被问的句子所在的每一块各听一份，窗口按块的范围算（不按被问句子自己的范围）。second_sample.rules 是要第二份独立样本的规则表（每个窗最多两份），true 才启用：sample0_empty＝第 0 份是空的或没听出话；name_candidate＝被问的句子带专名/人名候选（写好、测好，默认关，只在验收不过时打开重测）。「两家识别稿打架」不是规则。",
+    "_source": "p75 of the audio reach beyond the asked cues over 3172 production listens of 86 clips (2026-12-07 readout): three quarters of what agents asked for is covered; the margin is context for the listener, the core is the cue span. Measured: audio start before the first asked cue p10 0.12 s, p25 0.29, median 0.47, p75 0.76, p90 1.28; audio end after the last asked cue p10 0.09 s, p25 0.21, median 0.39, p75 0.70, p90 1.18; rounded to 0.75 s before and 0.70 s after. Decision: lead 2026-12-07.",
+    "margin_before_s": 0.75,
+    "margin_after_s": 0.7,
+    "blocks": {
+      "cap_s": 30,
+      "min_s": 12,
+      "source": "字幕代理一次听的音频是固定块（listen_obs.blocks_of，每块不超过 cap_s、切开后每边不短于 min_s）：离线听音网格对照实测（6 条真值片、2524 个真值字），真值字被听到的比例 30 秒块 93.76%、15 秒 90.97%、10 秒 90.67%，每条片都是 30 秒最高；短块输在缺上下文，不在块边（空隙指标三档都是 0）。"
+    },
+    "second_sample": {
+      "rules": {
+        "sample0_empty": true,
+        "name_candidate": false
+      },
+      "source": "第 0 步实测（2026-12-07，86 片 2294 个键）：第 0 份为空或没听出话的 2 个；被问句带专名/人名候选的 241 个（10.5%，每片多听约 2.8 次）。「第 0 份和所有草稿都对不上」在合理阈值下触发 25% 到 80% 的键，把共用省下的全吃掉，没有做；11-12 测过同一段听三次取多数只从 0.80 升到 0.81。"
+    }
   },
   "subtitle_models": {
     "_doc": "字幕两步（第 3 步字幕、第 4 步说话人）用哪些模型；代码只读这一处（src/autoslice/manual_lane/subtitle_models.py），docs/pipeline/40 的模型分工照抄这里。mode=hybrid（混合组；生产当前取哪种见 mode 与 mode_note）：整片听写三份初稿用 draft_model，复听只用 relisten_model（listen 工具代号 38m，实为 Hydrogen Low），看图（说话人看帧、作品横幅、预读屏幕、代理看帧）用 vision_model，这两步里所有文字判断调用（字幕代理、裁定、并句检查、名字一致、写法规范、引用、说话人复核等）用 judge_model，各用途的思考档位不变（同档对换）。换模型兜底照 cpa.fallback_models（Neon→Hydrogen；Hydrogen 的非听音用途看图→Sol，公开规则特许；听音不换模型）。mode=sol 保留旧路径：这两步沿用 cpa.model 与 cpa.vision_model，复听按代理提示里原有的模型阶梯。这一节只管 steps 里列的步骤；同一用途在别的步骤（如第 6 步封面的 writing-canon）照旧用 cpa 的模型。MANUAL_LANE_SUBTITLE_HYBRID=1/0 只为单次运行覆盖 mode。",
-    "source": "频道的要求——回复行政提问「生产字幕要不要换成 Hydrogen 听写加 Neon 判断」；REQUIREMENTS §3 换模型按角色对等",
+    "source": "批准换成 Neon——回复行政提问「生产字幕要不要换成 Hydrogen 听写加 Neon 判断」；REQUIREMENTS §3 换模型按角色对等",
     "mode": "sol",
-    "mode_note": "2010-06-09 起生产暂走 sol（行政裁定止血：混合字幕在 215 秒的 1533470 上 draft 撞输出上限、反复 504 卡住）；字幕模式按三组同环境重测的结果定（行政按预设判据裁），之前生产保持 sol。",
+    "mode_note": "2026-12-05 起生产暂走 sol（行政裁定止血：混合字幕在 215 秒的 1533470 上 draft 撞输出上限、反复 504 卡住）；字幕模式按三组同环境重测的结果定（行政按预设判据裁），之前生产保持 sol。",
     "steps": [
       "subtitles",
       "speaker"
@@ -474,12 +498,12 @@
   },
   "name_consistency": {
     "_doc": "One name, one spelling in one clip (e05 §5.6; TASK-36).  After the words are decided, the clip's decided subtitles are scanned for runs of min_syllables..max_syllables Chinese characters whose sound is the same under detection's own pinyin comparison (name_match.sound_key: toneless, zh/z ch/c sh/s n/l, in/ing en/eng merged), plus Latin words whose letters are those syllables' initials (e05 §5.4).  A group with one spelling is not touched and costs no CPA call.  The proper-noun table decides the spelling where it has this sound; otherwise one CPA call per clip decides which groups are names and which places are, and only the places it names are changed (never a global replacement).  A failed call or an unreadable answer leaves every sentence as it was.",
-    "source": "COACH-ADVICE e05 §5.1（专名表及其 note 第一）、§5.4（写法必须来自专名表/弹幕/标题，不许按读音自拼）、§5.6（同一片同一个名字只用一种写法）、§5.7（未定专名）；维护者 2010-04-19 U169（能用代码做的留在代码里，判断交给 CPA）",
+    "source": "公开规则",
     "enabled": true,
     "min_syllables": 2,
     "max_syllables": 5,
     "near_sound_doc": "A near-sound spelling of an established term is a spelling doubt (near_sound_terms.py; it never rewrites).  A term is established when the proper-noun table lists it and the clip writes it, or when the clip writes the same string in at least near_sound_min_cues sentences and it is not itself an ordinary word there.  Another sentence that writes the same length with one syllable off, that syllable close (same blurred final and initials of one family in near_sound_initial_families, or the same blurred initial and medial), and the result another ordinary word (a multi-character word of the system's ICU segmentation, or a measure word in near_sound_classifier_chars after a digit run) goes to the ordinary doubt path: held, then the wide listening of step 9 decides.  A name-like spelling of the same off-table name (REQUIREMENTS §6) is never raised.  Not fitted on any clip's truth: the families are the initial pairs name_match's blur already pairs (zh/z, ch/c, sh/s) widened by aspiration and place; the measure words are common Chinese classifiers.",
-    "near_sound_source": "行政 2010-06-08 裁定「字幕这两处按疑点走正常流程（第 40/41 步的复听和定字），由流水线判」「按自审缺陷处理，按 U328 做抽象修复」；行政补充：同一对象的近音写法都算对（REQUIREMENTS §6），只有变成另一个词才是疑点",
+    "near_sound_source": "行政 2026-12-04 裁定「字幕这两处按疑点走正常流程（第 40/41 步的复听和定字），由流水线判」「按自审缺陷处理，按 U328 做抽象修复」；行政补充：同一对象的近音写法都算对（REQUIREMENTS §6），只有变成另一个词才是疑点",
     "near_sound_enabled": true,
     "near_sound_min_cues": 2,
     "near_sound_initial_families": [
@@ -494,11 +518,17 @@
   },
   "knowledge_observe": {
     "_doc": "做片时顺带补知识图（knowledge_observe.py）：每条片复审完成后，一次模型调用读最终字幕和知识图已有的写法，列出最多 observe_max 条知识图里还没有的名字：已有条目的另一个叫法（alias），或还没有的条目（entity）；名字已是图里的写法、alias 指向的条目不存在、或原句不逐字在字幕里且不含这个名字的，不留。留下的写进任务目录 knowledge/observations.json（同一个名字在别的片再出现就多记一个见证），在运行输出里列出来给审片的人入图，并交给新闻爬虫当种子；至少 observed_min_sessions 场直播的切片都见证过的，作为“尚未审定”的线索交给字幕代理。知识图本身只由提交改。",
-    "source": "做片时顺带补知识图很重要（比如听出某个叫法是她的昵称）",
+    "source": "频道的要求",
     "observe_max": 5,
     "observed_min_sessions": 2,
+    "typed": {
+      "_doc": "进图的证据只认人手打的字（name_evidence.py）：弹幕或 SC 至少 min_sessions 场直播且至少 min_viewers 名不同观众（先剥掉表情包代码），或主播自己打的直播标题、百科与 Bangumi、公开规则亲口说的；站外别人的视频标题和评论至少 min_uploaders 个不同 UP 主（自己的投稿不算）。成片字幕是模型写的，不是证据，只提示哪个词值得去查（公开规则/11）。",
+      "min_sessions": 2,
+      "min_viewers": 2,
+      "min_uploaders": 2
+    },
     "viewer_thanks": {
-      "_doc": "一条 entity 的每句原话都是在谢观众的礼物（同时有 thanks 里的一个词和 gifts 里的一个词）时，这个名字是送礼的观众，不是圈内知识，不留（11-14 实测：四条片里三个观众名被当成人物）",
+      "_doc": "一条 entity 的每句原话都是在谢观众的礼物（同时有 thanks 里的一个词和 gifts 里的一个词）时，这个名字是送礼的观众，不是圈内知识，不留（11-14 实测：四条片里三个观众名被当成人物）。第 3 步：只有「谢谢 ___ 的〔礼物〕」送礼人位置上的名字（knowledge_observe.thanked_senders）的专名提问记 affects_meaning=false，不因观众名卡片，同句其他专名照常（step3_doubts._norm_noun_questions；12-08 线上「谢谢蹦蹦的小花花」卡 ENTITY_UNSETTLED）",
       "thanks": [
         "谢谢",
         "感谢",
@@ -513,13 +543,23 @@
         "总督",
         "礼物",
         "大航海",
-        "续舰"
+        "续舰",
+        "灯牌",
+        "粉丝团灯牌",
+        "小花花",
+        "比心",
+        "心动卡",
+        "情书",
+        "钢镚",
+        "人气票",
+        "辣条",
+        "牛哇"
       ]
     }
   },
   "persona": {
     "_doc": "做片时顺带补人设（persona_observe.py）：每条片复审完成后，一次模型调用读最终字幕，列出最多 observe_max 条“人设里还没有、换一条片仍成立”的特点，每条要有她自己的原话（逐字出现在她说的句子里才留）。同一个特点（文字相似度不低于 same_statement_ratio）在不同切片里再出现就多记一个见证。至少 observed_min_sessions 场直播的切片都见证过的特点，作为“片中多次观察到、尚未审定”的线索交给读人设的各步（字幕、标题理解）。已审定的人设仍只由台账改（persona_facts → persona.md）。",
-    "source": "人设资料应当随切片更新；2010-05-11：流水线做片时顺带补全人物性格",
+    "source": "人设资料应当随切片更新；2026-11-13：流水线做片时顺带补全人物性格",
     "observe_max": 3,
     "observed_min_sessions": 2,
     "same_statement_ratio": 0.7
@@ -541,14 +581,14 @@
   },
   "other_voices": {
     "_doc": "第 4 步：单人场次（只有主播一位参与者）里有没有他人的声音（主播在看视频、看动画）。判断先看画面：在 screen_frames 个均匀取的帧上让 CPA 视觉读「是否正在播放别人做的视频」，任一帧读到就进入有他人声音的路径（screen_min_hits）。进入后每句在其时间内取 1 到 cue_frames_max 帧（每 cue_frame_every_s 秒多取一帧），让 CPA 视觉读被看视频画面自带的字幕，系统只算该字幕与本句识别文字的吻合度，再与 v8 声纹一起交 CPA 逐句定主播或非主播。看图用封面步的同一个视觉客户端（pick_frame.py），思考档 low；CPA 文本复核的档位见 effort.purposes.speaker-video。screen_frames 为 0 时不看图，单人场一律 uniform host。",
-    "source": "维护者 2010-05-02 18:50Z：看动画的切片里有主播之外的声音，应尽最大努力分辨说话人；被看视频的字幕就是别人在说话",
+    "source": "公开规则",
     "whole_witness_only_with_others": true,
     "voice_min_share": 0.05,
     "voice_min_run": 3,
-    "voice_source": "2010-05-12 实测。①整片 MAI、MOSS 的作用：六条训练片都不带时三批真错合计 22、22、20（带时各轮 19–27）；其中五条只有主播说话的片 9、10、6，不比带着差，看视频的一条 13、12、14，比带着（8–11）差。②声纹分段能分开两类：20 条片里 18 条只有主播说话的，不像主播的占 0–3.4%、最长连续 1 段；两条在看视频的占 12% 和 40%、连续 5 和 8 段（数据在媒体主机 subacc-20100507/v8probe）。所以只听到主播的片不送整片识别；占比达到 voice_min_share 或连续 voice_min_run 段算有他人的声音。没配声纹工作区或声纹没跑出结果时不判断，照 listening.whole_witness 送。",
+    "voice_source": "2026-11-14 实测。①整片 MAI、MOSS 的作用：六条训练片都不带时三批真错合计 22、22、20（带时各轮 19–27）；其中五条只有主播说话的片 9、10、6，不比带着差，看视频的一条 13、12、14，比带着（8–11）差。②声纹分段能分开两类：20 条片里 18 条只有主播说话的，不像主播的占 0–3.4%、最长连续 1 段；两条在看视频的占 12% 和 40%、连续 5 和 8 段（数据在媒体主机 subacc-20261111/v8probe）。所以只听到主播的片不送整片识别；占比达到 voice_min_share 或连续 voice_min_run 段算有他人的声音。没配声纹工作区或声纹没跑出结果时不判断，照 listening.whole_witness 送。",
     "guests_min_share": 0.1,
     "guests_min_run": 5,
-    "guests_source": "U453（2010-05-24）：单人场次里没在看视频、声纹却听到大量别人的声音，要查是不是有嘉宾在说话（11-23 女大矿工三人联动，场次没登记嘉宾，897000 不像主播的占 72.8%、连续 22 段，整片全标成主播，标题把礼墨的话写成她的）。2010-06-11 起这两个数只是起疑、不是有他人的证据（426670：她学狗叫，23.6% 不像她自己）：有没有他人由 presence.py 按场内证据判。进到这一步的片先按“主播与其他人”两人分说话人（同看视频的人数与阈值），不再整片记主播；分完后场内没有他人的证据、非主播话语又只有几秒的，改回主播。线取在两类实测之间：20 条只有主播的片最多 3.4%、最长连续 1 段（voice_source）；看视频与联动的片 12–73%、连续 5–22 段。",
+    "guests_source": "U453（2026-11-23）：单人场次里没在看视频、声纹却听到大量别人的声音，要查是不是有嘉宾在说话（11-23 女大矿工三人联动，场次没登记嘉宾，897000 不像主播的占 72.8%、连续 22 段，整片全标成主播，标题把礼墨的话写成她的）。2026-12-07 起这两个数只是起疑、不是有他人的证据（426670：她学狗叫，23.6% 不像她自己）：有没有他人由 presence.py 按场内证据判。进到这一步的片先按“主播与其他人”两人分说话人（同看视频的人数与阈值），不再整片记主播；分完后场内没有他人的证据、非主播话语又只有几秒的，改回主播。线取在两类实测之间：20 条只有主播的片最多 3.4%、最长连续 1 段（voice_source）；看视频与联动的片 12–73%、连续 5–22 段。",
     "screen_frames": 6,
     "screen_min_hits": 1,
     "cue_frame_every_s": 1.0,
@@ -594,15 +634,15 @@
         "851360"
       ]
     },
-    "on_screen_source": "频道主 2010-05-11：被看视频里已有字幕的话不再另写字幕，只出主播自己说的。own_subtitles_share：显示着被看视频的帧里至少这么大比例读到了视频自带字幕，才算“这条视频自带字幕”。screen_window_s：一句话的字常落在前后句的帧上（851360 实测），所以连同前后这么多秒内的帧一起比。on_screen_min：一句话至少这么大比例的字（两字以上连续相同）在画面字幕里，才算画面上已有。static_text_share：同一段文字出现在这么大比例的帧里，就当它是常驻的标题或名牌，不算台词。unshown_min_letters / unshown_max_shown：声纹没判给她的一句里，画面字幕没有的部分至少这么多字、且整句在画面上的字不到 unshown_max_shown，这句就按声纹打平处理，把“不在画面上的字”交给复核按内容定是她插的话还是视频里没上字幕的声音，证据里不给声纹分数（频道主 2010-05-11：她压着视频说的一句被判给了视频；851360 实测视频自己的台词声纹分从 0.05 到 0.998 都有，她压着视频说的两句只有 0.18、0.19，声纹在这里分不出来；改后同一份材料问三遍，三遍都把这两句判回她）。整句已有 unshown_max_shown 以上的字在画面上的，说明是视频的话、缺的字只是抽帧没赶上，不问（851360：一句 75% 在画面上的中间缺字是视频主持人的话）。cue_frame_every_s 由 2.5 改 1.0、cue_frames_max 由 3 改 6：每句抽帧更密，短台词才不会漏读（851360 原来 98 帧，有几句视频台词没读到）。own_time_reach_s：视频台词不烧时，烧出来的她的句子按识别器听到这些字的时间出（spoken_time），最多从原时间往前后各找这么多秒、且不越过相邻的她的句子（851360：她压着视频说的一句被排在视频那句之后，晚出约 1.5 秒）。这几个数是按 851360 这一条定的初值；measured_on 逐个记着它们在哪几条片上量过（片号的前缀），只记了一条的由 manual_lane.py preflight 列出，量过新片就把片号加进去。display_slack_s：一行画面台词只算本句里在它显示那段时间内说出的字（读到它的连续几帧的首末各放宽这么多秒，吸收抽帧间隔与识别器的时间误差）；下限 1.25 秒量自 851360（被看视频自己的字幕比识别器听到那几个字晚出现最多 1.25 秒：「那双忧郁的眼睛」），上限约 2.0 秒量自 926880（台词在 216.35 秒还在画面、217.09 秒已读不到，她 218.4 秒左右复述；识别器时间 218.36 秒），取 1.5；在 1.25 到 2.7 秒之间三条片的烧录文本不变。2010-06-09 起画面字幕只按一行一行比对（step4_other_voices._shown），不把相邻几行拼起来凑重合度：926880「这件事情。为什么？」从两行里各借几个字拼成 100% 在画面上，她问的「为什么」被判成视频的话。"
+    "on_screen_source": "频道主 2026-11-13：被看视频里已有字幕的话不再另写字幕，只出主播自己说的。own_subtitles_share：显示着被看视频的帧里至少这么大比例读到了视频自带字幕，才算“这条视频自带字幕”。screen_window_s：一句话的字常落在前后句的帧上（851360 实测），所以连同前后这么多秒内的帧一起比。on_screen_min：一句话至少这么大比例的字（两字以上连续相同）在画面字幕里，才算画面上已有。static_text_share：同一段文字出现在这么大比例的帧里，就当它是常驻的标题或名牌，不算台词。unshown_min_letters / unshown_max_shown：声纹没判给她的一句里，画面字幕没有的部分至少这么多字、且整句在画面上的字不到 unshown_max_shown，这句就按声纹打平处理，把“不在画面上的字”交给复核按内容定是她插的话还是视频里没上字幕的声音，证据里不给声纹分数（频道主 2026-11-13：她压着视频说的一句被判给了视频；851360 实测视频自己的台词声纹分从 0.05 到 0.998 都有，她压着视频说的两句只有 0.18、0.19，声纹在这里分不出来；改后同一份材料问三遍，三遍都把这两句判回她）。整句已有 unshown_max_shown 以上的字在画面上的，说明是视频的话、缺的字只是抽帧没赶上，不问（851360：一句 75% 在画面上的中间缺字是视频主持人的话）。cue_frame_every_s 由 2.5 改 1.0、cue_frames_max 由 3 改 6：每句抽帧更密，短台词才不会漏读（851360 原来 98 帧，有几句视频台词没读到）。own_time_reach_s：视频台词不烧时，烧出来的她的句子按识别器听到这些字的时间出（spoken_time），最多从原时间往前后各找这么多秒、且不越过相邻的她的句子（851360：她压着视频说的一句被排在视频那句之后，晚出约 1.5 秒）。这几个数是按 851360 这一条定的初值；measured_on 逐个记着它们在哪几条片上量过（片号的前缀），只记了一条的由 manual_lane.py preflight 列出，量过新片就把片号加进去。display_slack_s：一行画面台词只算本句里在它显示那段时间内说出的字（读到它的连续几帧的首末各放宽这么多秒，吸收抽帧间隔与识别器的时间误差）；下限 1.25 秒量自 851360（被看视频自己的字幕比识别器听到那几个字晚出现最多 1.25 秒：「那双忧郁的眼睛」），上限约 2.0 秒量自 926880（台词在 216.35 秒还在画面、217.09 秒已读不到，她 218.4 秒左右复述；识别器时间 218.36 秒），取 1.5；在 1.25 到 2.7 秒之间三条片的烧录文本不变。2026-12-05 起画面字幕只按一行一行比对（step4_other_voices._shown），不把相邻几行拼起来凑重合度：926880「这件事情。为什么？」从两行里各借几个字拼成 100% 在画面上，她问的「为什么」被判成视频的话。"
   },
   "auto": {
     "_doc": "无人值守的一轮（src/autoslice/manual_lane/auto_run.py）回收媒体的两个数。已上线并回读核对的片：中间媒体（主机工作目录里的剪辑、烧录等视频音频，和成片审查用的源文件副本）当轮就删；成片包里的视频留 final_keep_days 天供同稿件返修，到期删。只删视频音频，文字、字幕、封面、记录都留。没上线的片（等发布开关、被留下、停住）不动。",
-    "source": "主机回收规则（agent-toolkit skills/vtuber-runtime-gc：已发布且发布核验通过，删中间媒体，成片保留 7 天）；2010-05-10 实测每条片约占 0.6 GB，十条片一晚占了约 5 GB",
+    "source": "主机回收规则（agent-toolkit skills/vtuber-runtime-gc：已发布且发布核验通过，删中间媒体，成片保留 7 天）；2026-11-12 实测每条片约占 0.6 GB，十条片一晚占了约 5 GB",
     "media_min_bytes": 1048576,
     "final_keep_days": 7,
     "stale_days": 7,
-    "stale_days_source": "行政 2010-06-10（terminal-stops）：某天里没做完的片超过这么多天没有任何写入、且能从 115 的录播按区间重建（区间和整场字幕还在）时，该天的 discover 媒体照样回收（terminal.abandoned、auto_run.reclaim_discover）；文字、字幕、记录都留。成片包保留天数 final_keep_days 也是 7，取同一数量级，不另起一套"
+    "stale_days_source": "行政 2026-12-06（terminal-stops）：某天里没做完的片超过这么多天没有任何写入、且能从 115 的录播按区间重建（区间和整场字幕还在）时，该天的 discover 媒体照样回收（terminal.abandoned、auto_run.reclaim_discover）；文字、字幕、记录都留。成片包保留天数 final_keep_days 也是 7，取同一数量级，不另起一套"
   },
   "discover": {
     "_doc": "`discover`：从录像到候选片（src/autoslice/manual_lane/discover*.py）。每个数字旁的 *_source 写依据；选片规则本身不在这里，仍以 docs/pipeline/20-selection.md 及其指向的代码与资产为准，这里只放 discover 自己需要而别处没有现成可读值的数。",
@@ -611,29 +651,29 @@
     "stub_max_bytes_source": "开播瞬间的空壳：小于约 120 KB 的 .flv 没有内容（人工盘点脚本 inventory.py 的 size < 120000）",
     "settle_minutes": 60,
     "broadcast_day_start_hour": 4,
-    "broadcast_day_start_hour_source": "维护者 2010-05-19（U429）：直播日按北京时间凌晨 4 点分界，4 点前开始的算前一天、4 点后算当天；录像归它那场直播开始的那天（discover_media.broadcast_days，选片、录像回收、跳过已回收的天都读它）",
+    "broadcast_day_start_hour_source": "公开规则",
     "stream_gap_minutes": 30,
     "recording_cut_minutes": 30,
-    "recording_cut_minutes_source": "OCI3 录播姬设置（/opt/bilive/bililive-recorder/config.json，2010-06-03 读）：CuttingMode=1 按时长切，CuttingNumber=30 分钟。一个录像文件最晚在开始后 30 分钟结束；云盘归档里的修改时间是上传时间（11-15 一份弹幕文件被记成次日 19:24Z），判同场续段时最后写入时间至多按开始后 30 分钟算（discover_media.stream_starts）",
+    "recording_cut_minutes_source": "OCI3 录播姬设置（/opt/bilive/bililive-recorder/config.json，2026-12-01 读）：CuttingMode=1 按时长切，CuttingNumber=30 分钟。一个录像文件最晚在开始后 30 分钟结束；云盘归档里的修改时间是上传时间（11-15 一份弹幕文件被记成次日 19:24Z），判同场续段时最后写入时间至多按开始后 30 分钟算（discover_media.stream_starts）",
     "stream_gap_minutes_source": "实现选择：录播姬每 30 分钟切一个文件，断线重连通常几分钟内；一个文件开始时离上一个文件最后写入不超过 30 分钟，就算同一场直播的续段，跨过 4 点的直播整场留在开播那天",
     "lone_danmaku_hours": 24,
     "direct_keep_days": 3,
     "recording_gap_min_seconds": 120,
     "recording_gap_min_seconds_source": "OCI3 12 个直播日的账本与转写音频：重连短缺为 17.6、26.3、56、56、63.3、65.0 秒，内容缺失约 30 分钟及约 8.5 分钟；以 120 秒分开两类。",
-    "lone_danmaku_hours_source": "2010-05-11 实测：每段的弹幕文件随直播先到归档，录像本身晚 6–12 小时，而且不按顺序到（11-10 一场：弹幕 04:44–06:38Z 到，五段录像 10:47Z、13:53Z、17:48Z、17:49Z、18:21Z 到；11-13 一场开播 5 小时后归档里只有一个空壳录像和五份弹幕）。弹幕到了而录像没到的这一天不算录完；一份弹幕等了 24 小时录像还没来，就当它不会来了。",
+    "lone_danmaku_hours_source": "2026-11-13 实测：每段的弹幕文件随直播先到归档，录像本身晚 6–12 小时，而且不按顺序到（11-10 一场：弹幕 04:44–06:38Z 到，五段录像 10:47Z、13:53Z、17:48Z、17:49Z、18:21Z 到；11-13 一场开播 5 小时后归档里只有一个空壳录像和五份弹幕）。弹幕到了而录像没到的这一天不算录完；一份弹幕等了 24 小时录像还没来，就当它不会来了。",
     "settle_minutes_source": "公开规则",
-    "auto_not_before": "2010-05-02",
-    "auto_not_before_source": "2010-05-10：无人值守从 2010-05-02 这场开始接手；更早的场次是人工出的片（出版登记里按另一套片号登记），自动再选一遍会选到已经发过的段落。不给 --date 时不看早于这一天的日期目录；要处理更早的日期用 --date 明说",
+    "auto_not_before": "2026-11-09",
+    "auto_not_before_source": "2026-11-12：无人值守从 2026-11-09 这场开始接手；更早的场次是人工出的片（出版登记里按另一套片号登记），自动再选一遍会选到已经发过的段落。不给 --date 时不看早于这一天的日期目录；要处理更早的日期用 --date 明说",
     "auto_recent_dates": 3,
     "auto_recent_dates_source": "实现选择：不给 --date 时只在录像目录里最新的这几个日期目录中找没处理过的，免得第一次运行把全部历史日期都送去转写和召回（每段一次免费转写加若干次模型调用）。要处理更早的日期用 --date 明说",
     "beat_window_ms": 360000,
-    "beat_window_ms_source": "冻结 v3 的取值，2010-06-02 在五场开发集上定",
+    "beat_window_ms_source": "冻结 v3 的取值，2026-11-30 在五场开发集上定",
     "beat_overlap_ms": 60000,
-    "beat_overlap_ms_source": "冻结 v3 的取值，2010-06-02 在五场开发集上定",
+    "beat_overlap_ms_source": "冻结 v3 的取值，2026-11-30 在五场开发集上定",
     "beat_merge_gap_ms": 60000,
-    "beat_merge_gap_ms_source": "冻结 v3 的取值，2010-06-02 在五场开发集上定",
+    "beat_merge_gap_ms_source": "冻结 v3 的取值，2026-11-30 在五场开发集上定",
     "beat_recall_limit": 8,
-    "beat_recall_limit_source": "实测（2010-06-02，9 段录像、旧召回各三遍的候选池）：看点里没被任何候选盖住的，每段每遍平均 3.7 处、最多 8 处；同行切过而召回没提名的两处看点在这些没盖住的里排第 3、第 7。每段至多另问 8 处，按检测排名取，多出的只记数不问",
+    "beat_recall_limit_source": "实测（2026-11-30，9 段录像、旧召回各三遍的候选池）：看点里没被任何候选盖住的，每段每遍平均 3.7 处、最多 8 处；同行切过而召回没提名的两处看点在这些没盖住的里排第 3、第 7。每段至多另问 8 处，按检测排名取，多出的只记数不问",
     "recall_max_candidates": 12,
     "recall_max_candidates_source": "20-selection.md 链路 1：每段候选池上限 12，是召回余量，不是交付配额",
     "min_confidence": 0.8,
@@ -645,7 +685,7 @@
   },
   "replay_rescue": {
     "_doc": "录像缺口的自动补救（src/autoslice/manual_lane/replay_rescue*.py；规则正文见 docs/pipeline/10-source-recording.md）：先用别处的录像拼，拼不出再用官方回放。这里只放数；路径、下载命令和 cookie 位置是主机私事，在频道档案的 manual_lane.json `replay_rescue`。",
-    "source": "A 2010-06-09 手工补录（A-CONCLUSION-gap1205）：该场的官方回放（8357.7 秒）；每件 1805 秒、关键帧复制切、5 秒重叠；回放比墙钟多约 2.5 秒；三道门用的体积/时长/独立解码",
+    "source": "A 2026-12-05 手工补录（A-CONCLUSION-gap1205）：该场的官方回放（8357.7 秒）；每件 1805 秒、关键帧复制切、5 秒重叠；回放比墙钟多约 2.5 秒；三道门用的体积/时长/独立解码",
     "retry_minutes": [
       30,
       60,
@@ -669,7 +709,7 @@
     "scan_offset_tolerance_s": 1.0,
     "scan_offset_tolerance_source": "A 的 5 秒步长对齐：连续段内相邻窗口的偏移差不超过 1 秒，被压掉的时段至少几十秒",
     "max_drift_rate": 0.0012,
-    "max_drift_rate_source": "回放相对墙钟的漂移：2010-06-09 实测 2.54 秒/4138 秒=6.1e-4（可单映射）；2009-12-07 实测在 20:20↔20:50 间吞 4.3 秒/约 1800 秒=2.4e-3（须拒绝单映射）；取两者几何中间偏下的 1.2e-3",
+    "max_drift_rate_source": "回放相对墙钟的漂移：2026-12-05 实测 2.54 秒/4138 秒=6.1e-4（可单映射）；2026-07-25 实测在 20:20↔20:50 间吞 4.3 秒/约 1800 秒=2.4e-3（须拒绝单映射）；取两者几何中间偏下的 1.2e-3",
     "residual_tolerance_s": 1.0,
     "residual_tolerance_source": "三个以上锚点时，偏离同一条直线超过 1 秒说明中间有吞秒；A 的锚点锚定误差 ≤0.3 秒，其余锚点的线性残差 ≤0.5 秒",
     "name_tolerance_s": 2.5,
@@ -701,7 +741,7 @@
   },
   "concurrency": {
     "_doc": "API 提供方（cpa、lookup、subtitle_agent）没有写死的并发数（REQUIREMENTS §8 / U152：并发按提供方真实限流自适应）。执行器 src/autoslice/manual_lane/parallel.py 对每个 API 提供方只给一个起步值 `start`（不是上限）：收到限流信号（429、Retry-After、5xx、明说无服务；cpa 由 step_io 报，lookup 由 work_lookup.WebLookup 报，已持有的 slot 的调用里遇到也会降这些 slot）就把同时放行数减半，并按 Retry-After 或带抖动的指数等待暂停放行新调用；之后每连续放行一整窗（当前放行数那么多次）都没遇限流，才多放一个，没有上限，只受手上的活数限制。免费公开接口起步取小。`host_encode` 不是提供方：是录制主机 CPU 这种真实资源，有固定的 `limit`，限制多少条片同时做重 ffmpeg 编码（stages.GATES 与 source_read.HOST_ENCODE 的分段编码），由进程里所有片共享。已在远端工具内部固定的并发不在此重复：listen_windows.py 同时 16 个窗（`workers`）、witness_windows.py 4 个（WORKERS）、witness_asr.py 每提供方 1 个（整片：两个提供方共用一份抽出的音频和一个输出目录，所以保持串行）。一次 `run` 同时驱动多少条片没有自己的上限：每片一个线程，约束来自上面各行。",
-    "source": "维护者 2010-04-01/10-22 (memory provider-concurrency-real-limits: a local number is only a guard; the call runs outside any lock) and docs/pipeline/41-semantic-repair.md (the measured shape: 20 items, 8 at once)",
+    "source": "公开规则",
     "cpa": {
       "start": 8,
       "source": "起步值，不是上限：CPA 网关没有公开的并发限制；起步 8 取 docs/pipeline/41-semantic-repair.md 实测的形状（20 项、8 个同时）。网关回 429/503/524 就按上面 _doc 的规则减半并暂停；cpa_text.py 自己的重试与 150 秒冷却照旧。"
@@ -735,16 +775,16 @@
   },
   "cover": {
     "_doc": "第 6 步封面：人物占主体、字给人物让位、缩略图也要过。每个数字旁的 *_source 写依据：「认可批次」指频道主认可的第二版封面（人工制作时留下的实测记录）；「渲染器」指技能 render_cover.py 里写死的常数，这里镜像只为在渲染前反算字号与脸位，不改技能脚本。候选生成、量脸、打分彼此独立的调用同时发出，只受 concurrency.cpa 的共享限流约束，本段不设并发数。",
-    "source": "频道认可的第二版封面：人物占画面主体",
+    "source": "频道的要求",
     "face_target_frac": 0.43,
     "face_target_frac_source": "认可批次的实测：v2 目标脸高 470px，470/1080=0.435（制作记录 第 2 节 J8），取约 43%；旧代码的 320px（remote cover_candidates.py FACE_PX）是 29.6%，不是认可批次的水平",
     "face_floor_frac": 0.25,
     "panel_slant_px": 110,
     "panel_rule_px": 14,
-    "panel_source": "联动分屏（cover_split.py）每格之间的斜边每端倾斜 panel_slant_px、沿边一条 panel_rule_px 的白线；两个数是 2010-05-22 起分屏一直用的，频道主 2010-06-02 盲评给这批分屏联动封面（1627860、397290、1493180、1254550、1696920）的构图全评好。11-30 去掉分屏时一并删了，2010-06-07 行政裁定恢复分屏（「人物占主体」「联动带上嘉宾，同等地位同大」）时原样放回",
+    "panel_source": "联动分屏（cover_split.py）每格之间的斜边每端倾斜 panel_slant_px、沿边一条 panel_rule_px 的白线；两个数是 2026-11-21 起分屏一直用的，频道主 2026-11-30 盲评给这批分屏联动封面（1627860、397290、1493180、1254550、1696920）的构图全评好。11-30 去掉分屏时一并删了，2026-12-03 行政裁定恢复分屏（「人物占主体」「联动带上嘉宾，同等地位同大」）时原样放回",
     "face_floor_frac_source": "脸高 25% 是构图排序的参考值；不因未达到它硬否决，字仍须避开实测脸部。",
     "punch_floor_px": 140,
-    "punch_floor_px_source": "2010-06-03 题封与封面解锁规格（频道的要求）：全局样板软下限从 200px 下调至 140px，渲染器硬底线仍为 120px，解放左右侧栏与三人立绘版式的 7–9 字梗句",
+    "punch_floor_px_source": "2026-12-01 题封与封面解锁规格（频道的要求）：全局样板软下限从 200px 下调至 140px，渲染器硬底线仍为 120px，解放左右侧栏与三人立绘版式的 7–9 字梗句",
     "face_center_x_frac": 0.5,
     "face_center_x_frac_source": "认可批次的截图裁切：脸中心放在裁切宽度的一半（制作记录 第 2 节 J7，ax=0.5）",
     "chin_margin_frac": 0.12,
@@ -807,7 +847,7 @@
     "dead_panel_max_frac": 0.1,
     "dead_panel_dark_level": 12,
     "dead_panel_line_frac": 0.9,
-    "dead_panel_source": "2010-05-22 接管会话审片：一条片的截图封面左侧三分之一是死黑（投屏窗口什么都没采到），所有检查都过了。量 62 张裁切后的源帧：整列（或整行）九成以上是黑（最大通道 ≤12）的相邻块，最宽的占画面 3.1%，这一张 30.7%；线定在 10%。暗场景不算（暗像素连不成整列）。",
+    "dead_panel_source": "2026-11-21 接管会话审片：一条片的截图封面左侧三分之一是死黑（投屏窗口什么都没采到），所有检查都过了。量 62 张裁切后的源帧：整列（或整行）九成以上是黑（最大通道 ≤12）的相邻块，最宽的占画面 3.1%，这一张 30.7%；线定在 10%。暗场景不算（暗像素连不成整列）。",
     "emote_seed_margin_frac": 0.06,
     "emote_backdrop_min_frac": 0.01,
     "emote_backdrop_tries": [
@@ -829,11 +869,11 @@
     "emote_cut_side_min_frac": 0.04,
     "emote_fade_frac": 0.07,
     "emote_flush_min_frac": 0.3,
-    "emote_layer_source": "2010-05-22 对库里 25 张官方表情包实测（assets/manual_lane/remote/cover_emote_layer.py）：高清重绘图的人物和小图蒙版对不上（24 号露棋盘格底、25 号露黑底），多数原图本身被方框裁掉耳朵或头发（左/右/上边缘不透明占比 4%–100%），34 张表情包封面里 19 张因此被判官判图层不干净。底色洪泛按“底色占蒙版外像素的份额、相邻色阶”从松到严试三档 emote_backdrop_tries；留下的人物面积不到蒙版的 0.85（松档会吃进人物：实测 0.33–0.70，正确的 ≥0.89）或左右上三边仍几乎全不透明（0.95，底没去掉）就换下一档，三档都不行（19 号）沿用小图蒙版。更松的档（份额 1%–4%、不带相邻色阶）试过：会沿着与底同色的深色描线吃进人物（10、19、20 号），面积小到 0.85 这条线看不出，没有采用。蒙版外扩 6% 以外才当作“肯定不是人物”的洪泛起点。被方框裁掉的一边（不透明占比 ≥4%）向内 7% 渐隐；左右两边里裁得最多的一边若 ≥30%（整只耳朵、半边头发）且封面上没有别的图层与它并排，就由排版贴到画布边缘、不渐隐（05 号被裁的耳朵渐隐后仍被判官三读三否）。"
+    "emote_layer_source": "2026-11-21 对库里 25 张官方表情包实测（assets/manual_lane/remote/cover_emote_layer.py）：高清重绘图的人物和小图蒙版对不上（24 号露棋盘格底、25 号露黑底），多数原图本身被方框裁掉耳朵或头发（左/右/上边缘不透明占比 4%–100%），34 张表情包封面里 19 张因此被判官判图层不干净。底色洪泛按“底色占蒙版外像素的份额、相邻色阶”从松到严试三档 emote_backdrop_tries；留下的人物面积不到蒙版的 0.85（松档会吃进人物：实测 0.33–0.70，正确的 ≥0.89）或左右上三边仍几乎全不透明（0.95，底没去掉）就换下一档，三档都不行（19 号）沿用小图蒙版。更松的档（份额 1%–4%、不带相邻色阶）试过：会沿着与底同色的深色描线吃进人物（10、19、20 号），面积小到 0.85 这条线看不出，没有采用。蒙版外扩 6% 以外才当作“肯定不是人物”的洪泛起点。被方框裁掉的一边（不透明占比 ≥4%）向内 7% 渐隐；左右两边里裁得最多的一边若 ≥30%（整只耳朵、半边头发）且封面上没有别的图层与它并排，就由排版贴到画布边缘、不渐隐（05 号被裁的耳朵渐隐后仍被判官三读三否）。"
   },
   "veto": {
     "_doc": "模型判官的“不行”有代价时（免费封面候选落选、生成图重做、片被扣住），一次读数不算数：assets/manual_lane/remote/veto.py 的 confirm 在第一次不是干净通过时再问到 3 次，每一项多数不过才算不过；只有一次“不行”、别的调用都失败＝没有结论。本表登记每一处模型判定属于哪一类：confirm＝必须走 veto.confirm；repeated＝有自己的多遍规则；free＝说不行不花钱；none＝不是对成品说行不行（生成、读数取证、挑选、逐句定字）。remote 的键是直接向模型提问的函数（工具名.函数），purposes 的键与 effort.purposes 一一对应。新加一处模型判定必须先在这里归类（tests/manual_lane/test_veto_confirm.py）。",
-    "source": "行政 2010-05-22：同一张缩略图读 7 次 2 次说字读不出（一张合格截图因此换成付费图）；6 张存档的封面判官结论重读 2 张不同。频道主 2010-05-19：封面先用免费候选。",
+    "source": "行政 2026-11-21：同一张缩略图读 7 次 2 次说字读不出（一张合格截图因此换成付费图）；6 张存档的封面判官结论重读 2 张不同。频道主 2026-11-18：封面先用免费候选。",
     "remote": {
       "cover_thumb.main": "confirm｜缩略图认不出脸或读不出笑点字→换下一个候选，免费的都不过就去生图",
       "cover_candidates.judge": "confirm｜图层/身份/忠于原画/不编造/主播在场任一不过→候选被否决：免费的落选，生成的重做",
@@ -861,6 +901,7 @@
       "title-polish": "none｜Step 6B 语感除湿润色；调用失败或引入确定性自检问题时自动回退保留原候选，不扣片",
       "cover-spoiler-read": "none｜判读封面字是否说穿结尾；说穿就打回改写，改写用完或调用失败都照常往下走，不扣片",
       "title-blind-read": "none｜Step 6C 零上下文路人盲读筛查；调用失败时自动退回不降权，全部不通过时不清空候选，不扣片",
+      "session-work": "none｜读房间标题里的游戏或作品名；读失败只记出来，这一场本片不带作品线索，不扣片",
       "title-read": "none｜读片归纳，独立读两遍再合并",
       "title-merge": "none｜合并两份阅读",
       "persona-observe": "none｜生成",
@@ -894,17 +935,17 @@
     "edge_tolerance_s": 0.1
   },
   "upload": {
-    "_doc": "第 10 步（上传）读的数：授权人与授权原话、等线上的间隔与次数、首发配额的窗口、上限与封锁时长。授权文字不是每条片手填：首发读 authorization.first_publication，同稿件换视频/换封面读 authorization.revision；任何一项（授权人、原话、规则日期）为空，第 10 步在发出任何命令前以 UPLOAD_RULES_UNSET 失败。等线上：执行命令（repair-run / cover-repair-run）返回 6（仍在推进）时，按 wait.poll_interval_s 隔开重跑同一条命令，最多 wait.max_polls 次；用完仍未完成，步骤停在 UPLOAD_WAITING_LIVE，下次 run 只继续轮询。首发前 lane_publish 按账本检查滚动窗口和 21566 账号封锁，第 10 步在查重前查询；返回 8 时停在 UPLOAD_WAITING_QUOTA，记下工具报出的最早可重试时刻。quota.block_s 只控制 lane_publish 的账号级 21566 封锁；其他上传工具若返回 8 且没报时刻，取现在加 quota.retry_after_s。recheck_max_seconds 是一次上传前查重的总秒数上限；900 是实现选择，使四条片各查一次仍在 30 分钟轮距的两倍内；该数须为第 10 步命令超时和写回执留出余量。recheck_max_age_s 是上传前查重结果的最长有效秒数；21600 是实现选择，长于一次正常运行加等公开，短于一次配额等待。同一个数也是续比时保存的单个候选结论的最长有效秒数：更旧的重比，已证明的完整重复除外。已投 BV 续接和同稿件修订不占首发配额。tools：第 10 步把命令发给哪个上传工具、哪个包审计（scripts 下的脚本名加前置参数）；本部署上传用 lane_publish.py（2010-05-15 起；同一套子命令，见 src/autoslice/lane_publish，与 authorized_upload.py 共用一份出版登记），包审计仍用更严的 audit_lidousha_review_package.py；公开版两样都用 lane_publish.py。publish：lane_publish 投新稿的分区（tid 27）、投稿类型（copyright 3＝未声明：不标转载，也不声称自制；source 是转载来源，未声明时留空，上传命令不带 --source）。清单按这里的值做，lane_publish 按清单投；还没投出的清单与这里不一致就不投，第 10 步重做清单。投出后公开页读回的 copyright 必须等于清单里投出的值、rights.no_reprint 必须是 0，不符不登记。已发布的稿件不改类型：同稿件修订保留原稿的类型和来源。以及等公开（public_wait_s，每 public_poll_s 看一次）、等追加的分 P 出现（new_part_wait_s）的秒数。",
-    "source": "wait：2010-05-07 九条片上线实跑，换视频用了 7-10 分钟、只换封面 25 秒-2 分钟（reports/publication-evidence-20100507/README.md），间隔 180 秒、最多 12 次与当时人工脚本一致；quota 的滚动窗口、上限和 21566 封锁时长是账号级首发保护。authorization：频道默认发布的授权文字（2010-03-26）与修好的稿件编辑上线的原话（2009-11-28）。publish 的投稿类型：频道主 2010-05-26 定为未声明（需求总文件 PUB-03）。",
+    "_doc": "第 10 步（上传）读的数：授权人与授权原话、等线上的间隔与次数、首发配额的窗口、上限与封锁时长。授权文字不是每条片手填：首发读 authorization.first_publication，同稿件换视频/换封面读 authorization.revision；任何一项（授权人、原话、规则日期）为空，第 10 步在发出任何命令前以 UPLOAD_RULES_UNSET 失败。等线上：执行命令（repair-run / cover-repair-run）返回 6（仍在推进）时，按 wait.poll_interval_s 隔开重跑同一条命令，最多 wait.max_polls 次；用完仍未完成，步骤停在 UPLOAD_WAITING_LIVE，下次 run 只继续轮询。首发前 lane_publish 按账本检查滚动窗口和 21566 账号封锁，第 10 步在查重前查询；返回 8 时停在 UPLOAD_WAITING_QUOTA，记下工具报出的最早可重试时刻。quota.block_s 只控制 lane_publish 的账号级 21566 封锁；其他上传工具若返回 8 且没报时刻，取现在加 quota.retry_after_s。recheck_max_seconds 是一次上传前查重的总秒数上限；900 是实现选择，使四条片各查一次仍在 30 分钟轮距的两倍内；该数须为第 10 步命令超时和写回执留出余量。recheck_max_age_s 是上传前查重结果的最长有效秒数；21600 是实现选择，长于一次正常运行加等公开，短于一次配额等待。同一个数也是续比时保存的单个候选结论的最长有效秒数：更旧的重比，已证明的完整重复除外。已投 BV 续接和同稿件修订不占首发配额。tools：第 10 步把命令发给哪个上传工具、哪个包审计（scripts 下的脚本名加前置参数）；本部署上传用 lane_publish.py（2026-11-15 起；同一套子命令，见 src/autoslice/lane_publish，与 authorized_upload.py 共用一份出版登记），包审计仍用更严的 audit_lidousha_review_package.py；公开版两样都用 lane_publish.py。publish：lane_publish 投新稿的分区（tid 27）、投稿类型（copyright 3＝未声明：不标转载，也不声称自制；source 是转载来源，未声明时留空，上传命令不带 --source）。清单按这里的值做，lane_publish 按清单投；还没投出的清单与这里不一致就不投，第 10 步重做清单。投出后公开页读回的 copyright 必须等于清单里投出的值、rights.no_reprint 必须是 0，不符不登记。已发布的稿件不改类型：同稿件修订保留原稿的类型和来源。以及等公开（public_wait_s，每 public_poll_s 看一次）、等追加的分 P 出现（new_part_wait_s）的秒数。",
+    "source": "wait：2026-11-11 九条片上线实跑，换视频用了 7-10 分钟、只换封面 25 秒-2 分钟（reports/publication-evidence-20261111/README.md），间隔 180 秒、最多 12 次与当时人工脚本一致；quota 的滚动窗口、上限和 21566 封锁时长是账号级首发保护。authorization：频道默认发布的授权文字（2026-10-15）与修好的稿件编辑上线的原话（2026-07-18）。publish 的投稿类型：频道主 2026-11-24 定为未声明（需求总文件 PUB-03）。",
     "authorization": {
       "authorized_by": "维护者",
       "first_publication": {
         "quote": "通过流水线检查的切片默认可以发布（示例频道的授权；换成你自己的授权文字）",
-        "rule_date": "2010-03-26"
+        "rule_date": "2026-10-15"
       },
       "revision": {
         "quote": "修好的稿件可以编辑上传（示例频道的授权；换成你自己的授权文字）",
-        "rule_date": "2009-11-28"
+        "rule_date": "2026-07-18"
       }
     },
     "wait": {

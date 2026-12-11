@@ -7,6 +7,7 @@ Split out of stage_impl.py (TASK-13); stage_impl re-exports every name, so calle
 from __future__ import annotations
 
 import json
+import re
 import shlex
 from hashlib import sha256
 from pathlib import Path
@@ -102,7 +103,7 @@ def _burned_lines(ctx: Ctx, *, rule: dict[str, Any] | None = None) -> Path:
     """The subtitles that are burned: speaker.srt, without the watched video's lines when that video carries its own
     subtitles (step 4 says so in decision.json: `video_subtitled`).  The cue list itself is not changed.  A line that is
     burned then stands where its own words were said (spoken_time: the list placed it after a line of the video that
-    is no longer shown; owner 2010-05-11, a line of hers came up late), never past the burned lines next to it."""
+    is no longer shown; owner, a line of hers came up late), never past the burned lines next to it."""
     speaker = ctx.clip_dir / "speaker/speaker.srt"
     if rule is None:
         rule = _burn_rule(ctx)
@@ -156,7 +157,7 @@ def _burned_lines(ctx: Ctx, *, rule: dict[str, Any] | None = None) -> Path:
 
 def _person_styles(ctx: Ctx, burned: Path) -> tuple[Path | None, str]:
     """burn/speaker.persons.json for render_ass.py: the guests step 4 named (speaker/persons.json) in their own colours
-    (person_colours; owner 2010-05-27), each burned guest line taking the person of the named line of the same label it
+    (person_colours; owner), each burned guest line taking the person of the named line of the same label it
     overlaps most (a line step 9 rewrote keeps the name of the line it was).  (path, PROCESS line); no path when no
     guest line is named or no named guest has a colour."""
     from . import guest_identity, person_colours
@@ -221,17 +222,23 @@ def step5_burn(ctx: Ctx) -> StepOutcome:
     if persons is not None:
         ctx.adapters.remote.put(persons, f"{rd}/burn/speaker.persons.json")
     ctx.adapters.remote.put(REMOTE_TOOLS / "render_ass.py", f"{rd}/tools/render_ass.py")
+    ctx.adapters.remote.put(REMOTE_TOOLS / "burn_subtitles.py", f"{rd}/tools/burn_subtitles.py")
     ctx.adapters.remote.put(REMOTE_TOOLS / "prepend_intro.py", f"{rd}/tools/prepend_intro.py")
     # libass finds a glyph the style's font lacks only through fontconfig, so the lane's fallback fonts (a monochrome
-    # emoji font: 2010-05-16 🥺 is newer than the host's Symbola) join the host's fonts there, for this step only.
+    # emoji font: 🥺 is newer than the host's Symbola) join the host's fonts there, for this step only.
     body = (f"mkdir -p {rd}/burn {rd}/tools\n"
             f"printf '%s\\n' '<?xml version=\"1.0\"?><fontconfig><include ignore_missing=\"yes\">/etc/fonts/fonts.conf</include>' "
             f"'<dir>{REMOTE_LANE_FONTS}</dir><cachedir>{rd}/burn/fontcache</cachedir></fontconfig>' > {rd}/burn/fonts.conf\n"
             f"export FONTCONFIG_FILE={rd}/burn/fonts.conf\n"
+            f"if [ -f {rd}/burn/final.ass ]; then cp -f {rd}/burn/final.ass {rd}/burn/.prev.ass; else rm -f {rd}/burn/.prev.ass; fi\n"
             f"{remote_python(f'{rd}/tools/render_ass.py {rd}/burn/speaker.srt {rd}/burn/final.ass {REMOTE_FONTS}' + (f' {rd}/burn/speaker.persons.json' if persons else ''))} || exit 11\n"
+            f"if ! {remote_python(f'{rd}/tools/burn_subtitles.py {rd}/cut/cut.mp4 {rd}/burn/final.ass {REMOTE_FONTS} {rd}/burn/main_burned.mp4 {rd}/burn/.prev.ass')}; then "
             f"ffmpeg -hide_banner -loglevel error -y -i {rd}/cut/cut.mp4 "
             f"-vf \"subtitles='{rd}/burn/final.ass':fontsdir='{REMOTE_FONTS}'\" "
-            f"-c:v libx264 -preset veryfast -crf 20 -c:a copy -movflags +faststart {rd}/burn/main_burned.mp4 || exit 12\n"
+            f"-c:v libx264 -preset veryfast -crf 20 -g 120 -x264-params stitchable=1 -c:a copy -movflags +faststart {rd}/burn/main_burned.mp4 || exit 12; "
+            f"{remote_python(f'{rd}/tools/burn_subtitles.py --stamp {rd}/cut/cut.mp4 {rd}/burn/final.ass {rd}/burn/main_burned.mp4')} || exit 12; "
+            f"fi\n"
+            f"rm -f {rd}/burn/.prev.ass\n"
             f"MANUAL_LANE_INTRO_DIR={layout().intro_dir} {pin_env}"
             f"{remote_python(f'{rd}/tools/prepend_intro.py {rd}/burn/main_burned.mp4 {rd}/burn/final.mp4 ')}"
             f"{rd}/burn/intro_work {rd}/burn/intro_result.json {identity_args} || exit 13\n")
@@ -267,6 +274,12 @@ def step5_burn(ctx: Ctx) -> StepOutcome:
             process.append(f"后继片的片头：{where}用的是 {pinned}，它已不在当前可选的片头里，改用了 {verdict.evidence.get('intro_id')}")
         else:
             process.append(f"后继片的片头：与「{manuscript}」{where}相同（{pinned}）")
+    partial_hit = re.search(r"PARTIAL_REBURN_OK dirty_frames=(\d+) total_frames=(\d+) dirty_runs=(\d+)", res.stdout)
+    if partial_hit:
+        df, tf, dr = partial_hit.groups()
+        process.append(f"字幕局部重烧：仅重编变动关键帧区间 {df}/{tf} 帧（{dr} 段），其余区间无损复用")
+    elif "PARTIAL_REBURN_NOOP" in res.stdout:
+        process.append("字幕局部重烧：ASS 台词与上一轮一致（0 帧重编），直接复用已烧录主片")
     if colour_line:
         process.append(colour_line)
     return StepOutcome(True, products=products,

@@ -1044,7 +1044,7 @@ def generate_upload_tags(
 
 def render_markdown(results: list[dict]) -> str:
     lines = [
-        "# 切片 tag 建议 — 维护者 2009-11-16 口径",
+        '# 切片 tag 建议 — 公开规则口径',
         "",
         f"- 基础位({len(BASE_TAGS)} 个): `{','.join(BASE_TAGS)}`",
         "- 专名层=确定性规则(glossary/roster, 只出可搜索正主名), 内容层=CPA LLM(贴内容×通用可搜); 专名绝不由 LLM 产出。",

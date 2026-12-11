@@ -329,7 +329,7 @@ def pick_free(cv: Cover, cover_lines: Sequence[str], identity: str) -> Picked | 
     generated, cover_stages; U138: 免费合格即选，都不合格才生 1 张).  A candidate that repeats the covers before it
     (step6_cover.cover_repeats: a composition template of the last covers, the route the last covers all used; 70-cover-layout
     构图样板) goes behind one that does not, and so does one that looks like a cover this
-    stream already has (同一场的封面全是同一个样子、同一种颜色); among those a picture from the stream goes
+    stream already has (the channel's request); among those a picture from the stream goes
     before a library sticker (the channel's request).  A repeat still passes when nothing else does: it is no
     reason to generate a picture.  An eligible candidate whose thumbnail fails does not end the free stage."""
     ranked = rank(cv.log.rows, repeats=lambda r: bool(r.get("repeat") or r.get("look_repeat")),
@@ -421,8 +421,9 @@ def pick_cover(cv: Cover, cover_lines: Sequence[str], title: str, identity: str)
 
 
 def blocks_cover(cv: Cover | Rechoice, winner: Mapping[str, object], cover_lines: Sequence[str], *, title: str, identity: str,
-                 names: Sequence[str], tag: str = ""):
-    """The chosen cover again with its words in blocks (cover_blocks), or the outcome that says why it stays as it is."""
+                 names: Sequence[str], tag: str = "", adopted: bool = False):
+    """The chosen cover again with its words in blocks (cover_blocks), or the outcome that says why it stays as it is.  `adopted`: the
+    words were fixed by a later step (the review): the blocks only lay out exactly those lines."""
     from .cover_blocks import Outcome, try_blocks
     from .step6_title import cover_text_problems, title_inputs
 
@@ -431,8 +432,8 @@ def blocks_cover(cv: Cover | Rechoice, winner: Mapping[str, object], cover_lines
     track, subtitles, srt_text = title_inputs(cv.ctx, names)
     return try_blocks(cv, winner, cover_lines, title=title, identity=identity, names=names, subtitles=subtitles,
                       plain=" ".join(str(c["text"]) for c in track), cues=[str(c["text"]) for c in track],
-                      text_problems=lambda rows: cover_text_problems(cv.ctx, rows, srt_text), tag=tag,
-                      thumb=lambda cid: cv.thumb(cid, list(cover_lines), identity))
+                      text_problems=lambda rows: cover_text_problems(cv.ctx, rows, srt_text), tag=tag, adopted=adopted,
+                      thumb=lambda cid, lines=None: cv.thumb(cid, list(lines if lines is not None else cover_lines), identity))
 
 
 class Rechoice:
@@ -459,7 +460,7 @@ def rechoose_layout(ctx: Ctx, winner: Mapping[str, object], cover_lines: Sequenc
     writer, renderer, face rule and post-render check as step 6); the caller keeps the layout it had when the outcome says it does not
     apply.  `tag` names the redraw's files (they never replace step 6's)."""
     job = json.loads((ctx.clip_dir / "cover/job.json").read_text(encoding="utf-8"))
-    return blocks_cover(Rechoice(ctx, job, calls), winner, cover_lines, title=title, identity=identity, names=names, tag=tag)
+    return blocks_cover(Rechoice(ctx, job, calls), winner, cover_lines, title=title, identity=identity, names=names, tag=tag, adopted=True)
 
 
 def place_cover(cover_path: Path, cand_dir: Path, chosen: str, blocks, thumbs: Mapping[str, ThumbVerdict], glyph: dict[str, Any] | None = None) -> dict[str, Any]:

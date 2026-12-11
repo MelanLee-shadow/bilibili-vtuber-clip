@@ -198,7 +198,7 @@ LANDING_MIN = 2     # candidates per landing (title_mainline.md)
 
 class LandingCoverage(TypedDict):
     """How a round's candidates fall on the clip's landings (title_understanding: 1-based, as title_mainline.md numbers
-    them).  On 11-23/24 the moment the selection pointed at was written by 0 of 8 to 0 of 48 candidates (标题没落在最关键的那一下，就是流水线的问题), so this is counted, not left to the prompt."""
+    them).  On 11-23/24 the moment the selection pointed at was written by 0 of 8 to 0 of 48 candidates (the channel's request), so this is counted, not left to the prompt."""
     counts: list[int]           # candidates on landing 1, 2, ...
     stray: list[int]            # candidates (0-based) whose `landing` names none of them
     picked: list[int]           # the landings the selection pointed at (`picked`)
@@ -1315,7 +1315,7 @@ def _title_rounds(ctx: Ctx, names: Sequence[str], cpa_calls: list[CpaEvent], *,
                        "polish_call": polish_call, "blind_read_call": blind_read_call})
         # The last round has no rewrite after it, so a first predicted 差 (the round is rewritten, none judged) no
         # longer keeps the round from the judges.  Before 11-24 the best of the rounds was taken anyway (forced); now
-        # that nothing is chosen by score, a clip would otherwise stop with titles no judge ever read (review 2010-05-26).
+        # that nothing is chosen by score, a clip would otherwise stop with titles no judge ever read (review).
         last = round_no == TITLE_MAX_REGEN
         # a round that wrote nothing on a landing the selection pointed at is rewritten unjudged (its last one is judged)
         skip = (pick.top_is_bad or (bool(coverage["picked_missing"]) and not approved)) and not last
@@ -1385,7 +1385,7 @@ def _cover_lines_shape_ok(lines: Sequence[str]) -> bool:
 
 def writer_cover_for_prior(prior: TitleCandidate, cover: Sequence[str]) -> str:
     """A kept accepted title whose receipt stored no cover lines takes the lines the writer wrote this round and is
-    judged with them (the fact judge reads the title and the cover together).  Before 2010-05-31 they were attached
+    judged with them (the fact judge reads the title and the cover together).  Before they were attached
     only when the writer had recommended the kept title itself; otherwise the kept title was judged and chosen with no
     cover lines, and the cover text was written anew from 「缺少封面字」 (687120: the writer's two lines, each with its
     speaker, became one narrated sentence).  Returns the PROCESS line, or "" when nothing was attached."""
@@ -1425,7 +1425,7 @@ def _shortened_cover(ctx: Ctx, cover: CoverRenderResult, cover_lines: list[str],
 
 def _short_for_many(ctx: Ctx, title: str, cover_lines: list[str], names: Sequence[str],
                     process: list[str]) -> bool:
-    """`wordy` of a cover of three or more equal people (2010-05-27 plan T7; owner 11-02, U158: 两人地位同等，最好两个人
+    """`wordy` of a cover of three or more equal people (plan T7; owner 11-02, U158: 两人地位同等，最好两个人
     同样大小, so no one big and two small panels): the template table's preferred `punch_floor_px` is reported;
     a rendering refusal can send the words back for a bounded rewrite."""
     table = cover_layout_rotation.load_table(cover_layout_table())
@@ -1949,7 +1949,7 @@ def _step6_title_cover_locked(ctx: Ctx) -> StepOutcome:
         return _fail(brief["_failed"], brief.get("_detail", ""), cpa=cpa_calls, process=process)
     # the clips of one run are made in threads at once (multi_run): the cover's history (the covers already chosen,
     # step6_cover._lane_covers) is read, the cover made and its record written while holding the batch's cover lock,
-    # so the next clip sees this one's composition and route (2010-05-27 review: four clips chosen within a minute of
+    # so the next clip sees this one's composition and route (review: four clips chosen within a minute of
     # each other read the same history and would all take the same template); the frame is picked under it too, so the
     # next clip's frame step sees this one's base frame (70-cover-layout 同场不重复底帧; 11-25: three of four covers of one
     # stream were the same smile at the microphone)

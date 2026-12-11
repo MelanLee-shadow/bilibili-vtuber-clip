@@ -16,7 +16,7 @@ import logging, runpy, sys
 import src.autoslice.manual_lane.cli as cli
 def main(argv=None):
     print("stdout kept")
-    logging.getLogger("src.autoslice.manual_lane.runner").info("%s", "2010-06-10 UTC 付费合计 ¥1.00")
+    logging.getLogger("src.autoslice.manual_lane.runner").info("%s", "2026-12-06 UTC 付费合计 ¥1.00")
     logging.getLogger("src.autoslice.review_errors").warning("unseen member warning")   # a logger the lane's own lines never came from
     logging.getLogger("src.autoslice.manual_lane.runner").debug("debug stays out")
     return 0
@@ -34,7 +34,7 @@ def run_entry(tmp_path):
 def test_entry_puts_module_info_and_warning_lines_on_stderr_not_debug(tmp_path):
     done = run_entry(tmp_path)
     assert done.returncode == 0, done.stderr
-    assert "INFO src.autoslice.manual_lane.runner: 2010-06-10 UTC 付费合计 ¥1.00" in done.stderr
+    assert "INFO src.autoslice.manual_lane.runner: 2026-12-06 UTC 付费合计 ¥1.00" in done.stderr
     assert "WARNING src.autoslice.review_errors: unseen member warning" in done.stderr
     assert "debug stays out" not in done.stderr and "debug stays out" not in done.stdout
     assert done.stdout == "stdout kept\n"
