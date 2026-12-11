@@ -55,7 +55,7 @@ def _last(rows: list[dict[str, Any]], event: str) -> dict[str, Any] | None:
 
 def stored_description(description: str, archive: dict[str, Any]) -> str:
     """The package's description as Bilibili stores it for the live `archive`: an archive published as a repost (what the
-    pipeline posted before 2010-05-26) keeps its source as the first line, where an edit must send it back; one published without a
+    pipeline posted before) keeps its source as the first line, where an edit must send it back; one published without a
     declared type has no source and no such line.  The package's own text is taken without that line either way (a
     package written for a repost carries it)."""
     source = str(archive.get("source") or "") if archive.get("copyright") == 2 else ""

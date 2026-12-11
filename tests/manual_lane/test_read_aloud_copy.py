@@ -99,7 +99,7 @@ def test_a_near_sound_the_recognisers_heard_as_written_is_her_own_word():
 
 
 # ----- a reading is its own sentence (REQUIREMENTS §3 「念读…独占一cue」) -------------------------------------------
-MAPO = {"t_s": 31.49, "text": "赶紧点个麻婆豆腐热饮"}      # 12-05 semantictalk_042750_937220_12052208, recording.xml 874.243 s
+MAPO = {"t_s": 31.49, "text": "赶紧点个麻婆豆腐热饮"}      # 12-05 semantictalk_842750_937220_12052208, recording.xml 874.243 s
 MAPO_LETTERS = {      # asr/bcut.json and asr/jianying.json over 58-61 s, as arrival.recognised_letters reads them
     "bcut": [["点", 58290, 58570], ["个", 58570, 58730], ["麻", 58770, 58970], ["婆", 59010, 59250], ["豆", 59250, 59450],
              ["腐", 59450, 59610], ["热", 59650, 59850], ["饮", 59850, 60050], ["不", 60050, 60250], ["要", 60290, 60810]],
@@ -154,7 +154,7 @@ def test_witness_without_a_mark_is_cut_only_where_a_letter_time_says(tmp_path):
 
 
 def test_unseen_member_a_comment_read_and_her_denial(tmp_path):
-    # 11-21 semantictalk_0191160_1390360 #44, not looked at when the rule was written: the comment read out (two display
+    # 11-21 semantictalk_1191160_1390360 #44, not looked at when the rule was written: the comment read out (two display
     # lines, one once cut off her denial), then 「我没有啊」; BCUT times 我 at 148.21 s
     letters = {"bcut": [[ch, a, b] for ch, a, b in (
         ("你", 146090, 146250), ("也", 146250, 146410), ("随", 146450, 146650), ("意", 146650, 146810), ("揣", 146810, 147010),

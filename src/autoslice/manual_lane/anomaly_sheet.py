@@ -1,6 +1,6 @@
 """The anomaly sheet: how this clip differs from a normal one, computed from the finished subtitles alone (no model).
 
-Why (owner 2010-06-11, on 426670: the whole clip had one line in a non-host colour, a single 「嗯」, and neither the step-9
+Why (owner, on 426670: the whole clip had one line in a non-host colour, a single 「嗯」, and neither the step-9
 review nor the admin's own read noticed): a reviewer who reads a per-line list of suspect points and a checklist of
 requirements only finds what was listed.  A person reading the clip also notices what nobody asked about.  The sheet is
 that second reading, made mechanical and put first.

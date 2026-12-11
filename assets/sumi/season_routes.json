@@ -1,0 +1,11 @@
+{
+ "schema_version": "channel-season-routes.v1",
+ "note": "礼墨频道切片进的合集。频道的要求合集 2026-11-15 由接管会话建（B站人工审核）。只有谈话切片一条路由：歌切、他人相关切片没有合集，上传前会停下。",
+ "routes": {
+  "talk": {
+   "season_title": "流水线验证",
+   "season_id": 9576807,
+   "section_id": 10734411
+  }
+ }
+}

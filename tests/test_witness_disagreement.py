@@ -1,6 +1,6 @@
 """Independent-witness wording disagreements become exact-final nominations.
 
-Fixtures are trimmed from the 闺蜜 package (BV1067137714): final cues in
+Fixtures are trimmed from the 闺蜜 package (BV16vJm6pEZC): final cues in
 delivery time, witness cues in media time (intro offset 2520 ms).
 """
 

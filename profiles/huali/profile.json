@@ -1,0 +1,138 @@
+{
+  "schema_version": "vtuber-slice.channel-profile.v1",
+  "profile_id": "huali",
+  "identity": {
+    "display_name": "花礼",
+    "prompt_name": "花礼",
+    "short_name": "花礼",
+    "self_reference_aliases": [
+      "花礼"
+    ],
+    "speaker_identity_aliases": [
+      "花礼",
+      "huali"
+    ],
+    "room_id": "1820703922",
+    "output_directory": "huali",
+    "host_speaker_label": "花礼",
+    "guest_speaker_label": "嘉宾",
+    "cover_identity": {
+      "gate_appearance_zh": "黑色短发（齐刘海波波头），头顶灰色圆形鼠耳，蓝色眼睛，颈间黑色项圈，白色衬衫（造型以当场画面为准；公开设定为小鼠/鼯鼠系，待核实）",
+      "gate_rival_note_zh": "（暂无需排除的相似角色；联动场景中同台他人不得画成她）",
+      "gate_imitation_zh": "给别的角色加上灰色鼠耳或黑色短发的做法",
+      "locator_zh": "黑色短发、头顶灰色圆形鼠耳、蓝眼睛、颈间黑色项圈、花形发夹，画面中的名牌或弹幕提到她",
+      "composition_decoys_zh": "同场联动的其他角色、游戏角色和游戏 UI",
+      "prompt_tag_en": "huali-grey-mouse-ears-black-bob",
+      "feature_en": "grey round mouse ears on top of a short black bob with straight bangs",
+      "scene_prop_meme_note_zh": "（暂无已核实的此类自身形象梗）",
+      "emote_companion_lore_zh": "（暂无）"
+    }
+  },
+  "assets": {
+    "root": "assets/huali",
+    "files": {
+      "channel_census_config": "channel_census_config.v1.json",
+      "selection_census_clues": "selection_census_clues.v1.json",
+      "branding_intro_manifest": "intro/branding_intro.v1.json",
+      "clip_opening_address": "clip_opening_address.json",
+      "community_name_sources": "community_name_sources.json",
+      "community_names": "community_names.json",
+      "game_glossary": "game_glossary.json",
+      "cover_identity_prompt": "cover_identity_prompt.txt",
+      "cover_reference_overrides": "cover_reference_overrides.v1.json",
+      "emote_library": "emote_library.v1.json",
+      "entity_confusables": "entity_confusables.json",
+      "final_media_review_contracts": "final_media_review_contracts.v1.json",
+      "gift_names": "bilibili_gift_names.v1.json",
+      "glossary": "glossary.txt",
+      "known_songs": "known_songs.json",
+      "manual_archive_metadata": "manual_archive_metadata.v1.json",
+      "manual_title_overrides": "manual_title_overrides.v1.json",
+      "persona": "persona.md",
+      "psplive_roster": "psplive_roster.md",
+      "psplive_roster_sources": "psplive_roster_sources.json",
+      "streamer_registry": "streamer_registry.json",
+      "streamer_registry_sources": "streamer_registry_sources.json",
+      "publication_registry": "publication_registry.v1.json",
+      "published_songs": "published_songs.v1.json",
+      "related_entity_seeds": "related_entity_seeds.json",
+      "selection_score_calibration": "selection_score_calibration.v1.json",
+      "session_relation_ledger": "session_relation_ledger.v1.json",
+      "slice_selection_metric": "slice_selection_metric.md",
+      "speech_memory_ledger": "speech_memory_ledger.v1.json",
+      "subtitle_correction_principles": "subtitle_correction_principles.md",
+      "subtitle_truth_ledger": "subtitle_truth_ledger.v1.json",
+      "subtitle_burn_style": "subtitle_burn_style.json",
+      "cover_layout_templates": "cover_layout_templates.json",
+      "timely_term_seeds": "timely_term_seeds.json",
+      "timely_term_sources": "timely_term_sources.json",
+      "timely_terms": "timely_terms.json",
+      "title_policy": "title_policy.json",
+      "title_style": "title_style.md",
+      "topic_entity_graph": "topic_entity_graph.json",
+      "upload_tag_policy": "upload_tag_policy.json",
+      "voiceprint_profile": "voiceprint_profile.v1.json",
+      "season_routes": "season_routes.json",
+      "upload_description": "upload_description.json"
+    },
+    "directories": {
+      "fonts": "fonts",
+      "manual_title_repair_authorities": "manual_title_repair_authorities",
+      "reviewed_subtitle_baselines": "reviewed_subtitle_baselines",
+      "speaker_overrides": "speaker_overrides",
+      "subtitle_regressions": "subtitle_regressions",
+      "subtitle_text_overrides": "subtitle_text_overrides"
+    },
+    "pipeline_fingerprint_files": [
+      "entity_confusables",
+      "community_name_sources",
+      "community_names",
+      "game_glossary",
+      "glossary",
+      "branding_intro_manifest",
+      "cover_identity_prompt",
+      "known_songs",
+      "persona",
+      "psplive_roster",
+      "psplive_roster_sources",
+      "streamer_registry",
+      "streamer_registry_sources",
+      "session_relation_ledger",
+      "slice_selection_metric",
+      "subtitle_correction_principles",
+      "subtitle_truth_ledger",
+      "timely_term_seeds",
+      "timely_term_sources",
+      "timely_terms",
+      "topic_entity_graph",
+      "title_policy",
+      "title_style",
+      "upload_tag_policy",
+      "voiceprint_profile"
+    ],
+    "pipeline_fingerprint_directories": [
+      "fonts"
+    ]
+  },
+  "runtime": {
+    "voiceprint_reference_subdirectory": "huali"
+  },
+  "titles": {
+    "talk_prefix": "【花礼】",
+    "song_prefix": "【花礼】歌切，",
+    "song_plain_template": "【花礼】歌切，《{song_title}》"
+  },
+  "text_normalization": {
+    "canonical_surfaces": []
+  },
+  "decisions": {
+    "host_vocal_present": "HOST_VOCAL_PRESENT",
+    "host_vocal_absent": "NO_HOST_VOCAL_DETECTED",
+    "verified_host_singing": "VERIFIED_HOST_SINGING",
+    "host_not_singing_reason": "SONG_NOT_HOST_SINGING",
+    "lyric_vocal_subject": "HOST"
+  },
+  "tools": {
+    "cover_regenerator": "scripts/regenerate_channel_cover.py"
+  }
+}

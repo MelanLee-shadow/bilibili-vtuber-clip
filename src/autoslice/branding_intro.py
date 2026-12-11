@@ -16,7 +16,7 @@ from src.autoslice.branding_intro_one_shot import (
     one_shot_bindings as _one_shot_bindings,
 )
 
-from .profile.branding_intro import BRANDING_INTRO_MANIFEST_RELPATH as BRANDING_INTRO_MANIFEST_RELPATH, COPY_CONCAT_DURATION_TOLERANCE_MS as _COPY_CONCAT_DURATION_TOLERANCE_MS, REENCODE_DURATION_TOLERANCE_MS as _REENCODE_DURATION_TOLERANCE_MS, _parse_utc_timestamp as _parse_utc_timestamp, _run as _run, load_branding_intro_policy as load_branding_intro_policy, policy_intros as policy_intros, _validate_rotation as _validate_rotation, probe_media as _probe_media, stream_contract as _stream_contract  # noqa: F401
+from .profile.branding_intro import CHANNEL_PROFILE as CHANNEL_PROFILE, BRANDING_INTRO_MANIFEST_RELPATH as BRANDING_INTRO_MANIFEST_RELPATH, COPY_CONCAT_DURATION_TOLERANCE_MS as _COPY_CONCAT_DURATION_TOLERANCE_MS, REENCODE_DURATION_TOLERANCE_MS as _REENCODE_DURATION_TOLERANCE_MS, _parse_utc_timestamp as _parse_utc_timestamp, _run as _run, load_branding_intro_policy as load_branding_intro_policy, policy_intros as policy_intros, _validate_rotation as _validate_rotation, probe_media as _probe_media, stream_contract as _stream_contract  # noqa: F401
 
 
 BRANDING_INTRO_ENV_SWITCH = "AUTOSLICE_BRANDING_INTRO"

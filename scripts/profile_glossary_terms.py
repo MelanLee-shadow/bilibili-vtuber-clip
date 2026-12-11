@@ -141,7 +141,7 @@ def _blacklist_terms(content: str) -> list[str]:
     out: list[str] = []
     for span in spans:
         # A dated provenance note is sometimes attached to the final variant,
-        # e.g. ``下斗里（2009-12-09 ...）``.  It is metadata, not part of the
+        # e.g. ``下斗里（...）``.  It is metadata, not part of the
         # wrong surface; leaving it attached made that last variant silently
         # disappear from terminology QA and expected-value normalization.
         span = _PAREN_ANNOTATION_RE.sub("", span)

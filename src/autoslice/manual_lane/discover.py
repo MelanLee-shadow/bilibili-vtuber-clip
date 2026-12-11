@@ -161,7 +161,7 @@ def _one_discover_at_a_time(task: Path) -> Iterator[None]:
 
 def mark_recordings_reclaimed(task: Path, date: str) -> None:
     """Before the lane deletes a finished day's recordings (auto_run.reclaim_recordings): the day stays finished, so
-    their going is not taken for a changed day (2010-05-19: 11-15 and 11-16 were rediscovered as NO_CONTENT)."""
+    their going is not taken for a changed day (11-15 and 11-16 were rediscovered as NO_CONTENT)."""
     with _one_discover_at_a_time(task):
         ledger = load_ledger(task)
         day = ledger["days"].get(date, {})
@@ -566,7 +566,7 @@ def discover(*, task: Path, adapters: Adapters, dates: Sequence[str] | None = No
                 report.deferred.append({"date": "", "reason": "NO_RECORDINGS_YET", "detail": f"{archive_room()} does not exist yet: nothing has been recorded for this room"})
             recent = [d for d in known if d >= earliest][-recent_count:]
             # a stream with no recording at all: a day the ledger has is not one (its recordings were found before;
-            # a listing without it says nothing about it: 2010-06-03, 11-15 and 11-18 were reopened from the 115 copies)
+            # a listing without it says nothing about it:, 11-15 and 11-18 were reopened from the 115 copies)
             event_only = sorted({w.date for w in windows if w.end is not None and now - w.end > settle_minutes * 60
                                  and w.date not in known and w.date not in ledger["days"]
                                  and w.date >= earliest})[-recent_count:]
@@ -749,7 +749,7 @@ def ledger_lines(task: Path) -> list[str]:
         policy = days[date]["selection"].get("policy") or {}
         lines += [f"    让出席位 {cid}：{why}（不会发布，席位回到当天排队的候选）" for cid, why in policy.get("released", {}).items()]
         if policy.get("must_cut") is not None:
-            # a must-cut draw that takes no seat (the channel's collab) has no daily cap: its number is said (T5, 2010-05-27)
+            # a must-cut draw that takes no seat (the channel's collab) has no daily cap: its number is said (T5,)
             lines.append(f"    必切：不占席 {policy['must_cut']} 条，占席 {policy.get('must_cut_seated', 0)} 条；主人标记 {policy.get('owner_marked', 0)} 条")
         for kind in CLUE_KINDS:
             lines += _clue_lines(days[date], kind)

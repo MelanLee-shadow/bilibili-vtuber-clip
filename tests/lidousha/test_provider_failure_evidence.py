@@ -1,4 +1,4 @@
-"""2009-12-24 provider 失败保真与归类。
+"""provider 失败保真与归类。
 
 事故实况：8/7 四条复活件同批 ``provider_transient`` 全灭，盘上只留一个
 ``"detail": "LlmCallError"``——既看不出是 429 配额、503/408 服务故障还是 400
@@ -95,7 +95,7 @@ def test_quota_outranks_a_rejection_in_the_same_cascade():
 def test_group_capability_cascade_reads_as_service_not_rejected():
     """桥接层真实 stderr 形状：分组抽签 400 归 service（该等/会自己好）。
 
- 2009-12-24 free 直打 CPA 实测：单次失败率 ~15–17%，与 payload 大小无关
+ free 直打 CPA 实测：单次失败率 ~15–17%，与 payload 大小无关
  （0B 失败而 2000B 成功，非单调）、与模型无关（sol 5/6、gpt-5.5 5/6、
  gpt-5.4 6/6）。归成 ``rejected`` 会让上层把一次抽签失败误读成"请求本身写
  错了"而停止重试。根治是 公开规则裁定 #8 的 oracle 侧分组修复。
@@ -212,7 +212,7 @@ def _authority_with_discovery(
 
 
 # ---------------------------------------------------------------------------
-# 2009-12-24 频道的要求（9 第二半）
+# 频道的要求（9 第二半）
 # ---------------------------------------------------------------------------
 
 

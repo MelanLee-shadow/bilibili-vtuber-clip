@@ -28,7 +28,7 @@ from src.autoslice.manual_lane.runner import Ctx
 from src.autoslice.manual_lane.state import ClipState
 from src.autoslice.manual_lane.step_io import vision_models
 
-SESSION = {"recording_date": "2010-04-05", "speaker_mode": "uniform_host", "enablement_evidence": None,
+SESSION = {"recording_date": "2026-10-24", "speaker_mode": "uniform_host", "enablement_evidence": None,
            "participants": [["李豆沙"], ["雾深Girimi"]], "own_uploader_mids": [1]}
 
 
@@ -567,6 +567,9 @@ class FakeCpa:
                     text = self.merges.pop(0) if len(self.merges) > 1 else self.merges[0]
             elif call_id.startswith("cover-layout-mend") and (not self.responses or '"candidates"' in str(self.responses[0])):
                 text = fake_layout_mend(prompt_text)
+            elif call_id.startswith("name-consistency") and not self.responses:
+                text = json.dumps([{"group": g, "is_name": False, "spelling": "", "places": [], "reason": "fake"}
+                                   for g in re.findall(r'"group":\s*"(g\d+)"', prompt_text)], ensure_ascii=False)
             else:
                 with self._lock:
                     text = (COVER_BRIEF if call_id == "cover-brief" else COVER_EMOTE if call_id == "cover-emote"
@@ -644,7 +647,7 @@ def make_ctx(tmp_path: Path, *, remote, cpa, session=None, released=(), reviewer
     tmp_path.mkdir(parents=True, exist_ok=True)
     srt_path = tmp_path / "bcut.srt"
     srt_path.write_text(bcut_text if bcut_text is not None else srt(), encoding="utf-8")
-    clip = {"cid": "clip", "recording_date": "2010-04-05", "source_name": "src.flv", "start_ms": 10_000,
+    clip = {"cid": "clip", "recording_date": "2026-10-24", "source_name": "src.flv", "start_ms": 10_000,
             "end_ms": 80_000, "start_cue": 6, "end_cue": 40, "hook": "测试钩子",
             "mac_bcut_srt": str(srt_path), "remote_dir": remote_dir}
     state = ClipState.create(tmp_path / "state" / "clip.json", clip=clip, session=session or SESSION)
@@ -659,6 +662,14 @@ def make_ctx(tmp_path: Path, *, remote, cpa, session=None, released=(), reviewer
 
 def _push_srt(rows):
     return "\n".join(f"{i}\n{si.fmt_ts(a)} --> {si.fmt_ts(b)}\n{t}\n" for i, (a, b, t) in enumerate(rows, 1))
+
+
+def with_cut_probe(ctx: Ctx) -> Ctx:
+    """The clip's cut record step 2 writes (ffprobe of cut.mp4): the clip's audio identity the listening table's keys carry."""
+    probe = ctx.clip_dir / "cut" / "probe.json"
+    probe.parent.mkdir(parents=True, exist_ok=True)
+    probe.write_text(json.dumps({"format": {"duration": "70.000000", "size": "1234567"}}), encoding="utf-8")
+    return ctx
 
 
 def push_dir(tmp_path, clip, rows):

@@ -12,7 +12,7 @@ Candidates, from what steps 2-3 already have, no model:
   least the clip's voiced p90 and the loudest within JUMP_PEAK_S, that no line of the dictations (DICTATIONS: BCUT,
   剪映) covers within BLANK_PAD_S -- a cry the recognitions wrote nothing for; LOUD_PICK_S around it is heard.  Without
   the blank, loudness is no candidate: a stream's sound is compressed (a scream peaks 2-3 dB above her speech) and
-  such jumps are mostly speech after a pause (2010-05-27/26, 11 clips: 61 jumps at 10 dB, 154 at 6 dB, every one
+  such jumps are mostly speech after a pause (/26, 11 clips: 61 jumps at 10 dB, 154 at 6 dB, every one
   inside a line BCUT or 剪映 wrote);
 - chat: DANMAKU_BURST reaction comments (REACTION: 哈哈哈、笑死、好吵、吓, a 「_大笑」 emote ...) within DANMAKU_SPAN_S, with no
   other candidate in the DANMAKU_LAG_S before the first: the loudest LOUD_PICK_S of that stretch is heard.  Its place is
@@ -555,7 +555,7 @@ def with_who(step4: Callable[[Ctx], StepOutcome]) -> Callable[[Ctx], StepOutcome
 # -- readers ------------------------------------------------------------------------------------------------------
 
 def read(clip_dir: Path) -> list[Event] | None:
-    """The clip's sound events (REPORT), or None when its step 3 made none (a clip before 2010-05-27)."""
+    """The clip's sound events (REPORT), or None when its step 3 made none (a clip before)."""
     path = clip_dir / REPORT
     if not path.is_file():
         return None

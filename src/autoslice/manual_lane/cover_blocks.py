@@ -1,6 +1,6 @@
 """Step 6 cover: text blocks on the chosen cover (70-cover; the skill's cover_blocks.py lays them out, the media host runs it).
 
-A cover whose words are one strip beside the face looks like every other cover of the stream.  维护者 2010-06-10, after
+A cover whose words are one strip beside the face looks like every other cover of the stream.  维护者, after
 10 samples: seven of ten covers read better with two or three blocks of text on the one picture, each next to the person
 who says it, in its own colour and tilt, with no black strip and no big mask turning the background into dots.  So the
 cover step, once it has chosen a cover, tries the same picture again with blocks:
@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 from .adapters import remote_python, root_script
 from .lane_rules import rules
+from . import channel
 from .channel import HOST
 from .step_io import REMOTE_TOOLS, _local, _render, _run_remote, ask_json
 
@@ -48,7 +49,7 @@ def skill_modules(renderer: Path) -> dict[str, Path]:
     """The skill's sibling modules of `renderer` that exist: they travel with it to the media host (an older skill has none)."""
     return {name: path for name in SKILL_MODULES if (path := renderer.parent / name).is_file()}
 FIXABLE = ("BLOCKS_NO_ROOM", "BLOCKS_INVALID", "BLOCKS_NONE_QUALIFIED")      # refusals different words can answer
-MAX_BLOCKS, MAX_ROWS, MAX_CHARS = 4, 2, 9            # the skill's own caps (cover_blocks.py)
+MAX_BLOCKS, MAX_ROWS, MAX_CHARS, MAX_TOTAL_ROWS = 4, 3, 12, 5    # the skill's own caps (cover_blocks.py)
 _PUNCTUATION = re.compile(r"[\s，。、；：！？…「」“”\"'·\-—~～,.!?:;]")
 
 
@@ -89,11 +90,44 @@ def faces_of(row: Mapping[str, Any]) -> tuple[list[int], list[list[int]], list[l
     host = row.get("face_measured") or spec.get("main_face")
     if not host:
         return "没有量到主播的脸"
-    guests = list(row.get("guest_faces_measured") or ([row["guest_face_measured"]] if row.get("guest_face_measured") else []))
+    guests = [g for g in (row.get("guest_faces_measured") or [row.get("guest_face_measured")]) if g]    # a record may hold [None]: no guest measured
     guests.sort(key=lambda box: box[0])
     keep = [box for box in [*(spec.get("keep") or []), *(spec.get("unverified_face_regions") or [])]
             if _iou(box, host) < 0.5 and not any(_iou(box, g) >= 0.5 for g in guests)]
     return list(host), [list(g) for g in guests], [list(k) for k in keep]
+
+
+def _clamp_canvas(box: object) -> list[int] | None:
+    if not isinstance(box, Sequence) or isinstance(box, (str, bytes)) or len(box) != 4:
+        return None
+    x0, y0, x1, y1 = (max(0, min(1920, int(round(float(box[0]))))), max(0, min(1080, int(round(float(box[1]))))),
+                      max(0, min(1920, int(round(float(box[2]))))), max(0, min(1080, int(round(float(box[3]))))))
+    return [x0, y0, x1, y1] if x1 > x0 and y1 > y0 else None
+
+
+def host_body_boxes(row: Mapping[str, Any], host_face: Sequence[int]) -> tuple[list[int] | None, list[int] | None]:
+    """(host_person, host_head) in cover pixels from already-measured frame data (live_host_blur.region and crop_plan.head_top)."""
+    raw_spec = row.get("spec")
+    spec: Mapping[str, Any] = raw_spec if isinstance(raw_spec, Mapping) else {}
+    raw_blur = spec.get("live_host_blur")
+    blur: Mapping[str, Any] = raw_blur if isinstance(raw_blur, Mapping) else {}
+    person = _clamp_canvas(spec.get("host_person")) or _clamp_canvas(blur.get("region"))
+    if person is not None and _iou(person, host_face) <= 0:
+        person = None
+    head = _clamp_canvas(spec.get("host_head"))
+    head_top = spec.get("host_head_top")
+    raw_cp = row.get("crop_plan")
+    crop_plan: Mapping[str, Any] = raw_cp if isinstance(raw_cp, Mapping) else {}
+    crop = spec.get("crop")
+    if head_top is None and isinstance(crop_plan.get("head_top"), (int, float)) and isinstance(crop, Sequence) and len(crop) == 3 and float(crop[2]) > 0:
+        head_top = max(0, round((float(crop_plan["head_top"]) - float(crop[1])) * 1920 / float(crop[2])))
+    if head is None:
+        if person is not None and person[1] < host_face[1]:
+            top = min(person[1], int(round(head_top))) if isinstance(head_top, (int, float)) else person[1]
+            head = [person[0], max(0, top), person[2], int(host_face[1])]
+        elif isinstance(head_top, (int, float)) and int(round(head_top)) < host_face[1]:
+            head = [int(host_face[0]), max(0, int(round(head_top))), int(host_face[2]), int(host_face[1])]
+    return person, head
 
 
 def block_spec(row: Mapping[str, Any]) -> dict[str, Any] | str:
@@ -102,26 +136,53 @@ def block_spec(row: Mapping[str, Any]) -> dict[str, Any] | str:
     if isinstance(found, str):
         return found
     host, guests, keep = found
+    person, head = host_body_boxes(row, host)
     spec = {k: v for k, v in row["spec"].items() if k not in ("lines", "layout", "column_rows", "rows", "at")}
-    return {**spec, "face": host, "main_face": host, "keep": keep, "block_guests": [{"name": None, "face": g} for g in guests]}
+    body = {**({"host_person": person} if person is not None else {}), **({"host_head": head} if head is not None else {})}
+    return {**spec, **body, "face": host, "main_face": host, "keep": keep, "block_guests": [{"name": None, "face": g} for g in guests]}
+
+
+def _is_bracket_note(row: str) -> bool:
+    s = row.strip()
+    return (s.startswith("（") and s.endswith("）")) or (s.startswith("(") and s.endswith(")"))
 
 
 def shape_problem(value: Any) -> str:
-    """What is wrong with the writer's answer as blocks (the skill's caps), else ''."""
+    """What is wrong with the writer's answer as blocks (the skill's caps), else ''.  `blocks: []` opts out cleanly."""
     blocks = value.get("blocks") if isinstance(value, dict) else None
+    if isinstance(blocks, list) and len(blocks) == 0:
+        return ""
     if not isinstance(blocks, list) or not 2 <= len(blocks) <= MAX_BLOCKS:
-        return f"blocks 要 2 到 {MAX_BLOCKS} 块"
+        return f"blocks 要 2 到 {MAX_BLOCKS} 块（或为空数组保留单块大字）"
     zones = [b.get("zone") if isinstance(b, dict) else None for b in blocks]
     if len(set(zones)) != len(zones):
         return "每块要用不同的位置"
     if sum(bool(b.get("punch")) for b in blocks if isinstance(b, dict)) != 1:
         return "要且只要一块 punch=true"
+    total_rows = 0
     for block in blocks:
         rows = block.get("rows") if isinstance(block, dict) else None
         if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_ROWS or any(
                 not isinstance(r, str) or not r.strip() or len(r) > MAX_CHARS for r in rows):
             return f"每块 1 到 {MAX_ROWS} 行，每行 1 到 {MAX_CHARS} 个字：{json.dumps(rows, ensure_ascii=False)}"
+        total_rows += len(rows)
+        for r in rows:
+            if r.count("（") != r.count("）") or r.count("(") != r.count(")"):
+                return f"括号未成对闭合：{r}"
+        if block.get("punch") and all(_is_bracket_note(r) for r in rows):
+            return "括号客观状态注记不能单独充当 punch=true 主块"
+    if total_rows > MAX_TOTAL_ROWS:
+        return f"全图总行数 {total_rows} 超过上限 {MAX_TOTAL_ROWS} 行"
     return ""
+
+
+def adopted_problem(blocks: Sequence[Mapping[str, Any]], lines: Sequence[str]) -> str:
+    """What differs between the blocks' words and the lines a later step adopted, else ''.  The cover image, `choose.json` and the package
+    manifest carry the lines of the picture shown (`shown_cover_lines`): they equal the adopted lines only when each block IS a line."""
+    shown = [" ".join(str(r).strip() for r in b["rows"]) for b in blocks]
+    if shown == [str(x) for x in lines]:
+        return ""
+    return f"块文字必须正是复审定下的封面字 {json.dumps(list(lines), ensure_ascii=False)}，一行一块、顺序不变、不增不删不改字；你写的是 {json.dumps(shown, ensure_ascii=False)}"
 
 
 def ungrounded(blocks: Sequence[Mapping[str, Any]], pool: str, names: Sequence[str]) -> list[str]:
@@ -147,6 +208,8 @@ def said_order(blocks: Sequence[dict[str, Any]], cues: Sequence[str], names: Seq
     known = [n for n in (norm(x) for x in names) if n]
 
     def moments(block: Mapping[str, Any]) -> list[int]:
+        if str(block.get("who") or "").strip() in {"观众", "弹幕", "水友", "网友"} or any(_is_bracket_note(str(r)) for r in block["rows"]):
+            return []
         for row in block["rows"]:
             text = norm(row)
             for want in [text, *(text[len(n):] for n in known if text.startswith(n) and len(text) > len(n))]:
@@ -236,9 +299,13 @@ def try_blocks(cv: Any, winner: Mapping[str, Any], cover_lines: Sequence[str], *
                subtitles: str, plain: str, cues: Sequence[str] = (), text_problems: Callable[[list[str]], list[str]], tag: str = "",
                run: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
                ask: Callable[..., tuple[Any, str]] | None = None,
-               thumb: Callable[[str], Mapping[str, Any]] | None = None) -> Outcome:
+               thumb: Callable[..., Mapping[str, Any]] | None = None,
+               fact_check: Callable[[list[str]], tuple[bool, str]] | None = None,
+               adopted: bool = False) -> Outcome:
     """Blocks on the chosen candidate `winner`, or the reason it stays as it is.  `subtitles`: the numbered final subtitles
-    for the prompt; `plain`: their words, the pool every row is looked up in; `cues`: the cues' texts in time order (the order the blocks were said in); `text_problems`: the checks the cover lines pass."""
+    for the prompt; `plain`: their words, the pool every row is looked up in; `cues`: the cues' texts in time order (the order the blocks were said in); `text_problems`: the checks the cover lines pass.
+    `adopted`: `cover_lines` are words a later step (the review) already adopted: the writer only lays them out, one block per line, in
+    that order, each block's rows joined by a space being the line itself (`adopted_problem`); it may not add, drop, reword or reorder."""
     ctx: Ctx = cv.ctx
     out = Outcome()
     cfg = rules("cover")
@@ -269,17 +336,40 @@ def try_blocks(cv: Any, winner: Mapping[str, Any], cover_lines: Sequence[str], *
     lines = " / ".join(f"{t}（{speakers[i] if i < len(speakers) and speakers[i] else HOST}）" for i, t in enumerate(cover_lines))
     guests = (f"画面里除了{HOST}还有 {len(capacity['guests'])} 位嘉宾（guest:0 起，按脸从左到右排序）。" if capacity["guests"]
               else f"画面里只有{HOST}，没有嘉宾，不要用 guest 位置。")
-    reasons = ""
+    reasons = ("\n复审已经定下封面字，只能照这些字排版：每行字各成一块，块的顺序和字都不许动（块里分行的话，各行用空格连起来就是原来那一行）。"
+               f"定下的封面字：{json.dumps(list(cover_lines), ensure_ascii=False)}\n" if adopted else "")
     for attempt in range(1, int(cfg.get("blocks_writes", 2)) + 1):
         prompt = _render("cover_blocks_write.md", title=title, lines=lines, guests=guests, capacity=capacity_text(capacity),
                          reasons=reasons, context=subtitles)
 
+        from .normalize import canon_text
+        allowed_who = {norm(n) for n in names if n} | {norm(HOST), norm(channel.text()["fans_name"]),
+                                                       "观众", "弹幕", "水友", "网友", "队友", ""}
+
+        def _canon_blocks(raw_blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            cleaned = []
+            for b in raw_blocks:
+                c_rows = [canon_text(str(r).strip())[0].strip() for r in b["rows"]]
+                cleaned.append({**b, "rows": c_rows})
+            return cleaned
+
         def problem(value: Any) -> str:
             if found := shape_problem(value):
                 return found
-            blocks = value["blocks"]
-            if lost := ungrounded(blocks, pool, names):
-                return "这些字在字幕、现行封面字和标题里找不到：" + "、".join(lost)
+            blocks = _canon_blocks(value["blocks"])
+            if not blocks:
+                return ""
+            if adopted and (found := adopted_problem(blocks, cover_lines)):
+                return found
+            for b in blocks:
+                who_n = norm(str(b.get("who") or ""))
+                if who_n and not any(who_n == k or (k and (who_n in k or k in who_n)) for k in allowed_who):
+                    return f"未知说话人「{b.get('who')}」（只填本场已知人物、{HOST}、观众/弹幕或留空）"
+                joined = "".join(b["rows"])
+                if "：" in joined or ":" in joined:
+                    prefix = norm(re.split(r"[：:]", joined, maxsplit=1)[0])
+                    if prefix and not any(prefix == k or (k and (prefix in k or k in prefix)) for k in allowed_who):
+                        return f"封面署名「{prefix}」不在本场已知人物或观众名单中"
             rows = [r for b in blocks for r in b["rows"]]
             return "；".join(text_problems(rows))
         answer, why = ask(ctx, f"cover-blocks-{attempt}", prompt, purpose="cover-blocks", cpa_calls=cv.calls, problem=problem,
@@ -289,12 +379,42 @@ def try_blocks(cv: Any, winner: Mapping[str, Any], cover_lines: Sequence[str], *
             out.reason = f"块文字第 {attempt} 次没有可用的回答：{why[:200]}"
             reasons = f"\n上一次的回答不能用：{why[:300]}\n请改正后重写。\n"
             continue
-        blocks = said_order(answer["blocks"], cues, names)
+        raw_ans_blocks = _canon_blocks(answer["blocks"])
+        if not raw_ans_blocks:
+            out.reason = "写手保留单句/双行极简大字版式，不拆多块"
+            break
+        blocks = raw_ans_blocks if adopted else said_order(raw_ans_blocks, cues, names)
+        shown_lines = [" ".join(b["rows"]) for b in blocks]
+        if lost := ungrounded(blocks, pool, names):
+            if fact_check is not None:
+                f_ok, f_why = fact_check(shown_lines)
+            elif ask is ask_json:
+                from .runner import StepOutcome
+                from . import title_acceptance
+                from .step6_title import title_judge
+                support = title_acceptance.support_of_receipt(title_acceptance.load_receipt(ctx.clip_dir).receipt, title)
+                f_verdict = title_judge(ctx, f"{cid}-fact-{attempt}", subtitles, title, shown_lines, cv.calls, writing=False,
+                                        exaggeration_support=support)
+                f_ok = not isinstance(f_verdict, StepOutcome) and (f_verdict.get("cover") or {}).get("overall") != "FAIL"
+                f_why = f_verdict.note if isinstance(f_verdict, StepOutcome) else "；".join((f_verdict.get("cover") or {}).get("fail_reasons") or ["事实核验未过"])
+            else:
+                f_ok, f_why = False, "未经事实判官核验的新增字句：" + "、".join(lost)
+            if not f_ok:
+                out.reason = f"多块文案事实核验未过：{f_why[:200]}"
+                reasons = f"\n上一版分块未通过事实红线核对：{f_why[:260]}\n请严格依据字幕事实重写，不编造、不张冠李戴。\n"
+                continue
+        def _call_thumb(target_cid: str) -> Mapping[str, Any]:
+            if not thumb:
+                return {}
+            try:
+                return thumb(target_cid, shown_lines)  # type: ignore[call-arg]
+            except TypeError:
+                return thumb(target_cid)
         result = run(f"render{attempt}", {**job, "op": "render", "blocks": blocks})
         out.result = result
         if result.get("status") == "RENDERED":
             out.image = str(ctx.clip_dir / f"cover/cand/{cid}.png")
-            verdict = thumb(cid) if thumb else {}
+            verdict = _call_thumb(cid)
             if verdict.get("status") == "FAIL" and (switch := switched_of(verdict)):
                 again = run(f"render{attempt}-glyph", {**job, "op": "render", "blocks": blocks, "glyph_fonts": switch, "id": f"{cid}-glyph"})
                 out.process.append(f"多块字：判官把 {'、'.join(switch)} 读成了别的字，实测画成同一个样子（{verdict.get('reason', '')[:120]}）："
@@ -303,7 +423,7 @@ def try_blocks(cv: Any, winner: Mapping[str, Any], cover_lines: Sequence[str], *
                     out.image, out.reason, out.result = "", f"{again.get('code')}：{str(again.get('message'))[:240]}", again
                     break
                 out.image, out.result, out.switched = str(ctx.clip_dir / f"cover/cand/{cid}-glyph.png"), again, switch
-                verdict = thumb(f"{cid}-glyph") if thumb else {}
+                verdict = _call_thumb(f"{cid}-glyph")
             out.verdict = dict(verdict)
             if verdict.get("status") == "FAIL":
                 out.image, out.reason = "", f"缩略图过不了：{verdict.get('reason', '')[:160]}"
@@ -314,7 +434,7 @@ def try_blocks(cv: Any, winner: Mapping[str, Any], cover_lines: Sequence[str], *
         if result.get("code") not in FIXABLE:
             break
         out.rewrote_for = str(result.get("code"))
-        shorter = ("没有一种排法能让每块都放到下限字号以上、又让笑点块是最大的一块：把每块写短，非笑点块的字数不要比笑点块多，"
+        shorter = ("没有一种排法能让每块都放到下限字号以上、又让笑点块是最大的一块：把超出位置容量的那块适当写短，"
                    if out.rewrote_for == "BLOCKS_NONE_QUALIFIED" else "把放不下的那块写短，")
         reasons = (f"\n上一版分块 {json.dumps(blocks, ensure_ascii=False)} 排不进这张图：{out.reason}\n"
                    f"请换一版：{shorter}或改放到容量够的位置，必要时合并成 2 块；仍然只用字幕里有的话。\n")
@@ -323,3 +443,31 @@ def try_blocks(cv: Any, winner: Mapping[str, Any], cover_lines: Sequence[str], *
         + (f"；{'；'.join(' / '.join(b['rows']) + '@' + b['zone'] for b in out.result['blocks'])}；笑点字 {out.result['punch_font_size']}px；脸：{'嘴和下巴放开（不压会让字变小）' if out.result['face_audit']['lower_ok'] else '整张脸都没压'}"
            if out.applied else ""))
     return out
+
+
+def shown_cover_lines(clip_dir: Path, fallback: Sequence[str]) -> list[str]:
+    """The lines of the picture that is the cover: the blocks' rows when the blocks picture is the one written as the cover (the record's
+    `cover` image is the blocks' image), else `fallback` (the candidate's lines).  A blocks record of an earlier picture (step 6's, after a
+    review drew the words again) says nothing about this cover."""
+    try:
+        choose = json.loads((clip_dir / 'cover/cand/choose.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        choose = {}
+    cb_doc = choose.get('cover_blocks') if isinstance(choose, dict) else None
+    if isinstance(cb_doc, dict) and cb_doc.get('applied') is True:
+        result = cb_doc.get('result') if isinstance(cb_doc.get('result'), dict) else {}
+        written = (choose.get('cover') or {}).get('image_sha256')
+        blks = result.get('blocks')
+        if isinstance(blks, list) and blks and (written is None or written == result.get('image_sha256')):
+            rows = [' '.join(str(r) for r in (b.get('rows') or []) if str(r).strip()) for b in blks if isinstance(b, dict)]
+            if rows := [r for r in rows if r]:
+                return rows
+    return [str(x) for x in fallback]
+
+
+def record_review_layout(choice: dict[str, Any], rendered: Mapping[str, Any]) -> None:
+    """`choose.json`'s `cover_blocks` after a review drew the cover: the blocks it drew, or "not applied" when it drew another layout."""
+    if rendered.get('layout') == 'blocks' and rendered.get('blocks_result'):
+        choice['cover_blocks'] = {'applied': True, 'reason': '', 'writes': 0, 'rewrote_for': '', 'result': rendered['blocks_result'], 'by': 'review'}
+    elif isinstance(choice.get('cover_blocks'), dict) and choice['cover_blocks'].get('applied'):
+        choice['cover_blocks'] = {**choice['cover_blocks'], 'applied': False, 'reason': '复审改字后画成现行版式，块文字不再是封面'}

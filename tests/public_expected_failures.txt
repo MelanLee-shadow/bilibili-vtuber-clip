@@ -3,25 +3,19 @@
 # One entry per line: <node id prefix> | <reason>
 tests/test_talk_quota_authority.py | the committed quota grants are one channel's operating record; the public asset is a template
 tests/manual_lane/test_title_verdicts.py | the owner's title verdicts are private review material; the public asset is empty
-tests/test_record_health_audit.py | the recording topology in this tree is a sanitised example without the private hosts and paths
 tests/test_recording_topology.py | the recording topology in this tree is a sanitised example without the private hosts and paths
 tests/test_recording_local_first_deployment.py | the installer of the private recording host is not part of this tree
 tests/manual_lane/test_wide_listen_level.py::test_ordinary_step3_ladder_windows_and_cache_keys_equal_base | compares against a commit of the private history
-tests/test_visible_subtitle_developer_markers.py::test_uploader_fixed_public_description_has_no_internal_markers | reads the upload tool, which is part of the publication chain
 tests/test_title_editorial_method.py::test_the_pinned_skill_commit_holds_the_text_the_projection_was_built_from | checks a pinned commit of the private skill repository
 tests/test_title_editorial_method.py::test_the_deployed_projection_matches_the_skill_source_it_was_built_from | compares the projection with the working copy of the private skill repository (not part of this tree), which moves ahead of the pin
 tests/manual_lane/test_prompts_and_witnesses.py::test_no_versioned_prompt_files_remain | pins an older list of prompt files (stale in the private repository as well)
-tests/manual_lane/test_pronoun_rule_authority.py::test_no_second_pronoun_rule_is_stated_in_lane_sources | the export's sanitised wording of one prompt trips the detector
-tests/manual_lane/test_task11_speaker_clusters.py::test_the_session_keyword_reaches_the_adjudicator_with_its_context_note_and_is_not_a_person | reads an example-channel asset whose wording the export rewrites
 tests/manual_lane/test_title_authority_guard.py::test_the_title_prompt_carries_the_skill_the_style_note_and_the_corpus_with_their_sha256 | pins wording of the title method that the export sanitises
 tests/manual_lane/test_title_authority_guard.py::test_the_review_prompt_carries_the_skills_title_rules_and_hash | pins wording of the title method that the export sanitises
-tests/manual_lane/test_owner_marks.py::test_the_default_channel_names_its_own_account | the channel owner's account id (owner_marks.json) is private; the public asset has none
 tests/manual_lane/test_compilation_steps.py::test_both_review_prompts_share_compilation_context_and_ordinary_bytes | pins the bytes of the review prompt, whose wording the export sanitises
 tests/manual_lane/test_references.py::test_changed_draft_re_looks_up_same_term_instead_of_reusing_prior_draft_result | reads a subtitle fixture of one channel's clip that is not part of this tree
 tests/manual_lane/test_references.py::test_removed_term_from_earlier_draft_does_not_return_on_cache_hit | reads a subtitle fixture of one channel's clip that is not part of this tree
 tests/manual_lane/test_task37_effort_tiers.py::test_every_registered_purpose_names_a_tier_and_says_why | the export replaces a rule source that quotes the channel's maintainer, so its requirement number is gone
 tests/manual_lane/test_task28_coach_rules.py::test_every_rule_section_names_its_coach_source | the export replaces a rule source that quotes the channel's maintainer, so the coach advice it names is gone
-tests/manual_lane/test_who_said_inputs.py::test_a_guest_with_a_channel_profile_has_her_persona_and_one_without_has_none | the guests' persona files are private; the public assets are empty
 tests/test_cover_layout_rotation.py::test_the_lane_stops_before_it_sends_a_renderer_older_than_the_table | names the private title-cover skill; this tree ships it under another name
 tests/manual_lane/test_title_frame_retitle.py::test_rerun_owner_verdict_overrides_an_older_owner_receipt | builds on a helper test module that reads private title verdicts and is not part of this tree
 tests/manual_lane/test_title_frame_retitle.py::test_rerun_keeps_reviewer_candidate_when_retitle_evidence_is_already_satisfied | builds on a helper test module that reads private title verdicts and is not part of this tree

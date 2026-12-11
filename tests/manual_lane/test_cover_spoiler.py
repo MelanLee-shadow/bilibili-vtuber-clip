@@ -1,4 +1,4 @@
-"""The cover text leaves the clip's ending to the clip (U608 行政 2010-06-07: the channel's request, hold for the cover text too).  Witness 926880: title
+"""The cover text leaves the clip's ending to the clip (U608 行政 the channel's request, hold for the cover text too).  Witness 926880: title
 「演绿茶约萱师傅？」, cover 「其实是拿下由菜！」; the review's de-spoiled cover was dropped, and a rewrite told only
 「字太多」 could give the ending away again."""
 from __future__ import annotations

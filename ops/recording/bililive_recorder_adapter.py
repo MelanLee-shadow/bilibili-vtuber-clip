@@ -128,7 +128,7 @@ SOURCE_DISPOSITION_REBIND_HASH_RESULT_SCHEMA_VERSION = (
 )
 CONNECTION_STUB_BOOTSTRAP_RECEIPT_SCHEMA_VERSION = "recording-connection-stub-bootstrap.v1"
 # A real 531 MiB CloudFS successor took more than 100 seconds to become fully
-# readable during the 2009-12-29 remount repair.  The read runs in an isolated
+# readable during the remount repair.  The read runs in an isolated
 # child, so keep the heartbeat responsive while giving a healthy cold-cache
 # read a realistic bounded window.
 SOURCE_DISPOSITION_REBIND_HASH_TIMEOUT_SECONDS = 300.0
@@ -5541,7 +5541,7 @@ def run_once(args: argparse.Namespace) -> int:
             recovery=recovery,
         )
         atomic_write_json(args.status_path, status, mode=0o644)
-        # 2010-05-15: waiting for the end of the stream left every segment of a
+        # waiting for the end of the stream left every segment of a
         # 2h20m stream on the local disk at once (free space 32.8G -> 9.1G after
         # the burst of remuxes and cloud copies). A segment the recorder has
         # already closed is handed over now, one per tick; everything the

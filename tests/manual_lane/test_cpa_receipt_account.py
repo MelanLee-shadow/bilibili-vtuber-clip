@@ -58,7 +58,7 @@ def test_every_text_call_carries_the_clips_salt_and_the_raw_segment_only_in_the_
 
 
 def test_salt_is_the_clip_directory_name_the_same_within_a_clip_and_different_between_clips(mode):
-    salts = [_ask(_receipt(), remote_dir=d)[1] for d in ("/w/2010-06-11/clip-a", "/w/2010-06-11/clip-a", "/w/2010-06-11/clip-b")]
+    salts = [_ask(_receipt(), remote_dir=d)[1] for d in ("/w/2026-12-07/clip-a", "/w/2026-12-07/clip-a", "/w/2026-12-07/clip-b")]
     values = [c[c.index("--route-salt") + 1] for c in salts]
     assert values == ["clip-a", "clip-a", "clip-b"]
 
@@ -157,10 +157,10 @@ def test_tag_is_written_on_error_rows_and_unknown_when_the_segment_is(tmp_path, 
 
 def test_a_receipt_from_the_real_client_reaches_the_cost_projection(tmp_path, monkeypatch):
     _env(monkeypatch, lambda _request, timeout: _reply(RAW))
-    cpa = tmp_path / "2010-06-11" / "clip" / "cpa"
+    cpa = tmp_path / "2026-12-07" / "clip" / "cpa"
     cpa.mkdir(parents=True)
     (cpa / "c-001.prompt.txt").write_text("test\n")
     assert cpa_text.main([str(cpa / "c-001.prompt.txt"), str(cpa / "c-001.out.json"), "--stream",
                           "--route-salt", "clip"]) == 0
-    row = cost_receipts._collect(tmp_path, {"2010-06-11/clip": ["c-001"]})["2010-06-11/clip"]["c-001"][0]
+    row = cost_receipts._collect(tmp_path, {"2026-12-07/clip": ["c-001"]})["2026-12-07/clip"]["c-001"][0]
     assert (row["route_tag"], row["reported_model"]) == (TAG, REPORTED) and "auth_index" not in row

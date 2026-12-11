@@ -1,6 +1,6 @@
 """What each published clip was, how it was chosen and packaged, and how it did (one private record per BV).
 
-the channel's request  The plan (admin, clip-performance-plan-20100517) asks per clip for: identity; the selection-time judgement
+the channel's request  The plan (admin, clip-performance-plan-20261117) asks per clip for: identity; the selection-time judgement
 (seven dimensions, the draws read from the *final subtitles*, collab / guests / owner mark, the day's other candidates);
 the packaging (title, cover words, tags, partition, intro, publish hour and weekday, hours from the stream's end to the
 upload); view / like / coin / favourite / danmaku / reply / share and the account's followers on day 1, 3, 7 and 30; and

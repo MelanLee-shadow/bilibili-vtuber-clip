@@ -9,7 +9,7 @@ SPEECH_WITHOUT_SUBTITLES  a finished clip must not carry a stretch of real speec
     first and after the last subtitle is not looked at (head and tail belong to the boundary step).  A trim (片中剪除的后继片,
     whose subtitles are imported and on which no ASR runs) inherits the clip it was cut from: that clip's dictation and
     decided stretches through the kept pieces (`inherited`).  No dictation to hold against: SPEECH_CHECK_INPUT_MISSING
-    stops the step, naming what is missing; the check is never skipped (2010-06-09: 15 trims had skipped it).
+    stops the step, naming what is missing; the check is never skipped (15 trims had skipped it).
 PUBLISHED_PACKAGE_PROTECTED  a package that is sealed (review_manifest.json) and was used online must not be deleted or
     overwritten: the publication evidence binds the package by path and hash.  Used online is: the package of the clip that is
     the published manuscript itself (its first publication), or - for a successor clip (`<cid>_r<N>`, `<cid>_trim`), whose package
@@ -102,7 +102,7 @@ OWNER_DECIDED_FILE = "subs/not_subtitled.json"      # in a push: [{start_s, end_
 
 def record_owner_decided(clip_dir: Path, decided: list[dict]) -> list[dict]:
     """A push the owner decided (`import-subtitles --decided-by owner`) that names lines he decided to leave without a
-    subtitle (OWNER_DECIDED_FILE, with his note as the reason: 系统音、效果音, owner 2010-05-24 U469): recorded as
+    subtitle (OWNER_DECIDED_FILE, with his note as the reason: 系统音、效果音, owner U469): recorded as
     `record_left_out` records them."""
     return record_left_out(clip_dir, decided, "频道主决定不出字幕")
 

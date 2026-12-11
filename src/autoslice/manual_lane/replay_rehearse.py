@@ -10,7 +10,7 @@ into a scratch directory the person names, and prints the three things the code 
 
 It lands nothing and writes nothing outside `--scratch` (every output is first asserted to lie in it); it opens no cookie file and calls no model.
 
-    python -m src.autoslice.manual_lane.replay_rescue rehearse --date 2010-06-09 --start 20:00 --scratch /a/new/empty/directory
+    python -m src.autoslice.manual_lane.replay_rescue rehearse --date --start 20:00 --scratch /a/new/empty/directory
 """
 
 from __future__ import annotations

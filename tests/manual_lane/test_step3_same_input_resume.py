@@ -1,5 +1,5 @@
-"""A subtitle agent's trace of the SAME input that a channel's refusal stopped is gone on from, not archived (2010-06-10 16:10:
-production clip semantictalk_026670_503810_12061530, runs a and b archived as `.stale-2`, run c went on).  The settled part of such
+"""A subtitle agent's trace of the SAME input that a channel's refusal stopped is gone on from, not archived (16:10:
+production clip semantictalk_426670_503810_12061530, runs a and b archived as `.stale-2`, run c went on).  The settled part of such
 a trace held a `words` lookup the attempt had answered with its error record ('invalid requested time range'); `resume` read every
 `words` result as a listing of word rows, so the record looked altered and the trace was put aside with what it had paid.  The
 archive is only for another input and for a refused call that paid for turned-down answers; a settled part `resume` does not

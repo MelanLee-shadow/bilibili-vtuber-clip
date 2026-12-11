@@ -54,7 +54,7 @@ def test_adjacent_measured_layout_remains_reachable_through_step6(tmp_path, monk
     prior = ctx.clip_dir.parent / "prior" / "title/candidates.json"
     prior.parent.mkdir(parents=True)
     prior.write_text(json.dumps({"cover_route": {
-        "method": "skill.candidates", "at": "2010-04-05T10:00:00Z", "recording_date": ctx.session["recording_date"],
+        "method": "skill.candidates", "at": "2026-10-24T10:00:00Z", "recording_date": ctx.session["recording_date"],
         "chosen": {"route": "screenshot", "template_id": "side-left", "cover_layout": {
             "template_id": "side-left", "actual_layout": {"text": "top", "rows": "lines"}}}}}), encoding="utf-8")
 

@@ -7,7 +7,7 @@ usage: guest_recording_audio.py --date YYYY-MM-DD --out-dir DIR --guest NAME [--
 For each guest without audio in DIR/index.json: one public search of 「<name> 录播」, newest first; a video counts when
 it was published within WINDOW_H hours of the broadcast day's start (04:00 Beijing, U429), lasts at least MIN_MINUTES,
 its title or uploader carries the guest's name (the name without its Latin tail counts: 礼墨Sumi's recordings are
-titled 【礼墨】), and a date written in its title is the broadcast day's (【2010.05.26-19:01】 is not 11-23's).  At most MAX_VIDEOS videos per guest; of each, the audio-only track of every part that long is saved
+titled 【礼墨】), and a date written in its title is the broadcast day's (【2026.11.24-19:01】 is not 11-23's).  At most MAX_VIDEOS videos per guest; of each, the audio-only track of every part that long is saved
 as DIR/<bvid>-<cid>.m4s (never the picture).  Whether a file really is the same session is not decided here: the
 arrival script finds the clip in it or reports NOT_FOUND.  A guest searched without result is searched again after
 RETRY_MINUTES (a recording group uploads hours after the stream).  Prints one line: GUEST_AUDIO <json of the index>.
@@ -50,7 +50,7 @@ def minutes(value: object) -> float:
 
 
 def title_dates(title: str) -> set[str]:
-    """The dates a title writes out, as YYYYMMDD (2010.05.24, 2010-05-24, 20100524)."""
+    """The dates a title writes out, as YYYYMMDD (2026.11.23,, 20261123)."""
     return {f"{y}{int(m):02d}{int(d):02d}" for y, m, d in re.findall(r"(20\d\d)[.\-/年]?(\d{1,2})[.\-/月]?(\d{1,2})", title)}
 
 

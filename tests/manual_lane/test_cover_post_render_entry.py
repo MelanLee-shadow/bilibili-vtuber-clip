@@ -2,7 +2,7 @@
 changed cover text chooses its layout again (70-cover; src/autoslice/manual_lane/cover_thumb.py post_render / write_cover,
 cover_blocks.py, step6_cover_round.rechoose_layout, review_cover._choose_and_check).
 
-2010-06-11 witnesses: W1 clip 426670 (the multi-block candidate was refused three readings out of three for 「“狗”被写成了“拘”」 while the
+witnesses: W1 clip 426670 (the multi-block candidate was refused three readings out of three for 「“狗”被写成了“拘”」 while the
 rendered string had 狗), W2 clip 676820 (an O and a 0 drawn as one rounded square under a green glyph check), W3 clip 426670 again (step 9
 changed the cover words and drew them on the old layout, never choosing it again)."""
 from __future__ import annotations
@@ -317,7 +317,7 @@ def test_the_step_6_candidate_check_reads_the_file_that_becomes_the_cover(monkey
     assert seen == [("screenshot", tmp_path / "cover/cand/screenshot.png", "e" * 64)]
 
 
-# ----- step 9 reviews the picture step 6 wrote (addendum 2010-06-11: 258250, 1060170, the first run of 426670 stopped at NOT_APPLIED) ----------
+# ----- step 9 reviews the picture step 6 wrote (addendum 258250, 1060170, the first run of 426670 stopped at NOT_APPLIED) ----------
 CLIP_PNG = b"\x89PNG the blocks picture step 6 wrote"
 
 

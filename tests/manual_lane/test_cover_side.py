@@ -1,6 +1,6 @@
 """A screenshot framed by the cover's composition template (assets/manual_lane/remote/cover_side.py).
 
-Owner 2010-05-22 and 2010-05-27: the covers of one stream were the same picture, one line top left and one line lower
+Owner and the covers of one stream were the same picture, one line top left and one line lower
 right, in one colour.  The screenshot route is framed by the template the run tries (a column or a close-up beside the
 words on a colour panel, the words on top, diagonal, a bottom banner); the panel takes the lane's background colours in
 turn, and a cover that repeats the covers before it ranks behind one that does not (it still passes the free stage
@@ -26,7 +26,7 @@ from src.autoslice.manual_lane.step6_cover import cover_layout_table
 COVER = {k: v for k, v in rules("cover").items() if not (k.startswith("_") or k.endswith("_source") or k == "source")}
 TABLE = json.loads(Path(REPO_TABLE).read_text(encoding="utf-8"))
 SKY = (100, 160, 225)
-FACE, HEAD_TOP = [800, 440, 1190, 690], 0          # the stream of 2010-05-22: her head touches the top of the frame
+FACE, HEAD_TOP = [800, 440, 1190, 690], 0          # the stream of her head touches the top of the frame
 ROWS = [{"text": "摄像头", "punch": False}, {"text": "认出kmx", "punch": False},
         {"text": "永远", "punch": True}, {"text": "看着你", "punch": True}]
 LAYOUTS = cover_layout_rotation.load_table(cover_layout_table())
@@ -122,7 +122,7 @@ class _Quiet:
 
 def test_five_covers_of_one_stream_take_five_compositions(tmp_path):
     """Five screenshot covers of one stream in a row, each in the template the selector gives it after the ones before:
-    five different compositions, never the same one twice in a row (owner 2010-05-27: every cover looked the same)."""
+    five different compositions, never the same one twice in a row (owner every cover looked the same)."""
     frame = tmp_path / "frame.png"
     Image.new("RGB", (1920, 1080), SKY).save(frame)
     facts = {"people": "solo", "lines": ["摄像头认出kmx", "永远看着你"], "column_rows": True, "route": "screenshot",
@@ -144,12 +144,12 @@ def test_the_tool_ships_the_module_and_the_judge_is_told_what_a_panel_is():
     from src.autoslice.manual_lane import step6_cover
     source6 = Path(step6_cover.__file__).read_text(encoding="utf-8")
     assert "cover_side.py" in source6
-    # 2010-05-22: a clip about the audience offers the fans' sticker to the emote route; that must not take the
+    # a clip about the audience offers the fans' sticker to the emote route; that must not take the
     # screenshot's column turn away (the emote collage keeps its own two lines)
     assert 'not plan.get("fans_emote") else None' not in source6
     judge = (Path(si.REMOTE_TOOLS).parent / "prompts" / "cover_judge.md").read_text(encoding="utf-8")
     assert "纯色渐变底板" not in judge
-    # 2010-05-22: the thumbnail reader took "the last line" for the punchline and failed a column whose punchline
+    # the thumbnail reader took "the last line" for the punchline and failed a column whose punchline
     # stood in two rows ("永远" / "看着你"), so a paid picture replaced the best free cover
     thumb = (Path(si.REMOTE_TOOLS).parent / "prompts" / "cover_thumb.md").read_text(encoding="utf-8")
     assert "最后一行" not in thumb and "拆成" in thumb
@@ -188,7 +188,7 @@ def test_a_cover_that_repeats_the_covers_before_it_ranks_behind_but_never_asks_f
     assert pick_free(_Cover([_row("emote", 15), _row("screenshot", 11)]), ["a", "b"], "id").chosen == "screenshot"
     # the screenshot repeats the covers before it: the sticker, which does not, is taken
     assert pick_free(_Cover([_row("emote", 12), _row("screenshot", 13, repeat=True)]), ["a", "b"], "id").chosen == "emote"
-    # 2010-05-27 review: the fresh one's thumbnail fails; the repeat passed and is free, so it is taken and no picture
+    # review: the fresh one's thumbnail fails; the repeat passed and is free, so it is taken and no picture
     # is generated (U138: 免费合格即选，都不合格才生 1 张; the repeat is recorded, not paid for)
     picked = pick_free(_Cover([_row("emote", 12), _row("screenshot", 13, repeat="构图样板 top-two 最近几张用过")],
                               failing={"emote"}), ["a", "b"], "id")
@@ -196,7 +196,7 @@ def test_a_cover_that_repeats_the_covers_before_it_ranks_behind_but_never_asks_f
 
 
 def test_a_revision_keeps_the_title_an_in_place_edit_gave_the_manuscript(tmp_path):
-    """2010-05-22: a cover revision carried the title the edit had just replaced, and the review rewrote it again."""
+    """a cover revision carried the title the edit had just replaced, and the review rewrote it again."""
     from src.autoslice.manual_lane import revise_run
     from src.autoslice.manual_lane.state import ClipState
 

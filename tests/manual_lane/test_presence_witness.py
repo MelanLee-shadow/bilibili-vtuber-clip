@@ -46,10 +46,10 @@ def witness_clip(tmp_path, monkeypatch):
     (ctx.clip_dir / "asr/bcut.srt").write_text(final, encoding="utf-8")
     (ctx.clip_dir / "subs/voices.json").write_text(json.dumps({**decision["heard"], "others": True}, ensure_ascii=False), encoding="utf-8")
     (ctx.clip_dir / "speaker/chunks-env.txt").write_text(session_voices.v8_env(ctx), encoding="utf-8")
-    ctx.session.update(recording_date="2010-06-10", participants=[["李豆沙", "小李", "豆沙"]])
-    cache = tmp_path / collab_guests.CACHE.format(date="2010-06-10")             # the day's record: no guest
+    ctx.session.update(recording_date="2026-12-06", participants=[["李豆沙", "小李", "豆沙"]])
+    cache = tmp_path / collab_guests.CACHE.format(date="2026-12-06")             # the day's record: no guest
     cache.parent.mkdir(parents=True)
-    cache.write_text(json.dumps({"date": "2010-06-10", "chat_guests": [], "guests": [], "dynamics": {"linked": {}}}), encoding="utf-8")
+    cache.write_text(json.dumps({"date": "2026-12-06", "chat_guests": [], "guests": [], "dynamics": {"linked": {}}}), encoding="utf-8")
     return ctx, cpa
 
 

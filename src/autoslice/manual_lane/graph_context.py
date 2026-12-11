@@ -4,6 +4,12 @@ The repository graph (accepted) and the news crawler's runtime candidates (sourc
 (news_event_graph.load_combined).  An entity is "named" when one of its spellings stands in the final subtitles; its
 one-hop background goes to the title prompt as accepted background and as unverified leads that help to understand a
 reference but never ground a title's assertion.  An unreadable graph never stops the step: repository graph, or none.
+
+`read` is also where the stream's own evidence names a game or work the subtitles never say (session_work: the room title,
+the screen-text column): the work is one more named entity of the clip, as a clue node when the graph does not know it, so
+every consumer of `read` sees its line and none has a lookup of its own.  The nodes the stream's evidence names are the ones
+`read` hands to `background` as `stream`: their own lines are not the crawler's and are rendered, by every consumer, under
+`STREAM_HEAD` (`GraphContext.block`, the tags reading), selected by `GraphContext.stream_lines` and by nothing else.
 """
 
 from __future__ import annotations
@@ -29,10 +35,12 @@ from src.autoslice.knowledge.knowledge_graph import (
     Source,
     load_graph,
 )
+from src.autoslice.knowledge import nickname_pick
 from src.autoslice.knowledge.combined_knowledge_graph import load_layers
 from src.autoslice.net.crawl_window import CrawlWindow
 
 from . import text_overlap
+from .config import participant_names
 from .lane_rules import rules
 from .layout import REPO_ROOT, layout
 
@@ -43,6 +51,9 @@ COMBINED, REPO_ONLY, NONE = "combined", "repo_only", "none"
 VERIFIED_HEAD = "已认可的圈内背景（来自频道知识图；只用来看懂指代和梗，标题里的事实仍以字幕为准）"
 CLUES_HEAD = ("未核实的线索（仅供理解：爬虫从网页收集、尚未核实，只能帮助理解，不得作为标题断言的依据，"
               "也不据此改字幕写法）")
+STREAM_HEAD = ("本场直播自己点名的名字（名字逐字写在这场直播的房间标题或画面文字栏里；有作品站页面时，名字取自该页面的标题；"
+               "这个节点还不在已认可的图里，所以不据此改字幕写法；名字照这里的写法，就是它本名的写法）")
+STREAM_SOURCE = "知识图（本场点名，未核实）"       # the subtitle references' own label for a clue about a name the stream wrote
 KIND = {"person": "人物", "group": "团体", "project": "企划", "event": "事件", "term": "词条", "work": "作品",
         "character": "角色", "game": "游戏", "community": "社群"}
 RELATION = {"member_of": "隶属于", "founded": "创立了", "participates_in": "参与了", "fan_name_of": "是粉丝名，属于",
@@ -52,13 +63,17 @@ CLUES_PER_ENTITY = 4             # candidate edge clues kept per entity, separat
 CLUES_PER_CLIP = 10              # candidate clue lines kept per clip, separate from accepted lines_per_clip
 
 
+def _section(head: str, rows: Sequence[str]) -> str:
+    return "\n".join([head, *(f"- {r}" for r in rows)]) if rows else ""
+
+
 class GraphRecord(TypedDict):
     status: str                      # combined, repo_only or none
     reason: str                      # why the graph is not whole or which lower-layer ids were shadowed ("" when clean)
     shadowed: NotRequired[list[str]] # lower-layer node/edge ids shadowed by a higher-authority layer
     mentioned: list[dict[str, str]]  # graph nodes with a spelling in the subtitles: id, status
     in_prompt: list[dict[str, str]]  # the nodes the prompt lines are about: id, status
-    lines: dict[str, int]            # verified / clues: lines in the prompt
+    lines: dict[str, int]            # verified / stream / clues: lines in the prompt
     skipped_search: list[str]        # unexplained references the graph covers, so no web search was made
 
 
@@ -70,6 +85,7 @@ class Line:
     newest: str                      # newest date the line carries ("" when none)
     text: str
     ids: tuple[str, ...]
+    stream: bool = False             # an unverified own line of a node the stream's own evidence named (STREAM_HEAD), not a crawler clue
 
 
 @dataclass(frozen=True, eq=False)
@@ -81,10 +97,21 @@ class GraphContext:
     lines: tuple[Line, ...] = ()
     shadowed: tuple[str, ...] = ()
 
+    def stream_lines(self) -> list[Line]:
+        """The lines about a node the stream's own evidence named (the room title, the screen-text column), whatever its kind,
+        which the graph does not accept: the one selector of what goes under `STREAM_HEAD`.  A crawler's candidate that no
+        evidence of the stream named is not in it."""
+        return [x for x in self.lines if x.stream]
+
+    def stream_block(self) -> str:
+        """The stream lines under `STREAM_HEAD` ("" when there are none): the one rendering of them, the title chain's block
+        and the tags reading both take it."""
+        return _section(STREAM_HEAD, [x.text for x in self.stream_lines()])
+
     def block(self) -> str:
-        parts = ((VERIFIED_HEAD, [x.text for x in self.lines if x.verified]),
-                 (CLUES_HEAD, [x.text for x in self.lines if not x.verified]))
-        return "\n\n".join("\n".join([head, *(f"- {r}" for r in rows)]) for head, rows in parts if rows)
+        parts = (_section(VERIFIED_HEAD, [x.text for x in self.lines if x.verified]), self.stream_block(),
+                 _section(CLUES_HEAD, [x.text for x in self.lines if not x.verified and not x.stream]))
+        return "\n\n".join(filter(None, parts))
 
     def covers(self, term: str) -> bool:
         """The graph knows this reference via accepted material and its accepted background is in the prompt."""
@@ -106,7 +133,8 @@ class GraphContext:
             status=self.status, reason=self.reason, shadowed=list(self.shadowed), skipped_search=list(skipped),
             mentioned=[{"id": n.id, "status": n.status} for n in self.mentioned],
             in_prompt=[{"id": i, "status": graph.nodes[i].status} for i in shown] if graph else [],
-            lines={"verified": sum(x.verified for x in self.lines), "clues": sum(not x.verified for x in self.lines)})
+            lines={"verified": sum(x.verified for x in self.lines), "stream": len(self.stream_lines()),
+                   "clues": sum(not x.verified and not x.stream for x in self.lines)})
 
 
 def _why(what: str, exc: Exception) -> str:
@@ -124,16 +152,26 @@ def _shadow_detail(ids: Sequence[str]) -> str:
 SHARED_ROOT = REPO_ROOT / "assets" / "manual_lane"   # circle-wide terms every channel reads (U430: 嗦面 is the genre's word)
 
 
-def load(ctx: Ctx) -> GraphContext:
-    """The shared circle terms and the channel's graph plus the runtime candidates fetched from the media host (no lines
-    yet); never raises."""
+def load_repo() -> GraphContext:
+    """The shared circle terms and the channel's repository graph alone (no runtime candidates, no host needed);
+    never raises."""
     try:
         repo_root = load_channel_profile(REPO_ROOT).asset_root
         load_graph(repo_root)                       # the channel's own graph must read on its own
         repo = load_layers([SHARED_ROOT, repo_root])
     except Exception as exc:  # noqa: BLE001 - the step is never blocked by the graph
         return GraphContext(NONE, _why("仓库图读不到", exc))
-    repo_shadow = _shadow_detail(repo.shadowed)
+    return GraphContext(REPO_ONLY, _shadow_detail(repo.shadowed), repo, shadowed=repo.shadowed)
+
+
+def load(ctx: Ctx) -> GraphContext:
+    """The shared circle terms and the channel's graph plus the runtime candidates fetched from the media host (no lines
+    yet); never raises."""
+    base = load_repo()
+    if base.graph is None:
+        return base
+    repo, repo_shadow = base.graph, base.reason
+    repo_root = load_channel_profile(REPO_ROOT).asset_root
     with tempfile.TemporaryDirectory(prefix="graph-context-") as tmp:
         try:
             for rel in (NODES_FILE, EDGES_FILE):
@@ -141,13 +179,13 @@ def load(ctx: Ctx) -> GraphContext:
         except Exception as exc:  # noqa: BLE001 - no runtime directory, or the host cannot be reached
             detail = _why("运行时候选图读不到", exc)
             return GraphContext(REPO_ONLY, f"{detail}；{repo_shadow}" if repo_shadow else detail,
-                                repo, shadowed=repo.shadowed)
+                                repo, shadowed=base.shadowed)
         try:
             combined = load_layers([SHARED_ROOT, repo_root, Path(tmp)])
         except Exception as exc:  # noqa: BLE001 - candidate files that do not parse or do not fit the repository graph
             detail = _why("运行时候选图损坏", exc)
             return GraphContext(REPO_ONLY, f"{detail}；{repo_shadow}" if repo_shadow else detail,
-                                repo, shadowed=repo.shadowed)
+                                repo, shadowed=base.shadowed)
         return GraphContext(COMBINED, _shadow_detail(combined.shadowed), combined, shadowed=combined.shadowed)
 
 
@@ -203,7 +241,7 @@ def _ranked(lines: list[Line]) -> list[Line]:
 
 def _when(valid: dict[str, str | None] | None, on: dt.date | None) -> str:
     """The item's time as news, said against the clip's day: an item over by then is said to be over, one not begun
-    is said to be ahead (owner 2010-05-16: a festival event is news only around its own weeks)."""
+    is said to be ahead (owner a festival event is news only around its own weeks)."""
     window = valid or {}
     start, end = window.get("from"), window.get("until")
     if not start and not end:
@@ -236,12 +274,25 @@ def _edge_line(graph: Graph, edge: Edge, hub: Node, other: Node, conn: int, on: 
     return Line(verified, False, conn, max(stamps), text, (hub.id, other.id))
 
 
-def background(graph: Graph, nodes: Sequence[Node], on: dt.date | None = None) -> GraphContext:
+def _own_line(graph: Graph, hub: Node, on: dt.date | None, *, stream: bool) -> Line | None:
+    """The entity's own line when it is a candidate: its summary, or for a node the stream named without one, its name; with the
+    source of what the graph holds of it."""
+    if hub.status != "candidate" or not (hub.summary or stream):
+        return None
+    text = f"{graph.name(hub.id, 'display')}（{KIND[hub.kind]}）" + (f"：{hub.summary}" if hub.summary else "") + _when(hub.valid, on)
+    return Line(False, True, 1, max((s.at or "" for s in hub.sources), default=""), text + (_clue(hub.sources) if hub.sources else ""),
+                (hub.id,), stream)
+
+
+def background(graph: Graph, nodes: Sequence[Node], on: dt.date | None = None, stream: Iterable[str] = ()) -> GraphContext:
     """One-hop background of the named entities (nodes linked by accepted alias_of are one entity), as ranked, capped
     lines.  Accepted lines are selected first under `neighbours_per_entity`/`lines_per_clip` exactly as on the
     repository graph alone; candidate clue lines follow under `CLUES_PER_ENTITY`/`CLUES_PER_CLIP` and never displace
     accepted lines or change `covers`.  With the clip's day `on`, items outside nine months back / six ahead are left
-    out and ended items are marked over."""
+    out and ended items are marked over.  `stream` are the ids of the nodes the stream's own evidence named: the own line
+    of such a candidate is a stream line (`GraphContext.stream_lines`), kept whatever the clue caps cut, and the clue edges
+    around it stay crawler clues."""
+    named_by_stream = frozenset(stream)
     cfg = rules("graph_context")
     around = CrawlWindow.around(on) if on is not None else None
     nodes = [n for n in nodes if _placed(n.valid, around)]
@@ -278,15 +329,15 @@ def background(graph: Graph, nodes: Sequence[Node], on: dt.date | None = None) -
         clue_found.append([by_edge[k] for k in sorted(by_edge)])
     clue_conn = Counter(i for found in clue_found for i in {o.id for _, _, o in found})
     clue_raw: list[Line] = []
+    stream_raw: list[Line] = []
     for group, links in zip(all_entities, clue_found, strict=True):
         for hub in (graph.nodes[i] for i in group):
-            if hub.summary and hub.status == "candidate":
-                text = f"{graph.name(hub.id, 'display')}（{KIND[hub.kind]}）：{hub.summary}{_when(hub.valid, on)}"
-                clue_raw.append(Line(False, True, 1, max(s.at or "" for s in hub.sources), text + _clue(hub.sources), group))
+            if (own := _own_line(graph, hub, on, stream=hub.id in named_by_stream)) is not None:
+                (stream_raw if own.stream else clue_raw).append(replace(own, ids=group))
         clue_raw.extend(_ranked([_edge_line(graph, e, hub, o, clue_conn[o.id], on)
                                  for e, hub, o in links])[:CLUES_PER_ENTITY])
     clue_lines = _ranked(clue_raw)[:CLUES_PER_CLIP]
-    return GraphContext(COMBINED, "", graph, tuple(nodes), tuple([*accepted_lines, *clue_lines]))
+    return GraphContext(COMBINED, "", graph, tuple(nodes), tuple([*accepted_lines, *_ranked(stream_raw), *clue_lines]))
 
 
 def clip_day(ctx: Ctx) -> dt.date | None:
@@ -298,22 +349,33 @@ def clip_day(ctx: Ctx) -> dt.date | None:
 def read(ctx: Ctx, texts: Iterable[str], chat: Iterable[str] = ()) -> GraphContext:
     """Load the graph, find the entities `texts` name and build their background (no lines when it cannot be read).
     `chat` (the clip's danmaku) brings in circle terms only: viewers name what they see (「嗦面」 when the host cries,
-    U430), while the people they name are not the clip's subject."""
+    U430), while the people they name are not the clip's subject.  The game or work the session's own evidence names
+    (session_work: room title, screen-text column) is one more named entity, whatever the subtitles say."""
+    from . import session_work
+
+    texts = list(texts)
     loaded = load(ctx)
     if loaded.graph is None:
         return loaded
-    named = mentions(loaded.graph, texts)
+    stream = session_work.of_stream(ctx, loaded.graph)
+    graph = stream.graph
+    named = mentions(graph, texts)
+    named += [p.node for p in nickname_pick.resolve(graph, [ln for t in texts for ln in t.splitlines()], participant_names(ctx.session))
+              if p.node is not None and p.node.id not in {n.id for n in named}]   # a shared nickname: the person this clip means
     seen = {n.id for n in named}
-    named += [n for n in mentions(loaded.graph, chat) if n.kind == "term" and n.id not in seen]
-    built = background(loaded.graph, named, clip_day(ctx))
-    return replace(loaded, mentioned=built.mentioned, lines=built.lines)
+    named += [n for n in mentions(graph, chat) if n.kind == "term" and n.id not in seen]
+    seen = {n.id for n in named}
+    named += [n for n in stream.nodes if n.id not in seen]
+    built = background(graph, named, clip_day(ctx), stream={n.id for n in stream.nodes})
+    reason = f"{loaded.reason}；{stream.why}" if loaded.reason and stream.why else loaded.reason or stream.why
+    return replace(loaded, graph=graph, reason=reason, mentioned=built.mentioned, lines=built.lines)
 
 
 def process_line(record: GraphRecord) -> str:
     """The one PROCESS line: how the graph was read, what it brought, what it saved from the web."""
     got = record["lines"]
     text = (f"知识图：{STATUS_TEXT[record['status']]}；本片提到 {len(record['mentioned'])} 个图中实体，"
-            f"进入提示 {got['verified']} 行已认可、{got['clues']} 行线索")
+            f"进入提示 {got['verified']} 行已认可、" + (f"{got['stream']} 行本场点名、" if got.get("stream") else "") + f"{got['clues']} 行线索")   # a record kept by an older run has no `stream`
     if record["skipped_search"]:
         text += "；图里已有而免于上网：" + "、".join(record["skipped_search"])
     return text + (f"（{record['reason']}）" if record["reason"] else "")

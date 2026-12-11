@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 
-CID = "auto_195805_021_307"
-GRANT_ID = "2009-12-23-recover-221-source-fact"
+CID = "auto_230114_221_307"
+GRANT_ID = "2026-08-09-recover-221-source-fact"
 OLD = "sha256:" + "1" * 64
 NEW = "sha256:" + "2" * 64
 
@@ -47,7 +47,7 @@ def _v6_grant(date: str) -> dict[str, object]:
         "candidate_ids": [CID],
         "user_authorization": {
             "quote": "继续，我连上网了",
-            "timestamp": "2009-12-29T20:17:34Z",
+            "timestamp": "2026-08-13T20:17:34Z",
         },
         "expires_at": "2099-08-14T04:00:00Z",
         "intent": "RECOVER_NAMED_SELECTED_SOURCE_FACT_REJECTION",
@@ -68,10 +68,10 @@ def _queue_row(**overrides: object) -> dict[str, object]:
 
 
 def test_v6_user_authorization_is_continue_not_speaker_truth() -> None:
-    grant = _v6_grant("2009-12-23")
+    grant = _v6_grant("2026-08-09")
 
     assert grant["user_authorization"] == {
         "quote": "继续，我连上网了",
-        "timestamp": "2009-12-29T20:17:34Z",
+        "timestamp": "2026-08-13T20:17:34Z",
     }
     assert "89221说话人这个是李豆沙" not in str(grant)

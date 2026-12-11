@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Sequence
 
@@ -62,3 +63,60 @@ def channel_hotwords(repo_root: Path) -> tuple[str, ...]:
     if HOTWORDS_ASSET_KEY not in profile.asset_files:
         return ()
     return read_hotwords_file(profile.asset_file(HOTWORDS_ASSET_KEY))
+
+
+MAX_HOTWORDS = 80
+_HAN_RE = re.compile(r"[\u4e00-\u9fff]")
+_LATIN_RE = re.compile(r"[A-Za-z]")
+_GLUED_RE = re.compile(r"[\u4e00-\u9fff]{2,}[A-Za-z]{2,}|[A-Za-z]{2,}[\u4e00-\u9fff]{2,}")
+
+
+def read_never_file(path: Path) -> frozenset[str]:
+    document = json.loads(path.read_text(encoding="utf-8"))
+    never = document.get("never") if isinstance(document, dict) else None
+    return frozenset(str(k) for k in never) if isinstance(never, dict) else frozenset()
+
+
+def channel_never(repo_root: Path) -> frozenset[str]:
+    """ phrases explicitly barred from MAI hot-word lists for the active channel."""
+    profile = load_channel_profile(repo_root)
+    if HOTWORDS_ASSET_KEY not in profile.asset_files:
+        return frozenset()
+    return read_never_file(profile.asset_file(HOTWORDS_ASSET_KEY))
+
+
+def valid_context_phrase(word: str, never: frozenset[str] | set[str] = frozenset()) -> bool:
+    """Same admission rules as tests/test_mai_hotwords.py: no underscores/digits, no glued CJK>=2+Latin>=2,
+    pure Latin >=4 letters, pure CJK >=2 chars, length <=16, and not in `never`."""
+    w = word.strip()
+    if not w or len(w) > 16 or w in never:
+        return False
+    if "_" in w or re.search(r"\d", w) or _GLUED_RE.search(w):
+        return False
+    has_han = bool(_HAN_RE.search(w))
+    has_lat = bool(_LATIN_RE.search(w))
+    if not has_han and len(re.sub(r"[^A-Za-z]", "", w)) < 4:
+        return False
+    if has_han and not has_lat and len(re.findall(r"[\u4e00-\u9fff]", w)) < 2:
+        return False
+    return True
+
+
+def merge_context_hotwords(base: Sequence[str], extra: Sequence[str], *,
+                           never: frozenset[str] | set[str] = frozenset()) -> tuple[str, ...]:
+    """Append validated session/danmaku/clip context hot words after `base`, deduplicated and capped at MAX_HOTWORDS."""
+    if not extra:
+        return tuple(base)
+    seen = {p.casefold() for p in base}
+    never_low = {n.casefold() for n in never}
+    out = list(base)
+    for raw in extra:
+        if len(out) >= MAX_HOTWORDS:
+            break
+        w = str(raw or "").strip()
+        if not w or w.casefold() in seen or w.casefold() in never_low:
+            continue
+        if valid_context_phrase(w, never):
+            seen.add(w.casefold())
+            out.append(w)
+    return tuple(out)

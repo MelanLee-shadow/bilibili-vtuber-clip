@@ -22,7 +22,7 @@ from ops.recording import recording_spool_mover as spool_module
 from ops.recording.cd2_status import CD2Error, CD2Status, GrpcWeb, UPLOAD, decode, request_bytes
 
 
-RELATIVE = f"2010-04-05/{identity.ROOM}_20100405-20-00-00.flv"
+RELATIVE = "2026-10-24/22966160_20261024-20-00-00.flv"
 
 
 class FakeCD2:
@@ -73,7 +73,7 @@ class FakeCD2:
 
     def refresh(self, path):
         self.refresh_calls.append(path)
-        relative = path.split(f"/{identity.ROOM}/", 1)[1]
+        relative = path.split("/22966160/", 1)[1]
         local_view = self.mount / path.lstrip("/")
         return {"id": "provider-id:" + path.split("/", 2)[1] + ":" + relative, "fullPathName": path,
                 "size": local_view.stat().st_size + (1 if self.mode == "size_mismatch" else 0),
@@ -83,7 +83,7 @@ class FakeCD2:
 @pytest.fixture
 def recording(tmp_path, monkeypatch):
     spool = tmp_path / "spool" / identity.ROOM
-    directory = spool / "2010-04-05"
+    directory = spool / "2026-10-24"
     directory.mkdir(parents=True)
     for name in identity.artifact_paths(RELATIVE):
         (spool / name).write_bytes(("sealed bytes for " + name).encode())
@@ -93,8 +93,8 @@ def recording(tmp_path, monkeypatch):
              "finalized": {RELATIVE: {"source_size": source.stat().st_size,
                                         "source_mtime_ns": source.stat().st_mtime_ns,
                                         "target_sha256": identity.sha256_file(source.with_suffix(".mp4")),
-                                        "target": f"/adapter/Videos/{identity.ROOM}/" + RELATIVE[:-4] + ".mp4",
-                                        "finalized_at": "2010-04-05T21:00:00Z"}},
+                                        "target": "/adapter/Videos/22966160/" + RELATIVE[:-4] + ".mp4",
+                                        "finalized_at": "2026-10-24T21:00:00Z"}},
              "source_dispositions": {}}
     state_path = tmp_path / "state" / "adapter-state.json"
     identity.atomic_json(state_path, state)
@@ -362,7 +362,7 @@ def test_complete_group_tombstones_sha_proof_and_actual_df(recording):
 def test_thirty_second_cd2_outage_keeps_recording_and_retries_with_bounded_backoff(recording):
     mover, client, state = recording
     client.outage_until = 30
-    live = mover.spool / "2010-04-05/22966160_20100405-20-30-00.flv"
+    live = mover.spool / "2026-10-24/22966160_20261024-20-30-00.flv"
     live.write_bytes(b"live")
     state["webhook_files"][str(live.relative_to(mover.spool))] = {"status": "OPEN"}
     identity.atomic_json(mover.state_path, state)
@@ -680,7 +680,7 @@ def test_disposition_bound_evidence_is_archived_but_kept_local(recording):
     mover, _, state = recording
     # The existing adapter validator remains the authority for this row. The
     # mover must never invalidate its physical evidence by deleting a successor.
-    state["source_dispositions"] = {"2010-04-05/22966160_20100405-19-59-59.flv": {
+    state["source_dispositions"] = {"2026-10-24/22966160_20261024-19-59-59.flv": {
         "session": {"successor_relative_path": RELATIVE}}}
     identity.atomic_json(mover.state_path, state)
     mover.tick()
@@ -805,7 +805,7 @@ def test_row_verified_before_backup_existed_gets_backup_then_evicts(recording):
     single = spool_module.Mover(spool=mover.spool, archive_root=mover.archive_root,
                                 state_path=mover.state_path, archive_path=mover.archive_path,
                                 client=client, observations=mover.observations, mount=mover.mount)
-    state["source_dispositions"] = {"2010-04-05/22966160_20100405-19-59-59.flv": {
+    state["source_dispositions"] = {"2026-10-24/22966160_20261024-19-59-59.flv": {
         "session": {"successor_relative_path": RELATIVE}}}
     identity.atomic_json(mover.state_path, state)
     single.tick(now=0)  # the deployed 115-only mover: verified, kept as evidence
@@ -824,7 +824,7 @@ def test_row_verified_before_backup_existed_gets_backup_then_evicts(recording):
 
 def test_retained_evidence_is_not_reread_once_both_copies_are_proven(recording):
     mover, client, state = recording
-    state["source_dispositions"] = {"2010-04-05/22966160_20100405-19-59-59.flv": {
+    state["source_dispositions"] = {"2026-10-24/22966160_20261024-19-59-59.flv": {
         "session": {"successor_relative_path": RELATIVE}}}
     identity.atomic_json(mover.state_path, state)
     mover.tick(now=0)
@@ -845,6 +845,16 @@ def test_retained_evidence_is_not_reread_once_both_copies_are_proven(recording):
     identity.atomic_json(mover.state_path, state)
     mover.tick(now=20)
     assert all(not (mover.spool / name).exists() for name in identity.artifact_paths(RELATIVE))
+
+
+def test_a_pass_over_a_settled_segment_rewrites_the_ledger_once_not_once_per_segment(recording):
+    mover, _client, _state = recording
+    mover.tick(now=0)
+    assert all(not (mover.spool / name).exists() for name in identity.artifact_paths(RELATIVE))
+    saves, real = [], mover.save
+    mover.save = lambda: saves.append(1) or real()
+    mover.tick(now=5)
+    assert saves == [1]                 # the heartbeat only: the settled row has nothing to write
 
 
 def _lane(mover, tmp_path, copied, source="spool"):
@@ -891,7 +901,7 @@ def test_the_lane_guard_yields_to_a_lane_day_from_another_source(recording, tmp_
 def test_the_lane_guard_yields_to_a_day_the_lane_does_not_copy(recording, tmp_path):
     mover, client, state = recording
     mover.lane_root = tmp_path / "lane"          # older than the days the copy looks at: no day directory
-    for newer in ("2010-04-06", "2010-04-07"):
+    for newer in ("2026-10-25", "2026-10-26"):
         (mover.spool / newer).mkdir()
     mover.tick(now=0)
     assert all(not (mover.spool / name).exists() for name in identity.artifact_paths(RELATIVE))
@@ -1026,7 +1036,7 @@ def test_evict_refuses_a_file_outside_the_segment(recording):
     mover.tick(now=0)
     row = mover.archive["segments"][RELATIVE]
     with pytest.raises(identity.ArchiveError, match="outside the segment"):
-        mover.evict(RELATIVE, row, ["2010-04-05/22966160_20100405-21-00-00.mp4"])
+        mover.evict(RELATIVE, row, ["2026-10-24/22966160_20261024-21-00-00.mp4"])
 
 
 def test_nothing_leaves_while_115_lacks_any_file_of_the_segment(recording):
@@ -1066,7 +1076,7 @@ def test_a_file_that_already_left_must_not_reappear_while_the_rest_waits(recordi
     assert (mover.spool / RELATIVE).exists() and (mover.spool / mp4).read_bytes() == b"came back"
 
 
-STUB = "2010-04-05/22966160_20100405-19-59-57.flv"
+STUB = "2026-10-24/22966160_20261024-19-59-57.flv"
 
 
 def _with_piece_before(mover, state, **evidence):
@@ -1077,7 +1087,7 @@ def _with_piece_before(mover, state, **evidence):
 
 
 def test_a_piece_stays_until_the_one_before_it_is_settled(recording):
-    """2010-05-16, 2010-05-22: the first piece left before the stream ended; its stub could never be classified."""
+    """, the first piece left before the stream ended; its stub could never be classified."""
     mover, client, state = recording
     _with_piece_before(mover, state)
     mover.tick(now=0)
@@ -1105,7 +1115,7 @@ def test_a_settled_or_unrelated_piece_before_does_not_hold_the_next_one(recordin
     mover, client, state = recording
     _with_piece_before(mover, state)
     if settled == "finalized":
-        state["finalized"][STUB] = {"finalized_at": "2010-04-05T20:00:00Z"}
+        state["finalized"][STUB] = {"finalized_at": "2026-10-24T20:00:00Z"}
     elif settled == "other_session":
         state["webhook_files"][STUB]["session_id"] = "another"
     else:
@@ -1116,7 +1126,7 @@ def test_a_settled_or_unrelated_piece_before_does_not_hold_the_next_one(recordin
 
 
 def test_a_piece_that_left_before_the_one_before_it_was_settled_comes_back(recording):
-    """The two stubs of 2010-05-16 and 2010-05-22: their successors were gone, so they could never be classified."""
+    """The two stubs of and their successors were gone, so they could never be classified."""
     mover, client, state = recording
     names = identity.artifact_paths(RELATIVE)
     originals = {name: (mover.spool / name).read_bytes() for name in names}
@@ -1133,7 +1143,7 @@ def test_a_piece_that_left_before_the_one_before_it_was_settled_comes_back(recor
         assert item["local_fingerprint"] == identity.fingerprint(path)
     assert row["brought_back_for"] == STUB and row["waiting_for"] == STUB and "error" not in row
     assert sum(event["event"] == "LOCAL_BROUGHT_BACK" for event in _events(mover)) == len(names)
-    assert not list((mover.spool / "2010-04-05").glob(".*.back"))
+    assert not list((mover.spool / "2026-10-24").glob(".*.back"))
     # Settled: the piece leaves again, the ordinary way.
     state["source_dispositions"][STUB] = {"status": "IGNORED_CONNECTION_STUB"}
     identity.atomic_json(mover.state_path, state)
@@ -1151,7 +1161,7 @@ def test_a_piece_is_not_brought_back_from_a_copy_that_differs_or_without_room(re
     cloud.write_bytes(b"x" * len(sealed))                  # same size, other bytes
     mover.tick(now=10)
     assert row["reason"] == "the archived copy differs from the sealed SHA; nothing brought back"
-    assert not (mover.spool / RELATIVE).exists() and not list((mover.spool / "2010-04-05").glob(".*.back"))
+    assert not (mover.spool / RELATIVE).exists() and not list((mover.spool / "2026-10-24").glob(".*.back"))
     cloud.write_bytes(sealed)
     monkeypatch.setattr(spool_module, "capacity", lambda path: {"available_bytes": 8 * 1024**3, "total_bytes": 146 * 1024**3})
     mover.tick(now=1000)
@@ -1159,7 +1169,7 @@ def test_a_piece_is_not_brought_back_from_a_copy_that_differs_or_without_room(re
     assert not (mover.spool / RELATIVE).exists()
 
 
-# --- one copy on the host: the lane gets a hard link to the sealed bytes (2010-06-10) ---------------------------------
+# --- one copy on the host: the lane gets a hard link to the sealed bytes  ---------------------------------
 
 LANE_CLIP_NAMES = (RELATIVE, RELATIVE[:-4] + ".xml")
 
@@ -1183,7 +1193,7 @@ def test_the_lane_gets_a_link_not_a_second_copy_while_the_segment_is_on_the_host
         assert item["lane_linked"] is True
         assert identity.local_placement_matches(mover.spool / name, item)       # fingerprint re-based with the link
         assert (lane / name).read_bytes() == (mover.spool / name).read_bytes()
-    assert not list((lane / "2010-04-05").glob(".*.lanelink"))
+    assert not list((lane / "2026-10-24").glob(".*.lanelink"))
     assert mover.events.read_text(encoding="utf-8").count('"LANE_LINKED"') == len(LANE_CLIP_NAMES)
     before = mover.events.read_text(encoding="utf-8")
     mover.tick(now=100)                                                         # nothing more to do, nothing redone
@@ -1222,7 +1232,7 @@ def test_a_whole_copy_the_lane_already_holds_becomes_the_link_and_is_hashed_once
         assert (lane / name).stat().st_nlink == 2
     assert [event for event in _events(mover) if event["event"] == "LANE_LINKED"
             and event["replaced_copy"]]
-    assert not list((lane / "2010-04-05").glob(".*.lanelink"))
+    assert not list((lane / "2026-10-24").glob(".*.lanelink"))
 
 
 def test_a_lane_copy_that_differs_is_not_replaced_and_not_rehashed_every_pass(recording, tmp_path, monkeypatch):
@@ -1289,7 +1299,7 @@ def test_a_crash_between_link_and_rebase_is_finished_by_the_next_pass(recording,
     mover, client, state = recording
     lane = _lane(mover, tmp_path, [])
     name = LANE_CLIP_NAMES[0]
-    leftover = lane / "2010-04-05" / ("." + Path(name).name + ".lanelink")
+    leftover = lane / "2026-10-24" / ("." + Path(name).name + ".lanelink")
     mover.prepare(state, RELATIVE)                                # sealed and recorded, then the process died:
     os.link(mover.spool / name, leftover)                         # link() done, row not re-based, no rename
     _stuck_123(mover, client)
@@ -1317,7 +1327,7 @@ def test_the_lane_dropping_its_name_does_not_strand_the_upload(recording, tmp_pa
     assert all((lane / name).is_file() for name in LANE_CLIP_NAMES)               # the file went back over by rename
 
 
-# --- the host's copy leaves on 115 and the lane alone; 123 is made from 115 later (2010-06-10) -----------------------
+# --- the host's copy leaves on 115 and the lane alone; 123 is made from 115 later  -----------------------
 
 def _window(mover, *, hours=1.0):
     """123's provider refuses uploads for ``hours`` (the archive's provider_refusal ledger, as provider_refusal writes it)."""
@@ -1485,7 +1495,7 @@ def test_the_host_keeps_a_file_the_lane_has_not_taken_yet(recording, tmp_path):
     assert all((mover.spool / name).exists() for name in identity.artifact_paths(RELATIVE))
     assert "has not taken this day" in row["reason"]
     assert not any("backup_123" in item for item in row["files"].values())
-    (mover.lane_root / "2010-04-05").mkdir(parents=True)                           # the lane claims the day
+    (mover.lane_root / "2026-10-24").mkdir(parents=True)                           # the lane claims the day
     mover.tick(now=1000)
     assert all(not (mover.spool / name).exists() for name in identity.artifact_paths(RELATIVE))
     assert all((mover.lane_root / name).is_file() for name in LANE_CLIP_NAMES)
@@ -1569,9 +1579,9 @@ def test_123_is_never_made_from_a_115_original_that_differs_from_the_sealed_byte
 def _rescued(tmp_path, *, video=True, lie=False):
     """A rescued recording landed in the lane's direct directory: video, danmaku and a provenance that names their SHA-256."""
     root = tmp_path / "direct" / identity.ROOM
-    day = root / "2010-06-09"
+    day = root / "2026-12-05"
     day.mkdir(parents=True)
-    stem = f"{identity.ROOM}_20100609-21-00-00"
+    stem = f"{identity.ROOM}_20261205-21-00-00"
     (day / f"{stem}.xml").write_bytes(b"<i>danmaku</i>")
     if video:
         (day / f"{stem}.flv").write_bytes(b"rescued bytes " * 1000)
@@ -1580,7 +1590,7 @@ def _rescued(tmp_path, *, video=True, lie=False):
     if lie:
         doc["flv_sha256"] = "f" * 64
     (day / f"{stem}.replay-provenance.json").write_text(json.dumps(doc))
-    return root, f"2010-06-09/{stem}.flv"
+    return root, f"2026-12-05/{stem}.flv"
 
 
 def test_a_rescued_recording_is_archived_to_115_and_123_with_its_provenance_and_the_mover_never_removes_the_local_copy(recording, tmp_path):
@@ -1596,7 +1606,7 @@ def test_a_rescued_recording_is_archived_to_115_and_123_with_its_provenance_and_
             assert (archive / identity.ROOM / name).read_bytes() == (root / name).read_bytes()        # the same name, the same bytes, on both drives
         assert (root / name).exists()                                                                   # the lane lets go, on its own proof
     saved = identity.read_json(mover.archive_path)
-    assert saved["rescued"][relative]["phase"] == "verified" and "2010-04-05/22966160_20100405-20-00-00.flv" in saved["segments"]
+    assert saved["rescued"][relative]["phase"] == "verified" and "2026-10-24/22966160_20261024-20-00-00.flv" in saved["segments"]
     receipt = identity.read_json(root / (relative[:-4] + identity.RECEIPT_SUFFIX))         # the mover's verdict, for the lane that owns the copy
     assert receipt["schema"] == identity.RECEIPT_SCHEMA and sorted(receipt["files"]) == sorted(names)
     assert all(receipt["files"][n]["size"] == (root / n).stat().st_size for n in names)
@@ -1616,7 +1626,7 @@ def test_a_rescued_recording_and_a_sealed_one_are_released_by_the_same_function_
         return real(self, name, item, whole)
     monkeypatch.setattr(spool_module.Mover, "may_leave", spy)
     mover.tick()
-    assert relative in seen and "2010-04-05/22966160_20100405-20-00-00.flv" in seen
+    assert relative in seen and "2026-10-24/22966160_20261024-20-00-00.flv" in seen
     assert (root / (relative[:-4] + identity.RECEIPT_SUFFIX)).is_file()
 
 
@@ -1636,7 +1646,7 @@ def test_a_landing_that_is_not_finished_or_does_not_match_its_provenance_is_not_
     mover.rescue_root = root
     mover.tick()
     assert mover.archive.get("rescued", {}).get(relative, {}).get("phase") != "verified"
-    assert not list((mover.archive_root / identity.ROOM / "2010-06-09").glob("*")) if (mover.archive_root / identity.ROOM / "2010-06-09").exists() else True
+    assert not list((mover.archive_root / identity.ROOM / "2026-12-05").glob("*")) if (mover.archive_root / identity.ROOM / "2026-12-05").exists() else True
 
 
 def test_the_recordings_own_pass_goes_on_when_a_rescued_one_cannot_be_archived(recording, tmp_path, monkeypatch):
@@ -1651,7 +1661,7 @@ def test_the_recordings_own_pass_goes_on_when_a_rescued_one_cannot_be_archived(r
         return real(self, name, item, *args, **kwargs)
     monkeypatch.setattr(spool_module.Mover, "copy_file", copy_file)
     mover.tick()
-    assert mover.archive["segments"]["2010-04-05/22966160_20100405-20-00-00.flv"]["phase"] == "verified"        # the recording's own pass
+    assert mover.archive["segments"]["2026-10-24/22966160_20261024-20-00-00.flv"]["phase"] == "verified"        # the recording's own pass
     row = mover.archive["rescued"][relative]
     assert row["phase"] != "verified" and row["error"] == "RuntimeError" and row["next_attempt_epoch"] > 0     # retried later, with a backoff
 
@@ -1663,7 +1673,7 @@ def test_a_host_install_without_the_rescued_archive_sibling_still_moves_the_reco
     root, relative = _rescued(tmp_path)
     mover.rescue_root = root
     mover.tick()
-    assert mover.archive["segments"]["2010-04-05/22966160_20100405-20-00-00.flv"]["phase"] == "verified" and "rescued" not in mover.archive
+    assert mover.archive["segments"]["2026-10-24/22966160_20261024-20-00-00.flv"]["phase"] == "verified" and "rescued" not in mover.archive
 
 
 # ===== a rescued row is handled like a sealed one in every pass: prepared again after a failed preparation, backed off from the end of the work =====

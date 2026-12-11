@@ -19,7 +19,7 @@ def put(path, *, age=10, content=b"media"):
 
 
 def state(base, cid, status, **fields):
-    put(base / "state/2010-03-08.json", content=json.dumps({
+    put(base / "state/2026-10-01.json", content=json.dumps({
         "picks": [{"candidate_id": cid, "status": status, **fields}],
     }).encode())
 
@@ -67,7 +67,7 @@ def test_pressure_retention_is_run_wide(tmp_path):
 
 
 def test_terminal_discard_respects_recent_and_open_file(tmp_path):
-    media = put(tmp_path / "out/2010-03-08/c1/clip.mp4", age=2)
+    media = put(tmp_path / "out/2026-10-01/c1/clip.mp4", age=2)
     state(tmp_path, "c1", "candidate_rejected")
     assert paths(plan(tmp_path)) == {str(media)}
     live = gc.Activity(paths={media})
@@ -81,23 +81,23 @@ def test_stale_run_running_note_is_not_a_permanent_protection(tmp_path):
     put(media.parent / "STATE.json", content=b'{"status":"running"}')
     assert paths(plan(tmp_path)) == {str(media)}
     state(tmp_path, "c1", "processing")
-    active = put(tmp_path / "out/2010-03-08/c1/clip.mp4")
+    active = put(tmp_path / "out/2026-10-01/c1/clip.mp4")
     assert str(active) not in paths(plan(tmp_path))
 
 
 def test_same_candidate_id_on_two_dates_keeps_current_date(tmp_path):
     state(tmp_path, "c1", "candidate_rejected")
-    rejected = put(tmp_path / "out/2010-03-08/c1/clip.mp4")
-    put(tmp_path / "state/2010-03-09.json", content=json.dumps({
+    rejected = put(tmp_path / "out/2026-10-01/c1/clip.mp4")
+    put(tmp_path / "state/2026-10-02.json", content=json.dumps({
         "picks": [{"candidate_id": "c1", "status": "processing"}],
     }).encode())
-    current = put(tmp_path / "out/2010-03-09/c1/clip.mp4")
+    current = put(tmp_path / "out/2026-10-02/c1/clip.mp4")
     assert paths(plan(tmp_path)) == {str(rejected)}
     assert str(current) not in paths(plan(tmp_path))
 
 
 def test_terminal_hook_scans_only_structurally_owned_runs(tmp_path, monkeypatch):
-    chosen = put(tmp_path / "out/2010-03-08/c1/clip.mp4")
+    chosen = put(tmp_path / "out/2026-10-01/c1/clip.mp4")
     unrelated = put(tmp_path / "private-runs/unrelated/clip.mp4")
     state(tmp_path, "c1", "candidate_rejected")
     original = gc.walk_entries
@@ -111,11 +111,11 @@ def test_terminal_hook_scans_only_structurally_owned_runs(tmp_path, monkeypatch)
 
 
 def test_published_final_clock_and_verification(tmp_path):
-    video = put(tmp_path / "repo/lidousha/2010-03-08/title__c1.mp4", age=3)
-    mid = put(tmp_path / "out/2010-03-08/c1/padded.mp4", age=3)
+    video = put(tmp_path / "repo/lidousha/2026-10-01/title__c1.mp4", age=3)
+    mid = put(tmp_path / "out/2026-10-01/c1/padded.mp4", age=3)
     # The run that published holds its authority; only that run is concluded.
-    manifest = tmp_path / "out/2010-03-08/c1/c1.upload_manifest.json"
-    authority = put(tmp_path / "out/2010-03-08/c1/c1.publication_reconciliation.json", content=json.dumps(
+    manifest = tmp_path / "out/2026-10-01/c1/c1.upload_manifest.json"
+    authority = put(tmp_path / "out/2026-10-01/c1/c1.publication_reconciliation.json", content=json.dumps(
         {"status": "VERIFIED_PUBLIC", "evidence": {"manifest": {"path": str(manifest)}}}).encode())
     proof = {"candidate_id": "c1", "bvid": "BV123", "status": "VERIFIED_PUBLIC",
              "schema_version": "publication-reconciliation.v1",
@@ -142,10 +142,10 @@ def test_published_final_clock_and_verification(tmp_path):
 
 
 @pytest.mark.parametrize("shape", ["evidence", "manifest"])  # first-publication receipt / same-BV repair receipt
-@pytest.mark.parametrize("where", ["out/2010-03-08/c1", "state/publication-authority"])
+@pytest.mark.parametrize("where", ["out/2026-10-01/c1", "state/publication-authority"])
 def test_publishing_run_follows_receipt_content_not_its_location(tmp_path, shape, where):
-    mid = put(tmp_path / "out/2010-03-08/c1/padded.mp4", age=3)
-    bound = {"path": str(tmp_path / "out/2010-03-08/c1/c1.upload_manifest.json")}
+    mid = put(tmp_path / "out/2026-10-01/c1/padded.mp4", age=3)
+    bound = {"path": str(tmp_path / "out/2026-10-01/c1/c1.upload_manifest.json")}
     body = {"evidence": {"manifest": bound}} if shape == "evidence" else {"manifest": bound}
     authority = put(tmp_path / where / "c1.publication_reconciliation.json", content=json.dumps(body).encode())
     state(tmp_path, "c1", "published", bvid="BV123", publication_reconciliation={
@@ -168,7 +168,7 @@ def test_prepared_extensionless_media_and_text_roles(tmp_path):
 
 def test_recordings_explicit_preserve_and_symlink_are_excluded(tmp_path):
     root = tmp_path / "reports/old"
-    recording = put(root / "22966160_20100308-12-00-00.mp4")
+    recording = put(root / "22966160_20261001-12-00-00.mp4")
     keep = put(root / "keep.mp4")
     media = put(root / "raw.f32le")
     (root / "link.mp4").symlink_to(recording)
@@ -274,7 +274,7 @@ def test_apply_hardlinks_refuses_content_change_during_unlink(tmp_path, monkeypa
 
 
 # The GC reads every process's descriptors and runs as root; another user cannot read /proc/1/fd (the CI host's
-# test user, 2010-05-22) and the check then has nothing to stand on.
+# test user,) and the check then has nothing to stand on.
 @pytest.mark.skipif(not Path("/proc/locks").exists() or not os.access("/proc/1/fd", os.R_OK),
                     reason="Linux live descriptors, readable for every process (root)")
 def test_actual_open_descriptor_and_runner_flock(tmp_path):
@@ -445,8 +445,8 @@ def raw_lease(base, media, *, until="2099-01-01T00:00:00Z", lease_id="input"):
 
 
 @pytest.mark.parametrize("relative", [
-    "out/2010-03-22/auto_173950_07_259/source.mp4",
-    "private-runs/reaction-nanaliya-20100403/manual/out-r3/final.mp4",
+    "out/2026-10-11/auto_195637_47_259/source.mp4",
+    "private-runs/reaction-nanaliya-20261023/manual/out-r3/final.mp4",
 ])
 def test_bound_old_idle_media_lease_protects_and_expiry_releases(tmp_path, relative):
     media = put(tmp_path / relative)
@@ -464,9 +464,9 @@ def test_bound_old_idle_media_lease_protects_and_expiry_releases(tmp_path, relat
 
 
 def test_lease_directory_covers_descendants_but_file_does_not_cover_siblings(tmp_path):
-    first = put(tmp_path / "out/2010-03-08/c1/input.mp4")
+    first = put(tmp_path / "out/2026-10-01/c1/input.mp4")
     second = put(first.parent / "other.wav")
-    unrelated = put(tmp_path / "out/2010-03-08/c10/idle.mp4")
+    unrelated = put(tmp_path / "out/2026-10-01/c10/idle.mp4")
     raw_lease(tmp_path, first)
     assert paths(plan(tmp_path)) == {str(second), str(unrelated)}
     raw_lease(tmp_path, first.parent)
@@ -516,8 +516,8 @@ def test_lease_added_after_preflight_is_rechecked_before_unlink(tmp_path, monkey
 
 def test_lease_does_not_change_disabled_recording_recent_and_lock_controls(tmp_path):
     put(tmp_path / "DISABLED", age=0)
-    idle = put(tmp_path / "out/2010-03-08/c1/idle.mp4")
-    recording = put(idle.parent / "22966160_20100308-12-00-00.mp4")
+    idle = put(tmp_path / "out/2026-10-01/c1/idle.mp4")
+    recording = put(idle.parent / "22966160_20261001-12-00-00.mp4")
     recent = put(tmp_path / "private-runs/recent/clip.mp4", age=.5)
     assert paths(plan(tmp_path)) == {str(idle)}
     locked = gc.collect(tmp_path, home=tmp_path / "absent", free_bytes=30 * gc.GIB,
@@ -587,8 +587,8 @@ def test_directory_holding_a_profile_path_is_never_collected(tmp_path, where):
     """A channel's work/recordings root (or frozen dependency) inside a collectable root stays whole."""
     base, home = tmp_path / "base", tmp_path / "home"
     base.mkdir()
-    root = home / "vtuber-goldfish" if where == "old-clone" else base / "out/2010-03-08/run"
-    media = put(root / "work/2010-03-08/clip.mp4")
+    root = home / "vtuber-goldfish" if where == "old-clone" else base / "out/2026-10-01/run"
+    media = put(root / "work/2026-10-01/clip.mp4")
     stamp = time.time() - 10 * gc.DAY
     for directory in media.parents:
         if directory == tmp_path:
@@ -602,3 +602,14 @@ def test_directory_holding_a_profile_path_is_never_collected(tmp_path, where):
     assert not held["targets"] and held["retained_logical_bytes"]["profile-configured"] == len(b"media")
 
 
+def test_profiles_name_their_host_roots_in_one_place(tmp_path):
+    from src.autoslice.manual_lane.layout import configured_host_paths
+    profile = tmp_path / "chan" / "manual_lane.json"
+    profile.parent.mkdir()
+    profile.write_text(json.dumps({"work_root": "/home/u/fish/work/", "_note": "/home/u/not-a-path",
+                                   "speaker_v8": {"python": "/opt/x/venv/bin/python", "model": ""},
+                                   "cover_skill_scripts": "../skills/s"}))
+    assert configured_host_paths(tmp_path) == {"/home/u/fish/work", "/opt/x/venv/bin/python"}
+    repo = configured_host_paths()
+    assert {"/home/user/goldfish3/work", "/home/user/sumi-snap", "/home/user/huali-rec/Videos",
+            "/home/user/goldfish4/archive"} <= repo

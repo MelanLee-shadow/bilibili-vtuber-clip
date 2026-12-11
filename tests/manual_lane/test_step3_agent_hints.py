@@ -261,8 +261,8 @@ def segment_xml(start, body):
     return f'<i>{info}{body}</i>'.encode()
 
 
-NOW = segment_xml('2010-04-20T21:00:00.5+08:00', '<d p="125,1,1">普通弹幕</d>')
-EARLIER = segment_xml('2010-04-20T20:30:00.5+08:00',
+NOW = segment_xml('2026-11-04T21:00:00.5+08:00', '<d p="125,1,1">普通弹幕</d>')
+EARLIER = segment_xml('2026-11-04T20:30:00.5+08:00',
                       '<sc ts="964.8" user="漏掉的人">谢谢你的陪伴</sc><d p="965,1,1">旧的普通弹幕</d>')
 
 
@@ -309,7 +309,7 @@ def test_paid_readout_window_reaches_back_but_ordinary_comments_keep_90_seconds(
 
 def test_ordinary_comment_of_the_previous_segment_is_found_when_the_cut_starts_near_a_segment_head(tmp_path, monkeypatch):
     # the previous segment started 1800 s earlier: its comment sent at 1790 s is 10 s before this segment's head
-    earlier = segment_xml('2010-04-20T20:30:00.5+08:00', '<d p="1790,1,25,1">上一段尾巴的弹幕</d><d p="1000,1,25,1">太早</d>')
+    earlier = segment_xml('2026-11-04T20:30:00.5+08:00', '<d p="1790,1,25,1">上一段尾巴的弹幕</d><d p="1000,1,25,1">太早</d>')
     cpa = AgentCpa(rows('结果'), tools=[{'tool': 'danmaku', 'start': -90, 'end': 10}])
     ctx = paid_context(tmp_path, monkeypatch, cpa, {'earlier.xml': earlier})
     ctx.state.data['clip'].update(start_ms=30000, end_ms=60000)   # the cut begins 30 s into this segment
@@ -331,8 +331,8 @@ def test_compilation_takes_what_precedes_the_first_piece_from_the_whole_session(
     from src.autoslice.manual_lane import compilation, session_events
     manifest = {'pieces': [{'recording': 'r.flv', 'source_start_ms': 30000, 'source_end_ms': 90000,
                             'compiled_start_ms': 0}]}
-    own = segment_xml('2010-04-20T21:00:00+08:00', '<d p="10,1,25,1">本段早先弹幕</d>')
-    earlier = segment_xml('2010-04-20T20:30:00+08:00',
+    own = segment_xml('2026-11-04T21:00:00+08:00', '<d p="10,1,25,1">本段早先弹幕</d>')
+    earlier = segment_xml('2026-11-04T20:30:00+08:00',
                           '<sc ts="964.8" user="漏掉的人">谢谢你的陪伴</sc><d p="1790,1,25,1">上一段尾巴</d>')
 
     class Source:
@@ -371,7 +371,7 @@ def test_a_joined_clip_reads_its_pieces_chat_on_its_own_clock(tmp_path, monkeypa
     from src.autoslice.manual_lane import compilation
     cpa = AgentCpa(rows('结果'), tools=[{'tool': 'danmaku', 'start': -3000, 'end': 30}])
     ctx = context(tmp_path, monkeypatch, cpa)
-    own = segment_xml('2010-04-20T21:00:00.5+08:00',
+    own = segment_xml('2026-11-04T21:00:00.5+08:00',
                       '<sc ts="90" user="点歌的人">陪主包唱南町歌</sc><d p="105,1,1">段一里的弹幕</d>'
                       '<d p="120,1,1">剪掉那段的弹幕</d><d p="140,1,1">段二里的弹幕</d>')
     ctx.adapters.danmaku = ArchiveOnly({'r.xml': own, 'earlier.xml': EARLIER})
@@ -403,7 +403,6 @@ def test_an_imported_push_still_writes_the_clip_s_chat_for_the_later_steps(tmp_p
     monkeypatch.setattr(step, '_step3_decided', lambda _ctx: StepOutcome(ok=True))
     monkeypatch.setattr(writing_canon, 'settle_step3', lambda _ctx, outcome, verbatim: outcome)
     monkeypatch.setattr(step.entity_settle, 'settle_step3', lambda _ctx, outcome, **_kw: outcome)      # no subs/final.srt here
-    monkeypatch.setattr(step.noun_settle, 'settle_step3', lambda _ctx, outcome, **_kw: outcome)
     assert step.step3_subtitles(ctx).ok
     assert '普通弹幕' in danmaku_pool(ctx.clip_dir)
 

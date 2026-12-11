@@ -508,7 +508,7 @@ def crawl(*, owner: str, repo_root: Path, runtime_root: Path, registry: Registry
                              f"({report.cpa['judge_failed']} failed, {report.cpa['judge_attempted']} attempted)",
                              report)
     report.cpa["rejected_items"] = sum(report.rejected.values())
-    if clip_names and clock() < search.deadline:  # whose name it is: the names the clips could not place (owner 2010-05-22)
+    if clip_names and clock() < search.deadline:  # whose name it is: the names the clips could not place (owner)
         placed, report.clip_names = identity.run(clip_names, known, owner=owner, search=search.search,
                                                  ask_json=lambda prompt: _call_json(llm_call, prompt), at=stamp,
                                                  page=getattr(search.lookup, "page", None))

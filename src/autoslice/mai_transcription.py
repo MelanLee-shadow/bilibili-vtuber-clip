@@ -29,7 +29,7 @@ from src.autoslice.native_audio_runtime import (
 MAI_MODEL = "MAI-Transcribe-2.5"  # the model every new call and every cache key uses
 ADAPTER_SOURCES = (__file__, mai_instant_punctuation.__file__)  # every file whose change can alter how a reply parses
 MAI_PREVIOUS_MODELS = frozenset({"MAI-Transcribe-2"})  # real receipts we still hold: validate and replay, never call
-MAI_API_VERSION = "2008-10-24"
+MAI_API_VERSION = "2025-10-15"
 MAI_TIMEOUT_SECONDS = 300
 MAX_AUDIO_BYTES = 300_000_000
 ENCODER_TOLERANCE_MS = 500

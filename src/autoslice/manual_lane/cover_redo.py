@@ -11,7 +11,7 @@ budget, `step6_cover.COVER_RETRIES`):
 - every route is made in a work directory of its own, so a redo never reuses the picture it is redoing.
 
 Only after the budget is spent does the fallback choose, and only among candidates not vetoed on their material and not
-leaving out a guest the cover must show (`ROSTER`: cover_guests.roster_vetoes; 2010-05-27 review: the fallback's look could
+leaving out a guest the cover must show (`ROSTER`: cover_guests.roster_vetoes; review: the fallback's look could
 take a cover the judge sees without one of the guests, and it went out as fit); when every candidate is one of those, the one
 with the fewest vetoes is taken and the record carries a loud flag (`material_flag`) that step 10 sends nothing on.  A cover
 without a guest is not made again for that (another frame or another drawing of the host does not bring her onto it).  Each

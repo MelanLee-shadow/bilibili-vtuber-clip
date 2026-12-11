@@ -174,7 +174,7 @@ def title_online(clip_dir: Path, state: ClipState, edited: str | None = None) ->
     gave it one since (title_history.edited_title), else what the nearest predecessor that went online recorded
     (upload/online.json).  A revision redoes the subtitles, the speakers, the picture; the title a published manuscript
     has is changed by its own road (the title edit and its receipt), and the same-BV repair refuses a second revision
-    that arrives with another title (2010-05-11: BV1039509197, the revision of a revision).
+    that arrives with another title .
     None for a clip that is not such a successor, or when no predecessor went online (none has upload/online.json).
     A record that is there and cannot be read stops the step (InputUnreadable): an older title is never taken for it."""
     from .input_guard import InputUnreadable, optional_json
@@ -198,7 +198,7 @@ def title_online(clip_dir: Path, state: ClipState, edited: str | None = None) ->
 def keeps_title(state: ClipState) -> bool:
     """A revision of a published manuscript keeps the title that is online, unless the owner asked for another title on
     this clip (title_verdicts): step 6 takes that title, and the review (step 9) does not rewrite it -- a rewritten
-    title would go onto the BV with the repair (2010-05-22: a cover revision came out of the review with a third
+    title would go onto the BV with the repair (a cover revision came out of the review with a third
     title).  A published title is changed by the title edit and its receipt."""
     from . import title_verdicts
 

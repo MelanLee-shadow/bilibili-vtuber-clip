@@ -1,4 +1,4 @@
-"""An owner-decided import writes down how each of the pipeline's sentences turned out (outcomes.py; owner 2010-05-11)."""
+"""An owner-decided import writes down how each of the pipeline's sentences turned out (outcomes.py; owner)."""
 
 from __future__ import annotations
 

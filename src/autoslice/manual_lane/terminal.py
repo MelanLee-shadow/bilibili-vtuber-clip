@@ -1,4 +1,4 @@
-"""When a clip is over, and whether its day is done with it: one definition (admin 2010-06-10, terminal-stops).
+"""When a clip is over, and whether its day is done with it: one definition (admin, terminal-stops).
 
 Three functions of `auto_run` (the round's choice of clips, the day's recordings, the day's discovery media) and `status` each
 carried their own list of what ends a clip, and they disagreed: `recordings_released` let a held clip go and `reclaim_discover`
@@ -27,7 +27,7 @@ someone kept it back (`upload/HOLD`).  A kept-back clip needs neither the day's 
 recording from 115) nor its discovery media: no step of a clip reads `<work>/<date>/discover/` (only `discover` itself, which
 has finished the day); `redo` and `run` read the clip's own work directory, the recording from 115 and the task's text.
 
-Whether a clip still holds its day's seat (`seat_end`, one more reader of the same definition; admin 2010-06-11, gap-seats): a
+Whether a clip still holds its day's seat (`seat_end`, one more reader of the same definition; admin, gap-seats): a
 clip that will never be published gives the seat back the same day - it ended in an answer (`ends`: 定不下, 判定不做, or
 superseded with no successor still going), or its HOLD says in its own words that it is not processed again (`不再处理`, the
 words 1540's HOLD carries).  A clip that is only kept back for now, or superseded by one that is still going, keeps it.

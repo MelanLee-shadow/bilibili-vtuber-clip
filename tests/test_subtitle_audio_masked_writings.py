@@ -1,4 +1,4 @@
-"""A Latin-letter name in the final subtitles is a timing anchor though the witness ASR writes its sound (2010-05-15,
+"""A Latin-letter name in the final subtitles is a timing anchor though the witness ASR writes its sound (
 semantictalk_1084420: the first third was all kmx, written QQ熊/GIO胸 by BCUT, so the clip stopped at step 8)."""
 from __future__ import annotations
 

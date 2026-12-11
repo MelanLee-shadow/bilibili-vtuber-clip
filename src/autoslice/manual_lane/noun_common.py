@@ -1,4 +1,4 @@
-"""Is a heard spelling an ordinary word of the language - decided in code, for the noun settlement (administrator 2010-06-09).
+"""Is a heard spelling an ordinary word of the language - decided in code, for the noun settlement (administrator).
 
 Two data, their union, no dependency added:
   (a) the pinyin library's phrase dictionary (acoustic_pinyin.phrase_words): the word is in it, or a part of one of its phrases

@@ -30,7 +30,7 @@ def _clip(no, cid, bodies, comment, grades=(1, -1)):
 
 
 def _write(path, clips, **top):
-    path.write_text(json.dumps({"schema_version": "title-owner-verdicts.v1", "recorded_at": "2010-05-06T00:00:00Z",
+    path.write_text(json.dumps({"schema_version": "title-owner-verdicts.v1", "recorded_at": "2026-11-10T00:00:00Z",
                                 "_doc": "x", "clips": clips, **top}, ensure_ascii=False), encoding="utf-8")
     return path
 
@@ -239,11 +239,11 @@ def test_a_missing_or_broken_asset_stops_the_title_step_before_any_call(tmp_path
 
 
 def test_a_retitle_request_is_read_for_the_manuscript_and_its_revisions(tmp_path, monkeypatch):
-    asked = dict(_clip(1, "alpha", ["线上标题"], "原话", grades=(None,)), retitle_evidence="标题没写出看点")
+    asked = dict(_clip(1, "alpha", ["线上标题"], "原话", grades=(None,)), retitle_evidence="“标题没体现看点”")
     path = _write(tmp_path / "v.json", [asked, _clip(2, "beta", ["乙"], "原话", grades=(None,))])
     monkeypatch.setattr(title_verdicts, "VERDICTS", path)
     verdicts = title_verdicts.load_verdicts()
-    assert verdicts.retitle("alpha_r2") == {"evidence": "标题没写出看点", "main_line": asked["main_line"],
+    assert verdicts.retitle("alpha_r2") == {"evidence": "“标题没体现看点”", "main_line": asked["main_line"],
                                             "punchline": asked["punchline"]}
     assert verdicts.retitle("beta_r2") is None
     assert verdicts.approved("alpha_r2") is None

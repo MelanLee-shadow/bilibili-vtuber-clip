@@ -1,4 +1,4 @@
-"""Noun settlement, administrator's rulings of 2010-06-09 (second round, on top of test_noun_recheck_review.py).
+"""Noun settlement, administrator's rulings of (second round, on top of test_noun_recheck_review.py).
 
 1. an ALIAS that sounds like the heard word may be written, when three mechanical conditions hold: it is a registered alias (with
    sources) of the answered accepted node; heard and alias sound the same syllable for syllable; and, when the alias or the heard
@@ -65,7 +65,7 @@ def test_the_alias_must_be_the_cited_one_registered_on_this_node_and_sound_alike
 
 
 def test_a_common_word_needs_the_cited_spelling_itself_in_the_clip(tmp_path):
-    """Administrator 2010-06-09 (second ruling): over an ordinary word only the spelling itself standing in the clip (its subtitles,
+    """Administrator (second ruling): over an ordinary word only the spelling itself standing in the clip (its subtitles,
     an SC, the chat) lets a graph name through; another name of the same object does not."""
     assert noun_common.is_common("理解") and noun_common.is_common("道是") and noun_common.is_common("应该")
     assert not noun_common.is_common("轴伊") and not noun_common.is_common("导师")
@@ -179,7 +179,7 @@ def test_a_name_the_review_reports_is_settled_and_an_open_one_blocks_by_the_shar
     out, _ = review(ctx, g, {1: "王小二来了"}, {1: [q("王小二", True)]})
     b = review_rows(ctx)[0]["bindings"][0]
     assert (b["before"], b["state"], b["kept"], b["affects_meaning"], b["reported"]) == ("王小二", ns.OPEN, ns.KEPT_NO_SOURCE, True, True)
-    assert out[1]["text"] == "王小二来了" and "noun_questions" not in out[1] and "影响意思" in es.unsettled(ctx) and cpa.prompts == []
+    assert out[1]["text"] == "王小二来了" and "noun_questions" not in out[1] and "影响意思" in ns.unsettled(es.load(ctx.clip_dir)) and es.unsettled(ctx) == "" and cpa.prompts == []
     ctx, _ = clean(tmp_path / "b", ["他来了", "第二句"])
     review(ctx, g, {1: "王小二来了"}, {1: [q("王小二", False)]})
     assert review_rows(ctx)[0]["bindings"][0]["affects_meaning"] is False and es.unsettled(ctx) == ""        # listed, not blocking

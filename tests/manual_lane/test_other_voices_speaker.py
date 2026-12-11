@@ -1,4 +1,4 @@
-"""Step 4 for a single-participant clip with other voices (the streamer watching a video or an animation, 维护者 2010-05-02):
+"""Step 4 for a single-participant clip with other voices (the streamer watching a video or an animation, 维护者):
 a few frames over the clip say whether a video someone else made is playing; if so every cue gets frames read for the
 watched video's own burned-in subtitle, the v8 voiceprint runs, and one CPA review labels each cue host or not-host from
 both.  A clip that shows no video keeps uniform host, byte for byte.  No ssh, no network, no model: fakes only."""
@@ -260,7 +260,7 @@ def test_the_review_prompt_carries_the_rule_and_names_the_two_labels():
 
 
 
-# ----- a watched video that carries its own subtitles (owner 2010-05-11) ----------------------------------------
+# ----- a watched video that carries its own subtitles (owner) ----------------------------------------
 
 def test_words_the_video_already_shows_are_the_videos_line_and_its_lines_are_not_burned(tmp_path):
     from src.autoslice.manual_lane import step5_burn
@@ -385,7 +385,7 @@ def test_the_part_the_review_names_is_what_is_burned_of_that_sentence(tmp_path):
     assert f"[{H}] 好奇怪" in burned and "这动画" not in burned
 
 
-# ----- U453 (2010-05-24): no guest named, no video, but the voiceprint hears others talk ----------------------------
+# ----- U453 : no guest named, no video, but the voiceprint hears others talk ----------------------------
 
 def _heard(ctx, share, run):
     (ctx.clip_dir / "subs/voices.json").write_text(json.dumps(
@@ -407,7 +407,7 @@ def test_a_clip_whose_voiceprint_hears_guests_separates_them_although_the_sessio
 
 
 def test_a_voiceprint_answer_that_cannot_be_read_stops_step_4_instead_of_meaning_nobody_else_talks(tmp_path):
-    """2010-06-09: an unreadable subs/voices.json was taken for "no other voices" and the clip labelled all host."""
+    """an unreadable subs/voices.json was taken for "no other voices" and the clip labelled all host."""
     from src.autoslice.manual_lane.input_guard import InputUnreadable
 
     ctx, _, _ = _ctx(tmp_path, playing=False, host_probs=(0.95, 0.05, 0.95, 0.05))

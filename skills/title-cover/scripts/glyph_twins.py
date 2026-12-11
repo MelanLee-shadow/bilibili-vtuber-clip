@@ -91,20 +91,20 @@ _BOXES = {}
 
 
 MISREADS = (
-    {"shown": "狗", "read_as": "拘", "font": "cover", "gap": 11, "clip": "426670", "at": "2010-06-11", "size": 250,
+    {"shown": "狗", "read_as": "拘", "font": "cover", "gap": 11, "clip": "426670", "at": "2026-12-07", "size": 250,
      "what": "the thumbnail judge read 狗 as 拘 three times of three (the 犭 radical drawn like 扌)"},
-    {"shown": "O", "read_as": "0", "font": "cover", "gap": 6, "clip": "676820", "at": "2010-06-11", "size": 172,
+    {"shown": "O", "read_as": "0", "font": "cover", "gap": 6, "clip": "676820", "at": "2026-12-07", "size": 172,
      "what": "an O and a 0 came out as one rounded square on the cover (the unslashed 0; the slash is measured as drawn, see the next row)"},
-    {"shown": "0", "read_as": "8", "font": "cover", "gap": 7, "slash": True, "clip": "676820", "at": "2010-06-11", "size": 140,
+    {"shown": "0", "read_as": "8", "font": "cover", "gap": 7, "slash": True, "clip": "676820", "at": "2026-12-07", "size": 140,
      "also_read_as": "日",
      "what": "the witness was read as 8 or 日: the admin read the slashed lone 0 at 320x180 as 8 (「看成8键」), Fable as 日 (「看成日键」); the thin slash in the narrow counter shows as a waist"},
 )
 
 
-# A 0 inside a number is not slashed; a lone 0 is.  the channel's request ; "no slash inside a
-# number of two or more digits" is FABLE's INTERPRETATION of them : the sentence is about telling O from 0, and a number has no O to
-# confuse (there the word goes to the second font, where the 0 is an oval, as before).  This is the one definition; the renderer, the
-# measure (`doubt`, `report`) and the media-host tools all ask it.
+
+
+
+
 DIGITS = "0123456789０１２３４５６７８９"
 JOINERS = ".．:："        # a decimal point or a colon between two digits keeps them in one number
 

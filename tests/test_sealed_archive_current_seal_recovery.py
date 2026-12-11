@@ -18,10 +18,10 @@ from ops.recording.sealed_archive_intake import (
 
 
 ROOM_ID = "22966160"
-DATE = "2010-03-10"
-FILENAME = "22966160_20100310-22-39-34.flv"
+DATE = "2026-10-03"
+FILENAME = "22966160_20261003-22-39-34.flv"
 RELATIVE = f"{DATE}/{FILENAME}"
-XML_START = "2010-03-10T22:39:34+08:00"
+XML_START = "2026-10-03T22:39:34+08:00"
 STAT = {
     "size_bytes": 11,
     "mtime_ns": 100,
@@ -105,7 +105,7 @@ def _bundle(tmp_path: Path) -> dict[str, object]:
     }
     receipt = {
         "state_source": "unique existing native archive worker",
-        "state_path": "/home/维护者/.local/share/vtuber-slice/115-archive-switch-20100309/archive-state.json",
+        "state_path": "/home/维护者/.local/share/vtuber-slice/115-archive-switch-20261002/archive-state.json",
         "rows": {RELATIVE: row},
     }
     receipt_path = tmp_path / "native-receipt.json"
@@ -116,7 +116,7 @@ def _bundle(tmp_path: Path) -> dict[str, object]:
         phases[phase] = {
             "phase": phase,
             "source_relative": RELATIVE,
-            "observed_at_utc": f"2010-03-11T22:00:{offset:02d}+00:00",
+            "observed_at_utc": f"2026-10-04T22:00:{offset:02d}+00:00",
             "probe": {
                 "schema": "container-open-fd-probe-v2",
                 "summary": dict(PROBE_SUMMARY),
@@ -138,7 +138,7 @@ def _bundle(tmp_path: Path) -> dict[str, object]:
             "xml_path": row["xml"],
             "state_path": receipt["state_path"],
             "state_sha256": "a" * 64,
-            "worker_path": "/home/维护者/.local/share/vtuber-slice/115-archive-switch-20100309/archive_115_worker.py",
+            "worker_path": "/home/维护者/.local/share/vtuber-slice/115-archive-switch-20261002/archive_115_worker.py",
             "worker_sha256": "b" * 64,
         },
         "historical_row": {
@@ -155,7 +155,7 @@ def _bundle(tmp_path: Path) -> dict[str, object]:
             "after": {"flv": {**STAT, "size_bytes": source_size}, "xml": {**STAT, "size_bytes": xml_size}},
         },
         "current_hash": {
-            "observed_at_utc": "2010-03-11T22:00:10+00:00",
+            "observed_at_utc": "2026-10-04T22:00:10+00:00",
             "before": {"flv": {**STAT, "size_bytes": source_size}, "xml": {**STAT, "size_bytes": xml_size}},
             "after": {"flv": {**STAT, "size_bytes": source_size}, "xml": {**STAT, "size_bytes": xml_size}},
             "flv_sha256": source_sha,
@@ -164,7 +164,7 @@ def _bundle(tmp_path: Path) -> dict[str, object]:
             "xml_size_bytes": xml_size,
         },
         "current_xml_parse": {
-            "observed_at_utc": "2010-03-11T22:00:10+00:00",
+            "observed_at_utc": "2026-10-04T22:00:10+00:00",
             "root_tag": "i",
             "event_counts": {"d": 1, "gift": 0, "guard": 0, "sc": 0},
         },
@@ -235,7 +235,7 @@ def test_current_recovery_uses_observed_stability_phase_window(tmp_path: Path) -
     recovery = deepcopy(bundle["recovery"])
     recovery["current_open_exclusions"]["current_after_stability"][
         "observed_at_utc"
-    ] = "2010-03-11T22:00:09+00:00"
+    ] = "2026-10-04T22:00:09+00:00"
     with pytest.raises(
         current_seal_recovery.CurrentSealRecoveryError,
         match="current stability phase window is shorter than 10 seconds",
@@ -369,7 +369,7 @@ def test_default_intake_contract_still_rejects_missing_historical_fields(tmp_pat
             "target_open",
             lambda d: (
                 d["current_open_exclusions"]["current_before_hash"]["probe"].update(
-                    open_relatives=["2010-03-10/22966160_20100310-22-39-34"],
+                    open_relatives=["2026-10-03/22966160_20261003-22-39-34"],
                     matched_records=1,
                 ),
                 d["current_open_exclusions"]["current_before_hash"]["probe"]["summary"].update(

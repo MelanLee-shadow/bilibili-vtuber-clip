@@ -5,7 +5,7 @@ import json
 import threading
 
 from agent_fakes import AgentCpa, answer_rows
-from fakes import FakeRemote, make_ctx
+from fakes import FakeRemote, make_ctx, with_cut_probe
 from src.autoslice.manual_lane import playbook_step3 as pb, playbook_vote as pv, step3_subtitles as step
 from src.autoslice.manual_lane.lane_rules import rules
 
@@ -94,7 +94,7 @@ class _TaggedCpa(AgentCpa):
 
 
 def _clip(tmp_path, monkeypatch, cpa):
-    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
+    ctx = with_cut_probe(make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa))
     monkeypatch.setattr(pb.parallel, "fixed_limit", lambda _provider: 2)  # local fake calls only: two places each
     ctx.session["participants"] = [["single speaker"]]
     for name, text in [("bcut", "原句"), ("jianying", "另一句")]:
@@ -122,7 +122,7 @@ def test_three_runs_decide_a_clip_and_every_run_keeps_its_own_records(tmp_path, 
     assert any("逐字取多数" in line for line in out.process)
 
 
-def test_one_prefix_per_clip_still_dispatches_three_independent_listens(tmp_path, monkeypatch):
+def test_three_runs_asking_for_the_same_cues_share_one_listen(tmp_path, monkeypatch):
     request = {"tool": "listen", "start": 0, "end": 2, "cue_ids": [1], "reason": "核听合成词", "model": "38m"}
     dispatched = []
 
@@ -133,7 +133,7 @@ def test_one_prefix_per_clip_still_dispatches_three_independent_listens(tmp_path
         suffix = hashlib.sha256(model["name"].encode()).hexdigest()[:12]
         path = f"{ctx.remote_dir}/listen/out/audio/{win}.{suffix}.receipt.json"
         ctx.adapters.remote.files[path] = json.dumps({"usage": {"totalTokenCount": 11}}).encode()
-        return [{"win": win, "status": "OK", "lines": []}]
+        return [{"win": win, "status": "OK", "lines": [{"start_s": 0, "text": "听到的话"}]}]
 
     monkeypatch.setattr(pb, "_listen", hear)
     route_keys = set()
@@ -147,7 +147,14 @@ def test_one_prefix_per_clip_still_dispatches_three_independent_listens(tmp_path
         key, = set(cpa.routes)
         assert key.startswith("vtuber-s3-")
         route_keys.add(key)
-        assert sorted(dispatched) == [(win, [0, 2]) for win in ("AG0001", "AGB0001", "AGC0001")]
+        (win, audio), = dispatched       # the cue 0-2 s plus the margin after it: one hearing for the three runs
+        assert audio == [0, 2.7] and win.startswith("AG") and len(win) == 66
+        traces = [json.loads((ctx.clip_dir / "subs" / f"agent-trace{tag}.json").read_text()) for tag in ("", ".b", ".c")]
+        results = [next(e for e in t["events"] if e["event"] == "listen_result") for t in traces]
+        assert {e["obs_key"] for e in results} == {win[2:]} and {e["sample"] for e in results} == {0}
+        assert sorted(e["reused"] for e in results) == [False, True, True]
+        assert all(t["listening_calls"] == {"38m": 1, "argon": 0} for t in traces)       # each run's requests are counted as before
+        assert sum(t["total_tokens"] for t in traces) == 3 * 30 + 11                      # only the run that heard it paid
         dispatched.clear()
     assert len(route_keys) == 2
 
@@ -193,7 +200,9 @@ def test_every_sentence_carries_how_many_runs_wrote_it_and_the_riskiest_are_list
     assert [pv.risk(x) for x in rows] == [0 if rows[0]["state"] == "KEEP" else 1, 4, 5]
     line = pv.risk_lines(rows)
     assert len(line) == 1 and line[0].index("d003") < line[0].index("d002") and "d001" not in line[0]
-    rows, _record = pv.merge([a, b])                                  # fewer than three runs: no majority, no count
+    rows, _record = pv.merge([a, b])                                  # two completed runs: no majority patch, agreement counted
+    assert [x["runs_same"] for x in rows] == [2, 1, 1]
+    rows, _record = pv.merge([a])                                     # one run: no count
     assert all("runs_same" not in x for x in rows) and pv.risk_lines([r(1, "甲", state="KEEP", confidence="高")]) == []
 
 
@@ -218,7 +227,7 @@ def test_a_majority_release_would_refuse_leaves_the_leads_own_rows(tmp_path, mon
 
 
 def test_letters_taken_off_the_start_take_the_punctuation_after_them():
-    # 2010-05-26 298620 (host measurement): the lead wrote 「嗯，怎么样」, two runs 「怎么样」; the majority left
+    # 298620 (host measurement): the lead wrote 「嗯，怎么样」, two runs 「怎么样」; the majority left
     # 「，怎么样」, a line the release check refuses (SRT_TEXT_LEADING_PUNCTUATION)
     assert pv._replace("嗯，怎么样", 0, 1, "") == "怎么样"
     assert pv._replace("嗯，怎么样", 0, 1, "啊") == "啊，怎么样"           # a wording written over it keeps the comma

@@ -54,7 +54,7 @@ def test_adjudication_and_reviews_render_the_same_section():
 
 
 def test_people_whose_pronoun_the_graph_records_join_the_rule(tmp_path, monkeypatch):
-    """维护者 2010-05-21: her advisor is a man in the knowledge graph, so the subtitles write 他.  Any accepted node with
+    """维护者: her advisor is a man in the knowledge graph, so the subtitles write 他.  Any accepted node with
     a pronoun reaches every writer of the subtitles through the one rule; a candidate node does not."""
     import json
 

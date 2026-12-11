@@ -1,4 +1,4 @@
-"""Picture overlays on the live frame are UI the cover window keeps out (U608 行政 2010-06-07, 192270: the frame's comic
+"""Picture overlays on the live frame are UI the cover window keeps out (U608 行政, 192270: the frame's comic
 panel 「叫我吗」 in the lower right and the hot-pot sticker in the upper left were never boxed, so the window computed
 around the boxed UI took them in).  The box reading asked only for text UI; it now asks for the stream's picture
 overlays too, and the judge's clean_layers names them as a defect."""

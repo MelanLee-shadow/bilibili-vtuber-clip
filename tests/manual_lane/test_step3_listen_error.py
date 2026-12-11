@@ -6,7 +6,7 @@ import threading
 import pytest
 
 from agent_fakes import AgentCpa, answer_rows
-from fakes import FakeRemote, make_ctx
+from fakes import FakeRemote, make_ctx, with_cut_probe
 from src.autoslice.manual_lane import playbook_step3 as pb, step3_subtitles as step
 
 REQUEST = {'tool': 'listen', 'start': 0, 'end': 2, 'cue_ids': [1], 'reason': '核实读音', 'model': '38m'}
@@ -19,7 +19,7 @@ def row(text):
 
 
 def context(tmp_path, monkeypatch, cpa):
-    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
+    ctx = with_cut_probe(make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa))
     ctx.session['participants'] = [['single speaker']]
     for name, text in [('bcut', '原句'), ('jianying', '另一句')]:
         path = ctx.clip_dir / f'asr/{name}.srt'
@@ -43,10 +43,10 @@ def test_error_without_receipt_is_returned_to_cpa_and_the_clip_continues(tmp_pat
     monkeypatch.setattr(pb, '_listen', lambda _ctx, windows, *_a: [dict(ERROR, win=windows[0]['win'])])
     assert step._step3_body(ctx).ok
     trace = trace_of(ctx)
-    result = next(e['result'] for e in trace['events'] if e['event'] == 'tool_result')
+    result, = next(e['result'] for e in trace['events'] if e['event'] == 'tool_result')['blocks']
     assert result['usage_unavailable_on_error'] is True and result['usage'] is None
     assert result['record']['error'] == 'CpaGeminiError: CPA_GEMINI_EMPTY_RESPONSE'
-    assert result['window']['audio'] == [0.0, 2.0] and 'CPA_GEMINI_EMPTY_RESPONSE' in cpa.prompts[1]
+    assert result['window']['audio'] == [0.0, 2.7] and 'CPA_GEMINI_EMPTY_RESPONSE' in cpa.prompts[1]
     assert trace['status'] == 'COMPLETE' and trace['listening_calls'] == {'38m': 1, 'argon': 0}
     assert 'completed_listens' not in trace and trace['total_tokens'] == 40     # four text turns, listening 0
     assert '结果' in (ctx.clip_dir / 'subs/final.srt').read_text()
@@ -97,13 +97,13 @@ def test_agent_listening_uses_the_pipeline_retry_and_reports_earlier_failed_trie
         suffix = hashlib.sha256(models[0]['name'].encode()).hexdigest()[:12]
         ctx.adapters.remote.files[f'{ctx.remote_dir}/listen/out/audio/{label}.{suffix}.receipt.json'] = (
             json.dumps({'usage': {'totalTokenCount': 12}}).encode())
-        return [{'win': label, 'status': 'OK', 'lines': [], 'attempts': 2}]
+        return [{'win': label, 'status': 'OK', 'lines': [{'start_s': 0, 'text': '听到的话'}], 'attempts': 2}]
 
     monkeypatch.setattr(pb, '_listen_pass', listen_pass)
     assert step._step3_body(ctx).ok
     assert not seen.get('one_attempt')
     trace = trace_of(ctx)
-    result = next(e['result'] for e in trace['events'] if e['event'] == 'tool_result')
+    result, = next(e['result'] for e in trace['events'] if e['event'] == 'tool_result')['blocks']
     assert result['earlier_failed_attempts_without_receipt'] == 1 and trace['total_tokens'] == 42
 
 
@@ -129,7 +129,7 @@ def test_listening_tool_retries_an_empty_answer_then_succeeds_and_keeps_the_raw_
 
 
 def test_a_model_that_gives_no_answer_for_minutes_is_not_asked_again_and_the_next_model_is(tmp_path, monkeypatch):
-    """2010-05-12: the first level's model returned empty replies after six minutes, three tries a window."""
+    """the first level's model returned empty replies after six minutes, three tries a window."""
     from assets.manual_lane.remote import listen_windows
 
     window = {'win': 'AG0001', 'audio': [0., 2.], 'core': [0., 2.], 'tempo': 1., 'mp3': 'unused'}
@@ -153,7 +153,7 @@ def test_a_model_that_gives_no_answer_for_minutes_is_not_asked_again_and_the_nex
                               max_attempts=3, clock=lambda: now[0])[1] == 'OK'
     assert asked == ['slow', 'other', 'other']                     # the next window does not wait for it again
     # a level with no other model records the stall as 待听 on that model (no quota, no ten-minute wait), within the
-    # window's budget (listen_windows STALL / PENDING, 2010-06-09)
+    # window's budget (listen_windows STALL / PENDING,)
     alone, state2 = {'name': 'slow', 'slug': 'argon'}, {'exhausted': {}, 'lock': threading.Lock()}
     assert listen_windows.one((window, alone), outdir=tmp_path, prompt_tpl='test', state=state2, generate=generate,
                               max_attempts=3, clock=lambda: now[0])[1] == 'PENDING'
@@ -178,7 +178,7 @@ class _Down(RuntimeError):
 
 
 def test_first_failure_asks_the_model_and_the_cheapest_model_a_one_line_question(tmp_path, monkeypatch):
-    """维护者 2010-05-12: a relay says why a model is down; then it is not asked again and again."""
+    """维护者: a relay says why a model is down; then it is not asked again and again."""
     from assets.manual_lane.remote import listen_windows
 
     monkeypatch.setattr(listen_windows.time, 'sleep', lambda _s: None)
@@ -199,7 +199,7 @@ def test_first_failure_asks_the_model_and_the_cheapest_model_a_one_line_question
     how = dict(outdir=tmp_path, prompt_tpl='test', generate=generate, max_attempts=3, clock=lambda: now[0],
                probe_ask=probe_ask, cheapest='lite')
     # a route that says the model has no service (not a quota, not a balance): 待听 on the same model, asked again
-    # after the probe's wait (2010-06-09: never a QUOTA wait for this, never another model)
+    # after the probe's wait (never a QUOTA wait for this, never another model)
     assert listen_windows.one((window, alone), state=state, **how)[1] == 'PENDING'
     assert asked == ['m'] and probed == ['m', 'lite']          # one try, not three; both one-line questions failed
     record = json.loads((tmp_path / 'AG0001.argon.json').read_text())
@@ -232,7 +232,7 @@ def test_a_model_that_answers_a_one_line_question_is_retried_as_before(tmp_path,
 
 
 def test_a_one_line_question_that_only_times_out_does_not_stop_the_model(tmp_path, monkeypatch):
-    """2010-05-12 16:41Z one word took 72-333 s and 1-28 s thirteen minutes later: slow is not down."""
+    """16:41Z one word took 72-333 s and 1-28 s thirteen minutes later: slow is not down."""
     from assets.manual_lane.remote import listen_windows
 
     monkeypatch.setattr(listen_windows.time, 'sleep', lambda _s: None)
@@ -255,7 +255,7 @@ def test_a_one_line_question_that_only_times_out_does_not_stop_the_model(tmp_pat
 
 
 def test_a_pass_that_probed_writes_only_listening_records_to_all_json(tmp_path, monkeypatch):
-    """2010-05-12 18:33Z: the probe's answers were collected into all.json as a record and step 3 crashed reading it."""
+    """18:33Z: the probe's answers were collected into all.json as a record and step 3 crashed reading it."""
     from assets.manual_lane.remote import listen_windows
 
     monkeypatch.setattr(listen_windows.time, 'sleep', lambda _s: None)
@@ -281,7 +281,7 @@ def test_a_pass_that_probed_writes_only_listening_records_to_all_json(tmp_path, 
 
 
 def test_a_probe_that_trickles_past_its_deadline_is_slow_not_down_and_is_not_waited_for(monkeypatch):
-    """2010-05-12 18:4xZ: one-word probes stayed open 128-363 s (the client's timeout bounds each read)."""
+    """18:4xZ: one-word probes stayed open 128-363 s (the client's timeout bounds each read)."""
     import time as real_time
     from assets.manual_lane.remote import listen_windows
 
@@ -324,7 +324,7 @@ def test_missing_audio_error_payload_is_unavailable_on_multi_model_and_never_ok_
 
 
 def test_a_pending_window_lets_the_agent_go_on_and_is_heard_before_its_final_stands(tmp_path, monkeypatch):
-    """listen_windows PENDING (待听, 2010-06-09): the agent gets the window back as not heard yet, with the other
+    """listen_windows PENDING (待听,): the agent gets the window back as not heard yet, with the other
     recognisers, and goes on (no wait in its tool call); at its final the window is heard by the same model (the pass
     now waits), the answer is handed to it, and it gives its final again, which stands."""
     from src.autoslice.manual_lane import playbook_listen
@@ -351,7 +351,7 @@ def test_a_pending_window_lets_the_agent_go_on_and_is_heard_before_its_final_sta
     trace = trace_of(ctx)
     kinds = [e['event'] for e in trace['events']]
     assert deferred == [True, False]                     # the agent's own call did not wait; the final's did
-    first = next(e['result'] for e in trace['events'] if e['event'] == 'tool_result')
+    first, = next(e['result'] for e in trace['events'] if e['event'] == 'tool_result')['blocks']
     assert first['record']['status'] == 'PENDING' and 'other_recognisers' in first
     assert kinds.index('listen_pending_settle') < kinds.index('pending_settled')
     settled = next(e for e in trace['events'] if e['event'] == 'pending_settled')

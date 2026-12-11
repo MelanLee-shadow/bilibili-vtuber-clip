@@ -6,11 +6,11 @@
    A reviewed clip someone kept back (`<clip>/upload/HOLD`) is left to them.
    A reviewed clip that is not online and was named from the day's list of who is in the call is run on too when that
    list has gained people since (`lagging`, collab_guests.behind): it is redone for them before anything sends it
-   (2010-05-26: with publishing paused, six reviewed clips of the day were finished for the round and never caught up).
+   (with publishing paused, six reviewed clips of the day were finished for the round and never caught up).
 3. A clip that stopped at the same step for the same reason `STUCK_AFTER` rounds in a row is left alone and listed: someone
    has to look, and running it again would only spend the same calls - until another version is deployed: it may hold the
    fix, so the clip is run once more, and left alone again at once if it stops the same way there
-   (2010-05-15: 1084420 sat stuck after its step-8 fix went live).  A clip waiting for the platform (the upload still
+   (1084420 sat stuck after its step-8 fix went live).  A clip waiting for the platform (the upload still
    going live, the day's quota) did not fail: it is polled every round.  Neither did a clip whose step stopped because
    the model gave no answer (the account's quota or balance, the route, an outage) or something else outside the clip
    was in the way (a redeploy under the round, a recogniser's rate limit; `provider_failed`): the next round
@@ -126,7 +126,7 @@ OUTSIDE_STOPS = ("RUNTIME_VERSION_CHANGED_WITHIN_TASK", "RATE_LIMITED", "AUDIO_W
 def provider_failed(state: ClipState, step: str) -> bool:
     """Whether the stopped step failed on something outside the clip, which the next round may find gone: a model call
     that came back without an answer after its tries (step_io._ask_cpa; with several runs of a step at once the failed
-    call need not be the last one recorded), or one of OUTSIDE_STOPS in the step's note (2010-05-11, the first
+    call need not be the last one recorded), or one of OUTSIDE_STOPS in the step's note (the first
     unattended round: a redeploy and a recogniser's rate limit each stopped a clip).  A failed call the step went on
     without (`tolerated`, step_io.ask_json) is not why it stopped, and neither is one the model answered every time outside
     the caller's contract when the caller says so (`outside_contract`, step_cut: the boundary): that stop is the clip's and
@@ -209,7 +209,7 @@ def pending(task: Path, ledger: dict[str, Any], *, upload: bool, version: str | 
         if terminal.ends(state, task / "clips" / cid) is not None:
             continue                                  # an answer, not unfinished and not stuck (terminal.py): superseded, 「定不下」, or judged not to be made (他人已切)
         if terminal.held(task / "clips" / cid):
-            continue                                  # kept back by someone: not run on (2010-05-16: clips held mid-way kept using models)
+            continue                                  # kept back by someone: not run on (clips held mid-way kept using models)
         if stopped_at(state) == ("boundary", BOUNDARY_SHORT_QUEUED):
             continue                                  # a short must-cut clip waits in the compilation queue (short_queue), not stuck
         if suspend.waiting_until(state) is not None:
@@ -283,7 +283,7 @@ def _record(task: Path, ledger: dict[str, Any], cids: Sequence[str]) -> list[str
             same = same_stop and seen.get("version", "") == deployed_version()
             # A clip stuck under the last version is run once on a new one (it may hold the fix); stopping there the
             # same way means it did not, so it is stuck again at once instead of spending STUCK_AFTER more rounds
-            # (2010-06-07: 1533990, covered by another uploader's clip, ran 33 times - three after every deploy).
+            # (1533990, covered by another uploader's clip, ran 33 times - three after every deploy).
             retried = same_stop and not same and seen.get("times", 0) >= _stuck_after(stop[1])
             entry["stopped"] = {"step": stop[0], "reason": stop[1],
                                 "times": seen["times"] + 1 if same else _stuck_after(stop[1]) if retried else 1,
@@ -419,7 +419,7 @@ def reclaim_recordings(task: Path, ledger: dict[str, Any], remote: Remote, *, dr
 
 
 def reclaim_discover(task: Path, ledger: dict[str, Any], remote: Remote, *, dry_run: bool = False, now: float | None = None) -> list[dict[str, Any]]:
-    """Whoever makes media reclaims it when it is done (admin 2010-06-10; `<work>/<date>/discover` grew about 1.28 GiB in 14 days and
+    """Whoever makes media reclaims it when it is done (admin ; `<work>/<date>/discover` grew about 1.28 GiB in 14 days and
     nothing reclaimed it).  Once discovery finished a day (`discover.FINISHED`) and the day is done with every clip cut from it
     (`terminal.day_done`, the one definition `recordings_released` uses too: published, over in an answer, or kept back) the day's discovery media
     go by `reclaim`'s own criterion; text, subtitles and records stay.  A day also goes when its clips that are not done are all
@@ -475,7 +475,7 @@ def reclaim_discover(task: Path, ledger: dict[str, Any], remote: Remote, *, dry_
 def reclaim(task: Path, ledger: dict[str, Any], remote: Remote, *, now: float, dry_run: bool = False) -> list[dict[str, Any]]:
     """The media of clips that are online (lane_rules `auto`): the intermediates at once, the package's video after
     `final_keep_days`.  A clip superseded (trim, revise) by one that is online counts as online with it: nothing will
-    read its media again (2010-05-15: originals were never reclaimed).  Text, subtitles, covers and records stay.  What
+    read its media again (originals were never reclaimed).  Text, subtitles, covers and records stay.  What
     was done is noted in the ledger, once.  `dry_run` goes the same way and lists the files instead of deleting them
     (and writes nothing, the ledger included)."""
     cfg = rules("auto")

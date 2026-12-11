@@ -1,5 +1,5 @@
 {
- "_doc": "title_cover.cpa[3..9] of oci3 semantictalk_026880_1175880_12021300_m_r2 (12-05 15:xx, STOPPED CPA_CALL_FAILED), read only; paths, hashes and usage dropped.  The relays answered 403 for Neon and Hydrogen; the title-judge calls (not tolerated) ended the step.",
+ "_doc": "title_cover.cpa[3..9] of oci3 semantictalk_926880_1175880_12021300_m_r2 (12-05 15:xx, STOPPED CPA_CALL_FAILED), read only; paths, hashes and usage dropped.  The relays answered 403 for Neon and Hydrogen; the title-judge calls (not tolerated) ended the step.",
  "step": {
   "status": "STOPPED",
   "reason": "CPA_CALL_FAILED"
@@ -17,8 +17,8 @@
    "attempts": 1,
    "stderr_tail": "AGY_FALLBACK_TO_CPA: cooldown hydrogen cooling until 1796709872",
    "fallback_from": "gemini-4-neon",
-   "fallback_reason": "TERMINAL error: {\"code\": 503, \"message\": \"upstream_overloaded，上游服务暂时繁忙或不可用，请稍后重试。 (request id: 201006091319585398561518268d9d6eTK8TLZc)\", \"status\": \"UNAVAILABLE\"}",
-   "fallback_note": "原模型 gemini-4-neon 没答成（TERMINAL error: {\"code\": 503, \"message\": \"upstream_overloaded，上游服务暂时繁忙或不可用，请稍后重试。 (request id: 201006091319585398561518268d9d6eTK8TLZc)\", \"status\": \"UNAVAILABLE\"}），改用 gemini-4-hydrogen",
+   "fallback_reason": "TERMINAL error: {\"code\": 503, \"message\": \"upstream_overloaded，上游服务暂时繁忙或不可用，请稍后重试。 (request id: 202612051319585398561518268d9d6eTK8TLZc)\", \"status\": \"UNAVAILABLE\"}",
+   "fallback_note": "原模型 gemini-4-neon 没答成（TERMINAL error: {\"code\": 503, \"message\": \"upstream_overloaded，上游服务暂时繁忙或不可用，请稍后重试。 (request id: 202612051319585398561518268d9d6eTK8TLZc)\", \"status\": \"UNAVAILABLE\"}），改用 gemini-4-hydrogen",
    "requests": 11
   },
   {
@@ -42,10 +42,10 @@
    "effort": "low",
    "rc": 1,
    "complete": false,
-   "reason": "TERMINAL error: {\"code\": 503, \"message\": \"upstream_overloaded，上游服务暂时繁忙或不可用，请稍后重试。 (request id: 201006091421579268660608268d9d6hC0PruJL)\", \"status\": \"UNAVAILABLE\"}",
+   "reason": "TERMINAL error: {\"code\": 503, \"message\": \"upstream_overloaded，上游服务暂时繁忙或不可用，请稍后重试。 (request id: 202612051421579268660608268d9d6hC0PruJL)\", \"status\": \"UNAVAILABLE\"}",
    "elapsed_s": 3637.8,
    "attempts": 10,
-   "stderr_tail": "CPA_NOT_COMPLETE TERMINAL error: {\"code\": 503, \"message\": \"upstream_overloaded，上游服务暂时繁忙或不可用，请稍后重试。 (request id: 201006091421579268660608268d9d6hC0PruJL)\", \"status\": \"UNAVAILABLE\"}\nAGY_FALLBACK_TO_CPA: cooldown hydrogen cooling until 1796709872",
+   "stderr_tail": "CPA_NOT_COMPLETE TERMINAL error: {\"code\": 503, \"message\": \"upstream_overloaded，上游服务暂时繁忙或不可用，请稍后重试。 (request id: 202612051421579268660608268d9d6hC0PruJL)\", \"status\": \"UNAVAILABLE\"}\nAGY_FALLBACK_TO_CPA: cooldown hydrogen cooling until 1796709872",
    "tolerated": true,
    "requests": 10
   },

@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from src.autoslice.knowledge import nickname_pick
 from src.autoslice.knowledge.knowledge_graph import Graph, Node
 
 from . import entity_pronoun as ep
@@ -67,7 +68,7 @@ CLASS_DEFAULT, GROUP_RULE, CONFLICT, NO_GENDER, NO_SOURCE = "class_default", "gr
 SETTLED, DEFAULT, OPEN = "settled", "default", "open"      # the state of a binding
 GROUPS = ("single", "same_gender", *ep.GROUP_MARKERS)     # same_gender: a group of one gender is settled like its class
 
-# Admin ruling 2010-06-09: code writes a glyph only where it can say why.  A pronoun is changed when (a) it is bound to
+# Admin ruling code writes a glyph only where it can say why.  A pronoun is changed when (a) it is bound to
 # exactly one object, a specific one (the model did not call the word generic and named no second candidate), and
 # (b) that object's gender has a source: graph, observed fact, search result, a quote of the clip - or the class default
 # of a class that has its own source (the session's host and guests, a graph node).  A class that is only the model's
@@ -75,12 +76,12 @@ GROUPS = ("single", "same_gender", *ep.GROUP_MARKERS)     # same_gender: a group
 KEPT_AMBIGUOUS, KEPT_GENERIC, KEPT_CONFLICT, KEPT_GROUP, KEPT_GUESSED_CLASS, KEPT_NO_GENDER, KEPT_NO_SOURCE = (
     "ambiguous", "generic", "conflict", "group", "guessed_class", "no_gender", "no_source")
 KEPT_UNKNOWN = "unknown"      # a noun nothing could say what it is (noun_settle)
-# Administrator ruling 2010-06-09: an open item blocks the clip only when it AFFECTS THE MEANING, and that means one thing for
+# Administrator ruling an open item blocks the clip only when it AFFECTS THE MEANING, and that means one thing for
 # pronouns and nouns alike: WHICH OBJECT is meant is not determined.  A near-sound spelling of the same object, a gender nobody
 # found for a known person, a generic word, a spelling without a source: the object is the same, so they do not block.
 # This set and `affects_meaning` are the only definition; the record's `affects_meaning` field and the step 8 gate read it.
 # `unknown` (nothing could say what a noun is) is not in the set: what the name is and which object the sentence means are
-# two questions (a viewer thanked for a light board is that viewer, whatever the name; noun measurement 2010-06-10, ruling
+# two questions (a viewer thanked for a light board is that viewer, whatever the name; noun measurement, ruling
 # "按 §6 只有影响意思才拦，修判据不加白名单").  The agent that heard the place and asked answers the second
 # (`affects_meaning` of its question); only where nobody asked does the code's own reading stand (`affects_meaning`).
 OBJECT_UNCLEAR = frozenset({KEPT_AMBIGUOUS, KEPT_GROUP})
@@ -223,15 +224,20 @@ def _graph_evidence(node: Node) -> Evidence | None:
     return Evidence("graph", ep.gender_of(node.pronoun), ref=node.id) if node.status == "accepted" and node.pronoun else None
 
 
-def bind_known(fresh: Sequence[Obj], objects: Sequence[Obj], graph: Graph) -> tuple[list[Obj], dict[str, str]]:
+def bind_known(fresh: Sequence[Obj], objects: Sequence[Obj], graph: Graph, *, present: Sequence[str] = (),
+               texts: Sequence[str] = ()) -> tuple[list[Obj], dict[str, str]]:
     """Before the model's new objects are taken as new, the graph is asked about their names, mechanically: a name (or its
     canonical writing, `writing_canon.canonical_form`) that is a name or alias of a person the graph knows
     (`Graph.find`; nodes tied by accepted alias_of edges are one person, `Graph.alias_groups`) makes the object that
     person.  It then is the table's own object for that person when the table has one (the host, a guest, a graph person
     already listed), else it is kept as a NAMED object that carries the node (its recorded pronoun is graph evidence; none:
     the gender is looked up).  A name that fits no node, or fits several different people, stays a new object.
+    A nickname several people use (`Graph.shared_nicknames`) is no person: it binds to the one of them the clip's own
+    context picks (`nickname_pick`: `present` the participants, `texts` the sentences), and stays a new object under its own
+    spelling when the context does not say.
     Returns the objects still new and {the model's object id: the id it is now}."""
     group_of = {node_id: tuple(g) for g in graph.alias_groups() for node_id in g}
+    shared = graph.shared_nicknames()
     by_ref = {o.class_ref: o for o in objects}
     by_name = {name: o for o in objects if o.cls in ("HOST", "COLLAB") for name in o.names}
     taken: dict[tuple[str, ...], Obj] = {}
@@ -240,7 +246,11 @@ def bind_known(fresh: Sequence[Obj], objects: Sequence[Obj], graph: Graph) -> tu
     for obj in fresh:
         spellings = list(dict.fromkeys([*obj.names, *(writing_canon.canonical_form(n) for n in obj.names)]))
         mine = next((by_name[n] for n in spellings if n in by_name), None)
-        nodes = {n.id: n for name in spellings for n in graph.find(name) if n.status != "retired" and (n.kind == "person" or n.pronoun)}
+        nodes = {n.id: n for name in spellings for n in graph.find(name) if n.status != "retired" and (n.kind == "person" or n.pronoun)
+                 and n.id not in shared}
+        for name in spellings:
+            if any(n.id in shared for n in graph.find(name)) and (who := nickname_pick.pick(graph, name, present=present, texts=texts)[0]):
+                nodes[who.id] = who
         people = {group_of[i] for i in nodes}
         if mine is None and len(people) == 1:
             ids = next(iter(people))
@@ -263,7 +273,7 @@ def bind_known(fresh: Sequence[Obj], objects: Sequence[Obj], graph: Graph) -> tu
 
 
 def viewers_from_chat(fresh: Sequence[Obj], senders: Sequence[str]) -> None:
-    """维护者 2010-06-11 (U718): a name the recorded chat file has is a viewer.  A new object of the model's whose name (or its
+    """维护者 (U718): a name the recorded chat file has is a viewer.  A new object of the model's whose name (or its
     canonical writing, `writing_canon.canonical_form`) is, whitespace aside, a sender of the clip's chat file
     (`chat_window.senders`) becomes class VIEWERS and the file is its class source; the object is then settled like any
     class-sourced one.  Exact match only.  An object with a class source already (a graph person, the host, a guest) is left
@@ -512,7 +522,7 @@ def _settle(ctx: Ctx, texts: Sequence[str], table: Sequence[Obj], defaults: dict
     answers: dict[str, dict[str, Any]] = {}
     if occs:
         value = _ask(ctx, call_id, table, occs, ep.mask(texts, occs), read)
-        fresh, remap = bind_known(_new_objects(value), objects, graph) if graph is not None else (_new_objects(value), {})
+        fresh, remap = bind_known(_new_objects(value), objects, graph, present=participant_names(ctx.session), texts=texts) if graph is not None else (_new_objects(value), {})
         viewers_from_chat(fresh, senders)
         objects += fresh
         answers = {str(r["id"]): {"object": remap.get(str(r["object"]), str(r["object"])), "why": str(r.get("why") or "").strip(),
@@ -710,9 +720,7 @@ def unsettled(ctx: Ctx) -> str:
         for b in [*record["bindings"], *(b for r in record.get("review") or [] for b in r["bindings"])]:
             if b["state"] == OPEN and b.get("affects_meaning"):
                 return f"句{b['cue']}「{b['before']}」指哪个对象没有定下（{_KEPT_WORDS[b['kept']]}），影响意思"[:600]
-    from . import noun_settle      # not at the top: noun_settle imports this module
-
-    return noun_settle.unsettled(record)
+    return ""
 
 
 # ----- step 9: what the review rewrote ---------------------------------------------------------------------------

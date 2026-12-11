@@ -539,7 +539,7 @@ def _stall_alert(tmp_path: Path) -> Path:
 
 
 def test_watchdog_alerts_on_starved_runner_and_names_the_lock_holder(tmp_path):
-    """2009-12-23 根因面：runner.lock 被外部进程占住七小时，每个 cron tick 都被
+    """根因面：runner.lock 被外部进程占住七小时，每个 cron tick 都被
     `flock -n` 静默弹回——没有日志、没有心跳、没有告警。心跳年龄是饥饿时唯一
     还能说话的信号，而 /proc/locks 能把凶手的 pid/cmdline 当场记下来。"""
 
@@ -556,7 +556,7 @@ def test_watchdog_alerts_on_starved_runner_and_names_the_lock_holder(tmp_path):
     # 心跳年龄由 watchdog 在**运行时**重新计算（now - mtime），而 mtime 是在
     # fixture 里按 now-25200 钉的：两个 now 之间只要跨过一次整秒边界，报出来
     # 的就是 25201s。原先断言字面量 "25200s old"，因此是一条按秒竞态的 flaky
-    # 用例——它在 2009-12-24 的部署门上真的红过一次，挡下了一次全绿的部署。
+    # 用例——它在 的部署门上真的红过一次，挡下了一次全绿的部署。
     # 改为断言"报了年龄且量级正确"，保留原意（饥饿时心跳年龄是唯一信号），
     # 去掉竞态。
     stall_age = re.search(r"heartbeat (\d+)s old", alert)

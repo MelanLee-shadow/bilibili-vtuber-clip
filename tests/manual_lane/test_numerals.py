@@ -1,4 +1,4 @@
-"""TASK-10 problem 4 (U136, 维护者 2010-04-14): Arabic digits for the yuri 0/1 roles, a 0-1 score and a quantity with a
+"""TASK-10 problem 4 (U136, 维护者): Arabic digits for the yuri 0/1 roles, a 0-1 score and a quantity with a
 time or measure unit; characters for classifiers and fixed phrases.  One definition (normalize.numerals), used by
 every writer of the subtitles: step 3's assembly, the import, a review fix.  The examples are generic sentences."""
 
@@ -96,7 +96,7 @@ def test_the_scorer_still_treats_both_spellings_alike():
 
 
 def test_a_run_longer_than_a_line_is_broken_rather_than_stopping_the_clip():
-    # a viewer's hyphenated Latin name of 18 letters after two characters (2010-05-11): no break keeps the name whole
+    # a viewer's hyphenated Latin name of 18 letters after two characters : no break keeps the name whole
     from src.autoslice import subtitle_display_limits as audit
     from src.autoslice.manual_lane import normalize as nz
 
@@ -127,7 +127,7 @@ def _read_aloud_track(ctx):
 def test_a_review_fix_that_copies_the_chat_record_keeps_the_tables_writing(tmp_path):
     """The review copies a read-aloud line from the chat record, which wrote the word another way; step 3 already
     decided that writing for this clip, so the fix is written canonically without a call and is no change, and
-    step 8's check finds nothing left (2010-05-21: a clip stopped at WRITING_NOT_CANONICAL after its review)."""
+    step 8's check finds nothing left (a clip stopped at WRITING_NOT_CANONICAL after its review)."""
     ctx = make_ctx(tmp_path, remote=None, cpa=None)
     _read_aloud_track(ctx)
     applied = sp.apply_fixes(ctx, {"fixes": {"subtitles": [{"cue_id": 1, "text": "开始有点磕鸦豆沙了。嗑在哪呀？"}]}})

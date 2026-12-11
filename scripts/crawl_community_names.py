@@ -21,6 +21,7 @@ from src.autoslice.net import crawl_degradation
 from src.autoslice.bilibili_search_router import router_search
 from src.autoslice.net.public_bilibili_search import search_for
 from src.autoslice.profile.channel_profile import load_channel_profile
+from src.autoslice import community_collab_members
 from src.autoslice.community_name_crawler import (
     CommunityNameError,
     RuntimeBudgetedLlmCall,
@@ -58,6 +59,7 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--state", type=Path, required=True)
     result.add_argument("--write", type=Path, required=True)
     result.add_argument("--entity", action="append", default=[])
+    result.add_argument("--collab-seeds", type=Path, help="the lane's crawler seeds file whose collaborators are crawled too (default: references.seeds_path)")
     result.add_argument("--now")
     result.add_argument("--llm-command", default=DEFAULT_LLM_COMMAND)
     result.add_argument("--no-llm", action="store_true")
@@ -154,6 +156,27 @@ def _load_registry(path: Path, now: dt.datetime) -> dict:
         raise _RegistryUnavailable("registry_invalid", str(exc)) from exc
 
 
+def _with_own_uploads(config: dict) -> dict:
+    """The config with this host's own upload account added to `own_uploader_mids` (read from the login at run time, never from the profile)."""
+    from src.autoslice.lane_publish import bili
+    from src.autoslice.lane_publish.common import Config, base
+
+    if not (base() / "lane_publish.json").is_file():
+        return config
+    return {**config, "own_uploader_mids": sorted({*config.get("own_uploader_mids", []), bili.account_mid(Config.load())})}   # its videos prove nothing about what others call someone
+
+
+def _collaborators(seeds: Path | None, registry: dict, config: dict) -> list[dict]:
+    """Collaborators from outside the roster whom the lane offered (community_collab_members); none when the lane's layout is not on this host."""
+    room = int(config["max_registry_members"]) - len(registry["members"])
+    try:
+        return community_collab_members.for_host(seeds, registry["members"], PROFILE.display_name, PROFILE.asset_root,
+                                                 limit=min(room, community_collab_members.MAX_COLLABORATORS))
+    except Exception as exc:  # noqa: BLE001 - the roster is still crawled; the log says the collaborators were not read
+        print(f"collaborators unavailable: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
+        return []
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     now = (
@@ -195,6 +218,8 @@ def main(argv: list[str] | None = None) -> int:
                     timeout_seconds=cpa_call_timeout_seconds(),
                 )
             )
+        config = _with_own_uploads(config)
+        collaborators = _collaborators(args.collab_seeds, registry, config)
         raw_client = BoundedHttpClient(
             allowed_hosts=frozenset(str(item).lower() for item in config["source_hosts"]),
             max_requests=int(config["max_requests"]),
@@ -240,6 +265,7 @@ def main(argv: list[str] | None = None) -> int:
             now=now,
             llm_call=llm_call,
             forced_entities=args.entity or None,
+            collaborators=tuple(collaborators),
         )
         state_changed = _atomic_write(args.state, canonical_json(result["state"]), mode=0o600)
         snapshot_changed = False

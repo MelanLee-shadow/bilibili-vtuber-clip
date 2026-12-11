@@ -21,6 +21,8 @@ import re
 from collections.abc import Sequence
 from pathlib import Path
 
+from src.autoslice.knowledge.knowledge_graph import alias_structure
+
 from ..who_said import Opinion, Person
 from . import channel, channel_facts
 from .arrival import UNNAMED, LineWords
@@ -75,12 +77,13 @@ def names_of(name: str, group: Sequence[str] = ()) -> list[str]:
         if row.get("name") in known:
             known |= set(row.get("aliases") or [])
     by_id = {n["id"]: n for n in nodes if n.get("kind") == "person" and n.get("status") == "accepted"}
-    ids = {i for i, n in by_id.items() if _node_names(n) & known}
-    for e in edges:
-        if (e.get("type") == "alias_of" and e.get("status") == "accepted"
-                and e["from"] in by_id and e["to"] in by_id
-                and (e["from"] in ids or e["to"] in ids)):
-            ids |= {e["from"], e["to"]}
+    pairs = [(e["from"], e["to"]) for e in edges if e.get("type") == "alias_of" and e.get("status") == "accepted"
+             and e["from"] in by_id and e["to"] in by_id]
+    shared = alias_structure(by_id, pairs)[1]       # a nickname several people use names none of them alone
+    ids = {i for i, n in by_id.items() if _node_names(n) & known and i not in shared}
+    for a, b in pairs:
+        if a not in shared and (a in ids or b in ids):
+            ids |= {a, b}
     for i in ids:
         if i in by_id:
             known |= _node_names(by_id[i])

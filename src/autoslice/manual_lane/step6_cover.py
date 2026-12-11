@@ -56,16 +56,14 @@ COVER_RENDERER = layout().cover_skill_scripts / "render_cover.py"
 COVER_STYLES = COVER_STYLE_TABLE
 COVER_ROTATION = Path(cover_style_rotation.__file__)
 COVER_RECENT_STYLES = 3            # skill: a style the last three covers used is skipped
-# The one composition table (owner 2010-04-12..11-25: the covers all looked the same), uploaded with its selector.
+# The one composition table (owner ..11-25: the covers all looked the same), uploaded with its selector.
 COVER_LAYOUT_ROTATION = Path(cover_layout_rotation.__file__)
 SKILL_PIN = REPO_ROOT / "config" / "title_skill_source.json"   # the title-cover skill commit the deploy installs
-
 
 def cover_layout_table() -> Path:
     """The active channel's composition template table (profile asset cover_layout_templates)."""
     from src.autoslice.profile.cover_profile_assets import CHANNEL_PROFILE, ROOT
     return CHANNEL_PROFILE.asset_file("cover_layout_templates", repo_root=ROOT)
-
 
 def renderer_outdated(renderer: Path) -> str | None:
     """Why the installed title-cover skill renderer cannot lay out this lane's template table, or None.  The renderer is
@@ -143,14 +141,15 @@ def _cover_frame_time(cues: Sequence[SrtCue], cover_lines: Sequence[str], cut_le
     punchline stands in (the cover words are written for the clip's landing); a punchline that is no subtitle's words
     (reworded, exaggerated) falls back to the selection's peak (`clip_peaks`) whose words the cover lines share, else its
     first peak; the middle of the cut only when the selection named none."""
-    needle = text_overlap.key(cover_lines[-1]) if cover_lines else ""
-    for cue in cues:
-        if needle and needle in text_overlap.key(cue["text"]):
-            return (cue["start_s"] + cue["end_s"]) / 2
+    bodies = [re.split(r"[：:]", str(x), maxsplit=1)[-1] for x in cover_lines]
+    for needle in (text_overlap.key(b) for b in reversed(bodies)):
+        if hit := next(((c["start_s"] + c["end_s"]) / 2 for c in cues if needle and needle in text_overlap.key(c["text"])), None):
+            return hit
+    said = text_overlap.key("".join(bodies))
     if peaks:
-        said = text_overlap.key("".join(cover_lines))
         return max(peaks, key=lambda p: text_overlap.shared(text_overlap.key(p[1]), said, min_run=2))[0]
-    return cut_len / 2
+    best = max(cues, key=lambda c: text_overlap.shared(text_overlap.key(c["text"]), said, min_run=2)) if (said and cues) else None
+    return (best["start_s"] + best["end_s"]) / 2 if best and text_overlap.shared(text_overlap.key(best["text"]), said, min_run=2) >= 2 else cut_len / 2
 
 
 def clip_peaks(ctx: Ctx, cut_len: float) -> list[tuple[float, str]]:
@@ -208,7 +207,7 @@ COVER_FRAME_W, COVER_FRAME_H = 1920, 1080
 COVER_DANMAKU_FALLBACK = [[1650, 700, 1830, 1060]]
 COVER_PERSON_FALLBACK = [[1200, 0, 1700, 1080]]
 # A danmaku box CPA reads from the frame is widened by one chat line above and below (and a little at the sides) before
-# the people are cut out: a box one line short left a readable line on 907000's cover (U452 ledger, 2010-05-12).
+# the people are cut out: a box one line short left a readable line on 907000's cover (U452 ledger,).
 COVER_DANMAKU_PAD_X, COVER_DANMAKU_PAD_Y = 12, 48
 HEAD_SHARE = 0.4                 # the head of a person box, when CPA gave no face box: the part the blur keeps off
 FRAME_OFFSETS_S = (0, -4, 4, -8, 8, -12, 12)   # candidate cover frames around the default moment
@@ -242,7 +241,7 @@ def subtract_rect(rect: Sequence[int], hole: Sequence[int]) -> list[list[int]]:
 def blur_boxes(danmaku: Sequence[Sequence[int]] | None, person: Sequence[Sequence[int]] | None,
                face: Sequence[int], faces: Sequence[Sequence[int]] | None = None) -> list[list[int]]:
     """Boxes to blur, clamped to the frame.  The relation: every block of viewers' text on the frame is blurred, and no
-    face is (U453 #12, 2010-05-24).
+    face is (U453 #12,).
 
     With the blocks CPA read from this frame, each one a chat line larger, only the faces are cut out: the faces CPA read
     (`faces`), else the head of each person box (its top HEAD_SHARE).  The body under a chat column is blurred with the
@@ -553,7 +552,7 @@ def _lane_covers(ctx: Ctx) -> list[RecentCover]:
 
 
 def legacy_template(chosen: Mapping[str, object]) -> str | None:
-    """The composition template a cover chosen before the template table (2010-05-27) was made in, read off its record:
+    """The composition template a cover chosen before the template table  was made in, read off its record:
     the column layouts are the column templates, a split screen or equal layers the panels with the words on top,
     every other top cover the two lines on top.  None when the record does not say."""
     key = chosen.get("composition_key")
@@ -573,7 +572,7 @@ def route_run(covers: Sequence[RecentCover], run_max: int) -> str | None:
 
 
 def cover_peers(ctx: Ctx) -> CoverPeers:
-    """Who stands on the cover as equals (维护者 11-02, U158: 这里两人地位同等，最好两个人同样大小).  The authority is the
+    """Who stands on the cover as equals (两人地位同等时，最好两个人同样大小).  The authority is the
     repo's session relation ledger read by its one reader (session_relation_authority.resolve_session_relation, bound by
     recording date and file name): a CONFIRMED live collaboration makes its participants peers; any other state does
     not.  A recording the ledger does not list falls back to the session's own participant list (two or more is a
@@ -682,14 +681,14 @@ def cover_composition_key(route: str, render: CoverRender | None, main_emote: st
 
 
 def on_action(row: CoverCandidate, plan: CoverPlan, frame_t: float | None) -> bool:
-    """A screenshot taken at the host's signature move (owner 2010-05-12: 片中有经典动作优先截它)."""
+    """A screenshot taken at the host's signature move (owner 片中有经典动作优先截它)."""
     action = plan.get("action_frame")
     return (row["route"] == "screenshot" and action is not None and frame_t is not None
             and abs(frame_t - action["t"]) < 0.01)
 
 
 def cover_repeats(row: CoverCandidate, plan: CoverPlan) -> str | None:
-    """Why this candidate repeats the covers before it, or None (70-cover-layout 构图样板, owner 2010-05-27):
+    """Why this candidate repeats the covers before it, or None (70-cover-layout 构图样板, owner):
     its composition template is one the last covers or this stream's last covers used and the media-host tool took it
     only because the other templates did not fit this picture (rotation tier 2 or legacy forced-repeat markers; a cover
     of several people too: its split screen or its people side by side repeat as much

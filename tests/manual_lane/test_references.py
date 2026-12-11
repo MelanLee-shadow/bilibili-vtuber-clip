@@ -1,4 +1,4 @@
-"""What a clip refers to outside itself is found once and read by every step (references.py; owner 2010-05-11: a
+"""What a clip refers to outside itself is found once and read by every step (references.py; owner a
 capability is made once and called wherever it is needed).  Fakes only: no model, no network."""
 
 from __future__ import annotations
@@ -117,7 +117,7 @@ def test_what_the_clips_looked_up_is_left_for_the_news_crawler_and_becomes_its_s
     assert sorted((s.name, s.origin) for s in got) == [("主播", "owner"), ("某个组合", "clips"), ("某某联盟", "clips")]
 
 
-# ---- a nickname that is not the person's name (owner 2010-05-22: 香蕉牛奶 = 咲间妮娜, name → xjnn → another word) -----------
+# ---- a nickname that is not the person's name (owner 香蕉牛奶 = 咲间妮娜, name → xjnn → another word) -----------
 
 NICK, PERSON = "西瓜冰沙", "夏歌白霜"       # invented (xgbs): the repository graph has the real pair now, and its letters would be a lead
 PAGE = {"title": f"{PERSON} - 萌娘百科", "url": URL, "snippet": f"别名 霜老师、XGBS、{NICK}"}
@@ -185,7 +185,7 @@ def test_candidate_graph_entry_still_requests_lookup_never_supplies_wording_and_
     from src.autoslice.knowledge_graph import Edge, Graph, Node, Source
     from src.autoslice.manual_lane import step3_materials
 
-    src = (Source("crawler", URL, "2010-05-29T00:00:00Z"),)
+    src = (Source("crawler", URL, "2026-11-27T00:00:00Z"),)
     person = Node("person:弥月", "person", {"display": "弥月"}, (), "主播", "accepted", (Source("ledger", "repo"),))
     cand = Node("community:小博兔", "community", {"display": "小博兔"}, (), "弥月的粉丝称呼", "candidate", src)
     rel = Edge("community:小博兔|fan_name_of|person:弥月", "fan_name_of", cand.id, person.id, "candidate", src)
@@ -272,7 +272,7 @@ def test_candidate_clue_branch_reads_candidate_material_only_for_dual_status_ali
     from src.autoslice.knowledge_graph import Graph, Node, Source
     from src.autoslice.manual_lane import step3_materials
 
-    cand_src = (Source("search", URL, "2010-05-22T22:46:47Z"),)
+    cand_src = (Source("search", URL, "2026-11-21T22:46:47Z"),)
     acc_uncovered = Node("person:咲间妮娜", "person", {"display": "咲间妮娜"}, ("香蕉牛奶",), "", "accepted", (Source("ledger", "repo"),))
     cand_char = Node("character:咲间妮娜", "character", {"display": "咲间妮娜"}, ("香蕉牛奶",), "设定为棕发、粉瞳", "candidate", cand_src)
 
@@ -329,7 +329,7 @@ def test_real_witness_banana_milk_and_seki_match_repo_references_and_prompt_cont
     search = FakeSearch(configured=True, default=[])
 
     def _run(g, text, term):
-        ctx = SimpleNamespace(state=SimpleNamespace(data={"clip": {"recording_date": "2010-05-24"}}),
+        ctx = SimpleNamespace(state=SimpleNamespace(data={"clip": {"recording_date": "2026-11-23"}}),
                               adapters=SimpleNamespace(lookup=search))
         spot = [{"term": term, "cues": [1], "kind": "人物", "why": "没交代是谁", "likely": ""}]
         monkeypatch.setattr(graph_context, "load", lambda _ctx: graph_context.GraphContext(graph_context.COMBINED, "", g))
@@ -360,7 +360,7 @@ def test_stale_unversioned_references_cache_is_recomputed_from_scratch(tmp_path,
 
     from src.autoslice.knowledge_graph import Edge, Graph, Node, Source
 
-    src = (Source("crawler", URL, "2010-05-29T00:00:00Z"),)
+    src = (Source("crawler", URL, "2026-11-27T00:00:00Z"),)
     person = Node("person:弥月", "person", {"display": "弥月"}, (), "主播", "accepted", (Source("ledger", "repo"),))
     cand = Node("community:小博兔", "community", {"display": "小博兔"}, (), "弥月的粉丝称呼", "candidate", src)
     rel = Edge("community:小博兔|fan_name_of|person:弥月", "fan_name_of", cand.id, person.id, "candidate", src)

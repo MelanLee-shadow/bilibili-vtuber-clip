@@ -41,7 +41,7 @@ CLAUSE_BREAKS = re.compile("[，？！]")
 COVERAGE_MIN = 0.5            # below this share of the last clause's characters found in the subtitles, it is the editor's
 BAD_GRADE = "差"              # predicted 差 exactly, or any grade containing 尤其差, is a rejection
 WORST_GRADE = "尤其差"
-# What the channel's title research measured to go with plays (cover-title research 2010-03-28; skill section 1): the
+# What the channel's title research measured to go with plays (cover-title research ; skill section 1): the
 # ranking answers each per candidate. These observational labels are advice, not validated necessary conditions for
 # a good title. Key -> what the rewrite feedback says about the concern.
 RESEARCH = {"named": "认不出这句话是谁对谁说的", "voice": "语气是否贴合片内事实，是否有空泛评价或叙述视角跳变",

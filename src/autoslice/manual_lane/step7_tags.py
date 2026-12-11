@@ -132,9 +132,13 @@ def reading_of(clip_dir: Path) -> dict[str, Any] | None:
 
 
 def reading_for_tags(ctx: Ctx) -> dict[str, Any] | None:
-    """`reading_of` plus the knowledge graph's accepted lines for the words this clip's subtitles and chat name: the one reading
-    interface the title chain uses (`graph_context.read`, the same texts), not a second lookup.  An unreadable graph is the graph's
-    own answer (no lines), never a stop.  None when there is neither."""
+    """`reading_of` plus the knowledge graph's lines for the words this clip's subtitles and chat name and for the names its
+    session's own evidence wrote (the room title, the screen-text column): the one reading interface the title chain uses
+    (`graph_context.read`, the same texts), not a second lookup.  Accepted lines come first; the lines of the names the stream
+    wrote follow under their own provenance head, whatever the kind (a game, a work, an event the graph holds), picked and
+    rendered by `GraphContext.stream_block` exactly as the title chain's block is; a crawler's candidate no evidence of the stream
+    named stays out.  The tags step decides for itself whether such a name is the clip's attraction.  An unreadable graph is the
+    graph's own answer (no lines), never a stop.  None when there is neither."""
     from . import graph_context, name_consistency, subtitle_track, title_authority
 
     reading = reading_of(ctx.clip_dir)
@@ -142,9 +146,12 @@ def reading_for_tags(ctx: Ctx) -> dict[str, Any] | None:
                                chat=name_consistency.danmaku_pool(ctx.clip_dir))
     forms = {f.node: f for f in load_selected_upload_tag_policy().node_tag_forms}   # the circle's way of writing a word's tags
     rows = [line.text + _tag_forms_of(line, forms) for line in graph.lines if line.verified]
-    if not rows:
+    named = graph.stream_block()
+    if not rows and not named:
         return reading
-    return {**(reading or {}), "graph": "\n".join(["知识图里这片提到的词条（" + graph_context.VERIFIED_HEAD + "）：", *(f"- {r}" for r in rows)])}
+    blocks = [*(["\n".join(["知识图里这片提到的词条（" + graph_context.VERIFIED_HEAD + "）：", *(f"- {r}" for r in rows)])] if rows else []),
+              *([named] if named else [])]
+    return {**(reading or {}), "graph": "\n\n".join(blocks)}
 
 
 def _tag_forms_of(line: Any, forms: dict[str, Any]) -> str:

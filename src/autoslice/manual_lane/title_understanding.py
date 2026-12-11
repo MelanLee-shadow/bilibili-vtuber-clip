@@ -9,7 +9,7 @@ as the subject, a reference turned around).  So the title prompt is given a chec
 - one merge that checks both readings against the subtitles, anchored on what the selection wrote when the clip was
   chosen (clip_init.selection_notes: the hook, the detailed reason, the peaks), and settles where they differ.
 
-The landings are a group, not one punchline (标题没落在最关键的那一下，就是流水线的问题):
+The landings are a group, not one punchline (the channel's request):
 on 11-23/24 the one punchline step 6 settled left every other good moment under "side topics", which the title prompt
 forbade, and the moment the selection had pointed at was never written (0 of 8 to 0 of 48 candidates).  Each moment the
 selection pointed at is a landing (`picked`), then the readers' own most unusual lines; side topics are only what has
