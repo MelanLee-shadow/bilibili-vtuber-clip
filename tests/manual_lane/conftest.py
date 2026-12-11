@@ -53,6 +53,15 @@ def _ordinary_subtitle_models_by_default(monkeypatch):
     monkeypatch.setenv("MANUAL_LANE_SUBTITLE_HYBRID", "0")
 
 
+@pytest.fixture(autouse=True)
+def _replay_rescue_off_by_default(monkeypatch):
+    """The suite runs the lane with the recording-gap rescue off, whatever the shipped profile's switch is: its fake remotes know
+    no rescue scripts, so a profile that turned the rescue on would make every round that finds a gap launch one.  The tests that
+    exercise the rescue hand the loader their own configuration (replay_rescue_config.load_host_config, monkeypatched in
+    discover) or set MANUAL_LANE_REPLAY_RESCUE_ENABLED themselves; this is the one place the pin is defined."""
+    monkeypatch.setenv("MANUAL_LANE_REPLAY_RESCUE_ENABLED", "0")
+
+
 @pytest.fixture
 def real_media_host(tmp_path, monkeypatch):
     """The conditions of `run --on-media-host` on the real media host (fakes.RealMediaHost): the clip's local directory is

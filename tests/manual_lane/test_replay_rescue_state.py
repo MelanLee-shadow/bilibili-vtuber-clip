@@ -272,16 +272,19 @@ def test_a_lane_round_hands_the_open_gap_over_once_and_a_profile_without_the_swi
     assert any("官方回放" in line and "进行中" in line for line in dv.ledger_lines(tmp_path / "on" / "task"))
 
 
-# ===== the configuration: the streamer's own ids are not in the published profile =============================================
+# ===== the configuration: the profile carries the series; the lane's environment can override it ==============================
 
-def test_the_series_and_the_switch_come_from_the_lanes_environment_not_the_published_profile(tmp_path):
+def test_the_profile_carries_the_series_and_the_lanes_environment_overrides_it(tmp_path):
     from src.autoslice.manual_lane.layout import REPO_ROOT
     from src.autoslice.manual_lane.replay_rescue_config import load_host_config
 
     shipped = REPO_ROOT / "profiles" / "lidousha" / "manual_lane.json"
-    assert load_host_config({}, path=shipped).enabled is False and load_host_config({}, path=shipped).series is None
+    shipped_config = load_host_config({}, path=shipped)
+    assert shipped_config.series is not None and shipped_config.series.kind in ("season", "series")
+    off = load_host_config({"MANUAL_LANE_REPLAY_RESCUE_ENABLED": "0"}, path=shipped)
+    assert off.enabled is False and off.series == shipped_config.series
     on = load_host_config({"MANUAL_LANE_REPLAY_RESCUE_ENABLED": "true", "MANUAL_LANE_REPLAY_RESCUE_SERIES_MID": "7",
-                           "MANUAL_LANE_REPLAY_RESCUE_SERIES_ID": "9"}, path=shipped)
+                           "MANUAL_LANE_REPLAY_RESCUE_SERIES_KIND": "season", "MANUAL_LANE_REPLAY_RESCUE_SERIES_ID": "9"}, path=shipped)
     assert on.enabled and on.series == Series(7, "season", 9)
     bare = tmp_path / "manual_lane.json"
     bare.write_text("{}")

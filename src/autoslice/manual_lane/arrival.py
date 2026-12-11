@@ -760,22 +760,22 @@ def clip_letters(ctx: Ctx) -> tuple[dict[str, list[list[str | int]]], list[str]]
     return out, why
 
 
-def _recordings(ctx: Ctx, guests: Sequence[str]) -> list[Recording]:
-    """The guests' recordings of the clip's broadcast day on the media host (found and fetched once per day)."""
+def _recordings(ctx: Ctx, guests: Sequence[str]) -> tuple[list[Recording], list[str]]:
+    """The guests' recordings of the clip's broadcast day on the media host (found and fetched once per day), and what the
+    search left unsettled (an error, or its window not read to the start): a recording may still be unseen."""
     from .step_io import _run_remote
-
-    out_dir = f"{Path(ctx.remote_dir).parent}/guest-audio"
     cmd = (f"cd {REMOTE_REPO} && env {PROFILE_ENV} {REMOTE_PY} -B scripts/guest_recording_audio.py "
-           f"--date {shlex.quote(str(ctx.session['recording_date']))} --out-dir {shlex.quote(out_dir)} "
+           f"--date {shlex.quote(str(ctx.session['recording_date']))} --out-dir {shlex.quote(f'{Path(ctx.remote_dir).parent}/guest-audio')} "
            + " ".join(f"--guest {shlex.quote(g)}" for g in guests))
     res = _run_remote(ctx, "s4-guest-audio", cmd + "\n", timeout=3600)
     line = next((ln for ln in res.stdout.splitlines() if ln.startswith("GUEST_AUDIO ")), "")
     try:
         index = json.loads(line.removeprefix("GUEST_AUDIO "))
     except ValueError:
-        return []
-    return [{"owner": owner, "path": str(f["path"]), "bvid": str(f["bvid"])}
-            for owner, rec in (index.get("guests") or {}).items() if owner in guests for f in rec.get("files") or []]
+        return [], ["没取到搜索结果"]
+    recs = {o: r for o, r in (index.get("guests") or {}).items() if o in guests}
+    return ([{"owner": o, "path": str(f["path"]), "bvid": str(f["bvid"])} for o, r in recs.items() for f in r.get("files") or []],
+            [f"{o}：{r.get('error') or '搜索没翻到当天'}" for o, r in recs.items() if r.get("error") or r.get("window_covered") is False])
 
 
 def _found_line(evidence: Evidence, host: str, guests: Sequence[str], kinds: Sequence[bool | None]) -> str:
@@ -824,9 +824,9 @@ def for_clip(ctx: Ctx, decided: Sequence[SpeakerDecision]) -> tuple[Evidence | N
     if len(participants) < 2 or people(ctx.session) != len(participants):
         return None, ""     # an unnamed guest (连线) or a recorded speaker_count: the people are not the named groups
     host, guests = participants[0][0], [g[0] for g in participants[1:]]
-    recordings = _recordings(ctx, guests)
+    recordings, unsure = _recordings(ctx, guests)
     if not recordings:
-        return None, "到达时间证据：没找到嘉宾当天的公开录播，说话人照旧按声纹"
+        return None, "到达时间证据：无（搜索未找到" + (f"；{'；'.join(unsure)}" if unsure else "") + "），说话人照旧按声纹"
     rd, clip = ctx.remote_dir, ctx.state.data["clip"]
     source = f"{clip['source_dir']}/{clip['source_name']}" if clip.get("source_dir") and clip.get("source_name") else ""
     tried = []

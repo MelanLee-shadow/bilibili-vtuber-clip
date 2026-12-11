@@ -18,17 +18,32 @@
     "score": "/opt/bilive/speaker-env/v8/score_oci3.py"
   },
   "replay_rescue": {
-    "_doc": "Automatic rescue of an open recording gap (src/autoslice/manual_lane/replay_rescue*.py, docs/pipeline/10-source-recording.md): first from another recorder's continuous copy, else from the room's official replay. The numbers are lane_rules.json `replay_rescue`; only the host's own facts are here. `enabled` stays false until the downloader is installed and the series is filled in: the round then says so in the gap event instead of running. `copies`: other recorders' copies, each `{name, root, rsync_from?, events?}` where root holds <room>/<date>/<stem>.flv|.xml, rsync_from (HOST:DIR holding <room>/) is fetched read-only into root first, and events is that recorder's own webhook journal. `downloader.argv` is the command with {bvid} {out_dir} {cookie_file} replaced (it must leave the replay as one media file in {out_dir}); cookie_file is only named to it and never opened by the code. `series`: the room's 「直播回放」 series, space mid, kind season|series, and its id (0 = not filled in: the streamer's own space and series ids are not in this file, which is published; set MANUAL_LANE_REPLAY_RESCUE_SERIES_MID / _ID in the lane's environment). Every key here can also be set by MANUAL_LANE_REPLAY_RESCUE_<KEY> (ENABLED, COOKIE_FILE, SERIES_MID, SERIES_KIND, SERIES_ID).",
-    "enabled": false,
-    "copies": [],
+    "_doc": "Automatic rescue of an open recording gap (src/autoslice/manual_lane/replay_rescue*.py, docs/pipeline/10-source-recording.md): first from another recorder's continuous copy, else from the room's official replay. The numbers are lane_rules.json `replay_rescue`; only the host's own facts are here. `enabled` is the switch: off, the round says so in the gap event instead of running. `copies`: other recorders' copies, each `{name, root, rsync_from?, events?}` where root holds <room>/<date>/<stem>.flv|.xml, rsync_from (HOST:DIR holding <room>/) is fetched read-only into root first, and events is that recorder's own webhook journal. `downloader.argv` is the command with {bvid} {out_dir} {cookie_file} replaced (it must leave the replay as one media file in {out_dir}); cookie_file is only named to it and never opened by the code. `series`: the room's 「直播回放」 series, space mid, kind season|series, and its id (0 = not filled in; the streamer's space and series ids are public and live in this file, MANUAL_LANE_REPLAY_RESCUE_SERIES_MID / _ID override them). Every key here can also be set by MANUAL_LANE_REPLAY_RESCUE_<KEY> (ENABLED, COOKIE_FILE, SERIES_MID, SERIES_KIND, SERIES_ID).",
+    "enabled": true,
+    "copies": [
+      {
+        "name": "backup_rec",
+        "root": "/home/user/manual-work/replay-rescue-copies/backup_rec",
+        "rsync_from": "backup-recorder:"
+      }
+    ],
     "downloader": {
-      "argv": [],
-      "cookie_file": "/opt/bilive/autoslice/vod_ingest_cookies.txt"
+      "argv": [
+        "/opt/bilive/bin/yt-dlp",
+        "--no-playlist",
+        "--no-part",
+        "--cookies",
+        "{cookie_file}",
+        "-o",
+        "{out_dir}/%(id)s.%(ext)s",
+        "https://www.bilibili.com/video/{bvid}"
+      ],
+      "cookie_file": "/home/user/manual-work/.bilibili-vod-cookies.txt"
     },
     "series": {
-      "mid": 0,
-      "kind": "season",
-      "id": 0
+      "mid": 1703797642,
+      "kind": "series",
+      "id": 210668
     }
   },
   "free_asr": {
