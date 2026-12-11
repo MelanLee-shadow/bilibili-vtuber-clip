@@ -26,7 +26,6 @@ from . import (
     knowledge_observe,
     lane_lines,
     name_consistency,
-    noun_settle,
     parallel,
     read_aloud_copy,
     sound_events,
@@ -113,7 +112,6 @@ def step3_subtitles(ctx: Ctx) -> StepOutcome:
             return dataclasses.replace(outcome, ok=False, reason=stop[0], note=stop[1])
     outcome = entity_settle.settle_step3(ctx, outcome, imported=rec, graph=knowledge_observe.graph(),
                                          lookup=entity_lookup.make(ctx))      # who each pronoun is: a glyph only with a source
-    outcome = noun_settle.settle_step3(ctx, outcome, graph=knowledge_observe.graph())     # the nouns the agents were unsure of
     outcome = writing_canon.settle_step3(ctx, outcome, verbatim=bool(rec and rec.get("verbatim")))
     if outcome.ok and (why := transcript_cut_mismatch(ctx.clip_dir)):
         return dataclasses.replace(outcome, ok=False, reason=TRANSCRIPT_CUT_MISMATCH, note=why)

@@ -185,4 +185,4 @@ def test_an_empty_segment_is_ignored_but_a_segment_past_the_clip_is_not(clip):
 
 def test_the_replay_date_in_the_rule_note_is_the_utc_date_of_the_replay():
     doc = rules("speaker_inclip")["_doc"]
-    assert "2010-05-31" in doc and "2010-06-02" not in doc
+    assert "2026-11-29" in doc and "2026-11-30" not in doc

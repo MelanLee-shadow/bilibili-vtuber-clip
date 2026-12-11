@@ -42,7 +42,7 @@ def _as_root(command: str, owned_dir: str, *, recursive: bool = True) -> str:
 def _input_seek(at_s: float) -> list[str]:
     """The input-side seek to `at_s`, none at the very start: `-ss 0` on a joined FLV (the trim and compilation sources,
     written with a keyframe index) drops the first ~0.6 s of audio and aresample's first_pts=0 fills it with silence —
-    1677890_trim (2010-05-19) lost 「那个切」 at its head that way."""
+    1677890_trim  lost 「那个切」 at its head that way."""
     return ["-ss", f"{at_s:.3f}"] if at_s > 0 else []
 
 

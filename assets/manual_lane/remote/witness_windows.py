@@ -146,10 +146,16 @@ def main(argv):
     cut, out = Path(argv[2]), Path(argv[3])
     providers = [p for p in argv[4].split(",") if p]
     reuse_only = "--reuse-only" in argv
+    extra_idx = argv.index("--extra-hotwords") if "--extra-hotwords" in argv else -1
+    extra = json.loads(Path(argv[extra_idx + 1]).read_text(encoding="utf-8")) if extra_idx >= 0 and extra_idx + 1 < len(argv) else ()
     (out / "audio").mkdir(parents=True, exist_ok=True)
     (out / "cache").mkdir(parents=True, exist_ok=True)
     jobs = [(w, p) for w in windows for p in providers]
-    hotwords = _mai_hotwords().channel_hotwords(Path(os.environ[REPO_ENV]))
+    repo_root = Path(os.environ[REPO_ENV])
+    mh = _mai_hotwords()
+    hotwords = mh.channel_hotwords(repo_root)
+    if extra:
+        hotwords = mh.merge_context_hotwords(hotwords, extra, never=mh.channel_never(repo_root))
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         records = list(pool.map(lambda job: run_one(job[0], job[1], cut, out, reuse_only, hotwords), jobs))
     name = Path(argv[1]).stem

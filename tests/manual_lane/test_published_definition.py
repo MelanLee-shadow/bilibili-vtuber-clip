@@ -14,8 +14,8 @@ from src.autoslice.manual_lane import auto_run as ar
 from src.autoslice.manual_lane.adapters import RemoteResult
 from src.autoslice.manual_lane.state import ClipState
 
-DATE = "2010-05-21"
-STAMP = "2010-05-21T00:00:00+00:00"
+DATE = "2026-11-20"
+STAMP = "2026-11-20T00:00:00+00:00"
 AT = datetime.fromisoformat(STAMP).timestamp()
 # published: by its own verified row, by the manuscript's row once its own upload is done, a superseded clip with its replacement
 PUBLISHED = {"pub", "reg_only", "old", "old_trim"}
@@ -82,16 +82,16 @@ def test_lane_reclaim_and_runtime_gc_answer_alike_for_every_kind_of_clip(tmp_pat
 
 
 def test_the_days_recordings_wait_for_the_registry_not_for_online_json(tmp_path, monkeypatch):
-    for cid, date in (("ghost", "2010-05-15"), ("reg_only", "2010-05-16")):
+    for cid, date in (("ghost", "2026-11-15"), ("reg_only", "2026-11-16")):
         state = ClipState.create(tmp_path / "state" / f"{cid}.json", clip={"cid": cid, "recording_date": date, "remote_dir": f"/r/{cid}"}, session=SESSION)
         state.data["steps"] = {"upload": {"status": "DONE"}} if cid == "ghost" else {}
         state.save()
     (tmp_path / "clips/ghost/upload").mkdir(parents=True)
     (tmp_path / "clips/ghost/upload/online.json").write_text("{}")    # uploaded by its own record, but no verified row
-    register(monkeypatch, tmp_path, [{"cid": "reg_only", "date": "2010-05-16"}])
-    days = {d: {"status": "COMPLETE"} for d in ("2010-05-15", "2010-05-16")}
+    register(monkeypatch, tmp_path, [{"cid": "reg_only", "date": "2026-11-16"}])
+    days = {d: {"status": "COMPLETE"} for d in ("2026-11-15", "2026-11-16")}
     states = ar._states(tmp_path)
-    assert ar.recordings_released(tmp_path, days, states, ar._published(None, states)) == ["2010-05-16"]
+    assert ar.recordings_released(tmp_path, days, states, ar._published(None, states)) == ["2026-11-16"]
 
 
 def test_the_package_video_is_kept_from_the_registrys_clock_not_online_jsons(tmp_path, monkeypatch):

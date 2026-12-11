@@ -50,7 +50,7 @@ def pick_emote(ctx: Ctx, plan: CoverPlan, cover_lines: Sequence[str]) -> tuple[C
     recent = plan["recent"]
     library = load_emote_library()
     # the lane pastes the sticker as it is drawn, so one with a caption baked into the art would show that caption
-    # beside the cover's own lines (owner 2009-11-29: 表情包自带字一律在出图中省略): such a sticker is not offered
+    # beside the cover's own lines (owner 表情包自带字一律在出图中省略): such a sticker is not offered
     baked = {e.id for e in library.entries if e.baked_text} if library else set()
     excluded = sorted(set(recent["last_five_main_emotes"]) | set(recent["source_session_main_emotes"]) | baked)
     fallback = plan.get("emote")

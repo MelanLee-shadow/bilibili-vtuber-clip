@@ -57,8 +57,8 @@ def _source_manifest(tmp_path, utterances, **overrides):
     speaker_two = tmp_path / "speaker-acoustic.json"
     speaker_two.write_text('{"authority":"acoustic"}\n', encoding="utf-8")
     source = {
-        "source_id": "solo-20091111",
-        "source_date": "2009-11-11",
+        "source_id": "solo-20260710",
+        "source_date": "2026-07-10",
         "media_path": str(media),
         "media_sha256": hashlib.sha256(media.read_bytes()).hexdigest(),
         "asr_json_path": str(asr),
@@ -167,7 +167,7 @@ def test_collab_source_only_promotes_fully_contained_trusted_ranges(tmp_path):
             _utterance("我要为爱做零", 3_000),
             _utterance("边界外", 6_000),
         ],
-        source_id="collab-20091115",
+        source_id="collab-20260712",
         speaker="mixed",
         speaker_confidence=0.0,
         speaker_authority="unreviewed_collab_session",
@@ -846,7 +846,7 @@ def test_render_subtitles_are_clause_level_instead_of_flashing_each_fragment(tmp
 
 
 def test_history_scan_finds_cross_cue_long_fragment_but_not_across_long_silence(tmp_path):
-    transcript = tmp_path / "2009-11-15-source.srt"
+    transcript = tmp_path / "2026-07-12-source.srt"
     transcript.write_text(
         """1
 00:00:00,000 --> 00:00:00,600
@@ -892,7 +892,7 @@ def test_history_scan_finds_cross_cue_long_fragment_but_not_across_long_silence(
 
 
 def test_history_scan_keeps_distinct_partial_hit_even_when_full_hit_exists_in_same_group(tmp_path):
-    transcript = tmp_path / "2009-11-15-mixed.srt"
+    transcript = tmp_path / "2026-07-12-mixed.srt"
     transcript.write_text(
         """1
 00:00:00,000 --> 00:00:00,900

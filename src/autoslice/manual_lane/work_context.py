@@ -253,7 +253,7 @@ def build(ctx: Ctx, *, cut_len: float, retry_unavailable: bool = True) -> WorkCo
             if out["status"] == "BANNER_ONLY" and not out["banner"] and out.get("read_from") == "title":
                 # the watched video's own title, read as text off the screen: the library not knowing it (a fan video, a
                 # show that spells its name its own way) does not make the letters on the screen less true.  The agent
-                # gets the title as the screen writes it, as a name a speaker may say (owner 2010-05-11: a title that
+                # gets the title as the screen writes it, as a name a speaker may say (owner a title that
                 # deliberately miswrites an idiom was "corrected" back to the idiom).
                 out["status"], out["names"] = "TITLE_ONLY", [out["work"]]
                 out["reason"] = "名称库里没有这个作品；这是被看视频画面上自己的标题，按画面写法给出"

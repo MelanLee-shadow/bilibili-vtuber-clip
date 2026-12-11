@@ -1,4 +1,4 @@
-"""One order of a call's channels, written once (REQUIREMENTS §8 and §12, 2010-06-09 audit).
+"""One order of a call's channels, written once (REQUIREMENTS §8 and §12, audit).
 
 Antigravity first, CPA after it with the same model, then the same-price or cheaper fallback model, which asks Antigravity
 first again.  The remote shell of the text judge (adapters), the listening client, the frame client (pick_frame) and the cover

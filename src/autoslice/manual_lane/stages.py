@@ -8,7 +8,7 @@ interval.  A step starts when the steps in DEPENDS[number] are done; steps that 
 
 from __future__ import annotations
 
-from . import noun_recheck, sound_events, stage_impl, stage_package
+from . import sound_events, stage_impl, stage_package
 from .runner import Step
 from .source_read import HOST_ENCODE
 
@@ -17,7 +17,7 @@ STEPS: tuple[Step, ...] = (
     Step(0, "dedupe", "外片查重", stage_impl.step0_dedupe),
     Step(2, "cut", "剪辑", stage_impl.step2_cut),
     Step(3, "subtitles", "字幕：ASR、听音证人、疑点，CPA 按上下文定字", stage_impl.step3_subtitles),
-    Step(4, "speaker", "说话人", noun_recheck.with_recheck(sound_events.with_who(stage_impl.step4_speaker))),
+    Step(4, "speaker", "说话人", sound_events.with_who(stage_impl.step4_speaker)),
     Step(5, "burn", "片头与烧录", stage_impl.step5_burn),
     Step(6, "title_cover", "标题与封面", stage_impl.step6_title_cover),
     Step(7, "tags", "标签", stage_impl.step7_tags),

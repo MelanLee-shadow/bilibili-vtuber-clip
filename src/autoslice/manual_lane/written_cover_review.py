@@ -2,7 +2,7 @@
 
 Step 6 and step 9 record the verdict of the picture they wrote together with its sha256 (`choose.json["cover"]`, cover_thumb.write_cover).
 Before this, the review was shown the chosen candidate's verdict, which describes another picture once a blocks cover was written
-(2010-06-11, clips 258250, 1060170: cover.png was the blocks picture, the candidate's row was the free-layout picture)."""
+(clips 258250, 1060170: cover.png was the blocks picture, the candidate's row was the free-layout picture)."""
 from __future__ import annotations
 
 import hashlib
@@ -30,7 +30,7 @@ def cover_record(data: bytes, source: str, file: str, verdict: dict[str, Any] | 
 
 
 def glyph_notice(glyph: Any) -> dict[str, Any] | None:
-    """What the review is told when the renderer ended COVER_GLYPH_AMBIGUOUS (2010-06-11, a lone 0 that no font draws apart from its look-alikes, or two
+    """What the review is told when the renderer ended COVER_GLYPH_AMBIGUOUS (a lone 0 that no font draws apart from its look-alikes, or two
     characters of the text drawn alike): the status and reason, the pairs, and each lone 0 that ended ambiguous with the line it stands in, so the judge
     looks at that character itself.  Render does not block on it; the judge decides.  None for a clean or unrecorded cover."""
     from .cover_layout_feedback import GLYPH_AMBIGUOUS

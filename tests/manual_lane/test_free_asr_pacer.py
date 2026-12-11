@@ -132,7 +132,7 @@ def test_layout_values_come_from_the_profile_and_the_environment_overrides_them(
     env = {"MANUAL_LANE_FREE_ASR_MIN_INTERVAL_S": "120", "MANUAL_LANE_WORK_ROOT": "/w", "MANUAL_LANE_ROOM_ID": "1"}
     got = lay.load_layout(env, path=lay.REPO_ROOT / "profiles" / "lidousha" / "manual_lane.json")
     assert got.free_asr.min_interval_s == 120 and got.work_root == "/w"
-    assert got.session_root("2010-04-05") == "/w/2010-04-05"   # a session's directory is derived, never a default
+    assert got.session_root("2026-10-24") == "/w/2026-10-24"   # a session's directory is derived, never a default
     broken = tmp_path / "manual_lane.json"
     broken.write_text('{"schema": "manual-lane.runtime-layout.v1"}', encoding="utf-8")
     with pytest.raises(lay.LayoutError, match="remote_host is not set"):

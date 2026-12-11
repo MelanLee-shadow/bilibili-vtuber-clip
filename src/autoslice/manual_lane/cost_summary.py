@@ -27,7 +27,8 @@ HEADING = "## 花费汇总（按用途 × 通道 × 模型）"
 END = "<!-- /manual-lane-cost-summary -->"
 ZERO = Decimal(0)
 MILLION = 1_000_000
-RELAY = {"paid_relay", "relay", "moeai", "moeai_plus", "moeai_enterprise"}
+RELAY = {"paid_relay", "relay", "moeai", "moeai_plus", "moeai_enterprise", "sudocode", "sudocode_plus", "sudocode_pro"}
+SUDOCODE_FROM = "2026-12-08"  # U738: CPA switched Sol fallback from moeai back to sudocode codex (Codex-Plus)
 PAID_KEY = {"paid", "paid_backup", "paid_key"}
 SOL = ("gpt-6.2-sol", "gpt-6.1-sol")
 TABLE_FILE = Path(__file__).resolve().parents[3] / "assets/manual_lane/price_table.v1.json"
@@ -121,10 +122,15 @@ def _billing(row: JsonMap, model: str, day: str, cutoff: str) -> tuple[str, bool
             return ("cpa_gpt_free" if free else "cpa_gpt_sub"), False
         if relay and "moeai_plus" in tiers and "moeai_enterprise" not in tiers:
             return "cpa_sol_plus", True
+        if relay and "sudocode_pro" in tiers:
+            return "cpa_sol_sudocode_pro", True
+        if relay and ("moeai" in tiers or "moeai_enterprise" in tiers):
+            return "cpa_sol_moeai", True
         if paid_key and not relay:
             return "cpa_sol_paid_key", True
         if relay or (day and day > cutoff):
-            # An unrecorded pool is priced as the dearer enterprise pool.
+            if not (tiers & {"sudocode", "sudocode_plus"}) and day and day < SUDOCODE_FROM:
+                return "cpa_sol_moeai", True
             return "cpa_sol_paid", True
         return "cpa_gpt_unknown", None
     if model.startswith("gemini") or row.get("transport") == "cpa_gemini_native":
@@ -235,7 +241,7 @@ def list_rate(model: str) -> tuple[Decimal, Decimal] | None:
 
 def cash_rate(model: str) -> tuple[Decimal, Decimal] | None:
     """(input, output) in CNY per 1M tokens of the route the model's paid calls really take once the free and
-    subscription channels are used up (维护者 2010-06-09: the real channel's cash price is the yardstick). That is the
+    subscription channels are used up (维护者: the real channel's cash price is the yardstick). That is the
     route of its unrecorded-pool channel in the table (cpa_gpt_unknown, cpa_gemini_unknown): the dearer pool when the
     pool is not recorded. None for a model the table does not price this way."""
     table = price_table()
@@ -494,7 +500,7 @@ def summarize_clip(state_data: ClipData | JsonMap, clip_dir: Path, *, remote: Re
     sub_day = _day(_obj(_obj(state.get("steps")).get("subtitles")))
     receipts = {p.name: row for p in sorted((clip_dir / "listen/receipts").glob("*.json")) if (row := _read(p))}
     by_id = _receipt_ids(receipts)
-    cutoff = date.fromisoformat(os.environ.get("MANUAL_LANE_SOL_PAID_AFTER", "2010-06-08")).isoformat()
+    cutoff = date.fromisoformat(os.environ.get("MANUAL_LANE_SOL_PAID_AFTER", "2026-12-04")).isoformat()
     retained: dict[tuple[str, ...], Evidence] = {}
     # The trace drops some physical identity fields. Its text/frame results supplement missing state calls only.
     in_state: dict[str, list[str]] = {}

@@ -1,13 +1,13 @@
 """Whether a cover text gives the clip's ending away, read once per cover text step 6 settles.
 
-The title leaves the gap to the clip (频道的要求（skill section 四:）); the admin's reading of it for the cover text (U608 行政
-2010-06-07, REQUIREMENTS §3): the cover text does not give away the ending's twist or answer either.  Skill
+The title leaves the gap to the clip (维“标题不要把前因全说出来，否则就没有可看的了”); the admin's reading of it for the cover text (U608 行政
+, REQUIREMENTS §3): the cover text does not give away the ending's twist or answer either.  Skill
 section 五 tells every cover writer so; this reading checks step 6's result against the subtitles
 (prompts/cover_spoiler_read.md, a light reader like 6C's blind read) and sends a spoiling text back to the cover-text
 rewrite with what it gave away.  It is a judgment, not a hard gate (§12 keeps five): when the rewrites run out, or the
 reading does not come back, the lines go on and the step records it.
 
-Witness 2010-06-04 (926880): title 「演绿茶约萱师傅？」, cover 「其实是拿下由菜！」, the clip's end reveals the very
+Witness (926880): title 「演绿茶约萱师傅？」, cover 「其实是拿下由菜！」, the clip's end reveals the very
 same; only step 9's review caught it, and its fix did not reach the cover.
 """
 

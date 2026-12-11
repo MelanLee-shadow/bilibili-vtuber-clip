@@ -1,4 +1,4 @@
-# Removed 2010-05-22 (U279): tests of the old lane, which no service runs and the manual lane does not go through,
+# Removed (U279): tests of the old lane, which no service runs and the manual lane does not go through,
 # red on the CI host in the full run of 61cf65c87 and again at b2315ffc1 with production hidden from the test process.
 # 1 that assert behaviour the code no longer has (as reported on the CI host; not re-derived by hand):
 #   test_only_ladder_defines_production_model_names

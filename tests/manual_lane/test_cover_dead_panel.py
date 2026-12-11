@@ -1,5 +1,5 @@
 """A screenshot with a dead panel is not offered as a cover (assets/manual_lane/remote/cover_dead_panel.py).
-2010-05-22: one third of a cropped screenshot was the solid black of a screen-share window that captured nothing, and
+one third of a cropped screenshot was the solid black of a screen-share window that captured nothing, and
 every check passed it."""
 
 from __future__ import annotations

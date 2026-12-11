@@ -13,9 +13,9 @@ A frame that looks like the base frame of a cover this stream already has (AVOID
 same recording within SAME_TIME_S seconds, or her face's 16x16 dHash within SAME_FACE_BITS of that cover's) is passed
 over for the next one; only when every frame is such a repeat is the first of them taken (`repeat_forced`).  Her face
 box in each frame is the face reading's own answer (the layout's face does not stay in one place: a box carried from
-another frame finds nothing alike, 2010-05-27 calibration).
+another frame finds nothing alike, 2026-11-25 calibration).
 
-Before that, the whole cut is looked at for the host's signature move (owner 2010-05-12: a clip that has a classic
+Before that, the whole cut is looked at for the host's signature move (owner 2026-11-14: a clip that has a classic
 action, such as squatting down holding her head when shy, takes its screenshot there): frames every ACTION_STEP_S
 seconds are tiled into numbered sheets and each sheet is asked once; when several sheets have one, one more question
 picks among them.  That frame is the first candidate.
@@ -156,7 +156,7 @@ BOX_QUESTION = (
     + "主播本人不在时 person 和 face 都给空数组，另写 host_state=HOST_ABSENT；"
     "本人在但脸不可见写 FACE_HIDDEN；无法辨认写 HOST_UNVERIFIED；能量出本人脸写 HOST_VISIBLE。"
 )
-# 2010-05-27 calibration (84 same-stream pairs of the 11-23..11-25 cover frames, labelled by eye: same expression and
+# 2026-11-25 calibration (84 same-stream pairs of the 11-23..11-25 cover frames, labelled by eye: same expression and
 # pose or not): the 16x16 dHash of each frame's own face box, in 64ths, at most 13 marked 13 of 18 alike pairs and 4 of
 # 21 unlike ones on 11-24/25, and 1 of 12 alike, 0 of 33 unlike on 11-23 (her face small in a corner); the person box's
 # 8x8 dHash at 16 (the plan's starting point) marked 11 of 30 alike and 17 of 54 unlike.  Weak: it only orders frames.
@@ -236,7 +236,7 @@ def find_action(cut, frame_dir, base, key):
         cell, _ = read_cell(ask(base, key, image, ACTION_PICK, max_tokens=120, kind="action-pick"), len(found))
         t, what = found[(cell or 1) - 1]
     # the frame of the sheet the move was seen in is kept as it is: asked again about frames half a second apart, the
-    # model took her standing up from the squat as "the most complete" (1305990, 2010-05-12)
+    # model took her standing up from the squat as "the most complete" (1305990, 2026-11-14)
     return {"t": t, "what": what, "seen": [{"t": f[0], "what": f[1]} for f in found]}
 
 
@@ -343,7 +343,7 @@ def _agy_ask(image_b64, question, model, effort, call):
 
 def _send_vision(base, key, model, effort, image_b64, question, max_tokens, *, route_call=None):
     window = pfc.channel_window("cpa", model)
-    if window:       # refused earlier: not asked again until the window ends (2010-06-09: 444 repeats of a 403 in an hour)
+    if window:       # refused earlier: not asked again until the window ends (2026-12-05: 444 repeats of a 403 in an hour)
         raise RuntimeError(f"CPA_QUOTA_REFUSED: channel window open ({window.get('kind')} {window.get('code') or '-'}), not asked")
     body = {"model": model, "reasoning": {"effort": effort}, "max_output_tokens": max_tokens,
             "input": [{"role": "user", "content": [
@@ -573,7 +573,7 @@ def face_covered(boxes):
 def look_at_face(row, path, image, t, base_url, key, avoid):
     """(her face box, its hash) when the frame at `t` shows her face, else None; the row records the answer and whether
     the frame repeats a cover of this stream."""
-    try:                     # 1645880 (2010-05-15): the cover line fell where the camera showed only her shoes
+    try:                     # 1645880 (2026-11-15): the cover line fell where the camera showed only her shoes
         text = ask(base_url, key, image, FACE_QUESTION, max_tokens=80, kind="face", t=t)
         state = missing_host_state(text)
         face = read_face(text) if state == "HOST_UNVERIFIED" else None
@@ -734,7 +734,7 @@ def main(argv):
         if action.get("t") is not None and abs(t - action["t"]) < 0.01:
             row["repeat"] = repeat_of(t, None, avoid)     # her face is not asked here: only the same moment repeats
             if not row["repeat"]:
-                chosen, base = t, {"t": t}   # the signature move may hide her face (owner 2010-05-12): not asked
+                chosen, base = t, {"t": t}   # the signature move may hide her face (owner 2026-11-14): not asked
                 break
             continue
         seen = look_at_face(row, path, image, t, base_url, key, avoid)

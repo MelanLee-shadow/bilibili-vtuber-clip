@@ -1,69 +1,234 @@
-# 当前版本说明
-
-下文保留已公开的完整说明；执行命令前同时阅读文末的接口兼容说明。
-
-本版第 10 步的上传工具是 `scripts/lane_publish.py`（lane_rules 的 `upload.tools` 指向它），
-子命令与下文早先私有上传工具同名同参；
-返回码、出版登记与账本见 `src/autoslice/lane_publish/__init__.py`。
-已发布稿的审稿人改题使用 `manual_lane retitle --published --on-media-host`，沿用相同的标题机械检查和两位判官。
-分工：lane 用户侧做入口门（频道主定题、稿件 HOLD、第 6 步与封面）和判官，再以 root 运行 `scripts/lane_publish.py` 的
-`retitle-pending`、`metadata-plan --preserve-type`、`metadata-run --retitle-intent --expect-plan-sha256`、
-`metadata-verify-live --retitle-plan-id --expect-plan-sha256`，只读返回码和最后一行；发布锁、网络和账本的每一行由 root 一侧写。
-发送意图记入账本后若未能读回，状态为 `RETITLE_SENT_UNVERIFIED`，同一命令只续读回，其他改题和同稿件修订须等待；
-线上已是目标标题时不发、返回 10（`already-live`）；读回不符返回 9，最后一行为 `mismatch <kind>`。超过规则里的等待时长仍为旧题时由人决定，
-人工结论用 `retitle-not-applied --plan-id --by --reason` 追加 `RETITLE_NOT_APPLIED`（`retitle-pending` 是只读查询）。
-读回须确认标题、标签、简介、CID 和投稿类型，成功后无条件写标题回执、更新登记历史，并标记封面字待按新标题重判；
-写过发送行的计划目录是凭据，不删除。
-该状态只由本机发布通道自己的入口检查；旧的主机外编辑工具不读这本账，未结案期间不要对该稿件使用它们。
-
 # 90 授权上传、同 BV 修复与公开验收
 
-本文件是发布步骤的**分步权威**。程序入口是
-`scripts/lane_publish.py`；`.agent/skills/bilive-autoslice-publish/SKILL.md`
-只提供操作顺序，不得另立规则。
+## 本步要求
 
-## 机械验收与真实人工复核的分流（2010-02-09）
+执行者先读本节：一条一行，括号里是编号，公开规则原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。
+
+1. 质量第一：所有疑点解决才发；仅「真听不清、但语境完全吻合」的小错可发（B2、GOAL-03、SUB-18）。
+2. 事务管理与发布分开（GOAL-12）。
+3. 过了终审、题封质检、包审计就发，不等 公开规则。
+4. 不比发布时机（下播后自动切，U474）。
+5. 修已发布视频：编辑同一稿件，不新传；不分 P，只留一个 P。
+6. 小修复逐个上线，不积压。
+7. 返修先改最影响的、最快的、机械的；字幕放最后，但也要快。
+8. 换源要顺滑；认稿件凭登记与 B 站读回（PUB-05）。
+9. 查重：不同视频引用同一段录像不算重复，基本同一条才算（U69）。
+10. 他人已发的切片全覆盖我方的，我方不传；我方多几秒或几句的可以传。
+11. 传前用最终字幕逐条重查（H62、SEL-09）。
+12. 独立手做的片也要出版登记（H12、PUB-03）。
+- 另见 85 步本步要求第 1 条（上传前自审；U328）
+
+历史内容见 `git log -p -- docs/pipeline/90-publish.md`。
+
+## 新稿分区、投稿类型与已发布稿 policy 保持
+
+新建稿件的 publish_policy 固定 tid=27、copyright=3（未声明：不标转载，也不声称自制）、source 为空（PUB-03，2026-11-24）。
+第 10 步读 `assets/manual_lane/lane_rules.json` 的 `upload.publish`；scripts/do_upload.sh 写同一组值。上传命令必带 `--copyright 3`
+（biliup 不带时默认 1＝自制），source 为空时不带 `--source`；规则值只认“3 且无来源”或“2 且有来源”，1 不投。
+make-manifest、load/verify 和调用 uploader 前的新稿门必须一致，不能靠旧 manifest 上传 tid21 新稿。lane_publish 按清单的
+`publish_policy` 投；还没投出的清单若与现行规则不一致就不投（`清单的投稿类型不是现行规则`），第 10 步停在
+UPLOAD_MANIFEST_STALE，下次 run 重做清单再投。账本的 `dispatched` 行记下投出的 publish_policy。
+已放行的续投遇到这一拒绝则停在 UPLOAD_RELEASE_STALE，重做清单后须重新放行。
+上传记录的 `authorization` 是这一次实际的依据（唯一定义 `step10_rules.basis`）：手动记 `--quote` 原话，无人值守记所走路线的常设规则，改题用 `revision` 常设规则；手动没带原话停在 UPLOAD_QUOTE_MISSING。
+新稿公开后先读回公开页再做别的：`copyright` 必须等于清单里投出的值（不是今天的规则值：规则改之前投出、还在审核的稿按它投出时的
+类型核）、`rights.no_reprint` 必须为 0，字段缺失也算不符。不符则不进合集、
+不写回执、不登记，账本记 `declared_type_mismatch` 和读到的值；在账本补记 `declared_type_cleared` 之前不再投任何新稿。
+未声明的稿件没有转载来源，简介不以来源行开头。此前按转载发布的稿件不改类型，简介前的来源行照旧。
+
+新稿简介由 `channel_envelope.render_publish_description` 生成：频道固定行后，标题前缀的每个
+对方各一行 `相关主播：<canonical> <主页>`，主页取自 `reviewed_accounts`（与 60 的前缀同一对方
+元组）。make-manifest 写入、load/verify 按标题对方重算并要求逐字相等，upload 把同一简介作为
+uploader 第五个参数传入；`do_upload.sh` 不持有简介。对方解析不了时 make-manifest 拒绝。
+
+同 BV 的标题、封面、字幕或媒体修复保留原稿 tid/copyright/source 三字段，简介前有没有来源行也随原稿（原稿是转载才有）。`revise` 标题不变、改动句无封面字则沿用原封面（`--fresh-cover` 重出）。manifest_policy 先验证
+原发布 authority，再重放其绑定的原首发 manifest 或 Creator/public proof；原稿可为21、27分区，
+不从新稿默认推算。缺原字段、目标 BVID/AID/CID 或 proof SHA 漂移、
+Creator/public 分区及版权不一致均拒绝，不拿今天的值补缺。
+同 BV 修复的 plan 与恢复验证都把 target 三字段与 plan 冻结的 before 比，
+不因 append/swap 改 CID 而用 fresh 状态覆盖原 policy。
+
+已提交的历史首发 tid21 manifest 保持原文件与 hash。未提交的旧21 manifest
+不能借“历史”成新稿，同 BV authority 也不能新建 BV。
+
+## 新候选封面的发布前复验
+
+method=skill.candidates 的非歌切封面在 package audit 和 CPA title-cover joint-QC 中
+必须重放 [80](80-package-delivery.md) 的 choose.json 闭包，核对固定文案、最终字幕、
+全部素材、最终像素和 CPA 评分/身份理由；choose 高分不授予发布权限。
+联合 QC 的源图身份上下文来自包内候选证据，不依赖原 producer 绝对路径或旧 HOST_ONLY
+回执替代当前多图来源。私有字体绑定缺失、漂移或 OFFLINE_TEST 均阻断；官方与批准的本地来源按 70-cover 同一 resolver 验证。旧 v2 梗字回执按冻结合同重验，新候选保持九字门；兼容修复不授予发布许可。
+原字幕、防编造、游戏/现实边界、人物、字体缺字、120px、260–1660安全区及最终像素门保留。
+
+本文件是发布步骤的**分步权威**。程序入口：第 10 步首发与修订用
+`scripts/lane_publish.py`；`.agent/skills/bilive-autoslice-publish/SKILL.md`
+只给操作顺序，不立规则。
+
+`lane_publish` 首发按其账本做账号级配额检查：滚动窗口内的 `posted` 达到上限，或任一投稿入口
+账本记下的 21566 仍在封锁期内时，不发新稿请求，返回 8 和最早可重试时刻。lane 只读默认位置的旧入口
+账本，自定义 `--ledger` 的 21566 不互认；两个入口的滚动成功数不合并，旧入口恢复首发前需先合并成功投稿数。
+当场收到 21566 也记录并返回
+封锁截止时刻；账本只记到秒，因此截止再留一秒。窗口、上限及账号封锁时长由
+`assets/manual_lane/lane_rules.json` 的 `upload.quota` 决定；其他工具返回 8 而未给时刻时才用独立的
+`retry_after_s`。只读预检与 upload 使用相同的投稿前判断，配额检查排在最后；第 10 步先预检，再在
+查重结果超过 `upload.recheck_max_age_s` 或没有完成时间时重做查重，最后才发上传命令。查重以
+`upload.recheck_max_seconds` 限制一次运行，每比完一个候选原子保存结论；同一清单 SHA-256 可续比，
+清单变化须重比。候选内部按段保存已取得的字幕文本，被时限截断的候选下次从下一段
+接着比；单独一段就用完整个时限的，结果点名该候选和段。保存的结论带比对时刻：超过 `upload.recheck_max_age_s`
+的、以及上次是 `UNKNOWN` 的，每次运行重比一次（`UNKNOWN` 对上传的含义不变）；已证明的完整重复
+（`FULL_DUPLICATE`）不会被丢掉，哪怕本次检索不再返回该视频，仍计入最终判定，时限耗尽时也按重复拦截。
+预算耗尽而没有已证明的重复时停在 `UPLOAD_RECHECK_INCOMPLETE`，不记完成、不上传；全部候选比完后才写完成时刻，
+完成时刻取其中最早的比对时刻。可重试时刻未到时不发配额或查重命令；
+人工运行仍在核验清单后落盘放行记录。lane 核验与上传持锁读取的清单须与同一 SHA-256 一致；每次
+发上传命令前重查 HOLD 和替代状态。预检按账本区分可首发与已有 BV 待续接，后者不再查重。
+本次日志段中只有完整、无冲突的非零 `ResponseData { code: N` 拒绝才记 `not_posted`（21566 才记配额拒绝）；
+无 BV 且结果不明时保留 `dispatched`，先到创作中心查清。已投出的 BV 续接与同稿件修订不受配额闸影响。
+同一候选已投出 BV 或发出后结果未明时，即使清单变化也
+不得再首发，须修订原稿或先查清结果。
+
+已发布稿的审稿人改题用 `manual_lane retitle --published --on-media-host`。分工：lane 用户侧（片锁内）只做入口门（`upload/HOLD`、
+频道主定题、SUPERSEDED、第 6 步与封面齐全、本地标题等于计划读到的线上标题）和与未发布改题同一套机械检查、两位判官，
+然后依次以 root 运行 `scripts/lane_publish.py` 的 `retitle-pending`、`metadata-plan --preserve-type`（先 `--dry-run`）、
+`metadata-run --retitle-intent`、`metadata-verify-live --retitle-plan-id`，只读返回码和最后一行 stdout；发布锁、网络、
+计划与账本的每一行都由 root 一侧写，lane 侧不读写账本、不读 cookie。`metadata-plan` 打印计划文件的 `plan_sha256`，
+lane 把它作为 `--expect-plan-sha256` 交给 run 与 verify-live，文件不是那份字节则拒绝（3）；改题计划（`--preserve-type`）
+只能带 `--retitle-intent` 运行、只能带 `--retitle-plan-id` 核验，否则拒绝（3）。只改原 BV 的元数据，不走首发或投稿频率闸。`metadata-run` 在全部发送前检查通过后、同一把锁内先追加
+`RETITLE_SENT_UNVERIFIED` 行再发编辑；线上标题、简介、标签已经是目标时不发、不记发送行，返回 10、最后一行 `already-live`。
+创作中心给出明确的非零答复时由它追加 `RETITLE_NOT_APPLIED`（`confirmed_by` 为 `platform`）：除服务端/结果不明一类
+（|code| 在 500..599，如 -500、-503、-504、502）外，任何非零整数答复都按平台拒绝处理，这是保守的类规则，不是平台错误码目录；
+服务端类答复、传输失败或无回答保持未结案（返回 5、6，lane 再用 `retitle-pending` 判断）。`metadata-verify-live`
+读回标题、标签、简介、CID 和编辑前的投稿类型，全部相符才在锁内重算该计划状态后追加 `RETITLE_VERIFIED`（已核实则不再追加第二行）；
+不符返回 9，最后一行为 `mismatch not-yet|not-applied|type-changed|other|closed-not-applied|never-sent`，不结案。
+`retitle-pending` 只读，最后一行 `none` 或 `pending <plan_id>`；加 `--plan-id` 且无未结案时为 `verified|not-applied|unknown <id>`
+（`unknown`：从未写过发送行）。账本里畸形、重复或对不上的 RETITLE_* 行只拦它所指的那条稿件，只有不指明 BV 的行拦全部。
+lane 在调用 run 之前（计划与意图文件写好后）先在片状态记 `retitle_sent_unverified`（状态“发送即将发生”），工具报告已发出后改为
+“已发出未核实”；片状态有标记而账本对该计划既无发送行也无结论（`unknown`）时按从未发出处理，清除标记和计划目录后继续作为新请求。
+一旦写过发送行，该计划目录（计划、日志、意图、判官记录）是凭据，lane 永不删除，工具把它按未生效结案时也一样；只有从未发送的计划才删除。
+同一命令重跑只问 `retitle-pending` 并读回、不再发送；公开页仍是旧标题且超过 `upload.publish.public_wait_s` 报“编辑未生效”，
+由人决定，人工结论用 `retitle-not-applied --plan-id --by --reason`（持发布锁追加 `RETITLE_NOT_APPLIED`，没有对应未结案行则拒绝），
+之后再运行同一命令只清除未结案状态，要重发须再运行一次。读回核实后本地结案无条件、可重复：写标题、回执、`retitle_attempts` 和
+`cover_text_recheck_pending`（新标题与时间，重判封面字是后续工作），期间出现的频道主定题、本地标题或回执变化只记入 `notes`
+（尝试记录与打印的 JSON），频道主检查只在发送前。未结案期间同稿件的其他改题与修订被 `lane_publish` 元数据和修复的
+plan/run/verify-live 拒绝，`manual_lane` 的 revise、redo、run、retitle、record-title-receipt 只看片状态里的这个字段（不读账本），
+`status` 把畸形标记当文字显示、不抛错。发送前失败不保留计划或判官暂存文件（锁文件属运维元数据，不计）。已知边界：旧的主机外编辑工具不读这本账，未结案期间不要对该稿件使用它们。其他元数据修订仍用
+`lane_publish.py metadata-plan`/`-run`/`-verify-live`（每次编辑触发重审，不进第 10 步自动路线）。
+
+`make-manifest`、`verify`、`upload` 都对所绑 record 执行未解决疑点门
+（`unresolved_findings_gate.py`，`POSTBURN_UNRESOLVED_FINDINGS`），不靠审计文件；见 [41](41-semantic-repair.md)。
+
+## 投稿标签
+
+标签按标题、最终字幕、读片结果和知识图词条生成（标题标签联动；圈内词写法见
+`upload_tag_circle_terms.json` 的 `node_tag_forms`，U699；房间标题或画面文字栏点名的名字（`session_work` 一场查一次）进读片时用自己的出处表头，不改字幕写法，出不出标签仍由标签步骤定），随 record、manifest 和公开核验绑定。
+换标题的路径同次重出；已发布稿的标签与标题同一次元数据编辑发出，失败则不发；标题没变的修订沿用线上标签。
+基础标签只覆盖主播与内容类型；内容标签既贴合内容又足够通用，单片情节概括不出成标签（PUB-04；`upload_tag_prompt_blocks.py`）。内容生成降级成 `OK_NO_LLM / FAILED`
+且只剩基础标签，或内容审阅被跳过（`NOT_REQUESTED`），新投稿须先完成标签审阅；CPA 正常审阅后确无合适
+内容词的结果不强凑；有真实可搜索专名的既有降级结果保留原语义。
+已公开稿的标签缺口只修同 BV 的 tags，读回 Creator 与 public tags，确认其他字段、视频/CID 未变；
+原回执保留，另记本次修复，不改历史 manifest。
+第 7 步之后任何新增或修改标签的路径（复审采用、回退合并、首发清单、已公开稿元数据编辑）
+均经同一共享策略函数（`upload_tag_policy.apply_tag_policy`），策略与第 7 步一致：总数不超频道与平台上限、
+按大小写不敏感去重、单标签字数与分隔符受限、保留既有或线上已有的固定基础标签。复审采用与回退合并超限时按同一优先级让出最末位：固定基础标签不让出，专名标签（保留至后续重算合并）仅在无普通标签可让出时才让，
+普通标签中复审路径以新替旧、重算合并以复审保留优先于重算新增，让出的记入剔除表与过程/跳过记录。原始标签列表缺失、外形或单项非法时在过滤/合并前直接拒绝，不转换；同稿件修订沿用线上标签（`source=published`）的
+既有列表在包审计中免新策略拦截，已公开稿元数据编辑传入去空白后与线上一致的既有标签时不重验，
+改动标签或首发清单违反策略时附原因拒绝。
+
+## 最终产品的自主运行目标（公开规则）
+
+日常生产由流水线自身从正常入口启动、调度、调用既有 CPA、执行内容与工程检查、
+消费结果、按真实故障及 provider backoff 恢复、持久队列接续，并在完整质量和发布准入
+通过后执行已授权上传与公开核对。日常运行不得依赖 维护者、外部 Codex/ChatGPT Pro
+会话、Chrome 人工表单或外部“继续”消息。建设期间 Pro/Codex 可以补审和修复，
+这些介入不能作为流水线自主完成的证据，也不能把人工表单变成默认等待节点。
+
+日常目标按实际直播及项目录播的原时区/日期计算：有直播时争取下播后同日完成
+5 条合格 Talk，并另做 1 条合适 Song；无直播不强行造片，同日多场共享既有日期额度。
+5 是该录播日期的目标/上限，不是按 Mac 日期重置的投稿额度。普通日期窗口先处理最新
+录播日期，仍保留已登记的历史恢复日；显式 `AUTOSLICE_START_DATE` 历史补录模式保留自己的
+oldest-first 契约。retry/内容阻塞只保留对应候选，既有批量 checkpoint 继续消费独立尾项，
+Talk 局部重试不会吞掉未受阻的 Song lane。数量目标不降低任何内容或工程准入。
+
+文本 CPA 审阅不能冒充实际原声/原帧感知；缺失的覆盖须在普通消费者中补齐并验证。
+不得另建依赖外部常驻 LLM 会话的日常监督来替代流水线。
+
+最终验收要求正常入口在没有外部会话及手动逐步调用时完成代表性真实任务，并有
+失败/backoff、重启恢复、provider 调用及上传去重的实际证据。局部测试、独立素材
+核验、Pro 审阅或准备包不满足该验收。既有生产 DISABLED、真实权限与安全拒绝、
+未知提交、baseline 和完整质量门继续有效；目标本身不授权跳过这些边界。
+
+成片通过字幕终审、题封联合质检、包审计及现行发布准入后，按长期授权默认直接发布，
+无需再等 公开规则逐片确认。发布应急暂停使用 `/opt/bilive/autoslice/PUBLISH_PAUSED`（默认不存在）。
+暂停在选片前和实际动作前重查，不强杀已提交的上传；
+既有 UNKNOWN 隔离与后续公开核验规则不变。
+manual lane 自动轮的暂停只拦无人放行的首发；人已看过并放行后若在等平台，自动轮按放行时的上传清单续投，
+清单或封存包变了须重新审看并放行。
+不得按标题、最新投稿或 Creator 列表顺序猜测 BVID，也不得重调该未决内容的 uploader。
+进程非零并不证明远端没有副作用。
+
+新 manifest 的 `content_identity` 从 hash-bound record 派生并现场重验。比较原视频 SHA、原 record SHA、候选别名/来源候选、
+原 package locator，以及 record 中绑定的 clip-context 的录播时间段；重编码、改名或剪裁
+来源重叠不会解除 hold，同一录播中的不相交片段可独立推进。最终媒体从零开始的时间轴不作为
+源时间。上传查重门只拦「基本是同一条视频」（频道的要求）：
+引用同一段录像的不同视频不算重复。源窗口重叠按同一 `source_sha256` 对两侧各自取并集后，重叠总时长须
+同时不低于本次上传源窗口并集总时长和该条历史上传源窗口并集总时长的 80%（双向，含等号；任一侧无窗口或总时长为 0 则不据此匹配）才判同一内容。
+80% 是行政对「同一条视频」的判据，不是 公开规则给的数字。重渲染、重编码、换候选 id 重切、首尾各多几秒仍是同一条；
+合集、加长版、截短版、多题汇总即使用到已发切片的大部分画面也是不同作品，不被 hold。
+精确身份（视频/record SHA、package locator、候选别名、同日 lineage）匹配不受此阈值影响。
+
+本地 fixture 或 no-upload 验证不授权启动无人值守生产，不证明真实合格成片或公开发布完成。
+
+## 机械验收与真实人工复核的分流（2026-09-14）
 
 公开规则最新要求：已验证的机械烧录流程及本次输入/输出检查正确时，不必每片再完整读/看一遍。
 正常交付不额外增加全片人工或模型观看；流程/字体/布局变化与具体异常只做影响范围复核。
-本段替代下文历史“每片完整观看”的普遍前置，不抹掉既有内容失败、原件缺口或真实发布权限。
+本段替代历史“每片完整观看”的普遍前置，不抹掉既有内容失败、原件缺口或真实发布权限。
 
 普通新 BV 的当前代码本就不要求 `final_human_review`；不得在其现有 package/声文/边界/
-标题封面/授权门外凭报告添加这一项。对有 recovery authority 的同 BV 包，正常机械路线为：
-
-第 8 步写出包的终审回执；`lane_publish.py make-manifest --final-human-review <回执>`
-要求回执结论为 PASS，
-并把回执、包审计与包文件的哈希一起绑进清单。
-不声称有人完整看过，也不授权投新稿；
-旧 PASS、漂移的包、错 BV/CID 不能借此放行。
-（早先私有工具生成的 mechanical-delivery-review 回执本版没有。）
+标题封面/授权门外凭报告添加这一项。对有 recovery authority 的同 BV 包，正常机械路线复用当前 canonical auditor、同候选/目标/标题/封面/片头绑定和 create-only writer，输出
+独立的 `lidousha-mechanical-delivery-review.v1 / VERIFIED_MECHANICAL_DELIVERY`。
+`fresh_human_full_playback_claimed=false`、`new_upload_authorized=false` 必须保持；没有 reviewer
+个人身份、伪造八项观看 observations 或补签旧人审。receipt 绑定当前 review manifest/audit、
+实际 record/video/SRT/cover 字节与精确 publication authority；构建和使用时均重跑当前审计并
+重新计算绑定，旧 PASS、损坏/漂移包、错 BV/CID 或未决内容不能借此放行。
 
 `make-manifest --final-human-review <mechanical-receipt>` 仅是既有兼容参数名；validator 会按独立
 schema 走机械重验，并继续拒绝新建 BV、越权、错目标及未知上传效果重发。接到这个入口不等于
-已经完成任何稿件投稿。已有原稿+delta/C1 技术路线继续适用，不重建其历史证明。
+已投稿。已有原稿+delta/C1 技术路线继续适用，不重建其历史证明。
 
-真正需要并实际完成人工复核时，仍可使用下文 v2 人工路线；它的身份、具体 observations、
-完整播放声明必须真实，不能把本机械规则解释成可以给人工 v2 模板自动填 PASS。
+正常新片首次公开后返修同一个 BV，使用 `new_bv_repair_authority.build_new_bv_repair_authority`
+消费既有 `new-bv-publication-reconciliation-authority.v1`。它重验原 manifest、公开面、合集及
+uploaded 四份精确证据，凭发布登记认稿（首发包可不在），再绑定 candidate/BVID/AID/CID 与新标题；
+不写入历史 recovery registry，不以 upload ledger 代替证据。此 authority 仅证明原稿目标，
+不授予新投稿或内容通过；当前包的所有 authority 表面、标题封面联合QC、机械验收和正常
+same-BV 实时原稿/去重/完成验证仍须通过。
+
+原稿已完成正常 title-only 返修后，完整媒体 successor 应保留那个已验证的当前标题。
+record 的 `verified_title_repair` 必须经原生 `validate_title_repair_successor` 重放精确
+receipt/input/result 和 predecessor 链，才能与不可变 first-publication 标题不同；只有
+状态标签、计划稿或漂移的引用仍拒绝。当前包及 prepared handle 的字节绑定照常重验。
+
+真正需要并实际完成人工复核时，其身份、具体 observations、
+完整播放声明必须真实，不能把本机械规则解释成可以给人工复核 receipt 自动填 PASS。
+复核人写实际观看的人：委托 agent 自审不等于 维护者 亲自观看，不得把复核人写成 维护者。
 旧进行中事务按它原先封存的 receipt 继续恢复，不为切换验收类型重发平台变更。
 
 ## 快车道授权与串行发布边界
 
 对 Claude line 947 穷举批次，候选点名错误修复完成即使用本页既有 package、manifest、
 audit、授权和公开验收门进入上传；不新增 公开规则二次看片/复审。按 公开规则
-最新就绪优先指令（`../reviews/2010-02-02-ready-first-publication.md`；历史引用，未随公开仓分发），已通过全部发布门的候选
+[最新就绪优先指令](../reviews/2026-09-08-ready-first-publication.md)，已通过全部发布门的候选
 先进入串行上传队列；较早候选未就绪不能卡住后面的合格片。就绪集合内优先时效性，其余
 按原批次顺序选取；问题候选留在独立修复队列。candidate-private prepare/package/QC 可并行；transcription/AGY 之后仅 bounded per-cue
 short calls 彼此并行，待字幕、媒体和标题输入冻结后 burn 与 cover 可并行；commit lease、formal state+journal、same-BV apply、upload mutation 与 queue
 advancement 必须串行。mutation 完成后 public/Creator/section 三个 read-only probes 可并行，
 但 joint acceptance 是屏障，三面收敛前不得释放下一候选。workflow 病因修复可并行推进，但
-不能改写 artifact release critical path 或重新引入 维护者 review node。`review_ready` 不是
+不能改写 artifact release critical path 或重新引入 公开规则review node。`review_ready` 不是
 publication 状态。
 
 ## 增量 receipt 与发布隔离
 
 `incremental-artifact-audit.v2` 只说明当前版本相对上一版本哪些组件、cue、时间窗或封面 ROI
 真的变化，以及哪些复核已完成。它不能把未变组件的历史 evidence 从 `FLAGGED` 或 hash
-漂移状态中“洗成”有效，也不能把 `review_ready` 变成上传授权。`scripts/lane_publish.py` 仍在
+漂移状态中“洗成”有效，也不能把 `review_ready` 变成上传授权。上传工具仍在
 副作用前现场重跑 package audit、标题/封面 QC、manifest hash 和 ledger；任一 current
 record/media/authority 不一致都拒绝。
 
@@ -88,122 +253,142 @@ authority manifest 缺失、漂移、损坏或含 symlink 时，对账必须在�
 
 ## 发布准入
 
+- 上传前用 `scripts/check_external_duplicate_clips.py --package <包输入.json>
+  --output <检查结果.json> --evidence-dir <公开响应目录>` 做同场外部切片只读检查。
+  包字段见 `--help`（源绑定、参与者、成片时长、最终SRT、我方UP mid）。
+  先查主播本名（按发布时间至多翻 3 页，到直播日开始为止；U432：他人切片多不带日期），
+  再查日期、嘉宾与可选 `search_terms`，总计最多8个查询；只留标题或标签含主播名的结果（他人切片常只在
+  标签里写主播名，标题用组合名）。只用公开接口，不登录、不下载；WBI 返回 `data.v_voucher` 等失败时改查 search/type，回执记 attempts。
+  本名检索翻到直播日开始、全部查询成功，仍没有他人切片，记 `NONE_FOUND`；
+  3 页翻满还没到直播日开始，记 `UNKNOWN`（`SEARCH_WINDOW_NOT_EXHAUSTED`）。完整重复仍须同场的日期和参与者证据。
+  H62 原话（2026-10-25）：频道的要求。只有某一条外部切片独自覆盖我方
+  全部字幕且时间对齐证明整个成片区间无多出秒数，才记 `FULL_DUPLICATE` 并不上传；
+  禁止拼合多条外部切片的覆盖来拦截。`HAS_EXTRA` 列出相对各条外片确证多出的句子/秒数，
+  可继续发布准入。先做 H62 时长下界：我方时长严格大于 `外片总时长 × 1.5 + 3 秒`
+  （加速上限 1.5 倍，余量 3 秒）时，对该外片记 `HAS_EXTRA`。
+  回执留外片时长来源及多出秒数下界；详情失败可用检索总时长，但不据此判 `FULL_DUPLICATE`。
+  公开字幕不可得时（时长已证多出也读：别人是否已有这段只能从话里看），读取该 BV/CID 的公开 DASH 音轨（不取视频或混流），调用 `scripts/free_asr_client.py` 的 bcut 优先免费链取带时间的句子，
+  仍交同一字符级单调比对器。外片转写按（BV、cid、音频 SHA-256）缓存，同一音频不重复转写，我方字幕照常重比；
+  每家识别器单段限 `RECOGNISER_SECONDS`，被限流即按 Retry-After 记冷却换下一家，都被限流则等最早冷却结束（≤300 秒）；
+  仍不行的一段，该候选本轮无结论，回执 `unfinished_parts` 写明，记未完成、不上传，下轮续比，其余照常比对。外片发布时间早于本片那段话发生的时间（录像名里的开录时间加偏移）时不可能含它，
+  不转写，记 `HAS_EXTRA`（`PUBLISHED_BEFORE_SOURCE_MOMENT`）；这一条按检索结果的发布时间先剔除，再按比对上限
+  （默认 20 条，从早到晚）截断，截断即 `UNKNOWN`（`VIDEOS_TRUNCATED`）。
+  对不上单一偏移时看时间轴：我方连续至少 3 句在外片里以同一偏移（相差不超过 1 秒）对上，是一段对齐段；
+  字没对上、但已对上的字落在相邻对齐段偏移上的句子也算进该段。对齐段之间偏移跳变即外片剪掉或插入了内容。
+  我方在第一段之前、两段之间、最后一段之后的秒数，减去外片在对应位置的秒数的 1.5 倍（加速上限）再减 1 秒后
+  仍有剩余，即确证多出，记 `HAS_EXTRA`（`TIMELINE_PROVES_EXTRA`）。一段对齐段都没有、我方至少 10 句、
+  逐句对上字的不超过我方句数的 10%、且外片转写每秒至少 1 个字，即外片不含我方的话，记 `HAS_EXTRA`
+  （`NO_SHARED_SPEECH`）；对上字的句子多却连不成对齐段（外片加速或逐句剪过）记 `UNKNOWN`
+  （`FOUND_SENTENCES_WITHOUT_TIMELINE_RUN`），外片转写过稀记 `UNKNOWN`（`EXTERNAL_TRANSCRIPT_TOO_SPARSE`）。只留公开音频 URL、字节数、SHA、ASR provider 和转写
+  回执；临时音频无论成败都删。ASR 字词或时间不确定仍为 `UNKNOWN`，
+  不因转写文本大致相似放宽完整覆盖门。检索或转写失败、场次不明、字幕差异
+  或时间无法确证时记 `UNKNOWN` 并说明原因，不因本检查拦截。字幕内缺字不直接证明视频缺句。
+  未决原因逐条写入回执 `unknown_reasons`。回执版本 `external-duplicate-check.v2`；手推线读到比对过的外片却没有对齐段字段
+  （主机上的检查器比手推线旧）即报错停下，不跳过。
+  回执的 `overlap` 回答“这段别人是否已经发过”：`OVERLAP`（写出与我方共有秒数最多的那条外片、共有秒数和我方在
+  对齐段外的句数、秒数）、`NO_OVERLAP`（每条外片都比过且都不含我方的话）、`NONE_FOUND`、`UNDETERMINED`（逐条原因）。
+  检索有界，`HAS_EXTRA` / `NONE_FOUND` / `UNKNOWN` 不创造上传授权。超过 30 分钟的视频是录播，不比对，也不算他人切片。
+  音轨请求带 `Range: bytes=0-`（不带时 CDN 回 567）。手推线第 0 步用 `source_preview` 查，
+  第 10 步首发前用 `final` 复查（`--upload-account required`：本机上传账号算我方）。
+
+  比对先做 NFKC、大小写、去标点规范化，在单条外片内对连接的字符流做单调一对一
+  对齐，不要求两次 ASR 断句相同。精确公共块之间或首尾长度相等、至多连续 2 字的
+  替换，相邻精确块合计至少 6 字时记疑似 ASR 替换；保留原字，不用同音词表改写证据。
+  每句覆盖率为精确匹配字数除以 `max(我方句长, 对应外片字符跨度)`，达到 80% 记为覆盖；
+  少于 6 字的短句必须精确连续命中。80% 允许八至十字短句中的一个孤立错字，2 字上限避免
+  把整段不同表达当作错字。回执逐句列出精确字数、替换/未映射字数、覆盖率及对应外片字幕
+  的包围时间区间；该区间不是字级时间估计，只有与外片字幕首尾实际重合的边界才作时间锚。
+
+  容错路径仍须至少两句不同、各含至少 6 个精确字且在双方各只出现一次的有效句及至少
+  两个边界锚。`FULL_DUPLICATE` 另须所有句均覆盖、全篇精确字覆盖率至少 90%、全部字符
+  （含受限替换）连续映射且无插入/删除缺口；90% 限制全篇容错预算，不是经标注集校准的
+  ASR 置信概率。受限替换另须经既有 `acoustic_pinyin.text_pinyin_tokens` 确认去声调拼音相容；
+  此约束不是重新听取音频或语义等价证明。缺少可选 pypinyin 依赖、拼音不相容的近形字或
+  实词替换只能作为覆盖诊断，不能据此阻断。
+  时间门与原精确路径相同：全部锚偏移差小于 1 微秒，且包含完整媒体区间（含无字幕首尾）；
+  轻微 ASR 时间漂移仍是 `UNKNOWN`。部分覆盖只在至少两个唯一有效句
+  的锚偏移差不超过 0.25 秒、且我方媒体区间超出外片时证明 `HAS_EXTRA`，列出可证实的
+  外片区间外句子与多出秒数。`unmatched_sentences/unmatched_seconds` 列出未覆盖字幕和
+  时间并集，仅作诊断；区间内部未命中不证明视频缺句。乱序、重复短句或多片拼合均不能
+  绕过这些条件，原精确完整证明、时长下界、同场/UP 身份门及 UNKNOWN 不拦截保持不变。
+
 - 新生成的谈话投稿和同 BV 视频修复 manifest 必须消费 [80](80-package-delivery.md) 的最终
   声文对应证据；`make-manifest`、`verify` 与实际变更前重读包内见证并重新计算检查结果，
   缺失、整体错位、锚点不足和哈希漂移均拒绝。已冻结、正在平台审核中的旧修复事务继续按
   既有 resume 合同校验原字节；仅换封面且已有 scope 证明视频未变的事务不重新调用 ASR。
 
-- 每条都需要 公开规则明确授权；manifest 保存授权原话，工具不能替用户创造授权。
-- publication registry 的人工搁置不得靠删除历史来解除：
- 公开规则明确放行后改为 `released_for_upload`，保留放行日期/原话与剩余准入门；
-  该状态只解除 `hold_pending_review` 阻断，不等于机器 audit 通过，也不产生上传副作用。
+- 每条都需 公开规则明确授权；manifest 存授权原话，工具不能替他创造授权。
+- publication registry 的人工搁置不靠删历史解除：公开规则明确放行后改为 `released_for_upload`，
+ 保留放行日期/原话与剩余准入门；它只解除 `hold_pending_review`，不等于 audit 通过，也不触发上传。
 - 新投稿只接受 `authorized-upload-manifest.v3`。它必须绑定同 stem 的最终视频、封面、
-  record、SRT、review manifest、冻结标题、最终 tags、StoryContract 与当前 package audit。
+ record、SRT、review manifest、冻结标题、最终 tags、StoryContract 与当前 package audit。
 - package audit 必须为 `lidousha-review-package-audit.v2`，policy epoch 精确等于
-  `2010-02-12.host-only-v4-package-binding.v7`。audit schema 仍是 v2；policy fingerprint、
-  auditor source hash 与完整
-  portable `audited_inputs` 闭包有效。上传器在任何副作用前重跑当前 canonical auditor、
-  严格 SRT 与共享标题门，并要求结果与 manifest 绑定一致；自报 `passed:true` 不算。
+ `2026-09-17.host-only-v4-package-binding.v7`。audit schema 仍是 v2；policy fingerprint、
+ auditor source hash 与完整
+ portable `audited_inputs` 闭包有效。上传器在任何副作用前重跑当前 canonical auditor、
+ 严格 SRT 与共享标题门，并要求结果与 manifest 绑定一致；自报 `passed:true` 不算。
 - HOST_ONLY v4 publication 还要求 manifest item 的 `lidousha-host-only-v4-package-binding.v1` 现场
-  重放通过：canonical receipt、comparison、reference、final cover 必须都是包内 canonical regular
-  file，四面 SHA 闭合，receipt 与三面 generation verification 完全相同。缺 binding、旧 v1 successor、
-  任一 artifact 缺失/漂移、locator 逃出包根或经过 symlink，都以
-  `COVER_HOST_ONLY_V4_PACKAGE_BINDING_MISSING_OR_INVALID` 阻断。安全 v2 successor 即使 audit 通过也只到
-  ready-unpublished，不能自行产生上传权。
+ 重放通过：canonical receipt、comparison、reference、final cover 必须都是包内 canonical regular
+ file，四面 SHA 闭合，receipt 与三面 generation verification 完全相同。缺 binding、旧 v1 successor、
+ 任一 artifact 缺失/漂移、locator 逃出包根或经过 symlink，都以
+ `COVER_HOST_ONLY_V4_PACKAGE_BINDING_MISSING_OR_INVALID` 阻断。安全 v2 successor 即使 audit 通过也只到
+ ready-unpublished，不能自行产生上传权。
 - talk 标题统一 profile 前缀 envelope（默认 profile：`【李豆沙】`），song 精确目录式；人工正文不能绕过外壳、长度或
-  结构门。tags 必须逐项等于 audited record 的冻结结果。
+ 结构门。tags 必须逐项等于 audited record 的冻结结果。
+- normal consumer 的研究输入必须在 title staging/source-fact receipt 中带路径或内容 hash、
+ 适用范围和候选取舍；研究是编辑选择依据，不替代最终 SRT/同片上下文的事实裁决。上传 tags
+ 以最终 SRT 和当前 manifest title 生成，来源核实的作者/作品只进入候选池，由 CPA 逐项记录
+ `INCLUDE`/`EXCLUDE` 及理由；不按人名数量凑满，也不猜测 ASR 音近字。
+ 若 ordinary record 没有本片研究投影，仍消费已部署 profile 的 `title_style` 与
+ `upload_tag_policy` 通用方法，并在 `editorial-research-consumption.v1` receipt 中记录
+ `candidate_projection.status=INAPPLICABLE`、`record.selection_scorecard` source/hash、适用范围和
+ `inapplicable_reason`；继续使用最终 SRT 与同片上下文，不读取未部署的 reports。
+- normal tag consumer 默认从当前 SRT 同 stem 的 `.publish.json`（staging）或 `.record.json`
+ （后续重处理）读取 `source_entity_candidates`/`entity_candidates` 的显式投影；sidecar 必须
+ 绑定当前 title 与 SRT hash，且只接受 `CONFIRMED`/`VERIFIED`、逐字出现在当前标题或最终 SRT
+ 的作者/作品/人物候选。它把这些候选交 CPA 做逐项 INCLUDE/EXCLUDE，并在
+ `source_entity_candidate_projection` 中记录路径、sidecar hash、输入 hash、适用状态与拒绝原因。
+ `source_fact_review.entity_context` 的 identity/spelling-only 规则、未核 ASR 名和未部署 reports
+ 不会自动变成 tag 候选；缺 sidecar 时仍消费已部署通用方法，并披露 source-specific 候选层缺口。
 - 新 BV 没有当前 audit + CPA 标题/最终封面联合质检 receipt + `AUTO_UPLOAD` manifest +
-  artifact hash gate 就不得发布。联合质检不是操作者看完后可以旁路的口头步骤：必须通过
-  `make-manifest --title-cover-qc <receipt>` 冻结进
-  `package_attestation.title_cover_qc={path,sha256,bytes}`，随后 `verify` 与 `upload` 都现场重读
-  receipt 与最终封面字节。
+ artifact hash gate 就不得发布。联合质检不是操作者看完后可以旁路的口头步骤：必须通过
+ `make-manifest --title-cover-qc <receipt>` 冻结进
+ `package_attestation.title_cover_qc={path,sha256,bytes}`，随后 `verify` 与 `upload` 都现场重读
+ receipt 与最终封面字节。
 - exact same-BV repair 不消费 `AUTO_UPLOAD`；它只接受 exact closure COMPLETE、当前 audit、
-  authorized manifest、最终感知 receipt、recovery publication authority 与 artifact hash
-  全部绑定的既有稿修复 lane，并继续保持 `upload_allowed=false`。
+ authorized manifest、最终感知 receipt、recovery publication authority 与 artifact hash
+ 全部绑定的既有稿修复 lane，并继续保持 `upload_allowed=false`。
 - 授权上传/修复的证据必须 commit；媒体本身不因此入库。
-
-## 选择真实人工复核时的 v2 receipt 权限边界（非每片默认前置）
-
-- recovery review manifest 的
-  `finished_review_package_no_upload_pending_human_review` / `upload_allowed=false`
-  是机器打包状态，不是发布许可。已选择人工 v2 的证据不能由机器填写；正常机械验收使用
-  上面的独立 schema，不能伪装成这份人工证据。
-- `lidousha-final-human-review.v2` 只接受
-  `scope=same_bv_repair`、`status=ACCEPTED_FOR_SAME_BV`。`reviewer_kind` 可为
-  `human_owner`、`human_delegate` 或 `delegated_root_agent`，但必须与真实观看者一致：
-  owner 固定 `reviewed_by=<owner 标识>`，root agent 固定
-  `reviewed_by="<root-agent 标识>"`，human delegate 写实际姓名；带时区 `reviewed_at` 记录实际完成时间，
- `approval_quote` 保存授权/委托原话。委托 agent 自审不等于 公开规则亲自观看，严禁把
-  `reviewed_by` 伪写成 维护者。
-- receipt 以 committed `assets/lidousha/final_media_review_contracts.v1.json` 的 SHA-256
-  为 review contract authority。每个 candidate 必须逐点复核 exact final-video window 与
-  expectation 并提供 PASS/evidence；八个总检查也各自需要非空具体 evidence，裸 PASS 或任意
-  泛化检查表无效。逐 candidate 的 exact review point 来自 profile 的
-  final_media_review_contracts 资产（本仓只有空模板，示例见其 `_example` 条目）。
-  本段只约束所选的真实人工路线，机械验收按前述分流执行。
-- receipt 同时绑定 create-only 提交的
-  `lidousha-final-human-review-evidence.v2` 路径、SHA-256 与字节数，以及 package review
-  manifest/audit、record、reviewed title、原 BVID/AID/CID publication target 和 final
-  video/subtitle/cover。validator 必须重读 evidence 文件，验证其仍为完成状态并逐字段重建
-  receipt；路径、字节或内容漂移都拒绝。封面 claims 集合只能精确投影 record
-  StoryContract `cover_reference_authority` 的 `source_visible_claims → SOURCE_FRAME`，
-  以及当前 record 中与最终封面 SHA-256 互相绑定的
-  `cover_generation.rendered_lines + rendered_text_pixels → COVER_TEXT`。
-  `narrative_presentation` 只是创作指导，不得被升级为最终 PNG 实际显示的文字；
-  reviewer 也不能自行换成宽泛故事摘要。字段上线前已冻结的历史 receipt
-  仅做只读兼容，新修复包缺当前 rendered-text 像素绑定必须拒发。
-- receipt **仅准入 exact same-BV repair**。它不会把 `upload_allowed` 改成 true，不是
- `AUTO_UPLOAD`，不授权新建 BV，也不替代 authorized manifest 中 公开规则针对修复动作的授权原话。
-  普通新投稿不得传 `--final-human-review` 借用这份权限。
-- authorized manifest 以
-  `package_attestation.final_human_review={path,sha256,bytes}` 冻结 receipt；repair plan 再冻结同一
-  package root、review manifest 与 receipt。receipt 路径/hash、review contract hash、
-  package evidence、reviewer identity、candidate/record/title/publication target、
-  final video/subtitle/cover 路径/hash、exact review points、八项 checks、StoryContract
-  源帧声明、最终渲染文字像素绑定或包内文件
-  任一漂移，`verify`、`repair-plan`、`repair-run`、`repair-status` 都必须在 adapter 构造或
-  远端变更前拒绝。不得编辑 receipt 后只更新 manifest hash 来“续期”旧人工结论。
-- 无多人物 source-frame authority 的 host-only 封面，只能从 record 中 hash-closed 的
-  最终渲染文字生成 `COVER_TEXT` claim。`screenshot_direct` 必须绑定
-  `SOURCE_SCREENSHOT + image_generation_used=false`；`screenshot_polish` 必须绑定
-  `SOURCE_SCREENSHOT_AI_POLISH + image_generation_used=true`；`cpa_redraw` 必须绑定
-  `AI_REDRAW + images.edit + gpt-image-2 + image_gen_model=cpa`，且 generation/route 两面都
-  明示实际使用了生图。三种 provenance 不得混用，AI polish/redraw 也不会因此获得人物身份
-  或 source-visible claim authority；receipt 只投影实际渲染文字，最终视觉身份仍由
-  `cover_identity` 感知检查如实验收。
 
 ## 新投稿流程
 
 1. 在审片字节冻结后，以完整投稿标题和同 stem 最终 `.cover.png` 运行 CPA 联合图像质检。
-   receipt 必须是 `lidousha-title-cover-joint-qc.v1`，并精确绑定 record 的 `candidate_id`、完整
-   `title`/UTF-8 `title_sha256`、最终绝对 `cover_path`/`cover_sha256`；只能接受
-   `selected_provider=cpa` 且内嵌 `cpa-frame-witness.v1` 为 `provider=cpa`、
-   `status=OBSERVED`、图片路径/hash 等于最终封面、可解析的 witness answer 与 `verdict` 完全
-   相等。最终 `status=PASS`、顶层 `pass=true`，且 verdict 必须同时满足：
-   `lidousha_primary=true`、`thumbnail_readable=true`、`physical_text_line_count` 为 1 或 2、
-   `single_clear_hook=true`、`text_overcrowded=false`、`title_cover_aligned=true`、
-   `unrelated_or_misleading_elements=[]`、`pass=true`。任一不确定、AGY 代答、无关/误导元素、
-   主体不突出、破碎钩子或三行以上叠字都必须 BLOCK 并先重做封面/标题。
+ receipt 须为 `lidousha-title-cover-joint-qc.v1`，精确绑定 record 的 `candidate_id`、完整
+ `title`/UTF-8 `title_sha256`、最终绝对 `cover_path`/`cover_sha256`；只能接受
+ `selected_provider=cpa` 且内嵌 `cpa-frame-witness.v1` 为 `provider=cpa`、
+ `status=OBSERVED`、图片路径/hash 等于最终封面、可解析的 witness answer 与 `verdict` 完全
+ 相等。最终 `status=PASS`、顶层 `pass=true`，且 verdict 必须同时满足：
+ `lidousha_primary=true`、`thumbnail_readable=true`、`physical_text_line_count` 为 1 或 2、
+ `single_clear_hook=true`、`text_overcrowded=false`、`title_cover_aligned=true`、
+ `unrelated_or_misleading_elements=[]`、`pass=true`。任一不确定、AGY 代答、无关/误导元素、
+ 主体不突出、破碎钩子或三行以上叠字都 BLOCK，先重做封面/标题。
 2. 在上述 receipt 和审片字节冻结后运行 `make-manifest --title-cover-qc ...`，只引用 package 内
  最终文件与 公开规则授权原话。普通新 BV 缺 receipt 直接拒绝；exact same-BV repair 继续走下文
-   `--final-human-review` carrier，按前述机械/真实人工 schema 分流。
+ `--final-human-review` carrier，按前述机械/真实人工 schema 分流。
 3. 先运行 `verify`；它必须重算全部 hashes、current audit、联合质检语义与政策绑定。
-4. `upload` 只从 manifest 取路径/标题/元数据，禁止再手输一套参数。ledger 对同 artifact
-   重传硬拒；拿到 BVID 后不得为“再取一次结果”重跑上传。
-5. 合集 lane 由冻结标题确定（合集名属频道运营配置；默认 profile：talk →
-   `小李切片`，song → `小李歌唱`）。发布未精确入集不算
-   完成；已投稿但合集/公开验证未闭环时只运行幂等 `season-add`，绝不重传。
+4. `upload` 只从 manifest 取路径/标题/元数据，不另手输参数。ledger 硬拒同 artifact
+ 重传；拿到 BVID 后不为“再取一次结果”重跑上传。
+5. 合集取自频道 profile 的 `season_routes` 资产（谈话切片走 `talk` 路线，见
+ `src/autoslice/lane_publish/manifest.py`）；频道没有该路线则在发出任何东西前停下。发布未精确入集不算
+ 完成；已投稿但合集/公开验证未闭环时重跑 `upload` 续接，绝不重传。
 
-`lane_publish` 首发按其账本检查滚动窗口中的 `posted`，并检查两个入口账本中仍在封锁期内的
-21566 拒绝（本入口记为 `not_posted`）；任一条件达到限制就停止新投稿并给出重试时刻。两个入口
-互认默认账本的 21566，旧入口自定义 `--ledger` 的记录不可见；各自的成功数不合并，旧入口恢复首发前需先合并成功投稿数。旧入口按自己的账本与 Creator 近期稿件估算取较大值。
-预检与上传按相同顺序检查首发条件，配额排在最后；上传前查重超过规则有效期或没有完成时间时重做。
-上传前查重每比完一个候选原子保存，候选内部按段保存字幕文本，按同一清单哈希续比；已证明的完整重复不会丢；总时限到而未比完时停止上传，保存的结论超过有效期或为 `UNKNOWN` 的重比，全部比完才记录完成时间（取最早的比对时刻）。
-封锁截止按账本的秒级时间再留一秒；等待到期前不发配额或查重命令，人工运行仍记录核验后的放行。
-lane 核验与上传持锁读取的清单须匹配同一 SHA-256，发命令前重查 HOLD 和替代状态；已有 BV 由预检报告并跳过查重。
-本次日志段只有完整、无冲突的非零 `ResponseData { code: N` 拒绝才记 `not_posted`；没有 BV 且结果不明时保留
-`dispatched`，先到创作中心查清。已有 BV 的续接和同稿件
-修订不占首发配额；同一候选已投出或结果未明时，更换清单不能再次首发。
+滚动 24 小时配额到 10 条或 21566 仍在封锁期时停止新投稿。配额不降低内容/审计门。
+
+## 撤掉人工复看的判据（U452，2026-11-23）
+
+连续 10 场直播的人工复看都没有要改的，就可以撤掉人工复看、直接自动上传（要求 §4）。仍逐条看过才传，`PUBLISH_PAUSED` 不动。
+传前改过、发布后谁查出要改的，各记一行进频道资产 `review_findings.jsonl`，每行落成检查。`review_streak.py` 按直播日算连续无改场次（有账或有同 BV 修订即不干净），第 10 步写进
+`review_streak.json` 和 note，`status`、`review-streak` 可读；到 10 场报 公开规则，他点头才撤。
 
 ## 已发稿修复：只改同一个 BV
 
@@ -216,88 +401,78 @@ lane 核验与上传持锁读取的清单须匹配同一 SHA-256，发命令前�
 ### 仅换封面的窄路线
 
 当且仅当视频字节、字幕、标题、简介、tags、分区、版权、source、唯一 P/CID 与 exact-section
-成员关系全部保持不变，允许使用
+成员关系全部不变时，才可用
 `scripts/lane_publish.py cover-repair-plan / cover-repair-run /
-cover-repair-status / cover-repair-verify-live`。它不 append、不换 P，也不创建新 BV；因此不能拿来
+cover-repair-status / cover-repair-verify-live`。它不 append、不换 P、不建新 BV，不能用来
 修视频、字幕、标题、tags 或合集标题。`scripts/bili_cover_edit.py` 已 fail-closed，旧的
 `bili-cover-edit-receipt.v1`、Creator 单面“URL 变了”或一次 edit 返回码都不是发布证据。
 
-该窄路线仍必须使用当前 `authorized-upload-manifest.v3`，同时重放 same-BV
+该路线仍用当前 `authorized-upload-manifest.v3`，并重放 same-BV
 `final_human_review` 与**精确绑定新封面和当前完整标题的 CPA**
-`lidousha-title-cover-joint-qc.v1`；后者在普通 same-BV 视频置换中可选，但在 cover-only
-路线中强制必需。plan 冻结 manifest/hash、维护者 授权、publication authority、全部 package
+`lidousha-title-cover-joint-qc.v1`（cover-only 必需）。plan 冻结 manifest/hash、维护者 授权、publication authority、全部 package
 attestation、新封面路径/hash/bytes、旧 Bilibili cover asset identity、唯一旧 CID、完整非封面
-metadata，以及 Creator/public/public-tags/exact-section 四面快照。计划时任一面不可用、不一致、
-非单 P、CID/AID/BVID/section 不等于 publication authority，或 manifest 目标 metadata 除封面
+metadata，以及 Creator/public/public-tags/exact-section 四面快照。任一面不可用或不一致、
+非单 P、CID/AID/BVID/section 不等于 publication authority、或 manifest 目标 metadata 除封面
 外与线上不同，都在远端写入前拒绝。
 
-若该 BVID 此前已走完整 same-BV 视频置换、当前 CID 已不等于原始 publication authority，
-必须给 `cover-repair-plan` 显式传
+该 BVID 此前走过 same-BV 视频置换、当前 CID 已不等于原始 publication authority 时，
+给 `cover-repair-plan` 显式传
 `--predecessor-completed <same-bv-repair-completed.v1>`。planner 重放该 completed 的旧 plan、
 journal 与 CID 闭环；fresh snapshot 只允许 Creator/public cover asset 与 predecessor snapshot
-不同，其余字段和 topology 必须精确相等。这样可承认已完成的视频置换与待修封面，但不能用
-弱 cover receipt 或裸 CID 覆盖绕过前序证明。
+不同，其余字段和 topology 必须精确相等。这样承认已完成的视频置换，但不能用
+弱 cover receipt 或裸 CID 绕过前序证明。
 
 操作顺序固定：
 
-1. 运行 `cover-repair-plan --dry-run` 做真实只读四面观察；确认后再运行同命令（不带
-   `--dry-run`）create-only 写 `same-bv-cover-repair-plan.v1` 和 hash-chain journal 的
+1. `cover-repair-plan --dry-run` 做只读四面观察；确认后去掉 `--dry-run` 再跑，create-only 写 `same-bv-cover-repair-plan.v1` 和 hash-chain journal 的
    `PLANNED` 行。
-2. 先运行 `cover-repair-status`，再运行 `cover-repair-run --dry-run` 检查本地下一动作；真执行
-   时使用与所有投稿/修复共用的 `upload.lock`。
-3. runner 先 fsync `COVER_UPLOAD_INTENT`，再上传 manifest 冻结的同一封面字节。仅上传 cover
-   asset 不会改变稿件；若此步崩溃，只有线上 archive 仍精确等于 plan `before` 时才可重传
-   同一字节。
+2. 先 `cover-repair-status`，再 `cover-repair-run --dry-run` 看下一动作；真执行用所有投稿/修复
+   共用的 `upload.lock`。
+3. runner 先 fsync `COVER_UPLOAD_INTENT`，再上传 manifest 冻结的同一封面字节。只传 cover asset
+   不改稿件；此步崩溃时，只有线上 archive 仍等于 plan `before` 才可重传同一字节。
 4. asset URL 被验证为 Bilibili `/bfs/archive/<hash>` 后，runner 再次读取 Creator 原始稿件，
    要求 BVID/AID、全部非封面 metadata 和完整 videos/CID 列表仍与计划一致。随后先 fsync
-   `EDIT_INTENT`，由 member API 从这次 fresh view 原样 clone payload，只替换 `cover`。
-5. `EDIT_INTENT` 后无论成功返回、timeout、连接中断或进程崩溃，恢复都只能 poll，绝不再次
-   edit。Creator/public 封面只能处于冻结的 old asset 或本次 uploaded new asset；其他字段、
+   `EDIT_INTENT`，由 member API 从这次 fresh view clone payload，只换 `cover`(单P名=标题)。
+5. `EDIT_INTENT` 后不论成功、timeout、断连或崩溃，恢复只 poll，绝不再 edit。Creator/public 封面只能处于冻结的 old asset 或本次 uploaded new asset；其他字段、
    CID、section 任何第三值进入终态 `BLOCKED_DRIFT`。
-6. Creator/public 都收敛到 new asset、其他字段与唯一 CID 完全不变、exact section 仍精确
-   后才记 journal `VERIFIED`。随后必须运行 `cover-repair-verify-live --out ...` 再次读取四面，
-   与终态 snapshot 精确一致后 create-only 写
+6. Creator/public 都是 new asset（与 old 相同亦然）、其他字段与唯一 CID 不变、exact section
+   仍精确才记 journal `VERIFIED`。随后 `cover-repair-verify-live --out ...` 重读四面，
+   与终态 snapshot 一致后 create-only 写
    `same-bv-cover-repair-completed.v1`。该 receipt 明示 `unchanged_cid`、old/new cover、manifest、
-   plan、终态 journal row 与 fresh snapshot；它不靠 upload ledger，也不伪装成视频置换的
-   `same-bv-repair-completed.v1`。成功后同一命令还须把该 receipt 作为
+   plan、终态 journal row 与 fresh snapshot；不靠 upload ledger，不冒充视频置换的
+   `same-bv-repair-completed.v1`。成功后同一命令把该 receipt 作为
    `VERIFIED_SAME_BV_COVER` authority 接入 publication reconciliation/runtime overlay；本地投影
-   失败返回 rc=6，只重跑同一 fresh-verify/reconciliation，不再 edit 线上稿件。
+   失败返回 rc=6，只重跑 fresh-verify/reconciliation，不再 edit 线上稿件。
 
-默认 cover-only journal 为
-`/opt/bilive/autoslice/reports/same_bv_cover_repair_ledger.jsonl`。多稿仍在同一 upload lock 下
-逐稿顺序执行。旧脚本、手工 API、跳过 CPA 联合质检或只看 Creator 单面均禁止。
+多稿在同一 upload lock 下
+逐稿执行。禁止旧脚本、手工 API、跳过 CPA 联合质检或只看 Creator 单面。
 
-执行前必须确认所用工具 source 与本次授权的实际远端部署/私有冻结快照一致（host 见
-[10](10-source-recording.md)，不得默认选旧 `free`），目标修复包通过本页发布准入，并先完成真实
-dry plan；本地存在代码/测试不等于 production 已可用，也不等于五条线上稿件已经修复。
+执行前确认工具 source 与本次授权的远端部署/私有冻结快照一致（host 见
+[10](10-source-recording.md)，不得默认选旧 `free`），目标修复包通过本页发布准入，并先做真实
+dry plan；本地有代码/测试不等于 production 可用，也不等于线上稿件已修复。
 
 同 BV 的顺序固定为：
 
 1. 先证明 `exact-talk-contract-closure.v1.status=COMPLETE`，且最终 state、重建 manifest 与
-   selection contract 的 candidate 集合完全相等；五项整包未闭合时，不得先为已完成子集建立
-   repair plan；
-1a. 若候选已经 `published` 且须按 reviewed baseline 重建 bytes，只能先走 40/80 的显式
-    package-only full-dry/apply；在第 4 步冻结授权 manifest **之前**必须再次运行同一
-    `--published-recovery-bvid ... --plan`，确认 package 内完整 state tuple/predecessor authority 仍
-    对应当前 state；`make-manifest` 必须消费 VERIFIED outer receipt 而非 pending/裸 package。
-    不得用历史 `candidate_rejected` 前像、手工 state 或 package copy 代替；
+ selection contract 的 candidate 集合完全相等；整包未闭合时，不为已完成子集先建
+ repair plan；
 2. 冻结最终包，重建兼容名称的 pending-human review manifest，运行 current canonical package audit；
-3. 正常使用 builder `--mechanical` 生成独立机械 receipt；只有实际选择人工复核时，才准备
-   v2 evidence template 并由真实观看者填写 observations。不得把人工全片观看作为每片默认
-   前置，也不得给未观看的 v2 receipt 补签；
+3. 正常使用独立机械 receipt；只有实际选择人工复核时，才由真实观看者填写
+ observations。不得把人工全片观看作为每片默认
+ 前置，也不得给未观看的人工 receipt 补签；
 4. `make-manifest --final-human-review ...` 同时冻结 package/audit/receipt、publication
  authority 和 公开规则的修复授权原话；缺 receipt 的 recovery manifest 直接拒绝；
-   `make-manifest` 是新投稿与同 BV 修复共用的无副作用冻结入口，已登记 BVID 的 publication
-   authority 在这里必须保留并允许生成 manifest；“已发布不得新建 BV”的 registry gate 只在
-   普通 `upload` 副作用入口硬拒。否则会在 `repair-plan` 读取 authority 之前把唯一合法修复
-   lane 自锁死；
+ `make-manifest` 是新投稿与同 BV 修复共用的无副作用冻结入口，已登记 BVID 的 publication
+ authority 在这里必须保留并允许生成 manifest；“已发布不得新建 BV”的 registry gate 只在
+ 普通 `upload` 副作用入口硬拒。否则会在 `repair-plan` 读取 authority 之前把唯一合法修复
+ lane 自锁死；
 5. `verify --manifest ...` 重跑 current audit、hash 与 receipt validator；
 6. 先 `repair-plan --dry-run`；它必须先用显式 biliup cookie 对目标 BVID 运行只读
-   `biliup show` 登录 canary，再读真实 Creator/public/section 单 P 事实。确认后才运行
-  `repair-plan` create-only 落 plan/journal；Creator/public 已一致、但 exact section
-  episode title 仍是唯一历史旧值时，planner 必须把该值冻结进 `before`，
-   不得因待修复的 section 标题自锁；之后仍只能在 Creator/public 已收敛
-   到新 CID 和目标 metadata 后，通过已有 one-shot `SECTION_TITLE_SYNC` 状态修复。
+ `biliup show` 登录 canary，再读真实 Creator/public/section 单 P 事实。确认后才运行
+ `repair-plan` create-only 落 plan/journal；Creator/public 已一致、但 exact section
+ episode title 仍是唯一历史旧值时，planner 必须把该值冻结进 `before`，
+ 不得因待修复的 section 标题自锁；之后仍只能在 Creator/public 已收敛
+ 到新 CID 和目标 metadata 后，通过已有 one-shot `SECTION_TITLE_SYNC` 状态修复。
 
    若本次授权范围明确为“只修点名内容”、而当前已发稿的 tags 必须原样保留，可显式传
    `--preserve-existing-tags`。这不是任意 metadata override：manifest、current audit 和最终人审
@@ -335,25 +510,11 @@ hash、candidate/BVID/AID、CID 拓扑或 fresh live 面漂移都 fail closed。
 前一 owner 已 `VERIFIED` 且新 `PLANNED` 行显式绑定其终态 row hash 的单链移交，禁止分叉或
 并发抢占。
 
-same-BV 的 member/season 登录读取统一走 `bilibili_member_api.load_cookie_pairs`：
-`{cookie_info:{cookies:[…]}}` 与 `{data:{cookie_info:{cookies:[…]}}}` 两种真实形态都按
-唯一 schema 严格解析；根节点/字段/条目异常、两形态同时出现、空值、重复 cookie 名或缺
-`bili_jct` 都在网络请求前 fail closed，且错误不得回显 secret。`biliup append` 另由显式
-`--biliup-cookie-json` 提供 CLI 所需的 top-level `cookie_info` 文件，不能把 app 嵌套形态暗中
-改写后复用。当前默认分别是 API `--cookie-json /opt/bilive/app/cookie.json` 与 CLI
-`--biliup-cookie-json /opt/bilive/app/tmp_manual_upload/biliup_cookies.json`。parser 只证明
-文件结构；`repair-plan`、`repair-run` 与 `repair-verify-live` 在构造 adapter 前还必须对目标
-BVID 运行只读 `biliup -u <cookie> show <BVID>` canary。canary 非零只返回经过清洗的拒绝原因，
-不得写 `APPEND_INTENT`、plan、completed sidecar 或任何远端状态；本地双形态测试不能代替
-production login。
-
 1. `repair-plan --manifest … --bvid … --out … --journal …` 先重跑 manifest/audit，再只读
    Creator/public/exact section；只接受同 BVID/aid、公开 state=0、Creator 恰一 P、public 与
    section CID 同一且 section membership 恰一条。plan 与初始 journal 都 create-only，绑定
    manifest、视频/封面 hashes、目标 metadata、旧 CID、BVID/aid 与 season/section。
-2. 默认 journal/ledger 是
-   `/opt/bilive/autoslice/reports/same_bv_repair_ledger.jsonl`，与新投稿共用
-   `/opt/bilive/autoslice/upload.lock`。journal 为 hash-chain
+2. 与新投稿共用同一把上传锁。journal 为 hash-chain
    `same-bv-repair-journal.v1`；截断、改写、非法跳转、同 BVID 被另一 plan 占用或 artifact
    漂移都拒绝执行。
 3. 先用 `repair-status` 和 `repair-run --dry-run` 查看本地状态/下一动作；两者不做远端写。
@@ -365,18 +526,18 @@ production login。
    exact-section episode title 仍精确等于修复前标题，则中间允许
    `SECTION_TITLE_SYNC_INTENT → SECTION_TITLE_SYNC_AMBIGUOUS → VERIFIED`。任一确定性身份/
    topology/metadata 漂移进入终态 `BLOCKED_DRIFT`。普通 `repair-run` 不得离开该终态。
-   唯一例外是旧 normalizer 把同一 `/bfs/archive/<hash>` 封面经
-   `archive.biliimg.com` 与 `*.hdslb.com`/`*.biliimg.com` 两个 CDN 域名投影误判为漂移：
-   仅当终态 reason 精确为
-   `post-swap observation is neither exact two-P nor exact single-new`、被阻断快照除该
-   CDN 别名外已是唯一新 CID 目标态、且 fresh 只读 Creator/public/exact-section 复验仍为
-   target 或传播中，才可运行 `repair-reconcile-blocked`。该命令不调用 append/edit；
-   `--dry-run` 不写 journal，真执行只追加带原阻断 row hash 的审计行。其他 reason、不同
-   封面 asset path 或任何 metadata/CID/section 差异仍保持 `BLOCKED_DRIFT`；禁止手改或截断
-   journal。
+   禁止手改或截断 journal。
 5. `APPEND_INTENT` 先 fsync 再且只再调用一次 existing-BV append；之后即使进程崩溃、响应
    丢失或 append 效果迟到，也只能 poll live Creator，绝不二次 append。找不到唯一新增 CID
    就停在 ambiguous，三 P、重复/未知 CID 直接阻断。
+   **append 后简介截断**：biliup 0.2.4 的 append 走 app 端重新提交整稿，app 简介上限 250 字，
+   原简介更长时 append 自身就会把 Creator（及随后 public）的 `desc` 截成前 250 字（或其去尾
+   空白形式）。这不是漂移。放宽只用于 append 之后的对账与 swap 重试/传播中判断，且只放宽
+   `desc`：它须等于修复前原文，或在原文超过 250 字时等于其前 250 字；其余 metadata
+   （title/tags/cover/tid/copyright/source）、旧 P 与新 CID 及 filename、P 数、BVID/aid、
+   public 状态与 CID、exact section 一律精确比较。`PLANNED`（append 之前）仍精确比较，
+   append 前已被截断照常阻断；swap 仍写回完整简介，`VERIFIED` 与 `repair-verify-live`
+   仍要求四面简介与目标完全一致。
 6. swap 只允许保留 journal 已冻结的新 CID，并以同一 metadata/cover asset identity 重试；
    21540 或 timeout 后先读 live state，只有仍是原两 P topology 才重发完全相同 payload。
    Creator 已成为唯一新 CID 后只读收敛，不再 edit。
@@ -448,7 +609,7 @@ BVID、只写 upload ledger 或只生成 completed sidecar 都不能把命令报
   committed registry 与所有匹配的逐日 state。candidate 原身份字段不得被线上 CID 覆盖；
   state 行改为 `published`，保留 `prepublication_status`，线上 CID 单列 `published_cid`。
 - BVID 冲突、authority/hash 漂移、同 candidate/date 重复行、找不到唯一 state candidate 或
-  任一写入失败均返回 rc=6，保留已经完成的线上事实并提示只重跑 `season-add` 或原
+  任一写入失败均返回 rc=6，保留已经完成的线上事实并提示只重跑 `upload` 或原
   `repair-verify-live`；绝不重传视频。若 same-BV completed sidecar 已由上次 create-only
   成功写出，重跑只允许其内容与 fresh closure 除时间戳外完全相同，并仅续做本地对账，
   不覆盖 sidecar、不调用远端变更。
@@ -473,43 +634,5 @@ BVID、只写 upload ledger 或只生成 completed sidecar 都不能把命令报
 
 - cookie、token、BVID、season/section ID 与当前登录态都从 live 环境读取或由工具验证，
   文档中的历史数字不构成 authority。
-- 裸 `biliup`、legacy app uploader 和历史 memory playbook 都不能绕过
+- `do_upload.sh`、裸 `biliup`、legacy app uploader 和历史 memory playbook 都不能绕过
   authorized manifest。
-- emergency `--skip-season` 不构成完成状态；必须补跑公开闭环。
-
-### 原稿修复与缺失日状态的后继对账
-
-`publication-recovery-projection.v1`的旧CID只能由完整verified same-BV计划的before→new
-证据迁移；除既有recovery authority外，原稿lane的`original-fastlane-authorized-same-bv.v1`
-也须被消费。后者必须与manifest精确相同并由原生`validate_publication`重读仓库封存target
-验证，不能仅加入一个字符串白名单或手改published_cid。迁移后仍保留candidate字符串身份与
-`day_completion=UNKNOWN`，不凭单片公开完成伪造整日state。
-
-## 本版接口兼容说明
-
-本页保留此前公开的完整设计、判例与操作细节。代码已经继续演进：
-CLI 参数、模块是否存在和机器强制层以本版源码及 `--help` 为准；历史回执或
-旧入口名不授予当前执行权。当前补充规则如下；冲突时按当前规则和代码处理。
-
-# 90 授权上传与公开验收
-
-上传只能从通过 80 步骤的 immutable manifest 读取路径、标题和元数据。发布入口
-应在实际上传前重新计算包哈希、当前审计和授权绑定；命令行临时参数不能绕过
-manifest、标题/封面联合质检或人工发布授权。
-
-自动审查可以准备候选、报告错误和阻断不合格包，但不能自己产生 `AUTO_UPLOAD`
-或公开发布权。缺少明确授权、候选身份漂移、包文件变化、重复目标或 provider
-回执不完整时 fail closed。
-
-上传操作必须幂等并记录 provider 请求、返回的公开标识和最终 URL。只有公开页面
-或官方接口重新读回相同候选、标题、封面和媒体绑定后，才能把状态标为已公开；
-本地队列、HTTP 成功或单个 BVID 字段都不足以证明公开完成。
-
-同 BV 修复只能使用显式、最小的授权变更并保留原始媒体和可恢复记录。新候选发布、
-同 BV 修复、合集归档和公开验证分别记账，不能把其中一步的成功冒充为全部完成。
-
-终稿 review CLI 提供两条明确路线。`--mechanical` 校验当前 canonical package 与 package audit，生成 create-only 机械回执；它不能同时使用人工 evidence，不能声称人工完整播放。机械通过只证明对应检查，完整内容审查与发布授权仍由当前 manifest 的门负责。
-
-若选择真实人工审查，则须提交已完成、绑定当前包字节的外部证据；本段只约束所选的真实人工路线，不把机械回执说成人工观片。缺少必要输入、证据不完整或当前包漂移均拒绝。
-
-保留的旧人工审阅接口只是 compatibility boundary：私有身份适配器不进入公版，在缺少可核验的外部身份根时固定 fail closed；不能用重复的内部声明代替身份或发布授权。

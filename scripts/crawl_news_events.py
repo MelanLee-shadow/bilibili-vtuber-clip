@@ -33,6 +33,7 @@ from src.autoslice.profile.channel_profile import load_channel_profile
 from src.autoslice.cpa_model_ladder import TOP_CPA_MODEL, cpa_call_timeout_seconds
 from src.autoslice.llm_client import LlmConfig, build_llm_call
 from src.autoslice.manual_lane.work_lookup import WebLookup
+from src.autoslice import community_collab_members
 from src.autoslice.news_event_seeds import clip_seed_names
 from src.autoslice.news_event_crawler import (
     MAX_SEEDS,
@@ -93,6 +94,16 @@ def _load_snapshot(path: Path, validate, label: str, notes: list[str]):  # noqa:
     except (OSError, ValueError) as exc:
         notes.append(f"{label} unavailable: {type(exc).__name__}: {str(exc)[:200]}")
         return None
+
+
+def _people(registry: dict | None, notes: list[str]) -> list[dict]:
+    """The roster's members and the collaborators from outside it (community_collab_members): the wiki reader looks up both."""
+    roster = list((registry or {}).get("members") or ())
+    try:
+        return [*roster, *community_collab_members.for_host(None, roster, PROFILE.display_name, PROFILE.asset_root)]
+    except Exception as exc:  # noqa: BLE001 - the roster is still read; the log says the collaborators were not
+        notes.append(f"collaborators unavailable: {type(exc).__name__}: {str(exc)[:200]}")
+        return roster
 
 
 def read_peer_posts(notes: list[str]) -> dict[str, list[dict[str, str]]] | None:
@@ -167,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             community = community_name_graph.load(args.community_names, args.community_state,
                                                   args.write_root.parent / community_name_graph.ORIGINS_FILE, notes,
-                                                  people=(registry or {}).get("members") or ())
+                                                  people=_people(registry, notes))
         except (OSError, ValueError) as exc:  # the news part still runs; the log says the names were not folded
             notes.append(f"community names unavailable: {type(exc).__name__}: {str(exc)[:200]}")
     name_videos = None

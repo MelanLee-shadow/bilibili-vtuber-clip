@@ -904,7 +904,7 @@ def material_exhaustion(projection, *, cue_count, argon_state, cpa_requested_aud
     terminal or structurally unavailable; Argon still pending is not exhaustion.
     Below three: when the target's own COMPLETED CPA answer asked for audio,
     a text-level "no expected gain" is not exhaustion (the channel's request); only a heard widest block (no wider window left) is. Without such a
-    request, 41「没有明显收益时不凑三次」 stays (admin ruling 2010-04-01).
+    request, 41「没有明显收益时不凑三次」 stays (admin ruling 2026-10-21).
     """
     distinct = projection["effective_distinct_observations"]
     widest = any(_widest_cue_block(row.get('input_information') or {}, cue_count)
@@ -928,7 +928,7 @@ def material_exhaustion(projection, *, cue_count, argon_state, cpa_requested_aud
 
 def _valid_exhaustion(value, projection):
     if value is None:
-        return True  # Proofs compiled before 2010-04-01 replay under their own contract.
+        return True  # Proofs compiled before 2026-10-21 replay under their own contract.
     if isinstance(value, Mapping) and value.get('basis') == LOOP_STOP_KIND:
         if value.get('scope') == 'TARGET_REQUIRED_CHANNELS':
             target = value.get('target_material') or {}
@@ -1622,7 +1622,7 @@ def close_with_existing_editorial(*, srt_text, finding, recovery_audit, prior, c
 
 
 def sub18_meaning_equivalent_keep(*, finding, recovery_audit, prior):
-    """SUB-18 second terminal form, out of the same no-gain exit (admin 2010-04-01).
+    """SUB-18 second terminal form, out of the same no-gain exit (admin 2026-10-21).
 
     the channel's request Only a noncritical_uncertainty row
     (never meaning_reversal) whose complete typed current_content_risk.v2

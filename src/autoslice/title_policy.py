@@ -341,8 +341,8 @@ def _build_legacy_talk_title_prompt(
         "中文通顺优先于花哨结构：标题脱离 selection_hook 也必须是陌生读者能直接复述的成立短句或自然口语短语；"
         "主语、指代、转折和引语边界须在标题内清楚，不能把几个各自真实的短引语用逗号或问号并排，"
         "让读者自己拼接语法。引号、问号和口语省略可以保留，前提是句法关系自然；不强制书面语或三拍结构。"
-        "例如不要写‘【李豆沙】玩自己的录音，怎么“我讨厌你”还“不许讨厌我”？’，"
-        "应改成能直接读懂的‘【李豆沙】玩自己的录音：我讨厌你，但你不许讨厌我’。"
+        "例如不要写‘【李豆沙】玩自己的语音，怎么“我讨厌你”还“不许讨厌我”？’，"
+        "应改成能直接读懂的‘【李豆沙】玩自己的语音：我讨厌你，但你不许讨厌我’。"
         "事实合规与标题好看分别判断：有来源、长度合规，不等于读起来有趣；"
         f"{_automatic_title_bans_prompt()}\n"
         f"只输出一个 JSON 对象：{output_contract}"
@@ -396,7 +396,7 @@ def canonicalize_publish_title(
 
 
 def publish_title_length_violations(title: str, *, lane: str) -> list[str]:
-    """The single length gate (维护者 2010-04-12: the prefix is not in the body cap).
+    """The single length gate (维护者: the prefix is not in the body cap).
 
     Talk: ``max_length`` bounds only the text after the accepted talk prefix
     (``accepted_talk_title_prefix``; the whole text when none).  ``min_length``

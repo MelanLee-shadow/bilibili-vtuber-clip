@@ -398,7 +398,7 @@ def test_window_reads_its_own_two_columns_and_keeps_unseen_frame_pending(remote)
 
 
 def test_frames_ocr_cannot_read_go_to_vision_once_and_are_kept_on_resume(remote, monkeypatch, tmp_path):
-    # 926880_r2 (2010-06-09): 218 of 452 frames left the reader unresolved and step 4 guessed their direction.
+    # 926880_r2 : 218 of 452 frames left the reader unresolved and step 4 guessed their direction.
     _, asked, run = picture_reader(remote, monkeypatch, tmp_path)
     monkeypatch.setattr(remote.ocr_frames, "read_batch", lambda _, fs: {"frames": [dict(f, boxes=[]) for f in fs]})
     inputs = [{"id": f"c{i}-0", "t": i} for i in range(12)]
@@ -828,7 +828,7 @@ def test_read_scene_uses_confirmed_position_and_own_ocr_before_a_probe(remote):
 
 
 def test_a_long_window_keeps_each_frame_as_it_is_read_within_the_pass_cap(remote, monkeypatch, tmp_path):
-    # 926880_r2 (2010-06-10): one window held most of the clip; its frames were kept only once all were read, so a
+    # 926880_r2 : one window held most of the clip; its frames were kept only once all were read, so a
     # step-4 round (RUN_BUDGET_S + IN_FLIGHT_S) would end with nothing kept and fail the pass.
     rows_file = tmp_path / "out.json.rows.jsonl"
     live, peak, kept_before_last, lock = [0], [0], [0], threading.Lock()

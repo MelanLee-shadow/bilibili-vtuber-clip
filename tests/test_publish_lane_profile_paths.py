@@ -22,7 +22,7 @@ def test_term_lexicon_discovery_uses_profile_output_directory(tmp_path) -> None:
     nested.mkdir()
     lexicon = nested / "term_lexicon.json"
     lexicon.write_text("{}", encoding="utf-8")
-    probe = tmp_path / "2009-12-15" / "clip.mp4"
+    probe = tmp_path / "2026-08-02" / "clip.mp4"
     probe.parent.mkdir()
     probe.write_bytes(b"x")
 

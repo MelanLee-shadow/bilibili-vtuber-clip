@@ -1,4 +1,4 @@
-"""The four defects the real-model measurement of the noun settlement found (2010-06-10, pinned 7231edd7d; administrator's
+"""The four defects the real-model measurement of the noun settlement found (pinned 7231edd7d; administrator's
 assignment).  Each test is built from its witness clip's own words and fails on the code before the repair:
 
 1. 0_290910: 「谢谢叹七的SC」 thanks an SC sent as 叹十七 - the sender's name is the clip's own text, and a short form written in
@@ -158,7 +158,7 @@ def test_a_name_nobody_could_identify_blocks_only_when_its_asker_declared_it_aff
     run3(ctx, Graph([], []))
     got = {b["before"]: (b["kept"], b["affects_meaning"]) for b in bindings(ctx)}
     assert got == {"瑞克": (ns.KEPT_UNKNOWN, False), "中野三男团人": (ns.KEPT_UNKNOWN, True)}
-    assert "中野三男团人" in es.unsettled(ctx)
+    assert "中野三男团人" in ns.unsettled(es.load(ctx.clip_dir)) and es.unsettled(ctx) == ""
     ctx, _ = make(tmp_path / "one", rows[:1], answers(n001={"answer": "unknown"}), doubts=[ask_row(rows[0], "瑞克", affects=False)])
     settled_pronouns(ctx)
     run3(ctx, Graph([], []))

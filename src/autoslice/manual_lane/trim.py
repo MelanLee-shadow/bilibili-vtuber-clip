@@ -2,7 +2,7 @@
 
 Two kinds of run of consecutive final cues are cut (prompts/trim.md): a thanks nobody picks up (for a gift, an SC, or a
 name alone; kind "thanks"), and a stretch on a topic unrelated to the clip's main line that she leaves and comes back from
-(a lottery in the middle of a talk, sorting out the stream; kind "topic"; owner 2010-05-12: 中间无关的话题…最好还是剪掉),
+(a lottery in the middle of a talk, sorting out the stream; kind "topic"; owner 中间无关的话题…最好还是剪掉),
 and a long stretch with no subtitle at all because step 3 found no speech in it, mostly her singing (kind "nospeech";
 `silent_gaps` puts one row for it among the cues, so the model sees it and the same span machinery can cut it).
 Both are found by two independent model answers; a cue is cut only when both answers propose it, and only when `guard`
@@ -53,13 +53,13 @@ class OriginalDoubt(doubt_policy.FinalDoubt, total=False):
     speaker_confidence: str | None
 
 # A stretch called an unrelated topic is "插进来的一段" only while it is short against the clip: more than this share of
-# the clip is not an insert but a wrong main line or boundary (measured 2010-05-15: a 礼墨 clip's mid-talk lottery is 17%;
+# the clip is not an insert but a wrong main line or boundary (measured a 礼墨 clip's mid-talk lottery is 17%;
 # a run of danmaku-requested acts in a 李豆沙 clip, which belongs to the clip, was proposed at 60%).
 TOPIC_MAX_SHARE = 1 / 3
 _ROUND_TOLERANCE_S = 0.0005   # windows are rounded to the millisecond; a cue edge may sit that far outside
 _SHIFT_TOLERANCE_S = 0.05     # a Y cut snapped into silence may leave a cue this far outside the cut
 # A stretch between two subtitles at least this long, holding sound step 3 removed as not speech (singing, humming), is
-# shown to the trim model as one row (2010-05-16: a talk clip held 160 s of her singing with no subtitle; the model saw
+# shown to the trim model as one row (a talk clip held 160 s of her singing with no subtitle; the model saw
 # only the two subtitles around it and could not cut it, and step 8 found no timing anchor in the middle of the clip).
 GAP_MIN_S = 20.0
 GAP = "gap"                      # the key that marks such a row
@@ -431,6 +431,8 @@ def carried_doubts(doubts: Sequence[OriginalDoubt], *, final_cues: Sequence[Time
             row["dropped"] = True
         if type(doubt.get("runs_same")) is int and not holds:   # the agreement that decided it (is_hold) goes along;
             row["runs_same"] = doubt["runs_same"]               # a held row's count did not decide it
+            if type(doubt.get("runs_high")) is int:
+                cast("dict[str, object]", row)["runs_high"] = doubt["runs_high"]
         if isinstance(doubt.get("readings"), dict):             # what each vendor wrote, for is_hold's vendor count
             cast("dict[str, object]", row)["readings"] = copy.deepcopy(doubt["readings"])
         if spelling_doubts.vote_needs_audio(doubt):

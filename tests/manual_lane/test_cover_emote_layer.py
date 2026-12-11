@@ -1,6 +1,6 @@
 """The official emote as a clean layer (assets/manual_lane/remote/cover_emote_layer.py): the HD picture's own edge instead
 of the small original's alpha stretched over it, and no straight edge where the original is cut by its frame.
-2010-05-22: 19 of 34 emote covers were vetoed for backdrop left inside the mask or a flat cut inside the canvas."""
+19 of 34 emote covers were vetoed for backdrop left inside the mask or a flat cut inside the canvas."""
 
 from __future__ import annotations
 
@@ -102,7 +102,7 @@ def test_a_picture_with_no_flat_backdrop_keeps_the_originals_alpha(tmp_path):
 
 
 def test_a_real_side_cut_goes_to_the_canvas_edge_and_is_not_faded(tmp_path):
-    # emote 05 (2010-05-22): the ear the frame cuts off, faded inside the canvas, was vetoed by three readings of three
+    # emote 05 : the ear the frame cuts off, faded inside the canvas, was vetoed by three readings of three
     tool = _tool()
     hd, small = _pair(tmp_path, figure=[160, 120, 399, 399], mask=[160, 120, 399, 399])
     path, side, _ = tool.layer_for(hd, small, str(tmp_path), RULES, True)         # alone on the cover

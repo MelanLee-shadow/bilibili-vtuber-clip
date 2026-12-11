@@ -27,7 +27,7 @@ asked at all: its record is UNAVAILABLE ("level switched off"), no request of an
 PROBE: the first failure of a model in a run (other than a 429, which says itself what it is, and a stall) also sends a
 one-line request to that model and, when it does not answer either, to the gateway's cheapest model; see probe().
 
-STALL / PENDING (admin rulings 2010-06-09, 维护者: no answer is never heard by a dearer model): an attempt that gives no
+STALL / PENDING (admin rulings 2026-12-05, 维护者: no answer is never heard by a dearer model): an attempt that gives no
 answer within its bounded time (call_seconds: the whole call, both channels: AGY, then CPA, whose own order is free
 keys, relays, paid) is a STALL: what was said and how long it took, no HTTP status.  A level with one model asks it once
 more at once; a probe that hears the route refuse it (a 503, PROBE) without saying the quota or the balance is used up
@@ -37,7 +37,7 @@ the run's later windows of that model are PENDING at once without a call.  A lat
 after its retry_at; after len(PENDING_BACKOFF_S) such rounds, or PENDING_TOTAL_S after it first went pending, the window
 is STALL with `listen_missing` (听音缺失: the final review settles it from the whole clip).  The caller decides when it
 needs the window (step3_evidence._listen_pass waits for it; the subtitle agent only at its final).  A real 429 and an
-exhausted balance are QUOTA as before (2010-06-09: Gemini 4 Hydrogen gave no answer on every route for hours, the old
+exhausted balance are QUOTA as before (2026-12-05: Gemini 4 Hydrogen gave no answer on every route for hours, the old
 tool wrote each stall as a 429 with a ten-minute wait and every 8 s window waited four times ten minutes).
 
 --reuse-only: never call a model.  Only OK records with a matching key are read; everything else is left missing.
@@ -151,7 +151,7 @@ def probe_model_name():
 
 def _within(seconds, ask, name):
     """ask(name) with a deadline on the whole call: the client's timeout bounds each read, and a gateway that trickles
-    kept a one-word probe open 128-363 s (2010-05-12 18:4xZ) while the failed window waited for it."""
+    kept a one-word probe open 128-363 s (2026-11-14 18:4xZ) while the failed window waited for it."""
     box = {}
 
     def go():
@@ -211,7 +211,7 @@ def _probe_one(name, ask, clock):
         said = getattr(exc, "said", "") or f"{type(exc).__name__}: {str(exc)[:160]}"
         code = getattr(exc, "code", None)
         # Only a refusal the gateway states (an HTTP error) says the model is down.  A one-line request that times out
-        # says the gateway is slow (2010-05-12 16:41Z: 72-333 s for one word, 1-28 s thirteen minutes later): that is
+        # says the gateway is slow (2026-11-14 16:41Z: 72-333 s for one word, 1-28 s thirteen minutes later): that is
         # the stall rule's business, not a reason to stop asking.
         refused = isinstance(code, int) and code >= 400
         return {"model": name, "answered": not refused, "http_status": code if isinstance(code, int) else None,
@@ -519,7 +519,7 @@ def _ask(job, *, outdir, prompt_tpl, state, generate=_cpa_generate, clock=time.t
             code = "" if isinstance(exc, WindowOpen) else pfc.definite_refusal_code((), f"{error} {getattr(exc, 'said', '')}")
             if _kind(exc) == pfc.BALANCE and (isinstance(exc, WindowOpen) or code):
                 # The gateway says the account refuses (insufficient_user_quota, spend limit, no permission): asking again
-                # cannot help.  The channel's window is recorded for every later call on the host (2010-06-09: 444 repeats
+                # cannot help.  The channel's window is recorded for every later call on the host (2026-12-05: 444 repeats
                 # of a 403 in one hour), and the window waits for it (QUOTA) without a probe or another call.  A bare 403
                 # that names no refusal is not known to be one: it is asked again and ends 待听 (test_reuse_cache).
                 until = exc.window["until"] if isinstance(exc, WindowOpen) else pfc.open_window(
@@ -537,7 +537,7 @@ def _ask(job, *, outdir, prompt_tpl, state, generate=_cpa_generate, clock=time.t
                 record.update(status="UNAVAILABLE", http_status=exc.code)
                 break
             if stalled:
-                # STALL (2010-05-12: empty replies after six minutes; 2010-06-09: a gateway retried upstream errors for
+                # STALL (2026-11-14: empty replies after six minutes; 2026-12-05: a gateway retried upstream errors for
                 # minutes and answered nothing).  A level with other models asks the next one (as a refusal); a level
                 # with one model asks once more at once, then the window is PENDING.
                 record.update(status="STALL")

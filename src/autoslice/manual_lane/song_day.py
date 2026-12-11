@@ -1,8 +1,8 @@
 """The day's song clip (docs/pipeline/50-song-lane.md; 默认每天 5 条谈话切片、1 条歌切).
 
 Discover keeps a recording's song windows in recall.json (kind "song") but seats only talk: a song has its own producer,
-the song lane's private-directory entry, which `scripts/manual_lane_song.py` calls on the media host.  Until 2010-05-17
-nothing called it once the old runner was switched off, and no song was made after 2010-04-01.
+the song lane's private-directory entry, which `scripts/manual_lane_song.py` calls on the media host.  Until
+nothing called it once the old runner was switched off, and no song was made after .
 
 Each unattended round (auto_run) makes at most one song attempt.  A day takes part once discover has settled it; its
 song windows are tried in recording order, skipping a title the lane already made for another day (the producer itself

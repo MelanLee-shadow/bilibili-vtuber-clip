@@ -194,7 +194,7 @@ def test_the_emote_of_an_earlier_cover_of_the_same_session_is_not_the_main_emote
     sibling = first.clip_dir.parent / "other/title"
     sibling.mkdir(parents=True)
     (sibling / "candidates.json").write_text(json.dumps({"cover_route": {
-        "method": "skill.candidates", "at": "2010-04-14T00:00:00Z", "recording_date": first.session["recording_date"],
+        "method": "skill.candidates", "at": "2026-11-02T00:00:00Z", "recording_date": first.session["recording_date"],
         "chosen": {"id": "emote", "route": "emote", "main_emote": "05"}}}), encoding="utf-8")
     again = si.cover_plan(first, ["她破防了", "被吓到"], {"quotes": []}, ["李豆沙", "雾深Girimi"])
     assert again["emote"] is None or again["emote"]["id"] != "05"

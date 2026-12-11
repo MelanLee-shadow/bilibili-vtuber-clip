@@ -96,7 +96,7 @@ def test_the_template_profile_has_every_field() -> None:
 
 
 def test_tools_on_the_media_host_are_started_for_the_active_channel():
-    """A tool on the media host reads the default profile unless it is told the channel (2010-05-12: another channel's
+    """A tool on the media host reads the default profile unless it is told the channel (another channel's
     clip got the example channel's tags and its cover tools looked for the example channel's host)."""
     from src.autoslice.manual_lane import adapters
 

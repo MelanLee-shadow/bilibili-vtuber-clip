@@ -1,4 +1,4 @@
-"""Several independent runs of the subtitle agent, one text (维护者 2010-05-07).
+"""Several independent runs of the subtitle agent, one text (维护者).
 
 Measured on the deployed lane: the same version on the same clip writes 3-16 different characters from run to run, and
 of 75 places some run got wrong 55 were right in another run - a single run is partly luck.  The runs cut the clip
@@ -151,12 +151,53 @@ def _name_conflict(texts: Sequence[str], contexts: Sequence[Sequence[str]], star
     return None
 
 
+def _high_prior_noun_tie(texts: Sequence[str], starts: Sequence[int], start: int, end: int, new: str,
+                         witnesses: Sequence[tuple[str, list[int], int, int]], names: set[str]
+                         ) -> tuple[Row, set[int], tuple[int, int]] | None:
+    """In a 1:1:1 tie, when a single high-confidence run wrote an established multi-char proper noun from `names`
+    (Latin/mixed or non-common CJK) while the lead wrote non-noun words, flag it as a high-prior vote conflict so
+    listening & review verify it instead of silently discarding it."""
+    from . import name_match, spelling_doubts
+
+    text = "".join(texts)
+    said, where = letters(text)
+    if not new or start >= len(said):
+        return None
+    norm_names = {letters(n)[0]: n for n in names if len(letters(n)[0]) >= 2}
+    for pad_l in range(0, 4):
+        for pad_r in range(0, 4):
+            left, right = start - pad_l, end + pad_r
+            if left < 0 or right > len(said) or right <= left:
+                continue
+            original = said[left:right]
+            alternative = said[left:start] + new + said[end:right]
+            if len(alternative) < 2 or len(alternative) > 8 or alternative == original:
+                continue
+            if alternative not in norm_names or original in norm_names:
+                continue
+            canon_alt = norm_names[alternative]
+            if all("\u3400" <= ch <= "\u9fff" for ch in canon_alt) and name_match._is_common_word_span(canon_alt):
+                continue
+            if not any(a >= 0 and b <= len(positions) and a < b and letters(raw[positions[a]:positions[b - 1] + 1])[0] == alternative
+                       for raw, positions, j1, j2 in witnesses
+                       for a, b in [(j1 - pad_l, j2 + pad_r)]):
+                continue
+            owners = {i for i, pos in enumerate(starts) if pos < right and left < pos + len(letters(texts[i])[0])}
+            if not owners:
+                continue
+            orig_raw = text[where[left]:where[min(right - 1, len(where) - 1)] + 1] if left < len(where) else original
+            phon = "same" if spelling_doubts.same_pronunciation([orig_raw, canon_alt]) else "near"
+            return ({"candidates": [orig_raw, canon_alt], "high_prior": canon_alt, "phonetic": phon},
+                    owners, (left, right))
+    return None
+
+
 def union_noun_questions(rows: list[Row], samples: Sequence[Sequence[Row]]) -> None:
     """Every run's `noun_questions` on the rows of the result, unioned (deduplicated by place - the row id - and the
     spelling).  The questions are not votes: a run whose wording lost the vote may still have heard a noun the others
     did not, and the settlement at the end of step 3 decides.  A question whose spelling does not stand in the row's final
     text is that run's hearing of a place the final text spells otherwise (154540: 小琳琳 and 小何琳娜 beside the final
-    小琳; noun measurement 2010-06-10): it is never dropped silently.  With exactly one standing question of its kind on
+    小琳; noun measurement): it is never dropped silently.  With exactly one standing question of its kind on
     the row it is that question's place - its spelling joins `candidates` and its `affects_meaning` counts; otherwise it
     stays as it was, and noun_settle.collect lists it among the rejected questions (not a quote of the sentence)."""
     for row in rows:
@@ -178,6 +219,26 @@ def union_noun_questions(rows: list[Row], samples: Sequence[Sequence[Row]]) -> N
             hosts[0]["affects_meaning"] = hosts[0].get("affects_meaning") is True or q.get("affects_meaning") is True
         if merged:
             row["noun_questions"] = [*standing.values(), *loose]
+            if row.get("drop"):
+                continue
+            # If any run flagged an unsettled meaning-affecting proper-noun question (not a gift-thanks viewer) with
+            # competing cross-run candidates, propagate low confidence / vote_conflicts so it cannot slip past listening
+            from . import knowledge_observe, spelling_doubts, text_overlap
+            thanked = [text_overlap.key(s).casefold() for s in knowledge_observe.thanked_senders(final)]
+            for sq in standing.values():
+                qtxt = str(sq.get("text") or "").strip()
+                if not qtxt or any(text_overlap.key(qtxt).casefold() in s for s in thanked):
+                    continue
+                cands = [str(c).strip() for c in (sq.get("candidates") or ()) if str(c).strip() and str(c).strip() != qtxt]
+                if cands:
+                    all_forms = [qtxt, *cands]
+                    phon = "same" if spelling_doubts.same_pronunciation(all_forms) else "near"
+                    conflict = {"candidates": all_forms, "phonetic": phon}
+                    if conflict not in (row.get("vote_conflicts") or ()):
+                        row.setdefault("vote_conflicts", []).append(conflict)
+                if sq.get("affects_meaning") is True and cands:
+                    row["confidence"] = "低"
+                    row["affects_meaning"] = True
 
 
 def mark_doubt(doubt: Row, row: Mapping[str, Any], *, why: str = "") -> Row:
@@ -198,8 +259,10 @@ def mark_doubt(doubt: Row, row: Mapping[str, Any], *, why: str = "") -> Row:
         doubt.pop("vote_pending", None)
     for term in dict.fromkeys(term for conflict in fresh for term in conflict["candidates"]):
         doubt["candidates"].append({"text": term, "source": "multi_run", "sources": ["multi_run"]})
-    doubt["reasons"] = [*doubt.get("reasons", []), why or ("多遍写法与同片专名近音分歧，须复听裁决" if pending
-                        else "多遍同音写法分歧，按规范写法、念读原文和全片上下文裁决")]
+    priors = [str(c["high_prior"]) for c in fresh if c.get("high_prior")]
+    prior_note = f"（其中高把握专名候选：「{'、'.join(dict.fromkeys(priors))}」，须结合重听核实）" if priors else ""
+    doubt["reasons"] = [*doubt.get("reasons", []), (why or ("多遍写法与专名近音分歧，须复听裁决" if pending
+                        else "多遍同音写法分歧，按规范写法、念读原文和全片上下文裁决")) + prior_note]
     return doubt
 
 
@@ -258,7 +321,7 @@ def _overlaps(a: int, b: int, c: int, d: int) -> bool:
     return a < d and c < b
 
 
-def _patch(row: Row, start: int, end: int, new: str) -> str:
+def _patch(row: Row, start: int, end: int, new: str, *, donor_reasons: Sequence[str] = (), donor_high: bool = False) -> str:
     """Write `new` over the row's letters [start, end); returns '' or why it cannot be done."""
     text = _replace(str(row["final_text"]), start, end, new)
     if text is None or not letters(text)[0]:
@@ -288,13 +351,21 @@ def _patch(row: Row, start: int, end: int, new: str) -> str:
     row["final_text"] = text
     if row.get("state") == "KEEP":
         row["state"] = "ADOPT"                 # KEEP promises the input text; this row no longer is it
-    row["reason"] = f"{row.get('reason', '')}；多遍取多数：「{old}」→「{new}」"
+    extra_reason = next((r for r in donor_reasons if r and r != row.get("reason")), "")
+    suffix = f"（多数遍依据：{extra_reason}）" if extra_reason else ""
+    row["reason"] = f"{row.get('reason', '')}；多遍取多数：「{old}」→「{new}」{suffix}"
+    if donor_high and row.get("confidence") == "低":
+        row["confidence"] = "高"
+    elif not donor_high:
+        row["confidence"] = "低"
     return ""
 
 
 def merge(samples: Sequence[Sequence[Row]]) -> tuple[list[Row], dict[str, Any]]:
     """The lead run's rows with the majority wording written in, and a record of every place.  With fewer than three
-    runs there is no majority: the lead's rows come back unchanged."""
+    runs there is no majority: the lead's wording comes back unchanged.  With exactly two completed runs (the third
+    failed or timed out) each kept sentence still gets its `runs_same` count, so two runs that wrote the same letters
+    settle it as `doubt_policy.is_hold` settles two of three (维护者: two agreeing runs release the hold)."""
     return _merge(samples, check_names=True)
 
 
@@ -307,19 +378,37 @@ def _merge(samples: Sequence[Sequence[Row]], *, check_names: bool) -> tuple[list
     record: dict[str, Any] = {"samples": len(samples), "lead": lead, "closeness": [round(c, 4) for c in closeness],
                               "applied": [], "unapplied": []}
     if len(samples) < 3:
+        if len(samples) >= 2:
+            _count_agreement(rows, said, samples)
         union_noun_questions(rows, samples)
         return rows, record
     votes: dict[tuple[int, int], Counter[str]] = {}
     witnesses: dict[tuple[int, int, str], list[tuple[str, list[int], int, int]]] = {}
+    donor_meta: dict[tuple[int, int, str], list[tuple[str, str]]] = {}
     for n, other in enumerate(said):
         if n == lead:
             continue
-        raw = "".join(str(r["final_text"]) for r in samples[n] if not r["drop"])
+        kept_n = [r for r in samples[n] if not r["drop"]]
+        raw = "".join(str(r["final_text"]) for r in kept_n)
         positions = letters(raw)[1]
+        starts_n, cur_n = [], 0
+        for r in kept_n:
+            starts_n.append(cur_n)
+            cur_n += len(letters(str(r["final_text"]))[0])
         for tag, i1, i2, j1, j2 in SequenceMatcher(None, said[lead], other, autojunk=False).get_opcodes():
             if tag != "equal":
-                votes.setdefault((i1, i2), Counter())[other[j1:j2]] += 1
-                witnesses.setdefault((i1, i2, other[j1:j2]), []).append((raw, positions, j1, j2))
+                cand_s = other[j1:j2]
+                votes.setdefault((i1, i2), Counter())[cand_s] += 1
+                witnesses.setdefault((i1, i2, cand_s), []).append((raw, positions, j1, j2))
+                if kept_n:
+                    span_end = max(j1 + 1, j2)
+                    owners_n = [k for k, s in enumerate(starts_n)
+                                if s < span_end and j1 < (starts_n[k + 1] if k + 1 < len(starts_n) else cur_n)]
+                    if not owners_n:
+                        owners_n = [max((k for k, s in enumerate(starts_n) if s <= j1), default=0)]
+                    all_high = all(str(kept_n[k].get("confidence") or "高") != "低" for k in owners_n)
+                    donor_meta.setdefault((i1, i2, cand_s), []).append(
+                        ("高" if all_high else "低", str(kept_n[owners_n[0]].get("reason") or "")))
     starts, at = [], 0                         # where each kept row's letters begin in the lead's text
     kept = [r for r in rows if not r["drop"]]
     for r in kept:
@@ -343,6 +432,19 @@ def _merge(samples: Sequence[Sequence[Row]], *, check_names: bool) -> tuple[list
                         audio_protected.add(span)
                     for index in owners:
                         kept[index].setdefault("vote_conflicts", []).append(conflict)
+                elif counter[candidate] == 1 and len(counter) >= 2:
+                    # 1:1:1 tie where one run wrote a known proper noun with high confidence: hold for listening & verification
+                    high_donors = [rsn for conf, rsn in donor_meta.get((i1, i2, candidate), ()) if conf != "低"]
+                    if high_donors:
+                        tie_found = _high_prior_noun_tie(original, starts, i1, i2, candidate,
+                                                         witnesses[(i1, i2, candidate)], names)
+                        if tie_found:
+                            conflict, owners, span = tie_found
+                            protected.add(span)
+                            if conflict["phonetic"] == "near":
+                                audio_protected.add(span)
+                            for index in owners:
+                                kept[index].setdefault("vote_conflicts", []).append(conflict)
     done = len(said[lead]) + 1
     for (i1, i2), counter in sorted(votes.items(), reverse=True):       # right to left: earlier offsets stay valid
         new, count = counter.most_common(1)[0]
@@ -366,16 +468,20 @@ def _merge(samples: Sequence[Sequence[Row]], *, check_names: bool) -> tuple[list
         elif i2 - starts[index] > size:
             why = "crosses two sentences"
         else:
-            why = _patch(row, i1 - starts[index], i2 - starts[index], new)
+            donors = donor_meta.get((i1, i2, new), ())
+            why = _patch(row, i1 - starts[index], i2 - starts[index], new,
+                         donor_reasons=[rsn for _c, rsn in donors if rsn],
+                         donor_high=any(c != "低" for c, _r in donors))
         (record["unapplied"] if why else record["applied"]).append(dict(place, **({"why": why} if why else {"id": row["id"]})))
-    _count_agreement(rows, said)
     union_noun_questions(rows, samples)
+    _count_agreement(rows, said, samples)
     return rows, record
 
 
-def _count_agreement(rows: Sequence[Row], said: Sequence[str]) -> None:
-    """Write into every kept sentence how many of the runs wrote exactly its final letters (`runs_same`).  A difference
-    on a sentence border counts against both sentences."""
+def _count_agreement(rows: Sequence[Row], said: Sequence[str], samples: Sequence[Sequence[Row]] = ()) -> None:
+    """Write into every kept sentence how many of the runs wrote exactly its final letters (`runs_same`) and how many
+    of those agreeing runs stated high confidence (`runs_high`, when confidence is present).  A difference on a sentence
+    border counts against both sentences."""
     kept = [r for r in rows if not r["drop"]]
     spans, at = [], 0
     for r in kept:
@@ -384,18 +490,41 @@ def _count_agreement(rows: Sequence[Row], said: Sequence[str]) -> None:
         at += size
     final = spoken(rows)
     same = [0] * len(kept)
-    for other in said:
+    high = [0] * len(kept)
+    has_conf = any("confidence" in r for s in samples for r in s if not r.get("drop"))
+    for idx, other in enumerate(said):
         touched = set()
-        for tag, i1, i2, _j1, _j2 in SequenceMatcher(None, final, other, autojunk=False).get_opcodes():
+        other_spans: list[tuple[int, int, bool]] = []
+        if has_conf and idx < len(samples):
+            pos_o = 0
+            for orow in samples[idx]:
+                if orow.get("drop"):
+                    continue
+                sz = len(letters(str(orow.get("final_text") or ""))[0])
+                other_spans.append((pos_o, pos_o + sz, orow.get("confidence") != "低"))
+                pos_o += sz
+        f2o_start = [0] * (len(final) + 1)
+        for tag, i1, i2, j1, j2 in SequenceMatcher(None, final, other, autojunk=False).get_opcodes():
+            for off in range(i2 - i1):
+                f2o_start[i1 + off] = j1 + min(off, max(0, j2 - j1 - 1))
+            f2o_start[i2] = j2
             if tag != "equal":
                 touched.update(k for k, (a, b) in enumerate(spans) if a <= i2 and i1 <= b and (i1 < b or i1 == i2) and (a < i2 or i1 == i2))
-        for k in range(len(kept)):
-            same[k] += k not in touched
-    for r, count in zip(kept, same, strict=True):
+        for k, (a, b) in enumerate(spans):
+            if k not in touched:
+                same[k] += 1
+                if has_conf and other_spans:
+                    oa, ob = f2o_start[a], f2o_start[b]
+                    overlapping = [is_h for sa, sb, is_h in other_spans if sa < ob and oa < sb]
+                    if overlapping and all(overlapping):
+                        high[k] += 1
+    for k, (r, count) in enumerate(zip(kept, same, strict=True)):
         r["runs_same"] = count
+        if has_conf:
+            r["runs_high"] = high[k]
 
 
-# How likely a sentence is to hold a real error, from what is known when it is written.  Measured 2010-05-11 on 3321
+# How likely a sentence is to hold a real error, from what is known when it is written.  Measured on 3321
 # sentences of clips with the owner's final text (11 rounds; calib.py of the subtitle-accuracy tools): the share of
 # sentences with a real error is 1% at score 0, 9% at 1, 24% at 2, 25% at 3, 39% at 4 and 71% at 5; the sentences
 # scoring 2 or more are 14% of all and hold 62% of the wrong letters.

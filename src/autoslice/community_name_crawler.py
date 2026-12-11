@@ -35,6 +35,7 @@ from typing import Any, Callable, Mapping
 
 from src.autoslice import (
     community_acceptance,
+    community_collab_members as collab_members,
     community_comment_discovery as comment_discovery,
     community_query_plan as community_plan,
     community_relation_semantics as relation_semantics,
@@ -65,7 +66,7 @@ RULE_VERSION = "community-name-quorum.v2"
 SEMANTIC_PROMPT_VERSION = "community-relation-kind.v5"
 # Both CPA prompts carry independently grounded source material.  Keeping this
 # at four bounds a request to one quarter of the 16-card / ~156 KiB incident
-# observed in production (2010-01-07), while preserving a card's complete
+# observed in production , while preserving a card's complete
 # evidence and letting a failed request leave only its own cards unreviewed.
 MAX_CPA_PROMPT_MEMBERS = 4
 OCCURRENCE_POLICY = "COMMUNITY_RELATION_EXISTS_NOT_CUE_OCCURRENCE_OR_MUTATION_AUTHORITY"
@@ -169,8 +170,10 @@ def load_config(path) -> dict[str, Any]:  # noqa: ANN001 - accepts pathlib.Path 
         "reviewed_relations",
         "acceptance",
     }
-    if not isinstance(payload, dict) or set(payload) != required:
+    if not isinstance(payload, dict) or set(payload) - {"own_uploader_mids"} != required:
         raise CommunityNameError("community-name config has unknown or missing fields")
+    if not all(type(mid) is int and mid > 0 for mid in payload.get("own_uploader_mids", [])):
+        raise CommunityNameError("own_uploader_mids must be positive integers")
     if payload.get("schema_version") != CONFIG_SCHEMA:
         raise CommunityNameError("unsupported community-name config schema")
     if not 1 <= int(payload["max_registry_members"]) <= 256:
@@ -406,12 +409,8 @@ def _normalized_rows(
     now: dt.datetime,
     lookback_days: int,
 ) -> list[dict[str, Any]]:
-    anchors = [
-        str(value)
-        for value in (member["canonical"], *member["official_surfaces"], *member["aliases"])
-        if len(_match_key(str(value))) >= 2
-    ]
-    anchor_keys = {_match_key(value) for value in anchors}
+    anchor_keys = {_match_key(str(v)) for v in (member["canonical"], *member["official_surfaces"], *member["aliases"]) if len(_match_key(str(v))) >= 2}
+    host_keys = {_match_key(str(v)) for v in member.get("hosts", ())}   # a collaborator's evidence also names the host
     earliest = now.astimezone(dt.timezone.utc) - dt.timedelta(days=lookback_days)
     normalized: list[dict[str, Any]] = []
     seen_bvids: set[str] = set()
@@ -435,9 +434,9 @@ def _normalized_rows(
             isinstance(member.get("official_mid"), int)
             and uploader_mid == int(member["official_mid"])
         )
-        if not official_upload_for_target and not any(
-            anchor in combined_key for anchor in anchor_keys
-        ):
+        if not official_upload_for_target and not any(anchor in combined_key for anchor in anchor_keys):
+            continue
+        if host_keys and not any(host in combined_key for host in host_keys):
             continue
         normalized.append(
             {
@@ -865,7 +864,7 @@ def _selected_members(
     config: Mapping[str, Any],
     forced_entities: list[str] | None,
 ) -> list[dict[str, Any]]:
-    members = sorted(registry["members"], key=lambda row: str(row["entity_id"]))
+    members = sorted(registry["members"], key=lambda row: (not row.get("collab"), str(row["entity_id"])))  # collaborators first: few, and the roster would starve them of the request budget
     if len(members) > int(config["max_registry_members"]):
         raise CommunityNameError("official registry exceeds the declared daily member budget")
     if not forced_entities:
@@ -911,15 +910,9 @@ def _search_and_normalize(
         mixin_key=mixin_key,
         signed_at=now,
     )
-    return (
-        _normalized_rows(
-            raw_rows,
-            member=member,
-            now=now,
-            lookback_days=int(config["lookback_days"]),
-        ),
-        fresh,
-    )
+    own = set(config.get("own_uploader_mids", ()))     # our own uploads are no evidence of what others call someone
+    others = [row for row in raw_rows if int(row.get("mid") or 0) not in own]
+    return _normalized_rows(others, member=member, now=now, lookback_days=int(config["lookback_days"])), fresh
 
 
 def _add_bundle_rows(
@@ -1755,14 +1748,16 @@ def crawl(
     now: dt.datetime,
     llm_call: Callable[[str], str] | None,
     forced_entities: list[str] | None = None,
+    collaborators: tuple[collab_members.Collaborator, ...] = (),
 ) -> dict[str, Any]:
     if now.tzinfo is None or now.utcoffset() is None:
         raise CommunityNameError("now must be timezone-aware")
-    registry = validate_registry(dict(registry), as_of=now)
-    if registry.get("status") != "fresh" or registry.get("schema_version") != REGISTRY_SCHEMA:
-        raise CommunityNameError("community-name crawl requires a fresh official registry")
+    roster = validate_registry(dict(registry), as_of=now)
+    if roster.get("schema_version") != REGISTRY_SCHEMA or (roster.get("status") != "fresh" and not collaborators):
+        raise CommunityNameError("community-name crawl requires a fresh official registry or collaborators to look up")
     state = validate_state(json.loads(json.dumps(state, ensure_ascii=False)))
-    registry_sha = digest_payload(registry)
+    registry_sha = digest_payload(roster)
+    registry = collab_members.with_collaborators(roster, collaborators)  # the roster plus the marked collaborators, only here
     selected = _selected_members(registry, config, forced_entities)
     mixin_key, wbi_bootstrap_fresh = comment_discovery.fetch_wbi_mixin_key(
         client, endpoint=str(config["wbi_nav_endpoint"])

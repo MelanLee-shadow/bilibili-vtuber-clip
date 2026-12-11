@@ -478,9 +478,9 @@ class Mover:
     def mark_backup_pending(self, name: str, item: dict[str, Any]) -> None:
         """The host hands this file over before 123 holds it: the archive row says what is still owed.
 
-        the channel's request / 2010-05-19 「不应该留123补救目录」:
+        the channel's request / 「不应该留123补救目录」:
         115 is the archive of record, so where backup_wait_waived says so the local copy does not wait for 123.  The only trace is this
-        mark; `backfill_123` makes the 123 copy from the 115 original and clears it (2010-05-15 「115和123都传」).
+        mark; `backfill_123` makes the 123 copy from the 115 original and clears it (「115和123都传」).
         """
         if self.backup_root is None or self.backup_proven(name, item) or item.get("backup_123"):
             return
@@ -682,7 +682,7 @@ class Mover:
         """The clip lane has not yet made its directory for a day it is about to copy.
 
         oci3_lane_spool_copy.sh claims the newest two days of the spool as soon as they hold a video.  A segment
-        handed over before that would leave the lane without the recording (2010-05-15 「原始录播文件已经不见了，
+        handed over before that would leave the lane without the recording (「原始录播文件已经不见了，
         还得重新下」), so it stays until the day exists.  A day the script no longer looks at is not waited for."""
         if self.lane_root is None:
             return False
@@ -860,8 +860,8 @@ class Mover:
                                  for name in names):
             raise identity.ArchiveError("123 copy not verified and not waived; eviction deferred")
         wanted = self.lane_wants(relative, row)
-        paths = [self.spool / name for name in names]
-        if open_files(paths):
+        paths = [self.spool / name for name in names if not row["files"][name].get("deleted")]
+        if paths and open_files(paths):
             raise identity.ArchiveError("local artifact is in use; eviction deferred")
         if stubs is not None:
             release = row.get("disposition_release")
@@ -926,7 +926,7 @@ class Mover:
 
         The piece before it (`waiting`) is a closed piece the adapter has not settled: a reconnect stub is
         classified from this piece's local source and MP4, and this piece left before that happened
-        (2010-05-16, 2010-05-22).  With the files back the adapter classifies the stub on its ordinary pass
+        ().  With the files back the adapter classifies the stub on its ordinary pass
         and the piece is then released the ordinary way.  Each file is read once from the archive, checked
         against the sealed SHA and put back under its sealed mtime; the row describes the new local copy.
         """
@@ -1055,8 +1055,6 @@ class Mover:
                         for key in ("error", "reason", "next_attempt_epoch"):
                             row.pop(key, None)
                         self.save()
-                    if held is not None and whole:
-                        raise held
                     continue
                 row.pop("waiting_for", None)
                 wanted = set() if whole else self.lane_wants(relative, row)
@@ -1073,9 +1071,11 @@ class Mover:
                 self.evict(relative, row, [name for name in names if name not in live] + ready)
                 if held is not None and (whole or waits_for_123):
                     raise held
-                row.pop("error", None)
-                row.pop("next_attempt_epoch", None)
+                # Only a row that was failing needs rewriting; saving every row each pass rewrote the whole ledger per segment.
+                recovered = any([row.pop(k, None) is not None for k in ("error", "next_attempt_epoch")]) or bool(row.get("failures"))
                 row["failures"] = 0
+                if recovered:
+                    self.save()
             except Exception as exc:
                 row = row or self.archive["segments"].setdefault(relative, {"phase": "unprepared"})
                 row["failures"] = min(16, row.get("failures", 0) + 1)
@@ -1090,7 +1090,7 @@ class Mover:
                     # The health audit already consumes this safe string field;
                     # do not lose the cause after a unary verification failure.
                     row["reason"] = error_code(exc)
-            self.save()
+                self.save()
         clock = time.time() if supplied_now is None else now
         rescued and rescued.archive(self, supplied_now)
         try:

@@ -21,7 +21,7 @@
       "role": "MAIN",
       "sources": [
         {
-          "published_at": "2005-03-03",
+          "published_at": "2023-06-29",
           "publisher": "Bangumi structured character record",
           "url": "https://bgm.tv/character/127790"
         }
@@ -51,7 +51,7 @@
       "role": "MAIN",
       "sources": [
         {
-          "published_at": "2005-03-03",
+          "published_at": "2023-06-29",
           "publisher": "Bangumi structured character record",
           "url": "https://bgm.tv/character/127791"
         }
@@ -81,7 +81,7 @@
       "role": "MAIN",
       "sources": [
         {
-          "published_at": "2005-03-03",
+          "published_at": "2023-06-29",
           "publisher": "Bangumi structured character record",
           "url": "https://bgm.tv/character/127792"
         }
@@ -113,7 +113,7 @@
       "role": "MAIN",
       "sources": [
         {
-          "published_at": "2005-03-03",
+          "published_at": "2023-06-29",
           "publisher": "Bangumi structured character record",
           "url": "https://bgm.tv/character/127793"
         }
@@ -143,7 +143,7 @@
       "role": "MAIN",
       "sources": [
         {
-          "published_at": "2005-03-03",
+          "published_at": "2023-06-29",
           "publisher": "Bangumi structured character record",
           "url": "https://bgm.tv/character/127794"
         }
@@ -173,7 +173,7 @@
       "role": "SUPPORTING",
       "sources": [
         {
-          "published_at": "2005-03-03",
+          "published_at": "2023-06-29",
           "publisher": "Bangumi structured character record",
           "url": "https://bgm.tv/character/132476"
         }
@@ -203,7 +203,7 @@
       "role": "SUPPORTING",
       "sources": [
         {
-          "published_at": "2005-03-03",
+          "published_at": "2023-06-29",
           "publisher": "Bangumi structured character record",
           "url": "https://bgm.tv/character/132477"
         }
@@ -233,7 +233,7 @@
       "role": "SUPPORTING",
       "sources": [
         {
-          "published_at": "2005-03-03",
+          "published_at": "2023-06-29",
           "publisher": "Bangumi structured character record",
           "url": "https://bgm.tv/character/132479"
         }
@@ -263,7 +263,7 @@
       "role": "SUPPORTING",
       "sources": [
         {
-          "published_at": "2005-03-03",
+          "published_at": "2023-06-29",
           "publisher": "Bangumi structured character record",
           "url": "https://bgm.tv/character/132481"
         }
@@ -294,7 +294,7 @@
       "role": "SUPPORTING",
       "sources": [
         {
-          "published_at": "2005-03-03",
+          "published_at": "2023-06-29",
           "publisher": "Bangumi structured character record",
           "url": "https://bgm.tv/character/132924"
         }
@@ -326,7 +326,7 @@
       "role": "SUPPORTING",
       "sources": [
         {
-          "published_at": "2005-03-03",
+          "published_at": "2023-06-29",
           "publisher": "Bangumi structured character record",
           "url": "https://bgm.tv/character/133285"
         }
@@ -352,7 +352,7 @@
       "role": "SUPPORTING",
       "sources": [
         {
-          "published_at": "2007-08-02",
+          "published_at": "2025-01-02",
           "publisher": "Bangumi structured character record",
           "url": "https://bgm.tv/character/172369"
         }
@@ -665,22 +665,22 @@
       "role": "RELATED",
       "sources": [
         {
-          "published_at": "2005-03-03",
+          "published_at": "2023-06-29",
           "publisher": "BanG Dream! It's MyGO!!!!! official character profile",
           "url": "https://anime.bang-dream.com/mygo/character/uika/"
         },
         {
-          "published_at": "2005-03-04",
+          "published_at": "2023-06-30",
           "publisher": "BanG Dream official sumimi discography",
           "url": "https://bang-dream.com/discographies/3390/"
         },
         {
-          "published_at": "2007-08-02",
+          "published_at": "2025-01-02",
           "publisher": "BanG Dream official Ave Mujica character profile",
           "url": "https://anime.bang-dream.com/avemujica/character/uika/"
         },
         {
-          "published_at": "2007-08-02",
+          "published_at": "2025-01-02",
           "publisher": "BanG Dream official Ave Mujica character profile",
           "url": "https://anime.bang-dream.com/avemujica/character/mana/"
         }
@@ -692,16 +692,16 @@
       "work_ids": []
     }
   ],
-  "expires_at": "2009-11-29T21:00:00-04:00",
-  "generated_at": "2009-11-15T21:00:00-04:00",
+  "expires_at": "2026-07-19T21:00:00-04:00",
+  "generated_at": "2026-07-12T21:00:00-04:00",
   "generator": "scripts/crawl_topic_entity_graph.py",
   "input_timely_terms_sha256": "5ffbae588bf5f6a06b9384b3d441f1d7057465e239503e18c8c746e32867894c",
   "schema_version": "lidousha-topic-entity-graph.v1",
   "status": "fresh",
   "topics": [
     {
-      "active_from": "2009-09-24",
-      "active_until": "2010-03-07",
+      "active_from": "2026-06-01",
+      "active_until": "2026-09-30",
       "aliases": [
         "梦限大MewType",
         "夢限大みゅーたいぷ",
@@ -714,12 +714,12 @@
       "canonical": "梦限大",
       "sources": [
         {
-          "published_at": "2009-09-24",
+          "published_at": "2026-06-01",
           "publisher": "BanG Dream! official anime site",
           "url": "https://anime.bang-dream.com/yumemita/news/post-5"
         },
         {
-          "published_at": "2009-09-24",
+          "published_at": "2026-06-01",
           "publisher": "BanG Dream! official site",
           "url": "https://bang-dream.com/news/2357/"
         }
@@ -763,7 +763,7 @@
       "work_id": "bgm:subject:186515"
     },
     {
-      "aired_from": "2005-03-03",
+      "aired_from": "2023-06-29",
       "aliases": [
         "MyGO!!!!!"
       ],
@@ -786,7 +786,7 @@
       ],
       "sources": [
         {
-          "published_at": "2005-03-03",
+          "published_at": "2023-06-29",
           "publisher": "Bangumi structured anime subject",
           "url": "https://bgm.tv/subject/428735"
         }
@@ -797,7 +797,7 @@
       "work_id": "bgm:subject:428735"
     },
     {
-      "aired_from": "2007-08-02",
+      "aired_from": "2025-01-02",
       "aliases": [
         "Ave Mujica"
       ],
@@ -821,7 +821,7 @@
       ],
       "sources": [
         {
-          "published_at": "2007-08-02",
+          "published_at": "2025-01-02",
           "publisher": "Bangumi structured anime subject",
           "url": "https://bgm.tv/subject/454684"
         }

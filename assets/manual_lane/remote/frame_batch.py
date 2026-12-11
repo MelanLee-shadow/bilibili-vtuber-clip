@@ -3,7 +3,7 @@ look_at_frames.py).  It lives beside them and pick_frame.py.
 
 A reading pass may hold any number of frames, and the vision route's pace is not ours (Antigravity first, at most
 MANUAL_LANE_AGY_CONCURRENCY at once, then CPA), so no one wall time fits every pass.  Two rules keep a pass from losing
-its work to the time limit of the script that runs it (926880_m, 2010-06-04: 286 frames, s4-screen-cue stopped at its
+its work to the time limit of the script that runs it (926880_m, 2026-12-02: 286 frames, s4-screen-cue stopped at its
 fixed 1800 s with nothing kept):
 
 - every finished frame is appended at once to OUT.json.rows.jsonl under the pass's stamp (the frames asked, the

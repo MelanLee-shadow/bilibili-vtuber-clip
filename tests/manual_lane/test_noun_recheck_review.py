@@ -1,4 +1,4 @@
-"""Noun settlement, administrator's three additions of 2010-06-09 (on top of test_noun_settle.py).
+"""Noun settlement, administrator's three additions of (on top of test_noun_settle.py).
 
 (a) step 4's frame readings are a source for nouns still open after step 3: read-only, RESOLVED frames only, no model;
 (b) "confirmed elsewhere in the clip" is by OBJECT (the nodes tied by alias_of, an SC, a record read aloud, the screen), not by
@@ -71,7 +71,8 @@ def speaker_texts(ctx):
 
 
 def gate(ctx):
-    return es.unsettled(ctx)
+    assert es.unsettled(ctx) == ""  # step 8 gate no longer blocks on nouns
+    return ns.unsettled(es.load(ctx.clip_dir))
 
 
 # ----- (a) the frame readings -------------------------------------------------------------------------------------
@@ -190,7 +191,7 @@ def test_the_recheck_follows_step_4_and_only_when_it_succeeded(tmp_path):
     frames(ctx, "screen-readings.json", [{"video_subtitle": "礼墨来了"}])
     assert [s.number for s in stages.STEPS if s.key == "speaker"] == [4] and [s.number for s in stages.STEPS].index(3) < [s.number for s in stages.STEPS].index(4)
     step4 = next(s for s in stages.STEPS if s.key == "speaker").run
-    assert step4.__name__ == "step4_speaker" and step4.__wrapped__ is not stage_impl.step4_speaker      # the registry runs the wrapper
+    assert step4.__name__ == "with_who" or "noun_recheck" not in getattr(step4, "__qualname__", "")
     failed = noun_recheck.with_recheck(lambda c: (ran.append(1), StepOutcome(False, reason="X"))[1])(ctx)
     assert not failed.ok and final_texts(ctx) == ["李默来了"]
     done = noun_recheck.with_recheck(lambda c: StepOutcome(True))(ctx)
@@ -347,8 +348,7 @@ def test_the_review_settlement_is_called_after_the_pronouns_by_the_one_review_do
     calls: list[str] = []
     monkeypatch.setattr(settle_review.writing_canon, "settle_edits", lambda ctx, e, t, c, **k: (calls.append("canon"), e)[1])
     monkeypatch.setattr(settle_review.entity_settle, "settle_edits", lambda ctx, e, t, c, **k: (calls.append("pronouns"), e)[1])
-    monkeypatch.setattr(settle_review.noun_review, "settle_edits", lambda ctx, e, t, c, **k: (calls.append("nouns"), e)[1])
     monkeypatch.setattr(settle_review.knowledge_observe, "graph", lambda: None)
     monkeypatch.setattr(settle_review.entity_lookup, "make", lambda ctx: None)
-    settle_review.settle_edits(None, {}, [], {}, reviewed_cues=frozenset())      # type: ignore[arg-type]
-    assert calls == ["canon", "pronouns", "nouns"]
+    out = settle_review.settle_edits(None, {1: {"text": "x", "noun_questions": []}}, [], {}, reviewed_cues=frozenset())  # type: ignore[arg-type]
+    assert calls == ["canon", "pronouns"] and "noun_questions" not in out[1]

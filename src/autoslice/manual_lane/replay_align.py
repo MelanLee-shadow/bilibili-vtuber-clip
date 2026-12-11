@@ -1,8 +1,8 @@
 """Where a surviving recording sits inside the official replay: audio anchors, the wall-clock mapping they give, and when it is refused.
 
 The replay has the stream's whole content and a clock of its own: its position `r` and the wall clock `w` differ by an offset that
-drifts slowly (2.5 s over 69 min on 2010-06-09) and that jumps where the replay swallowed seconds (4.3 s between two segments on
-2009-12-07).  A surviving CONTINUOUS recording (docs/pipeline/10-source-recording.md) puts a known wall time on every second of its
+drifts slowly (2.5 s over 69 min on) and that jumps where the replay swallowed seconds (4.3 s between two segments on
+).  A surviving CONTINUOUS recording (docs/pipeline/10-source-recording.md) puts a known wall time on every second of its
 audio, so finding a stretch of it in the replay gives an anchor `(wall, replay)`.  Two anchors that bracket a span interpolate it;
 a third that is off their line, or a pair whose offsets change faster than the replay is known to drift, says the replay swallowed
 something between them: then no single mapping is made, and each piece of the span is named only from an anchor close enough to

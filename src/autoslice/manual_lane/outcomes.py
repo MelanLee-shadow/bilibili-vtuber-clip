@@ -1,6 +1,6 @@
 """What became of each sentence the pipeline wrote, once the channel owner has decided the subtitles.
 
-Owner 2010-05-11: a sentence the pipeline was unsure of and got right deserves a high reward; the pipeline should learn
+Owner a sentence the pipeline was unsure of and got right deserves a high reward; the pipeline should learn
 from how its uncertain sentences turned out.  The hold rule is calibrated on such outcomes (doubt_policy.is_hold).  Until
 now the outcomes were collected by hand; here every owner-decided import writes them down by itself.
 

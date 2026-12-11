@@ -4,17 +4,17 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import threading
 import time
 
-from . import (agent_frame, channel, doubt_policy, evidence_attach, mishearing, name_match, normalize, parallel,
+from . import (agent_frame, doubt_policy, evidence_attach, listen_obs, mishearing, name_consistency, name_match, normalize, parallel,
                playbook_evidence as pe, playbook_listen, playbook_vote, prelisten_dispatch, references, step3_materials,
                step3_read_time, step3_refused, step3_text_classes, subtitle_shape, work_context, work_lookup)
 from .lane_rules import rules
+from .listen_obs import clip_lock as _clip_lock
 from .prelisten_dispatch import requested_range as _range
 from .srt_text import _json_from_text
 from .step3_doubts import decided_cues, decided_doubt, doubt_entry, gated_outcome, lone_and_holds, write_subtitles
-from .step3_evidence import ARGON, M38, _asr_window_pass, _asr_witnesses, _listen_pass, upload_listen_tools
+from .step3_evidence import _asr_window_pass, _asr_witnesses, _listen_pass, upload_listen_tools
 from .step_io import CpaVisionUnavailable, PROMPTS, _ask_cpa, _cpa_ok, _fail, _local, _write_atomic
 
 # These are runaway guards, not a target number of investigations. Usage includes both providers.
@@ -48,7 +48,7 @@ def _save(ctx, name, obj):
 
 def _listen(ctx, windows, model, label, on_quota_wait=None, defer_pending=True):
     """Dispatch only windows selected by CPA; keep each exact request."""
-    template = channel.fill((PROMPTS / 'listen_single.md').read_text(encoding='utf-8'))
+    template = listen_obs.listen_prompt()
     for window in windows:
         lead = window['core'][0] - window['audio'][0]
         tail = window['audio'][1] - window['core'][1]
@@ -131,21 +131,10 @@ def _row_problem(rows, bcut):
     return ''
 
 
-_CLIP_LOCKS: dict[tuple[str, str], threading.Lock] = {}
-_CLIP_LOCKS_GUARD = threading.Lock()
-
-
-def _clip_lock(ctx, what):
-    """The runs of one clip share the clip's files: one listening pass at a time (the remote listening directory),
-    one reading of the session chat at a time (its downloaded segments)."""
-    with _CLIP_LOCKS_GUARD:
-        return _CLIP_LOCKS.setdefault((str(ctx.clip_dir), what), threading.Lock())
-
-
 class _Agent:
     def __init__(self, ctx, bcut, jianying, clip, cut_len, tag='', others=None, screen=(), screen_prompt='', observed=None):
-        """`tag` names one of several independent runs on the same clip ('' for the first, then a letter): its trace,
-        its CPA call ids and its listening windows carry the tag, so the runs never share a file."""
+        """`tag` names one of several independent runs on the same clip ('' for the first, then a letter): its trace
+        and its CPA call ids carry the tag; what the runs hear is one table of the clip (listen_obs)."""
         self.ctx, self.bcut, self.jianying, self.clip, self.cut_len = ctx, bcut, jianying, clip, cut_len
         self.tag, self.observed = tag, observed      # observed: the task's names the run began with (step3_refused.FROZEN)
         self.others = others or {}          # whole-clip readings of the other recognisers: {'mai': [...], 'moss': [...]}
@@ -194,6 +183,9 @@ class _Agent:
         self.save()
         return _fail(code, detail, cpa=self.calls)
 
+    def usage_known(self, usage):
+        return _token_count(usage) is not None
+
     def charge(self, usage):
         tokens = _token_count(usage)
         if tokens is None:
@@ -208,8 +200,7 @@ class _Agent:
         return self.words
 
     def other_recognisers(self, window):
-        """The window recognised by the two recognisers that are neither BCUT, jianying nor Gemini (MAI, MOSS): what each
-        heard, or that it failed.  No CPA tokens; a failure is a result, not a refusal."""
+        """Window recognition by MAI/MOSS (no CPA tokens; failure is a result, not a refusal)."""
         with _clip_lock(self.ctx, 'witness'):
             records = _asr_window_pass(self.ctx, window['win'], [window], ('mai', 'moss'), stats_out={})
         if records is None:
@@ -223,38 +214,24 @@ class _Agent:
         with _clip_lock(self.ctx, 'chat'):
             return pe.danmaku_evidence(self.ctx, self.cut_len)
 
-    def _hear(self, window, model, slug, wait=False):
+    def records(self, window, model, slug, wait=False):
         """One Gemini listening pass of one window (a rate limit is waited out inside the pass, step3_evidence; a
-        PENDING window only with `wait`, at the final: playbook_listen)."""
-        with _clip_lock(self.ctx, 'listen'):
-            call = (self.ctx, [window], model, window['win'],
-                    lambda seconds, _n: self.event('listen_quota_wait', window=window['win'], model=slug,
-                                                   seconds=round(seconds)))
-            return _listen(*call, False) if wait else _listen(*call)    # 6th: defer_pending (default: defer)
+        PENDING window only with `wait`, at the final: playbook_listen).  The caller holds the clip's listening lock."""
+        call = (self.ctx, [window], model, window['win'],
+                lambda seconds, _n: self.event('listen_quota_wait', window=window['win'], model=slug, seconds=round(seconds)))
+        return _listen(*call, False) if wait else _listen(*call)    # 6th: defer_pending (default: defer)
 
     def listening(self, req):
-        a, b, core, ids, slug = prelisten_dispatch.window_request(req, self.cut_len, self.bcut, self.argon_down,
-                                                               self.trace.get('completed_listens', []))
-        audio = [a, b]
-        audit = prelisten_dispatch.resolve(req, audio, core, self.screen, self.bcut, self.jianying)
-        if audit and audit['sent_audio'] is None:
-            return {'record': {'status': 'SCREEN_TEXT_ALREADY_VERIFIED'}, 'prelisten': audit}, ''
-        if audit:
-            audio, core = audit['sent_audio'], audit['sent_core']
-        window = {'audio': audio, 'core': core, 'cue_ids': ids, 'tempo': 1.,
-                  'triggers': [{'reason': req['reason'], 'cue_ids': ids}]}
-        if sum(self.trace['listening_calls'].values()) >= MAX_LISTEN_CALLS:
+        blocks, slug = prelisten_dispatch.window_request(req, self.cut_len, self.bcut, self.argon_down,
+                                                         self.trace.get('completed_listens', []))
+        audits = [prelisten_dispatch.screen_audit(req, block, self.screen, self.bcut, self.jianying) for block in blocks]
+        heard = sum(audit is None for audit in audits)
+        if heard and sum(self.trace['listening_calls'].values()) + heard > MAX_LISTEN_CALLS:
             return None, 'CPA_AGENT_CALL_CAP'
-        n = sum(self.trace['listening_calls'].values()) + 1
-        window = {'win': f'AG{self.tag.upper()}{n:04d}', **window}
-        model = M38 if slug == '38m' else ARGON
-        if not self.uploaded:
+        if heard and not self.uploaded:
             upload_listen_tools(self.ctx, 'listen_single.md')
             self.uploaded = True
-        self.trace['listening_calls'][slug] += 1
-        self.event('listen_dispatch', window=window, model=slug, **({'prelisten': audit} if audit else {}))
-        records = self._hear(window, model, slug)
-        return playbook_listen.heard(self, window, model, slug, records)
+        return playbook_listen.listen(self, req, slug, blocks, audits)
 
     def hints(self, ids=None):
         """The pipeline's own mechanical per-cue candidates (same functions and inputs as the evidence path);
@@ -271,20 +248,18 @@ class _Agent:
         names += from_work
         spelled_by_work = {name for name, _ in from_work}
         spellings = {name: [name, *aliases] for name, aliases in names}
-        pairs = mishearing.load_pairs()
+        pairs = [*mishearing.load_pairs(), *pe.observed_mishearings(self.ctx.clip_dir.parent.parent)]
         found = []
         heard = {cue['id']: [t for t in (cue['text'], self.jy.text(cue['id'])) if t] for cue in self.bcut}
         all_hits = {cue['id']: pe.readout_matches(cue, heard[cue['id']], rows) for cue in self.bcut}
         thanked = pe.senders_read_next(list(self.bcut), all_hits, heard)
-        wrote = {cue['id']: {'bcut': cue['text'], **{name: lines.text(cue['id']) for name, lines in self.at_cue.items()}}
-                 for cue in self.bcut}                  # what every recogniser wrote at each cue
-        alike = pe.nearby_near_sounds({k: [t for t in v.values() if t] for k, v in wrote.items()}, [c['id'] for c in self.bcut])
-        begun = pe.begun_mishearings({k: [t for t in v.values() if t] for k, v in wrote.items()}, pe.misheard_heads(pairs))
+        wrote = {cue['id']: {'bcut': cue['text'], **{name: lines.text(cue['id']) for name, lines in self.at_cue.items()}} for cue in self.bcut}
+        by_cue, order, heads = {k: [t for t in v.values() if t] for k, v in wrote.items()}, [c['id'] for c in self.bcut], pe.misheard_heads(pairs)
+        alike, begun, echoes = pe.nearby_near_sounds(by_cue, order), pe.begun_mishearings(by_cue, heads), pe.extra_echo_hints(by_cue, order, rows, names, heads, cues=self.bcut)
         for cue in cues:
-            readings = heard[cue['id']]
+            readings, all_readings = heard[cue['id']], [t for t in wrote[cue['id']].values() if t]
             item = {'id': cue['id']}
-            hits = all_hits[cue['id']]
-            if hits:
+            if hits := all_hits[cue['id']]:
                 item['readout_matches'] = hits
             if cue['id'] in thanked:
                 item['sender_of_message_read_next'] = thanked[cue['id']]
@@ -294,23 +269,22 @@ class _Agent:
             near = list(dict.fromkeys(n for t in readings for n in (*name_match.near_names(t, names),
                                                                     *name_match.near_full_names(t, names))))
             if near:
-                near_sources = {
-                    n: ('work' if n in spelled_by_work else name_match.entry_source(names, n))
-                    for n in near
-                }
+                near_sources = {n: ('work' if n in spelled_by_work else name_match.entry_source(names, n)) for n in near}
                 item['near_names'] = [dict({'name': n, 'spellings': spellings[n]},
                                            **({'source': near_sources[n]}
                                               if near_sources[n] in ('work', 'roster', 'shared') else {}),
                                            **pe.said_in_chat_around(spellings[n], cue, rows))
                                       for n in near]
-            lines = mishearing.render_lines(mishearing.relevant_pairs(pairs, readings))
+            lines = mishearing.render_lines(mishearing.relevant_pairs(pairs, all_readings))
             if lines:
                 item['mishearing'] = lines.split('\n')
+            if combo := pe.combined_mishearings(all_readings, pairs):
+                item['combined_mishearing'] = [dict(r, **pe.said_in_chat_before(r['standard'], cue, rows)) for r in combo]
             if cue['id'] in begun:
                 item['begins_like_a_known_mishearing'] = [
                     dict(row, **pe.said_in_chat_before(row['standard'], cue, rows)) for row in begun[cue['id']]]
-            if cue['id'] in alike:
-                item['nearby_word_sounds_alike'] = alike[cue['id']]
+            if cue['id'] in alike: item['nearby_word_sounds_alike'] = alike[cue['id']]
+            item.update(echoes.get(cue['id'], ()))
             alone = pe.written_by_one(cue['text'], [t for name, t in wrote[cue['id']].items() if name != 'bcut'])
             if alone:
                 item['only_one_recogniser_wrote'] = alone
@@ -509,6 +483,8 @@ class _Agent:
                     return False
                 listen_counts[model] += 1
             elif kind == 'listen_result':
+                if event.get('reused') is True:      # taken from the table: paid by the run that heard it
+                    continue
                 found = event.get('result', {})
                 if found.get('usage_unavailable_on_error') is True and found.get('usage') is None \
                         and isinstance(found.get('record'), dict) and found['record'].get('status') != 'OK':
@@ -772,17 +748,16 @@ class _Agent:
 
     def finish(self, answers):
         from .package_guards import record_decided
+        answers, nc_note = name_consistency.settle_playbook_rows(self, answers)
         record_decided(self.ctx.clip_dir, self.unsubtitled(answers), self.trace.get('not_subtitled') or [])
-        _rows, final, _partitioned = self.partition(answers)
-        lines, lone, retained_unsplit = self.layout(answers)     # final_stands checked these lines
+        (_rows, final, _partitioned), (lines, lone, retained_unsplit) = self.partition(answers), self.layout(answers)
         dp, fp, norm = write_subtitles(self.ctx, self.bcut, final, decided=lines)
-        _save(self.ctx, 'subs/cue_read_time.json', self.read_time_repairs)
-        norm['lone_chars'] = lone
+        _save(self.ctx, 'subs/cue_read_time.json', self.read_time_repairs); norm['lone_chars'] = lone
         accounting = {k: self.trace[k] for k in ('text_calls', 'listening_calls', 'total_tokens', 'wall_seconds')}
         accounting['holds'] = [{'id': d['id'], 'text': d['final_text'], 'current': d['current']}
                                for d in doubt_policy.holds(final)]
         _save(self.ctx, 'subs/playbook-accounting.json', accounting)
-        process = [f'单人 CPA 代理自主取证与自查：{accounting}']
+        process = [f'单人 CPA 代理自主取证与自查：{accounting}', nc_note]
         if self.read_time_repairs:
             process.append(f'字幕时间按识别证据调整 {len(self.read_time_repairs)} 句（subs/cue_read_time.json）。')
         if retained_unsplit:

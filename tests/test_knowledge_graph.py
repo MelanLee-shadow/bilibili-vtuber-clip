@@ -203,10 +203,18 @@ def test_every_roster_and_registry_name_resolves_to_one_entity():
         assert _same_entity(graph, found), name
 
 
-def test_only_accepted_nodes_and_edges_are_seeded():
+def test_only_accepted_or_candidate_nodes_and_edges_are_seeded_and_a_candidate_is_only_a_hint():
+    """A candidate is a hint for a name the program cannot place (who it is, or what); it never becomes one object with
+    another node, a spelling another accepted node is written with, or a row of the proper-noun table.  (Replaces the
+    12-10 version, which required a name several people share to be a candidate: shared nicknames are accepted now, see
+    test_a_nickname_several_people_use_is_accepted_and_the_people_stay_apart in tests/test_shared_nickname.py.)"""
     graph = _real()
-    assert {n.status for n in graph.nodes.values()} == {"accepted"}
-    assert {e.status for e in graph.edges} == {"accepted"}
+    assert {n.status for n in graph.nodes.values()} <= {"accepted", "candidate"}
+    assert {e.status for e in graph.edges} <= {"accepted", "candidate"}
+    candidates = {n.id for n in graph.nodes.values() if n.status == "candidate"}
+    assert all(len(group) == 1 for group in graph.alias_groups() if candidates & set(group))
+    assert not any(n.id in candidates and n.subtitle for n in graph.nodes.values())
+    assert all(graph.nodes[end].status == "accepted" for e in graph.edges if e.status == "accepted" for end in (e.from_id, e.to_id))
 
 
 # ---- proper-noun table projection

@@ -133,7 +133,7 @@ def _tags(text: str, *, live_tags: list[str] | None = None) -> list[str]:
 def collapse_source_line(desc: str) -> str:
     """The description with a repeated leading source line left once (what Bilibili itself puts ahead of a reposted archive's
     description, sent along too by the first publications of 11-15 to 11-18).  Only archives published as reposts (what the
-    pipeline posted before 2010-05-26) have the line; one published without a declared type has none and is left as it is."""
+    pipeline posted before) have the line; one published without a declared type has none and is left as it is."""
     head = EXPECTED_SOURCE + "\n"
     while desc.startswith(head + head):
         desc = desc[len(head):]

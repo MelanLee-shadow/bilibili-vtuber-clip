@@ -1,4 +1,4 @@
-"""Freed-time release for a shortened burned line: guards from the 2010-06-08 text ablation.
+"""Freed-time release for a shortened burned line: guards from the text ablation.
 
 Across nine independent agent fixes of this behaviour, 6/9 missed the release on a
 different text and minute and 3/9 treated a prefix one track already showed at the old

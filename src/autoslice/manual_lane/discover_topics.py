@@ -1,8 +1,8 @@
 """`discover`: the evening's candidates on the same matter are found, so they take one seat and become one clip.
 
-Every recording (half an hour) is selected by itself: the model that reads 23:00 has not seen 22:30.  On 2010-05-26 it
+Every recording (half an hour) is selected by itself: the model that reads 23:00 has not seen 22:30.  On it
 picked 「谁是谁的宠物」 at 22:41 and again at 23:03, the second going on from the first's conclusion; both were made, each
-on a seat, and three other clips had none.  同话题的两条应合并成一条.
+on a seat, and three other clips had none.  the channel's request (of the second).
 
 After every recording of a day is selected, one call (prompts/discover_topics.md) reads what each of the day's talk
 candidates was picked for -- its selection reason and its key moments, not its subtitles -- and answers which of them

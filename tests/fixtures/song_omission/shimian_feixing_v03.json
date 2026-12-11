@@ -1,7 +1,7 @@
 {
  "name": "shimian_feixing_v03",
  "provenance": {
-  "receipt": "smfx/song-selector/song_selector_full/attempt-5b4rx838/seededsong_020000_330700/song_repair/agy_audio_lrc/variant-03/seededsong_020000_330700-y0thmkz6/alignment.canonical.json",
+  "receipt": "smfx/song-selector/song_selector_full/attempt-5b4rx838/seededsong_120000_330700/song_repair/agy_audio_lrc/variant-03/seededsong_120000_330700-y0thmkz6/alignment.canonical.json",
   "canonical_sha256": "7e213d00cab92f06eeb620106f700a200d57ad9456cc00af57713e73b276d5a6",
   "lrc_sha256": "a55a3941120d2b3f2d7adfc7925ec05a9579f5a85a2cd44eee766907e214c542",
   "derivation": "real clocks/heard pattern/host speech; lyric text replaced by placeholders shared across this song's LRC variants; metadata rows verbatim",
@@ -946,7 +946,7 @@
   {
    "cue_id": "asr_anchor_000048",
    "source_start_ms": 130800,
-   "source_end_ms": 112028,
+   "source_end_ms": 133040,
    "text": "tumiguxo fukasiva",
    "kind": "speech",
    "speaker": null

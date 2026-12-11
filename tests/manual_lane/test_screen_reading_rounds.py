@@ -1,5 +1,5 @@
 """A frame-reading pass of any size finishes at whatever pace the vision route allows (frame_batch.py on the host,
-step4_other_voices.read_frames in rounds).  Witness: 926880_m (2010-06-04), 286 cue frames through Antigravity at two
+step4_other_voices.read_frames in rounds).  Witness: 926880_m , 286 cue frames through Antigravity at two
 at a time, stopped by the fixed 1800 s limit of one run with every frame read so far lost."""
 from __future__ import annotations
 

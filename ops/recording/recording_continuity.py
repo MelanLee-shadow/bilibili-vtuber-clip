@@ -3,7 +3,7 @@
 When a slow stream stalls, the recorder repairs the timestamps and squeezes the skipped stretch out of the file, so the
 file's media offset `t` is no longer `FileOpenTime + t`.  The recorder's own FileClosed event says how much was squeezed
 out: its `Duration` (media seconds) against the wall-clock seconds between `FileOpenTime` and `FileCloseTime`.  A
-continuous file has a ratio of about 1: of the 247 closed files in the OCI3 event history (2010-01-05 to 12-06) 200 are
+continuous file has a ratio of about 1: of the 247 closed files in the OCI3 event history (to 12-06) 200 are
 between 0.99 and 1.01, none other that lasted a minute is below 0.97 or above 1.02, and the three slow-stream files of 12-05
 are 0.18, 0.12 and 0.11.  A file that lost less than `FRAGMENTED_MIN_LOST_SECONDS` of wall clock lost no stretch worth a gap
 whatever its ratio (a 0.5 s connection stub of 08-20 has 0.047).

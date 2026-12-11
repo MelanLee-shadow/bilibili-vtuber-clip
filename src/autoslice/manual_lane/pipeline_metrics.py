@@ -1,6 +1,6 @@
 """Outcome metrics of the manual lane, appended to one JSONL file: how long a finished clip took, and how long a fix took to go live.
 
-Two numbers, each judged against the median of the recent ones (维护者 2010-06-10: measure results, not volume):
+Two numbers, each judged against the median of the recent ones (维护者: measure results, not volume):
   * clip: `total_s`, from the clip state's `created_at` (it entered the lane) to the review step's `at` (the package is ready;
     the upload waits for authorisation and is not production).  Waits are inside the number: it is the latency to a finished
     package.  `slowest_step` names the longest gap between consecutive step finishes, and the per-step model-call counts and

@@ -1,6 +1,6 @@
 """The speaker has one exit (the review's adoption); the screen check after it only decides what is burned.
 
-926880 (the greentea clip, 2010-06-04): the review and the voiceprint both said host for three sentences, and the
+926880 (the greentea clip,): the review and the voiceprint both said host for three sentences, and the
 screen check after the review handed them to the video because the words were 'on the screen' by a share that added up
 pieces of neighbouring lines.  No model, no network: the frames below are the clip's own readings (cue-readings.json)."""
 

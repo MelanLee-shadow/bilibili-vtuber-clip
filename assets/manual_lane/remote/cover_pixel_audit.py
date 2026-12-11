@@ -106,7 +106,8 @@ def _audit_blocks(renderer, spec, rows, font, result):
         raise ValueError("PIXEL_AUDIT_INPUT_MISMATCH")
     rebuilt, mask = renderer.BLOCKS.replay(renderer, font, spec, rows)
     box = mask.getbbox()
-    if not box or box[0] < renderer.SAFE_X0 or box[2] > renderer.SAFE_X1:
+    bx0, bx1 = getattr(renderer.BLOCKS, 'BLOCKS_SAFE_X0', renderer.SAFE_X0), getattr(renderer.BLOCKS, 'BLOCKS_SAFE_X1', renderer.SAFE_X1)
+    if not box or box[0] < bx0 or box[2] > bx1:
         raise ValueError("PIXEL_AUDIT_OUTSIDE_SAFE_ZONE")
     if ImageChops.difference(rebuilt.convert("RGB"), result.convert("RGB")).getbbox() is not None:
         raise ValueError("PIXEL_AUDIT_RECOMPOSITION_MISMATCH")

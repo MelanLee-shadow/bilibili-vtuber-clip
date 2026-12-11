@@ -7,7 +7,7 @@ import pytest
 from src.autoslice import persona_facts as pf
 
 ROOT = Path(__file__).resolve().parents[1]
-STAMP = "2010-04-06T00:00:00Z"
+STAMP = "2026-10-25T00:00:00Z"
 
 
 def human():
@@ -16,7 +16,7 @@ def human():
 
 def proposal():
     claim = pf.FactClaim("PREFERENCE", "LIKES", "唱歌", None, "AFFIRM", pf.TemporalScope(True, None, None))
-    evidence = pf.SubtitleQuoteEvidence("candidate", "recording.mp4", "2010-04-05", "b" * 64, "c" * 64,
+    evidence = pf.SubtitleQuoteEvidence("candidate", "recording.mp4", "2026-10-24", "b" * 64, "c" * 64,
         1, 1, 0, 1000, "我喜欢唱歌", (), "ATTRIBUTED_HOST", "LIVE_ASSERTION", None, "extractor", "v1", "d" * 64)
     return pf.PersonaFactRevision("fact-1", "r1", "PROPOSED", claim, pf.claim_fingerprint(claim), "喜欢唱歌",
         pf.RenderSlot(pf.PROJECTION_GENERATED_SECTION_ZH, 100), (evidence,), "MACHINE_PROPOSAL", None, None, None, STAMP)

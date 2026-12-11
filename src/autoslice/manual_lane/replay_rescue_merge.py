@@ -113,6 +113,7 @@ def scan(job: Job, fetch: Fetch | None, notes: list[str]) -> list[CopyFile]:
                 notes.append(f"{copy.name}: not fetched ({exc})")
                 continue
         journal = _journal(copy, job.room, notes)
+        raw_rows: list[tuple[Path, str, float, float]] = []
         for day in (_neighbour(job.date, -1), job.date, _neighbour(job.date, 1)):
             for path in sorted((Path(copy.root) / job.room / day).glob("*.flv")):
                 seconds = duration(path)
@@ -124,7 +125,18 @@ def scan(job: Job, fetch: Fetch | None, notes: list[str]) -> list[CopyFile]:
                 if seconds is None or path.stat().st_size < 1:
                     notes.append(f"{copy.name}: {path.name} cannot be read")
                     continue
-                files.append(CopyFile(copy, path, path.stem, start, seconds, verdict_of(seconds, path.stem, primary, journal)))
+                raw_rows.append((path, path.stem, start, seconds))
+        raw_rows.sort(key=lambda r: r[2])
+        for idx, (path, stem, start, seconds) in enumerate(raw_rows):
+            verdict = verdict_of(seconds, stem, primary, journal)
+            if verdict == continuity.UNKNOWN and not copy.events:
+                nxt = raw_rows[idx + 1][2] if idx + 1 < len(raw_rows) else None
+                mtime = path.stat().st_mtime
+                close_wall = (nxt if nxt is not None and abs((nxt - start) - seconds) <= 15.0
+                              else mtime if abs((mtime - start) - seconds) <= 15.0 else None)
+                if close_wall is not None and close_wall > start:
+                    verdict = continuity.classify(seconds, iso(start), iso(close_wall)).verdict
+            files.append(CopyFile(copy, path, stem, start, seconds, verdict))
     return files
 
 

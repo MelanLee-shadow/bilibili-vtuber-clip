@@ -199,7 +199,7 @@ def validate_artifact(path: Path, item: dict[str, Any], *,
     The local and archive copies share a SHA, but have different legitimate
     inode/device/time bindings. Each is compared to its own saved placement;
     a cache keyed only by stat must not hide a same-size rewrite.
-    CD2's FUSE renumbers the inode of an unchanged cloud object (2010-05-15:
+    CD2's FUSE renumbers the inode of an unchanged cloud object (
     53 -> 878 with the same object id, size, mtime and ctime), so the archive
     placement is bound by its other fields plus the full rehash below.
     """
@@ -309,7 +309,7 @@ def predecessor_awaiting_disposition(state: dict[str, Any], relative: str) -> st
     A short piece at the start of a connection may be a reconnect stub.  The adapter classifies it at the end of
     the stream, against this piece's local source and MP4 (bililive_recorder_adapter.build_connection_stub_disposition).
     If they are gone by then the stub can never be classified and is re-muxed, and fails, on every pass
-    (2010-05-16 and 2010-05-22: the first piece was short and left the host before the stream ended).  So a piece
+    (and the first piece was short and left the host before the stream ended).  So a piece
     stays local while the one before it is closed and neither finalized nor given a disposition.
     """
     events = state.get("webhook_files") or {}

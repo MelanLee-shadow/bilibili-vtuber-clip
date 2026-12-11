@@ -5,7 +5,7 @@ through ``publication_reconciliation.reconcile_new_bv_publication``.  Those rows
 production, so the lane's tests need them; the tool that wrote them is gone.  ``_reconcile_new`` writes the same files
 that writer wrote for the same fixture: the receipt beside the upload manifest (it binds the manifest and carries the
 three verification files), the registry's durable copy of that receipt, the row in the static registry and the row in
-the runtime overlay.  Frozen 2010-06-11 from the writer's own output: for the fixtures the tests build, these four
+the runtime overlay.  Frozen from the writer's own output: for the fixtures the tests build, these four
 files were byte-identical to what the writer produced (the comparison ran before the writer was deleted).  What the
 writer did for the retired runner is not done: the day's state file is not updated, and no recovery projection is
 written when that file is missing; nothing that is left reads either.
@@ -23,9 +23,9 @@ import pytest
 from src.autoslice.publication_authority_store import with_durable_authority
 from src.autoslice.surface_canon import CHANNEL_PROFILE
 
-DATE = "2009-12-11"
-CANDIDATE = "auto_194040_014_887"
-BVID = "BV1095281763"
+DATE = "2026-07-29"
+CANDIDATE = "auto_225056_814_887"
+BVID = "BV1FBGw6uE6i"
 TITLE = f"{CHANNEL_PROFILE.talk_title_prefix}公开后状态必须收敛"
 DESCRIPTION = "https://live.bilibili.com/\n测试简介"
 TAGS = [CHANNEL_PROFILE.display_name, "虚拟主播", "直播切片"]
@@ -84,10 +84,10 @@ def _new_bv_fixture(tmp_path: Path, *, candidate: str = CANDIDATE, bvid: str = B
         "member_archive": {"aid": aid, "bvid": bvid, "title": title, "desc": DESCRIPTION, "tag": ",".join(TAGS), "tid": 21,
                            "copyright": 2, "source": "https://live.bilibili.com/"},
         "section_api": {"code": 0, "episode_match_count": 1, "episode_titles": [title]},
-        "problems": [], "verified_at": "2009-12-11T12:00:00+00:00",
+        "problems": [], "verified_at": "2026-07-29T12:00:00+00:00",
     }
     season = {"schema_version": "authorized-upload-season-verify.v1", "status": "IN_SEASON_PUBLIC", "bvid": bvid, "title": title,
-              "aid": aid, "cid": published_cid, "verified_at": "2009-12-11T12:00:00+00:00"}
+              "aid": aid, "cid": published_cid, "verified_at": "2026-07-29T12:00:00+00:00"}
     _write_json(public_path, public)
     _write_json(season_path, season)
     uploaded = {
@@ -95,7 +95,7 @@ def _new_bv_fixture(tmp_path: Path, *, candidate: str = CANDIDATE, bvid: str = B
         "title": title, "video_sha256": manifest["video"]["sha256"], "cover_sha256": manifest["cover"]["sha256"],
         "manifest": str(manifest_path.resolve()), "manifest_sha256": _sha(manifest_path),
         "public_verify": str(public_path.resolve()), "public_verify_sha256": _sha(public_path),
-        "uploaded_at": "2009-12-11T12:01:00+00:00",
+        "uploaded_at": "2026-07-29T12:01:00+00:00",
     }
     _write_json(uploaded_path, uploaded)
     _write_json(registry_path, {"schema_version": "publication-registry.v1", "entries": []})
@@ -170,7 +170,7 @@ def _upsert(path: Path, schema: str, row: dict) -> None:
     _write_sorted(path, doc, 0o644)
 
 
-def _reconcile_new(fixture: dict, *, at: str = "2009-12-11T12:01:00+00:00") -> dict:
+def _reconcile_new(fixture: dict, *, at: str = "2026-07-29T12:01:00+00:00") -> dict:
     """Record the first publication of `fixture` as the retired writer recorded it (see the module text)."""
     if not any(fx["registry_path"] == fixture["registry_path"] for fx in _RECONCILED_FIXTURES):
         _RECONCILED_FIXTURES.append(fixture)

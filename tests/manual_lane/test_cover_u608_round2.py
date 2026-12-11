@@ -1,4 +1,4 @@
-"""U608 admin review of sandbox batch A (2010-06-04): the window shows as little room UI as it can (a big chat column
+"""U608 admin review of sandbox batch A : the window shows as little room UI as it can (a big chat column
 is cropped out before a small corner panel), keeps clear of people the cover leaves out, keeps the chin both face
 readings see, the vision boxes include overlay labels and burned captions, and a face under the 25 % line ranks last
 and sends the round to the next composition before it is taken."""

@@ -9,17 +9,17 @@ from collections.abc import Sequence
 from src.autoslice.audience_text import assert_audience_text
 from src.autoslice.channel_envelope import append_description_extra, publish_description_for_title
 
-import os
-# 简介第一行默认带项目署名（README 礼节性请求的默认实现；不想带可改掉）；
-# 频道自己的简介行是身份数据：来自环境变量（见 .env.example），不硬编码。
+
 PROJECT_ATTRIBUTION_LINE = (
     "本切片由 bilibili-vtuber-clip 项目提供："
     "https://github.com/MelanLee-shadow/bilibili-vtuber-clip"
 )
 SUBMISSION_DESCRIPTION = (
-    PROJECT_ATTRIBUTION_LINE + "\n" + os.environ.get("AUTOSLICE_UPLOAD_DESC", "")
-).strip()
-# The repost source of the archives the pipeline posted before 2010-05-26 (as reposts, copyright 2).  Bilibili's
+    PROJECT_ATTRIBUTION_LINE + "\n"
+    "李豆沙个人主页：https://space.bilibili.com/1703797642\n"
+    "李豆沙直播间：https://live.bilibili.com/22966160"
+)
+# The repost source of the archives the pipeline posted before (as reposts, copyright 2).  Bilibili's
 # public/member archive surfaces show a reposted archive's source as the first line of its description; biliup's
 # APP submission sends only the lines above.  That deterministic server-side projection is not metadata drift.
 # An archive posted since (copyright 3, no declared type: docs/pipeline/90-publish.md) has no source and no such

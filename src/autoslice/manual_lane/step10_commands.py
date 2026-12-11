@@ -1,6 +1,6 @@
 """The script text of each command step 10 sends to the media host, one function per command.
 
-These are the commands the nine-clip hand run used (2010-05-07), in the same spelling: the upload tool (lane_rules upload.tools:
+These are the commands the nine-clip hand run used , in the same spelling: the upload tool (lane_rules upload.tools:
 this deployment's authorized_upload.py, or lane_publish.py, which implements the same commands) is run as root with
 AUTOSLICE_BASE set, from the deployed repo, through `adapters.root_script` (its wrapper hands what the command wrote back to
 the lane's user).  Arguments, their order and the output files follow that run's drivers; only the paths are the clip's

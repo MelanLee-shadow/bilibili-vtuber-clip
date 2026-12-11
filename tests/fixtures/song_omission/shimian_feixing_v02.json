@@ -1,7 +1,7 @@
 {
  "name": "shimian_feixing_v02",
  "provenance": {
-  "receipt": "smfx/song-selector/song_selector_full/attempt-5b4rx838/seededsong_020000_330700/song_repair/agy_audio_lrc/variant-02/seededsong_020000_330700-sg01dz0d/alignment.canonical.json",
+  "receipt": "smfx/song-selector/song_selector_full/attempt-5b4rx838/seededsong_120000_330700/song_repair/agy_audio_lrc/variant-02/seededsong_120000_330700-sg01dz0d/alignment.canonical.json",
   "canonical_sha256": "5f31cb2a72a913729efd972aacee9fa74ac4d673f5a1669e4d53385a560891c6",
   "lrc_sha256": "fb59f78ecd3dfe52033475c7555ad218125dff965133e257cdb2c9acb6adc49f",
   "derivation": "real clocks/heard pattern/host speech; lyric text replaced by placeholders shared across this song's LRC variants; metadata rows verbatim",
@@ -400,7 +400,7 @@
    "confidence": 0.95,
    "heard": true,
    "lidousha_role": "SINGING_THIS_LYRIC",
-   "live_end_ms": 194808,
+   "live_end_ms": 225800,
    "live_start_ms": 223500,
    "lrc_index": 26,
    "lrc_time_ms": 98599,
@@ -415,7 +415,7 @@
    "heard": true,
    "lidousha_role": "SINGING_THIS_LYRIC",
    "live_end_ms": 228800,
-   "live_start_ms": 194808,
+   "live_start_ms": 225800,
    "lrc_index": 27,
    "lrc_time_ms": 101450,
    "lyric_vocal_subject": "LIDOUSHA",
@@ -960,7 +960,7 @@
   {
    "cue_id": "asr_anchor_000048",
    "source_start_ms": 130800,
-   "source_end_ms": 112028,
+   "source_end_ms": 133040,
    "text": "tumiguxo fukasiva",
    "kind": "speech",
    "speaker": null

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_contracted_sounds_are_there_for_a_process_that_imports_only_this_module():
-    """2010-06-11: the rows for きょ/しゃ/ちゃ… were added by the old-location module's import; the pipeline imports only
+    """the rows for きょ/しゃ/ちゃ… were added by the old-location module's import; the pipeline imports only
     this module, so on production `kyou` and `matcha` were not romaji.  A fresh interpreter, as the pipeline starts."""
     code = "from src.autoslice.text.romaji_kana import romaji_to_hiragana as f; print(f('kyou'), f('matcha'), f('nyan'), f('jyanai'))"
     out = subprocess.run([sys.executable, "-B", "-c", code], cwd=ROOT, capture_output=True, text=True, check=True).stdout

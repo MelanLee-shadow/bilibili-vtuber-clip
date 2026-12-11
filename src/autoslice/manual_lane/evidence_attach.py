@@ -14,7 +14,7 @@ every adjudication mode (A, B, C, full) reads the attachments, so no consumer ha
 - Listening line: owned by the cue of the window it was heard in (a window carries one sentence, U111).  A line whose
   time lies outside its own window's audio is recorded as out of window, never attached to another cue.
 - Danmaku sent at t: read aloud up to 90 s later (never earlier than READ_ALOUD_MIN_DELAY_MS after sending), viewer
-  reactions up to 30 s after the sentence (docs/pipeline/41-semantic-repair.md, 弹幕时间模型, 维护者 2009-11-30).  Per
+  reactions up to 30 s after the sentence (docs/pipeline/41-semantic-repair.md, 弹幕时间模型, 维护者).  Per
   cue the comments sent in [start - 90, end + 30] are ranked by text quality and relevance to the cue's readings, never
   by time distance, and cut by count.  A comment that the cue reads closely but not exactly is a read-aloud hit: the
   cue becomes a doubt and the comment's original text goes with it (P1: 念弹幕先找弹幕原文).

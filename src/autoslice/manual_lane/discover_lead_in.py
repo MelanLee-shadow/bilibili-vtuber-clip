@@ -1,7 +1,7 @@
 """`discover`: a candidate that a viewer of the circle cannot follow because its cause was said before it -- perhaps in
 the previous recording -- is given what comes before it.
 
-Every recording (half an hour) is selected by itself.  On 2010-05-26 the host's stance on an idol's love affair (her
+Every recording (half an hour) is selected by itself.  On the host's stance on an idol's love affair (her
 「我不想知道他的私事」 near the end of the recording of 22:30) went on into the recording of 23:00; its candidate
 there, a relation/yuri matter among the day's highest content points, was labelled not followable in three full
 replays of three (「开头讨论的“她”具体是谁…片内没有补出」) and not made.  The matter began about five minutes before

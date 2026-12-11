@@ -58,7 +58,7 @@ def pytest_configure(config):
 
 
 # Cross-file leaks of process state made a test's result depend on which file ran before it in the same shard
-# (2010-06-09: an exporter call left a synthetic src/ on sys.path and later spawned children could not import
+# (2026-12-05: an exporter call left a synthetic src/ on sys.path and later spawned children could not import
 # src.autoslice; a lazily imported module froze a test fake into its from-import).
 # - sys.path and the working directory are process state the suite shares: after each test file, once every fixture
 #   (monkeypatch included) has torn down, they are put back as the file found them. Media-host scripts the tests load
@@ -192,13 +192,13 @@ def _absent_default_base() -> str:
 
 # 代码在 AUTOSLICE_BASE 未设置时落到的默认根（src/autoslice/base_default.py，唯一定义）。生产是
 # /opt/bilive/autoslice：开发机上没有，生产主机上有——在那台主机上跑的测试读到了生产的运行时出版
-# 登记、回执和锁文件（2010-05-22 全量 80 多个失败）。这里在任何测试模块导入之前把它指到一个不存在、
+# 登记、回执和锁文件（2026-11-21 全量 80 多个失败）。这里在任何测试模块导入之前把它指到一个不存在、
 # 也建不出来的路径（有的模块在导入时就算好默认根）：和开发机上的 /opt/bilive/autoslice 一样——不是“空目录”，
 # 有的代码见到默认根存在就往里写，见到不存在才走临时根的回退。
 os.environ["AUTOSLICE_DEFAULT_BASE"] = _absent_default_base()
 
 
-# ---- The lane's host paths in tests (brief I, 2010-06-09) -------------------------------------------------------------
+# ---- The lane's host paths in tests (brief I, 2026-12-05) -------------------------------------------------------------
 # Incident: on 12-05 OCI3's CI candidate tree wrote <the media host's production work root>/speaker-v8/clip-chunks (the production work
 # root): tests/manual_lane/test_redo_recut_subtitles.py runs speaker_v8_run.sh through a real LocalRemote in the workdir
 # layout().speaker_v8_root names, and layout() read the profile's production paths.  The relation (one definition,
@@ -210,7 +210,7 @@ _LANE_HOST_VAR = "AUTOSLICE_TEST_LANE_HOST"     # the session's temporary host r
 _LANE_SPEAKER_KEYS = {"CODE_DIR": "", "PYTHON": "venv/bin/python", "MODEL": "model/campp", "SCORE": "score_oci3.py"}
 
 
-# The title-cover skill (brief skill-path-hermetic, 2010-06-10): the lane reads it from layout().cover_skill_scripts, which the
+# The title-cover skill (brief skill-path-hermetic, 2026-12-06): the lane reads it from layout().cover_skill_scripts, which the
 # profile writes relative to the code version (the deployment layout); a development tree has no skill beside it.  The tests'
 # skill is the commit config/title_skill_source.json pins, materialised from the agent-toolkit repository under the session's
 # temporary root (tests/title_skill_pin.py: the one definition; none = a tree that pins nothing keeps the profile's own).
@@ -404,7 +404,7 @@ def pytest_runtest_call(item):
         if layout_mod.layout.cache_info().currsize:
             found += [f"layout() {x}" for x in _layout_off_production(layout_mod.layout(), _GUARD["roots"])]
         if found:
-            pytest.fail("TEST_PRODUCTION_ROOT_TOUCHED (conftest, brief I 2010-06-09): " + "; ".join(found), pytrace=False)
+            pytest.fail("TEST_PRODUCTION_ROOT_TOUCHED (conftest, brief I 2026-12-05): " + "; ".join(found), pytrace=False)
     return result
 
 
@@ -428,7 +428,7 @@ def suite_environ():
     environment): the lane's host paths (MANUAL_LANE_*), the default base, the channel-window directory, the agy stubs ...
     -- whatever this file and tests/manual_lane/conftest.py set, so a new one is in it without a second list.  A fixture that
     replaces or empties os.environ (to hide the shell's credentials) starts from this, not from {}: without it layout()
-    falls back to the profile's production paths (TEST_PRODUCTION_ROOT_TOUCHED, 2010-06-10, tests/test_no_dead_imports.py)."""
+    falls back to the profile's production paths (TEST_PRODUCTION_ROOT_TOUCHED, 2026-12-06, tests/test_no_dead_imports.py)."""
     return {name: value for name, value in os.environ.items() if _SHELL_ENV.get(name) != value}
 
 

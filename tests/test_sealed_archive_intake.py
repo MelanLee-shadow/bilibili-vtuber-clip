@@ -16,9 +16,9 @@ from ops.recording.sealed_archive_intake import (
 
 
 ROOM_ID = "22966160"
-DATE = "2010-03-10"
-FILENAME = "22966160_20100310-22-09-30.flv"
-START_TIME = "2010-03-10T22:09:30.5741337+08:00"
+DATE = "2026-10-03"
+FILENAME = "22966160_20261003-22-09-30.flv"
+START_TIME = "2026-10-03T22:09:30.5741337+08:00"
 
 
 def _xml() -> str:
@@ -283,8 +283,8 @@ def test_sealed_intake_refuses_overlap_with_oci3_self_recording(fixture, tmp_pat
     coverage = _coverage_ledger(
         tmp_path / "oci3-115open/adapter-state.json",
         webhook_files={
-            f"{DATE}/22966160_20100310-22-09-29.flv": _native(
-                "2010-03-10T22:09:29.1+08:00", "2010-03-10T22:39:31.2+08:00"
+            f"{DATE}/22966160_20261003-22-09-29.flv": _native(
+                "2026-10-03T22:09:29.1+08:00", "2026-10-03T22:39:31.2+08:00"
             )
         },
     )
@@ -295,8 +295,8 @@ def test_sealed_intake_refuses_overlap_with_oci3_self_recording(fixture, tmp_pat
     live = _coverage_ledger(
         tmp_path / "live/adapter-state.json",
         webhook_files={
-            f"{DATE}/22966160_20100310-21-59-00.flv": _native(
-                "2010-03-10T21:59:00+08:00", "", status="OPEN"
+            f"{DATE}/22966160_20261003-21-59-00.flv": _native(
+                "2026-10-03T21:59:00+08:00", "", status="OPEN"
             )
         },
     )
@@ -308,16 +308,16 @@ def test_sealed_intake_fills_a_gap_next_to_oci3_self_recording(fixture, tmp_path
     coverage = _coverage_ledger(
         tmp_path / "oci3-115open/adapter-state.json",
         webhook_files={
-            f"{DATE}/22966160_20100310-22-09-32.flv": _native(
-                "2010-03-10T22:09:32+08:00", "2010-03-10T22:39:35+08:00"
+            f"{DATE}/22966160_20261003-22-09-32.flv": _native(
+                "2026-10-03T22:09:32+08:00", "2026-10-03T22:39:35+08:00"
             ),
             # A typed-ignored connection stub is not self-recording coverage.
-            f"{DATE}/22966160_20100310-22-09-30.flv": _native(
-                "2010-03-10T22:09:30.1+08:00", "2010-03-10T22:09:30.4+08:00"
+            f"{DATE}/22966160_20261003-22-09-30.flv": _native(
+                "2026-10-03T22:09:30.1+08:00", "2026-10-03T22:09:30.4+08:00"
             ),
         },
         dispositions={
-            f"{DATE}/22966160_20100310-22-09-30.flv": {"status": "IGNORED_CONNECTION_STUB"}
+            f"{DATE}/22966160_20261003-22-09-30.flv": {"status": "IGNORED_CONNECTION_STUB"}
         },
     )
     result = _call(fixture, coverage_state_paths=[coverage])
@@ -341,7 +341,7 @@ def test_sealed_intake_refuses_a_second_import_of_the_same_piece(fixture, tmp_pa
 
     # Same bytes already finalized under another relative key in the target ledger.
     state = json.loads(fixture["state"].read_text(encoding="utf-8"))
-    state["finalized"][f"{DATE}/22966160_20100310-22-09-31.flv"] = {"source_sha256": source_sha}
+    state["finalized"][f"{DATE}/22966160_20261003-22-09-31.flv"] = {"source_sha256": source_sha}
     fixture["state"].write_text(json.dumps(state), encoding="utf-8")
     with pytest.raises(SealedArchiveIntakeError, match="DUPLICATE_IMPORT"):
         _call(fixture)
