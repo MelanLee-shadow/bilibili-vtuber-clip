@@ -155,4 +155,4 @@
 - 封面构图：`docs/pipeline/70-cover-layout.md`
 - 标题与封面写法：`agent-toolkit/skills/lidousha-title-cover/SKILL.md`
 - 可调的数值：`assets/manual_lane/lane_rules.json`
-- 公开规则的现行要求：行政的 `REQUIREMENTS.md`（`~/.local/state/claude-session-charter/projects/vtuber-slice/`）
+- 公开规则的现行要求：行政自己的要求台账（私有部署的运行状态，不随公开库分发）

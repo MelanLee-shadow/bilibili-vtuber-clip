@@ -14,7 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from . import cover_guests, cover_redo
+from . import cover_guests, cover_redo, cover_stage
 from .adapters import remote_python, root_script
 from .cover_emote_pick import pick_emote
 from .cover_pick import below_floor, candidate_record, choose_checked, rank, source_host_box
@@ -221,7 +221,7 @@ class Cover:
             return None, {}
         frame = f"{rd}/cover/frame-r{number}.png"
         made = _run_remote(ctx, f"s6-cover-redo-frame-{number}",
-                           f"ffmpeg -hide_banner -loglevel error -y -ss {t:.3f} -i {rd}/cut/cut.mp4 -frames:v 1 {frame} || exit 22\n",
+                           cover_stage.cut_frame(rd, t, frame),
                            timeout=600)
         if made.rc != 0:
             self.process.append(f"封面重做换帧 {t}s 没有取出画面（rc={made.rc}），沿用原帧")

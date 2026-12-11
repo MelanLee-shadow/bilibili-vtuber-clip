@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
-from . import cover_blocks, text_overlap
+from . import cover_blocks, cover_stage, text_overlap
 from .. import cover_layout_rotation, cover_style_rotation
 from ..cover_style_rotation import REPO_TABLE as COVER_STYLE_TABLE
 from .adapters import REMOTE_REPO, remote_python, root_script
@@ -383,12 +383,12 @@ def _frame_choice(doc: FrameDocument, t0: float, times: Sequence[float], *, reus
     raw_boxes = doc.get("boxes")
     if isinstance(raw_boxes, Mapping) and raw_boxes:
         fs = _doc_frame_size(doc)
-        boxes: dict[str, list[list[int]] | None] | None = {
+        boxes: dict[str, list[list[int]] | None] | None = cover_stage.stage_boxes({       # measured on the frame, carried to its 16:9 stage
             "danmaku": _valid_boxes(cast("JsonValue", raw_boxes.get("danmaku")), fs),
             "face": _checked_box_list(raw_boxes.get("face"), fs),
             "person": _checked_box_list(raw_boxes.get("person"), fs),
             "guest": _checked_box_list(raw_boxes.get("guest"), fs), **({"guest_faces": _checked_box_list(raw_boxes.get("guest_faces"), fs)} if "guest_faces" in raw_boxes else {}),
-        }
+        }, fs)
     else:
         boxes = None
     if boxes is not None and (doc.get("host_face_search") or {}).get("status") == "HOST_ABSENT":
@@ -944,11 +944,11 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
                           (COVER_ROTATION, "cover/cover_style_rotation.py"), (COVER_CANDIDATES_TOOL, "cover/cover_candidates.py"),
                           (cover_layout_table(), "cover/layouts.json"), (COVER_LAYOUT_ROTATION, "cover/cover_layout_rotation.py"),
                           (COVER_LATIN_FONT, f"cover/fonts/{COVER_LATIN_FONT.name}"),
-                          *((REMOTE_TOOLS / m, f"cover/{m}") for m in ("pick_frame.py", "cover_host_frame_search.py", "cover_vision.py", "agy_cli.py", "cover_face_crop.py", "cover_text_fit.py", "cover_layout.py", "cover_clock.py", "cover_fast_text.py", "veto.py", "cover_confirm.py", "cover_emote_layer.py", "cover_dead_panel.py", "cover_side.py", "cover_pack_guests.py", "cover_split.py", "cover_collab_layouts.py", "cover_pixel_audit.py", "cover_capacity.py", "cover_compose.py", "cover_blocks_run.py"))):
+                          *((REMOTE_TOOLS / m, f"cover/{m}") for m in ("pick_frame.py", "cover_host_frame_search.py", "cover_vision.py", "agy_cli.py", "cover_face_crop.py", "cover_text_fit.py", "cover_layout.py", "cover_clock.py", "cover_fast_text.py", "veto.py", "cover_confirm.py", "cover_emote_layer.py", "cover_dead_panel.py", "cover_side.py", "cover_pack_guests.py", "cover_split.py", "cover_collab_layouts.py", "cover_pixel_audit.py", "cover_capacity.py", "cover_compose.py", "cover_blocks_run.py", "cover_stage.py"))):
         ctx.adapters.remote.put(local, f"{rd}/{remote}")
     prep = _run_remote(ctx, "s6-cover-frame",
-                       f"mkdir -p {rd}/cover/fonts {rd}/cover/cand\ncp {COVER_FONT_REMOTE} {rd}/cover/fonts/{Path(COVER_FONT_REMOTE).name}\n"
-                       f"ffmpeg -hide_banner -loglevel error -y -ss {t:.3f} -i {rd}/cut/cut.mp4 -frames:v 1 {rd}/cover/frame.png || exit 22\n",
+                       f"mkdir -p {rd}/cover/fonts {rd}/cover/cand\ncp {COVER_FONT_REMOTE} {rd}/cover/fonts/{Path(COVER_FONT_REMOTE).name}\n" +
+                       cover_stage.cut_frame(rd, t, f"{rd}/cover/frame.png"),
                        timeout=600)
     if prep.rc != 0:
         return CoverRenderResult(False, reason=f"COVER_RENDER_FAILED_RC{prep.rc}", note=(prep.stdout + prep.stderr)[-400:])

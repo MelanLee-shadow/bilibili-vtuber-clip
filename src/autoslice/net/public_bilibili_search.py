@@ -41,6 +41,7 @@ ROUTER_SOURCE = 'search_router:site:bilibili.com'
 
 
 DEFAULT_INTERVAL_SECONDS = 10.0
+WINDOW_MAX_PAGES = 10
 
 
 DEFAULT_BREAKER_THRESHOLD = 2
@@ -274,6 +275,25 @@ class PublicBilibiliSearch:
         result = self.search_data(query, page, order=order, page_size=page_size, allow_stale=allow_stale,
                                   require_result_list=require_result_list)['result']
         return cast('list[JsonMap]', result)
+
+    def search_window(self, query: str, *, since: float, page_size: int = 20, max_pages: int = WINDOW_MAX_PAGES,
+                      allow_stale: bool = False) -> tuple[list[JsonMap], bool]:
+        """Every row `query` finds that was published at or after `since` (epoch seconds), newest first: pages through the
+        results until one reaches back before `since` or the search has no more.  A lookup whose filter is a time window
+        must read the window, not the first relevance page (礼墨's 11-23 recording sat at place 21 of 「礼墨 录播」 on 12-11).
+        Returns (rows, covered); covered is False when `max_pages` ran out with the window still open: the caller says so."""
+        found: dict[str, JsonMap] = {}
+        covered = False
+        for page in range(1, max_pages + 1):
+            data = self.search_data(query, page, order='pubdate', page_size=page_size, allow_stale=allow_stale)
+            rows = cast('list[JsonMap]', data['result'])
+            for row in rows:
+                found.setdefault(str(row.get('bvid') or id(row)), row)
+            dated = [float(row['pubdate']) for row in rows if isinstance(row.get('pubdate'), (int, float)) and row['pubdate']]
+            covered = len(rows) < page_size or bool(dated and min(dated) < since) or page >= int(data.get('numPages') or 0) > 0
+            if covered:
+                break
+        return [r for r in found.values() if not isinstance(r.get('pubdate'), (int, float)) or r['pubdate'] >= since], covered
 
     def _supplement(self, query: str) -> None:
         """The one Search Router query `site:bilibili.com <query>` made when the circuit opens."""
