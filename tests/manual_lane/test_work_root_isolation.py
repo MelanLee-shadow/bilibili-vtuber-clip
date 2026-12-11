@@ -90,7 +90,7 @@ def test_a_task_under_production_keeps_the_production_paths_byte_for_byte(world)
     task.mkdir(parents=True)
     assert _journal_of_a_call(task) == f"{world}/.cpa-text-journal"
     assert layout().work_root == str(world) and layout().speaker_v8_root == f"{world}/speaker-v8"
-    assert layout().free_asr_state_dir == f"{world}/.free-asr-pace" and layout().session_root("2010-06-09") == f"{world}/2010-06-09"
+    assert layout().free_asr_state_dir == f"{world}/.free-asr-pace" and layout().session_root("2026-12-05") == f"{world}/2026-12-05"
     assert not (task / ".work-root").exists()
 
 
@@ -131,10 +131,10 @@ def test_the_listening_and_vision_members_follow_the_task_work_root_too(world, t
     selection = tmp_path / "sel.json"
     selection.write_text("{}", encoding="utf-8")
     entry = {"cid": "c1", "start_ms": 0, "end_ms": 5000, "cue_ids": [1, 2], "segment_path": "/x/a.flv"}
-    clip = clip_from_entry(entry, cid="c1", recording_date="2010-06-09", bcut_srt=tmp_path / "b.srt", bcut_source_zero_ms=0,
+    clip = clip_from_entry(entry, cid="c1", recording_date="2026-12-05", bcut_srt=tmp_path / "b.srt", bcut_source_zero_ms=0,
                            remote_root=None, source_dir=None, selection_file=selection)
     root = f"{task.resolve()}/.work-root"
-    assert clip["remote_dir"] == f"{root}/2010-06-09/c1"
+    assert clip["remote_dir"] == f"{root}/2026-12-05/c1"
 
     host = _Host()
     item = {"audio_start_s": 0.0, "audio_dur_s": 1.0, "audio_file": "d1.mp3"}
@@ -166,7 +166,7 @@ def test_what_paces_a_shared_provider_stays_on_the_production_root_while_the_rep
     root = f"{task.resolve()}/.work-root"
     assert layout().work_root == root and layout().host_shared_root == str(world)
     assert layout().free_asr_state_dir == f"{world}/.free-asr-pace"
-    body, _timeout = step3_subtitles.free_asr_body(f"{root}/2010-06-09/c1")
+    body, _timeout = step3_subtitles.free_asr_body(f"{root}/2026-12-05/c1")
     assert f"{world}/.free-asr-pace" in body and f"{root}/.free-asr-pace" not in body
     assert layout().cpa_journal_dir == f"{root}/.cpa-text-journal"
     # a work root chosen for the run moves the records, not the pacing

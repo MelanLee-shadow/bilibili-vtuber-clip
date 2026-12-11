@@ -505,7 +505,7 @@ def _record_interjections(ctx: Ctx, decided: Sequence[speaker_v8.SpeakerDecision
     else:
         path.unlink(missing_ok=True)
     if left_out:
-        package_guards.record_left_out(ctx.clip_dir, left_out, "第 4 步：主要说话人以外的插话不出字幕（维护者 2010-05-27）")
+        package_guards.record_left_out(ctx.clip_dir, left_out, '第 4 步：主要说话人以外的插话不出字幕（公开规则）')
 
 
 PERSONA = channel.asset("persona.md")
@@ -593,7 +593,7 @@ def _witness_clusters(ctx: Ctx, final_cues: Sequence[SrtCue], cues: Sequence[spe
     into the guest.  MAI names a cluster by the v8 label of most of its time, and the host is the minority of every
     mixed cluster, so every MAI cluster was the guest in all three of 维护者's 11-23 trio clips and in 850930: replayed
     on his 173 labelled lines (53 the host's), v8 alone is wrong on 18, v8 with MAI's vote and an unsure review on 52
-    -- 1493180, 1627860, 397290 and 850930 came out with no line of the host's at all (2010-05-26).  The same holds
+    -- 1493180, 1627860, 397290 and 850930 came out with no line of the host's at all .  The same holds
     for MAI hearing a single cluster on any line v8 labels (no MOSS, or a line MOSS does not cover): one name for
     everyone can only tie the other person's lines.  Beside a MOSS label MAI stays the third route as before (three
     routes never tie).  "More than two" is speaker_v8.people, the count the thresholds and the review use: an unnamed
@@ -727,7 +727,7 @@ def _review_prompt(ctx: Ctx, fused: list[speaker_v8.SpeakerDecision], low: Seque
                    interjections="\n".join(_interjection_row(k, c, final_cues) for k, c in enumerate(asked, 1)) or "（没有）")
 
 
-# ----- what someone says into another person's sentence (owner 2010-05-27) ------------------------------------------
+# ----- what someone says into another person's sentence (owner) ------------------------------------------
 INTERJECTION_DROP = ("附和", "感叹", "无实义", "半句")       # the kinds the owner lets go unsubtitled
 INTERJECTION_OWN_LINE = "另一人的话"                        # the other person's own line: cut off when it is at an edge
 INTERJECTION_KEEP = ("主说话人的话", "异口同声", "拿不准")
@@ -770,7 +770,7 @@ def _interjection_answers(record: CpaEvent) -> dict[int, Mapping[str, object]]:
 
 def _adopt_interjections(fused: list[speaker_v8.SpeakerDecision], asked: Sequence[arrival.Interjection],
                          answers: Mapping[int, Mapping[str, object]], final_cues: Sequence[SrtCue], cl: _Clusters) -> str:
-    """The review's reading of each candidate (owner 2010-05-27): 附和、感叹、无实义 or 半句 said into another person's
+    """The review's reading of each candidate (owner): 附和、感叹、无实义 or 半句 said into another person's
     sentence while that person talks (`together`; one said after the other stops is a turn of its own) is not subtitled (`interjection` on the line's row, applied to the track by _speaker_from_preds);
     another person's own line at an edge of the line is cut off (`split`, as the arrival's cut by words); anything
     else, or no answer, keeps the words.  Not dropped from inside a line whose label is no longer the main speaker's
@@ -799,10 +799,10 @@ def _adopt_interjections(fused: list[speaker_v8.SpeakerDecision], asked: Sequenc
         done[action] = done.get(action, 0) + 1
         fused[i].setdefault("interjections", []).append(row)
     together = sum(1 for c in asked if c["together"])
-    return (f"插话（维护者 2010-05-27：主要说话人说话期间别人插的附和、感叹、无实义的话和说了半句的话可以不出字幕）：候选 {len(asked)} 处"
-            f"（和主要说话人同时说的 {together} 处，其余是一个说完另一个接、只可能拆句），"
-            f"CPA 判为附和、感叹、无实义或半句而不出字幕 {done.get('dropped', 0)} 处，"
-            f"判为另一个人自己的话、在句首或句尾拆开 {done.get('split', 0)} 处，保留 {done.get('kept', 0)} 处（有实义、问句、异口同声、拿不准或没答都保留）")
+    return (f"插话（公开规则：主要说话人说话期间别人插的附和、感叹、无实义的话和说了半句的话可以不出字幕）：候选 {len(asked)} 处"
+ f"（和主要说话人同时说的 {together} 处，其余是一个说完另一个接、只可能拆句），"
+ f"CPA 判为附和、感叹、无实义或半句而不出字幕 {done.get('dropped', 0)} 处，"
+ f"判为另一个人自己的话、在句首或句尾拆开 {done.get('split', 0)} 处，保留 {done.get('kept', 0)} 处（有实义、问句、异口同声、拿不准或没答都保留）")
 
 
 def _review_setting(ctx: Ctx, fused: Sequence[speaker_v8.SpeakerDecision]) -> tuple[str, str]:
@@ -1092,7 +1092,7 @@ GUESTS_HEARD_MODE = "guests_heard_v8"
 
 def guests_heard(ctx: Ctx) -> dict[str, object] | None:
     """Step 3's voiceprint measure (subs/voices.json) when it passes lane_rules other_voices guests_min_share or guests_min_run
-    in a clip of a session that names no guest, else None (no file, an import: None; unreadable stops).  U453 (2010-05-24):
+    in a clip of a session that names no guest, else None (no file, an import: None; unreadable stops).  U453 :
     such a clip was labelled all host.  This only sends the clip to be examined: voice that does not sound like the host
     is a suspicion, not the presence of anyone (presence.py decides, on the session's evidence)."""
     heard = optional_json(ctx.clip_dir / "subs/voices.json", "第 3 步的声纹结论 subs/voices.json")

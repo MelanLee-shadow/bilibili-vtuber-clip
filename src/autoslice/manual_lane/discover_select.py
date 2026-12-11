@@ -10,7 +10,7 @@ the basic quality gate (talk, the lowest confidence, the candidate-level admissi
 limit that slack refills.  The numbers that are not read from those modules are the `discover` rules of lane_rules.json.
 A candidate that is not seated keeps the reason.  Every import of the old pipeline is in this file (import_boundary.json).
 
-A channel whose draws asset names stories and roles (core_draws.has_stories; 2010-05-26) is selected for what happens
+A channel whose draws asset names stories and roles (core_draws.has_stories;) is selected for what happens
 between the host and a particular person, not for the game being played: the recall is told the channel's gates and
 kinds of story (`core_draws.focus`) and given what helps to read the raw recognition (`discover_aids`); every danmaku
 burst is numbered and accounted for (`_settle_clues`: in a candidate, or why not); two gates pass or fail (about the
@@ -48,13 +48,13 @@ from src.autoslice.selection_scorecard import (
 )
 from src.autoslice.talk_quota_authority import resolve_quota_grant
 
-from . import core_draws, discover_aids, discover_beats, discover_voices
+from . import core_draws, discover_aids, discover_beats, discover_overlap, discover_voices
 from .discover_media import DiscoverError, Prepared, is_date, write_json
 from .gates import CLIP_MAX_SECONDS
 from .lane_rules import rules
 from .srt_text import parse_srt
 
-# v2 (2010-05-27): bursts against the session's density, each with its hint, settled by the model's word and the time, asked
+# v2 : bursts against the session's density, each with its hint, settled by the model's word and the time, asked
 # about again; a v1 recall's bursts were against its own recording and are not read back
 RECALL_SCHEMA = "manual-lane.discover-recall.v2"
 _SEGMENT_STAMP = re.compile(r"_\d{4}(\d{2})(\d{2})-(\d{2})-(\d{2})-\d{2}$")
@@ -191,7 +191,7 @@ def owner_mark_rules() -> dict[str, Any] | None:
 
 
 def owner_marks(xml: Path, marks_rules: Mapping[str, Any] | None) -> list[dict[str, Any]]:
-    """Danmaku an owner account sent with a mark word (2010-05-15: 弹幕里标记的那一段，流水线要自己切出来),
+    """Danmaku an owner account sent with a mark word (「我在弹幕里标记了一处地点…我要自动流水线能切出这一块来」),
     oldest first.  BililiveRecorder writes the sender's uid as the 7th field of `p`."""
     if marks_rules is None or not xml.exists():
         return []
@@ -548,14 +548,14 @@ def _with_lead_in(entry: Mapping[str, Any]) -> Mapping[str, Any]:
                 topic_why=entry.get("topic_why") or str(entry["lead_in"][0].get("hook", "")))
 
 
-def _overlaps(entry: Mapping[str, Any], taken: Sequence[tuple[str, int, int]]) -> bool:
-    return any(name == n and start < e and s < end for name, start, end in _spans(entry) for n, s, e in taken)
+def _overlaps(entry: Mapping[str, Any], taken: Sequence[tuple[str, int, int]], *, exempt: bool = False) -> bool:
+    return discover_overlap.overlaps_taken(entry, _spans(entry), taken, exempt_min_duration=exempt)
 
 
 def _fold_topics(marked: list[Mapping[str, Any]], ranked: list[Mapping[str, Any]], reject: Callable[..., None],
                  unleading: set[str]) -> None:
-    """One seat for the evening's candidates on the same matter (维护者 2010-05-26, of two clips on who is whose pet made
-    twenty minutes apart: 同话题的两条应合并成一条).  `topic` is set by discover_topics on candidates
+    """One seat for the evening's candidates on the same matter (维护者, of two clips on who is whose pet made
+    twenty minutes apart: the channel's request).  `topic` is set by discover_topics on candidates
     that go on from one another's conclusion.  The first of a topic in seating order (an owner's mark, else a must-cut
     draw that takes no seat, else one that takes a seat, else the best rank) stands for all of them and carries them in
     broadcast order (`topic_members`): discover joins them into one clip.  The others give up their own seat; a marked
@@ -724,17 +724,17 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
 
     # a built clip joined from several candidates (`covers`) holds every one of them: none is seated again
     done = {str(b["cid"]) for b in built} | {str(c["cid"]) for b in built for c in b.get("covers", [])}
-    taken = [(str(c["segment"]), int(c["start_ms"]), int(c["end_ms"])) for b in built for c in b.get("covers") or [b]]
+    taken = list(built_spans := [(str(c["segment"]), int(c["start_ms"]), int(c["end_ms"])) for b in built for c in b.get("covers") or [b]])
     per_segment = Counter(str(b["segment"]) for b in live)
     seated: list[dict[str, Any]] = []
-    # The owner's marks first (2010-05-15 弹幕里标记的那一段，流水线要自己切出来): the marked candidate is made whatever its score,
+    # The the channel's request): the marked candidate is made whatever its score,
     # confidence or the day's quota; it does not take one of the quota's seats.  A clip already built over it is enough.
     marked: list[Mapping[str, Any]] = [e for e in pool if e.get("owner_mark") and str(e["cid"]) not in done]
     ranked = sorted(_admitted([e for e in pool if not any(e is m for m in marked)], done, float(cfg["min_confidence"]), reject),
                     key=_rank)
     _fold_topics(marked, ranked, reject, unleading)
     for entry in marked:
-        if _overlaps(entry, taken):
+        if _overlaps(entry, taken, exempt=True):
             reject(entry, OWNER_MARK_ALREADY_BUILT, "a built or seated clip of the same recording already covers the mark")
         elif entry.get("kind") != "talk":
             reject(entry, OWNER_MARK_NOT_TALK, f"kind={entry.get('kind')}: marked, but the song lane is not discover's")
@@ -749,7 +749,7 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
     for entry in seated_cut:
         ranked.remove(entry)
     for entry in [e for e in seated_cut if not core_draws.takes_seat(e)]:
-        if _overlaps(entry, taken):
+        if _overlaps(entry, taken, exempt=True):
             reject(entry, OVERLAPS_SEATED, "overlaps a seated or built candidate of the same recording")
         else:
             seated.append(dict(entry, seat_reason=MUST_CUT, must_cut=core_draws.must_cut(entry)))
@@ -757,7 +757,7 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
     owner_seats = len(seated)                       # marks and seat-free must-cut draws take no seat of the day's quota
     policy["must_cut"] = owner_seats - policy["owner_marked"]
     for entry in [e for e in seated_cut if core_draws.takes_seat(e)]:      # already in rank order: content points first
-        if _overlaps(entry, taken):
+        if _overlaps(entry, taken, exempt=True):
             reject(entry, OVERLAPS_SEATED, "overlaps a seated or built candidate of the same recording")
         elif len(seated) - owner_seats >= slots:
             reject(entry, QUOTA_FULL, f"must-cut {core_draws.must_cut(entry)} takes a seat: {grant.cap} seats on {date} "
@@ -796,4 +796,4 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
             seat(entry)
         else:
             reject(entry, EXTRA_SEAT_BELOW_SCORE, f"seat {len(live) + len(seated) - owner_seats + 1} needs score >= {grant.extra_slot_min_score}")
-    return Seating(seated=seated, rejected=rejected, policy=policy)
+    return Seating(seated=discover_overlap.attach_seat_bounds(seated, built_spans, _spans), rejected=rejected, policy=policy)

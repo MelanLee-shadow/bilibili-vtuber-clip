@@ -158,7 +158,7 @@ def _bounds(boxes):
 
 def both_readings(job, face):
     """The host face as both vision readings of this frame see it: the head locate's box joined with the frame pick's
-    face box (spec `face_src`) where they overlap.  2010-06-04 (926880, U608 admin): the two readings of one frame put
+    face box (spec `face_src`) where they overlap.  2026-12-02 (926880, U608 admin): the two readings of one frame put
     her chin 67 px apart, and the window cut at the higher one cut her chin off; keeping both keeps the chin."""
     if not face or not job.get("screenshot_spec"):
         return face
@@ -263,18 +263,35 @@ def protect_live_background(run, spec, *, source=None):
     spec["blur"], spec["blur_src"] = exclude_blur(masks, protection["region"], feather), []
 
 
+def seat_face(window, required, src_h):
+    """The window moved up or down (never off the frame) until the whole `required` box is inside it; the window as it was when it
+    already shows it, or when no position can (the box is taller than the window: `background_face_error` refuses that picture).
+    A frame that is not 16:9 (a phone stream, 720x1280) shows only a slice of itself at full width, and the slice from the top
+    is her forehead and hair, not her face (1587650: the head top blown up to 1920 px, the face below the canvas)."""
+    x, y, w = window
+    h = round(w * FRAME_H / FRAME_W)
+    top, bottom = required[1], required[3]
+    low, high = max(0, bottom - h), min(src_h - h, top)
+    if h >= src_h or low > high or low <= y <= high:
+        return list(window)
+    return [x, min(max(round((top + bottom) / 2 - h / 2), low), high), w]
+
+
 def background_window(job, frame):
     """The window of the live frame behind drawn layers (cut-out, AI sticker): the same least-UI window as the
-    screenshot's, keeping the measured faces in view.  2010-06-07 (895910, 模糊块难看，画面能裁掉的部分就裁掉): the sticker cover showed the whole frame, its blurred chat column a big grey block.  None (whole frame) when
-    the frame has no measured face or no UI to avoid."""
+    screenshot's, keeping the measured faces in view.  2026-12-03 (895910, the channel's request): the sticker cover showed the whole frame, its blurred chat column a big grey block.  The measured faces are in the
+    window whatever the frame's shape (`seat_face`).  None (whole frame) when the frame has no measured face, or when the whole
+    frame is that window: no UI to avoid and a 16:9 frame."""
     spec = read_frame_spec(job)
     faces = [b for b in spec.get("face_src") or () if len(b) == 4]
-    if not faces or not spec.get("avoid_src"):
+    if not faces:
         return None
     with Image.open(frame) as im:
         w, h = im.size
     required = [min(b[0] for b in faces), min(b[1] for b in faces), max(b[2] for b in faces), max(b[3] for b in faces)]
-    return layouts.avoid_ui([0, 0, w], required, spec["avoid_src"], w, h, bars=spec.get("room_bars_src", ()))
+    window = layouts.avoid_ui([0, 0, w], required, spec.get("avoid_src") or [], w, h, bars=spec.get("room_bars_src", ()))
+    window = seat_face(window, required, h)
+    return None if window == [0, 0, w] and not spec.get("avoid_src") else window
 
 
 def register_background_faces(job, frame, spec, located=None, guests=None, *, source_guests=(), source=None):
@@ -399,6 +416,19 @@ def use_live_emote_face(spec):
     spec["face"] = actual
 
 
+FACE_SHOWN_MIN = 0.85        # of the host's measured face box the canvas must show: a cover whose crop is not of her face is not a candidate
+
+
+def _face_shown(protection):
+    """The share of the measured host face the canvas shows (None when no face was measured).  `protection["face"]` is the face box in
+    canvas pixels, unclipped: a crop that leaves it below or beside the canvas shows hair and ears, not her."""
+    face = protection.get("face")
+    area = (face[2] - face[0]) * (face[3] - face[1]) if face else 0
+    if area <= 0:
+        return None
+    return max(0, min(face[2], FRAME_W) - max(face[0], 0)) * max(0, min(face[3], FRAME_H) - max(face[1], 0)) / area
+
+
 def background_face_error(frame, spec, route=None):
     """Refuse an unaudited precomposition or a live background with blur on protected host pixels."""
     if spec.get("frame") != frame and not spec.get("background_face_coverage"):
@@ -408,6 +438,9 @@ def background_face_error(frame, spec, route=None):
         return "HOST_SOURCE_FACE_UNVERIFIED"
     if not protection or protection["state"] == "absent":
         return ""
+    shown = _face_shown(protection)
+    if shown is not None and shown < FACE_SHOWN_MIN:
+        return f"BACKGROUND_HOST_FACE_CUT: the crop {protection['crop']} shows {shown:.0%} of her face"
     if spec.get("stickers") and spec.get("subdue_frame", True):
         return "PIXEL_AUDIT_FAILED: LIVE_HOST_BACKGROUND_SUBDUED"
     masks = _canvas_blur(spec, protection["crop"])

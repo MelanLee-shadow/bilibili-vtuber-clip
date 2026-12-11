@@ -1,4 +1,4 @@
-"""Step 5 does not burn a character no font draws (2010-05-15: 「南町的🔑」 came out 「南町的□」 on the media host)."""
+"""Step 5 does not burn a character no font draws (「南町的🔑」 came out 「南町的□」 on the media host)."""
 from __future__ import annotations
 
 import importlib.util
@@ -28,7 +28,7 @@ def test_a_character_no_font_covers_is_reported_and_one_some_font_covers_is_not(
 
 
 def test_a_fontsdir_font_counts_only_for_the_styles_that_name_it(monkeypatch, tmp_path):
-    """libass takes a missing glyph only from fontconfig's fonts (2010-05-16: an emoji font in FONTSDIR still burned 🥺
+    """libass takes a missing glyph only from fontconfig's fonts (an emoji font in FONTSDIR still burned 🥺
     as a box), so a FONTSDIR font no style names covers nothing."""
     tool = _tool(monkeypatch)
     (tmp_path / "Emoji.ttf").write_bytes(b"")

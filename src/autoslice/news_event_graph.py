@@ -24,7 +24,7 @@ from src.autoslice.news_event_judge import Finding, WorkResult
 from src.autoslice.combined_knowledge_graph import load_combined as load_combined
 
 SOURCES_PER_ITEM = 5
-DATED_KINDS = ("event", "project")   # what is news has its own time (owner 2010-05-16); people and groups need none
+DATED_KINDS = ("event", "project")   # what is news has its own time (owner); people and groups need none
 RETAIN_DAYS = 120
 REPORT_FILE = "crawl_report.json"
 Candidates = tuple[dict[str, Node], dict[str, Edge]]

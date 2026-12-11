@@ -32,7 +32,7 @@ def register(monkeypatch, tmp_path: Path, rows: list[dict], *, runtime: bool = F
         receipt.write_bytes(body)
         proof = {"schema_version": "publication-reconciliation.v1", "status": "VERIFIED_PUBLIC", "candidate_id": candidate,
                  "recording_date": row["date"], "bvid": "BV1x", "aid": 1, "cid": 2, "authority": {"path": str(receipt), "sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body)},
-                 "reconciled_at": row.get("reconciled_at", "2010-05-02T00:00:00+00:00")}
+                 "reconciled_at": row.get("reconciled_at", "2026-11-09T00:00:00+00:00")}
         entries.append({"candidate_id": candidate, "recording_date": row["date"], "status": "published", "bvid": "BV1x",
                         **({"publication_reconciliation": proof} if row.get("verified", True) else {})})
     registry = tmp_path / "committed-registry.json"

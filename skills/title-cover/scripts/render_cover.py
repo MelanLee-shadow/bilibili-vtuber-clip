@@ -91,7 +91,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFo
 W, H = 1920, 1080
 SIZE = [170, 250]          # default line sizes (px at 1080p): context line, punchline
 MIN_PUNCH = 120            # production thumbnail rule: emphasis text >= 120px
-SAFE_X0, SAFE_X1 = 260, 1660   # production feed-safe zone (70 step): every text pixel must stay inside
+SAFE_X0, SAFE_X1 = 260, 1660   # 16:9 feed-safe zone for line layouts: shadow+ink inside [260, 1660]
 TEXT_PIXEL_PAD = 48            # room for the 9px offset and Gaussian-blurred text shadow, beyond the ink bbox
 FRAME_SATURATION = 1.12        # a live frame is shown a little more saturated (spec "saturation" overrides it)
 BLUR_RADIUS = 22               # how far the blurred UI regions are blurred
@@ -586,6 +586,35 @@ def background(spec):
     for st in spec.get('stickers', []):
         paste_sticker(can, st)
     return can
+
+def stroke_for_box(img, box, stroke):
+    """Upgrade pure-white single stroke to 'double' when any 4x2 sub-cell under `box` has bright white hair/UI (L_p85 > 185)."""
+    if stroke != 'white' or 'double' not in STROKES:
+        return stroke
+    x0, y0, x1, y1 = max(0, int(box[0])), max(0, int(box[1])), min(img.width, int(box[2])), min(img.height, int(box[3]))
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return stroke
+    gray = img.crop((x0, y0, x1, y1)).convert('L')
+    gw, gh = gray.size
+    for gx in range(4):
+        for gy in range(2):
+            sub = gray.crop((gx * gw // 4, gy * gh // 2, (gx + 1) * gw // 4, (gy + 1) * gh // 2))
+            hist = sub.histogram()
+            tot = sum(hist)
+            if tot <= 0:
+                continue
+            acc = 0
+            p85 = 0
+            target = tot * 0.85
+            for val, cnt in enumerate(hist):
+                acc += cnt
+                if acc >= target:
+                    p85 = val
+                    break
+            if p85 > 185:
+                return 'double'
+    return stroke
+
 
 def background_mean(img, box):
     x0, y0, x1, y1 = [int(v) for v in box]

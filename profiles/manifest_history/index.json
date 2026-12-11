@@ -3,8 +3,17 @@
     "profiles/_template/profile.json": [
       "11692f28eb2a7e42ab39bc21a2f3263e277b127e5f68472a7038d82df4dfdd5e"
     ],
+    "profiles/huali/profile.json": [
+      "fe6a995318d69d7d5b3c6fbfd7cb53d60a1874a7c1d3eb09d7254f756a5aa0fa"
+    ],
     "profiles/lidousha/profile.json": [
       "86e55e4e5c43932bee859c1b1579a210849f4cd9f455255f5daf6891a818de03"
+    ],
+    "profiles/sumi/profile.json": [
+      "588bee3cdfdab236f60d0379e1a6684878f8a5fbd60a033b921a3faa024e7fd6"
+    ],
+    "profiles/sumire/profile.json": [
+      "a81a58bd88b264ff595edb03af2744b5406d0c1490b355fc6ad38a6e7a2c64f0"
     ]
   },
   "schema_version": "autoslice-profile-manifest-history.v1"

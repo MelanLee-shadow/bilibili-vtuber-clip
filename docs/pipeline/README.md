@@ -1,13 +1,32 @@
-# 当前版本说明
-
-下文保留已公开的完整说明；执行命令前同时阅读文末的接口兼容说明。
-
 # 流水线分步权威索引
+
+## 总则
+
+本节适用于所有步骤；各步自己的要求在各步文档顶部的「本步要求」一节。一条一行，括号里是编号，公开规则原话只在台账里。
+
+1. 给 agent 读的文字，凡能机械化的就改成检查或测试，改完把文字删掉；余下的靠盲测、消融证明有用才留（U621）。
+2. 说「根治」就是抽象修复：修产生这一类失败的规则，并在没见过的同类成员上验证；只逐点打补丁的，退回重做（H68、A2）。
+3. 环境事实、概念与能力（如认梗）只许有一份定义或一个接口，各处复用，不各写一份（H33、H74、U321、U322）。
+4. 生成端与检查端用同一份定义；错在生成端就改生成端，不在后面再叠一道拦截（H8、H39、U515、U516）。
+5. 按增加做：只重做在用的部分，边界用类型约束；新代码满足旧接口，先建好再迁移，真实片验证通过后才删旧代码（H49、H51、U332、U675）。
+6. 代码硬阻断只留五条真底线：凭据隐私边界、不重发或误删线上 BV、引号原话子序列（不添字、不丢否定词、不张冠李戴）、封面不挡真脸且字够大看得清、违禁词与 80 字平台上限；句式文风、留白尺度、封面字是否与标题重叠这类软审美不写成 Python 硬拦截，也不写成逐案判例文件，审美在 skill 的同行母型、润色、路人盲读门和排序器里调（12-01 松绑）。
+7. 终极形态是无人值守，不依赖 Codex、ChatGPT 监督。
+8. 出错尽力自修、不停工（GOAL-01、GOAL-02）。
+9. CPA 是代理：疑点怎么取证、留还是删、定哪个字，由它定并自己复核（U44）。
+10. 代码只负责执行，不拿白名单去推翻模型的判断。
+11. 提速先解实测里最大的耗时（整片处理 5～6 小时不行），按真实整片的净收益验收，不拿微基准充数（H88、H104）。
+12. 写入用原子替换，不去抢锁（C1、H50、COST-07）。
+13. 公开项目面向任意主播、供 Agent 使用。
+14. 公开 README 去掉 AI 腔和防御腔；分支用完即清（U372）。
+15. 主播专属内容（含提示词、字幕色）只放在 profile 里，换 profile 即切成另一位主播。
+16. 新 AI 照仓库为一位新主播建 profile，真切一段来验收，不成就改；过检后可在本号单列合集宣传并注明非人工（U333）。
+17. 手推线就是唯一流水线；旧链文书和一次性代码删掉，新代码引用旧模块的名单只减不加，生产入口连不到的模块要清（U279）。
+- 另见 90 步本步要求第 2 条（事务管理与发布分开；GOAL-12）
 
 **本目录是切片流水线的分步文档权威。** 结构规则：
 
 1. **每一步的规则只写在该步的 step 文件里**（或 step 文件明确指向的更强机器权威：
-   code/schema/profile asset）。skill 只能是操作配方，不能反向覆盖 step。
+   code/schema/profile asset）。用户已批准的 skill 方法由对应 step 接入；普通非歌切按 60/70 指向的 lidousha-title-cover。
 2. **其他任何文档（AGENTS.md、skill、memory）只允许放入口、
    操作方法或历史证据，不允许另立规则正文。** 复制即债。
 3. **主会话先读本索引，再亲读本次任务涉及的 step**，确认当前要求后才发任务。
@@ -25,60 +44,65 @@
    查的成本是一次 grep，不查的成本是一条遮蔽门加一轮返工。同理适用于测试：补测试前
    先数既有覆盖，把缺口收窄到可陈述的那几个函数，别补一批已有的。
 
+   **类型边界。** [AST 棘轮测试](../../tests/test_typed_boundary_ratchet.py) 按文件检查全仓 Python
+   的四类未类型化字典注解，唯一计数基线是
+   [typed_boundary_ratchet.v1.json](../../config/typed_boundary_ratchet.v1.json)：四类注解已有计数只能下降，
+   下降后下调基线；新文件隐式采用零上限，无需登记基线。`schema_version` 字面量保留统计，
+   不设增减门。新的 `src/autoslice/` Python 模块还必须加入
+   [白名单](../../config/mypy_strict_allowlist.txt)，测试只检查成员资格；`tests/`、`scripts/` 无此要求。用
+   [`scripts/check_mypy_strict.sh`](../../scripts/check_mypy_strict.sh) 检查白名单；它严格检查选中模块，
+   读取旧依赖的类型但不报告旧依赖内部错误（`--follow-imports=silent`），不重写旧代码。
+   OCI3 的 mypy 只安装在 `/home/user/vtuber-ci/venv-typecheck/`，不修改生产虚拟环境。
+   文档与代码增长由 [尺寸棘轮](../../config/size_ratchet.v1.json) 在合并前检查。
+
 6. runtime 状态不固化进本目录。按 [10](10-source-recording.md) 确认当前 host 和 source root，
-   读取当前部署的 `$AUTOSLICE_BASE/{repo,state,out,reports}` 与 B 站公开/创作中心面；
-   不能把旧部署路径当成永久 authority。
+ 读取当前部署的 `$AUTOSLICE_BASE/{repo,state,out,reports}` 与 B 站公开/创作中心面；
+ 不能把旧部署路径当成永久 authority。
 7. 同一适用范围的用户要求有冲突时，按**用户消息原始时间**采用较新的要求，明确标记
-   被替代的旧条款；会话摘要、助手提议、代码注释和文件修改时间都不能代替用户裁定。
-   候选专属授权不扩大成全局规则，实验/诊断路线不自动晋升为日常默认。
+ 被替代的旧条款；会话摘要、助手提议、代码注释和文件修改时间都不能代替用户裁定。
+ 候选专属授权不扩大成全局规则，实验/诊断路线不自动晋升为日常默认。
+8. **Gemini 的 CPA 传输入口。** [统一原生客户端](../../src/autoslice/cpa_gemini_client.py)
+ 默认启用，`AUTOSLICE_CPA_GEMINI_ENABLED=0` 应急关闭（回原 AGY/Google 路径）；启用时经同一客户端发原生 `generateContent`。
+ 同一用途先单独调 agy 订阅（OCI3/本机，不经 CPA；模型映射与冷却表只用 [agy_cli.py](../../assets/manual_lane/remote/agy_cli.py) 那一份，映射不到的模型不换），失败再走 CPA（公开规则U666/U667）；CPA 内凭据轮换、冷却与付费回退由 CPA 管理，调用方保留模型、提示、媒体绑定、缓存和裁决身份并另存传输回执（`/responses` 文字与看图默认 `gpt-6.2-sol`（Sol 不可用时回落 Gemini，U594），字幕两步按 [44](44-models.md)、没答成换兜底模型见 [41](41-semantic-repair.md)）。依据是 COST-04 中 统一用同一个接口调用 CPA 即可，模型拼写按 COST-05 转换，不暗中换代。
+ 客户端在每次 HTTP 请求前持久预约，结束记状态、trace、usage；归属或成本不可得记 `UNKNOWN`，不把 credential index 当免费/付费证明。
+ 账本 `AUTOSLICE_CPA_GEMINI_LEDGER` 缺省在 runtime `state/cpa-gemini/requests.jsonl`；可用非敏感 `AUTOSLICE_CPA_GEMINI_AUTH_TIERS` JSON 表映射层级。
+ 文件转同字节内联输入，完整 JSON 上限 20,000,000 字节（含 base64 与提示开销）。临时例外表仅登记 CPA 尚不支持的 Argon Batch/原生 AGY 生命周期
+ （含 metadata/取回及同生命周期实时续用，保留原 key/预约身份）和超限 Files 上传：按操作预选现有路径，独立实时 `generateContent` 仍走 CPA；
+ 逐笔保留 `google_argon_rest`/`agy_cli`/`google_files_api` 传输及原因，CPA 支持后删除。已选 CPA 请求失败不触发厂商直连回退。同一底层模型只计一票，
+ 付费准入与逐笔账沿用原契约，不确定记 `UNKNOWN`。工具轨迹与原生回执分别校验，不伪造 AGY 文件读取或 sandbox 记录。
+ 最终媒体的物理能力哨兵按实际 Files/CPA-inline 协议分别绑定，防止复用另一条传输的
+ 证明。默认开启且配置了 Files 例外 key 时使用联合能力契约：同一隐藏声画输入分别经
+ CPA 与 Files 传输，两个结果均须读出同一隐藏答案并独立留回执；仍只算同一模型一票。
+ 这项能力绑定与模型的语义裁决身份分别记录。
+ 代码开关不授予部署、生产切换或真实请求授权；这些仍按各自运行任务验收。
 
 本轮逐字出处、冲突处理及实现/部署差异见
-2010-01-31 要求核对（`../reviews/2010-01-31-pipeline-requirements-reconciliation.md`；历史引用，未随公开仓分发）。
+[2026-09-06 要求核对](../reviews/2026-09-06-pipeline-requirements-reconciliation.md)。
 该报告是证据索引；规则正文仍只在下面各 step。
 
-提速并行设计的历史证据与当前映射见 source-bound review（`../reviews/2010-01-11-pipeline-speedup-source-bound.md`；历史引用，未随公开仓分发）；
+提速并行设计的历史证据与当前映射见 [source-bound review](../reviews/2026-08-23-pipeline-speedup-source-bound.md)；
 该页仅作 provenance/入口，不增加分步规则；并行与发布边界见 [80-package-delivery.md](80-package-delivery.md)、
 [90-publish.md](90-publish.md) 及上述 speedup source-bound 文档。这里不写死任何当前
 runtime 状态。
 
+流水线整体怎么工作、背后的想法和还依赖哪些旧代码，见 [manual-lane-architecture.md](manual-lane-architecture.md)（说明，不是规则；与 step 不一致时以 step 为准）。
+
+第一代旧代码清理（2026-12-06）删掉的脚本、旧模块和只测它们的测试，只讲它们的叙述已随之删除；和在用代码同段、删不干净的只写「已删脚本」，不留文件名（`tests/test_doc_code_refs.py` 要求文档里的文件名必须存在）。原文在本地标签 `archive/autoslice-gen1`（不推送，`git show archive/autoslice-gen1:<原路径>` 可读），不要因为文档里还留着相关叙述就恢复。防回长见 `tests/test_gen1_no_regrowth.py`：新流水线只能引用 `config/gen1_legacy_boundary.v1.json` 冻结名单里的旧模块，名单只减不增；任何生产入口都够不到的旧模块让测试变红，须连同只测它的测试一起删。
+
 | 步 | 文件 | 职责 | 代码入口 |
 |---|---|---|---|
-| 10 | [10-source-recording.md](10-source-recording.md) | 录制、源健康、mount 看门狗 | `ops/recording/bililive_recorder_adapter.py` |
+| 10 | [10-source-recording.md](10-source-recording.md) | 录制、源健康 | `ops/recording/bililive_recorder_adapter.py` |
 | 20 | [20-selection.md](20-selection.md) | 候选召回、Tier/量化校准、exact 状态、**同主题合并** | `src/autoslice/semantic_candidate_selector.py`、`selection_scorecard.py` |
 | 30 | [30-boundary.md](30-boundary.md) | 双层语义边界：source full-window 见证、resolver 与 final-delivery 重审 | `src/autoslice/boundary_resolver.py` |
-| 40 | [40-subtitle-text.md](40-subtitle-text.md) | 字幕文本链：ASR→专名→弹幕→语义修复→materialize 后精确 SRT 终审 | `chat_event_timing.py`、`entity_audio_verifier.py`、`topic_entity_graph.py` |
-| 41 | [41-semantic-repair.md](41-semantic-repair.md) | 语义修复、专名/幻听/长程呼应与权威裁决 | — |
-| 50 | [50-song-lane.md](50-song-lane.md) | 歌切专线：识别、LRC 对齐、host-vocal 证明、完整性 | `src/autoslice/song_name_pin.py` |
-| 60 | [60-title.md](60-title.md) | 标题（谈话 + 歌切铁律） | `src/autoslice/title_policy.py` |
-| 70 | [70-cover.md](70-cover.md) | 封面路由、最终像素、人物与真实字形 | `src/autoslice/cover_generation.py`、`cover_title_rendering.py`、`cover_text_pixel_evidence.py`、`cover_route_evidence.py` |
-| 80 | [80-package-delivery.md](80-package-delivery.md) | 打包、片头、严格 SRT、raw-byte 与双层边界回执闭包 | `subtitle_validation.py`、`review_package_ass_audit.py` |
-| 90 | [90-publish.md](90-publish.md) | authorized upload、最终感知复核 receipt、durable 同 BV 修复、合集与公开验证 | `scripts/lane_publish.py`、`bilibili_member_api.py` |
-
-## 本版接口兼容说明
-
-本页保留此前公开的完整设计、判例与操作细节。代码已经继续演进：
-CLI 参数、模块是否存在和机器强制层以本版源码及 `--help` 为准；历史回执或
-旧入口名不授予当前执行权。当前补充规则如下；冲突时按当前规则和代码处理。
-
-# 公开流水线分步文档
-
-本目录只描述可复用的软件契约。运行时状态、凭据、主机路径、人工会话和
-候选历史不属于公开文档；它们必须由调用方在当前环境中提供并单独验证。
-
-步骤顺序为：
-
-1. [10-source-recording.md](10-source-recording.md)：固定源媒体和时间轴。
-2. [20-selection.md](20-selection.md)：召回候选并记录评分证据。
-3. [30-boundary.md](30-boundary.md)：解析完整内容边界。
-4. [40-subtitle-text.md](40-subtitle-text.md) 与 [41-semantic-repair.md](41-semantic-repair.md)：生成并审查字幕。
-5. [50-song-lane.md](50-song-lane.md)：处理歌切专用时间轴。
-6. [60-title.md](60-title.md) 与 [70-cover.md](70-cover.md)：生成标题和封面。
-7. [80-package-delivery.md](80-package-delivery.md)：冻结可交付包。
-8. [90-publish.md](90-publish.md)：在授权后上传并核对公开结果。
-
-每一步都应消费上一步的结构化结果和哈希。缺字段、来源漂移、证据不完整或
-语义不确定时返回明确的 BLOCK/UNKNOWN，不能用默认值伪造通过。自动模型可以
-召回或提出候选，但不能自行产生人工授权、发布权或事实真值。
-
-代码、schema 和当前配置是具体实现的强权威；本目录说明模块边界和不变量，
-不保存任何单次候选的台账、引语或部署状态。
+| 40 | [40-subtitle-text.md](40-subtitle-text.md) | 字幕文本链：ASR→专名→弹幕→语义修复→materialize 后精确 SRT 终审 | `src/autoslice/chat_event_timing.py`、`entity_audio_verifier.py`、`topic_entity_graph.py` |
+| 41 | [41-semantic-repair.md](41-semantic-repair.md) | 语义修复、专名/幻听/长程呼应与权威裁决 | `src/autoslice/manual_lane/step3_adjudicate.py` |
+| 44 | [44-models.md](44-models.md) | 字幕两步（第 3、4 步）的模型分工：Hydrogen 听写/看图、Neon 判断 | `src/autoslice/manual_lane/subtitle_models.py`、`assets/manual_lane/lane_rules.json` `subtitle_models` |
+| 45 | [45-entity-settle.md](45-entity-settle.md) | 代词定案：每个他/她/它指谁，字形由代码按出处定，没有出处不改字 | `src/autoslice/manual_lane/entity_pronoun.py`、`entity_settle.py`、`entity_lookup.py`、`settle_review.py`、`package_guards.py` `ENTITY_UNSETTLED` |
+| 50 | [50-song-lane.md](50-song-lane.md) | 歌切专线：识别、LRC 对齐、host-vocal 证明、完整性 | `src/autoslice/manual_lane/song_day.py` |
+| 60 | [60-title.md](60-title.md) | 标题（谈话 + 歌切铁律） | `src/autoslice/title_policy.py`、`title_cover_quotes.py` |
+| 60 | [60-title-reading.md](60-title-reading.md) | 60 的一部分：读片背景（知识图梗义、同时段弹幕） | `src/autoslice/manual_lane/title_understanding.py`、`chat_window.py`、`graph_context.py` |
+| 70 | [70-cover.md](70-cover.md) | 封面路由、最终像素、人物与真实字形 | `src/autoslice/title_cover_staging.py`、`title_cover_candidates.py`、`cover_style.py`、`cover_private_font.py`、`cover_title_rendering.py`、`cover_text_pixel_evidence.py`、`cover_route_evidence.py` |
+| 70 | [70-cover-layout.md](70-cover-layout.md) | 70 的一部分：非歌切候选工作流与评分、构图样板（容量、放不下时的顺序、轮换）、联动嘉宾 | `src/autoslice/manual_lane/step6_cover.py`、`step6_cover_round.py`、`cover_guests.py`、`src/autoslice/cover_layout_rotation.py`、`assets/manual_lane/remote/cover_candidates.py`、`cover_split.py` |
+| 80 | [80-package-delivery.md](80-package-delivery.md) | 打包、片头、严格 SRT、raw-byte 与双层边界回执闭包 | `src/autoslice/subtitle_validation.py`、`review_package_ass_audit.py`、`scripts/audit_review_package.py` |
+| 85 | [85-finished-media-review.md](85-finished-media-review.md) | 手动成品审查车道＝上传兼容接口：只绑定复审结论（PASS、复审人≠制作人）与成品/`REVIEW.md` 哈希，不规定怎么审；简介 `description_extra` | `scripts/finished_media_review.py`、`src/autoslice/finished_media_review/`、`scripts/audit_review_package.py`（FMR 分派）、`scripts/lane_publish.py`、`src/autoslice/channel_envelope.py` |
+| 90 | [90-publish.md](90-publish.md) | authorized upload、最终感知复核 receipt、durable 同 BV 修复、合集与公开验证 | `scripts/lane_publish.py`、`src/autoslice/bilibili_member_api.py` |

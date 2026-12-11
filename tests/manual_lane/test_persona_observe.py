@@ -1,4 +1,4 @@
-"""A sealed clip is read once for what it shows of the host (persona_observe; owner 2010-05-06, 2010-05-11).
+"""A sealed clip is read once for what it shows of the host (persona_observe; owner,).
 Fakes only: no model, no network."""
 
 from __future__ import annotations
@@ -42,40 +42,40 @@ LINES = [(H, "可以教教小熊吗"), (G, "视频里的人说小熊真可爱"),
 def test_a_trait_is_kept_only_with_her_own_words_and_only_after_the_review(tmp_path):
     not_hers = {"statement": "她觉得小熊可爱。", "kind": "立场", "quotes": ["视频里的人说小熊真可爱"]}
     invented = {"statement": "她喜欢跑步。", "kind": "喜好", "quotes": ["我每天都跑步"]}
-    ctx = _clip(tmp_path, "clip", "2010-04-13", [TRAIT, not_hers, invented], LINES)
+    ctx = _clip(tmp_path, "clip", "2026-11-01", [TRAIT, not_hers, invented], LINES)
     line = po.after_run(ctx)
     assert "她把自己叫作小熊。" in line and "跑步" not in line and "觉得小熊可爱" not in line
     rows = po.load(po.task_of(ctx))
     assert [r["statement"] for r in rows] == ["她把自己叫作小熊。"]
-    assert rows[0]["witnesses"] == [{"cid": "clip", "recording_date": "2010-04-13", "quotes": ["可以教教小熊吗"]}]
+    assert rows[0]["witnesses"] == [{"cid": "clip", "recording_date": "2026-11-01", "quotes": ["可以教教小熊吗"]}]
     assert po.after_run(ctx) == "" and len(ctx.adapters.cpa.prompts) == 1          # a clip is read once
-    unreviewed = _clip(tmp_path / "u", "clip", "2010-04-13", [TRAIT], LINES, reviewed=False)
+    unreviewed = _clip(tmp_path / "u", "clip", "2026-11-01", [TRAIT], LINES, reviewed=False)
     assert po.after_run(unreviewed) == "" and unreviewed.adapters.cpa.prompts == []
 
 
 def test_what_the_persona_already_says_is_not_observed_again(tmp_path, monkeypatch):
     monkeypatch.setattr(channel_facts, "spoken", lambda text=None: "- 自称：她把自己叫作小熊")
-    ctx = _clip(tmp_path, "clip", "2010-04-13", [TRAIT], LINES)
+    ctx = _clip(tmp_path, "clip", "2026-11-01", [TRAIT], LINES)
     assert "没有人设里还没有的稳定特点" in po.after_run(ctx) and po.load(po.task_of(ctx)) == []
 
 
 def test_a_failed_call_is_said_and_the_clip_is_read_next_time(tmp_path):
-    ctx = _clip(tmp_path, "clip", "2010-04-13", None, LINES)
+    ctx = _clip(tmp_path, "clip", "2026-11-01", None, LINES)
     assert "模型没有回答" in po.after_run(ctx) and not (ctx.clip_dir / po.MARK).exists()
 
 
 def test_a_trait_two_sessions_bear_out_reaches_the_readers_of_the_channel_facts(tmp_path):
-    first = _clip(tmp_path, "clip", "2010-04-13", [TRAIT], LINES)
+    first = _clip(tmp_path, "clip", "2026-11-01", [TRAIT], LINES)
     po.after_run(first)
     task = po.task_of(first)
     assert po.lines(task) == [] and channel_facts.observed(task) == ""                       # one session is not enough
     again = dict(TRAIT, statement="她把自己叫做小熊")                                          # the same trait in other words
-    first.session["recording_date"], first.state.data["clip"]["cid"] = "2010-04-14", "clip-b"     # another clip of another session
+    first.session["recording_date"], first.state.data["clip"]["cid"] = "2026-11-02", "clip-b"     # another clip of another session
     first.adapters.cpa.answer = [again]
     (first.clip_dir / po.MARK).unlink()
     po.after_run(first)
     rows = po.load(task)
-    assert len(rows) == 1 and [w["recording_date"] for w in rows[0]["witnesses"]] == ["2010-04-13", "2010-04-14"]
+    assert len(rows) == 1 and [w["recording_date"] for w in rows[0]["witnesses"]] == ["2026-11-01", "2026-11-02"]
     assert po.lines(task) == ["- 她把自己叫作小熊。（2 场直播的切片里出现过，尚未审定）"]
     block = channel_facts.for_subtitles(task)
     assert channel_facts.OBSERVED_HEAD in block and "她把自己叫作小熊。" in block and block.startswith(channel_facts.SUBTITLE_NOTE)

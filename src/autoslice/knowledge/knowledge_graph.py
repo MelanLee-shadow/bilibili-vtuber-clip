@@ -123,25 +123,78 @@ class Graph:
         names = self.nodes[node_id].names
         return names.get(use) or names["display"]
 
+    def _accepted_alias_pairs(self) -> list[tuple[str, str]]:
+        return [(e.from_id, e.to_id) for e in self.edges
+                if e.type == "alias_of" and e.status == "accepted"
+                and self.nodes[e.from_id].status == "accepted" and self.nodes[e.to_id].status == "accepted"]
+
+    def shared_nicknames(self) -> dict[str, tuple[str, ...]]:
+        """The nicknames several different people use: {the nickname's node id: the people's node ids}.  Each
+        nickname-to-person link is settled; only the literal is shared (维护者)."""
+        return alias_structure(self.nodes, self._accepted_alias_pairs())[1]
+
     def alias_groups(self) -> list[list[str]]:
-        """Connected components of accepted nodes linked by accepted alias_of edges."""
-        parent = {node_id: node_id for node_id in self.nodes}
-
-        def root(node_id: str) -> str:
-            while parent[node_id] != node_id:
-                parent[node_id] = parent[parent[node_id]]
-                node_id = parent[node_id]
-            return node_id
-
-        for edge in self.edges:
-            if (edge.type == "alias_of" and edge.status == "accepted"
-                    and self.nodes[edge.from_id].status == "accepted"
-                    and self.nodes[edge.to_id].status == "accepted"):
-                parent[root(edge.from_id)] = root(edge.to_id)
+        """Connected components of accepted nodes linked by accepted alias_of edges.  A shared nickname (alias_of to
+        several people who are not one person) joins none of them: it is a group of its own, the people stay apart."""
+        parent = alias_structure(self.nodes, self._accepted_alias_pairs())[0]
         groups: dict[str, list[str]] = defaultdict(list)
         for node_id in self.nodes:
-            groups[root(node_id)].append(node_id)
+            groups[parent[node_id]].append(node_id)
         return sorted(groups.values())
+
+    def referents(self, surface: str) -> list[Node]:
+        """The accepted people (principal node of each alias group) a spelling stands for: one for an ordinary name or
+        alias, several for a shared nickname.  Nothing here chooses among them (see nickname_pick)."""
+        group_of = {i: g for g in self.alias_groups() for i in g}
+        alias_from = {a for a, _ in self._accepted_alias_pairs()}
+        shared = self.shared_nicknames()
+        found: dict[str, Node] = {}
+        for node in self.find(surface):
+            if node.status != "accepted":
+                continue
+            for owner in (shared.get(node.id) or (node.id,)):
+                members = group_of[owner]
+                head = min((m for m in members if m not in alias_from), default=members[0])
+                found[head] = self.nodes[head]
+        return sorted(found.values(), key=lambda n: n.id)
+
+    def nodes_surfaces(self) -> set[str]:
+        """Every spelling any live node of the graph carries."""
+        return {s for n in self.nodes.values() if n.status != "retired" for s in n.surfaces()}
+
+    def names_of(self, node_id: str) -> tuple[str, ...]:
+        """Every accepted spelling of one person: the node's own and those of the nodes that are an alias of it,
+        shared nicknames included."""
+        via = [self.nodes[a] for a, b in self._accepted_alias_pairs() if b == node_id]
+        return tuple(dict.fromkeys(s for n in (self.nodes[node_id], *via) for s in n.surfaces()))
+
+
+def alias_structure(node_ids: Iterable[str], pairs: Sequence[tuple[str, str]]) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
+    """(union-find root of every node, shared nicknames) for accepted alias_of `pairs` (from, to).  A node with one
+    target joins it.  A node with several targets joins them only when they are one person already (tied by the
+    single-target links); otherwise it is a shared nickname: it ties nobody, and {it: its targets} is reported."""
+    parent = {i: i for i in node_ids}
+
+    def root(i: str) -> str:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    targets: dict[str, list[str]] = defaultdict(list)
+    for a, b in pairs:
+        targets[a].append(b)
+    for a, bs in targets.items():
+        if len(set(bs)) == 1:
+            parent[root(a)] = root(bs[0])
+    shared: dict[str, tuple[str, ...]] = {}
+    for a, bs in sorted(targets.items()):
+        people = sorted({root(b) for b in bs})
+        if len(set(bs)) > 1 and len(people) == 1:
+            parent[root(a)] = people[0]
+        elif len(people) > 1:
+            shared[a] = tuple(sorted(set(bs)))
+    return {i: root(i) for i in parent}, shared
 
 
 def _fail(where: str, message: str) -> GraphError:

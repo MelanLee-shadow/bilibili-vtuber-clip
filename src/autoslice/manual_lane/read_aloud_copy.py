@@ -21,7 +21,7 @@ instead, the picture reading can be a character off (1086800_trim: the SC card �
   disagree on the same character.
 
 A reading is its own sentence (REQUIREMENTS §3 「念读他人文字先查到原文再定字/独占一cue」; 12-05
-semantictalk_042750_937220: the recogniser's one sentence 「点个麻婆豆腐热饮。不要」 is the comment 「赶紧点个麻婆豆腐热饮」
+semantictalk_842750_937220: the recogniser's one sentence 「点个麻婆豆腐热饮。不要」 is the comment 「赶紧点个麻婆豆腐热饮」
 read out and then her answer, and the subtitle kept them as one).  `reading` is the one definition of the stretch of a
 sentence that reads a record -- what the copying above compares on, and where `own_sentences` cuts: her own words
 before or after it (at least PART_MIN letters) go to a sentence of their own, the reading keeping its letters exactly.

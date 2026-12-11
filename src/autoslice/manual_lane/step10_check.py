@@ -25,6 +25,7 @@ HOLD_FILE = "upload/HOLD"
 COVER_UNCHECKED = "UPLOAD_COVER_RECORD_MISSING"
 PLAN_MISMATCH = "UPLOAD_PLAN_MISMATCH"
 GUESTS_BEHIND = "UPLOAD_GUESTS_BEHIND"
+DOUBTS_HELD = "UPLOAD_DOUBTS_HELD"
 
 
 class Stop(Exception):
@@ -66,11 +67,24 @@ def tail(path: Path, n: int = 700) -> str:
 
 
 def sealed(ctx: Ctx, package: Path) -> str:
-    """The sha256 of the package's seal; stops when step 9 has not sealed it."""
+    """The sha256 of the package's seal; stops when step 9 has not sealed it or current doubt rules hold any sentence."""
     seal = package / "review_manifest.json"
     if ctx.state.step("review").get("status") != "DONE" or not seal.is_file():
         stop(NOT_SEALED, f"第 9 步没有封存这个包（review 步骤未完成或没有 {seal}）：不发")
+    doubts_clear(ctx)
     return sha(seal)
+
+
+def doubts_clear(ctx: Ctx) -> None:
+    """Re-verify the clip's doubt table under current `doubt_policy.holds` before upload so a package sealed under an
+    older hold rule cannot ship with an active hold."""
+    if not (ctx.clip_dir / "subs/doubts.json").is_file() or not (ctx.clip_dir / "subs/final.srt").is_file():
+        return
+    from . import doubt_policy, stage_package
+    doubts, numbers = stage_package.current_doubts(ctx)
+    if active := doubt_policy.holds(doubts):
+        summary = doubt_policy.held_summary(active, numbers)
+        stop(DOUBTS_HELD, f"现行疑点拦截规则下仍有未决疑点（{len(active)} 句：{summary[:240]}）：不发，先重跑第 9 步复审宽窗")
 
 
 def held(ctx: Ctx) -> None:

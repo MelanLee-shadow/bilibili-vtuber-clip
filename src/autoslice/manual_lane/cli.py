@@ -852,7 +852,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--quote", default=None)
     p.add_argument("--trim", dest="trim", action="store_true", default=True,
                    help="after the speaker step, cut unrelated topics and thanks out of the clip (as `trim`); when that makes "
-                        "a new clip the later steps run on it.  On by default (owner 2010-05-12)")
+                        "a new clip the later steps run on it.  On by default (owner 2026-11-14)")
     p.add_argument("--no-trim", dest="trim", action="store_false", help="leave the mid-clip cut out")
     p.add_argument("--refresh-guests", action="store_true",
                    help="first redo the clip from the speaker step when the day's list of who is in the call has gained "
@@ -873,7 +873,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cid", default=None)
     p.set_defaults(func=cmd_status)
 
-    p = sub.add_parser("review-streak", help="broadcasts in a row that went online with nothing to change (owner 2010-05-24: "
+    p = sub.add_parser("review-streak", help="broadcasts in a row that went online with nothing to change (owner 2026-11-23: "
                        "10 such earn unattended upload); counted from the channel's review_findings.jsonl and the task's uploads")
     p.add_argument("--task-dir", required=True)
     p.add_argument("--markdown", action="store_true", help="print the account as a table for people instead")

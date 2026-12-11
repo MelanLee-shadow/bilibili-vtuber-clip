@@ -228,7 +228,7 @@ def _kept_published_cover(ctx):
 def review_asked(pending):
     """Why the review asked for the new cover text, in its own words: the sentences of its review_md about the cover.
     Every rewrite of the review's lines gets them with the rendering reasons, so shortening the lines keeps what the
-    review changed them for.  2010-06-07 (926880, the channel's request;
+    review changed them for.  (926880, the channel's request;
     a rewrite told only 「字太多」 and 「不能和旧字相同」 may give the same ending away in other words."""
     call = (pending or {}).get("review_call") or {}
     try:
@@ -761,6 +761,7 @@ def _apply(ctx, fixes, changed, title_fix, *, review_call=None):
     checked = rendered.pop("_checked", None)
     write_cover(ctx.clip_dir / "cover/cover.png", image, checked)
     choice["cover"] = cover_record(image, "review", f"{choice['chosen']}.png", checked, (rendered.get("selection") or {}).get("glyph"))
+    cover_blocks.record_review_layout(choice, rendered)       # the blocks of step 6 are no longer this cover's words
     (ctx.clip_dir / "cover/cand" / f"{choice['chosen']}.png").write_bytes(image)
     for name in ("cover.jpg", "pre-overlay.png", "title-mask.png"):
         suffix = "jpg" if name == "cover.jpg" else name

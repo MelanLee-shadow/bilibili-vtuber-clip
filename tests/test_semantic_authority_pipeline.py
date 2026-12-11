@@ -34,7 +34,7 @@ _DANMAKU_BANTER_CUES = [
 
 def _job(**overrides) -> dict:
     job = {
-        "candidate_id": "semantictalk_0000_19000",
+        "candidate_id": "semantictalk_1000_19000",
         "timeline": {"anchor_start_ms": 1_000, "anchor_end_ms": 19_000},
     }
     job.update(overrides)
@@ -43,7 +43,7 @@ def _job(**overrides) -> dict:
 
 def _talk_candidate(cues) -> FullSessionCandidate:
     anchor = AnchorCandidate(
-        candidate_id="fallbacktalk_00000_19000",
+        candidate_id="fallbacktalk_10000_19000",
         anchor_start_ms=10_000,
         anchor_end_ms=19_000,
     )
@@ -79,7 +79,7 @@ def _write_response(tmp_path, viewer_context: dict):
 
 def test_command_transport_wraps_timeout_as_llm_call_error(tmp_path):
     """TimeoutExpired must become LlmCallError so fail-open stages survive
-    (an 11-min clip's reconcile crashed produce on raw TimeoutExpired, 2009-11-07)."""
+    (an 11-min clip's reconcile crashed produce on raw TimeoutExpired,)."""
     import pytest
 
     from src.autoslice.llm_client import LlmCallError, LlmConfig, build_llm_call

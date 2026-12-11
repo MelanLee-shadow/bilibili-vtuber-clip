@@ -35,7 +35,7 @@ RESPONSE_LINE = re.compile(r"^[ \t]*(?:(?:" + _PREFIX + r")?|Error:[ \t]*)Respon
 
 def _fetch(url: str) -> dict[str, Any]:
     """One public read, with the upload account's login cookie: from a server, Bilibili answers an anonymous read with HTTP
-    412 (2010-05-15, the first real run: the BV was posted, the read-back was refused).  The cookie goes in the header only."""
+    412 (the first real run: the BV was posted, the read-back was refused).  The cookie goes in the header only."""
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Referer": "https://www.bilibili.com/"})
     request.add_unredirected_header("Cookie", BiliSession(cookie_path=Config.load().cookies).cookie_header)
     with urllib.request.urlopen(request, timeout=30) as response:

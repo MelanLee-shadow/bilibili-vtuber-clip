@@ -670,8 +670,9 @@ def _font_and_render_checks(claims: dict[str, Any], reasons: list[str]) -> dict[
         if not sizes or max(s for s in sizes if isinstance(s, int)) < MIN_PUNCH:
             reasons.append("FMR_A11_PUNCH_TEXT_TOO_SMALL")
             out["render_check"] = "FAIL"
-        if any(not (SAFE_X0 <= r_["x"] and r_["x"] + r_["w"] <= SAFE_X1) for r_ in lines
-               if isinstance(r_, dict) and {"x", "w"} <= set(r_)):
+        if any(not ((96 if r_.get("layout") == "blocks" else SAFE_X0) <= r_["x"]
+                    and r_["x"] + r_["w"] <= (1824 if r_.get("layout") == "blocks" else SAFE_X1))
+               for r_ in lines if isinstance(r_, dict) and {"x", "w"} <= set(r_)):
             reasons.append("FMR_A11_TEXT_OUTSIDE_SAFE_ZONE")
             out["render_check"] = "FAIL"
     return out

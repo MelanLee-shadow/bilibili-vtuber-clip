@@ -1,6 +1,6 @@
-"""Act, within a bound, when the live stream arrives far slower than real time (task slow-reconnect-20100611).
+"""Act, within a bound, when the live stream arrives far slower than real time (task slow-reconnect-20261207).
 
-On 2010-06-09 the overseas CDN stream sent 12-18 % of real time for about 66 minutes.  The recorder kept writing fragments
+On the overseas CDN stream sent 12-18 % of real time for about 66 minutes.  The recorder kept writing fragments
 (no error, no reconnect) and `recording_continuity` only judged the files once they closed.  This module is the one place that
 *acts* on the same verdict while the file is still open; the adapter (the only process that holds the recorder's GraphQL
 client) calls `step` once per poll while the stream is live.
@@ -48,7 +48,7 @@ except ModuleNotFoundError:  # installed layout: the module sits beside the adap
 SCHEMA_VERSION = "slow-stream-recovery.v1"
 STATE_KEY = "slow_stream_recovery"
 
-# The admin's ruling (task slow-reconnect-20100611, 2010-06-11): "at most 3 attempts per live session, with growing waits
+# The admin's ruling (task slow-reconnect-20261207,): "at most 3 attempts per live session, with growing waits
 # between them".  The two numbers are the ruling's; the values of the waits are this worker's choice within it.
 MAX_ATTEMPTS = 3
 ATTEMPT_ACTIONS = ("refresh", "restart", "restart")  # least disruptive first; the 2.18 API has no stream-host option

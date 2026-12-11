@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from difflib import SequenceMatcher
 import math
 import re
@@ -25,10 +25,15 @@ HINTS_NOTE = ('机械候选，可能有误，只是证据：readout_matches 是�
               '按这几个字数，写成读音最接近、并与发送者名字有共同音节的短称呼，不补成全名；'
               '带 thanks_stretch 的正相反：各家从“谢谢”到句末写的汉字（heard）都比发送者名字的汉字数（name_characters）多，'
               '她念的是全名（后面接“的”或 SC），中间被识别成“的”的字也是名字的一部分——写全名，不缩成短称呼；'
-              'mishearing 是频道已知误听对；begins_like_a_known_mishearing 是有的识别在这里写出了某个已知误听写法的开头（heard），'
+              'mishearing 是频道已知误听对；combined_mishearing 是同一专名下两个已知误听写法的头尾组合（如一处误听的前两字拼上另一处误听的尾字），'
+              '属于高概率误听来源；begins_like_a_known_mishearing 是有的识别在这里写出了某个已知误听写法的开头（heard），'
               '有的识别写了别的，那个误听写法（known_mishearing）代表 standard。各家在这一处互不相同，就没有哪一家的写法算'
               '“现稿”可以原样保留：在 standard 和各家写法里，取最能同时解释各家音形、音节数和这句话在说谁的那个；'
-              'standard 讲得通而各家的写法放在句里讲不通时写 standard（可标低把握），不因“不足以证明”留下一家的错听；'
+              '凡匹配既有易听错专名表的高概率候选专名（mishearing、combined_mishearing 或 begins_like_a_known_mishearing）与本句听写音节和语境对应上、'
+              '而各家的字面写法讲不通时，直接写 standard 并判高把握（confidence="高"），不因识别器字面没写出该专名而标低把握或留下一家的错听；'
+              '各家的字面写法本身就是一句通顺的普通说法时（如把专名听成“理论上”“宠物”这类常用词），只凭误听表不判高把握：'
+              '须另有一家识别器在这里写出了该专名、句前后弹幕里有观众写出它（频道表情如 [主播名_大笑] 这类方括号表情不算）、或上下文明确在说这个人或物，'
+              '否则仍按最可能的音写，但标低把握；'
               '带 chat_just_before 的，是句前一分半钟内有观众在弹幕里写了 standard：她多半正在回应这条弹幕，这时写 standard；'
               'only_one_recogniser_wrote 是夹在这一句里、只有 BCUT 写了而其余识别器同一位置都没有对应文字的那几个字：'
               '其余几家把这句话写出来了却都没有它，它多半是背景声或误触发，不是这句话的一部分——去掉这几个字，'
@@ -38,7 +43,17 @@ HINTS_NOTE = ('机械候选，可能有误，只是证据：readout_matches 是�
               '；换成它放进句子讲不通、或复听明确听到原字时照原样写。'
               'visual_reference 是句中指向画面上展示的内容（表情包/图片/屏幕所示），附该句中点秒数 t：'
               '即使各识别器转写完全一致，也要先用 frame 看清画面配字与角色特征，再按需用 work/spelling 核对名称；'
-              '由你核对后决定，系统不会替你改字。')
+              'restatement_echo 是同片另一句与本句共享至少 4 个连续相同实字、紧邻的 1–3 字词槽读音相近但写法不同'
+              '（如前句已借由弹幕或语境定为某称呼、后句重复同一句式却被识别成近音词）：核对两句是否在重述同一句话；'
+              'shared_skeleton 是近窗弹幕/SC 或相邻口播句与本句（含紧邻无停顿合并短句）共用同一句式骨架、仅互换其中指代名词槽位'
+              '（支持双侧「前缀+槽位+后缀」、单侧前缀「前缀+槽位」、单侧后缀「槽位+后缀」三种形态，如观众说某人怎样而主播套同一句式反驳换成另一称呼）：'
+              'heard_slots 是剥开共享骨架后目标句在对应槽位上的完整初识片段（注意：外语或假名起首专名的不送气清塞音如 ki/gi/ke/ge 因普通话无对应合法拼音，'
+              '极易被单语识别器在槽首误切成「给/跟/基/奇」等假介词并连带把后音节滑成普通词），phonetic_candidates 列出经跨语种清浊对立与音系空缺折合后声学相容的专名；'
+              '凡命中 shared_skeleton 的完整槽位，若各家听法有分歧或存在声学相容的在场专名候选，不得因某一家拼出字面通顺的日常话就直接保留或标高把握，'
+              '须将该槽位（连同槽首疑似被拆出的假介词）作为整体复听核对音节数与声韵母后整体还原；'
+              'cross_lingual_near_names 是本片活跃的外语/罗马音/混写专名在跨语种清浊对立与音系空缺折合下与本句片段声学相容的候选；'
+              'chat_confirmed_noun_echo 是本片弹幕/SC 中观众已明确写出的知识库专名，而本句原始识别里出现了与该专名近音或已知误听词头的片段：'
+              '结合音频音节与上下文核对本句是否也在说该专名；由你核对后决定，系统不会替你改字。')
 
 def danmaku_evidence(ctx, duration: float) -> tuple[list[dict], list[dict]]:
     """(rows, unknown segments): the chat of the whole live session on the cut clock (step3_evidence.danmaku_timeline).
@@ -209,6 +224,82 @@ def misheard_heads(pairs: list[dict]) -> dict[str, list[dict]]:
     return heads
 
 
+def observed_mishearings(task) -> list[dict]:
+    from . import knowledge_observe
+    return knowledge_observe.observed_mishearing_pairs(task)
+
+
+def _tail_rhyme(ch: str) -> str:
+    keys = name_match.sound_key(ch)
+    if not keys:
+        return ''
+    syl = keys[0]
+    ini = next((p for p in _INITIALS if syl.startswith(p)), '')
+    fin = syl[len(ini):]
+    rime = fin.lstrip('iuv')
+    return rime if len(rime) >= 2 else (fin if len(fin) >= 2 else '')
+
+
+def combined_mishearings(readings: Sequence[str], pairs: Sequence[Mapping[str, object]]) -> list[dict]:
+    """Spans in `readings` that recombine a 2-char prefix of one known mishearing of `standard` with a recurring
+    suffix (or same-rhyme close syllable of a recurring suffix) from another known mishearing of the same `standard`
+    (e.g. 给我修 + kimo熊/提莫熊 -> 给我熊 / 给我宠 -> kmx)."""
+    by_std: dict[str, list[tuple[str, str]]] = {}
+    exact_by_std: dict[str, set[str]] = {}
+    for pair in pairs:
+        std = str(pair.get('standard') or '').strip()
+        raw = str(pair.get('misheard') or '').strip()
+        if not std or not raw:
+            continue
+        exact_by_std.setdefault(std, set()).add(text_overlap.key(raw))
+        han = ''.join(_HAN_RUN.findall(raw))
+        if len(han) >= 1:
+            by_std.setdefault(std, []).append((han, raw))
+    phrases = name_match.phrase_words()
+    out: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for std, items in by_std.items():
+        if len(items) < 2:
+            continue
+        heads: dict[str, str] = {}
+        tails2: dict[str, str] = {}
+        tail1_sources: dict[str, list[str]] = {}
+        for han, raw in items:
+            if len(han) >= 3:
+                heads.setdefault(han[:2], raw)
+                tails2.setdefault(han[-2:], raw)
+            if len(han) >= 1 and han[-1] not in COMMON_CHARS:
+                srcs = tail1_sources.setdefault(han[-1], [])
+                if raw not in srcs:
+                    srcs.append(raw)
+        if not heads:
+            continue
+        rec_tail1 = {ch: srcs[0] for ch, srcs in tail1_sources.items() if len(srcs) >= 2}
+        rec_rhymes = {_tail_rhyme(ch): (ch, src) for ch, src in rec_tail1.items() if _tail_rhyme(ch)}
+        for text in readings:
+            for run in _HAN_RUN.findall(text or ''):
+                for width in (3, 4):
+                    for i in range(len(run) - width + 1):
+                        span = run[i:i + width]
+                        if (std, span) in seen or span in exact_by_std.get(std, ()) or span in phrases:
+                            continue
+                        h_src = heads.get(span[:2])
+                        if not h_src:
+                            continue
+                        t_src = ''
+                        if width == 4 and span[-2:] in tails2 and tails2[span[-2:]] != h_src:
+                            t_src = tails2[span[-2:]]
+                        elif span[-1] not in COMMON_CHARS:
+                            if span[-1] in rec_tail1 and rec_tail1[span[-1]] != h_src:
+                                t_src = rec_tail1[span[-1]]
+                            elif width == 3 and (rhy := _tail_rhyme(span[-1])) in rec_rhymes and rec_rhymes[rhy][1] != h_src:
+                                t_src = rec_rhymes[rhy][1]
+                        if t_src:
+                            seen.add((std, span))
+                            out.append({'standard': std, 'heard': span, 'head_from': h_src, 'tail_from': t_src})
+    return out
+
+
 def begun_mishearings(readings_by_cue: dict[int, list[str]], heads: dict[str, list[dict]]) -> dict[int, list[dict]]:
     """A name heard badly is often written as a known mishearing only in part: some recognisers write its first
     syllables and scatter after them, the others write something else.  A cue gets a candidate when some of its
@@ -307,7 +398,7 @@ def _one_sound_apart(a: str, b: str) -> bool:
 def nearby_near_sounds(readings_by_cue: dict[int, list[str]], order: list[int]) -> dict[int, list[dict]]:
     """Per cue: a character every recogniser's reading of it may hold that sounds one sound apart from a character the
     cues around it keep writing (TOPIC_MIN_CUES of the TOPIC_WINDOW_CUES on each side), while the sentence itself does
-    not write that character.  Owner 2010-05-12: 「你敢吗你敢吗」 was 「你改嘛你改嘛」 in a stretch about changing an ID
+    not write that character.  Owner 「你敢吗你敢吗」 was 「你改嘛你改嘛」 in a stretch about changing an ID
     (改 in six cues around it) — the context should have corrected it.  On the final subtitles of 20 recent clips this
     reports 23 places, about one a clip, that one among them."""
     han = {cid: [set(re.findall(r"[\u4e00-\u9fff]", t)) for t in readings_by_cue.get(cid, [])] for cid in order}
@@ -434,3 +525,119 @@ def left_open(record: dict | None) -> bool:
     return any(re.search(r'[（(]\s*[?？]\s*[)）]|没听清|听不清|不确定|UNCERTAIN',
                          ln if isinstance(ln, str) else str(ln.get('text', '')), re.I)
                for ln in record['lines'])
+
+
+def restatement_echoes(readings_by_cue: dict[int, list[str]], order: list[int]) -> dict[int, list[dict]]:
+    """Two cues in the same clip that share >= 4 contiguous CJK/alnum characters while an immediately adjacent 1-3 char
+    slot has near-identical sound_key but different surface characters (e.g. 小李不想努力了 vs 小绿不想努力了)."""
+    primary = {cid: text_overlap.key(readings_by_cue[cid][0]) for cid in order if readings_by_cue.get(cid) and readings_by_cue[cid][0]}
+    found: dict[int, list[dict]] = {}
+    for i, cid in enumerate(order):
+        a = primary.get(cid, "")
+        if len(a) < 5:
+            continue
+        for other in order:
+            if other == cid:
+                continue
+            b = primary.get(other, "")
+            if len(b) < 5 or a == b:
+                continue
+            m = SequenceMatcher(None, a, b, autojunk=False).find_longest_match(0, len(a), 0, len(b))
+            if m.size < 4:
+                continue
+            # Check 1..3 chars right before the shared stem
+            for w in (3, 2, 1):
+                if m.a >= w and m.b >= w:
+                    sa, sb = a[m.a - w:m.a], b[m.b - w:m.b]
+                    if sa != sb and all("\u4e00" <= c <= "\u9fff" for c in sa + sb):
+                        ka, kb = name_match.sound_key(sa), name_match.sound_key(sb)
+                        if ka and kb and len(ka) == len(kb) and sum(x != y for x, y in zip(ka, kb)) <= 1:
+                            row = {"shared_stem": a[m.a:m.a + m.size], "here": sa, "other_cue": other, "other_wrote": sb}
+                            if row not in found.setdefault(cid, []):
+                                found[cid].append(row)
+                            break
+    return found
+
+
+def chat_confirmed_noun_echoes(readings_by_cue: dict[int, list[str]], rows: list[dict],
+                               names: Sequence[tuple[str, Sequence[str]]],
+                               heads: dict[str, list[dict]]) -> dict[int, list[dict]]:
+    """Proper nouns from `names` explicitly written by viewers in this clip's chat/SCs (keeping sticker codes intact in
+    `rows`), matched against cues whose raw ASR readings contain a known 2-char mishearing prefix of that noun."""
+    if not rows:
+        return {}
+    chat_blob = "\n".join(text_overlap.key(str(r.get("text") or "")).casefold() for r in rows)
+    active_stds: set[str] = set()
+    for name, aliases in names:
+        for sp in (name, *aliases):
+            k = text_overlap.key(sp).casefold()
+            if len(k) >= 2 and text_overlap.stands(k, chat_blob):
+                active_stds.add(name)
+                break
+    if not active_stds:
+        return {}
+    found: dict[int, list[dict]] = {}
+    for cid, readings in readings_by_cue.items():
+        joined = " ".join(text_overlap.key(r) for r in readings if r)
+        if not joined:
+            continue
+        for head, targets in heads.items():
+            if head not in joined:
+                continue
+            for t in targets:
+                if t["standard"] in active_stds and t["standard"].casefold() not in joined.casefold():
+                    entry = {"standard": t["standard"], "heard_prefix": head, "known_mishearing": t["known_mishearing"]}
+                    if entry not in found.setdefault(cid, []):
+                        found[cid].append(entry)
+    return found
+
+
+_BRACKET_EMOTE = re.compile(r"\[[^\[\]]+\]")
+
+
+def shared_skeleton_slots(
+    by_cue_list: dict[int, list[str]],
+    cue_order: list[int],
+    rows: list[dict],
+    names: Sequence[tuple[str, Sequence[str]]],
+    *,
+    cues: Sequence[Mapping[str, object]] = (),
+) -> dict[int, list[dict]]:
+    from . import shared_skeleton
+    return shared_skeleton.shared_skeleton_slots(by_cue_list, cue_order, rows, names, cues=cues)
+
+
+def extra_echo_hints(
+    by_cue_list: dict[int, list[str]],
+    cue_order: list[int],
+    rows: list[dict],
+    names: Sequence[tuple[str, Sequence[str]]],
+    heads: dict[str, list[dict]],
+    *,
+    cues: Sequence[Mapping[str, object]] = (),
+) -> dict[int, dict[str, list[dict]]]:
+    """Per-cue restatement_echo, shared_skeleton, cross_lingual_near_names and chat_confirmed_noun_echo merged."""
+    from . import shared_skeleton
+    restate = restatement_echoes(by_cue_list, cue_order)
+    chat_echo = chat_confirmed_noun_echoes(by_cue_list, rows, names, heads)
+    skeletons = shared_skeleton.shared_skeleton_slots(by_cue_list, cue_order, rows, names, cues=cues)
+    chat_blob = text_overlap.key("\n".join(_BRACKET_EMOTE.sub("", str(r.get("text") or "")) for r in rows)).casefold()
+    active_all = {
+        name for name, aliases in names
+        if any(len(k := text_overlap.key(sp).casefold()) >= 2 and text_overlap.stands(k, chat_blob) for sp in (name, *aliases))
+    }
+    out: dict[int, dict[str, list[dict]]] = {}
+    for cid in cue_order:
+        d: dict[str, list[dict]] = {}
+        if cid in restate:
+            d["restatement_echo"] = restate[cid]
+        if cid in skeletons:
+            d["shared_skeleton"] = skeletons[cid]
+        xl = shared_skeleton.cross_lingual_matches(by_cue_list.get(cid, ()), names, active_names=active_all, slot_only=False)
+        if xl:
+            d["cross_lingual_near_names"] = xl[:3]
+        if cid in chat_echo:
+            d["chat_confirmed_noun_echo"] = chat_echo[cid]
+        if d:
+            out[cid] = d
+    return out

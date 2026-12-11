@@ -6,7 +6,7 @@ provider_failure re-exports the names for its existing importers.
 Also the one definition of a call outcome for the model-calling clients (cpa_text, listen_windows, pick_frame, agy_cli):
 `classify_failure` / `classify_text` give OK, STALL, QUOTA, BALANCE, UPSTREAM_BUSY, FILTERED or OTHER, and a refusal that
 will not lift at once (BALANCE, a definite QUOTA) is recorded as a channel WINDOW on disk (`open_window`) that every later
-call on the host reads (`window_until`) instead of asking again (2010-06-09 02:00: one hour, 444 repeats of a 403).  This
+call on the host reads (`window_until`) instead of asking again (02:00: one hour, 444 repeats of a 403).  This
 module imports only the standard library: the media-host tools upload it next to themselves."""
 from __future__ import annotations
 
@@ -110,11 +110,11 @@ def classify_provider_failure(text: str) -> str:
  quota signal must read as "wait for the window / rotate the key" rather
  than "the request itself is wrong", because the later 4xx in such a
  cascade is usually the fallback leg refusing what the exhausted primary
- would have served. That is exactly the 2009-12-24 shape (all ChatGPT
+ would have served. That is exactly the shape (all ChatGPT
  OAuth credentials ``usage_limit_reached`` → traffic falls through to the
  secondary leg → ``group_capability_unavailable`` 400).
 
- 2009-12-24 补测（free 直打 CPA）修正了那条级联里 400 的读法：
+ 补测（free 直打 CPA）修正了那条级联里 400 的读法：
  ``group_capability_unavailable`` **不是**次级 leg 的拒绝，而是上游 sudocode
  的分组路由抽签（公开规则裁定 #8：一组带 gpt-image 能力、一组带 gpt-5.6-sol
  能力）。同一个请求原样重发就可能落到对的分组：单次失败率 ~15–17%，与
@@ -141,7 +141,7 @@ def classify_provider_failure(text: str) -> str:
     return UNKNOWN
 
 
-# ----- one call outcome, one definition (2010-06-09) ---------------------------------------------------------------------
+# ----- one call outcome, one definition  ---------------------------------------------------------------------
 # The kind of a finished call, whatever client made it.  QUOTA ("quota", above) is the kind of a limit that lifts by itself;
 # BALANCE is an account that refuses (spent balance or spend limit, no permission): asking again cannot help until it is
 # put right or its window ends.  STALL is no answer within the bounded time, UPSTREAM_BUSY a gateway or upstream that
@@ -364,7 +364,7 @@ def channel_window(route: str, model: str) -> dict[str, object] | None:
     return window_until(channel_key(route, model))
 
 
-# ----- adaptive backoff memory (2010-06-09) -------------------------------------------------------------------------------------
+# ----- adaptive backoff memory  -------------------------------------------------------------------------------------
 # What a window needs besides its end: how many failures since the last success and how long the next quiet interval is.  One
 # file per key in `root`, read-modify-written under flock, so every thread and process of the host shares one memory (a limit
 # that each call counted for itself reset with every call).  The interval starts at `base`, doubles when a failure arrives
@@ -437,7 +437,7 @@ def probe_claim(root: Path, key: str, *, now: float | None = None, lease: float 
         return True
 
 
-# ----- the one order of a call's channels (2010-06-09, REQUIREMENTS §8 and §12) -------------------------------------------------
+# ----- the one order of a call's channels (REQUIREMENTS §8 and §12) -------------------------------------------------
 # Antigravity (the subscription) first, CPA after it with the SAME model; a model that is down on both is replaced by its
 # same-price or cheaper fallback model, which again asks Antigravity first.  Four clients used to write this order each in
 # its own way (adapters' remote shell, listen_windows, pick_frame, cover_vision); they all call these four functions now, and

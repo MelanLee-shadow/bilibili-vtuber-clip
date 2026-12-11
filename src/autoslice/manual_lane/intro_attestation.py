@@ -139,11 +139,28 @@ def online_intro(manuscript: str) -> str | None:
     except (OSError, ValueError) as exc:
         raise IntroNotAttested(f"「{manuscript}」的登记读不通：{type(exc).__name__}: {exc}") from exc
     try:
-        intro = attested(*online_manifest(binding))
+        manifest_binding, manifest = online_manifest(binding)
+        intro = attested(manifest_binding, manifest)
     except IntroNotAttested as exc:
         raise IntroNotAttested(f"「{manuscript}」{exc}") from exc
     if intro is None:
-        raise IntroNotAttested(f"「{manuscript}」线上那版的上传清单没有片头记录（package_attestation.intro 缺，也没有补记）：不按稿件 id 猜")
+        from . import intro_online_match
+
+        try:
+            intro = dict(
+                intro_online_match.attest_from_online_video(
+                    manuscript,
+                    manifest_binding,
+                    schema_version=SCHEMA,
+                    sidecar_file=sidecar_path(manifest_binding["sha256"]),
+                )
+            )
+        except OSError as exc:
+            raise IntroNotAttested(f"「{manuscript}」写线上片头补记失败：{type(exc).__name__}: {exc}") from exc
+        except Exception as exc:  # noqa: BLE001 - fail closed on any missing bvid / network / decode / non-unique match
+            raise IntroNotAttested(
+                f"「{manuscript}」线上那版的上传清单没有片头记录（package_attestation.intro 缺，也没有补记；{exc}）：不按稿件 id 猜"
+            ) from exc
     return intro["intro_id"]
 
 

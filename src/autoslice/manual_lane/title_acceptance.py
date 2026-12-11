@@ -231,7 +231,7 @@ def writing_required(quality: Sequence[object]) -> bool:
 def stale(clip_dir: Path, current: Sequence[Mapping[str, object]]) -> dict[str, object] | None:
     """The receipt, when its judges read other files than `current` (the skill and its two judge prompts as they are
     now: title_authority.judge_authorities); None when it was judged by the current skill, is UNJUDGED, or
-    there is no readable receipt (problem() reports that).  Owner 2010-05-26 (U471): a title goes out only if it follows
+    there is no readable receipt (problem() reports that).  Owner (U471): a title goes out only if it follows
     the skill — the skill as it is when the title goes out, not the one it was judged by before the skill changed
     (316670 and 673640, redone from step 9 after skill 230a913, still carried titles judged by the version before)."""
     try:

@@ -1,6 +1,6 @@
 """Step 8 writes the uploader's own description (src/autoslice/upload_description.description_for_title), byte for byte.
 
-The FMR A9 check recomputes that same function, and the uploaded v3 manifests of clip-2/4/6 (live-20100411-pilot) carry
+The FMR A9 check recomputes that same function, and the uploaded v3 manifests of clip-2/4/6 (live-20261030-pilot) carry
 exactly its output.  A partner the reviewed registry does not know makes the uploader refuse the title, so step 8 must
 stop there instead of writing a description that differs from what the uploader would verify."""
 
@@ -71,7 +71,7 @@ class _Recorder:
         self.calls.append(args)
         if args[0] == "init":   # the real init creates the package directory the step then reads
             root = pathlib.Path(args[args.index("--out-root") + 1])
-            pkg = root / "out" / "2010-04-05" / "fm-20100405-clip"
+            pkg = root / "out" / "2026-10-24" / "fm-20261024-clip"
             pkg.mkdir(parents=True, exist_ok=True)
             (pkg / "findings.md").write_text("F", encoding="utf-8")
         fmr_check_wrote(args)

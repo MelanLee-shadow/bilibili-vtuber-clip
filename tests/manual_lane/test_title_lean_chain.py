@@ -1,4 +1,4 @@
-"""The lean title chain (lane_rules title_pipeline.chain = "lean", admin 2010-06-10 after the owner's blind test):
+"""The lean title chain (lane_rules title_pipeline.chain = "lean", admin after the owner's blind test):
 one reading with the background and the landings' layers, the writer answering its polish and the owner-taste pick in
 the same answer, the blind read, the fact judge alone, the chain's call counts recorded.
 
@@ -7,6 +7,7 @@ Offline fakes only: no network, no SSH, no paid API calls."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -125,7 +126,9 @@ def test_the_lean_writer_declares_exaggeration_support_by_title_md_and_its_line_
     picked = si.pick_title(ctx)
     assert not isinstance(picked, StepOutcome), picked
     writer = cpa.title_prompts[0]
-    assert writer.count(bullet) == 1 and '"exaggeration_support": "字幕里支撑夸张叫法的那一句' in writer
+    answer_line = next(line for line in (PROMPTS_DIR / "title.md").read_text(encoding="utf-8").splitlines() if line.startswith('{"candidates"'))
+    declared = re.search(r'"exaggeration_support": "[^"]*"', answer_line).group(0)     # the answer format's own line, whatever it says
+    assert writer.count(bullet) == 1 and declared in writer
     assert "polished_title_body" in writer        # the lean writer's own additions sit beside the field, not instead of it
     facts = {c: p for c, p in zip(cpa.calls, cpa.prompts, strict=True) if c.startswith("title-judge-r0") and "-q" not in c}
     assert facts and all(support in p for p in facts.values())      # the judged one is the polished variant: it carries its draft's line

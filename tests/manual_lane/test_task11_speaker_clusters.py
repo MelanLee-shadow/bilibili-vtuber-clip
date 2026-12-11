@@ -223,7 +223,7 @@ def _trio_case(tmp_path, participants, mai_segs, rows):
 
 
 def test_with_more_than_two_people_a_mai_cluster_does_not_tie_the_hosts_lines_away(tmp_path):
-    """2010-05-26, 850930 (李豆沙×礼墨Sumi×安晚awa): v8 heard the host on 6 lines (up to 0.99), but MAI named its
+    """, 850930 (李豆沙×礼墨Sumi×安晚awa): v8 heard the host on 6 lines (up to 0.99), but MAI named its
     clusters by the v8 label of most of their time; the host is the minority of every mixed cluster, so every cluster
     was the guest, each of her lines split v8 against MAI -- a tie -- and the reading, unable to tell, made it the
     guest: the clip had no line of hers.  Replayed on 维护者's 11-23 trio labels: v8 alone 18 of 173 wrong, with the
@@ -243,7 +243,7 @@ def test_with_more_than_two_people_a_mai_cluster_does_not_tie_the_hosts_lines_aw
 
 
 def test_an_unnamed_guest_or_a_recorded_speaker_count_is_a_person_for_the_three_person_rule(tmp_path):
-    """Review of the fix (2010-05-26): "more than two" counted only named participants, while the thresholds and the
+    """Review of the fix : "more than two" counted only named participants, while the thresholds and the
     review count participant groups (speaker_v8.people) -- a trio with an unnamed 连线, or a session recording
     speaker_count 3, kept MAI voting and tied the host's line away again."""
     rows = [{"start_ms": 0, "end_ms": 2000, "speaker": sv.HOST, "conf": 0.95, "units": 1},

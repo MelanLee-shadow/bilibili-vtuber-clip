@@ -7,7 +7,7 @@ the chat as selection does: `items` turns the file's typed comments into the sam
 `burst_hint_lines` over the clip.  `rows` is the one read of the file: the spelling pool (`texts`) and the clock-ordered
 comments (`timed`) are built on it.
 
-The chat is a signal of what viewers found worth saying at that second (owner 2010-05-27: densest chat is a probable
+The chat is a signal of what viewers found worth saying at that second (owner densest chat is a probable
 highlight, neither sufficient nor necessary), not a source of words: a title or cover quotes the final subtitles only,
 and a chat line used anywhere says it is the chat's (`READING_HEAD`)."""
 

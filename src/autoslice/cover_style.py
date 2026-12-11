@@ -1,6 +1,6 @@
 """Production rendering port of lidousha-title-cover/scripts/render_cover.py.
 
-Editorial authority remains the shared skill (2010-03-29). This port adds
+Editorial authority remains the shared skill . This port adds
 strict numeric validation and replayable full-alpha layers for package audit.
 Source SHA256: 207cace8728113166e3c7c0a4aca1215e330e8a325ae1d45c4d14c09ec0cce2b
 """

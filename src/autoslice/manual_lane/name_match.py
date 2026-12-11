@@ -63,7 +63,7 @@ _MARKS = re.compile(r"[《》〈〉「」『』“”‘’\"']")      # marks t
 _LATIN = re.compile(r"[A-Za-z][A-Za-z0-9]*")
 # initials and finals that ASR and speech blur: zh/z, ch/c, sh/s, n/l; in/ing, en/eng
 _INITIALS = (("zh", "z"), ("ch", "c"), ("sh", "s"), ("n", "l"))
-# ü and i one blurred sound after l/n (lü/li, nü/ni; 0_290910: 小绿 for 小李, noun measurement 2010-06-10), as n/l is
+# ü and i one blurred sound after l/n (lü/li, nü/ni; 0_290910: 小绿 for 小李, noun measurement), as n/l is
 _FINALS = (("ing", "in"), ("eng", "en"), ("ve", "ie"), ("v", "i"))
 # high-frequency function and basic characters (playbook_evidence reads this set: one definition)
 COMMON_CHARS = frozenset(
@@ -660,6 +660,22 @@ def unknown_line(texts: Iterable[str], participants: Iterable[Sequence[str]], so
              for r in extra if str(r.get("spelling")) not in seen]
     return ("未定专名（字母写法在名字表、弹幕和选题钩子里都没有，e05 §5.4；只记录）："
             + ("、".join(f"{r['spelling']}×{r['count']}" for r in rows) if rows else "无"))
+
+
+def spoken_syllables_of_surface(surface: str) -> tuple[str, ...] | None:
+    from . import shared_skeleton
+    return shared_skeleton.spoken_syllables_of_surface(surface)
+
+
+def cross_lingual_matches(
+    texts: Sequence[str],
+    names: Sequence[tuple[str, Sequence[str]]] = (),
+    *,
+    active_names: frozenset[str] | set[str] = frozenset(),
+    slot_only: bool = False,
+) -> list[dict[str, object]]:
+    from . import shared_skeleton
+    return shared_skeleton.cross_lingual_matches(texts, names, active_names=active_names, slot_only=slot_only)
 
 
 def detection_reasons(text: str, names: Sequence[tuple[str, tuple[str, ...]]], cfg: DetectionRules) -> list[str]:

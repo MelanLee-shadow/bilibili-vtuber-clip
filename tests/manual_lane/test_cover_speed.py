@@ -1,4 +1,4 @@
-"""The cover renderer draws the same covers in less time: what the lane's side of it must keep true (cover-speed-20100611).
+"""The cover renderer draws the same covers in less time: what the lane's side of it must keep true (cover-speed-20261207).
 
 The renderer (the title-cover skill's render_cover.py) owns the one separable max filter (`max_filter`, the same bytes as PIL's
 MaxFilter, proved in agent-toolkit tests/test_cover_speed.py).  The media host's `face_safe_order` outlines a figure the way the

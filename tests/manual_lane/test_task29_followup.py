@@ -31,7 +31,7 @@ def test_the_default_ladder_and_whole_clip_witnesses_are_those_of_ed5428bb1(monk
 
 
 def test_with_engine_clusters_a_v8_mid_band_cue_casts_no_vote():
-    # speaker-votes 2010-06-10 (supersedes ruling 1 on the mid band): v8 in its two-person mid band is a coin toss by
+    # speaker-votes (supersedes ruling 1 on the mid band): v8 in its two-person mid band is a coin toss by
     # its own account, so beside a cluster label it is no vote: MOSS host + MAI guest is a tie the reading decides
     clustered = {"speaker": sv.HOST, "label_from": "moss", "v8_speaker": sv.HOST,
                  "clusters": {"moss": sv.HOST, "mai": sv.GUEST_LABEL}, "v8_mid": "tie", "speaker_confidence": "低"}

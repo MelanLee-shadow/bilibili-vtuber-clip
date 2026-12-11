@@ -267,7 +267,7 @@ class LlmConfig:
     temperature: float = 0.2
     max_tokens: int = 1024
     timeout_seconds: float = 60.0
-    # direct transport routing (2009-11-11): gpt-5.x are native Responses-API
+    # direct transport routing : gpt-5.x are native Responses-API
     # reasoning models — requesting them on /chat/completions MISROUTES on the
     # CPA proxy (503 auth_unavailable).  "chat" keeps the legacy behaviour.
     api_mode: str = "chat"  # "chat" | "responses"

@@ -1,4 +1,4 @@
-"""Speaker votes (2010-06-10, the 426670 single-person clip): beside the cluster label the other routes vote, and v8
+"""Speaker votes (the 426670 single-person clip): beside the cluster label the other routes vote, and v8
 inside its two-person mid band casts no vote (by its own note it is a coin toss).  The label route (MOSS) that v8
 (outside the mid band) and MAI both oppose does not keep the label: replayed on 维护者's labelled sentences the two
 routes were right on 58 of those 66 and MOSS on 8 (effect.md), so the label is theirs without a CPA reading.  The CPA

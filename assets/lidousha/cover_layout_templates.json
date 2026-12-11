@@ -8,11 +8,11 @@
   "route_run_max": 2,
   "route_run_max_source": "After two consecutive covers using one route, prefer another eligible route. A repeat alone never calls for image generation.",
   "punch_floor_px": 140,
-  "punch_floor_px_source": "Same number as assets/manual_lane/lane_rules.json cover.punch_floor_px (lowered from 200px to 140px per 2010-06-03 spec to unlock side columns and 3-person collab templates for 7-9 char punchlines while keeping text clear and off faces). A template whose punchline stays under it is passed over, not made with smaller words; only when no template reaches it is the largest one taken. The hard floor of 120px stays the renderer's.",
+  "punch_floor_px_source": "Same number as assets/manual_lane/lane_rules.json cover.punch_floor_px (lowered from 200px to 140px per 2026-12-01 spec to unlock side columns and 3-person collab templates for 7-9 char punchlines while keeping text clear and off faces). A template whose punchline stays under it is passed over, not made with smaller words; only when no template reaches it is the largest one taken. The hard floor of 120px stays the renderer's.",
   "short_punch_chars_people_min": 3,
   "short_punch_chars": 6,
   "short_punch_chars_source": "Three-person covers use the same bounded text feedback when a chosen composition cannot fit; 140px is preferred and 120px remains the hard minimum.",
-  "rank_source": "A template's optional rank (default 0) orders the compositions that may be tried: every applicable rank-0 composition comes before a rank-1 one, and so on; within a rank the least recently used family comes first. U608 行政 2010-06-07: the split screen (big official art, everyone the same size) goes before the official bodies beside the live frame (two guests stand smaller than the host), and both before the round portraits over the game screen, whose faces fall under the 25 % line (1627860, 397290: 「人物不再是画面主体」).",
+  "rank_source": "A template's optional rank (default 0) orders the compositions that may be tried: every applicable rank-0 composition comes before a rank-1 one, and so on; within a rank the least recently used family comes first. U608 行政 2026-12-03: the split screen (big official art, everyone the same size) goes before the official bodies beside the live frame (two guests stand smaller than the host), and both before the round portraits over the game screen, whose faces fall under the 25 % line (1627860, 397290: 「人物不再是画面主体」).",
   "templates": [
     {
       "template_id": "column-left",
@@ -136,7 +136,7 @@
           "together"
         ]
       },
-      "basis": "The approved batch's composition (lane_rules cover.face_target_frac 0.43): two lines above the face, the face below them. It was every cover until 2010-05-27 (18 of the 20 covers before it).",
+      "basis": "The approved batch's composition (lane_rules cover.face_target_frac 0.43): two lines above the face, the face below them. It was every cover until 2026-11-25 (18 of the 20 covers before it).",
       "family": "top-lines"
     },
     {
@@ -242,7 +242,7 @@
           "panels"
         ]
       },
-      "basis": "Owner's blind rating 2010-06-02: every split-screen collaboration cover we had (1627860, 397290, 1493180, 1254550, 1696920) got a good composition; U608 行政 2010-06-07 restores it ahead of the round portraits (REQUIREMENTS §6: 「人物占主体」「联动带上嘉宾，同等地位同大」). One panel per person, equal faces at or above the 25 % line; a guest stands on the clip's own frame, blurred (no gradient ground). Each line over its speaker."
+      "basis": "Owner's blind rating 2026-11-30: every split-screen collaboration cover we had (1627860, 397290, 1493180, 1254550, 1696920) got a good composition; U608 行政 2026-12-03 restores it ahead of the round portraits (REQUIREMENTS §6: 「人物占主体」「联动带上嘉宾，同等地位同大」). One panel per person, equal faces at or above the 25 % line; a guest stands on the clip's own frame, blurred (no gradient ground). Each line over its speaker."
     },
     {
       "template_id": "panels-bottom",
@@ -282,7 +282,7 @@
         "lines": 2,
         "max_punch_chars": 7
       },
-      "basis": "The same split screen, line 1 above the faces and the punchline under the chests (397290's and 1696920's covers of 2010-05-24/24)."
+      "basis": "The same split screen, line 1 above the faces and the punchline under the chests (397290's and 1696920's covers of 2026-11-23/24)."
     },
     {
       "template_id": "collab-portraits",

@@ -21,7 +21,7 @@ posts is kept on a quote from a post that holds such a tie.  The live room's tit
 day too (11-23 「？！女大矿工？！」, in the recorder's header of the clip's chat file, `room_title`): it is shown beside
 her dynamics and its words count as hers around the day.
 
-That one judgement is not the only way onto the day's list (2010-05-26: 安晚awa sat in 礼墨Sumi's room and spoke through
+That one judgement is not the only way onto the day's list (安晚awa sat in 礼墨Sumi's room and spoke through
 her stream; the room title, the dynamics and the chat lines by name did not say so, the judge answered 礼墨Sumi alone, the
 day's file was kept as asked, and the eight clips with guests were titled 【李豆沙×礼墨Sumi】 with her lines nobody's).  The lane had
 measured her presence three other ways by then, and each clip in which someone else is heard now adds what it holds of
@@ -100,9 +100,9 @@ def streamers(ctx: Ctx) -> dict[str, list[str]]:
         registry = set(load_related_streamers())
     except Exception as exc:  # noqa: BLE001 - without it a guest's formal spelling (the title prefix) silently changes
         raise InputUnreadable("联动主播登记（嘉宾正式名）", exc) from exc
-    # accepted persons only, detection_name=false ones too: that flag keeps a short name out of subtitle name detection,
-    # and the chat writing 安晚 or 礼墨 is valid evidence; candidate persons and candidate aliases never name streamers
-    accepted = {nid: n for nid, n in graph.nodes.items() if n.kind == "person" and n.status == "accepted"}
+    # accepted persons only, detection_name=false ones too (chat writing 安晚 or 礼墨 is evidence); never a candidate or a shared nickname
+    shared = graph.shared_nicknames()
+    accepted = {nid: n for nid, n in graph.nodes.items() if n.kind == "person" and n.status == "accepted" and nid not in shared}
     groups = [members for group in graph.alias_groups()
               if (members := [accepted[nid] for nid in group if nid in accepted])]
     alias_from = {e.from_id for e in graph.edges if e.type == "alias_of" and e.status == "accepted"}
@@ -379,8 +379,8 @@ def peer_titles(clip_dir: Path, known: Mapping[str, Sequence[str]]) -> dict[str,
     """{bvid: {"title", "names"}} for the other uploaders' videos step 0 confirmed as this session's
     (external_duplicate_check.same_session: the title or description carries the day) whose title has a 【】 that
     names the host and, in the same 【】, known people: a clipper's own list of who is in the clip (11-24
-    「玩的有点大的联盟三人【礼墨&安晚&李豆沙】」; a name outside the 【】 is only talked about, 11-23 「【礼墨×李豆沙×安晚】
-    今晚联动怎么有夜町nightin啊」)."""
+    「玩的有点大的女大组三人【礼墨&安晚&李豆沙】」; a name outside the 【】 is only talked about, 11-23 「【礼墨×李豆沙×安晚】
+    今晚联动怎么有南町nightin啊」)."""
     videos = peer_clips.videos(clip_dir)
     if not videos:
         return {}

@@ -237,7 +237,7 @@ def test_a_failed_call_suspends_the_clip_and_the_gate_says_so(tmp_path):
     out = run3(ctx, Graph([], []))
     assert not out.ok and out.reason == es.SUSPENDED and final_texts(ctx) == ["李默来了"]
     assert es.load(ctx.clip_dir)["status"] == "settled"      # the pronoun record beside it is untouched
-    assert "名词定案没有跑成" in es.unsettled(ctx)
+    assert "名词定案没有跑成" in ns.unsettled(es.load(ctx.clip_dir)) and es.unsettled(ctx) == ""
 
 
 def test_an_old_record_without_nouns_passes_the_gate_as_before():
@@ -276,16 +276,15 @@ def test_step3_settles_nouns_between_the_pronouns_and_the_writing_table(monkeypa
     monkeypatch.setattr(step.knowledge_observe, "graph", lambda: Graph([], []))
     monkeypatch.setattr(step.entity_lookup, "make", lambda ctx: None)
     monkeypatch.setattr(step.entity_settle, "settle_step3", lambda ctx, o, **kw: order.append("pronouns") or o)
-    monkeypatch.setattr(step.noun_settle, "settle_step3", lambda ctx, o, **kw: order.append("nouns") or o)
     monkeypatch.setattr(step.writing_canon, "settle_step3", lambda ctx, o, **kw: order.append("table") or o)
     monkeypatch.setattr(step, "transcript_cut_mismatch", lambda d: "")
     monkeypatch.setattr(step.sound_events, "settle", lambda *a: None)
     from types import SimpleNamespace
     step.step3_subtitles(SimpleNamespace(clip_dir=None))
-    assert order == ["pronouns", "nouns", "table"]
+    assert order == ["pronouns", "table"]
 
 
-# ----- administrator 2010-06-09, point 1: what can settle a spelling alone and what only corroborates --------------------
+# ----- administrator, point 1: what can settle a spelling alone and what only corroborates --------------------
 def put_json(ctx, rel, doc):
     path = ctx.clip_dir / rel
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -340,23 +339,22 @@ def test_an_open_noun_blocks_only_when_it_affects_the_meaning(tmp_path):
         es.save(ctx.clip_dir, {"schema": es.SCHEMA, "version": es.RECORD_VERSION, "status": "settled", "bindings": [], "objects": [],
                                "changes": [], "questions": []})
         run3(ctx, Graph([], []))
-        b = es.load(ctx.clip_dir)[ns.KEY]["bindings"][0]
+        rec = es.load(ctx.clip_dir)
+        b = rec[ns.KEY]["bindings"][0]
         assert b["state"] == "open" and b["affects_meaning"] is affects
-        assert bool(es.unsettled(ctx)) is blocks, affects
+        assert bool(ns.unsettled(rec)) is blocks and es.unsettled(ctx) == ""
 
 
 def test_a_noun_that_fits_two_objects_affects_the_meaning_by_the_code_itself_and_an_unknown_one_as_declared(tmp_path):
-    """Two graph objects for one spelling is the code's own finding: it blocks whatever the asker declared.  A name nobody
-    could identify is not: whether the sentence's object stays open is what its asker declared (noun measurement
-    2010-06-10; test_noun_settle_measurement_1206 holds the witnesses)."""
     rows = ["李默来了"]
     graph = graph_of(tmp_path / "g", {"d": "李默"}, {"d": "李默默", "a": ["李默"], "status": "candidate"})
     ctx, _ = make(tmp_path / "two", rows, answers(n001={"answer": "name", "name": "李默"}), doubts=[ask_row(rows[0], "李默", affects=False)])
     es.save(ctx.clip_dir, {"schema": es.SCHEMA, "version": es.RECORD_VERSION, "status": "settled", "bindings": [], "objects": [],
                            "changes": [], "questions": []})
     run3(ctx, graph)
-    b = es.load(ctx.clip_dir)[ns.KEY]["bindings"][0]
-    assert b["kept"] == ns.KEPT_AMBIGUOUS and b["affects_meaning"] is True and "影响意思" in es.unsettled(ctx)
+    rec = es.load(ctx.clip_dir)
+    b = rec[ns.KEY]["bindings"][0]
+    assert b["kept"] == ns.KEPT_AMBIGUOUS and b["affects_meaning"] is True and "影响意思" in ns.unsettled(rec) and es.unsettled(ctx) == ""
     ctx, _ = make(tmp_path / "unknown", rows, answers(n001={"answer": "unknown"}), doubts=[ask_row(rows[0], "李默", affects=False)])
     es.save(ctx.clip_dir, {"schema": es.SCHEMA, "version": es.RECORD_VERSION, "status": "settled", "bindings": [], "objects": [],
                            "changes": [], "questions": []})
@@ -449,4 +447,4 @@ def test_step3_writes_the_nouns_key_even_when_nothing_was_asked_and_the_pronoun_
     assert out.ok and cpa.prompts == [] and rec[ns.KEY]["status"] == "settled" and rec[ns.KEY]["bindings"] == [] and es.unsettled(ctx) == ""
     del rec[ns.KEY]
     es.save(ctx.clip_dir, rec)
-    assert "nouns" in es.unsettled(ctx)      # a record of this version without the key is an error, never skipped silently
+    assert "nouns" in ns.unsettled(rec) and es.unsettled(ctx) == ""

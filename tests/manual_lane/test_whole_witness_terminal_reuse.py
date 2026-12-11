@@ -144,7 +144,7 @@ def test_changed_audio_does_not_reuse_unavailable_result(tmp_path, transport):
 
 
 def test_mai_reply_with_unusable_word_times_still_gives_its_phrases_from_the_one_call(tmp_path, transport):
-    # measured 2010-05-10: one training clip in twelve lost MAI altogether because two word times overlapped
+    # measured one training clip in twelve lost MAI altogether because two word times overlapped
     reply, calls = transport
     reply["payload"] = mai_payload(bad_words=True)
     audio = tmp_path / "audio.mp3"

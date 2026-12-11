@@ -1,11 +1,11 @@
-"""How many broadcasts in a row went online with nothing to change: what earns unattended upload (owner 2010-05-24, U452).
+"""How many broadcasts in a row went online with nothing to change: what earns unattended upload (owner, U452).
 
-the channel's request.
+连续 10 场直播的人工复看都没有要改的，就可以撤掉人工复看、直接自动上传.
 
 - The account is the channel's `review_findings.jsonl` (one row per change a clip needed after the lane had passed it):
   changed before upload by whoever looked at it, or after it was public by anyone who found it.  A row also says why the
   lane let it through and what check it became (`landed`); a row whose check is not made yet is `status: open`.
-- A row is `landed` only when it shows the repair covers the class, not the one clip (admin U453, 2010-05-24): `class`
+- A row is `landed` only when it shows the repair covers the class, not the one clip (admin U453,): `class`
   (the relation that failed, over which members), `generator` (the step, rule or data that produces them and was
   changed), `unseen_members` (two or more members not used to design the repair, at least one entering at the ordinary
   upstream input, each with its result), `guard` (the test that fails on the old generator and passes on the new) and
@@ -34,7 +34,7 @@ from typing import Any
 LEDGER = "review_findings.jsonl"
 STREAK_FILE = "review_streak.json"
 SCHEMA = "manual-lane.review-streak.v1"
-COUNT_FROM = "2010-05-15"
+COUNT_FROM = "2026-11-15"
 TARGET = 10
 FOUND = ("before_upload", "after_publish")
 STATUS = ("landed", "open", "withdrawn")

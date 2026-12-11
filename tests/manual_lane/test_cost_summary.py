@@ -10,8 +10,8 @@ from fakes import FakeCpa, FakeRemote, make_ctx
 from src.autoslice.manual_lane import auto_run, cost_summary as cost
 from src.autoslice.manual_lane.runner import Step, StepOutcome, run_clip, write_process
 
-SUB = "2010-06-04"
-PAID = "2010-06-09"
+SUB = "2026-12-02"
+PAID = "2026-12-05"
 
 
 def write(path, value):
@@ -60,7 +60,7 @@ def test_dec2_clip_snapshot_and_cross_source_dedup(tmp_path):
     old = sol("older-title", 12, model="gpt-6.1-sol", purpose="title")
     unknown = {"call_id": "image-edit", "model": "image-new", "usage": {"input_tokens": 3, "output_tokens": 5}}
     state = {"schema": "manual-lane-clip.v2", "clip": {"cid": "sample"}, "released": [], "reviewer_labels": {},
-             "created_at": SUB, "updated_at": "2010-06-12", "steps": {"subtitles": step([
+             "created_at": SUB, "updated_at": "2026-12-08", "steps": {"subtitles": step([
                  text, text, {**text, "call_id": "cached2", "cached": True}, vision,
                  {"call_id": "hear1", "receipt": "/old/root/listen/receipts/" + name}], SUB + "T08:30:00Z"),
                  "speaker": step([local], SUB), "review": step([review], SUB)},
@@ -96,7 +96,7 @@ def test_native_gemini_tiers_pricing_and_utc(tmp_path):
     for name, tier in (("p", "relay"), ("f", "free"), ("u", "UNKNOWN"), ("d", "paid_backup")):
         row = {"transport": "cpa_gemini_native", "wire_model": "gemini-4-neon", "request_id": name,
                "purpose": "audio", "status": "RESPONDED", "key_tier": tier, "usage": usage,
-               "recorded_at": "2010-06-08T20:30:00-05:00"}
+               "recorded_at": "2026-12-04T20:30:00-05:00"}
         write(tmp_path / "listen/receipts" / (name + ".json"), row)
     calls = cost.summarize_clip({}, tmp_path)
     assert len(calls) == 4
@@ -128,7 +128,7 @@ def test_attempt_identities_partial_trace_and_unknown_usage(tmp_path):
     calls = cost.summarize_clip(state, tmp_path)
     assert len(calls) == 5
     assert sorted(c.tokens.input for c in calls if c.tokens.input is not None) == [10, 11, 200, 200]
-    assert next(c for c in calls if c.tokens.input == 11).channel == "cpa_sol_paid"
+    assert next(c for c in calls if c.tokens.input == 11).channel == "cpa_sol_moeai"
     assert next(c for c in calls if c.tokens.input is None).cost_usd is None
 
 
@@ -218,7 +218,7 @@ def test_daily_line_failure_never_stops_a_clip(tmp_path, monkeypatch, caplog):
 
 def test_daily_line_sums_by_utc_day_across_clips_and_respects_the_subscription_cutoff(tmp_path, monkeypatch):
     state_file(tmp_path, "a", [sol("same", 17_280_000)], PAID)      # moeai enterprise CNY 8.64 = USD 1.20
-    state_file(tmp_path, "b", [sol("same", 11_664_000, recorded_at="2010-06-08T20:30:00-05:00"),
+    state_file(tmp_path, "b", [sol("same", 11_664_000, recorded_at="2026-12-04T20:30:00-05:00"),
                                sol("past", 9_000_000, at=SUB)], SUB)
     unknown = {"model": "gemini-4-hydrogen", "transport": "cpa_gemini_native",
                "usage": {"input_tokens": 4_000_000, "output_tokens": 0}}
@@ -228,7 +228,7 @@ def test_daily_line_sums_by_utc_day_across_clips_and_respects_the_subscription_c
     assert "付费合计 ¥0.00" in cost.daily_paid_line(tmp_path, today_utc=PAID)
     monkeypatch.delenv("MANUAL_LANE_SOL_PAID_AFTER")
     assert "付费合计 ¥14.472" in cost.daily_paid_line(tmp_path, today_utc=PAID)
-    tomorrow = "2010-06-10"
+    tomorrow = "2026-12-06"
     assert "付费合计 ¥0.00" in cost.daily_paid_line(tmp_path, today_utc=tomorrow)
     write(tmp_path / "clips/b/listen/receipts/paid.json",
           {**unknown, "usage": {"input_tokens": 20_000_000, "output_tokens": 0},   # relay Hydrogen CNY 15 = USD 2.083333
@@ -238,7 +238,7 @@ def test_daily_line_sums_by_utc_day_across_clips_and_respects_the_subscription_c
 
 
 def test_cutoff_is_strict_and_undated_records_do_not_acquire_the_scan_date(tmp_path):
-    for when in (SUB, "2010-06-08"):
+    for when in (SUB, "2026-12-04"):
         state_file(tmp_path, "s", [sol("s", 2_000_000)], when)
         assert "付费合计 ¥0.00" in cost.daily_paid_line(tmp_path, today_utc=when)
     write(tmp_path / "state/archive.json", {"updated_at": PAID, "retitle_attempts": [
@@ -264,13 +264,13 @@ def test_retained_billing_amount_and_invalid_sol_cache_counter(tmp_path):
 
 def test_existing_pre_cutoff_receipts_are_summed_by_utc_day_without_tier(tmp_path):
     # Records already on disk, including an older receipt without a route tag.
-    when = "2010-06-03T19:15:00-05:00"
+    when = "2026-12-01T19:15:00-05:00"
     paid = sol("charged", 100_000, cost_usd="1.50", request_id="existing", recorded_at=when)
     state_file(tmp_path, "a-estimate", [sol("copy", 100_000, billing_tier="moeai", request_id="existing")], SUB)
     state_file(tmp_path, "b-receipts", [paid, sol("new", 7_344_000, billing_tier="moeai"),
                                        sol("unattributed", 10_000_000),
                                        sol("subscription", 10_000_000, billing_tier="subscription")], SUB)
-    assert "付费合计 ¥0.00" in cost.daily_paid_line(tmp_path, today_utc="2010-06-03")
+    assert "付费合计 ¥0.00" in cost.daily_paid_line(tmp_path, today_utc="2026-12-01")
     line = cost.daily_paid_line(tmp_path, today_utc=SUB)
     assert "付费合计 ¥14.472" in line and "回执实付 ¥10.80，付费估算 ¥3.672，现金未知 1 次" in line
 
@@ -304,11 +304,14 @@ def text(model, **fields):
     (text("gpt-6.2-sol", billing_tier="subscription"), "cpa_gpt_sub", "zero", "0"),
     (native("gemini-4-neon", key_tier="free"), "cpa_gemini_free", "zero", "0"),
     ({**text("gemini-4-neon-low"), "transport": "agy_cli", "agy_model": "gemini-4-neon-low"}, "agy", "zero", "0"),
-    # moeai: pool recorded, or unrecorded and then the dearer enterprise pool
+    # historical moeai (..07) and current sudocode (+ U738: Codex-Plus active on CPA, Codex-Pro 0.4x)
     (text("gpt-6.2-sol", billing_tier="moeai_plus"), "cpa_sol_plus", "estimated", "0.224"),
-    (text("gpt-6.2-sol", billing_tier="moeai_enterprise"), "cpa_sol_paid", "estimated", "0.56"),
-    (text("gpt-6.2-sol", billing_tier="moeai"), "cpa_sol_paid", "estimated", "0.56"),
-    (text("gpt-6.2-sol"), "cpa_sol_paid", "estimated", "0.56"),
+    (text("gpt-6.2-sol", billing_tier="moeai_enterprise"), "cpa_sol_moeai", "estimated", "0.56"),
+    (text("gpt-6.2-sol", billing_tier="moeai"), "cpa_sol_moeai", "estimated", "0.56"),
+    (text("gpt-6.2-sol"), "cpa_sol_moeai", "estimated", "0.56"),
+    (text("gpt-6.2-sol", recorded_at="2026-12-08"), "cpa_sol_paid", "estimated", "0.448"),
+    (text("gpt-6.2-sol", billing_tier="sudocode_plus"), "cpa_sol_paid", "estimated", "0.448"),
+    (text("gpt-6.2-sol", billing_tier="sudocode_pro"), "cpa_sol_sudocode_pro", "estimated", "0.896"),
     # an official key is the USD list price (Sol 2 / 0.10 / 10) at 7.2: cached input has its own price
     (text("gpt-6.2-sol", billing_tier="paid"), "cpa_sol_paid_key", "estimated", "16.128"),
     # Gemini relay pool: Hydrogen 0.75 / 0.0375 / 3.75, Neon 1.5 / 0.075 / 7.5; thinking tokens are output
@@ -316,7 +319,7 @@ def text(model, **fields):
     (native("gemini-4-neon", key_tier="relay"), "cpa_gemini_relay", "estimated", "1.68"),
     (native("gemini-4-neon", key_tier="paid_backup"), "cpa_gemini_paid_key", "estimated", "32.4"),
     # a recorded receipt amount is evidence (USD x 7.2)
-    (text("gpt-6.2-sol", billing_tier="moeai", cost_usd="0.5"), "cpa_sol_paid", "recorded", "3.6"),
+    (text("gpt-6.2-sol", billing_tier="moeai", cost_usd="0.5"), "cpa_sol_moeai", "recorded", "3.6"),
 ])
 def test_cash_by_channel_price_table(tmp_path, row, channel, payment, cny):
     [call] = cost.summarize_clip({"steps": {"s": step([row], PAID)}}, tmp_path)
@@ -327,10 +330,10 @@ def test_unknown_evidence_is_not_cash_but_shows_the_channel_cap(tmp_path):
     old = text("gpt-6.2-sol", recorded_at=SUB)           # before the subscription cutoff, no tier
     gemini = native("gemini-4-hydrogen", key_tier="UNKNOWN")
     [a, b] = cost.summarize_clip({"steps": {"s": step([old, {**gemini, "request_id": "g"}], SUB)}}, tmp_path)
-    assert (a.payment, a.paid_usd, a.cash_cny) == ("unknown", None, Decimal("0.56"))        # enterprise cap
+    assert (a.payment, a.paid_usd, a.cash_cny) == ("unknown", None, Decimal("0.448"))       # active sudocode_plus cap
     assert (b.payment, b.paid_usd, b.cash_cny) == ("unknown", None, Decimal("0.84"))        # relay cap
     section = cost.render_process_cost_section([a, b])
-    assert "现金 ¥0.00（回执实付 ¥0.00，付费估算 ¥0.00），未知档按通道上限另计 ¥1.40" in section
+    assert "现金 ¥0.00（回执实付 ¥0.00，付费估算 ¥0.00），未知档按通道上限另计 ¥1.288" in section
     assert "cpa_gemini_unknown 1 次 ¥0.00（未知档上限 ¥0.84）" in section
     # the daily total counts evidence only: a cap is never an observed payment
     state_file(tmp_path, "s", [old, native("gemini-4-neon", key_tier="UNKNOWN", recorded_at=SUB)], SUB)
@@ -410,7 +413,7 @@ def test_every_route_of_the_price_table_names_its_source_and_cash_rate_follows_t
     assert all(str(route.get("source", "")).strip() for route in doc["routes"].values())
     assert "source" in doc["fx"] and "planning rate" in doc["fx"]["source"]
     # the route a model's paid calls take when the pool is not recorded, in CNY (no price number of its own)
-    assert cost.cash_rate("gpt-6.2-sol") == (Decimal("0.5"), Decimal("2.5"))
+    assert cost.cash_rate("gpt-6.2-sol") == (Decimal("0.4"), Decimal("2"))
     assert cost.cash_rate("gemini-4-hydrogen") == (Decimal("0.75"), Decimal("3.75"))
     assert cost.cash_rate("gemini-4-neon") == (Decimal("1.5"), Decimal("7.5"))
     assert cost.cash_rate("some-unknown-model") is None

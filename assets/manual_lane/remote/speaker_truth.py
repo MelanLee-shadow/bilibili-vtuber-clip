@@ -210,7 +210,7 @@ def load_base(R, base, host):
         if not E["ok"][k]:
             continue
         q = cues[r["id"]]["q"] if r["id"] in cues else r["q"]
-        R.add(E["emb"][k], F["feats"][k], F["voice"][k], r["speaker"], "base-20100411", "20100411", f"base:q{q}",
+        R.add(E["emb"][k], F["feats"][k], F["voice"][k], r["speaker"], "base-20261030", "20261030", f"base:q{q}",
               (U[k]["e"] - U[k]["s"]) / 1000, "train", None, bre=F["bre"][k], text=r.get("text", ""))
         n += 1
     log("base rows", n)
@@ -219,7 +219,7 @@ def load_base(R, base, host):
 def load_sets(R, root, host, skip=(), legacy=False):
     """The feature sets under root/sets.  Only those built from the truth store (meta truth_set) unless `legacy`: a
     set built from an older page export may hold labels a later truth set replaced (11-23's trio-* sets: his 11-25
-    relabelling of the same clips is 2010-05-24.owner-20100527)."""
+    relabelling of the same clips is 2026-11-23.owner-20261125)."""
     metas = []
     for d in sorted((root / "sets").glob("*")):
         if not (d / "meta.json").exists() or not (d / "emb_units.npz").exists() or d.name.startswith(tuple(skip)):
@@ -414,13 +414,13 @@ def retrain(a):
         log("set", s, json.dumps({k: v.get("argmax") if isinstance(v, dict) else v for k, v in res.items()
                                    if k in ("frozen_v8", "without_session", "without_set")}, ensure_ascii=False))
     # ---- the base session: 8-fold question-grouped CV, base only (= v8 recipe) vs base + every training set
-    bidx = np.where(R.set == "base-20100411")[0]
+    bidx = np.where(R.set == "base-20261030")[0]
     folds = list(GroupKFold(8).split(bidx, groups=R.group[bidx]))
     oof = {k: np.zeros((len(bidx), len(classes))) for k in ("base_only", "with_sets")}
     for a_, b_ in folds:
         hold = set(R.group[bidx[b_]])
         for k in oof:
-            keep = trainable & ~np.isin(R.group, list(hold)) & ((R.set == "base-20100411") if k == "base_only" else True)
+            keep = trainable & ~np.isin(R.group, list(hold)) & ((R.set == "base-20261030") if k == "base_only" else True)
             pred, _ = fit_stack(R, np.where(keep)[0], classes)
             oof[k][b_] = pred(bidx[b_])
     th = truth_host[bidx]
@@ -444,7 +444,7 @@ def retrain(a):
         return
     clf = dict(type="late-fusion stacking: per-block multinomial LR -> second-level multinomial LR", version=a.version,
                class_order=classes, n_train=int(len(tr)), temperature=T, **exported,
-               trained_on=dict(base="20100411 trio (frozen v8 truth)", sets=[m["set"] for m in metas if m["use"] == "train"]),
+               trained_on=dict(base="20261030 trio (frozen v8 truth)", sets=[m["set"] for m in metas if m["use"] == "train"]),
                usage="per block x=(raw-mean)/sd*block_scale (NaN->0), p=softmax(coef@x+intercept); stacker input = log p of each base in order; softmax(stacker); then softmax(log p * temperature)")
     vd = write_version(out / a.version, base, clf)
     (out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -529,8 +529,8 @@ def session(a):
     R.spk = [path_of.get(x, x) for x in R.spk]
     used, missing = add_samples(a, R, doc, root)
     R.done()
-    base_idx = np.where((R.set == "base-20100411") & np.isin(R.spk, classes))[0]
-    mine = R.set != "base-20100411"
+    base_idx = np.where((R.set == "base-20261030") & np.isin(R.spk, classes))[0]
+    mine = R.set != "base-20261030"
     counts = {c: dict(lines=int(((R.spk == c) & mine).sum()), seconds=round(float(R.dur[(R.spk == c) & mine].sum()), 1))
               for c in classes}
 
@@ -560,7 +560,7 @@ def session(a):
                   clips=used, missing_media=missing, counts=counts, measured_on="owner-labelled lines of the left-out clip",
                   self_check=None, per_clip={}, version=None,
                   method="v8 recipe (fit_stack) on the frozen base + the samples, unweighted; leave one sample clip out")
-    trainable = all(((R.spk == c) & ((R.set == "base-20100411") | mine)).any() for c in classes)
+    trainable = all(((R.spk == c) & ((R.set == "base-20261030") | mine)).any() for c in classes)
     if len(used) >= 2 and trainable:
         total = {k: dict(n=0, person_err=0, hg_err=0, hi_n=0, hi_err=0) for k in ("frozen", "session")}
         for cid in used:
@@ -579,7 +579,7 @@ def session(a):
         pred, export = fit_stack(R, np.r_[base_idx, np.where(mine)[0]], classes)
         clf = dict(type="late-fusion stacking: per-block multinomial LR -> second-level multinomial LR", version=a.version,
                    class_order=classes, n_train=int(len(base_idx) + mine.sum()), temperature=1.0,
-                   **export(), trained_on=dict(base="20100411 trio (frozen v8 truth)", session_clips=used),
+                   **export(), trained_on=dict(base="20261030 trio (frozen v8 truth)", session_clips=used),
                    usage="as speaker_score.py; temperature 1: the self-check measured these probabilities uncalibrated")
         report["version"] = str(write_version(root / a.version, base, clf))
     root.mkdir(parents=True, exist_ok=True)

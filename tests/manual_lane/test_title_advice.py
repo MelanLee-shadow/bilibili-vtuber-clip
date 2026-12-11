@@ -1,9 +1,9 @@
-"""The writing judge's advisory items (skill 八.4, 2010-05-31): the channel's template names, on its 建议项： line, the
+"""The writing judge's advisory items (skill 八.4,): the channel's template names, on its 建议项： line, the
 items whose failure is advice and not a veto (lidousha: named, setup, mishap).  An advisory failure never fails the
 verdict, it is returned as `advice`, goes to the next round's writer like a fail reason, and among candidates already
 judged and passed the one with fewer advice goes first; no candidate is judged for it.  A template without the line
 vetoes on all four, as before.  The line is read by the caller only: the judge is sent the text that produced the
-2010-05-31 stored answers."""
+stored answers."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from src.autoslice import title_editorial_method
 from src.autoslice.title_editorial_method import load_title_editorial_method
 
 REPO = Path(__file__).resolve().parents[2]
-# The commit whose projection (skill 863c3d11) the writing judge's stored 2010-05-31 answers were produced from; a
+# The commit whose projection (skill 863c3d11) the writing judge's stored answers were produced from; a
 # deliberate change of what the writing judge reads is re-measured and moves this commit.
 STORED_ANSWERS_COMMIT = "8e8ab3d30e205a1d3a0c9a8a22490cae40f38c3f"
 BODIES = ["她半分钟后真的破防了", "这一段她越讲越心虚了", "她把自己的台词全部拆台了"]

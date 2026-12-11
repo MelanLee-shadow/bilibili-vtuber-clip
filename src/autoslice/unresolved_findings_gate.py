@@ -1,4 +1,4 @@
-"""Release gate: no unresolved subtitle doubt may ship (维护者 2010-03-27).
+"""Release gate: no unresolved subtitle doubt may ship (维护者).
 
 Disclosure-and-release is void. A subtitle finding is resolved only when a
 completed listening ruling kept the original text, or SUB-18's

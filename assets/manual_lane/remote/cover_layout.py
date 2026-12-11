@@ -135,7 +135,7 @@ SAFE_X0, SAFE_X1, FACE_GAP = 260, 1660, 30      # the renderer's feed-safe zone 
 
 class Composition:
     """The composition template a candidate is being made in (the channel's cover_layout_templates.json through the
-    shared selector cover_layout_rotation; owner 2010-04-12, 2010-05-11, 2010-05-27: the covers all looked the same).
+    shared selector cover_layout_rotation; owner 2026-10-31, 2026-11-13, 2026-11-25: the covers all looked the same).
     `template` is set by the run for each try (cover_candidates.Run.compose); a template says where the words go
     (`text`), whether they are the two cover lines or the column's rows (`rows`, the brief's `job["column_rows"]`), and
     how the person is framed (`framing`: face height, face centre x, face top).  Whether the template fits is the

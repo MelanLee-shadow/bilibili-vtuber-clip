@@ -1,6 +1,6 @@
 """A circle name that is not the person's own name: where it is written down, and the mechanical sign that ties it to a name.
 
-Owner 2010-05-22, after the lane and the crawler both failed to place 「香蕉牛奶」: 香蕉牛奶是咲间妮娜的圈内昵称，取自名字拼音首字母 xjnn；这类昵称新闻爬虫应当查得到.  Two things were missing, and both are here for the lane's lookup
+Owner, after the lane and the crawler both failed to place 「香蕉牛奶」: 香蕉牛奶是咲间妮娜的圈内昵称，取自名字拼音首字母 xjnn；这类昵称新闻爬虫应当查得到.  Two things were missing, and both are here for the lane's lookup
 (manual_lane/circle_context.py) and the crawler (clip_name_identity.py) alike:
 
 - where to look: the circle's encyclopedias list a streamer's other names under 别名.  "<name> <host>" and "<name> 虚拟主播"

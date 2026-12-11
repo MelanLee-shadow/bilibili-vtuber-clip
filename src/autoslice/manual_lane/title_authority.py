@@ -273,7 +273,7 @@ def judge_prompt(
     editorial = load_title_editorial_method()
     env = parse_talk_title(title)
     prefix, body = (env.prefix, env.body) if env is not None else ("", title)
-    lines = [*cover_lines, "", ""][:2]
+    lines = [str(cover_lines[0]) if cover_lines else "", " / ".join(str(x) for x in cover_lines[1:]) if len(cover_lines) > 1 else ""]
     who = "、".join(str(p).strip() for p in participants if str(p).strip()) or "未额外提供（以标题前缀与字幕说话人为准）"
     bg = premise.strip() or "无额外场次背景（以本场参与者与最终字幕为准）"
     slots = {

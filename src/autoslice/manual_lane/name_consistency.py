@@ -1,4 +1,4 @@
-"""One name, one spelling, in one clip (TASK-36; COACH-ADVICE e05 §5.1, §5.4, §5.6, §5.8; 维护者 2010-04-19, U169).
+"""One name, one spelling, in one clip (TASK-36; COACH-ADVICE e05 §5.1, §5.4, §5.6, §5.8; 维护者, U169).
 
 The doubt pass decides one sentence at a time, in batches of ten, and a batch never sees how an earlier batch wrote a
 name.  So one clip could write the same name three ways: a table name in one sentence, a near-homophone of it in the
@@ -132,6 +132,7 @@ class Group:
     key: tuple[str, ...]             # the blurred pinyin syllables, or the letters of a Latin word (lower case)
     syllables: tuple[str, ...] = ()  # the unblurred pinyin syllables (a Latin spelling matches their initials)
     spellings: dict[str, list[Place]] = field(default_factory=dict)
+    alt_candidates: set[str] = field(default_factory=set)           # cross-run alternative spellings of the same sound
     table: list[name_match.NameRow] = field(default_factory=list)   # table rows whose sound is this group's
     fixed: str = ""                  # the spelling a written source fixes (the table's), else ""
     chosen: str = ""                 # what is written in the end
@@ -223,7 +224,7 @@ def _latin_table_groups(texts: Mapping[CueId, str]) -> list[Group]:
     for cue_id, text in texts.items():
         hits: list[tuple[int, int, str]] = []
         for alias in alias_words:
-            pattern = r"\s*".join(re.escape(w) for w in alias.split())
+            pattern = r"(?<![A-Za-z0-9])" + r"\s*".join(re.escape(w) for w in alias.split()) + r"(?![A-Za-z0-9])"
             hits += [(m.start(), m.end(), m.group()) for m in re.finditer(pattern, str(text), flags=re.IGNORECASE)]
         taken: list[tuple[int, int]] = []
         for start, end, word in sorted(hits, key=lambda f: (-(f[1] - f[0]), f[0])):
@@ -305,15 +306,16 @@ def _sound_id(syllables: Sequence[str]) -> str:
     return "py:" + "-".join(str(s) for s in syllables)
 
 
-def scan(texts: Mapping[CueId, str], *, min_syllables: int, max_syllables: int) -> list[Group]:
+def scan(texts: Mapping[CueId, str], *, min_syllables: int, max_syllables: int,
+         extra_candidates: Mapping[CueId, Sequence[str]] | None = None) -> list[Group]:
     """The sound groups of the clip's decided texts, each with every place its spellings stand at, in cue order.
 
-    A group is kept when it has two or more spellings in the clip, or when the proper-noun table writes this sound some
-    other way than the clip does (then the table's spelling is the second one, e05 §5.1).  A Latin word joins the
-    Chinese group whose syllables' initials are its letters (§5.4); a Latin word with no such group is a group of its
-    own, so two spellings of one Latin name still group (`ntnt`, `NtNt`).  Of two groups where one's sound sits inside
-    the other's and all its places inside the other's places, one is dropped (`_drop_nested`): one name, one group, and
-    no place is asked about twice.  One spelling and no table entry: not a group, nothing to do, no CPA call."""
+    A group is kept when it has two or more spellings in the clip (or across independent step-3 runs via
+    `extra_candidates`), or when the proper-noun table writes this sound some other way than the clip does (then the
+    table's spelling is the second one, e05 §5.1).  A Latin word joins the Chinese group whose syllables' initials are
+    its letters (§5.4); a Latin word with no such group is a group of its own, so two spellings of one Latin name still
+    group (`ntnt`, `NtNt`).  Of two groups where one's sound sits inside the other's and all its places inside the
+    other's places, one is dropped (`_drop_nested`): one name, one group, and no place is asked about twice."""
     by_sound: dict[tuple[str, ...], Group] = {}
     order: list[CueId] = list(texts)
     for cue_id in order:
@@ -334,6 +336,19 @@ def scan(texts: Mapping[CueId, str], *, min_syllables: int, max_syllables: int) 
                 matched_group = by_sound.setdefault(letters, Group(gid="", sound="in:" + "-".join(letters), key=letters,
                                                                    syllables=letters))
             matched_group.spellings.setdefault(word, []).append(Place("", cue_id, match.start(), match.end(), word))
+    if extra_candidates:
+        for _cid, cands in extra_candidates.items():
+            for alt in cands:
+                alt = str(alt).strip()
+                if not alt:
+                    continue
+                akey = name_match.sound_key(alt) if _HAN.fullmatch(alt) else (_latin_sound(alt) if _LATIN_WORD.fullmatch(alt) else None)
+                if akey and akey in by_sound and alt not in by_sound[akey].spellings:
+                    by_sound[akey].alt_candidates.add(alt)
+                elif _LATIN_WORD.fullmatch(alt) and _latin_sound(alt) in latin_of_sound:
+                    grp = latin_of_sound[_latin_sound(alt)]
+                    if alt not in grp.spellings:
+                        grp.alt_candidates.add(alt)
     for extra in _latin_table_groups(texts):
         _merge(by_sound, extra)
     out = []
@@ -341,7 +356,7 @@ def scan(texts: Mapping[CueId, str], *, min_syllables: int, max_syllables: int) 
         if not group.table:
             group.table = _table_for(group)
             group.fixed = group.fixed or _table_spelling(group, group.table)
-        if len(group.spellings) < 2 and (not group.fixed or set(group.spellings) == {group.fixed}):
+        if len(group.spellings) < 2 and not group.alt_candidates and (not group.fixed or set(group.spellings) == {group.fixed}):
             continue
         out.append(group)
     out = _drop_nested(out)
@@ -394,9 +409,9 @@ def _written_sources(pool: str, title: str) -> str:
 
 
 def _allowed(group: Group, sources: str) -> set[str]:
-    """The spellings this group may be written with (e05 §5.4): the table's, its own, and any spelling of the same sound
-    the danmaku or the title carries.  Nothing invented from the sound is in this set."""
-    out = set(group.spellings) | set(_table_spellings(group, group.table))
+    """The spellings this group may be written with (e05 §5.4): the table's, its own (including cross-run candidates),
+    and any spelling of the same sound the danmaku or the title carries.  Nothing invented from the sound is in this set."""
+    out = set(group.spellings) | set(group.alt_candidates) | set(_table_spellings(group, group.table))
     if group.sound.startswith("py:"):
         for _offset, run in _han_runs(sources):
             for i in range(len(run) - len(group.key) + 1):
@@ -417,7 +432,7 @@ DECIDED_STATES = ("KEEP", "ADOPT", "FIT_CONTEXT")
 def decided_text(doubt: FinalDoubt) -> str:
     """The text this doubt puts in the subtitles (before normalisation): CPA's words for an applied answer, else the
     cue's own words.  Empty for a dropped sentence (TASK-32) and for a row no writer applies."""
-    if doubt.get("state") not in DECIDED_STATES:
+    if doubt.get("drop") or doubt.get("state") not in DECIDED_STATES:
         return ""
     if doubt.get("state") in {"ADOPT", "FIT_CONTEXT"} and str(doubt.get("final_text") or "").strip():
         return str(doubt["final_text"])
@@ -462,7 +477,11 @@ def build_prompt(groups: Sequence[Group], texts: Mapping[CueId, str], doubts_by_
     for group in groups:
         group.asked = True
         places = sorted((x for ps in group.spellings.values() for x in ps), key=lambda p: p.pid)
-        rows.append({"group": group.gid, "same_sound": "、".join(f"{s}×{n}" for s, n in group.counts.items()),
+        alts = sorted(group.alt_candidates - set(group.spellings))
+        sound_desc = "、".join(f"{s}×{n}" for s, n in group.counts.items()) + (
+            f"（多遍另听候选：{'、'.join(alts)}）" if alts else ""
+        )
+        rows.append({"group": group.gid, "same_sound": sound_desc,
                      "table": [{"name": r["name"], "aliases": list(r["aliases"]), "role": r["role"], "note": r["note"]}
                                for r in group.table] or "无",
                      "fixed_by_source": group.fixed,
@@ -572,7 +591,8 @@ def danmaku_pool(clip_dir: Path) -> list[str]:
 
 
 def resolve(ctx: Ctx, doubts: Sequence[FinalDoubt], cue_order: Sequence[CueId], *,
-            ask: Callable[..., CpaEvent] | None = None) -> NameRecord:
+            ask: Callable[..., CpaEvent] | None = None,
+            extra_candidates: Mapping[CueId, Sequence[str]] | None = None) -> NameRecord:
     """One pass over one clip's decided subtitles: group the spellings of one sound, decide the spelling where a written
     source fixes it, ask CPA once about every group (which are names, and which places are), and apply only the places
     it names.  The doubt rows are changed in place — the caller's own list, so the four-state count, the 未定专名 list
@@ -586,7 +606,8 @@ def resolve(ctx: Ctx, doubts: Sequence[FinalDoubt], cue_order: Sequence[CueId], 
         return record
     texts = decided_texts(doubts)
     groups = scan(texts, min_syllables=int(cfg.get("min_syllables") or 2),
-                  max_syllables=int(cfg.get("max_syllables") or 5))
+                  max_syllables=int(cfg.get("max_syllables") or 5),
+                  extra_candidates=extra_candidates)
     if not groups:
         return record
     record["groups"] = groups
@@ -675,3 +696,90 @@ def undecided_rows(record: NameRecord) -> list[name_match.UnresolvedSpelling]:
         for spelling, places in group.counts.items():
             out.append({"spelling": spelling, "count": places, "note": group.reason})
     return out
+
+
+def _replace_in_parts(txt_before: str, parts: list[dict[str, object]], st: int, en: int, old_s: str, new_s: str) -> bool:
+    nw_old = "".join(ch for ch in old_s if not ch.isspace())
+    if not nw_old:
+        return False
+    nw_start = sum(1 for ch in txt_before[:st] if not ch.isspace())
+    nw_end, offset = nw_start + len(nw_old), 0
+    for part in parts:
+        if not isinstance(part, dict) or not isinstance(part.get("text"), str):
+            return False
+        ptxt = str(part["text"])
+        idx = [i for i, ch in enumerate(ptxt) if not ch.isspace()]
+        if idx and offset <= nw_start and nw_end <= offset + len(idx):
+            p_a, p_b = idx[nw_start - offset], idx[nw_end - offset - 1] + 1
+            if "".join(ch for ch in ptxt[p_a:p_b] if not ch.isspace()) != nw_old:
+                return False
+            part["text"] = ptxt[:p_a] + new_s + ptxt[p_b:]
+            return True
+        offset += len(idx)
+    return False
+
+
+def settle_playbook_rows(agent: object, answers: list[dict[str, object]]) -> tuple[list[dict[str, object]], str]:
+    """Run unmasked whole-clip name consistency on a copy of playbook rows with partition/layout/read-rate rollback."""
+    import copy, functools
+    from .step_io import _ask_cpa
+
+    rows = copy.deepcopy(answers)
+    ctx, bcut = getattr(agent, "ctx"), getattr(agent, "bcut")
+    _rows_map, final = getattr(agent, "decisions")(rows)
+    chat_path, cue_by_id = ctx.clip_dir / "danmaku/lines.json", {c["id"]: c for c in bcut}
+    chat_rows = json.loads(chat_path.read_text(encoding="utf-8")) if chat_path.is_file() else []
+    if isinstance(chat_rows, list) and chat_rows:
+        for d in final:
+            if cue := cue_by_id.get(d.get("cue_id")):
+                d["danmaku"] = [str(r.get("text") or "") for r in chat_rows if isinstance(r, dict)
+                                and cue["start_s"] - 90.0 <= float(r.get("t_s", -1e9)) <= cue["end_s"] + 20.0][-6:]
+    ans_by_did = {str(r.get("id")): r for r in rows}
+    final = [d for d in final if not (ans_by_did.get(str(d.get("id"))) or {}).get("drop")]
+    extra = {d.get("cue_id"): list(dict.fromkeys(cands)) for d in final
+             if (arow := ans_by_did.get(str(d.get("id"))) or {})
+             and (cands := [str(c) for key in ("noun_questions", "vote_conflicts")
+                            for item in (arow.get(key) or ()) if isinstance(item, Mapping)  # type: ignore[union-attr]
+                            for c in (item.get("candidates") or ()) if c])}
+    rec = resolve(ctx, final, [c["id"] for c in bcut],
+                  ask=functools.partial(_ask_cpa, purpose="name-consistency"), extra_candidates=extra)
+    if rec.get("cpa_call"):
+        getattr(agent, "calls").append(rec["cpa_call"])
+    changes_by_cid: dict[CueId, list[NameChange]] = {}
+    for ch in rec.get("changes") or ():
+        changes_by_cid.setdefault(ch.get("cue_id"), []).append(ch)
+    if changes_by_cid:
+        backups: dict[str, tuple[CueId, dict[str, object]]] = {}
+        reverted: set[CueId] = set()
+        for cid, fixes in changes_by_cid.items():
+            did = f"d{int(cid):03d}" if isinstance(cid, int) else str(cid)
+            arow = ans_by_did.get(did)
+            if not arow or arow.get("drop"):
+                reverted.add(cid); continue
+            snap, txt, ok = copy.deepcopy(arow), str(arow.get("final_text") or ""), True
+            for fix in sorted(fixes, key=lambda f: -f["start"]):
+                old_s, new_s, st, en = fix["from"], fix["to"], fix["start"], fix["end"]
+                if txt[st:en] != old_s or (isinstance(arow.get("parts"), list)
+                                           and not _replace_in_parts(txt, arow["parts"], st, en, old_s, new_s)):  # type: ignore[arg-type]
+                    ok = False; break
+                txt = txt[:st] + new_s + txt[en:]
+            if not ok:
+                arow.clear(); arow.update(snap); reverted.add(cid); continue
+            backups[did] = (cid, snap)
+            arow["final_text"] = txt
+            if arow.get("state") == "KEEP":
+                arow["state"] = "ADOPT"
+        if backups:
+            try:
+                if hasattr(agent, "partition"): getattr(agent, "partition")(rows)
+                bad = {str(u["id"]) for u in getattr(agent, "unreleasable")(rows)}
+                if hasattr(agent, "unreadable"): bad |= {str(u["id"]) for u in getattr(agent, "unreadable")(rows)}
+            except Exception:
+                bad = set(backups)
+            for did in bad & set(backups):
+                cid, snap = backups[did]
+                ans_by_did[did].clear(); ans_by_did[did].update(snap); reverted.add(cid)
+        if reverted:
+            rec["changes"] = [c for c in (rec.get("changes") or ()) if c.get("cue_id") not in reverted]
+            write_record(ctx.clip_dir, rec)
+    return rows, summary_line(rec)

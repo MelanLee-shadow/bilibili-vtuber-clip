@@ -1,4 +1,4 @@
-"""Is anyone but the host speaking in this stretch?  The one definition (维护者 2010-06-11, witness semantictalk_426670).
+"""Is anyone but the host speaking in this stretch?  The one definition (维护者, witness semantictalk_426670).
 
 Whether another person speaks is decided by evidence that is in the session, never by how much of the voice does not
 look like the host's.  She barks, shouts, sings, whispers and talks in a baby voice, and each of them scores "not the
@@ -57,7 +57,7 @@ BROADCAST_EVENTS = ("sc", "gift", "guard")
 class Thresholds:
     """The numbers of this definition, in one place.  suspect_*: replayed on 维护者's three speaker truth sets
     (scripts/presence_replay.py): the real collab clips there have at least 36 s of non-host speech and a run of at
-    least 10 s, the witness 0.68 s and 0.68 s.  cluster_*: the cosine gap is the repo's own mapping rule of 2009-11-15
+    least 10 s, the witness 0.68 s and 0.68 s.  cluster_*: the cosine gap is the repo's own mapping rule of
     (only a top-second gap of 0.05 or more maps a cluster to a person); the sustained size and the broadcast window are
     starting values with no real clip to measure on yet."""
     suspect_total_s: float = 8.0       # non-host speech in the clip: at most this much ...
@@ -355,3 +355,42 @@ def refuse_guest_line(clip_dir: Path, start_s: float, end_s: float) -> str:
     return (f"speaker/presence.json 判这片只有主播（verdict {HOST_ONLY}：{doc.get('note')}；非主播话语 {doc.get('nonhost_total_s')} 秒、"
             f"最长连续 {doc.get('nonhost_longest_run_s')} 秒），没有他人在场的证据（当天嘉宾、在播的别人的视频、声纹确实不同的另一人、"
             "直播间语音播报、频道主标注）；这句保持第 4 步定的主播")
+
+
+def unlinked_unconfirmed_guest(clip_dir: Path, start_s: float, end_s: float) -> bool:
+    """In a session that registered only the host, whether a non-host label at start_s..end_s rests only on acoustic
+    clustering (no guest_known, video_playing, owner_label, or overlapping broadcast in presence.json)."""
+    doc = _read(clip_dir, PATH)
+    if not isinstance(doc, dict):
+        return False
+    for e in doc.get("evidence") or []:
+        kind = e.get("kind")
+        if kind in (GUEST_KNOWN, VIDEO_PLAYING, OWNER_LABEL):
+            return False
+        if (kind == BROADCAST and e.get("start_s") is not None and e.get("end_s") is not None
+                and e["start_s"] < end_s and start_s < e["end_s"]):
+            return False
+    return True
+
+
+def solo_review_header(names: str, host: str, channel_host: str, guest: str, kinds: tuple[str, ...]) -> tuple[str, str]:
+    """(session_line, speaker_item) for an unlinked solo clip whose step-4 track still carries non-host cues."""
+    joined = "」或「".join(kinds)
+    session_line = (f"本场只登记了主播一人（{names}），但第 4 步标出了 [{guest}] 句子并按该标签分色烧录。"
+                    f"最终字幕每句前写着说话人：[{host}] 是{channel_host}本人，[{guest}] 是非主播样式。"
+                    "请结合全片异常面与上下文核对这些非主播句是否实为主播本人（如唱歌、变声、戏腔），误标时写进 fixes.speakers。")
+    speaker_item = (f"2. 说话人：单人场次出现 [{guest}] 时，若没有在播视频或直播间播报且上下文确认是主播本人，"
+                    f"写进 fixes.speakers 改回 {host}（evidence 写「{joined}」，quote 摘出本句原文）；有在播视频等外部发声源时仍须本句明确内容证据才改。")
+    return session_line, speaker_item
+
+
+def solo_speaker_refusal(clip_dir: Path, linked: bool, current: str | None, target: str, start_s: float, end_s: float) -> tuple[str, bool]:
+    """(refusal_reason, needs_content_evidence) for changing `current` -> `target` on one cue."""
+    if target != HOST and current == HOST:
+        if why := refuse_guest_line(clip_dir, start_s, end_s):
+            return why, True
+        if not linked and unlinked_unconfirmed_guest(clip_dir, start_s, end_s):
+            return f"单人场无在播视频或嘉宾证据，不把主播句改为{target}", True
+    skip_content = (not linked and target == HOST and current != HOST
+                    and unlinked_unconfirmed_guest(clip_dir, start_s, end_s))
+    return "", not skip_content

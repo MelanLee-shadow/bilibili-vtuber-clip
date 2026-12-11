@@ -16,7 +16,7 @@ def merge_release_grade_cues(
 ):
     """Merge release-validator-rejected slivers into contiguous neighbors.
 
-    1863 案（2009-12-09）：真实语音的 240ms「哦」与独立单字「行」被发布级
+    1863 案：真实语音的 240ms「哦」与独立单字「行」被发布级
     校验拒（SRT_CUE_TOO_SHORT / SRT_SINGLE_CJK_CHARACTER），生产端却放行——
     包永远到不了发布级。本合并器**只**消费校验器自己的判决块（秦秦/秦
     名回声等豁免自动保留），把被拒 cue 并进贴邻邻居（间隙≤150ms，取更近

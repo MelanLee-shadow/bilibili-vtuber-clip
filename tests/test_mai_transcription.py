@@ -125,7 +125,7 @@ def test_good_response_uses_native_words_and_fixed_definition(monkeypatch):
     request, timeout = calls[0]
     assert request.full_url == (
         "https://resource.services.ai.azure.com/speechtotext/transcriptions:transcribe"
-        "?api-version=2008-10-24"
+        "?api-version=2025-10-15"
     )
     assert timeout == mai.MAI_TIMEOUT_SECONDS == 300
     assert next(
@@ -374,7 +374,7 @@ def test_owner_only_key_file_and_input_extensions(monkeypatch, tmp_path: Path):
 
 
 def _punctuated_payload(*, spoken_zero=False):
-    # MAI-Transcribe-2.5 (real reply, 2010-06-10) reports punctuation as an instant: duration 0 at its position.
+    # MAI-Transcribe-2.5 (real reply,) reports punctuation as an instant: duration 0 at its position.
     words = [
         {"text": "好", "offsetMilliseconds": 0, "durationMilliseconds": 0 if spoken_zero else 200},
         {"text": "，", "offsetMilliseconds": 200, "durationMilliseconds": 0},

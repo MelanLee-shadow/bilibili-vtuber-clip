@@ -1,4 +1,4 @@
-"""A lone 0 that no font draws apart from its look-alikes (COVER_GLYPH_AMBIGUOUS) reaches the step 9 review material by name (2010-06-11, TASK-5).
+"""A lone 0 that no font draws apart from its look-alikes (COVER_GLYPH_AMBIGUOUS) reaches the step 9 review material by name (TASK-5).
 
 Render does not block on it.  The renderer's own record of the glyphs it drew (render.json glyph) is written with the picture that IS cover.png
 (`written_cover_review.cover_record`, from step 6's `place_cover` and step 9's `_apply`), and the package review's cover material

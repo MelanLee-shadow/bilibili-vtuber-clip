@@ -37,7 +37,7 @@ def _season() -> dict[str, Any]:
         if "season_routes" in channel.asset_files or channel.profile_id != DEFAULT_CHANNEL_PROFILE_ID:
             block = json.loads(channel.asset_file("season_routes").read_text(encoding="utf-8"))["routes"][ROUTE]
             title = block["season_title"]
-        else:     # 2010-05-15: the first real run refused the default channel, whose collection is clip_profile's own route
+        else:     # the first real run refused the default channel, whose collection is clip_profile's own route
             from src.autoslice import clip_profile
 
             block, title = clip_profile.season_ids()[ROUTE], clip_profile.SEASON_TITLES[ROUTE]

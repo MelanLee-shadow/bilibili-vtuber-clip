@@ -1,8 +1,8 @@
 """A listening model that gives no answer costs a window a few minutes, then waits as 待听 on the same model.
 
-On 2010-06-09 Gemini 4 Hydrogen stopped answering on every route: the gateway retried upstream errors and returned
+On Gemini 4 Hydrogen stopped answering on every route: the gateway retried upstream errors and returned
 nothing after 170-376 s, the tool recorded that as a 429 QUOTA with a ten-minute wait, and the pass waited four times,
-about 66 minutes for one 8 s window.  Admin rulings 2010-06-09, with 维护者's correction the same day (no dearer model
+about 66 minutes for one 8 s window.  Admin rulings, with 维护者's correction the same day (no dearer model
 when Hydrogen does not answer): the stall is recorded as a STALL (no HTTP status) and asked once more at once over the
 model's own channels (AGY, then CPA's own order); when that fails too the window is PENDING (待听) on the same model,
 asked again after PENDING_BACKOFF_S, at most PENDING_TOTAL_S (one live day) after it first went pending, and only then
@@ -200,7 +200,7 @@ def test_the_first_level_has_no_fallback_model():
 def test_old_code_waited_four_times_ten_minutes_then_quota_new_code_suspends_and_resumes_on_the_same_model(tmp_path,
                                                                                                           monkeypatch):
     """Counter-proof on the ordinary path (step3 _listen_pass over the tool's one()): a gateway that retries upstream
-    errors and gives up after 376 s (2010-06-09).  The old tool recorded QUOTA 429 + retry in 600 s, the pass waited
+    errors and gives up after 376 s .  The old tool recorded QUOTA 429 + retry in 600 s, the pass waited
     QUOTA_WAITS times (4 x 602 s) for an 8 s window and ended QUOTA.  Now: no QUOTA, no HTTP status; every pass of the step
     ends in a suspension at the window's 待听 retry time (no sleeping, other clips go on), a later run asks again on
     Hydrogen only, and after PENDING_TOTAL_S the window is 听音缺失."""

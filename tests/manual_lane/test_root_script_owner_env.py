@@ -83,14 +83,14 @@ def test_everything_root_wrote_under_the_work_root_is_handed_back_and_nothing_el
     """The 12-05 witness: a run left `measure/b16-cover/vision-budget*.json|lock` and journal entries root-owned."""
     sandbox = host.work / "measure" / "b16-cover"
     journal = host.work / ".cpa-text-journal"
-    production = host.work / "2010-06-08" / "clip-1"
+    production = host.work / "2026-12-04" / "clip-1"
     outside = host.tmp / "outside"
     for directory in (sandbox, journal, production, outside):
         directory.mkdir(parents=True)
     old_files = [sandbox / "old-report.json", journal / "old-key.json", production / "final.mp4", outside / "old.txt"]
     for path in old_files:
         path.write_text("kept")
-    _age(*old_files, sandbox, journal, production, host.work / "measure", host.work / "2010-06-08", outside)
+    _age(*old_files, sandbox, journal, production, host.work / "measure", host.work / "2026-12-04", outside)
     command = (f"cd {sandbox} && echo '{{}}' > vision-budget.json && : > vision-budget.lock && echo 1 > vision-budget-free2.json "
                f"&& : > vision-budget-free2.lock && mkdir {host.work}/new-dir && echo k > {journal}/new-key.json "
                f"&& echo n > {outside}/new.txt")
@@ -101,7 +101,7 @@ def test_everything_root_wrote_under_the_work_root_is_handed_back_and_nothing_el
     assert expected <= {Path(p) for p in handed}
     # not written by this run: left alone (the production clip, the old journal entry and report); not under the work root: not looked at
     assert not ({str(p) for p in old_files} & handed) and not any(p.startswith(str(host.tmp / "outside")) for p in handed)
-    assert str(production) not in handed and str(host.work / "2010-06-08") not in handed
+    assert str(production) not in handed and str(host.work / "2026-12-04") not in handed
 
 
 def test_the_hand_back_never_changes_the_exit_code_even_when_chown_fails(host):
@@ -123,7 +123,7 @@ def test_a_command_that_wrote_nothing_hands_back_nothing(host):
 def test_a_read_only_call_over_existing_production_files_changes_no_owner(host):
     """Every root run ends with the sweep; a reader (the retitle status/dry-plan kind) only reads, lists and searches existing
     production files, journal entries and directories, so the sweep finds nothing of this run and no owner changes."""
-    clip, journal = host.work / "2010-06-08" / "clip-1", host.work / ".cpa-text-journal"
+    clip, journal = host.work / "2026-12-04" / "clip-1", host.work / ".cpa-text-journal"
     for directory in (clip / "upload", journal):
         directory.mkdir(parents=True)
     files = [clip / "final.mp4", clip / "upload" / "plan.json", journal / "key.json"]

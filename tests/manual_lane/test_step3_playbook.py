@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from fakes import FakeRemote, IdCpa, make_ctx
+from fakes import FakeRemote, IdCpa, make_ctx, with_cut_probe
 from src.autoslice.manual_lane import evidence_attach
 from src.autoslice.manual_lane.step3_evidence import _danmaku_lines, _evidence_for_cue
 
@@ -112,7 +112,7 @@ def test_ordinary_single_entry_one_text_call_escalates_only_open_window(tmp_path
          'tools': [dict(request, model='38m')]},
         {'action': 'tools', 'tools': [dict(request, model='argon')]},
         {'action': 'draft', 'rows': rows}, {'action': 'final', 'self_check': '核对两次听音', 'rows': rows}])
-    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa, danmaku_xml=b'<i/>')
+    ctx = with_cut_probe(make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa, danmaku_xml=b'<i/>'))
     ctx.session['participants'] = [['single test speaker']]
     for name, text in [('bcut', '天空'), ('jianying', '湖水')]:
         p = ctx.clip_dir / f'asr/{name}.srt'

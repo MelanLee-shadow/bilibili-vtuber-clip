@@ -270,7 +270,7 @@ def edited_title(ctx: Ctx, manuscript: str) -> str | None:
     """The title an in-place edit gave the published manuscript (lane_publish metadata-plan/-run/-verify-live rebinds the
     registry row to its receipt, with the new title), or None when the row is not bound to such an edit.  The lane's own
     upload records (upload/online.json) do not know of that edit: a revision that kept their title would put the old
-    title back on the BV (2010-05-22: a cover revision carried the title the edit had just replaced)."""
+    title back on the BV (a cover revision carried the title the edit had just replaced)."""
     row = published_row(ctx, manuscript)
     if row and row.get("reconciliation_status") == METADATA_EDITED and str(row.get("reconciliation_title") or "").strip():
         return str(row["reconciliation_title"]).strip()

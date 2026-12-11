@@ -67,7 +67,7 @@ def _run(tmp_path, answers, **kw):
 
 
 def test_a_tendency_reading_does_not_overturn_a_decided_label(tmp_path):
-    # the witness (174456): all routes say the host, the engine hears two people; CPA relabelled on the third person
+    # the witness (200736): all routes say the host, the engine hears two people; CPA relabelled on the third person
     rows, asked, _ = _run(tmp_path, [{"n": 2, "speaker": G, "evidence": "无", "reason": "用第三人称评论李豆沙"},
                                      {"n": 5, "speaker": G, "evidence": "只能出自一方", "quote": "刚刚还在哭",
                                       "reason": "评论她刚才的状态"}])

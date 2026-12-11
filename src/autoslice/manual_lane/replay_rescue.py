@@ -1,6 +1,6 @@
 """The host tool of the automatic recording-gap rescue (docs/pipeline/10-source-recording.md, 手推选片的录像缺口).
 
-维护者 2010-06-11: fragments are merged if they can be; if not, the official replay rescues the gap, with no one doing it by hand.  The
+维护者: fragments are merged if they can be; if not, the official replay rescues the gap, with no one doing it by hand.  The
 controller (replay_rescue_state.py, called by discover) decides a day's OPEN gaps are due and starts this tool with a job; the tool runs
 on the media host, where the media are:
 

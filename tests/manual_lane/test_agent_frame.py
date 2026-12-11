@@ -51,7 +51,7 @@ def agent_ctx(tmp_path, remote, cpa, monkeypatch):
 
 
 def rows():
-    return [{"id": "d001", "state": "ADOPT", "final_text": "是我大墨镜大爷", "confidence": "高", "affects_meaning": False}]
+    return [{"id": "d001", "state": "ADOPT", "final_text": "是我大墨镜だよ", "confidence": "高", "affects_meaning": False}]
 
 
 def trace_of(ctx):

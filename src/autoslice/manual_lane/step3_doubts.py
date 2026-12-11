@@ -89,6 +89,40 @@ def doubt_entry(cue: SrtCue, clip: ClipInfo, ev: CueEvidence, *, differing: Sequ
             "danmaku": ev["danmaku"], **(trail or {})})
 
 
+def _enforce_low_conf_noun_meaning(questions: object, text: str, confidence: str) -> tuple[object, bool]:
+    """A low-confidence proper-noun question that is not a gift-thanks viewer sender affects meaning by definition."""
+    normed = _norm_noun_questions(questions, text)
+    if confidence != "低" or not isinstance(normed, list) or not normed:
+        return normed, False
+    from . import knowledge_observe, text_overlap
+    slots = [text_overlap.key(s).casefold() for s in knowledge_observe.thanked_senders(text)]
+    def is_sender(q: Mapping[str, object]) -> bool:
+        asked = text_overlap.key(str(q.get("text") or "")).casefold()
+        return bool(asked) and any(asked in slot for slot in slots)
+    forced = any(isinstance(q, Mapping) and not is_sender(q) for q in normed)
+    return normed, forced
+
+
+def _norm_noun_questions(questions: object, text: str) -> object:
+    """A noun question about the viewer a gift is thanked for (the sender slot of 「谢谢 ___ 的〔礼物〕」,
+    knowledge_observe.thanked_senders) does not affect the meaning: that name is a viewer's, not channel knowledge, and
+    must not hold the clip (511460 「谢谢蹦蹦的小花花」 stopped at ENTITY_UNSETTLED, 12-08).  Every other question in the
+    sentence keeps what the agent declared."""
+    if not isinstance(questions, list) or not questions or not text:
+        return questions
+    from . import knowledge_observe, text_overlap
+    slots = [text_overlap.key(s).casefold() for s in knowledge_observe.thanked_senders(text)]
+    if not slots:
+        return questions
+
+    def sender(q: Mapping[str, object]) -> bool:
+        asked = text_overlap.key(str(q.get("text") or "")).casefold()
+        return bool(asked) and any(asked in slot for slot in slots)
+
+    return [{**q, "affects_meaning": False} if isinstance(q, Mapping) and "affects_meaning" in q and sender(q) else q
+            for q in questions]
+
+
 def decided_doubt(doubt: doubt_policy.FinalDoubt, decided: doubt_policy.Decision, row: doubt_policy.CpaAnswer | None,
                   *, between: DecisionBetween | None = None, after: DecisionAfter | None = None
                   ) -> doubt_policy.FinalDoubt:
@@ -96,15 +130,18 @@ def decided_doubt(doubt: doubt_policy.FinalDoubt, decided: doubt_policy.Decision
     other-speaker fields, `after` at the end.  A dropped sentence has state ADOPT or FIT_CONTEXT, no final text,
     `dropped` true, and the cue's own text kept in `current`."""
     row = row or {}
+    asked, force_meaning = _enforce_low_conf_noun_meaning(
+        row.get("noun_questions"), str(decided["final_text"] or doubt.get("current") or ""), str(decided.get("confidence") or "高"))
     return cast(doubt_policy.FinalDoubt, dict(doubt, state=decided["state"], final_text=decided["final_text"],
-                affects_meaning=decided["affects_meaning"], source=decided["source"],
+                affects_meaning=(True if force_meaning else decided["affects_meaning"]), source=decided["source"],
                 maintained=decided["maintained"], reason_key=row.get("reason_key"),
                 confidence=decided["confidence"], against_maintained=row.get("against_maintained"),
                 reason=row.get("reason"), basis=row.get("basis"), cpa_call=row.get("cpa_call"),
                 dropped=bool(decided.get("dropped")), drop_refused_written=bool(decided.get("drop_refused_written")),
                 drop_routed=bool(decided.get("drop_routed")), drop_said=str(decided.get("drop_said") or ""),
                 **({"runs_same": decided["runs_same"]} if "runs_same" in decided else {}),
-                **({"noun_questions": row["noun_questions"]} if row.get("noun_questions") else {}),
+                **({"runs_high": decided["runs_high"]} if "runs_high" in decided else {}),
+                **({"noun_questions": asked} if asked else {}),
                 **cast("Mapping[str, str]", between or {}),
                 other_speaker_text=str(row.get("other_speaker_text") or "").strip(),
                 other_first=bool(row.get("other_first")), **cast("Mapping[str, bool]", after or {})))

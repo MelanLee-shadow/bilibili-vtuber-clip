@@ -384,6 +384,107 @@ def test_boundary_extend_cannot_revert_to_rejected_proposal(tmp_path):
     assert decision["short"]["duration_s"] == 30.0
 
 
+def test_boundary_refused_unparseable_advances_request_identity_with_real_cpa_journal(tmp_path, monkeypatch):
+    import re
+    import shlex
+    from pathlib import Path
+    from test_cpa_completeness import HEAD, _load, _message, _Resp, _sse
+
+    from src.autoslice.manual_lane import adapters
+    from src.autoslice.manual_lane.adapters import SshCpaJudge
+
+    cpa_text = _load(adapters.CPA_TEXT_SCRIPT, "cpa_text_boundary_identity")
+    journal_dir = tmp_path / "journal"
+    journal_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("CPA_BASE_URL", "https://cpa.invalid/v1")
+    monkeypatch.setenv("CPA_API_KEY", "test-only")
+    monkeypatch.setattr(cpa_text.time, "sleep", lambda _s: None)
+
+    def _stream(text):
+        return _sse(HEAD + [
+            {"type": "response.output_text.delta", "delta": text},
+            {"type": "response.output_text.done", "text": text},
+            {"type": "response.output_item.done", "item": _message(text, "completed")},
+            {"type": "response.completed", "response": {
+                "status": "completed", "output": [_message(text, "completed")],
+                "usage": {"input_tokens": 11, "output_tokens": 5}}},
+        ])
+
+    class _JournalRemote(FakeRemote):
+        def __init__(self, responses, jdir):
+            super().__init__()
+            self.responses = list(responses)
+            self.journal_dir = jdir
+            self.journal_dir.mkdir(parents=True, exist_ok=True)
+            self.http_requests = []
+            self.logical_ids = []
+            monkeypatch.setattr(cpa_text.urllib.request, "urlopen", self._urlopen)
+
+        def _urlopen(self, request, timeout):
+            self.http_requests.append(json.loads(request.data))
+            return _Resp(_stream(self.responses.pop(0)))
+
+        def run_script(self, *, name, body, timeout):
+            if name.startswith("cpa-read-"):
+                cid = name.removeprefix("cpa-read-")
+                out = self.files.get(f"/r/clip/cpa/{cid}.out.json")
+                return RemoteResult(0, out.decode("utf-8"), "") if out is not None else RemoteResult(1, "", "")
+            if name.startswith("cpa-"):
+                cid = name.removeprefix("cpa-")
+                wire = body.split("<<'MANUAL_LANE_PROMPT_EOF'\n", 1)[1].split("\nMANUAL_LANE_PROMPT_EOF", 1)[0] + "\n"
+                m_flags = re.search(
+                    r"--model\s+\S+\s+--effort\s+\S+\s+--tries\s+\d+(?:\s+--max-tokens\s+\d+)?(?:\s+--response-format\s+'[^']*')?\s+--stream",
+                    body.replace("'\\''", "'"),      # root_script quotes the command once more
+                )
+                m_lid = re.search(r"--logical-id\s+([0-9a-f]+)", body)
+                assert m_flags is not None and m_lid is not None
+                logical_id = m_lid.group(1)
+                self.logical_ids.append((cid, logical_id))
+                prompt_p = self.journal_dir / f"{cid}.{len(self.logical_ids)}.prompt"
+                out_p = self.journal_dir / f"{cid}.{len(self.logical_ids)}.out.json"
+                prompt_p.write_bytes(wire.encode("utf-8"))
+                argv = [str(prompt_p), str(out_p), *shlex.split(m_flags.group()),
+                        "--journal-dir", str(self.journal_dir), "--logical-id", logical_id]
+                rc = cpa_text.main(argv)
+                self.files[f"/r/clip/cpa/{cid}.out.json"] = out_p.read_bytes()
+                return RemoteResult(rc, "", "")
+            return super().run_script(name=name, body=body, timeout=timeout)
+
+    # Case A: invalid verdict ("MAYBE") is asked again at once, every ask a new --logical-id; with the ten requests of the
+    # call spent the next run sends none (H104: the budget is not given back) and never replays a refused terminal
+    bad_maybe = json.dumps({"verdict": "MAYBE", "start_cue": 6, "end_cue": 40, "reason": "不确定"}, ensure_ascii=False)
+    good_accept = json.dumps({"verdict": "ACCEPT", "start_cue": 6, "end_cue": 40, "reason": "完整"}, ensure_ascii=False)
+    tries = adapters.CPA_TEXT_TRIES
+    remote_a = _JournalRemote([bad_maybe] * tries + [good_accept], journal_dir / "a")
+    ctx_a = make_ctx(tmp_path / "case-a", remote=remote_a, cpa=SshCpaJudge(remote_a))
+    out_a1 = si.step1_boundary(ctx_a)
+    assert not out_a1.ok and out_a1.reason == "CPA_CALL_FAILED"
+    assert len(remote_a.http_requests) == tries
+    assert len(list((ctx_a.clip_dir / "cpa").glob("boundary.rejected-*.completion.txt"))) == tries
+    out_a2 = si.step1_boundary(ctx_a)          # H104: the ten requests are spent; a next run sends none
+    assert not out_a2.ok and out_a2.reason == "CPA_CALL_FAILED"
+    assert len(remote_a.http_requests) == tries
+    assert [cid for cid, _lid in remote_a.logical_ids] == ["boundary", *(f"boundary--reply-{n}" for n in range(2, tries + 1))]
+    assert len({lid for _cid, lid in remote_a.logical_ids}) == tries
+
+    # Case B: non-JSON prose ("没有 JSON") is asked again at once, each ask a new call_id + logical_id; with every try spent
+    # the step stops as a failed call and the next run sends nothing (never replays a refused terminal)
+    remote_b = _JournalRemote(["没有 JSON"] * tries + [good_accept], journal_dir / "b")
+    ctx_b = make_ctx(tmp_path / "case-b", remote=remote_b, cpa=SshCpaJudge(remote_b))
+    out_b1 = si.step1_boundary(ctx_b)
+    assert not out_b1.ok and out_b1.reason == "CPA_CALL_FAILED"
+    assert len(remote_b.http_requests) == tries
+    assert len(list(Path(ctx_b.clip_dir / "cpa").glob("boundary.rejected-*.completion.txt"))) == tries
+    out_b2 = si.step1_boundary(ctx_b)
+    assert not out_b2.ok and out_b2.reason == "CPA_CALL_FAILED" and len(remote_b.http_requests) == tries
+    assert [cid for cid, _lid in remote_b.logical_ids] == ["boundary", *(f"boundary--reply-{n}" for n in range(2, tries + 1))]
+    assert len({lid for _cid, lid in remote_b.logical_ids}) == tries
+    # Case C: one bad answer, then a good one, in the same run
+    remote_c = _JournalRemote(["没有 JSON", good_accept], journal_dir / "c")
+    ctx_c = make_ctx(tmp_path / "case-c", remote=remote_c, cpa=SshCpaJudge(remote_c))
+    assert si.step1_boundary(ctx_c).ok
+    assert [cid for cid, _lid in remote_c.logical_ids] == ["boundary", "boundary--reply-2"]
+    assert len({lid for _cid, lid in remote_c.logical_ids}) == 2
 
 
 def test_boundary_retry_window_strictly_widens_sparse_cues_on_both_sides(tmp_path):
@@ -514,6 +615,102 @@ def test_boundary_reject_non_positive_duration_correction_is_rejected(tmp_path):
     assert not (ctx_zero.clip_dir / "boundary" / "decision.json").exists()
 
 
+def test_boundary_invalid_verdict_is_asked_in_full_every_round_and_after_the_stuck_rounds_no_more(tmp_path, monkeypatch):
+    import re
+    import shlex
+    from test_cpa_completeness import HEAD, _load, _message, _Resp, _sse
+
+    from src.autoslice.manual_lane import adapters, auto_run
+    from src.autoslice.manual_lane.adapters import Adapters, SshCpaJudge
+    from src.autoslice.manual_lane.runner import Ctx, run_clip
+    from src.autoslice.manual_lane.stages import STEPS
+    from src.autoslice.manual_lane.state import ClipState
+
+    cpa_text = _load(adapters.CPA_TEXT_SCRIPT, "cpa_text_round_stuck")
+    journal_dir = tmp_path / "journal"
+    journal_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("CPA_BASE_URL", "https://cpa.invalid/v1")
+    monkeypatch.setenv("CPA_API_KEY", "test-only")
+    monkeypatch.setattr(cpa_text.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(auto_run, "deployed_version", lambda: "")
+
+    bad_maybe = json.dumps({"verdict": "MAYBE", "start_cue": 6, "end_cue": 40, "reason": "不确定"}, ensure_ascii=False)
+
+    def _stream(text):
+        return _sse(HEAD + [
+            {"type": "response.output_text.delta", "delta": text},
+            {"type": "response.output_text.done", "text": text},
+            {"type": "response.output_item.done", "item": _message(text, "completed")},
+            {"type": "response.completed", "response": {
+                "status": "completed", "output": [_message(text, "completed")],
+                "usage": {"input_tokens": 11, "output_tokens": 5}}},
+        ])
+
+    class _JournalRemote(FakeRemote):
+        def __init__(self):
+            super().__init__()
+            self.http_requests = []
+            self.logical_ids = []
+            monkeypatch.setattr(cpa_text.urllib.request, "urlopen", self._urlopen)
+
+        def _urlopen(self, request, timeout):
+            self.http_requests.append(json.loads(request.data))
+            return _Resp(_stream(bad_maybe))
+
+        def run_script(self, *, name, body, timeout):
+            if name.startswith("cpa-read-"):
+                cid = name.removeprefix("cpa-read-")
+                out = self.files.get(f"/r/clip/cpa/{cid}.out.json")
+                return RemoteResult(0, out.decode("utf-8"), "") if out is not None else RemoteResult(1, "", "")
+            if name.startswith("cpa-"):
+                cid = name.removeprefix("cpa-")
+                wire = body.split("<<'MANUAL_LANE_PROMPT_EOF'\n", 1)[1].split("\nMANUAL_LANE_PROMPT_EOF", 1)[0] + "\n"
+                m_flags = re.search(
+                    r"--model\s+\S+\s+--effort\s+\S+\s+--tries\s+\d+(?:\s+--max-tokens\s+\d+)?(?:\s+--response-format\s+'[^']*')?\s+--stream",
+                    body.replace("'\\''", "'"),      # root_script quotes the command once more
+                )
+                m_lid = re.search(r"--logical-id\s+([0-9a-f]+)", body)
+                assert m_flags is not None and m_lid is not None
+                logical_id = m_lid.group(1)
+                self.logical_ids.append((cid, logical_id))
+                prompt_p = journal_dir / f"{cid}.{len(self.logical_ids)}.prompt"
+                out_p = journal_dir / f"{cid}.{len(self.logical_ids)}.out.json"
+                prompt_p.write_bytes(wire.encode("utf-8"))
+                argv = [str(prompt_p), str(out_p), *shlex.split(m_flags.group()),
+                        "--journal-dir", str(journal_dir), "--logical-id", logical_id]
+                rc = cpa_text.main(argv)
+                self.files[f"/r/clip/cpa/{cid}.out.json"] = out_p.read_bytes()
+                return RemoteResult(rc, "", "")
+            return super().run_script(name=name, body=body, timeout=timeout)
+
+    remote = _JournalRemote()
+    seed_ctx = make_ctx(tmp_path, remote=remote, cpa=SshCpaJudge(remote))
+    round_cids = []
+
+    def _run_clips(cids):
+        round_cids.append(list(cids))
+        for cid in cids:
+            st = ClipState.load(tmp_path / "state" / f"{cid}.json")
+            clip_ctx = Ctx(state=st, session=st.data["session"], clip_dir=tmp_path / "clips" / cid,
+                           remote_dir=seed_ctx.remote_dir, adapters=Adapters(remote=remote, cpa=SshCpaJudge(remote)))
+            run_clip(clip_ctx, [STEPS[0]])
+        return 0
+
+    rounds = [auto_run.auto_round(tmp_path, discover_days=lambda: {"days": []}, run_clips=_run_clips, upload=False)
+              for _ in range(4)]
+    tries = adapters.CPA_TEXT_TRIES
+    # the answer that is not a verdict is asked again at once: `tries` requests in all, never more in a later round; the
+    # model answered every time, so it is the clip's stop, not the provider's: the rounds are counted as they always were
+    # (STUCK_AFTER), and after the last of them the clip is left alone and no request is sent
+    stuck_after = 3  # pinned to the old code: asked in rounds 1-3, listed stuck in round 4 with no request
+    assert round_cids == [["clip"]] * stuck_after
+    assert [r["waiting_provider"] for r in rounds] == [[]] * 4
+    assert [r["stuck"] for r in rounds[:stuck_after]] == [[]] * stuck_after        # the next round finds it stuck and leaves it alone
+    assert rounds[-1]["stuck"] == [{"cid": "clip", "step": "boundary", "reason": "CPA_CALL_FAILED", "times": stuck_after, "version": ""}]
+    # H104: the ten requests of the logical call are all it gets, whatever the round: later rounds send none
+    assert len(remote.http_requests) == tries
+    assert [cid for cid, _lid in remote.logical_ids] == ["boundary", *(f"boundary--reply-{n}" for n in range(2, tries + 1))]
+    assert len({lid for _cid, lid in remote.logical_ids}) == tries
 
 
 def test_boundary_fallback_model_non_object_root_is_asked_again_then_the_failed_call(tmp_path):

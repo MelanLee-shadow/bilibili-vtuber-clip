@@ -41,7 +41,7 @@ SCREEN_PURPOSE = "speaker-screen"
 # A reading pass runs on the host in rounds (frame_batch.py): a round starts no new frame after RUN_BUDGET_S, and a
 # frame already started may still take its whole route (Antigravity wait and turn, CPA, the fallback model) within
 # IN_FLIGHT_S.  Rounds go on while each keeps more frames than the last, so any number of frames is read at whatever
-# pace the route allows; only a round that keeps nothing new stops the pass (2010-06-04, 926880_m: 286 frames, one
+# pace the route allows; only a round that keeps nothing new stops the pass (926880_m: 286 frames, one
 # fixed 1800 s run, all lost).
 RUN_BUDGET_S = 1200
 IN_FLIGHT_S = 1500
@@ -260,7 +260,7 @@ DEFERRED = "deferred"   # frame_batch.py: a frame not started within the round's
 
 
 def is_unresolved(frame: FrameReading) -> bool:
-    """A frame left without a reading.  Only readings recorded before 2010-06-09 carry it: the reader now sends such a
+    """A frame left without a reading.  Only readings recorded before carry it: the reader now sends such a
     frame to vision (spatial_reading.settle) and read_frames refuses a cue reading that still has one."""
     return frame.get("source") == "unresolved" and frame.get("error") == "spatial_unresolved"
 

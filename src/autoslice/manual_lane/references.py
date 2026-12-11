@@ -1,6 +1,6 @@
 """What a clip refers to outside itself: found once, kept with the clip, read by every step.
 
-Owner 2010-05-11: recognising a reference (a work, a person, a circle event, a saying or a meme that is quoted or
+Owner recognising a reference (a work, a person, a circle event, a saying or a meme that is quoted or
 adapted) is one capability; it is not done once for the title and again for the text.  The title step already had the
 lookup (circle_context: web search, one model call that writes only what the results say, sources kept); the subtitle
 step, where a misheard name or saying does the damage, had none.
@@ -17,7 +17,7 @@ step, where a misheard name or saying does the damage, had none.
 
 - the news crawler (scripts/crawl_news_events.py, daily) is the other half: its candidate graph is read here before
   anything is searched (graph_context), and the circle references the clips had to look up are offered to it as
-  seeds (`seeds_path`), so what one clip needed is in the graph for the next (owner 2010-05-11: recognising
+  seeds (`seeds_path`), so what one clip needed is in the graph for the next (owner recognising
   references and the news crawler belong together).
 
 Nothing here stops a step: a failed call or search is a status in the record.
@@ -164,14 +164,18 @@ def _leads(found: Sequence[TermContext]) -> list[dict[str, Any]]:
 
 def _graph_clue(graph: Any, row: dict[str, Any], name: str) -> dict[str, Any]:
     """What candidate knowledge-graph material says about a reference, never reading accepted nodes or canonical wording."""
+    from .graph_context import STREAM_SOURCE
+
     nodes = [n for n in graph.graph.find(name) if n.status == "candidate"]
     ids = {n.id for n in nodes}
-    about = [line.text for line in graph.lines if not line.verified and (ids & set(line.ids))]
+    lines = [line for line in graph.lines if not line.verified and (ids & set(line.ids))]
+    about = [line.text for line in lines]
     other = bool(nodes) and name not in nodes[0].names.values()
     alias_note = f"{name}可能是{nodes[0].names['display']}的另一个叫法（未核实）" if other else ""
     return {"heard": row["term"], "cues": row["cues"],
             "is": "；".join([*([alias_note] if alias_note else []), *about])[:300],
-            "wording": "", "verified": False, "status": "candidate", "sources": ["知识图（未核实候选）"]}
+            "wording": "", "verified": False, "status": "candidate",
+            "sources": [STREAM_SOURCE if any(line.stream for line in lines) else "知识图（未核实候选）"]}   # a name the stream wrote is not the crawler's
 
 
 def _graph_lead(graph: Any, row: dict[str, Any], name: str) -> dict[str, Any]:

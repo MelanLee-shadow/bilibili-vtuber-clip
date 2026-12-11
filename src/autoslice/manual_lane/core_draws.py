@@ -8,7 +8,7 @@ without the asset has no draws and nothing here changes its selection.
 The model only says which draws a candidate's main line is on (one call per recording, all its candidates at once); the
 points are read from the asset at seating time, so a refit changes the seating of kept recalls without a new call.
 
-A channel whose asset also names `stories` and `roles` (the channel's request (of three published clips)) has the same call say, of every
+A channel whose asset also names `stories` and `roles` (the channel's request (of three published clips)不知道这个主题是什么) has the same call say, of every
 candidate: what kind of thing happens in it (`story`), where the host stands in it (`role`: one marked `seated: false` is
 not made), whether a viewer of the circle who did not watch this stream can follow it (`understood`), who a `host_only`
 draw happened to (not the host: the draw is dropped), and the one to three moments that matter most (`peaks`, kept on
@@ -171,7 +171,7 @@ def must_cut(entry: Mapping[str, Any], asset: Mapping[str, Any] | None = None) -
 
 
 def takes_seat(entry: Mapping[str, Any], asset: Mapping[str, Any] | None = None) -> bool:
-    """Whether a must-cut candidate takes one of the day's seats (the channel's request): yes when every
+    """Whether a must-cut candidate takes one of the day's seats (撒娇也计入每日 5 条): yes when every
     must-cut draw on it is marked `takes_seat`; a candidate with any seat-free must-cut draw (a collab) takes none."""
     asset = load() if asset is None else asset
     keys = must_cut(entry, asset)

@@ -15,7 +15,7 @@ from src.autoslice.manual_lane.lane_rules import RULES_FILE
 
 
 # step 4's output for this fixture with the layer off, as the code before the layer wrote it.  decision.json's hash moved
-# once, 2010-06-10 (speaker votes): its `rule` text now says v8 and MAI together can outvote the MOSS label ("MAI only
+# once, (speaker votes): its `rule` text now says v8 and MAI together can outvote the MOSS label ("MAI only
 # flags" was no longer true); the bytes are otherwise the old ones (the old text put back gives a790dd15...)
 _BASE_BYTES = {
     "speaker/decision.json": "c9af8c5eb97c8c9cd9c1dfcd308ca856b035274253f480e0cb0feac3170e9d5e",
@@ -264,7 +264,7 @@ def test_the_audio_hash_check_is_one_short_extraction(tmp_path, monkeypatch):
 
 
 def test_speaker_evidence_that_is_there_but_cannot_be_read_stops_instead_of_meaning_none(tmp_path, monkeypatch):
-    """2010-06-09: a witness, arrival or voice-chunk file that could not be parsed was read as "this engine / layer has
+    """a witness, arrival or voice-chunk file that could not be parsed was read as "this engine / layer has
     nothing", and the speakers were labelled without it.  Absent files still mean "not run"."""
     from types import SimpleNamespace
 

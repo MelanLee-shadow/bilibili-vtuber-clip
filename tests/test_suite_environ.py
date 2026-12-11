@@ -1,6 +1,6 @@
 """A test that replaces or empties os.environ keeps the suite's own isolation (root conftest: `suite_environ`).
 
-Witness (2010-06-10): tests/test_no_dead_imports.py replaced os.environ with {"HOME": ...}; the lane's MANUAL_LANE_* host
+Witness : tests/test_no_dead_imports.py replaced os.environ with {"HOME": ...}; the lane's MANUAL_LANE_* host
 paths the root conftest pins went with it, the first import of a lane module in that process resolved layout() to the
 profile's production paths, and the test was red whenever no earlier file had imported the module (alone, or in a shard).
 The relation: every place that swaps the process environment starts from `suite_environ`, or says why it need not."""

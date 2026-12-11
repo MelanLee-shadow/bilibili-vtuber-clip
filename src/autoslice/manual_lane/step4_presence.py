@@ -1,4 +1,4 @@
-"""Step 4's two checks that run once the lines have their speakers, for every speaker (维护者 2010-06-11):
+"""Step 4's two checks that run once the lines have their speakers, for every speaker (维护者):
 
   settle_rows       is anyone but the host really there?  (presence.py: the one definition; a clip with only a few
                     seconds of non-host speech and no evidence in the session has the host's lines back, no model call)

@@ -246,7 +246,7 @@ class BoundedHttpClient:
         result: dict[str, str] = {}
         if "Range" in headers:
             # Only the whole resource from its start: Bilibili's media CDN answers a download without a Range header with
-            # HTTP 567 (2010-05-19, every public audio fallback of the duplicate check); the byte budget still applies.
+            # HTTP 567 (every public audio fallback of the duplicate check); the byte budget still applies.
             if headers["Range"] != WHOLE_RANGE:
                 raise CrawlError("unsupported Range header")
             result["Range"] = WHOLE_RANGE
