@@ -395,10 +395,14 @@ def test_every_input_of_the_prompt_is_a_file_the_clip_owns_or_is_kept_in_the_tra
     reads = {ast.unparse(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)} | {
         n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id.isupper()}
     fixed_text = {"'\\n'.join", '(PROMPTS / name).read_text', 'channel.fill', 'json.dumps', 'list', 'clip.get', 'refs.get',
-                  'AGENT_PRINCIPLES', 'PROMPTS', 'PRONOUN_RULE', 'work_context.agent_view'}    # files the version or the clip owns
+                  'AGENT_PRINCIPLES', 'PROMPTS', 'PRONOUN_RULE', 'work_context.agent_view',
+                  'COLLAB_TURN_RULE', 'COLLAB_TURN_RULE.format', 'HOST_LABEL',          # constants the version owns
+                  'linked_session', 'participant_description'}                          # pure functions of the clip's session
     kept_in_trace = {'channel_facts.for_subtitles'}                                             # FROZEN['observed']
     assert reads == fixed_text | kept_in_trace, reads ^ (fixed_text | kept_in_trace)
     assert step3_refused.FROZEN == ('others', 'observed')
+    # the session the linked-session lines read is the clip's own and is part of the conversation's identity
+    assert 'identity = json.dumps([self.base_prompt, clip, ctx.session]' in inspect.getsource(pb._Agent.__init__)
     payload = step3_materials.base_prompt([], [], {'mai': [], 'moss': []}, 1.0, {}, {'status': 'NONE'},
                                           {'leads': [], 'clues': ['x']}, None, '').split('初始转写与片长：')[1]
     keys = set(json.loads(payload))

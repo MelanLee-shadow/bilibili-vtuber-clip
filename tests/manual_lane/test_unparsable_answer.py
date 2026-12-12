@@ -104,7 +104,7 @@ def test_invalid_writing_template_stops_before_any_judge_request(tmp_path, monke
 
 def test_the_title_stops_on_the_tool_not_answering_never_on_not_accepted(tmp_path):
     answer = json.dumps({"candidates": [{"title_body": "她半分钟后真的破防了", "on_stage": ["李豆沙"], "landing": 1}],
-                         "recommended": 0, "cover_lines": ["破防了", "半分钟"]}, ensure_ascii=False)
+                         "recommended": 0, "cover_lines": ["破防了", "半分钟就崩"]}, ensure_ascii=False)
 
     class BrokenFactJudge(FakeCpa):
         def _judge_answer(self, call_id):

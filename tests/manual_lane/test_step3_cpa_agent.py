@@ -35,6 +35,8 @@ def test_every_unanchored_single_speaker_mode_routes_to_agent(tmp_path, monkeypa
     assert step._step3_body(ctx).ok and len(cpa.calls) == 3
 
 
+# legacy path: with linked_sessions off, linked clips keep the legacy mode path
+@pytest.mark.usefixtures("legacy_linked_step3")
 @pytest.mark.parametrize('mode', ['C', 'A', 'B', 'full'])
 def test_linked_sessions_keep_their_existing_mode_path(tmp_path, monkeypatch, mode):
     from src.autoslice.manual_lane.runner import StepOutcome

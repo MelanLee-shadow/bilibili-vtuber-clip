@@ -94,7 +94,7 @@ def test_the_writer_and_the_polish_are_told_what_he_faulted_in_the_writing(tmp_p
     answer = json.dumps({"candidates": [{"title_body": "她半分钟后真的破防了", "on_stage": ["李豆沙"],
                                          "punchline_person": "她越长大越讨厌看那种有规矩的",
                                          "swap_check": {"holds_with_other_host": False, "reason": "换主播不成立"}}] * 2,
-                         "recommended": 0, "cover_lines": ["破防了", "半分钟"]}, ensure_ascii=False)
+                         "recommended": 0, "cover_lines": ["破防了", "半分钟就崩"]}, ensure_ascii=False)
     cpa = FakeCpa([answer])
     ctx = make_ctx(tmp_path / "w", remote=FakeRemote(), cpa=cpa)
     ctx.state.data["clip"]["cid"] = "clip_r2"                  # a revision of the manuscript he went through

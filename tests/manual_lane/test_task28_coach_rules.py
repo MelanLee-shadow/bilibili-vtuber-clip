@@ -3,6 +3,7 @@ each fails on the code before TASK-28 (ed5428bb1).  Synthetic texts only."""
 
 from __future__ import annotations
 
+import pytest
 import json
 import re
 
@@ -88,6 +89,8 @@ class _Cpa:
                 "response_text": text, "stderr_tail": ""}
 
 
+# legacy path: a coach rule on the legacy escalation ladder (3.8 reading missing -> argon)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_doubt_whose_window_gave_no_3_8_reading_goes_to_argon_even_when_cpa_wrote_high(tmp_path, monkeypatch):
     monkeypatch.setenv("MANUAL_LANE_ADJUDICATE_MODE", "C")
     scripts: list[str] = []

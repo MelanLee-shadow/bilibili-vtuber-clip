@@ -4,6 +4,7 @@ review.  No ssh, no ffmpeg, no network."""
 
 from __future__ import annotations
 
+import pytest
 import json
 
 from fakes import UNDERSTANDING_CALLS, FakeCpa, FakeRemote, IdCpa, fake_cover, make_ctx, srt
@@ -841,6 +842,8 @@ def _doubt(ctx, doubt_id):
                 if d["id"] == doubt_id)
 
 
+# legacy path: step bodies of the legacy adjudication (two passes, witness picks, tool failures)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_every_cue_is_adjudicated_in_two_passes_even_when_no_source_differs(tmp_path):
     ctx, cpa = _subs_ctx(tmp_path, [], [])
     assert si.step3_subtitles(ctx).ok
@@ -848,6 +851,8 @@ def test_every_cue_is_adjudicated_in_two_passes_even_when_no_source_differs(tmp_
     assert _doubt(ctx, "d002")["state"] == "KEEP" and _doubt(ctx, "d002")["maintained"] is False
 
 
+# legacy path: step bodies of the legacy adjudication (two passes, witness picks, tool failures)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_unmaintained_doubt_goes_to_cpa_and_cpa_picks_a_witness_reading(tmp_path):
     # Only one family (Gemini 3.8) reads the cue differently: not maintained, but CPA still chooses the word (U108).
     records = _listen_records(("C000", "38m", "句子甲"))
@@ -863,6 +868,8 @@ def test_unmaintained_doubt_goes_to_cpa_and_cpa_picks_a_witness_reading(tmp_path
     assert any("维持（两家相同非现稿读法）0 条" in line for line in out.process)
 
 
+# legacy path: step bodies of the legacy adjudication (two passes, witness picks, tool failures)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_maintained_doubt_is_judged_by_cpa_too(tmp_path):
     # jianying hears 句子乙 and Gemini 3.8 agrees: two families, maintained; CPA still makes the choice
     records = _listen_records(("C000", "38m", "句子乙"))
@@ -872,6 +879,8 @@ def test_maintained_doubt_is_judged_by_cpa_too(tmp_path):
     assert _final_text(ctx) == "句子乙" and _doubt(ctx, "d001")["maintained"] is True
 
 
+# legacy path: step bodies of the legacy adjudication (two passes, witness picks, tool failures)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_cpa_may_keep_the_current_text_for_a_maintained_doubt_with_a_stated_conflict(tmp_path):
     records = _listen_records(("C000", "38m", "句子乙"))
     rows = [{"id": "d001", "state": "KEEP", "final_text": "随便", "affects_meaning": False, "reason_key": "同音",
@@ -881,6 +890,8 @@ def test_cpa_may_keep_the_current_text_for_a_maintained_doubt_with_a_stated_conf
     assert _final_text(ctx) == "句子1"
 
 
+# legacy path: step bodies of the legacy adjudication (two passes, witness picks, tool failures)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_cpa_choice_stands_after_the_fact_even_against_a_two_family_reading(tmp_path):
     # TASK-5 item 3: no post-hoc override.  CPA's KEEP stands even though two families read 句子乙.
     records = _listen_records(("C000", "38m", "句子乙"))
@@ -890,6 +901,8 @@ def test_cpa_choice_stands_after_the_fact_even_against_a_two_family_reading(tmp_
     assert _final_text(ctx) == "句子1" and _doubt(ctx, "d001")["maintained"] is True
 
 
+# legacy path: step bodies of the legacy adjudication (two passes, witness picks, tool failures)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_cpa_unresolved_without_a_text_stops_the_clip(tmp_path):
     records = _listen_records(("C000", "38m", "句子乙"))
     rows = [{"id": "d001", "state": "UNRESOLVED", "final_text": "", "affects_meaning": True, "reason_key": "数字"}]
@@ -910,6 +923,8 @@ def test_cpa_unresolved_with_a_best_guess_becomes_a_low_confidence_choice(tmp_pa
     assert _final_text(ctx) == "句子丙"
 
 
+# legacy path: step bodies of the legacy adjudication (two passes, witness picks, tool failures)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_cpa_row_missing_for_a_doubt_is_a_tool_failure(tmp_path):
     records = _listen_records(("C000", "38m", "句子甲"))
     ctx, _ = _subs_ctx(tmp_path, records, [], omit=["d001"])
@@ -917,6 +932,8 @@ def test_cpa_row_missing_for_a_doubt_is_a_tool_failure(tmp_path):
     assert not out.ok and out.reason == "CPA_ROW_MISSING"
 
 
+# legacy path: step bodies of the legacy adjudication (two passes, witness picks, tool failures)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_listen_tool_failure_stops_as_tool_failure(tmp_path):
     ctx, _ = _subs_ctx(tmp_path, [], None, listen_fail=True)
     out = si.step3_subtitles(ctx)
@@ -1003,6 +1020,8 @@ def test_package_stops_when_an_input_product_is_missing(tmp_path):
     assert not out.ok and out.reason == "PACKAGE_INPUT_MISSING"
 
 
+# legacy path: step bodies of the legacy adjudication (two passes, witness picks, tool failures)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_filler_answer_with_no_reading_goes_to_cpa_and_can_keep_its_current_text(tmp_path):
     # A spoken answer (嗯) follows normal full-mode adjudication; a legal KEEP can retain the original text.
     records = _listen_records(("C000", "38m", "句子甲"))

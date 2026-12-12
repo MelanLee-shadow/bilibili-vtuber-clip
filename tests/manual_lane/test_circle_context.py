@@ -29,7 +29,7 @@ def _cand(body, on_stage=("李豆沙",)):
 
 
 def _answer(*cands):
-    return json.dumps({"candidates": list(cands), "recommended": 0, "cover_lines": ["破防了", "半分钟"]},
+    return json.dumps({"candidates": list(cands), "recommended": 0, "cover_lines": ["破防了", "半分钟就崩"]},
                       ensure_ascii=False)
 
 
@@ -257,7 +257,7 @@ def test_a_revision_of_a_published_clip_is_titled_as_it_is_online(tmp_path):
     picked = si.pick_title(ctx)
     assert not isinstance(picked, StepOutcome), picked
     title, cover_lines, process, _calls, _path = picked
-    assert title == "【李豆沙】线上的标题" and cover_lines == ["破防了", "半分钟"]
+    assert title == "【李豆沙】线上的标题" and cover_lines == ["破防了", "半分钟就崩"]
     assert (ctx.clip_dir / "title/title.txt").read_text(encoding="utf-8") == "【李豆沙】线上的标题\n"
     assert any(line.startswith("修订沿用线上标题：【李豆沙】线上的标题") for line in process)
 

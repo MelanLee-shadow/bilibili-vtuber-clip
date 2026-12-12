@@ -6,6 +6,7 @@ listening (the asr_first saving, TASK-11)."""
 
 from __future__ import annotations
 
+import pytest
 import json
 
 from test_task11_witnesses_cover_lone import _ladder_ctx
@@ -25,6 +26,8 @@ def _doubt(ctx):
                 if d["cue_id"] == 1)
 
 
+# legacy path: change_needs_listening on the legacy ladder
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_on_the_production_ladder_a_change_from_the_window_asr_alone_is_listened_to_before_it_stands(
         tmp_path, monkeypatch):
     adopt = _row("ADOPT", "句子甲")
@@ -40,6 +43,8 @@ def test_on_the_production_ladder_a_change_from_the_window_asr_alone_is_listened
     assert "句子甲" in (ctx.clip_dir / "subs/final.srt").read_text(encoding="utf-8")
 
 
+# legacy path: change_needs_listening on the legacy ladder
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_text_first_a_change_from_the_text_evidence_alone_is_listened_to(tmp_path, monkeypatch):
     adopt = _row("FIT_CONTEXT", "句子甲")
     ctx, calls, cpa = _ladder_ctx(tmp_path, monkeypatch, "text_first",
@@ -50,6 +55,8 @@ def test_text_first_a_change_from_the_text_evidence_alone_is_listened_to(tmp_pat
     assert _doubt(ctx)["final_text"] == "句子甲"
 
 
+# legacy path: change_needs_listening on the legacy ladder
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_change_only_in_punctuation_or_fillers_still_settles_on_the_window_asr(tmp_path, monkeypatch):
     ctx, calls, _cpa = _ladder_ctx(tmp_path, monkeypatch, "asr_first",
                                    {"adjudicate-c-L1-1": _row("ADOPT", "嗯，句子1。")})
@@ -59,6 +66,8 @@ def test_a_change_only_in_punctuation_or_fillers_still_settles_on_the_window_asr
     assert _doubt(ctx)["settled_at_level"] == "L1"
 
 
+# legacy path: change_needs_listening on the legacy ladder
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_with_the_switch_off_a_window_asr_change_settles_at_l1(tmp_path, monkeypatch):
     rules = json.loads(lane_rules.RULES_FILE.read_text(encoding="utf-8"))
     rules["listening"]["change_needs_listening"] = False

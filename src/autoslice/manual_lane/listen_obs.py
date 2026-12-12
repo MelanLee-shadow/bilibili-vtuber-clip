@@ -40,13 +40,17 @@ def clip_lock(ctx, what):
         return _CLIP_LOCKS.setdefault((str(ctx.clip_dir), what), threading.Lock())
 
 
-def listen_prompt() -> str:
+def listen_prompt_name(linked: bool = False) -> str:
+    return 'listen_collab.md' if linked else 'listen_single.md'
+
+
+def listen_prompt(*, linked: bool = False) -> str:
     """The listening prompt with the channel's fixed fields and shared parts filled; {lead} and {tail} still open."""
-    return channel.fill((PROMPTS / 'listen_single.md').read_text(encoding='utf-8'))
+    return channel.fill((PROMPTS / listen_prompt_name(linked)).read_text(encoding='utf-8'))
 
 
-def prompt_sha256() -> str:
-    return hashlib.sha256(listen_prompt().encode('utf-8')).hexdigest()
+def prompt_sha256(*, linked: bool = False) -> str:
+    return hashlib.sha256(listen_prompt(linked=linked).encode('utf-8')).hexdigest()
 
 
 def clip_audio_sha256(ctx) -> str:

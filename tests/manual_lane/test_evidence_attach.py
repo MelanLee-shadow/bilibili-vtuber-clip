@@ -79,6 +79,8 @@ def _run(tmp_path, monkeypatch, mode, *, listen_records=None, mai=None, danmaku=
     return ctx, cpa, out
 
 
+# legacy path: evidence attachment to legacy doubts (the playbook gets the evidence as hints)
+@pytest.mark.usefixtures("legacy_linked_step3")
 @pytest.mark.parametrize("mode", ["C", "full", "A"])
 def test_a_segment_without_any_bcut_midpoint_reaches_its_cue_and_is_shown_to_cpa(tmp_path, monkeypatch, mode):
     ctx, cpa, out = _run(tmp_path, monkeypatch, mode)
@@ -88,6 +90,8 @@ def test_a_segment_without_any_bcut_midpoint_reaches_its_cue_and_is_shown_to_cpa
     assert any("壬癸插话" in p for p in cpa.prompts if "adjudicate" in p or "字幕疑点裁决" in p)
 
 
+# legacy path: evidence attachment to legacy doubts (the playbook gets the evidence as hints)
+@pytest.mark.usefixtures("legacy_linked_step3")
 @pytest.mark.parametrize("mode", ["C", "full"])
 def test_a_jianying_orphan_with_four_content_characters_becomes_its_own_line(tmp_path, monkeypatch, mode):
     """TASK-28 (COACH e05 §3, lane_rules orphans): the orphan is a line of its own with jianying's text and time; it
@@ -103,6 +107,8 @@ def test_a_jianying_orphan_with_four_content_characters_becomes_its_own_line(tmp
     assert re.search(r"ASR 段挂接（jianying）：共 5 段，已挂接 5 段.*未处理 0 段", text)
 
 
+# legacy path: evidence attachment to legacy doubts (the playbook gets the evidence as hints)
+@pytest.mark.usefixtures("legacy_linked_step3")
 @pytest.mark.parametrize("mode", ["C", "full"])
 def test_a_segment_overlapping_no_cue_goes_to_the_nearest_cue_as_a_missed_sentence_doubt(tmp_path, monkeypatch, mode):
     rules_with(tmp_path, monkeypatch, orphans={"enabled": False})   # the rule before TASK-28
@@ -114,6 +120,8 @@ def test_a_segment_overlapping_no_cue_goes_to_the_nearest_cue_as_a_missed_senten
     assert re.search(r"ASR 段挂接（jianying）：共 5 段，已挂接 5 段.*漏句」疑点 1 句.*未处理 0 段", text)
 
 
+# legacy path: evidence attachment to legacy doubts (the playbook gets the evidence as hints)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_in_variant_c_the_missed_sentence_and_the_extra_segment_make_their_cue_a_doubt(tmp_path, monkeypatch):
     ctx, _cpa, out = _run(tmp_path, monkeypatch, "C")
     d2 = _doubts(ctx)[2]
@@ -121,6 +129,8 @@ def test_in_variant_c_the_missed_sentence_and_the_extra_segment_make_their_cue_a
     assert _doubts(ctx)[1]["source"] == "NOT_SUSPICIOUS"     # an agreeing cue is still not listened to
 
 
+# legacy path: evidence attachment to legacy doubts (the playbook gets the evidence as hints)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_mai_segment_starting_before_its_cue_is_attached_by_overlap(tmp_path, monkeypatch):
     # starts 0.9 s before cue 3 (outside the old start +-0.5 s rule) and covers it
     ctx, _cpa, out = _run(tmp_path, monkeypatch, "full", mai=[(7.1, 9.9, "子丑寅卯辰")])
@@ -131,6 +141,8 @@ def test_a_mai_segment_starting_before_its_cue_is_attached_by_overlap(tmp_path, 
     assert not _doubts(ctx)[3].get("asr_notes")
 
 
+# legacy path: evidence attachment to legacy doubts (the playbook gets the evidence as hints)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_listening_line_at_the_start_of_its_window_belongs_to_the_window_cue(tmp_path, monkeypatch):
     win = next(w for w in si.listen_windows([dict(id=i, start_s=a, end_s=b, text=t) for i, (a, b, t) in
                                              enumerate(BCUT, 1)], 70.0) if w["cue_ids"][0] == 3)
@@ -141,11 +153,15 @@ def test_a_listening_line_at_the_start_of_its_window_belongs_to_the_window_cue(t
     assert _doubts(ctx)[3]["readings"]["audio:38m@P0"] == "子丑寅卯辰"
 
 
+# legacy path: evidence attachment to legacy doubts (the playbook gets the evidence as hints)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_danmaku_sent_12_s_after_the_sentence_is_attached_to_it(tmp_path, monkeypatch):
     ctx, _cpa, _out = _run(tmp_path, monkeypatch, "full", danmaku=[(16.0, "这句真离谱了")])
     assert any("这句真离谱了" in x for x in _doubts(ctx)[2]["danmaku"])   # cue 2 ends at 4.0 s
 
 
+# legacy path: evidence attachment to legacy doubts (the playbook gets the evidence as hints)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_danmaku_read_aloud_later_makes_the_cue_a_doubt_with_the_original_text(tmp_path, monkeypatch):
     # sent 40 s before the cue it is read in; the cue's text is close to it but not the same
     ctx, cpa, _out = _run(tmp_path, monkeypatch, "C", danmaku=[(-32.0, "子丑寅卯辰巳")])

@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from fakes import LANDINGS, MERGE, READING, UNDERSTANDING_CALLS, FakeCpa, FakeRemote, make_ctx, srt
+from fakes import LANDINGS, MERGE, PAIRED, READING, UNDERSTANDING_CALLS, FakeCpa, FakeRemote, make_ctx, srt
 
 from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane import channel_facts, title_names, title_understanding
@@ -27,7 +27,7 @@ LANDINGS_LINE = ("1. [李豆沙] “我才不买呢，顶多买一点”（第 3
 
 
 def _answer(*cands):
-    return json.dumps({"candidates": list(cands), "recommended": 0, "cover_lines": ["破防了", "半分钟"]},
+    return json.dumps({"candidates": list(cands), "recommended": 0, "cover_lines": ["破防了", "半分钟就崩"]},
                       ensure_ascii=False)
 
 
@@ -59,12 +59,13 @@ def test_two_readings_and_a_merge_are_recorded_and_carried_by_every_title_round(
     assert (hook or "（无）") in merge and "李豆沙讲了她的主线" in merge          # the readings are in the merge prompt
     found = _record(ctx)["understanding"]
     assert found["readings"] == [{"main_line": "李豆沙讲了她的主线", "landings": LANDINGS, "punchline": LANDINGS_LINE,
-                                  "host_role": "主角"}] * 2
+                                  "host_role": "主角", **PAIRED}] * 2
     assert found["merged"] == dict(json.loads(MERGE), punchline=LANDINGS_LINE) and found["hook"] == hook
     assert found["selection"] == {"hook": hook, "reason": "", "peaks": []}
     for prompt in (read_1, merge):                                # both see what the selection wrote
         assert ("- 一句话：" + hook if hook else "选片时写下的“为什么选这段”：（无）") in prompt
-    assert any(f"本片主线：李豆沙讲了她的主线（两份阅读一致；选片理由{hook_word}）" == line for line in picked[2])
+    assert any(f"本片主线：李豆沙讲了她的主线（两份阅读一致；选片理由{hook_word}）；题封配合：互相解释（话题或情境：第 3 句；回答或笑点：第 5 句）" == line
+               for line in picked[2])
     assert len(cpa.title_prompts) == 2
     for prompt in cpa.title_prompts:                              # the block closes the method text in each round
         block = prompt.split("## 本片主线和落点（已由两次独立阅读核对；标题必须建在它上面）", 1)[1].split("## 本流水线的输入", 1)[0]
@@ -82,7 +83,8 @@ def test_a_reading_without_agreement_or_hook_verdict_is_reported_as_undecided(tm
     merge = json.loads(MERGE)
     del merge["agree"], merge["hook_holds"]
     _, _, picked = _pick(tmp_path, [_answer(_cand("她半分钟后真的破防了"))], merges=[json.dumps(merge)], hook="有理由")
-    assert "本片主线：李豆沙讲了她的主线（两份阅读未判定；选片理由未判定）" in picked[2]
+    assert ("本片主线：李豆沙讲了她的主线（两份阅读未判定；选片理由未判定）；题封配合：互相解释（话题或情境：第 3 句；回答或笑点：第 5 句）"
+            in picked[2])
 
 
 def test_who_is_who_and_side_topics_are_none_when_empty(tmp_path):

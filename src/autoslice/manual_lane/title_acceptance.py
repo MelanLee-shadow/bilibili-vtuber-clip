@@ -28,6 +28,9 @@ BY = ("step6", "online", "online_kept", "review", "reviewer", "owner")
 UNJUDGED = ("owner", "online_kept")      # no judge's verdict decides these: not judged again, not refused for one
 NOT_ACCEPTED = "TITLE_NOT_ACCEPTED"
 FRESH_TITLE_KEY = "fresh_title"
+# the version of the title/cover pair contract a receipt's title was written under; a title written under another one is
+# not carried into a redo of step 6 (it is written again with its cover words, step6_title._title_rounds)
+PAIR_RULES = 2
 _VERDICT_VALUES = frozenset({"PASS", "FAIL"})
 
 
@@ -115,7 +118,7 @@ def write(clip_dir: Path, title: str, by: str, judge: Mapping[str, object] | Non
         raise ValueError("objections go with online_kept and only with it")
     if by == "reviewer" and not (reviewer and reviewer.strip() and review_reason and review_reason.strip()):
         raise ValueError("reviewer title requires reviewer and review_reason")
-    payload: dict[str, object] = {"title": title.strip(), "by": by, "judge": dict(judge) if judge else None}
+    payload: dict[str, object] = {"title": title.strip(), "by": by, "judge": dict(judge) if judge else None, "pair_rules": PAIR_RULES}
     if objections:
         payload["objections"] = list(objections)
     if cover_lines:

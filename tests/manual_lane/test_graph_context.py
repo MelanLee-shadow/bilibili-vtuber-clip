@@ -242,7 +242,7 @@ def test_a_degraded_read_is_recorded_with_its_reason(repo, tmp_path):
 def _answer(*bodies):
     cands = [{"title_body": body, "on_stage": ["李豆沙"], "punchline_person": "她先嘴硬",
               "swap_check": {"holds_with_other_host": False, "reason": "换主播不成立"}} for body in bodies]
-    return json.dumps({"candidates": cands, "recommended": 0, "cover_lines": ["破防了", "半分钟"]}, ensure_ascii=False)
+    return json.dumps({"candidates": cands, "recommended": 0, "cover_lines": ["破防了", "半分钟就崩"]}, ensure_ascii=False)
 
 
 def _srt():

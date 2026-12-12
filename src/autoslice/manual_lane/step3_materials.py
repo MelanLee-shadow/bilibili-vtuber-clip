@@ -11,19 +11,45 @@ import hashlib
 import shlex
 
 from . import channel, channel_facts, subtitle_models, work_context
-from .step_io import AGENT_PRINCIPLES, PRONOUN_RULE, PROMPTS
+from . import listen_obs
+from .config import participant_description
+from .step_io import AGENT_PRINCIPLES, HOST_LABEL, PRONOUN_RULE, PROMPTS, linked_session
 
 
-def base_prompt(bcut, jianying, others, cut_len, clip, work, refs, task=None, seen=None) -> str:
+COLLAB_TURN_RULE = (
+    '多人连线补充规则：本片为多人连线/联动（在场参与者：{people}），主播与连线嘉宾的全部人声口播均须写成字幕，'
+    '不得只保留主播而删去嘉宾的提问、接话或短句（纯笑声、无词哼唱、游戏或软件系统播报仍按常规不出字幕；final_text 不加说话人前缀，分说话人由第 4 步完成）。'
+    '禁止跨说话人并句：不同人一问一答、接话或疑似换人开口处必须保持各自独立分句，不得用 parts 把两个人的话并入同一行；'
+    '同一原 cue 内若先后出现两人说话，有词时间时用 parts 在换人处拆成独立分句，无词时间时须在两段话之间保留句末或逗号等断句标点（供第 4 步按到达时间与词时间切分）；'
+    '不要将孤立单字并入疑似另一说话人的邻句。'
+)
+
+
+def linked_playbook_enabled() -> bool:
+    """Whether multi-participant sessions run the three-agent playbook in step 3 (lane_rules subtitle_agent.linked_sessions)."""
+    from .lane_rules import rules
+
+    try:
+        return bool(rules('subtitle_agent').get('linked_sessions', False))
+    except KeyError:
+        return False
+
+
+def base_prompt(bcut, jianying, others, cut_len, clip, work, refs, task=None, seen=None, *, session=None) -> str:
     payload = {'bcut': list(bcut), 'jianying': list(jianying), **others,
                'cut_duration_s': cut_len, 'work_context': work_context.agent_view(work),
                'references': refs['leads'],
                **({'reference_clues': refs['clues']} if refs.get('clues') else {}),
                'hook': clip.get('hook')}
+    collab = (
+        (COLLAB_TURN_RULE.format(people=participant_description(session, deduplicate=True) or HOST_LABEL),)
+        if session is not None and linked_session(session)
+        else ()
+    )
     return '\n'.join((
         *(channel.fill((PROMPTS / name).read_text(encoding='utf-8'))
           for name in ('subtitle_agent.md', 'subtitle_playbook.md', 'subtitle_playbook_rules.md')),
-        PRONOUN_RULE, AGENT_PRINCIPLES,
+        PRONOUN_RULE, AGENT_PRINCIPLES, *collab,
         channel_facts.for_subtitles(task, seen),
         '初始转写与片长：' + json.dumps(payload, ensure_ascii=False)))
 
@@ -111,7 +137,7 @@ def prepare_hybrid(agents):
     prompt = hybrid_draft_prompt(material)
     prompt_path = _local(ctx, 'listen/hybrid_draft.md')
     prompt_path.write_text(prompt, encoding='utf-8')
-    upload_listen_tools(ctx, 'listen_single.md')
+    upload_listen_tools(ctx, listen_obs.listen_prompt_name(linked_session(ctx.session)))
     ctx.adapters.remote.put(prompt_path, f'{ctx.remote_dir}/listen/hybrid_draft.md')
     model = {'name': subtitle_models.table()['draft_model'], 'slug': 'hybrid'}
     windows = [{'win': f'HYBRID{i}', 'audio': [0., lead.cut_len], 'core': [0., lead.cut_len],

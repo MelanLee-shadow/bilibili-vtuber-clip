@@ -1,4 +1,4 @@
-"""Single-speaker step 3: CPA selects evidence and reviews its own decisions."""
+"""Step 3 of single-speaker and (lane_rules subtitle_agent.linked_sessions) linked clips: CPA selects evidence and reviews its own decisions."""
 from __future__ import annotations
 
 import hashlib
@@ -7,15 +7,16 @@ import re
 import time
 
 from . import (agent_frame, doubt_policy, evidence_attach, listen_obs, mishearing, name_consistency, name_match, normalize, parallel,
-               playbook_evidence as pe, playbook_listen, playbook_vote, prelisten_dispatch, references, step3_materials,
+               playbook_evidence as pe, playbook_listen, playbook_turns, playbook_vote, prelisten_dispatch, references, step3_materials,
                step3_read_time, step3_refused, step3_text_classes, subtitle_shape, work_context, work_lookup)
 from .lane_rules import rules
 from .listen_obs import clip_lock as _clip_lock
+from .playbook_notes import READ_TIME_NOTE, SEGMENTS_NOTE, SELF_CHECK_INSTRUCTION, UNFIT_NOTE, UNSUBTITLED_NOTE
 from .prelisten_dispatch import requested_range as _range
 from .srt_text import _json_from_text
 from .step3_doubts import decided_cues, decided_doubt, doubt_entry, gated_outcome, lone_and_holds, write_subtitles
 from .step3_evidence import _asr_window_pass, _asr_witnesses, _listen_pass, upload_listen_tools
-from .step_io import CpaVisionUnavailable, PROMPTS, _ask_cpa, _cpa_ok, _fail, _local, _write_atomic
+from .step_io import CpaVisionUnavailable, PROMPTS, _ask_cpa, _cpa_ok, _fail, _local, _write_atomic, linked_session
 
 # These are runaway guards, not a target number of investigations. Usage includes both providers.
 MAX_TEXT_CALLS = 80
@@ -24,31 +25,15 @@ MAX_TOOL_CALLS = 500
 MAX_TOTAL_TOKENS = 4_000_000
 HINTS_NOTE = pe.HINTS_NOTE
 TITLE = '|'.join(f'{re.escape(a)}[^{re.escape(b)}]*{re.escape(b)}' for a, b in subtitle_shape._PAIRS.items())
-UNSUBTITLED_NOTE = ('unsubtitled 里的时间段，识别器有成句的内容，而你的字幕在这段时间没有任何一行。这段话若已并入邻行，'
-                    '接收行要用 parts 把它的时间带过去：有 source_words 的用 first_word/last_word；没有词时间的文字'
-                    '（外语原声、被识别成怪音串的句子）用 {"text":"…","first_cue":a,"last_cue":b}，a、b 是 bcut 的 cue id，'
-                    '含首尾，时间取这些 cue 的整段边界。这段若确实不该出字幕，在对应行的 reason 里写明它是什么声音，'
-                    '并在 final 里加 "not_subtitled":[{"start_s":…,"end_s":…,"sound":"它是什么声音"}]，时间照抄 unsubtitled '
-                    '里的那一段。每一段二选一：既没有行带上它的时间、也没写进 not_subtitled 的段会再退回。')
-UNFIT_NOTE = ('unfit 里的行排不进字幕版式（why 写了原因）：书名号、「」里的标题在任何地方都不拆，比一行长的标题放不下。'
-              '逐句改到放得下：去掉这个标题的书名号照写（标题的字一个不少），或换一种写法；'
-              '不许为了放下而丢字、改意思。没改好的行会再退回。')
-READ_TIME_NOTE = ('read_too_fast 里的字幕文字相对停留时间异常多，不能仅按字数编造时长，也不要删改定稿文字。'
-                  '核对原识别稿、其他识别及词时间；若前后未盖住的是同一句，用 words 和 parts 把有证据的时间带入。'
-                  '不能确认时说明证据不足；未解决的行不能静默交稿。')
-SEGMENTS_NOTE = ('这些同场录像分段读取失败或无法对齐时钟，其中的 SC/礼物/舰长是未知，不是没有；'
-                 '可再请求，或按其余证据判断，不得当作不存在。')
-SELF_CHECK_INSTRUCTION = ('交叉核对全部证据；需要时再请求工具，然后修订。附上的 hints 是流水线已算好的逐句机械候选，'
-                          '可能有误，由你核对后决定。凡命中 readout_candidate 的句，若最终文字与原记录不同，'
-                          '须在 self_check 里逐句写明偏离了哪些字、意思是否改变；意思改变的视为听错，改按原记录。')
 def _save(ctx, name, obj):
     path = _local(ctx, name)
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding='utf-8')
     return path
 
 def _listen(ctx, windows, model, label, on_quota_wait=None, defer_pending=True):
-    """Dispatch only windows selected by CPA; keep each exact request."""
-    template = listen_obs.listen_prompt()
+    """Dispatch only windows selected by CPA; keep each exact request.  A linked clip is heard with the multi-speaker prompt."""
+    linked = linked_session(ctx.session)
+    template = listen_obs.listen_prompt(linked=linked)
     for window in windows:
         lead = window['core'][0] - window['audio'][0]
         tail = window['audio'][1] - window['core'][1]
@@ -56,7 +41,7 @@ def _listen(ctx, windows, model, label, on_quota_wait=None, defer_pending=True):
         _save(ctx, f"listen/requests/{window['win']}-{model['slug']}.json",
               {'model': model, 'prompt': prompt, 'audio': window['audio'],
                'core': window['core'], 'tempo': window['tempo'], 'triggers': window['triggers']})
-    return _listen_pass(ctx, label, windows, [model], prompt='listen_single.md', prepared=True,
+    return _listen_pass(ctx, label, windows, [model], prompt=listen_obs.listen_prompt_name(linked), prepared=True,
                         on_quota_wait=on_quota_wait, defer_pending=defer_pending)
 
 def _decision(doubt, row):
@@ -85,11 +70,12 @@ def _content(text):
     return ''.join(ch for ch in text if not ch.isspace())
 
 
-def _u138(lines):
-    """normalize.join_lone_chars over whole sentences (one speaker: the single-speaker playbook).  When the sentence a
-    lone character would join has no shape itself, nothing is joined here: unreleasable names that sentence first."""
+def _u138(lines, one_speaker=True):
+    """normalize.join_lone_chars over whole sentences (`one_speaker`: the single-speaker playbook; a linked clip joins no
+    lone character across speakers, they are attributed in step 4).  When the sentence a lone character would join has no
+    shape itself, nothing is joined here: unreleasable names that sentence first."""
     try:
-        return normalize.join_lone_chars(lines, one_speaker=True)
+        return normalize.join_lone_chars(lines, one_speaker=one_speaker)
     except ValueError:
         return list(lines), []
 
@@ -152,7 +138,7 @@ class _Agent:
                                        retry_unavailable=not _local(ctx, 'subs/agent-trace.json').exists()) if work_context.enabled() else dict(work_context.OFF)
         self.refs = references.for_subtitles(ctx, bcut)      # what the draft refers to outside itself (a lead; never fails)
         self.base_prompt = step3_materials.base_prompt(bcut, jianying, self.others, cut_len, clip, self.work, self.refs,
-                                                       ctx.clip_dir.parent.parent, observed) + screen_prompt
+                                                       ctx.clip_dir.parent.parent, observed, session=ctx.session) + screen_prompt
         self.screen = screen
         identity = json.dumps([self.base_prompt, clip, ctx.session], sort_keys=True, ensure_ascii=False)
         self.identity = hashlib.sha256(identity.encode()).hexdigest()
@@ -229,7 +215,7 @@ class _Agent:
         if heard and sum(self.trace['listening_calls'].values()) + heard > MAX_LISTEN_CALLS:
             return None, 'CPA_AGENT_CALL_CAP'
         if heard and not self.uploaded:
-            upload_listen_tools(self.ctx, 'listen_single.md')
+            upload_listen_tools(self.ctx, listen_obs.listen_prompt_name(linked_session(self.ctx.session)))
             self.uploaded = True
         return playbook_listen.listen(self, req, slug, blocks, audits)
 
@@ -533,19 +519,20 @@ class _Agent:
         cut leaves alone inside a longer sentence), or cannot lay out a line it joined: every sentence then stays one
         line, uncut, and only the sentences that are one lone character take U138."""
         _rows, final, partitioned = self.partition(answers)
+        solo, turns = not linked_session(self.ctx.session), playbook_turns.splitter(self.ctx)   # a line never joins two voices (playbook_turns)
         if partitioned is None:
-            return (*_u138(decided_cues(self.bcut, final)[0]), False)
-        spelt = normalize.numeral_cues(partitioned)[0]           # as final.srt: a number spelt by U136 is no content change
-        whole = normalize.numeral_cues(step3_text_classes.unsplit(partitioned, final))[0]
+            return (*_u138(turns(decided_cues(self.bcut, final)[0]), solo), False)
+        spelt = normalize.numeral_cues(turns(partitioned))[0]    # as final.srt: a number spelt by U136 is no content change
+        whole = normalize.numeral_cues(turns(step3_text_classes.unsplit(partitioned, final)))[0]
         try:
-            shaped, lone = normalize.release_shape(spelt, one_speaker=True)
+            shaped, lone = normalize.release_shape(spelt, one_speaker=solo)
             kept = _without_own_lone(normalize._sequence(spelt), [r for r in lone if r['action'] == 'dropped'], whole)
             if kept is not None and _content(''.join(c['text'] for c in kept)) == \
                     _content(''.join(c['text'] for c in shaped)):
                 return shaped, lone, False
         except ValueError:                                       # a line it joined has no shape (split_cue)
             pass
-        return (*_u138(normalize._sequence(whole)), True)
+        return (*_u138(normalize._sequence(whole), solo), True)
 
     def layout(self, answers):
         """The actual decided layout, including evidence-bound correction of exceptional read times."""
@@ -757,7 +744,7 @@ class _Agent:
         accounting['holds'] = [{'id': d['id'], 'text': d['final_text'], 'current': d['current']}
                                for d in doubt_policy.holds(final)]
         _save(self.ctx, 'subs/playbook-accounting.json', accounting)
-        process = [f'单人 CPA 代理自主取证与自查：{accounting}', nc_note]
+        process = [f"{'多人联动' if linked_session(self.ctx.session) else '单人'} CPA 代理自主取证与自查：{accounting}", nc_note]
         if self.read_time_repairs:
             process.append(f'字幕时间按识别证据调整 {len(self.read_time_repairs)} 句（subs/cue_read_time.json）。')
         if retained_unsplit:
@@ -802,7 +789,7 @@ def run(ctx, *, bcut, jianying, clip, cut_len):
     agents = [agent_type(ctx, bcut, jianying, clip, cut_len, tag=tag, **inputs) for tag in tags]
     if hybrid and (problem := step3_materials.prepare_hybrid(agents)):
         return _fail('HYBRID_DRAFT_FAILED', problem)
-    upload_listen_tools(ctx, 'listen_single.md')          # once, before the runs start
+    upload_listen_tools(ctx, listen_obs.listen_prompt_name(linked_session(ctx.session)))
     for agent in agents:
         agent.uploaded = True
     results = parallel.run(agents, lambda agent: agent.execute(finish=False), provider='subtitle_agent')

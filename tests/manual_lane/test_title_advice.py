@@ -180,7 +180,7 @@ def _cand(body):
 
 
 def _round(*bodies):
-    return json.dumps({"candidates": [_cand(b) for b in bodies], "recommended": 0, "cover_lines": ["破防了", "半分钟"]},
+    return json.dumps({"candidates": [_cand(b) for b in bodies], "recommended": 0, "cover_lines": ["破防了", "半分钟就崩"]},
                       ensure_ascii=False)
 
 

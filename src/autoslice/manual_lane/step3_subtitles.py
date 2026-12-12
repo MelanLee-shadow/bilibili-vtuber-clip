@@ -29,6 +29,7 @@ from . import (
     parallel,
     read_aloud_copy,
     sound_events,
+    step3_materials,
     variant_c,
     work_lookup,
     writing_canon,
@@ -149,7 +150,7 @@ def _step3_decided(ctx: Ctx) -> StepOutcome:
         return _fail("TRIM_WITHOUT_ORIGINAL_SUBTITLES",
                      "片中剪除的片要用原片定好的字幕（导入）；这条没有，不在剪过的片上重做字幕")
     adjudicate_mode()  # validate legacy mode even though unanchored single-speaker uses the agent
-    if not linked_session(ctx.session) and not reviewer_label_rows(ctx.state.data.get('reviewer_labels')):
+    if (not linked_session(ctx.session) or step3_materials.linked_playbook_enabled()) and not reviewer_label_rows(ctx.state.data.get('reviewer_labels')):
         return _step3_body(ctx)   # per-call audio receipts, aggregate ledger read after the batch
     step_start = variant_c.now_iso()
     outcome = _step3_body(ctx)
@@ -312,9 +313,16 @@ def _step3_body(ctx: Ctx) -> StepOutcome:
         return _fail(anchor.reason_code, anchor.detail)
     labels = cast("dict[int, MaintainerLabel]", dict(anchor.evidence["matched"].items()))
     mode = adjudicate_mode()
-    if not linked_session(ctx.session) and not labels:
+    if (not linked_session(ctx.session) or step3_materials.linked_playbook_enabled()) and not labels:
         from .playbook_step3 import run
-        return run(ctx, bcut=bcut, jianying=jianying, clip=clip, cut_len=cut_len)
+        # the voiceprint's ~1.2 s chunks, before the lines are laid out: the same pass the batch path and variant C make
+        # (step 4 scores a line by the chunks it overlaps, guest_identity names guests by them, the layout reads them)
+        chunks, chunk_error = _speaker_chunks(ctx, bcut)
+        outcome = run(ctx, bcut=bcut, jianying=jianying, clip=clip, cut_len=cut_len)
+        if outcome.ok:
+            outcome.process.append(f"声纹分段（v8，约 1.2 秒一段）：{sum(len(v) for v in chunks.values())} 段，句内像有两人的 "
+                                   f"{len(_mixed_by_cue(chunks))} 句" + (f"；{chunk_error}" if chunk_error else ""))
+        return outcome
     if mode == "C":   # multi-speaker attribution retains its existing flow
         return variant_c.run_step3(ctx, bcut=bcut, jianying=jianying, clip=clip, cut_len=cut_len, labels=labels)
     return _full_listening(ctx, bcut, jianying, clip, cut_len, labels, reviewer_section)
