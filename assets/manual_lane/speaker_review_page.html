@@ -139,7 +139,7 @@ kbd{font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(-
 .vpn .vp-lds{color:var(--lds)}.vpn .vp-sumi{color:var(--sumi)}.vpn .vp-awa{color:var(--awa)}
 .vpn .top{font-weight:800;text-decoration:underline;text-underline-offset:2px}
 .chip.维护者{background:var(--ok);border-color:var(--ok);color:var(--panel);font-weight:700}
-.cue.ivanc{border-top-color:var(--ok);border-right-color:var(--ok);border-bottom-color:var(--ok)}
+.cue.maintainerc{border-top-color:var(--ok);border-right-color:var(--ok);border-bottom-color:var(--ok)}
 .qtag{font-size:11.5px;font-weight:700;border:1px solid var(--chg);color:var(--chg);border-radius:5px;padding:0 6px}
 .basis{font-size:12.5px;color:var(--muted);margin-top:3px;line-height:1.45}
 .basis .same{opacity:.55}
@@ -216,7 +216,7 @@ kbd{font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(-
 <main id="list"></main>
 
 <section id="exportbox">
-  <h2>导出的标注（只读，可全选复制；等同 <code>window.getIvanLabels()</code> 的返回值）</h2>
+  <h2>导出的标注（只读，可全选复制；等同 <code>window.getMaintainerLabels()</code> 的返回值）</h2>
   <textarea id="exp" readonly spellcheck="false"></textarea>
 </section>
 <div id="toast"></div>
@@ -371,7 +371,7 @@ function paintRow(i){
   row.classList.toggle('changed', chg);
   row.classList.toggle('mine', touched(s));
   row.classList.toggle('todo', isTodo(c, s));
-  row.classList.toggle('ivanc', !!c.维护者);
+  row.classList.toggle('maintainerc', !!c.维护者);
   row.querySelector('.pill').textContent = e.speaker;
   var was = '';
   if (spc){ was = '原：' + c.speaker + (c.v1_label && c.v1_label !== c.speaker ? '（v1 标签：' + c.v1_label + '）' : ''); }
@@ -435,7 +435,7 @@ function buildLabels(){
   return { labels: labels, exported_at: isoLocal(new Date()), cues_version: DATA.version };
 }
 function refreshExport(){ $('exp').value = JSON.stringify(buildLabels(), null, 1); }
-window.getIvanLabels = function(){ return buildLabels(); };
+window.getMaintainerLabels = function(){ return buildLabels(); };
 
 function toast(msg, ms){
   var t = $('toast'); t.textContent = msg; t.classList.add('on');

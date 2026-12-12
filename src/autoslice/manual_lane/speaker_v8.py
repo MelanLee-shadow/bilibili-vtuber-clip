@@ -90,7 +90,7 @@ class SpeakerDecision(MillisecondSpan, AcousticRow, total=False):
     interjections: list[dict[str, object]]      # a phrase said into another person's sentence (step4_speaker._adopt_interjections)
 
 
-class IvanSpeakerLabel(TypedDict):
+class MaintainerSpeakerLabel(TypedDict):
     abs_start_ms: int
     abs_end_ms: int
     speaker: NotRequired[str]
@@ -268,7 +268,7 @@ def mid_band(row: SpeakerDecision, n_people: int, cfg: SpeakerRules, *, host_min
 
 
 def apply_reviewer_labels(decided: Sequence[SpeakerDecision], cues_abs: Sequence[tuple[int, int]],
-                      labels: Sequence[IvanSpeakerLabel]) -> list[SpeakerDecision]:
+                      labels: Sequence[MaintainerSpeakerLabel]) -> list[SpeakerDecision]:
     """维护者's own labels win over the classifier where they hold (TASK-5 round 2: 有 维护者 标注的句子用标注，其余用 v8).
 
     cues_abs[i] is the absolute window of decided[i].  A label covers a cue when the overlap is more than half of the
