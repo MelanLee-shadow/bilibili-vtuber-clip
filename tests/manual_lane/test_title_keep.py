@@ -16,7 +16,7 @@ import pytest
 from fakes import (JUDGE_PASS, QUALITY_PASS, FakeCpa, FakeRemote, fake_cover, judge_fail, make_ctx, quality_fail, srt)
 from test_published_revision import _cover_push
 
-from src.autoslice.manual_lane import (cover_import, redo, step6_title, title_acceptance, title_verdicts,
+from src.autoslice.manual_lane import (cover_import, redo, step6_title, title_acceptance, title_fresh, title_verdicts,
                                        writing_canon)
 from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane.adapters import Adapters, RemoteResult
@@ -30,8 +30,8 @@ T2_BODY = "这一段她越讲越心虚了"
 T2 = f"【李豆沙】{T2_BODY}"
 T3_BODY = "结果她自己先笑出声了"
 T3 = f"【李豆沙】{T3_BODY}"
-COVER_1 = ["破防了", "半分钟"]
-COVER_2 = ["越讲越心虚", "她心虚了"]
+COVER_1 = ["破防了", "半分钟就崩"]
+COVER_2 = ["越讲越心虚", "她怂了吧"]
 
 
 def _answer(body=T1_BODY, cover=COVER_1, *, extra=()):
@@ -1031,4 +1031,4 @@ def test_a_clip_state_that_cannot_be_read_stops_instead_of_missing_a_fresh_title
     path = tmp_path / "state.json"
     path.write_text('{"fresh_title": {"previous_title": "旧', encoding="utf-8")
     with pytest.raises(InputUnreadable, match="换新标题的请求"):
-        step6_title._fresh_title_request(SimpleNamespace(state=SimpleNamespace(data={}, path=path)))
+        title_fresh.fresh_title_request(SimpleNamespace(state=SimpleNamespace(data={}, path=path)))

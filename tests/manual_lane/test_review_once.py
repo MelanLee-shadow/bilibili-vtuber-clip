@@ -29,7 +29,7 @@ from src.autoslice.subtitle_validation import validate_srt_text
 
 TITLE = json.dumps({"candidates": [{"title": "【李豆沙】半分钟后她破防了", "on_stage": ["李豆沙"], "punchline_person": "她破防了",
                                     "swap_check": {"holds_with_other_host": False, "reason": "测试"}}],
-                    "recommended": 0, "cover_lines": ["破防了", "半分钟"]}, ensure_ascii=False)
+                    "recommended": 0, "cover_lines": ["破防了", "半分钟就崩"]}, ensure_ascii=False)
 BOUNDARY = json.dumps({"verdict": "ACCEPT", "start_cue": 6, "end_cue": 40, "reason": "完整"})
 GUEST, HOST = speaker_v8.GUEST_LABEL, speaker_v8.HOST
 RD = "/r/clip"
@@ -65,7 +65,7 @@ def _run(tmp_path, monkeypatch, cpa, *, before_run=None):
 
 
 def _nonadj(cpa):
-    return [c for c in serial_order(cpa.calls) if not c.startswith("adjudicate")]
+    return [c for c in serial_order(cpa.calls) if not c.startswith(("adjudicate", "agent"))]
 
 
 def _cues(ctx, rel):
@@ -675,6 +675,8 @@ def test_a_rewind_record_is_dropped_when_a_step_outside_the_rebuild_runs(tmp_pat
 
 
 # ----- problem 3 (step 3 side): a repeat at a join is a doubt for CPA, never a silent deletion -------------------
+# legacy path: a legacy adjudicator row (join repeat) in front of the review
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_join_repeat_is_sent_to_the_adjudicator_and_its_words_stay(tmp_path, monkeypatch):
     from test_evidence_attach import ReviewCpa
     from test_evidence_attach import _srt as srt_rows

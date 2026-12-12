@@ -50,7 +50,7 @@ def witness_agent(tmp_path):
     agent = object.__new__(pb._Agent)
     agent.bcut, agent.jianying, agent.others = bcut, jy, {}
     agent.jy = evidence_attach.attach_asr(bcut, evidence_attach.segments_from_srt_cues(jy), source='jianying')
-    agent.ctx, agent.clip, agent.cut_len, agent.words = SimpleNamespace(clip_dir=tmp_path), {'start_ms': 0}, 10., None
+    agent.ctx, agent.clip, agent.cut_len, agent.words = SimpleNamespace(clip_dir=tmp_path, session={'participants': [['李豆沙']]}), {'start_ms': 0}, 10., None
     agent.trace = {'events': [{'event': 'cpa_result', 'call_id': 'witness'}]}
     rows = answer_rows([
         {'id': 'd001', 'state': 'ADOPT', 'final_text': TEXT, 'confidence': '高', 'affects_meaning': False},

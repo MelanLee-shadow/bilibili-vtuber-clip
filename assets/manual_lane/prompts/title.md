@@ -30,10 +30,11 @@
 - exaggeration_support：标题正文里用了夸张的叫法/外号或即时乌龙的戏剧化动机归因时必填，写出字幕里支撑它的那一句或紧邻反应句（序号＋原句或举动描述），按编辑方法里「夸张的边界」；没用就写空字符串 ""；
 - why_click：没看过的人读到这条会想问什么（或被什么情绪/画面吸引）；
 - rationale：这条和其他候选比，取舍理由。
-再给 cover_lines：封面字 1–2 行（按编辑方法第五节），配推荐的那条；标题只放一句话时，封面字要让人看得出是谁对谁说的。第二行是笑点行，最多 {punch_max} 个字；第一行最多 {first_max} 个字（渲染器每行只收这么多字，超过的要回头改短）。
+标题和封面字是一对，一起写（编辑方法第五节「题封成对」）：先按「本片主线和落点」里读片定的题封配合，定好这一对里标题担哪一半、封面字担哪一半，再动笔。顶层 pair 写明分工：title_carries＝标题担的那一半，cover_carries＝封面字担的那一半，loudest_on＝最响的那个说法放在哪一边（写“标题”或“封面”；同一个说法不写两遍）。封面字不要从标题里摘字、缩写，标题也不要把封面字再说一遍；两边可以共用核心名词，各自成立型里两边讲同一件事时，说法各是各的（封面是现场的台词和状态，标题是第三人称叙述）。
+再给 cover_lines：封面字 1–2 行，配推荐的那条；标题只放一句话时，封面字要让人看得出是谁对谁说的。第二行是封面的大字行（互相解释型放立靶的问句或定调，不放标题要接的答案；各自成立型放现场最响的台词），最多 {punch_max} 个字；第一行最多 {first_max} 个字（渲染器每行只收这么多字，超过的要回头改短）。
 
 只输出一个 JSON 对象：
-{"candidates": [{"landing": 1, "archetype": "母型类别", "title_body": "不带频道前缀的标题正文", "click_reason": "点击理由", "on_stage": ["出场的参与者正式名"], "involved": ["少了名字会读歪的人"], "situation": "情况", "punchline": "反常或情绪直球在哪", "punchline_source": "来源类别", "exaggeration_support": "字幕里支撑夸张叫法或戏剧化动机归因的那一句，没用填空字符串", "why_click": "读到会想问什么", "rationale": "取舍理由"}], "recommended": 推荐候选的序号（从 0 起）, "cover_lines": ["第一行", "第二行"]}
+{"candidates": [{"landing": 1, "archetype": "母型类别", "title_body": "不带频道前缀的标题正文", "click_reason": "点击理由", "on_stage": ["出场的参与者正式名"], "involved": ["少了名字会读歪的人"], "situation": "情况", "punchline": "反常或情绪直球在哪", "punchline_source": "来源类别", "exaggeration_support": "字幕里支撑夸张叫法或戏剧化动机归因的那一句，没用填空字符串", "why_click": "读到会想问什么", "rationale": "取舍理由"}], "recommended": 推荐候选的序号（从 0 起）, "pair": {"title_carries": "标题担的那一半", "cover_carries": "封面字担的那一半", "loudest_on": "标题或封面"}, "cover_lines": ["第一行", "第二行"]}
 
 {feedback}
 

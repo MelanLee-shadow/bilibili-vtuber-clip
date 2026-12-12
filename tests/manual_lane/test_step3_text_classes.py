@@ -1,4 +1,5 @@
 """Ordinary-entry synthetic checks for table projection, source chat and sentence timing."""
+import pytest
 import json
 from dataclasses import replace
 
@@ -210,6 +211,8 @@ def test_parts_that_omit_cpa_text_return_to_cpa_for_revision(tmp_path, monkeypat
     assert parse_srt((ctx.clip_dir / 'subs/final.srt').read_text())[0]['text'] == text
 
 
+# legacy path: the spelling table reaches the legacy adjudication prompt
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_one_added_table_row_reaches_both_step3_spelling_paths(tmp_path, monkeypatch):
     import test_task40_other_speaker_dup as multi_case
 

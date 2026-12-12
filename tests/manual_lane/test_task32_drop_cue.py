@@ -5,6 +5,7 @@ Synthetic adapters exercise review, adjudication, audit records and the existing
 
 from __future__ import annotations
 
+import pytest
 import json
 
 from fakes import FakeRemote, make_ctx, srt
@@ -93,6 +94,8 @@ def _doubt(ctx, doubt_id):
                 if d["id"] == doubt_id)
 
 
+# legacy path: a legacy-adjudication row (drop/UNRESOLVED) reaching the ordinary writer; the playbook has its own drop rows
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_repeated_character_cpa_drops_is_omitted_and_recorded(tmp_path, monkeypatch):
     text = srt(3, step=2.0).replace("句子2", "当当当当当")
     ctx = _ctx(tmp_path, monkeypatch, text, _drop_saying("当当当当当", reason_key="拟声"))
@@ -110,6 +113,8 @@ def test_a_repeated_character_cpa_drops_is_omitted_and_recorded(tmp_path, monkey
     assert any("CPA 判定不出字幕" in line and "当当当当当" in line for line in out.process)
 
 
+# legacy path: a legacy-adjudication row (drop/UNRESOLVED) reaching the ordinary writer; the playbook has its own drop rows
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_meaningful_repeat_drop_records_cpa_words_and_original(tmp_path, monkeypatch):
     text = srt(3, step=2.0).replace("句子2", "对不起哈，对不太理")
     ctx = _ctx(tmp_path, monkeypatch, text, _drop_saying("对对对", reason_key="重叠"))
@@ -123,6 +128,8 @@ def test_a_meaningful_repeat_drop_records_cpa_words_and_original(tmp_path, monke
     assert "decision" not in record[0]
 
 
+# legacy path: a legacy-adjudication row (drop/UNRESOLVED) reaching the ordinary writer; the playbook has its own drop rows
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_laughter_line_cpa_drops_leaves_no_cue_and_the_clip_runs(tmp_path, monkeypatch):
     text = srt(3, step=2.0).replace("句子2", "哈哈哈")
     ctx = _ctx(tmp_path, monkeypatch, text, _drop())
@@ -141,6 +148,8 @@ def test_a_laughter_line_cpa_drops_leaves_no_cue_and_the_clip_runs(tmp_path, mon
     assert any("CPA 判定不出字幕" in line and "哈哈哈" in line for line in out.process)
 
 
+# legacy path: a legacy-adjudication row (drop/UNRESOLVED) reaching the ordinary writer; the playbook has its own drop rows
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_drop_of_a_sentence_with_words_is_omitted_and_records_reason(tmp_path, monkeypatch):
     text = srt(3, step=2.0).replace("句子2", "我觉得她很好看")
     ctx = _ctx(tmp_path, monkeypatch, text, _drop_saying("我觉得她很好看", affects_meaning=True))
@@ -153,6 +162,8 @@ def test_a_drop_of_a_sentence_with_words_is_omitted_and_records_reason(tmp_path,
     assert record[0]["said"] == "我觉得她很好看" and record[0]["reason"]
 
 
+# legacy path: a legacy-adjudication row (drop/UNRESOLVED) reaching the ordinary writer; the playbook has its own drop rows
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_drop_with_no_words_does_not_claim_current_text_was_heard(tmp_path, monkeypatch):
     text = srt(3, step=2.0).replace("句子2", "我觉得她很好看")
     ctx = _ctx(tmp_path, monkeypatch, text, _drop())
@@ -165,6 +176,8 @@ def test_drop_with_no_words_does_not_claim_current_text_was_heard(tmp_path, monk
     assert record[0]["text"] == "我觉得她很好看" and record[0]["said"] == ""
 
 
+# legacy path: a legacy-adjudication row (drop/UNRESOLVED) reaching the ordinary writer; the playbook has its own drop rows
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_an_unresolved_doubt_without_a_text_still_stops_the_clip(tmp_path, monkeypatch):
     text = srt(3, step=2.0).replace("句子2", "哈哈哈")
     ctx = _ctx(tmp_path, monkeypatch, text,
@@ -175,6 +188,8 @@ def test_an_unresolved_doubt_without_a_text_still_stops_the_clip(tmp_path, monke
     assert _dropped_record(ctx) == []
 
 
+# legacy path: a legacy-adjudication row (drop/UNRESOLVED) reaching the ordinary writer; the playbook has its own drop rows
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_sound_drop_settles_the_doubt_at_the_level_it_was_decided(tmp_path, monkeypatch):
     text = srt(3, step=2.0).replace("句子2", "哈哈哈")
     ctx = _ctx(tmp_path, monkeypatch, text, _drop())

@@ -3,6 +3,7 @@ speech recorded twice), never across a real pause.  Shared by step 3's modes A, 
 
 from __future__ import annotations
 
+import pytest
 from fakes import srt
 from test_steps import _subs_ctx
 
@@ -16,6 +17,8 @@ def test_filler_words_are_speech_and_laughter_is_not():
     assert not dp.voiced("哈哈哈哈哈哈") and not dp.voiced("（笑）") and not dp.voiced("") and not dp.voiced(None)
 
 
+# legacy path: filler/repeat handling of the legacy adjudication modes
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_filler_answer_with_no_witness_is_sent_to_cpa_in_full_mode(tmp_path):
     filler = srt(3, step=2.0).replace("句子2", "嗯").encode()
     ctx, cpa = _subs_ctx(tmp_path, [], [])
@@ -27,6 +30,8 @@ def test_a_filler_answer_with_no_witness_is_sent_to_cpa_in_full_mode(tmp_path):
     assert any('"d002"' in p for p in cpa.prompts)
 
 
+# legacy path: filler/repeat handling of the legacy adjudication modes
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_laughter_only_cue_is_not_subtitled(tmp_path):
     laugh = srt(3, step=2.0).replace("句子2", "哈哈哈哈").encode()
     ctx, _ = _subs_ctx(tmp_path, [], [])

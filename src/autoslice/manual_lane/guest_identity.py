@@ -6,8 +6,9 @@ anonymous speakers (MOSS, MAI: S01, S02 ...), and the talk says who some of them
 answers in the next lines, a guest saying who she is.  One CPA call reads the clip's lines with each guest line's group
 and cites such lines; a citation is kept only when its quote stands letter for letter in the cited line and, for an
 answer, a spelling of her name stands in one of the three lines before.  A group is that guest when every kept
-citation in it says so; a guest line takes its MOSS group's guest (MAI's when MOSS has no group there, MOSS is the
-label engine of step 4); a line whose two groups name different guests stays unnamed.  The result is kept in
+citation in it says so, unless the engine told fewer speakers apart than the call has people or the voiceprint gives a
+line of it to another guest (a group then holds two); a guest line takes its MOSS group's guest (MAI's when MOSS has no
+group there, MOSS is the label engine of step 4); a line whose two groups name different guests stays unnamed.  The result is kept in
 title/guest_identity.json, and title_inputs labels those lines with the guest's name, so the title may write what she
 said as hers and the quote checker holds it to that.
 
@@ -126,16 +127,27 @@ def kept_anchors(answer: Any, track: Sequence[TrackCue], guests: Sequence[str],
 
 
 def resolve(track: Sequence[TrackCue], groups: Mapping[str, Sequence[str | None]],
-            anchors: Sequence[Mapping[str, Any]]) -> tuple[dict[int, str], dict[str, dict[str, str]]]:
-    """({line: guest}, {engine: {group: guest}}): a group is the guest all its kept citations name; a cited line is its
-    guest; another guest line takes its MOSS group's guest, MAI's where MOSS has none, nobody where they differ."""
+            anchors: Sequence[Mapping[str, Any]], voice: Mapping[int, str] | None = None, people: int = 0
+            ) -> tuple[dict[int, str], dict[str, dict[str, str]]]:
+    """({line: guest}, {engine: {group: guest}}): a group is the guest all its kept citations name, unless the engine told
+    fewer speakers apart than the call has `people` (one of its anonymous speakers then holds two of them), or the
+    voiceprint (`voice`, {line: guest}) names a line of it as another guest (11-23 897000: MOSS's two speakers for three
+    people named 44 of the 50 named guest lines 礼墨Sumi from two citations, and on 维护者's labels 12 of the clip's named
+    lines were wrong); a cited line is its guest; another guest line takes its MOSS group's guest, MAI's where MOSS has
+    none, nobody where they differ."""
     names: dict[str, dict[str, str]] = {}
     for engine, rows in groups.items():
+        if len({g for g in rows if g is not None}) < people:
+            names[engine] = {}
+            continue
         votes: dict[str, set[str]] = {}
         for a in anchors:
             group = rows[int(a["line"]) - 1]
             if group is not None:
                 votes.setdefault(group, set()).add(str(a["name"]))
+        for i, who in (voice or {}).items():                   # a line the voiceprint gave to someone else makes the group mixed
+            if rows[i - 1] is not None and rows[i - 1] in votes:
+                votes[rows[i - 1]].add(who)
         names[engine] = {g: next(iter(v)) for g, v in votes.items() if len(v) == 1}
     lines: dict[int, str] = {int(a["line"]): str(a["name"]) for a in anchors}
     for i, cue in enumerate(track, 1):
@@ -361,6 +373,7 @@ def identify(ctx: Ctx, track: Sequence[TrackCue], ask: Callable[[str, str], dict
     """{line: guest} for the clip's guest lines, kept in PATH; {} when there is nothing to tell apart.  `ask` sends the
     prompt and returns the parsed answer (None: the call failed; only the owner's and the voiceprint's names are
     returned and nothing is kept)."""
+    from .config import participant_names
     from .step_io import _render
 
     guests = needed(ctx, track)
@@ -401,7 +414,7 @@ def identify(ctx: Ctx, track: Sequence[TrackCue], ask: Callable[[str, str], dict
                                  "voice": _str_keys(voice), "lines": _str_keys(failed)})
             return failed
         anchors = kept_anchors(answer, track, guests, known)
-    lines, names = resolve(track, groups, [*marks, *anchors])
+    lines, names = resolve(track, groups, [*marks, *anchors], voice, len(participant_names(ctx.session)))
     lines = {i: n for i, n in lines.items() if n in among.get(i, guests)}      # a shared path's line is one of its people
     lines.update(voice)          # a confident voiceprint stands over a group's name, never names a group itself
     lines.update({int(a["line"]): str(a["name"]) for a in anchors if a.get("kind") == "自称"})   # her own words name her

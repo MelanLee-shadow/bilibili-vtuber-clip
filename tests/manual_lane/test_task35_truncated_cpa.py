@@ -215,6 +215,8 @@ def test_a_whole_answer_missing_a_doubt_id_is_asked_again_too(tmp_path):
     assert calls[0]["rejected_answers"][0]["reason"].startswith("CPA_ANSWER_MISSING_IDS")
 
 
+# legacy path: cut answers of the legacy adjudication batches
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_step3_stops_as_a_tool_failure_when_every_answer_is_cut(tmp_path):
     """0a952e20a: step 3 decided the doubts it got and left the others UNRESOLVED (1722 stopped on DOUBT_UNRESOLVED;
     1323's leftovers were quietly filled by a later level).  Now the call is a failure and the step stops on it."""
@@ -234,6 +236,8 @@ def test_step3_stops_as_a_tool_failure_when_every_answer_is_cut(tmp_path):
     assert not any("UNRESOLVED" in line for line in out.process)
 
 
+# legacy path: cut answers of the legacy adjudication batches
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_step3_decides_on_the_whole_answer_after_one_cut_answer(tmp_path):
     """The ordinary path end to end: one cut answer, then a whole one; the clip goes on and both are on disk."""
     ids = [f"d{i:03d}" for i in range(1, 4)]

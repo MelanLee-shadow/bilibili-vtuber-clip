@@ -13,7 +13,6 @@ import re
 import threading
 import time
 import unicodedata
-import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
@@ -26,7 +25,7 @@ from .input_guard import InputUnreadable
 from .publication_id import publication_cid
 from . import (circle_context, cover_import, gates, graph_context, judge_reuse, lane_rules, name_match, normalize, parallel, text_overlap,
                title_acceptance, title_authority, title_history, title_lean, title_names, title_pick, title_polish,
-               peer_clips, title_understanding, title_verdicts, writing_canon)
+               peer_clips, title_fresh, title_pair, title_understanding, title_verdicts, writing_canon)
 from .cover_redo import ClipRetryBudget, RetryBudget
 from .name_consistency import danmaku_pool
 from .runner import Ctx, StepOutcome
@@ -574,7 +573,8 @@ def _majority_passed(verdicts: Sequence[Mapping[str, object]]) -> bool:
 
 
 def title_judge(ctx: Ctx, call_id: str, track_lines: str, title: str, cover_lines: Sequence[str],
-                cpa_calls: list[CpaEvent], *, facts: bool = True, writing: bool | None = None, exaggeration_support: str = "") -> TitleJudge | StepOutcome:
+                cpa_calls: list[CpaEvent], *, facts: bool = True, writing: bool | None = None, exaggeration_support: str = "",
+                pairing: str = "") -> TitleJudge | StepOutcome:
     """The skill's acceptance judges, the one interface every title that goes out passes (step 6's pick, a revision's
     published title it would keep, the review's rewrite):
     - the fact judge v2 (section 八 item 3, references/judge-prompt.md): receives known session participants/premises,
@@ -601,7 +601,7 @@ def title_judge(ctx: Ctx, call_id: str, track_lines: str, title: str, cover_line
         owner_words = next((clip["owner_comment"].strip() for clip in title_verdicts.required().clips if clip["cid"] == cid), "")
         if owner_words:
             prompt += "\n\n=== 本片频道主原话（仅供明确表达的意图读法）===\n" + owner_words
-    q_prompt, q_sources = title_authority.quality_prompt(track_lines, title)
+    q_prompt, q_sources = title_authority.quality_prompt(track_lines, title, cover_lines, pairing)
     asks: list[tuple[str, str, int, Callable[[object], title_authority.JudgeVerdict]]] = [
         (f"{call_id}-{run}", prompt, run, title_authority.judge_verdict) for run in range(1, title_authority.JUDGE_RUNS + 1) if facts]
     asks += [(f"{call_id}-q{run}", q_prompt, run, title_authority.quality_verdict) for run in range(1, title_authority.QUALITY_RUNS + 1) if writing]
@@ -1108,6 +1108,8 @@ def _title_rounds(ctx: Ctx, names: Sequence[str], cpa_calls: list[CpaEvent], *,
             prior_receipt = None
         elif retitle and loaded.receipt.get("retitle_evidence") != retitle["evidence"]:
             notes.append(f"频道主要求换标题（原话：{retitle['evidence']}），不沿用原有过判标题「{loaded.receipt['title']}」")
+        elif loaded.receipt.get("pair_rules") != title_acceptance.PAIR_RULES and loaded.receipt.get("by") not in ("owner", "reviewer"):
+            notes.append(f"原有过判标题「{loaded.receipt['title']}」不是按现行题封成对规则写的，连标题一起重写")
         else:
             prior_receipt = loaded.receipt
     if retitle and not approved:   # he said what the clip's draw is: titles are written from it
@@ -1208,6 +1210,9 @@ def _title_rounds(ctx: Ctx, names: Sequence[str], cpa_calls: list[CpaEvent], *,
             if prior_involved:
                 prior_cand["involved"] = prior_involved
             candidates.append(prior_cand)
+        cover = _cover_words(ctx, track, names, [cover_line(x) for x in (parsed_answer.get("cover_lines") or [])])
+        parsed_answer["cover_lines"] = cover
+
         def _eval_cand(cand: TitleCandidate, cand_idx: int) -> StepOutcome | None:
             value = cand["title_body"] if "title_body" in cand else cand["title"]
             raw_stage = cand.get("on_stage")
@@ -1231,6 +1236,7 @@ def _title_rounds(ctx: Ctx, names: Sequence[str], cpa_calls: list[CpaEvent], *,
                                           published=history.published_titles, batch=history.batch,
                                           non_formal=formal.non_formal(body), formal=[e.canonical for e in formal.entries],
                                           name_aliases=_participant_aliases(ctx), cid=cid)
+            title_pair.apply(cast("dict", cand), cover, names, owned=bool(approved))
             if cand.get("prior_accepted") and (dup_fail := _check_post_canon_duplicate(
                     ctx, cand, round_no, cand_idx, history.published_titles, known_canon, cpa_calls, notes)):
                 return dup_fail
@@ -1276,8 +1282,6 @@ def _title_rounds(ctx: Ctx, names: Sequence[str], cpa_calls: list[CpaEvent], *,
                 return polish_err
         # The cover text is judged apart from the titles (cover_text_problems, the fact judge's cover verdict): what is
         # wrong with it is mended after the pick (_accepted_cover_text, _shortened_cover) and vetoes no title.
-        cover = _cover_words(ctx, track, names, [cover_line(x) for x in (parsed_answer.get("cover_lines") or [])])
-        parsed_answer["cover_lines"] = cover
         if round_no == 0 and prior_receipt is not None and (attached := writer_cover_for_prior(prior_cand, cover)):
             notes.append(attached)
         blind_read_call: BlindReadCall | None = None
@@ -1336,7 +1340,8 @@ def _title_rounds(ctx: Ctx, names: Sequence[str], cpa_calls: list[CpaEvent], *,
         for k, cand in enumerate(tries):      # prior accepted first, then owner-taste order; predicted 差 is skipped
             cand_cover = cand.get("prior_cover", []) if cand.get("prior_accepted") else cover
             judged = title_judge(ctx, f"title-judge-r{round_no}" + (f"c{k + 1}" if k else ""), lines, cand["title"],
-                                 cand_cover, cpa_calls, exaggeration_support=title_authority.support_of(cand))
+                                 cand_cover, cpa_calls, exaggeration_support=title_authority.support_of(cand),
+                                 pairing=understanding["merged"]["pairing"])
             if isinstance(judged, StepOutcome):
                 return StepOutcome(judged.ok, reason=judged.reason, note=judged.note, cpa=judged.cpa,
                                    process=[*notes, *judged.process])
@@ -1543,6 +1548,9 @@ def _title_goes_out(ctx: Ctx, names: Sequence[str], title: str, cover_lines: lis
     if isinstance(settled, StepOutcome):
         return settled
     cover_lines, judge = settled
+    if not (kept or chosen.get("prior_accepted") or chosen.get("owner_approved") or cover_import.imported_cover(ctx)) \
+            and title_pair.cover_is_subset(title, cover_lines, names):
+        return _fail(title_pair.STOP, title_pair.REASON, cpa=cpa_calls, process=[*process, title_pair.REASON])
     prior_receipt = title_acceptance.load_receipt(ctx.clip_dir).receipt or {}
     _local(ctx, "title/title.txt").write_text(title + "\n", encoding="utf-8")
     involved = [str(x).strip() for x in (chosen.get("involved") or []) if isinstance(x, str) and x.strip()]
@@ -1613,79 +1621,6 @@ def _check_post_canon_duplicate(ctx: Ctx, cand: TitleCandidate, round_no: int, c
     return None
 
 
-def _fresh_title_request(ctx: Ctx) -> tuple[bool, str, int, str]:
-    """(want_fresh, previous_title, attempt, request_id): read any persisted `fresh_title` request written by
-    `redo --fresh-title` from clip state (memory or disk); when active, increment and persist `attempt` (and assign a
-    unique `request` id if absent) so every round and every retry of the same request carries a distinct prompt and
-    cannot replay an earlier round's or attempt's cached answer."""
-    from .state import ClipState, StateError
-
-    raw: object = ctx.state.data.get(title_acceptance.FRESH_TITLE_KEY)
-    if not raw and ctx.state.path.is_file():
-        try:
-            disk_raw = json.loads(ctx.state.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:  # a `redo --fresh-title` request would be missed and the old title kept
-            raise InputUnreadable("本片状态（有没有换新标题的请求）", exc) from exc
-        if isinstance(disk_raw, dict):
-            raw = disk_raw.get(title_acceptance.FRESH_TITLE_KEY)
-    if not raw:
-        return False, "", 0, ""
-    prev = ""
-    prev_attempt = 0
-    req_id = ""
-    if isinstance(raw, dict):
-        if isinstance(raw.get("previous_title"), str):
-            prev = raw["previous_title"].strip()
-        if isinstance(raw.get("attempt"), int) and not isinstance(raw.get("attempt"), bool):
-            prev_attempt = raw["attempt"]
-        if isinstance(raw.get("request"), str):
-            req_id = raw["request"].strip()
-    if not prev:
-        loaded = title_acceptance.load_receipt(ctx.clip_dir)
-        if loaded.receipt is not None:
-            prev = str(loaded.receipt["title"]).strip()
-        elif (title_file := ctx.clip_dir / "title/title.txt").is_file():
-            prev = title_file.read_text(encoding="utf-8").strip()
-    if not req_id:
-        req_id = uuid.uuid4().hex[:8]
-    attempt = prev_attempt + 1
-    updated: dict[str, object] = {"request": req_id, "attempt": attempt}
-    if prev:
-        updated["previous_title"] = prev
-    with ctx.state.lock:
-        cast("dict[str, object]", ctx.state.data)[title_acceptance.FRESH_TITLE_KEY] = updated
-        if ctx.state.path.is_file():
-            try:
-                disk = ClipState.load(ctx.state.path)
-            except StateError:
-                disk = None
-            if disk is not None:
-                cast("dict[str, object]", disk.data)[title_acceptance.FRESH_TITLE_KEY] = updated
-                disk.save()
-    return True, prev, attempt, req_id
-
-
-def _clear_fresh_title_flag(ctx: Ctx) -> None:
-    """Clear the persisted `fresh_title` request once step 6 has produced a title, keeping disk state intact."""
-    from .state import ClipState, StateError
-
-    with ctx.state.lock:
-        had_mem = title_acceptance.FRESH_TITLE_KEY in ctx.state.data
-        if had_mem:
-            cast("dict[str, object]", ctx.state.data).pop(title_acceptance.FRESH_TITLE_KEY, None)
-        if ctx.state.path.is_file():
-            try:
-                disk = ClipState.load(ctx.state.path)
-            except StateError:
-                disk = None
-            if disk is not None and title_acceptance.FRESH_TITLE_KEY in disk.data:
-                cast("dict[str, object]", disk.data).pop(title_acceptance.FRESH_TITLE_KEY, None)
-                disk.save()
-                return
-        if had_mem:
-            ctx.state.save()
-
-
 def _prior_not_kept_note(prior_cand: TitleCandidate) -> str:
     reasons = list(prior_cand["checks"]["reasons"])
     judge = prior_cand.get("judge")
@@ -1715,7 +1650,7 @@ def _pick_title(ctx: Ctx) -> tuple[str, list[str], list[str], list[CpaEvent], Pa
     lines, CPA calls, candidates path), or the failed outcome."""
     names = participant_names(ctx.session)
     cpa_calls: list[CpaEvent] = []
-    want_fresh, avoid_title, fresh_attempt, fresh_request = _fresh_title_request(ctx)
+    want_fresh, avoid_title, fresh_attempt, fresh_request = title_fresh.fresh_title_request(ctx)
     prior_notes: list[str] = []
     result = _title_rounds(ctx, names, cpa_calls, avoid_title=avoid_title,
                            fresh_attempt=fresh_attempt, fresh_request=fresh_request, prior_notes=prior_notes)
@@ -1788,7 +1723,7 @@ def _pick_title(ctx: Ctx) -> tuple[str, list[str], list[str], list[CpaEvent], Pa
         "understanding": understanding, "context": circle_context.summary(circle), "owner_approved_title": approved,
         "title_history": {"published": history.published_titles, "published_names": history.published,
                           "batch": history.batch, "notes": history.notes},
-        "cover_lines": cover_lines}, ensure_ascii=False, indent=2), encoding="utf-8")
+        "pair": chosen_round["parsed"].get("pair"), "cover_lines": cover_lines}, ensure_ascii=False, indent=2), encoding="utf-8")
     judge = chosen.get("judge") or cast(TitleJudge, {})
     stops = forced and not online and not chosen.get("owner_approved")     # skill 八.4: no title is chosen by score
     prior_cand = next((c for c in rounds[0]["candidates"] if c.get("prior_accepted")), None) if rounds else None
@@ -1844,7 +1779,7 @@ def _pick_title(ctx: Ctx) -> tuple[str, list[str], list[str], list[CpaEvent], Pa
     if isinstance(going_out, StepOutcome):
         return going_out
     if want_fresh:
-        _clear_fresh_title_flag(ctx)
+        title_fresh.clear_fresh_title_flag(ctx)
     return title, going_out, process, cpa_calls, cands_path
 
 

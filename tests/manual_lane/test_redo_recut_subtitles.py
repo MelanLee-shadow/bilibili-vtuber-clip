@@ -865,7 +865,7 @@ def test_failed_redo_cleanup_invalidates_fmr_source_review_and_reviewed_tags_bef
     title_json = json.dumps({
         "candidates": [{"title": "【李豆沙】半分钟后她破防了", "on_stage": ["李豆沙"], "punchline_person": "她破防了",
                         "swap_check": {"holds_with_other_host": False, "reason": "测试"}}],
-        "recommended": 0, "cover_lines": ["破防了", "半分钟"],
+        "recommended": 0, "cover_lines": ["破防了", "半分钟就崩"],
     }, ensure_ascii=False)
     cpa = ScriptedCpa({
         "boundary": json.dumps({"verdict": "ACCEPT", "start_cue": 6, "end_cue": 40, "reason": "完整"}),

@@ -14,6 +14,7 @@ isolated single characters.
 
 from __future__ import annotations
 
+import pytest
 import importlib.util
 import json
 from pathlib import Path
@@ -63,6 +64,8 @@ def test_a_whole_clip_witness_of_the_same_audio_is_not_asked_again(tmp_path):
     assert len(calls) == 2
 
 
+# legacy path: witnesses named in the legacy adjudication prompt and the legacy ladder order
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_step_3_names_every_whole_clip_witness_and_why_one_is_missing(tmp_path, monkeypatch):
     monkeypatch.setenv("MANUAL_LANE_ADJUDICATE_MODE", "C")
 
@@ -238,6 +241,8 @@ def _ladder_ctx(tmp_path, monkeypatch, ladder, rows):
     return make_ctx(tmp_path, remote=remote, cpa=cpa, bcut_text=srt(3, step=2.0)), calls, cpa
 
 
+# legacy path: witnesses named in the legacy adjudication prompt and the legacy ladder order
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_doubt_the_window_asr_settles_is_never_sent_to_gemini(tmp_path, monkeypatch):
     # TASK-30: a KEEP the window ASR settles stays at L1; a change of the text goes on to listening
     # (test_task30_change_needs_listening)
@@ -255,6 +260,8 @@ def test_a_doubt_the_window_asr_settles_is_never_sent_to_gemini(tmp_path, monkey
     assert any(p.startswith("窗口重识别用量") and "MAI 1 次" in p for p in out.process)
 
 
+# legacy path: witnesses named in the legacy adjudication prompt and the legacy ladder order
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_text_first_asks_cpa_before_any_listening_and_escalates_only_the_unsettled(tmp_path, monkeypatch):
     ctx, calls, cpa = _ladder_ctx(tmp_path, monkeypatch, "text_first", {})
     out = si.step3_subtitles(ctx)

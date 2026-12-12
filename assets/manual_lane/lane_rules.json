@@ -140,6 +140,13 @@
     "min_duration_s": 1.0,
     "min_heard": 0.8
   },
+  "step3_turns": {
+    "_doc": "第 3 步 playbook_turns：联动片的一行字幕不并两个人的话。代理把邻句并进自己的行时，行里带着每个来源句（segments）；两个来源句之间只有声纹也认是同一人才不切：约 1.2 秒分段（speaker/chunks-pred.json）按重叠加权，每一侧最多的那一类相同，且占全部类质量的比例 >= same_share，分段盖住该侧的比例 >= min_heard，每一侧至少 min_side_s 秒（更短的句子声纹分不清人）。没有分段文件、场次里有参与者不是分类器的类、或某一侧听得太少，都不算同一人，在来源句边界切开。",
+    "source": "维护者 12-11 任务：新路径不得比旧路径差，一行不能连两个人的话（维护者 11-23 逐句标注作真值）；数值按三条 11-23 片上旧臂的 chunks-pred 对相邻真值句对的回放定（见 h1211-t2-names-fix RESULT）。",
+    "same_share": 0.8,
+    "min_heard": 0.5,
+    "min_side_s": 1.0
+  },
   "collab_guests": {
     "_doc": "当天连线名单（collab_guests.py）由弹幕与动态那一次 CPA 判断（`chat_guests`）和流水线已有产物上的三路证据（不调模型）一起定：voice＝声纹分类器自己的嘉宾类（speaker/chunks-pred.json），一段的最高类是某位嘉宾且概率 >= voice_min_prob 记作她的一段，一条片有 >= voice_min_chunks 段算这条片听到她，未点名的人当天 >= voice_min_clips 条片听到她这一路才成立，已被弹幕判断点名的人只要 >= 1 条直播片听到她就算声纹证实；subtitles＝字幕里主播一句点了她的名、之后 answer_within 句内有嘉宾句，当天合计 >= answered_min 次且分布在 >= answered_min_clips 条片；peers＝第 0 步查到并确认是本场的他人切片，标题的【】里同时有主播和她，>= peer_min_videos 条；linked＝动态或直播间标题与主播关联（dynamics.linked[name] 非空），仅用于证实弹幕判断点名的人，不计入未点名者的 routes_needed。弹幕判断的答复只是待证实的候选（`chat_guests`），不能单凭弹幕里聊到她就直接进名单：只有 linked 或上述三路里至少有一路成立时才进入当天确认名单（`guests`）；未证实的候选不在名单上，留在当天记录的 `chat_guests` 与 `routes` 中待后续切片证实，不写进任何切片的场次。未被弹幕判断点名的人，仍须上述三路（voice 按 voice_min_clips、subtitles、peers）里有 routes_needed 路成立才进入名单。已证实嘉宾只加不减：某位嘉宾第一次按本规则获证实时记入 `confirmed`（by、at、clip），此后一直留在当天名单上，不因后续切片标签重算、被取代或同稿修订而移出；没有 `confirmed` 字段的旧日记录在首次读取（或原片 `revise` 前）按同一规则迁移：此时能被证实的嘉宾永久记入 `confirmed`，从未获证实的候选不在名单上。此前按旧名单写过场次的片由 `lacking`/`behind` 检出并在重跑时由 `catch_up` 按确认名单同步重写。分类器是封闭类（不认识的嘉宾、被看的视频、主播唱歌都会落进某个嘉宾类），所以声纹这一路单独不定人，而且只在其余证据认出的人全是分类器的类的日子才算。别人的声音是被看视频的片（第 4 步 other_voices_video）不记声纹和字幕两路，只记他人切片标题：视频里的声音和主播嘴里的名字不是连线的人。共用一路声音（shared_path）：第 4 步有到达时间证据的片里，一条嘉宾声路上两位名单内嘉宾的把握段，少的一位 >= shared_path_min_chunks 段且占该路全部把握段 >= shared_path_min_share，当天 >= shared_path_min_clips 条片如此，记这两位共用一路。",
     "source": "公开规则",
@@ -458,9 +465,10 @@
     "enabled": true
   },
   "subtitle_agent": {
-    "_doc": "单人场字幕代理每条片独立跑几遍（playbook_step3.run），再逐句取多数写法（playbook_vote）。实测（2026-11-11，部署版同版本同片重跑）：每条片每遍有 3–16 个字不同，6 轮里出过真错的 75 处有 55 处在别的遍里是对的；同版本三遍取多数的真错数约等于最好的一遍。1＝只跑一遍（旧行为）。",
+    "_doc": "单人场字幕代理每条片独立跑几遍（playbook_step3.run），再逐句取多数写法（playbook_vote）。实测（2026-11-11，部署版同版本同片重跑）：每条片每遍有 3–16 个字不同，6 轮里出过真错的 75 处有 55 处在别的遍里是对的；同版本三遍取多数的真错数约等于最好的一遍。1＝只跑一遍（旧行为）。linked_sessions：多人联动片的第 3 步是否也走这套流程；false＝联动片走旧路径（变体 C／批裁决）。新路径在 11-23 联动场 3×3 真片对照里四条判据过三条，「一行跨两个说话人」新路径 9.67 对旧路径 8.67（共 172 行），多约 1 行；规则是新路径不得比旧路径差，所以在这一条不差于旧路径之前保持 false（见 h1211-t2-names-fix RESULT）。",
     "samples": 3,
-    "source": "公开规则"
+    "source": "公开规则",
+    "linked_sessions": false
   },
   "listen_obs": {
     "_doc": "字幕代理的听音是一张全片共用的观察表（manual_lane/listen_obs.py）：代理只报听哪几句，听哪段音频由这些句子所在的块唯一算出——core 是块里句子最早的起点到最晚的终点，audio 是 core 前后各加 margin_before_s / margin_after_s，夹在 [0, 片长] 里；同一个键（片音频、模型、送出的窗、速度、听音提示、样本序号）只听一次，三遍共用。blocks 定哪几句同属一块：被问的句子所在的每一块各听一份，窗口按块的范围算（不按被问句子自己的范围）。second_sample.rules 是要第二份独立样本的规则表（每个窗最多两份），true 才启用：sample0_empty＝第 0 份是空的或没听出话；name_candidate＝被问的句子带专名/人名候选（写好、测好，默认关，只在验收不过时打开重测）。「两家识别稿打架」不是规则。",

@@ -29,7 +29,7 @@ def _cand(body: str, *, archetype: str = "①关系霸道/吃醋/禁令直出", 
 
 
 def _answer(*cands, recommended: int = 0):
-    return json.dumps({"candidates": list(cands), "recommended": recommended, "cover_lines": ["破防了", "半分钟"]},
+    return json.dumps({"candidates": list(cands), "recommended": recommended, "cover_lines": ["破防了", "半分钟就崩"]},
                       ensure_ascii=False)
 
 

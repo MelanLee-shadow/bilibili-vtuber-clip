@@ -21,6 +21,7 @@ CARRIES = {
     "listen_blind.md": lambda: channel.prompt("listen_blind.md"),
     "listen_two_speakers.md": lambda: channel.prompt("listen_two_speakers.md"),
     "listen_wide.md": lambda: channel.prompt("listen_wide.md"),
+    "listen_collab.md": lambda: channel.prompt("listen_collab.md"),
     "subtitle_playbook_rules.md": lambda: channel.prompt("subtitle_playbook_rules.md"),
     "subtitle_adjudicate.md": lambda: step_io._render("subtitle_adjudicate.md"),
     "review.md": lambda: step_io._render("review.md"),

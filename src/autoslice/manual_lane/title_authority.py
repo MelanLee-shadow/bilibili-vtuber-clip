@@ -169,6 +169,9 @@ def hook_rules() -> str:
     return load_title_editorial_method().hooks
 
 
+UNMARKED_PAIRING = "（未标明）"      # what a prompt shows when the reading chose no pairing (an older state, an imported title)
+
+
 def cover_text_rules() -> tuple[str, Source]:
     """Skill section 五 (cover text), for prompts that only rewrite the cover lines."""
     editorial = load_title_editorial_method()
@@ -316,6 +319,7 @@ class QualityShape:
     landing: tuple[str, ...]
     banned: tuple[str, ...]
     advisory: tuple[str, ...] = ()   # QUALITY_OK items whose failure is advice, not a veto (its 建议项： line)
+    pair: bool = False               # the template judges the title and the cover words as a pair (its JSON line has `pair`)
 
 
 def quality_shape(template: str) -> QualityShape:
@@ -338,7 +342,7 @@ def quality_shape(template: str) -> QualityShape:
     advisory = tuple(x for x in re.split(r"[、,，\s]+", declared[0]) if x) if declared else ()
     if not set(advisory) <= set(QUALITY_OK) or (declared and not advisory):
         raise AuthorityError(f"writing-judge template: {QUALITY_ADVISORY_LINE} names {advisory}, not items of {QUALITY_OK}")
-    return QualityShape(landing, banned, advisory)
+    return QualityShape(landing, banned, advisory, "pair" in example)
 
 
 def quality_model_text(template: str) -> str:
@@ -347,9 +351,11 @@ def quality_model_text(template: str) -> str:
     return "\n".join(line for line in template.split("\n") if not line.strip().startswith(QUALITY_ADVISORY_LINE))
 
 
-def quality_prompt(track_lines: str, title: str) -> tuple[str, tuple[Source, ...]]:
+def quality_prompt(track_lines: str, title: str, cover_lines: Sequence[str] = (), pairing: str = ""
+                   ) -> tuple[str, tuple[Source, ...]]:
     """quality-judge-prompt.md's template (after its first `---`, less its 建议项： line) with @@RULES@@ = section 四 verbatim, @@SUBTITLE@@ =
-    the final subtitles with speakers, and the title's prefix and body."""
+    the final subtitles with speakers, the title's prefix and body, and the cover words and the pairing the reading chose
+    they go with (@@COVER@@, @@PAIRING@@)."""
     from src.autoslice.profile.channel_envelope import parse_talk_title
 
     editorial = load_title_editorial_method()
@@ -357,6 +363,7 @@ def quality_prompt(track_lines: str, title: str) -> tuple[str, tuple[Source, ...
     prefix, body = (env.prefix, env.body) if env is not None else ("", title)
     text = quality_model_text(editorial.quality_template)
     for key, value in (("@@PREFIX@@", prefix), ("@@TITLE@@", body), ("@@SUBTITLE@@", track_lines),
+                       ("@@COVER@@", " / ".join(cover_lines) or "（无封面字）"), ("@@PAIRING@@", pairing or UNMARKED_PAIRING),
                        ("@@RULES@@", title_rules(editorial))):
         text = text.replace(key, value)
     return text, (editorial.sources[0], editorial.quality_source)
@@ -414,6 +421,15 @@ def quality_verdict(parsed: Any) -> JudgeVerdict:
     swap = _mapping(parsed.get("swap"))
     if swap.get("holds_with_other_host") is not False:
         why.append("换成别的主播照样成立（只剩一个换谁都一样的话题）")
+    if shape.pair:
+        pair = _mapping(parsed.get("pair"))
+        if not pair:
+            why.append("写法判官没有判题封分工")
+        else:
+            if pair.get("division_holds") is not True:
+                why.append("题封分工不成立：封面字没有标题没说的那一半，或最响的那句两边各写了一遍")
+            if pair.get("order_ok") is not True:
+                why.append("互相解释型的顺序反了：封面该立话题，标题接回答，不能封面先给答案")
     own = [str(r) for r in (parsed.get("fail_reasons") or []) if str(r).strip()]
     if str(parsed.get("overall") or "").upper() != "PASS" and not why and not advice:
         why.append("写法判官判 FAIL")

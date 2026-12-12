@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import pytest
 import json
 import re
 
@@ -80,6 +81,8 @@ def _suspicious(*cue_ids):
     return {"suspicious": [{"cue_id": c, "reason": "读不通"} for c in cue_ids]}
 
 
+# legacy path: variant C (listen only doubt windows, escalate L1->L3) is the legacy mode C
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_cue_with_no_doubt_is_never_sent_to_the_listening_model(tmp_path, monkeypatch):
     scripts: list[str] = []
     records = {"C-L1": [_rec("C000", "38m", "句子1")]}
@@ -93,6 +96,8 @@ def test_a_cue_with_no_doubt_is_never_sent_to_the_listening_model(tmp_path, monk
     assert [w["win"] for w in windows] == ["C000"]      # cues 2 and 3 are not listened to
 
 
+# legacy path: variant C (listen only doubt windows, escalate L1->L3) is the legacy mode C
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_doubt_settled_at_the_first_level_is_not_escalated(tmp_path, monkeypatch):
     scripts: list[str] = []
     records = {"C-L1": [_rec("C000", "38m", "句子甲")]}
@@ -109,6 +114,8 @@ def test_a_doubt_settled_at_the_first_level_is_not_escalated(tmp_path, monkeypat
     assert d1["settled_at_level"] == "L1" and d1["final_text"] == "句子甲" and d1["unsettled"] is False
 
 
+# legacy path: variant C (listen only doubt windows, escalate L1->L3) is the legacy mode C
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_doubt_unsettled_at_both_levels_goes_to_cpa_as_low_confidence_and_is_not_blocked(tmp_path, monkeypatch):
     scripts: list[str] = []
     low = {"id": "d001", "state": "FIT_CONTEXT", "final_text": "句子丙", "confidence": "低", "affects_meaning": True,
@@ -130,6 +137,8 @@ def test_a_doubt_unsettled_at_both_levels_goes_to_cpa_as_low_confidence_and_is_n
     assert any("未定（已到上限，只记录，不拦截）" in line for line in out.process)
 
 
+# legacy path: variant C (listen only doubt windows, escalate L1->L3) is the legacy mode C
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_variant_c_windows_are_the_reference_round_per_cue_windows(tmp_path, monkeypatch):
     scripts: list[str] = []
     ctx, _ = _ctx(tmp_path, monkeypatch, review=_suspicious(2), records_by_label={"C-L1": []}, scripts=scripts,
@@ -142,6 +151,8 @@ def test_variant_c_windows_are_the_reference_round_per_cue_windows(tmp_path, mon
     assert windows[0] == ref["C001"]                    # same name, audio range, core and tempo: the cache is hit
 
 
+# legacy path: variant C (listen only doubt windows, escalate L1->L3) is the legacy mode C
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_variant_c_reports_the_listening_budget_and_the_usage_line_in_process(tmp_path, monkeypatch):
     scripts: list[str] = []
     records = {"C-L1": [_rec("C000", "38m", "句子甲")]}
@@ -155,6 +166,8 @@ def test_variant_c_reports_the_listening_budget_and_the_usage_line_in_process(tm
     assert any(line.startswith("Gemini 用量") or "用量统计失败" in line for line in out.process)
 
 
+# legacy path: variant C (listen only doubt windows, escalate L1->L3) is the legacy mode C
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_every_level_looks_up_the_work_cpa_named_and_asks_again_with_it(tmp_path, monkeypatch):
     scripts: list[str] = []
     asked = {"adjudicate-c-L1-1": [{"id": "d001", "state": "FIT_CONTEXT", "final_text": "句子乙", "confidence": "低",
@@ -177,6 +190,8 @@ def test_every_level_looks_up_the_work_cpa_named_and_asks_again_with_it(tmp_path
     assert any(line.startswith("作品查证「另一作品」") for line in out.process)
 
 
+# legacy path: variant C (listen only doubt windows, escalate L1->L3) is the legacy mode C
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_the_second_level_sees_the_first_levels_answer_and_reasons(tmp_path, monkeypatch):
     scripts: list[str] = []
     l1 = {"id": "d001", "state": "FIT_CONTEXT", "final_text": "句子乙", "confidence": "低", "affects_meaning": True,

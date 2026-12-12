@@ -7,6 +7,7 @@ return only its own (window, model) records; each caller accumulates; C's readin
 
 from __future__ import annotations
 
+import pytest
 import json
 
 from fakes import FakeRemote, make_ctx
@@ -48,6 +49,8 @@ def test_listen_pass_returns_only_the_records_of_its_own_windows_and_models(tmp_
     assert si.ARGON["name"] not in (si.M38["name"], *si.M38.get("then", ()))
 
 
+# legacy path: legacy modes A/C listening scope (3.8/argon witnesses per pass); the playbook hears only the blocks CPA asks for
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_c_settled_at_level_one_reads_only_3_8_and_asr_not_the_other_models(tmp_path, monkeypatch):
     scripts: list[str] = []
     everything = [_rec("C000", "38m", "句子甲"), _rec("C000", "argon", "句子丁")]
@@ -63,6 +66,8 @@ def test_c_settled_at_level_one_reads_only_3_8_and_asr_not_the_other_models(tmp_
     assert "audio:argon@P0" not in readings
 
 
+# legacy path: legacy modes A/C listening scope (3.8/argon witnesses per pass); the playbook hears only the blocks CPA asks for
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_c_escalated_to_level_two_reads_level_one_3_8_together_with_level_two_argon(tmp_path, monkeypatch):
     scripts: list[str] = []
     everything = [_rec("C000", "38m", "句子甲"), _rec("C000", "argon", "句子丙")]
@@ -80,6 +85,8 @@ def test_c_escalated_to_level_two_reads_level_one_3_8_together_with_level_two_ar
     assert {"audio:38m@P0", "audio:argon@P0"} <= set(readings)
 
 
+# legacy path: legacy modes A/C listening scope (3.8/argon witnesses per pass); the playbook hears only the blocks CPA asks for
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_mode_a_reads_3_8_and_argon_as_its_witnesses(tmp_path, monkeypatch):
     from test_steps import _subs_ctx
 

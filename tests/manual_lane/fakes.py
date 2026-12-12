@@ -189,7 +189,8 @@ QUALITY_PASS = json.dumps({"named": {"ok": True, "why": ""}, "mishap": {"ok": Tr
                            "banned": {"editor_comment": "", "editor_question": "", "person_switch": "",
                                       "trailing_other_quote": "", "flow_list": "", "catalog": ""},
                            "pronouns": [], "setup": {"ok": True, "why": ""}, "open": {"ok": True, "why": ""},
-                           "swap": {"holds_with_other_host": False, "why": ""}, "overall": "PASS", "fail_reasons": []},
+                           "swap": {"holds_with_other_host": False, "why": ""},
+                           "pair": {"division_holds": True, "order_ok": True, "why": ""}, "overall": "PASS", "fail_reasons": []},
                           ensure_ascii=False)
 
 
@@ -204,11 +205,12 @@ def quality_fail(*reasons, flow_list: str = "问完……接出……"):
 # The clip-understanding answers (title_understand.md / title_understand_merge.md output shape).
 LANDINGS = [{"quote": "我才不买呢，顶多买一点", "who": "李豆沙", "cues": [3], "why": "她先嘴硬，接着自己拆台", "picked": True},
             {"quote": "那你知道我在直播还给我打电话", "who": "李豆沙", "cues": [5], "why": "她反过来问对方", "picked": False}]
+PAIRED = {"pairing": "互相解释", "topic_cues": [3], "answer_cues": [5]}     # the reading's pairing and its two halves' lines
 READING = json.dumps({"main_line": "李豆沙讲了她的主线", "landings": LANDINGS, "who_is_who": [], "side_topics": [],
-                      "host_role": "主角"}, ensure_ascii=False)
+                      "host_role": "主角", **PAIRED}, ensure_ascii=False)
 MERGE = json.dumps({"agree": True, "main_line": "李豆沙讲了她的主线", "landings": LANDINGS,
                     "who_is_who": [{"term": "它", "means": "她的小号", "cues": [2]}],
-                    "side_topics": ["顺带聊了晚饭"], "hook_holds": True, "conflicts": [], "host_role": "主角"},
+                    "side_topics": ["顺带聊了晚饭"], "hook_holds": True, "conflicts": [], "host_role": "主角", **PAIRED},
                    ensure_ascii=False)
 
 
@@ -583,6 +585,28 @@ class FakeCpa:
                 "response_text": text, "stderr_tail": ""}
 
 
+def keep_all_agent_reply(call_id: str, prompt_text: str, overrides: dict | None = None) -> str:
+    """What the step-3 playbook agent (call ids `agent{tag}-NNN`) is told when a test only needs step 3 to get through: plan
+    nothing to look up, then draft and finalise every cue of the prompt's `bcut` as it stands.  `overrides` (doubt id -> row
+    fields) changes single rows.  The turn is the call's number, as playbook_step3 counts them."""
+    turn = int(call_id.rsplit("-", 1)[1])
+    if turn == 1:
+        return json.dumps({"action": "plan", "doubts": [], "tools": []}, ensure_ascii=False)
+    cues = json.JSONDecoder().raw_decode(prompt_text.split("初始转写与片长：", 1)[1])[0]["bcut"]
+    rows = []
+    for index, cue in enumerate(cues, 1):
+        row = {"id": f"d{index:03d}", "state": "KEEP", "final_text": cue["text"], "confidence": "高",
+               "affects_meaning": False, "drop": False, "reason": "synthetic evidence"}
+        rows.append({**row, **(overrides or {}).get(row["id"], {})})
+    if turn == 2:
+        return json.dumps({"action": "draft", "rows": rows}, ensure_ascii=False)
+    return json.dumps({"action": "final", "self_check": "checked evidence and all cues", "rows": rows}, ensure_ascii=False)
+
+
+def is_agent_call(call_id: str) -> bool:
+    return re.fullmatch(r"agent[bc]?-\d{3,}", call_id) is not None
+
+
 class IdCpa:
     """Answers each adjudication prompt by the doubt ids it contains: `rows` overrides a row by id, `omit` drops
     an id from the answer, and every other id gets KEEP (TASK-5: every cue is a doubt).  Thread-safe (TASK-31)."""
@@ -603,6 +627,12 @@ class IdCpa:
         return [prompt for _call_id, prompt in _parallel_key(self._rows)]
 
     def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None, source=None):
+        if is_agent_call(call_id):       # the playbook path (single-speaker and linked clips): rows override by id
+            with self._lock:
+                self._rows.append((call_id, prompt_text))
+            return {"call_id": call_id, "model": model, "effort": effort, "rc": 0, "elapsed_s": 0.1, "complete": True,
+                    "usage": {"total_tokens": 10}, "attempts": 1, "stderr_tail": "",
+                    "response_text": keep_all_agent_reply(call_id, prompt_text, self.rows)}
         ids = list(dict.fromkeys(re.findall(r'"id": "(d\d+|维护者\d+|k\d+)"', prompt_text)))
         if is_writing_canon(call_id):
             with self.meter, self._lock:

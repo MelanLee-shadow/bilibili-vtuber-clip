@@ -118,7 +118,7 @@ def test_step6_cover_rejudge_keeps_the_accepted_title_verdict(tmp_path):
     assert [c for c in cpa.calls if c.startswith("cover-text-fix")] == ["cover-text-fix-1"]
 
 
-def test_review_repair_reuses_writing_votes_but_rejudges_changed_cover(tmp_path, monkeypatch):
+def test_review_repair_rejudges_the_writing_votes_when_the_cover_changes_because_the_pair_is_judged(tmp_path, monkeypatch):
     def render_failure(job):
         return _small_title(job) if job["lines"] == NEW_LINES else None
 
@@ -127,9 +127,9 @@ def test_review_repair_reuses_writing_votes_but_rejudges_changed_cover(tmp_path,
     assert report.stopped_at is None
     process = (ctx.clip_dir / "PROCESS.md").read_text()
     first_review = process.split("## 步骤 9", 1)[1].split("## 步骤 7", 1)[0]
-    assert "输入未变，不重判（写法判官）" in process
-    assert first_review.count("CPA 调用 `review-title-judge-q1`") == 1
-    assert first_review.count("CPA 调用 `review-title-judge-q2`") == 1
+    assert "输入未变，不重判（写法判官）" not in process       # the writing judge reads the cover (the pair): a new cover is a new input
+    assert first_review.count("CPA 调用 `review-title-judge-q1`") == 2
+    assert first_review.count("CPA 调用 `review-title-judge-q2`") == 2
     assert first_review.count("CPA 调用 `review-title-judge-1`") == 2
 
 
@@ -151,7 +151,8 @@ def test_judge_input_checks_title_subtitles_and_independent_votes(tmp_path):
     ids = [event["call_id"] for event in calls]
     assert [x for x in ids if x.startswith("title-judge-one")] == [
         "title-judge-one-1", "title-judge-one-q1", "title-judge-one-q2"]
-    assert [x for x in ids if x.startswith("title-judge-two")] == ["title-judge-two-1"]
+    # the writing judge reads the cover too (the pair), so a changed cover is asked again by it; the fact judge's title verdict is reused
+    assert [x for x in ids if x.startswith("title-judge-two")] == ["title-judge-two-1", "title-judge-two-q1", "title-judge-two-q2"]
     assert len([x for x in ids if x.startswith("title-judge-three")]) == 3
     assert len([x for x in ids if x.startswith("title-judge-four")]) == 3
 

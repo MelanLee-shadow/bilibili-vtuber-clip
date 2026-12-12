@@ -79,6 +79,8 @@ def _scenario(tmp_path, monkeypatch, answers, *, fail_label=None, ladder="gemini
     return ctx, cpa, calls
 
 
+# legacy path: a legacy C judge discovering an unreviewed cue (tool_requests of the batch judge)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_discovery_after_original_is_settled_reaches_real_tool_judge_and_writer(tmp_path, monkeypatch):
     request = {"cue_id": 2, "reason": "后文揭示另一句含糊"}
     ctx, cpa, calls = _scenario(tmp_path, monkeypatch, [[_answer(1, requests=[request])],
@@ -125,6 +127,8 @@ def test_late_l2_discovery_starts_at_first_tier_and_deduplicates_across_levels(t
     assert all(reason in process for reason in ("发现第二句", "发现第三句", "同批重复", "末级重复"))
 
 
+# legacy path: a legacy C judge discovering an unreviewed cue (tool_requests of the batch judge)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_lookup_response_can_request_a_cue_and_prior_request_is_preserved(tmp_path, monkeypatch):
     def lookup(_ctx, doubts, rows, cache):
         fresh = []
@@ -152,6 +156,8 @@ def test_lookup_response_can_request_a_cue_and_prior_request_is_preserved(tmp_pa
     assert len(list((ctx.clip_dir / "cpa").glob("adjudicate-c-L1*.completion.txt"))) == 3
 
 
+# legacy path: a legacy C judge discovering an unreviewed cue (tool_requests of the batch judge)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_requests_from_separate_adjudication_batches_are_both_recorded(tmp_path, monkeypatch):
     monkeypatch.setattr(parallel, "fixed_limit", lambda _provider: 1)
     batch1 = [_answer(cid) for cid in range(1, 11)]
@@ -174,6 +180,8 @@ def test_requests_from_separate_adjudication_batches_are_both_recorded(tmp_path,
     assert process.count("采用：加入疑点流程首级") == 2 and "忽略：已进入疑点流程" in process
 
 
+# legacy path: a legacy C judge discovering an unreviewed cue (tool_requests of the batch judge)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_error_and_quota_records_are_not_listening_evidence(tmp_path, monkeypatch):
     req = {"cue_id": 2, "reason": "需要新证据"}
     answers = [[_answer(1, requests=[req])], [_answer(2, text="假定写法")],
@@ -215,6 +223,8 @@ def test_speaker_pass_uses_only_the_active_batch_and_distinct_receipt_labels(tmp
     assert seen == [("C-S", [1], "listen_two_speakers.md"), ("C-S-b2", [2], "listen_two_speakers.md")]
 
 
+# legacy path: a legacy C judge discovering an unreviewed cue (tool_requests of the batch judge)
+@pytest.mark.usefixtures("legacy_linked_step3")
 @pytest.mark.parametrize("bad", [None, {}, "2", 2, [None], [{}], [{"cue_id": True, "reason": "x"}],
                                   [{"cue_id": "2", "reason": "x"}], [{"cue_id": 2, "reason": " "}],
                                   [{"cue_id": 2, "reason": 1}],
@@ -228,6 +238,8 @@ def test_present_malformed_requests_use_the_existing_parse_failure(tmp_path, mon
     assert calls == ["C-L1"] and not (ctx.clip_dir / "subs/final.srt").exists()
 
 
+# legacy path: a legacy C judge discovering an unreviewed cue (tool_requests of the batch judge)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_late_tool_failure_is_not_treated_as_a_heard_or_written_result(tmp_path, monkeypatch):
     req = {"cue_id": 2, "reason": "需要新证据"}
     ctx, cpa, calls = _scenario(tmp_path, monkeypatch, [[_answer(1, requests=[req])]], fail_label="C-L1-b2")
@@ -239,6 +251,8 @@ def test_late_tool_failure_is_not_treated_as_a_heard_or_written_result(tmp_path,
     assert any("需要新证据" in line and "采用" in line for line in out.process)
 
 
+# legacy path: a legacy C judge discovering an unreviewed cue (tool_requests of the batch judge)
+@pytest.mark.usefixtures("legacy_linked_step3")
 @pytest.mark.parametrize("requests", [None, []])
 def test_no_request_preserves_normal_trace(tmp_path, monkeypatch, requests):
     ctx, cpa, calls = _scenario(tmp_path, monkeypatch, [[_answer(1, requests=requests)]])

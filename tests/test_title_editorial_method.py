@@ -240,7 +240,8 @@ def _quality_answer(whose, banned):
     item = {"ok": True, "why": ""}
     return {"named": item, "mishap": {"ok": True, "words": "x", "why": ""}, "setup": item, "open": item,
             "last_clause": {"text": "x", "whose": whose, "evidence": "3"}, "banned": dict.fromkeys(banned, ""),
-            "pronouns": [], "swap": {"holds_with_other_host": False, "why": ""}, "overall": "PASS", "fail_reasons": []}
+            "pronouns": [], "swap": {"holds_with_other_host": False, "why": ""},
+            "pair": {"division_holds": True, "order_ok": True, "why": ""}, "overall": "PASS", "fail_reasons": []}
 
 
 @pytest.mark.parametrize("channel,landing", [("lidousha", ("host", "to_host", "material", "event_action")),

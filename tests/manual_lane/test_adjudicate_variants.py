@@ -18,6 +18,8 @@ def test_mode_must_be_one_of_the_known_variants(monkeypatch):
         si.adjudicate_mode()
 
 
+# legacy path: the batch-adjudication variants A/B (cue windows per pass) exist only on the legacy path
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_variant_a_sends_only_the_disagreeing_cues_and_runs_one_pass(tmp_path, monkeypatch):
     monkeypatch.setenv("MANUAL_LANE_ADJUDICATE_MODE", "A")
     records = _listen_records(("C000", "38m", "句子甲"))          # cue 1 disagrees; cues 2 and 3 agree with the text
@@ -58,6 +60,8 @@ def test_the_production_default_is_variant_c(monkeypatch):
     assert si.DEFAULT_ADJUDICATE_MODE == "C" and si.adjudicate_mode() == "C"
 
 
+# legacy path: the batch-adjudication variants A/B (cue windows per pass) exist only on the legacy path
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_low_tier_bare_string_lines_become_the_window_reading(tmp_path):
     # Regression: the Low tier returns lines as bare strings (no start_s).  They must not crash the step and must
     # become the window's reading for its cue.

@@ -174,6 +174,7 @@ class ConcurrencyRules(_RuleMetadata, total=False):
 
 class SubtitleAgentRules(_RuleMetadata, total=False):
     samples: int
+    linked_sessions: bool
 
 
 class SubtitleModelsRules(_RuleMetadata, total=False):

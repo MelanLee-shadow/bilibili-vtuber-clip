@@ -143,6 +143,8 @@ def test_a_failed_batch_reports_the_same_failure_and_records_as_a_serial_pass(tm
     assert failure.cpa[-1]["rc"] == 1
 
 
+# legacy path: legacy adjudication passes run in parallel; the playbook runs one conversation per pass
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_the_same_answers_give_the_same_products_under_delays(tmp_path):
     """Old code: serial, so only one order existed and no peak above 1 (both assertions fail there).  Now the calls
     finish in a random order; the products (final.srt and doubts.json) and PROCESS must still be exactly the same as

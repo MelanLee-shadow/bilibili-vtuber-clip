@@ -25,7 +25,7 @@ def _candidate(field, text, on_stage):
 
 
 def _answer(*candidates):
-    return json.dumps({"candidates": list(candidates), "recommended": 0, "cover_lines": ["突然停住", "听完故事"]},
+    return json.dumps({"candidates": list(candidates), "recommended": 0, "cover_lines": ["突然停住", "她怔住了"]},
                       ensure_ascii=False)
 
 

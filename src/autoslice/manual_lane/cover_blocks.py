@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 from .adapters import remote_python, root_script
 from .lane_rules import rules
-from . import channel
+from . import channel, title_understanding
 from .channel import HOST
 from .step_io import REMOTE_TOOLS, _local, _render, _run_remote, ask_json
 
@@ -340,7 +340,7 @@ def try_blocks(cv: Any, winner: Mapping[str, Any], cover_lines: Sequence[str], *
                f"定下的封面字：{json.dumps(list(cover_lines), ensure_ascii=False)}\n" if adopted else "")
     for attempt in range(1, int(cfg.get("blocks_writes", 2)) + 1):
         prompt = _render("cover_blocks_write.md", title=title, lines=lines, guests=guests, capacity=capacity_text(capacity),
-                         reasons=reasons, context=subtitles)
+                         reasons=reasons, context=subtitles, pairing_line=title_understanding.clip_pairing_line(ctx))
 
         from .normalize import canon_text
         allowed_who = {norm(n) for n in names if n} | {norm(HOST), norm(channel.text()["fans_name"]),

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import FakeCpa, FakeRemote, LANDINGS, make_ctx, srt
+from fakes import FakeCpa, FakeRemote, LANDINGS, PAIRED, make_ctx, srt
 
 from src.autoslice.manual_lane import lane_rules, step6_title, title_lean, title_understanding
 from src.autoslice.manual_lane import stage_impl as si
@@ -21,7 +21,7 @@ from src.autoslice.manual_lane.runner import StepOutcome
 PROMPTS_DIR = Path(__file__).resolve().parents[2] / "assets/manual_lane/prompts"
 LAYERED = [{**LANDINGS[0], "layer": 1}, {**LANDINGS[1], "layer": 2}]
 READING_LAYERED = json.dumps({"main_line": "李豆沙讲了她的主线", "landings": LAYERED, "who_is_who": [],
-                              "side_topics": [], "host_role": "主角"}, ensure_ascii=False)
+                              "side_topics": [], "host_role": "主角", **PAIRED}, ensure_ascii=False)
 
 
 @pytest.fixture(autouse=True)
@@ -37,8 +37,8 @@ def _cand(body: str, *, landing: int = 1, polished: str | None = None):
 
 
 def _answer(*cands, pick_order=None, picks=None):
-    return json.dumps({"candidates": list(cands), "recommended": 0, "cover_lines": ["破防了", "半分钟"],
-                       "cover_lines_tiers": {"short": ["破防"], "medium": ["她破防了"], "two_line": ["破防了", "半分钟"]},
+    return json.dumps({"candidates": list(cands), "recommended": 0, "cover_lines": ["破防了", "半分钟就崩"],
+                       "cover_lines_tiers": {"short": ["破防"], "medium": ["她破防了"], "two_line": ["破防了", "半分钟就崩"]},
                        "pick_order": pick_order if pick_order is not None else [f"o{k}" for k in range(len(cands))],
                        "picks": picks or {}}, ensure_ascii=False)
 
