@@ -134,19 +134,19 @@ class WitnessStatus(TypedDict, total=False):
     billed: dict[str, JsonValue]
 
 
-class IvanLabel(AnchorLabel):
+class MaintainerLabel(AnchorLabel):
     text: NotRequired[str]
     speaker: NotRequired[str]
     choice: NotRequired[str]
     truth_key: NotRequired[str]
 
 
-class IvanSection(TypedDict, total=False):
+class MaintainerSection(TypedDict, total=False):
     source: str
     export_file: str
     export_sha256: str
     imported_at: str
-    labels: list[IvanLabel]
+    labels: list[MaintainerLabel]
 
 
 def listen_windows(bcut: Sequence[SrtCue], cut_len: float, *, prefix: str = "",
@@ -539,12 +539,12 @@ def _evidence_process(jy: evidence_attach.AsrAttachment, witness_att: Mapping[st
     return lines
 
 
-def reviewer_label_rows(section: IvanSection | None) -> list[IvanLabel]:
+def reviewer_label_rows(section: MaintainerSection | None) -> list[MaintainerLabel]:
     """Labels imported by `listen-import` (state.reviewer_labels.labels); empty when 维护者 has not listened."""
-    return [cast(IvanLabel, dict(row)) for row in (section or {}).get("labels", [])]
+    return [cast(MaintainerLabel, dict(row)) for row in (section or {}).get("labels", [])]
 
 
-def _reviewer_final(cue: SrtCue, label: IvanLabel, *, sha: str, readings: Mapping[str, str],
+def _reviewer_final(cue: SrtCue, label: MaintainerLabel, *, sha: str, readings: Mapping[str, str],
                 differing: Sequence[str], danmaku_near: Sequence[str]) -> doubt_policy.FinalDoubt:
     """维护者 listened to this cue: his reading is final (level 1 bypass), no CPA adjudication."""
     text = str(label["text"])

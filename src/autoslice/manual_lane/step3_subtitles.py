@@ -81,7 +81,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from .state import ClipInfo, CpaEvent
-    from .step3_evidence import CueEvidence, IvanLabel, IvanSection
+    from .step3_evidence import CueEvidence, MaintainerLabel, MaintainerSection
 
 
 class SortedCues(TypedDict):
@@ -310,7 +310,7 @@ def _step3_body(ctx: Ctx) -> StepOutcome:
     anchor = gates.reviewer_label_gate(reviewer_label_rows(reviewer_section), bcut, source_offset_s=clip["start_ms"] / 1000)
     if not anchor.ok:
         return _fail(anchor.reason_code, anchor.detail)
-    labels = cast("dict[int, IvanLabel]", dict(anchor.evidence["matched"].items()))
+    labels = cast("dict[int, MaintainerLabel]", dict(anchor.evidence["matched"].items()))
     mode = adjudicate_mode()
     if not linked_session(ctx.session) and not labels:
         from .playbook_step3 import run
@@ -331,8 +331,8 @@ def parallel_line() -> str:
 
 
 def _full_listening(ctx: Ctx, bcut: Sequence[SrtCue], jianying: Sequence[SrtCue],
-                    clip: ClipInfo, cut_len: float, labels: Mapping[int, IvanLabel],
-                    reviewer_section: IvanSection) -> StepOutcome:
+                    clip: ClipInfo, cut_len: float, labels: Mapping[int, MaintainerLabel],
+                    reviewer_section: MaintainerSection) -> StepOutcome:
     """Modes full, A and B: every cue is listened to, then the doubts are adjudicated."""
     # Listening witnesses, one window per cue: Gemini 3.8 (L2); Argon (L4).  Audio is listened blind (no
     # current text is shown).  The 0.8x pass was dropped (TASK-5, provider throughput): it only added more readings of
@@ -432,8 +432,8 @@ def _full_listening(ctx: Ctx, bcut: Sequence[SrtCue], jianying: Sequence[SrtCue]
                          note=f"疑点 {len(final_doubts)} 条，四态 {counts}")
 
 
-def _sort_cues(bcut: Sequence[SrtCue], clip: ClipInfo, labels: Mapping[int, IvanLabel],
-               reviewer_section: IvanSection, mode: str,
+def _sort_cues(bcut: Sequence[SrtCue], clip: ClipInfo, labels: Mapping[int, MaintainerLabel],
+               reviewer_section: MaintainerSection, mode: str,
                evidence: Callable[[int, SrtCue], CueEvidence]) -> SortedCues:
     """Every cue goes one way: 维护者's label (final), no speech, variant A's undisputed keep, or a doubt for CPA."""
     out: SortedCues = {"doubts": [], "维护者": [], "no_vote": [], "auto_keep": [], "read_aloud": []}

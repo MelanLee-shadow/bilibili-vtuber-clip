@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from .gates import AnchorLabel
     from .srt_text import SrtCue, TimedText
     from .state import ClipInfo
-    from .step3_evidence import IvanLabel
+    from .step3_evidence import MaintainerLabel
 
 QUEUE_VERSION = "listen-queue-v1"
 AUDIO_PAD_S = 6.0
@@ -526,7 +526,7 @@ def import_labels(task_dir: Path, export_path: Path) -> LabelImportResult:
         state = ClipState.load(state_path)
         state.data["reviewer_labels"] = {
             "source": REVIEWER_SOURCE, "export_file": str(export_path), "export_sha256": digest,
-            "imported_at": utc_now(), "labels": cast("list[IvanLabel]", sorted(group, key=lambda r: r["abs_start_ms"])),
+            "imported_at": utc_now(), "labels": cast("list[MaintainerLabel]", sorted(group, key=lambda r: r["abs_start_ms"])),
         }
         state.save()
     return {"export_sha256": digest, "labels": len(rows), "clips": {cid: len(g) for cid, (_, g) in plans.items()}}

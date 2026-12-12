@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from .dissent_register import DissentItem
     from .cover_import import CoverRecord
     from .stage_package import ReviewRecord
-    from .step3_evidence import IvanSection
+    from .step3_evidence import MaintainerSection
     from .step_import import ImportRecord
 
 SCHEMA = "manual-lane-clip.v2"
@@ -199,7 +199,7 @@ class ClipData(TypedDict, total=False):
     clip: ClipInfo
     session: SessionBlock
     released: list[dict[str, str]]
-    reviewer_labels: IvanSection
+    reviewer_labels: MaintainerSection
     steps: dict[str, StoredStep]
     upload: UploadState
     created_at: str

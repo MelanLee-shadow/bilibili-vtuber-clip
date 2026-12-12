@@ -73,7 +73,7 @@ def _label_host_lines(final_srt: Path) -> str:
     return _label_speakers(final_srt, [HOST_LABEL] * len(re.split(r"\n[ \t]*\n", final_srt.read_text(encoding="utf-8").strip())))
 
 
-def _reviewer_speaker_rows(ctx: Ctx) -> list[speaker_v8.IvanSpeakerLabel]:
+def _reviewer_speaker_rows(ctx: Ctx) -> list[speaker_v8.MaintainerSpeakerLabel]:
     """维护者's imported labels for this clip, with their speaker (the export file the labels were imported from)."""
     维护者 = ctx.state.data.get("reviewer_labels") or {}
     export = 维护者.get("export_file")
@@ -81,7 +81,7 @@ def _reviewer_speaker_rows(ctx: Ctx) -> list[speaker_v8.IvanSpeakerLabel]:
         return []
     labels = json.loads(Path(export).read_text(encoding="utf-8")).get("labels", {})
     cid = ctx.state.data["clip"]["cid"]
-    return [cast(speaker_v8.IvanSpeakerLabel, dict(v))
+    return [cast(speaker_v8.MaintainerSpeakerLabel, dict(v))
             for k, v in labels.items() if str(k).startswith(cid + ":") and "speaker" in v]
 
 
