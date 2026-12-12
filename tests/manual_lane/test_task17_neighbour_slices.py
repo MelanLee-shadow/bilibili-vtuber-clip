@@ -8,6 +8,7 @@ it.  Synthetic texts."""
 
 from __future__ import annotations
 
+import pytest
 import json
 
 from fakes import FakeRemote, entity_settle_answer, make_ctx, rules_with
@@ -78,6 +79,8 @@ def _srt(rows):
     return "\n\n".join(f"{i}\n{si.fmt_ts(a)} --> {si.fmt_ts(b)}\n{t}" for i, (a, b, t) in enumerate(rows, 1)) + "\n"
 
 
+# legacy path: checks the legacy adjudication prompt's per-sentence slice of a whole-clip segment
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_step_3_shows_cpa_only_the_sentences_own_slice_of_a_whole_clip_segment(tmp_path, monkeypatch):
     monkeypatch.setenv("MANUAL_LANE_ADJUDICATE_MODE", "C")
     rules_with(tmp_path, monkeypatch, detection={"latin_unknown": False})   # 「XP」 would be a doubt CPA is not asked

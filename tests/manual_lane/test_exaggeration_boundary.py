@@ -171,7 +171,7 @@ def test_a_candidates_support_line_survives_parsing_and_reaches_its_judge_in_the
     answer = json.dumps({"candidates": [
         {"title_body": body, "on_stage": ["李豆沙"], "landing": 1, "exaggeration_support": "第3句：她把积木全扫了"},
         {"title_body": "她嘴硬说顶多买一点", "on_stage": ["李豆沙"], "landing": 1, "exaggeration_support": ""}],
-        "recommended": 0, "cover_lines": ["暴力女", "积木"]}, ensure_ascii=False)
+        "recommended": 0, "cover_lines": ["暴力女", "积木堆"]}, ensure_ascii=False)
     assert step6_title._raw_title_candidates(json.loads(answer))[0]["exaggeration_support"] == "第3句：她把积木全扫了"
     cpa = FakeCpa([answer])
     ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)

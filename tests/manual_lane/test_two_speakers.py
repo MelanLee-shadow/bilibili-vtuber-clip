@@ -5,6 +5,7 @@ time while the sentence keeps its BCUT time (COACH-ADVICE 1).  Through step 3 wi
 
 from __future__ import annotations
 
+import pytest
 import json
 
 from fakes import IdCpa, make_ctx
@@ -47,6 +48,8 @@ class TwoCpa(IdCpa):
         return super().ask(call_id=call_id, prompt_text=prompt_text, model=model, effort=effort, remote_dir=remote_dir)
 
 
+# legacy path: the per-chunk voiceprint doubt belongs to the legacy step 3 (the playbook leaves speakers to step 4)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_with_the_switch_on_a_two_speaker_sentence_is_heard_per_speaker_and_split_into_two_lines(
         tmp_path, monkeypatch):
     monkeypatch.setenv("MANUAL_LANE_ADJUDICATE_MODE", "C")
@@ -125,6 +128,8 @@ def test_step4_uses_the_chunk_voiceprint_from_step3_without_another_remote_run(t
     assert f"[{speaker_v8.GUEST_LABEL}] 嗯对" in text                        # the interjection line gets the other speaker
 
 
+# legacy path: the per-chunk voiceprint doubt belongs to the legacy step 3 (the playbook leaves speakers to step 4)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_by_default_the_voiceprint_is_recorded_but_does_not_open_a_doubt(tmp_path, monkeypatch):
     monkeypatch.setenv("MANUAL_LANE_ADJUDICATE_MODE", "C")
     monkeypatch.delenv("MANUAL_LANE_TWO_SPEAKER_DOUBTS", raising=False)

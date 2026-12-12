@@ -134,6 +134,8 @@ def final_text(ctx) -> str:
 
 
 # ----- 1. two spellings of one name, CPA chooses one: the whole clip keeps one -------------------------------
+# legacy path: name pass after legacy adjudication (the playbook settles names in name_consistency.settle_playbook_rows, tested in test_shared_skeleton_and_unmask_1210)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_name_written_two_ways_is_written_one_way_in_the_whole_clip(tmp_path, monkeypatch, table):
     monkeypatch.setenv("MANUAL_LANE_ADJUDICATE_MODE", "C")
     rows = ["我和奈奈莉娅一起走", "奈奈莉亚说等一下", "我们还是一起走吧"]
@@ -153,6 +155,8 @@ def test_a_name_written_two_ways_is_written_one_way_in_the_whole_clip(tmp_path, 
 
 
 # ----- 2. a name the table has a note for: the near-homophone is written as the table writes it ------------
+# legacy path: name pass after legacy adjudication (the playbook settles names in name_consistency.settle_playbook_rows, tested in test_shared_skeleton_and_unmask_1210)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_name_with_a_table_note_is_written_the_tables_way(tmp_path, monkeypatch, table):
     monkeypatch.setenv("MANUAL_LANE_ADJUDICATE_MODE", "C")
     rows = ["沙斗里今天怎么没来", "你们等沙斗里啊"]
@@ -168,6 +172,8 @@ def test_a_name_with_a_table_note_is_written_the_tables_way(tmp_path, monkeypatc
 
 
 # ----- 3. control: a homophone CPA did not name is not touched ---------------------------------------------
+# legacy path: name pass after legacy adjudication (the playbook settles names in name_consistency.settle_playbook_rows, tested in test_shared_skeleton_and_unmask_1210)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_homophone_cpa_did_not_name_is_not_changed(tmp_path, monkeypatch, table):
     monkeypatch.setenv("MANUAL_LANE_ADJUDICATE_MODE", "C")
     rows = ["奈奈莉娅在旁边", "奈奈莉亚先说", "这是事实", "这是是事吧"]
@@ -185,6 +191,8 @@ def test_a_homophone_cpa_did_not_name_is_not_changed(tmp_path, monkeypatch, tabl
 
 
 # ----- 4. control: a name written one way sends no name call ----------------------------------------------
+# legacy path: name pass after legacy adjudication (the playbook settles names in name_consistency.settle_playbook_rows, tested in test_shared_skeleton_and_unmask_1210)
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_name_with_one_spelling_needs_no_name_call(tmp_path, monkeypatch, table):
     monkeypatch.setenv("MANUAL_LANE_ADJUDICATE_MODE", "C")
     rows = ["沙豆李今天来了", "沙豆李说等一下"]

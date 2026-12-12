@@ -225,7 +225,7 @@ def test_step6_records_the_title_chain_and_cover_brief_tiers(tmp_path):
     answers = json.dumps({"candidates": [{"title": "【李豆沙】半分钟后她破防了", "on_stage": ["李豆沙"],
                                           "punchline_person": "她破防了",
                                           "swap_check": {"holds_with_other_host": False, "reason": "测试"}}],
-                          "recommended": 0, "cover_lines": ["破防了", "半分钟"]}, ensure_ascii=False)
+                          "recommended": 0, "cover_lines": ["破防了", "半分钟就崩"]}, ensure_ascii=False)
 
     class Tiers(FakeCpa):
         def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None):
@@ -305,7 +305,7 @@ class JitterCpa:
 TITLE = json.dumps({"candidates": [{"title": "【李豆沙】半分钟后她破防了", "on_stage": ["李豆沙"],
                                     "punchline_person": "她破防了",
                                     "swap_check": {"holds_with_other_host": False, "reason": "测试"}}],
-                    "recommended": 0, "cover_lines": ["破防了", "半分钟"]}, ensure_ascii=False)
+                    "recommended": 0, "cover_lines": ["破防了", "半分钟就崩"]}, ensure_ascii=False)
 
 
 def _title_ctx(tmp_path, cpa):

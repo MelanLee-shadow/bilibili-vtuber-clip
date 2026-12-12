@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import pytest
 import importlib.util
 import json
 from pathlib import Path
@@ -219,6 +220,8 @@ def test_a_record_written_before_keys_existed_is_reused_when_its_inputs_match(tm
     assert gen.total() == 0 and results == [("C000.aa.json", "reused")]
 
 
+# legacy path: legacy adjudication reuse: the second run makes no CPA call
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_cpa_second_run_of_the_same_step_makes_no_cpa_call(tmp_path):
     rows = [{"id": "d001", "state": "KEEP", "final_text": "", "confidence": "高", "affects_meaning": False}]
     cpa = IdCpa(rows)

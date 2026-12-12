@@ -99,7 +99,7 @@ def test_judge_exception_preserves_all_dispatched_call_records(tmp_path, monkeyp
 
 def _answer(body="她半分钟后真的破防了"):
     return json.dumps({"candidates": [{"title_body": body, "on_stage": ["李豆沙"], "landing": 1}], "recommended": 0,
-                       "cover_lines": ["破防了", "半分钟"]}, ensure_ascii=False)
+                       "cover_lines": ["破防了", "半分钟就崩"]}, ensure_ascii=False)
 
 
 class _PerRun(FakeCpa):
@@ -173,13 +173,13 @@ def test_a_cover_text_the_fact_judge_refuses_is_mended_where_it_named_and_the_ti
     assert title == "【李豆沙】她半分钟后真的破防了" and cover_lines == ["破防了", "顶多买点"]
     assert [c for c in cpa.calls if c.startswith("title") and "judge" not in c and "read" not in c and "merge" not in c] == ["title"]
     fix = cpa.prompts[cpa.calls.index("cover-text-fix-1")]
-    assert "【李豆沙】她半分钟后真的破防了" in fix and "- 封面第二行不是她说的" in fix and "和标题一起写的封面文字：破防了 / 半分钟" in fix
+    assert "【李豆沙】她半分钟后真的破防了" in fix and "- 封面第二行不是她说的" in fix and "和标题一起写的封面文字：破防了 / 半分钟就崩" in fix
     assert "逐字保留" in fix and "「名字：原话」" in fix
     assert "## 五、" in fix and "1 0:00.00" in fix                      # the skill's cover-text section and the subtitles
     assert "title-judge-cover1-1" in cpa.calls and not any(c.startswith("title-judge-cover1-q") for c in cpa.calls)
     judged = cpa.prompts[cpa.calls.index("title-judge-cover1-1")]
     assert "第一行「破防了」，第二行「顶多买点」" in judged
-    assert any(line.startswith("封面文字只改指出的一处（第 1 次，标题不变）：破防了 / 半分钟 → 破防了 / 顶多买点；"
+    assert any(line.startswith("封面文字只改指出的一处（第 1 次，标题不变）：破防了 / 半分钟就崩 → 破防了 / 顶多买点；"
                                "原因：封面第二行不是她说的") for line in process)
     receipt = _receipt(ctx)["judge"]
     assert receipt["overall"] == "PASS" and receipt["cover"] == {"overall": "PASS", "fail_reasons": []}
@@ -222,7 +222,7 @@ def test_a_cover_text_that_stays_refused_stops_the_step_and_names_the_title(tmp_
     assert "【李豆沙】她半分钟后真的破防了" in picked.note and "改了 2 次仍不过：封面字 c" in picked.note
     assert [c for c in cpa.calls if c.startswith("cover-text-fix")] == ["cover-text-fix-1", "cover-text-fix-2"]
     second_prompt = cpa.prompts[cpa.calls.index("cover-text-fix-2")]
-    assert "封面文字：破防了 / 半分钟" in second_prompt          # mended from the writer's lines again, not from the mend
+    assert "封面文字：破防了 / 半分钟就崩" in second_prompt          # mended from the writer's lines again, not from the mend
     assert "- 封面字 a" in second_prompt and "- 封面字 b" in second_prompt
     assert not (ctx.clip_dir / "title/title.txt").exists()            # nothing goes out with a cover text refused
 
@@ -374,7 +374,7 @@ def test_fact_judge_v2_first_pass_pass_stops_after_one_run(tmp_path):
     cpa = _PerFactRun({"1": JUDGE_PASS})
     ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
     judged = step6_title.title_judge(ctx, "title-judge-fast", "1 0:00.00 [李豆沙] 句子",
-                                     "【李豆沙】她半分钟后真的破防了", ["破防了", "半分钟"], [])
+                                     "【李豆沙】她半分钟后真的破防了", ["破防了", "半分钟就崩"], [])
     assert not isinstance(judged, StepOutcome) and judged["overall"] == "PASS"
     assert [c for c in cpa.calls if "-q" not in c] == ["title-judge-fast-1"]
     assert len(judged["runs"]) == 1
@@ -389,7 +389,7 @@ def test_fact_judge_v2_first_pass_title_fail_runs_review_majority(tmp_path, run2
     cpa = _PerFactRun({"1": judge_fail("把甲说成乙", hit_rule="wrong_speaker_or_target"), "2": run2, "3": run3})
     ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
     judged = step6_title.title_judge(ctx, "title-judge-rev", "1 0:00.00 [李豆沙] 句子",
-                                     "【李豆沙】她半分钟后真的破防了", ["破防了", "半分钟"], [])
+                                     "【李豆沙】她半分钟后真的破防了", ["破防了", "半分钟就崩"], [])
     assert not isinstance(judged, StepOutcome)
     assert [c for c in cpa.calls if "-q" not in c] == ["title-judge-rev-1", "title-judge-rev-2", "title-judge-rev-3"]
     assert judged["overall"] == expected
@@ -451,16 +451,16 @@ def test_a_cover_text_written_for_another_landing_than_the_titles_is_rewritten(t
     def answer(recommended):
         return json.dumps({"candidates": [{"title_body": "她半分钟后真的破防了", "on_stage": ["李豆沙"], "landing": 1},
                                           {"title_body": "这一段她越讲越心虚了", "on_stage": ["李豆沙"], "landing": 2}],
-                           "recommended": recommended, "cover_lines": ["越讲越心虚", "她心虚了"]}, ensure_ascii=False)
-    fixed = json.dumps({"cover_lines": ["破防了", "半分钟"]}, ensure_ascii=False)
+                           "recommended": recommended, "cover_lines": ["越讲越心虚", "她怂了吧"]}, ensure_ascii=False)
+    fixed = json.dumps({"cover_lines": ["破防了", "半分钟就崩"]}, ensure_ascii=False)
     cpa = FakeCpa([answer(1), fixed], pick=[pick_answer([0, 1])])
     ctx, picked = _pick(tmp_path, cpa)
     assert not isinstance(picked, StepOutcome), picked
-    assert picked[0] == "【李豆沙】她半分钟后真的破防了" and picked[1] == ["破防了", "半分钟"]
+    assert picked[0] == "【李豆沙】她半分钟后真的破防了" and picked[1] == ["破防了", "半分钟就崩"]
     assert "封面字是按第 2 处落点写的，采用的标题落在第 1 处" in cpa.prompts[cpa.calls.index("cover-text-fix-1")]
     same = FakeCpa([answer(0)], pick=[pick_answer([0, 1])])           # the recommended one is taken: nothing is rewritten
     _ctx, picked = _pick(tmp_path / "same", same)
-    assert picked[1] == ["越讲越心虚", "她心虚了"] and not any(c.startswith("cover-text-fix") for c in same.calls)
+    assert picked[1] == ["越讲越心虚", "她怂了吧"] and not any(c.startswith("cover-text-fix") for c in same.calls)
 
 
 # ----- the landings of a round (landing_coverage): the selection's moment is written and judged first ---------------------
@@ -469,7 +469,7 @@ def _on(*landings, recommended=0):
     bodies = ["她半分钟后真的破防了", "这一段她越讲越心虚了", "她嘴硬说顶多买一点", "她反问那你知道我在直播"]
     return json.dumps({"candidates": [{"title_body": bodies[i], "on_stage": ["李豆沙"], "landing": n}
                                       for i, n in enumerate(landings)],
-                       "recommended": recommended, "cover_lines": ["破防了", "半分钟"]}, ensure_ascii=False)
+                       "recommended": recommended, "cover_lines": ["破防了", "半分钟就崩"]}, ensure_ascii=False)
 
 
 def test_a_candidate_on_the_landing_the_selection_pointed_at_is_judged_before_the_taste_order(tmp_path):

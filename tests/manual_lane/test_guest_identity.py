@@ -368,3 +368,32 @@ def test_guests_are_not_named_blind_when_the_graph_cannot_be_read(tmp_path, monk
     monkeypatch.setattr(collab_guests, "streamers", unreadable)
     with pytest.raises(InputUnreadable, match="知识图"):
         _identify(ctx)
+
+
+# ----- a group the voiceprint finds mixed names nobody (h1211: 897000 named 44 of 50 guest lines 礼墨Sumi from two citations) -----
+BIG_MOSS = ["S01", "S04", "S04", "S04", "S01", "S02"]       # 安晚awa's cited line 2 and lines 3, 4 share one anonymous speaker
+BIG_MAI = ["S00", "S02", "S02", "S02", "S00", "S01"]
+
+
+def test_a_group_holding_lines_the_voiceprint_gives_to_two_guests_is_not_named_from_a_citation(tmp_path):
+    ctx, _ = _clip(tmp_path, 'm1', moss=BIG_MOSS, mai=BIG_MAI)
+    _chunks(ctx, [*_line(3, SUMI), *_line(5, {"李豆沙": 0.95, "礼墨Sumi": 0.04, "安晚awa": 0.01})])
+    got = _identify(ctx)                       # the model cites line 2 as 安晚awa; the voiceprint hears line 3 as 礼墨Sumi
+    assert got == {2: "安晚awa", 3: "礼墨Sumi"}           # line 4 shares the group with both of them: nobody
+    groups = json.loads((ctx.clip_dir / guest_identity.PATH).read_text())["groups"]
+    assert groups == {"moss": {}, "mai": {}}
+
+
+def test_a_group_the_voiceprint_agrees_with_still_names_its_other_lines(tmp_path):
+    ctx, _ = _clip(tmp_path, 'm2', moss=BIG_MOSS, mai=BIG_MAI)
+    _chunks(ctx, [*_line(3, AWA), *_line(5, {"李豆沙": 0.95, "礼墨Sumi": 0.04, "安晚awa": 0.01})])
+    assert _identify(ctx) == {2: "安晚awa", 3: "安晚awa", 4: "安晚awa"}
+
+
+def test_an_engine_that_told_fewer_speakers_apart_than_the_call_has_people_names_no_group(tmp_path):
+    """MOSS gave two anonymous speakers for the host and two guests (897000): one of them holds two people, so a citation
+    names its own line and nothing else; MAI told all three apart and still names its group."""
+    ctx, _ = _clip(tmp_path, 's1', moss=["S01", "S02", "S02", "S02", "S01", "S02"], mai=BIG_MAI)
+    assert _identify(ctx) == {2: "安晚awa", 3: "安晚awa", 4: "安晚awa"}       # MAI's group S02 (lines 2-4), not MOSS's
+    ctx, _ = _clip(tmp_path, 's2', moss=["S01", "S02", "S02", "S02", "S01", "S02"], mai=["S00", "S01", "S01", "S01", "S00", "S01"])
+    assert _identify(ctx) == {2: "安晚awa"}                                    # two groups of two engines: only the cited line

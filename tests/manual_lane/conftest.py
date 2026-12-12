@@ -152,3 +152,24 @@ def _full_title_chain_by_default(monkeypatch):
     from src.autoslice.manual_lane import lane_rules
 
     monkeypatch.setattr(lane_rules, "title_chain", lambda: "full")
+
+
+
+@pytest.fixture
+def legacy_linked_step3(monkeypatch):
+    """Pins the legacy batch-adjudication path (modes A/B/C/full) for a linked clip whatever the shipped switch says, and always
+    with its reason on the line above: the test is about that path, which a linked clip takes by default (lane_rules
+    subtitle_agent.linked_sessions is false) and whenever the clip has 维护者's speaker labels."""
+    from src.autoslice.manual_lane import step3_materials
+
+    monkeypatch.setattr(step3_materials, "linked_playbook_enabled", lambda: False)
+
+
+@pytest.fixture
+def linked_playbook_step3(monkeypatch):
+    """Turns the linked-clip playbook on for one test: the shipped rules keep lane_rules subtitle_agent.linked_sessions false
+    until the playbook is no worse than the legacy path on a linked clip (h1211 3x3), so a test of the playbook on a linked
+    clip opts in here and does not rely on the shipped default."""
+    from src.autoslice.manual_lane import step3_materials
+
+    monkeypatch.setattr(step3_materials, "linked_playbook_enabled", lambda: True)

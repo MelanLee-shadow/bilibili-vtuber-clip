@@ -68,7 +68,7 @@ def _cand(title, *, person="她越长大越讨厌看那种有规矩的"):
 
 
 def _answer(*titles):
-    return json.dumps({"candidates": [_cand(t) for t in titles], "recommended": 0, "cover_lines": ["破防了", "半分钟"]},
+    return json.dumps({"candidates": [_cand(t) for t in titles], "recommended": 0, "cover_lines": ["破防了", "半分钟就崩"]},
                       ensure_ascii=False)
 
 

@@ -73,5 +73,5 @@ def test_a_text_within_the_caps_is_not_rewritten(tmp_path):
 def test_the_title_prompt_states_the_caps_before_anything_is_written(tmp_path):
     ctx, cpa, _ = _ctx(tmp_path, [_answer(["情境", "七个字的笑点行"])], frames={"chosen": None, "checked": []})
     assert si.step6_title_cover(ctx).ok
-    assert f"笑点行，最多 {PUNCH} 个字" in cpa.title_prompts[0]
+    assert f"封面的大字行" in cpa.title_prompts[0] and f"），最多 {PUNCH} 个字" in cpa.title_prompts[0]
     assert f"第一行最多 {COVER['first_line_max_chars']} 个字" in cpa.title_prompts[0]

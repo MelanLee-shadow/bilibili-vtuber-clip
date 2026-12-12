@@ -31,6 +31,8 @@ class ProvenanceCpa(IdCpa):
                            effort=effort, remote_dir=remote_dir)
 
 
+# legacy path: the diarized other-speaker witness reaches the legacy adjudication only (not the playbook agent: gap, see RESULT)
+@pytest.mark.usefixtures("legacy_linked_step3")
 @pytest.mark.parametrize("mode", ["C", "A", "full"])
 def test_diarized_witness_reaches_default_adjudication_without_extra_listening(tmp_path, monkeypatch, mode):
     monkeypatch.setenv("MANUAL_LANE_ADJUDICATE_MODE", mode)

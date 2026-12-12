@@ -8,7 +8,7 @@ import re
 from functools import lru_cache
 
 from .. import cover_layout_rotation
-from . import judge_reuse, title_authority
+from . import judge_reuse, title_authority, title_understanding
 from .lane_rules import rules
 from .step_io import REMOTE_TOOLS, _render
 
@@ -335,7 +335,8 @@ def mend(ctx, call_id, *, title, base, context, reasons, template, table, cpa_ca
                         "短行连起来必须逐字等于各自的封面行。")
     prompt = _render("cover_text_fix.md", title=title, lines=" / ".join(base), context=context,
                      reasons="\n".join(f"- {reason}" for reason in messages),
-                     first_max=str(cap["first_max"]), punch_max=str(cap["punch_max"]))
+                     first_max=str(cap["first_max"]), punch_max=str(cap["punch_max"]),
+                     pairing_line=title_understanding.clip_pairing_line(ctx))
     if cap["rows"] == "column":
         prompt = prompt.replace('{"cover_lines": ["第一行", "第二行"]}',
                                 '{"cover_lines": ["第一行", "第二行"], "column_rows": [{"text": "短行", "punch": true}]}')

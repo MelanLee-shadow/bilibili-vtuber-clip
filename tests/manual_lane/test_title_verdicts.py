@@ -169,7 +169,7 @@ def _cand(body):
 
 
 def _answer(*cands):
-    return json.dumps({"candidates": list(cands), "recommended": 0, "cover_lines": ["破防了", "半分钟"]},
+    return json.dumps({"candidates": list(cands), "recommended": 0, "cover_lines": ["破防了", "半分钟就崩"]},
                       ensure_ascii=False)
 
 

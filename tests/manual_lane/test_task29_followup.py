@@ -3,6 +3,7 @@ rule kept, checked here on the production ladder), on the TASK-28 working tree. 
 
 from __future__ import annotations
 
+import pytest
 import json
 import re
 
@@ -44,6 +45,8 @@ def test_with_engine_clusters_a_v8_mid_band_cue_casts_no_vote():
 
 
 # ----- ruling 2: on the production ladder, a doubt 3.8 heard nothing of goes to argon even when CPA wrote 高 ---------
+# legacy path: rulings on the legacy escalation ladder and its name-note prompt
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_on_the_production_ladder_a_doubt_without_a_3_8_reading_still_goes_to_argon(tmp_path, monkeypatch):
     from test_task11_witnesses_cover_lone import _ladder_ctx
 
@@ -77,6 +80,8 @@ def _two_line_srt(texts):
                        for i, t in enumerate(texts, 1)) + "\n"
 
 
+# legacy path: rulings on the legacy escalation ladder and its name-note prompt
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_a_reversed_name_said_in_chinese_is_written_in_chinese_and_the_prompt_carries_its_note(tmp_path, monkeypatch):
     monkeypatch.setenv("MANUAL_LANE_ADJUDICATE_MODE", "C")
     bcut = _two_line_srt(["今天开始了", "我们沙豆李队赢了", "下一把再来"])

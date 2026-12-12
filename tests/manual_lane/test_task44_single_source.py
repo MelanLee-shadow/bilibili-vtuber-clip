@@ -109,6 +109,8 @@ def test_all_text_entries_use_the_existing_neighbour_join(source):
     assert EXTRA not in ev["readings"].get(source, "")
 
 
+# legacy path: single-family evidence in the legacy adjudication prompt
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_ordinary_subtitle_path_exposes_single_family_evidence_without_false_corroboration(tmp_path, monkeypatch):
     from src.autoslice.manual_lane.adapters import RemoteResult
 

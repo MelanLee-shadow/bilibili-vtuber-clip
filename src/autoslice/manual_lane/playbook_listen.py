@@ -17,7 +17,7 @@ import json
 from . import listen_obs
 from .lane_rules import rules
 from .step3_evidence import ARGON, M38
-from .step_io import _local
+from .step_io import _local, linked_session
 
 PENDING_SETTLED = ('你此前请求的听音里有「待听」的窗，终审前已用同一模型补听（结果见上面最新的 listen_result）。'
                    '按补听结果核对这些窗涉及的句，必要时修订，再给出 final；补听仍是「听音缺失」的，按全片上下文定字。')
@@ -118,7 +118,7 @@ def listen(agent, req, slug, blocks, audits):
     recorded until everything is heard, so a pass suspended for a rate limit leaves only the dispatches behind."""
     model = M38 if slug == '38m' else ARGON
     rule = rules('listen_obs')
-    clip, prompt = listen_obs.clip_audio_sha256(agent.ctx), listen_obs.prompt_sha256()
+    clip, prompt = listen_obs.clip_audio_sha256(agent.ctx), listen_obs.prompt_sha256(linked=linked_session(agent.ctx.session))
     ignored = [k for k in ('start', 'end', 'core') if k in req]       # what the ask hears follows from the cues alone
 
     def sample(block, n):

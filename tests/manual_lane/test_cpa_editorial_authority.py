@@ -25,6 +25,8 @@ class EditorialCpa(_Cpa):
                            remote_dir=remote_dir)
 
 
+# legacy path: CPA drop/keep rows of the legacy adjudication reaching the ordinary writer
+@pytest.mark.usefixtures("legacy_linked_step3")
 @pytest.mark.parametrize("spoken,state", [("稍后我们聊别的事情", "ADOPT"), ("谢谢谢谢", "FIT_CONTEXT"), ("好", "ADOPT")])
 def test_editorial_nomination_and_cpa_drop_reach_the_normal_writer(tmp_path, monkeypatch, spoken, state):
     text = srt(3, step=2.0).replace("句子2", spoken)
@@ -72,6 +74,8 @@ def test_low_confidence_drop_without_meaning_judgment_remains_held():
     assert dp.is_hold(dp.decide(row, "尚未判断是否重要的内容", maintained=False))
 
 
+# legacy path: CPA drop/keep rows of the legacy adjudication reaching the ordinary writer
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_low_confidence_drop_remains_visible_to_the_ordinary_hold(tmp_path, monkeypatch):
     spoken = "不能确定是否有关的重要信息"
     text = srt(3, step=2.0).replace("句子2", spoken)
@@ -87,6 +91,8 @@ def test_low_confidence_drop_remains_visible_to_the_ordinary_hold(tmp_path, monk
     assert any("定不下且影响意思 1 句" in line and "d002" in line for line in outcome.process)
 
 
+# legacy path: CPA drop/keep rows of the legacy adjudication reaching the ordinary writer
+@pytest.mark.usefixtures("legacy_linked_step3")
 def test_non_drop_keeps_text_and_illegal_state_remains_failure(tmp_path, monkeypatch):
     spoken = "保持原句的完整意思"
     text = srt(3, step=2.0).replace("句子2", spoken)

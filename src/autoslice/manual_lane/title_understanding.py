@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, NotRequired, TypedDict, cast
 
 from . import channel, channel_facts, chat_window, parallel, title_authority
 from .graph_context import GraphContext
+from .input_guard import optional_json
 from .clip_init import SelectionNotes, selection_notes
 from .runner import Ctx, StepOutcome
 from .srt_text import _json_from_text
@@ -67,6 +68,8 @@ GRAPH_INTRO = "知识图里的人物、关系和圈内梗义（人物性格、�
 PEERS_INTRO = "同场其他切片作者已发的切片标题（同一场直播；只作看点参考，不是本片内容，事实以本片字幕为准）："
 LEAD, PARTY, BYSTANDER = "主角", "参与", "旁观"     # how the host figures in the main line (the prompts' words)
 ROLES = (LEAD, PARTY, BYSTANDER)
+MUTUAL, SELF_STANDING = "互相解释", "各自成立"       # how the title and the cover words of this clip go together (PAIRINGS)
+PAIRINGS = (MUTUAL, SELF_STANDING)
 NOT_ABOUT_HOST = "NOT_ABOUT_HOST"
 NO_HOST_LINES = "NO_HOST_LINES"     # the same stop when step 4 labelled none of the lines hers
 
@@ -87,6 +90,9 @@ class ReadingBrief(TypedDict):
     landings: list[Landing]
     punchline: str          # the landings as one line (landings_line), for the consumers that take one string
     host_role: str          # one of ROLES
+    pairing: str            # one of PAIRINGS: how the title and the cover words divide the clip between them
+    topic_cues: list[int]   # the subtitle lines that carry the topic or situation half
+    answer_cues: list[int]  # the subtitle lines that carry the answer or punchline half
 
 
 class Referent(TypedDict):
@@ -137,6 +143,10 @@ def layer_of(landing: Mapping[str, object]) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
 
 
+def _cues_ok(value: Any) -> bool:
+    return isinstance(value, list) and bool(value) and all(isinstance(c, int) and not isinstance(c, bool) for c in value)
+
+
 def _landing_ok(value: Any) -> bool:
     return (_filled(value, "quote") and isinstance(value.get("who"), str) and isinstance(value.get("why"), str)
             and isinstance(value.get("cues"), list)
@@ -154,7 +164,12 @@ def reading_problem(value: Any) -> str:
     landings = value.get("landings")
     if not isinstance(landings, list) or not landings or not all(map(_landing_ok, landings)):
         return "landings must be one or more objects with quote, who, cues (integers) and why"
-    return "" if value.get("host_role") in ROLES else f"host_role must be one of {'/'.join(ROLES)}"
+    if value.get("host_role") not in ROLES:
+        return f"host_role must be one of {'/'.join(ROLES)}"
+    if value.get("pairing") not in PAIRINGS:
+        return f"pairing must be one of {'/'.join(PAIRINGS)}"
+    return "" if _cues_ok(value.get("topic_cues")) and _cues_ok(value.get("answer_cues")) \
+        else "topic_cues and answer_cues must each be one or more subtitle numbers (integers)"
 
 
 def _capped(answer: ReadingBrief | Merged) -> list[str]:
@@ -319,7 +334,9 @@ def understand(ctx: Ctx, lines: str, cpa_calls: list[CpaEvent], *, graph: GraphC
         done["conflicts"] = [*(done.get("conflicts") or []), *dropped]
     done["punchline"] = landings_line(done["landings"])
     return {"readings": [{"main_line": r["main_line"], "landings": r["landings"],
-                          "punchline": landings_line(r["landings"]), "host_role": r["host_role"]} for r in readings],
+                          "punchline": landings_line(r["landings"]), "host_role": r["host_role"],
+                          "pairing": r["pairing"], "topic_cues": r["topic_cues"], "answer_cues": r["answer_cues"]}
+                         for r in readings],
             "merged": done, "hook": notes["hook"], "selection": notes}
 
 
@@ -362,7 +379,8 @@ def understand_lean(ctx: Ctx, lines: str, cpa_calls: list[CpaEvent], *, graph: G
     line = landings_line(reading["landings"])
     done = cast(Merged, {**reading, "agree": True, "hook_holds": None, "conflicts": [], "unexplained": [], "punchline": line})
     return {"readings": [{"main_line": reading["main_line"], "landings": reading["landings"], "punchline": line,
-                          "host_role": reading["host_role"]}],
+                          "host_role": reading["host_role"], "pairing": reading["pairing"],
+                          "topic_cues": reading["topic_cues"], "answer_cues": reading["answer_cues"]}],
             "merged": done, "hook": notes["hook"], "selection": notes}
 
 
@@ -398,12 +416,30 @@ def _joined(items: Sequence[str]) -> str:
     return "；".join(items) or "无"
 
 
+def pairing_prompt_line(merged: Mapping[str, Any] | None) -> str:
+    """The one line every prompt that writes or lays out the pair carries (title_pairing.md): the pairing the reading chose and the
+    subtitle lines of its two halves.  A reading that chose none (`merged` None, or no pairing in it: an older state, an imported
+    title) shows `title_authority.UNMARKED_PAIRING`, as the writing judge's template does, and names no halves."""
+    pairing = str((merged or {}).get("pairing") or "").strip()
+    cues = {key: "、".join(map(str, (merged or {}).get(key) or [])) for key in ("topic_cues", "answer_cues")}
+    halves = (f"；话题或情境那一半在字幕第 {cues['topic_cues']} 句，回答或笑点那一半在第 {cues['answer_cues']} 句"
+              if pairing and all(cues.values()) else "")
+    return _render("title_pairing.md", pairing=pairing or title_authority.UNMARKED_PAIRING, halves=halves)
+
+
+def clip_pairing_line(ctx: Ctx) -> str:
+    """`pairing_prompt_line` of what the title chain recorded for this clip (title/candidates.json `understanding.merged`)."""
+    cands = optional_json(ctx.clip_dir / "title/candidates.json", "标题链记录 candidates.json（读片定的题封配合）")
+    merged = (cands.get("understanding") or {}).get("merged") if isinstance(cands, dict) else None
+    return pairing_prompt_line(merged)
+
+
 def mainline_block(found: Understanding, canonical_names: str) -> str:
     """title_mainline.md filled: the block that ends the method text of every title round."""
     merged = found["merged"]
     return _render("title_mainline.md", main_line=merged["main_line"],
                    landings="\n".join(f"  {n}. {landing_text(x)}" for n, x in enumerate(merged["landings"], 1)),
-                   selection=selection_block(found["selection"]),
+                   selection=selection_block(found["selection"]), pairing_line=pairing_prompt_line(merged),
                    who_is_who=_joined([f"{x['term']}＝{x['means']}" for x in merged["who_is_who"]]),
                    side_topics=_joined(merged["side_topics"]),
                    canonical_names=canonical_names).rstrip("\n")
@@ -413,8 +449,14 @@ def _verdict(value: Any, yes: str, no: str) -> str:
     return yes if value is True else no if value is False else "未判定"
 
 
+def pairing_line(merged: ReadingBrief) -> str:
+    """The pairing the reading chose and the lines each half rests on, as PROCESS shows it."""
+    topic, answer = ("、".join(map(str, merged[key])) for key in ("topic_cues", "answer_cues"))
+    return f"题封配合：{merged['pairing']}（话题或情境：第 {topic} 句；回答或笑点：第 {answer} 句）"
+
+
 def process_line(found: Understanding) -> str:
     merged = found["merged"]
     hook = _verdict(merged.get("hook_holds"), "成立", "不成立") if found["hook"].strip() else "无"
     return (f"本片主线：{merged['main_line'].strip()}"
-            f"（两份阅读{_verdict(merged.get('agree'), '一致', '不一致')}；选片理由{hook}）")
+            f"（两份阅读{_verdict(merged.get('agree'), '一致', '不一致')}；选片理由{hook}）；{pairing_line(merged)}")

@@ -16,7 +16,7 @@ from src.autoslice.manual_lane.step6_title import COVER_TEXT_FIXES
 
 NEW_LINES = ["被劝少说点话", "你让我现在说一下嘛"]
 NEW_TITLE = "【李豆沙】她半分钟后真的破防了"
-OLD_LINES = ["破防了", "半分钟"]
+OLD_LINES = ["破防了", "半分钟就崩"]
 OLD_TITLE = "【李豆沙】半分钟后她破防了"
 SHORT_LINES = [NEW_LINES[0], "让我说嘛"]
 SHORTEST_LINES = [NEW_LINES[0], "让我说"]
@@ -43,7 +43,8 @@ class ReviewCoverCpa(ScriptedCpa):
         self.rewrite_prompts = []
         self.rewrite_tries = []
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None, json_object=False):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None, json_object=False,
+            cache_key=None):
         if "和标题一起写的封面文字：" in prompt_text:
             self.rewrite_prompts.append(prompt_text)
             self.rewrite_tries.append(tries)

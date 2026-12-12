@@ -683,7 +683,7 @@ def test_rerun_keeps_reviewer_candidate_when_retitle_evidence_is_already_satisfi
     _asset(tmp_path, monkeypatch, approved=False, retitle_evidence="换个新标题")
     ctx, cpa, _remote = _step6_ctx(tmp_path / "task", [keep_answer("这一段她越讲越心虚了")])
     old = "【李豆沙】她半分钟后真的破防了"
-    _put_title_receipt(ctx, old, "reviewer", cover=["破防了", "半分钟"], evidence="换个新标题")
+    _put_title_receipt(ctx, old, "reviewer", cover=["破防了", "半分钟就崩"], evidence="换个新标题")
     picked = si.pick_title(ctx)
     assert not isinstance(picked, StepOutcome), picked
     assert picked[0] == old and _record(ctx)["chosen"]["prior_accepted"] is True
@@ -726,7 +726,7 @@ def test_rerun_keeps_reviewer_provenance(tmp_path, monkeypatch):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(old + "\n", encoding="utf-8")
     title_acceptance.write(ctx.clip_dir, old, "reviewer", ACCEPTED_JUDGE, reviewer="审核甲", review_reason="更清楚",
-                           cover_lines=["破防了", "半分钟"])
+                           cover_lines=["破防了", "半分钟就崩"])
     result = si.pick_title(ctx)
     assert not isinstance(result, StepOutcome), result
     receipt = title_acceptance.accepted(ctx.clip_dir)
@@ -1071,7 +1071,7 @@ def test_reviewer_rerun_does_not_attribute_a_canonicalized_different_title(tmp_p
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(old + "\n", encoding="utf-8")
     title_acceptance.write(ctx.clip_dir, old, "reviewer", ACCEPTED_JUDGE, reviewer="审核甲", review_reason="更清楚",
-                           cover_lines=["破防了", "半分钟"])
+                           cover_lines=["破防了", "半分钟就崩"])
     monkeypatch.setattr(writing_canon, "settle_title_cover", lambda _ctx, _title, cover, _calls:
                         ("【李豆沙】这一段她越讲越心虚了", cover, "规范化要求"))
     result = si.pick_title(ctx)

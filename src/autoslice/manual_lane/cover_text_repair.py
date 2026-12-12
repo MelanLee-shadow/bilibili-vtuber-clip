@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from . import cover_layout_feedback, cover_spoiler, judge_reuse, title_authority, writing_canon
+from . import cover_layout_feedback, cover_spoiler, judge_reuse, title_authority, title_understanding, writing_canon
 from .runner import Ctx, StepOutcome
 from .state import CpaEvent
 from .step_io import _fail, _render, ask_json
@@ -31,7 +31,8 @@ def accepted_cover_text(ctx: Ctx, names: Sequence[str], title: str, cover_lines:
         before = list(cover_lines)
         rules, _source = title_authority.cover_text_rules()
         found += [x for x in why if x not in found]
-        caps = {"first_max": str(cover_line_limits()[0]), "punch_max": str(cover_line_limits()[1])}
+        caps = {"first_max": str(cover_line_limits()[0]), "punch_max": str(cover_line_limits()[1]),
+                "pairing_line": title_understanding.clip_pairing_line(ctx)}
         intent = getattr(ctx, "_cover_layout_intent", None)
         template = cover_layout_feedback.current(intent) if intent else None
         target = template

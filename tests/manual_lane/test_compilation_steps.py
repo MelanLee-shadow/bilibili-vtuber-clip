@@ -178,12 +178,14 @@ def test_step6_passes_compilation_facts_to_both_prompts_and_preserves_ordinary_b
         prompt_dir = Path(step6_title.__file__).resolve().parents[3] / "assets/manual_lane/prompts"
         old_title = (prompt_dir / "title.md").read_text().replace("{compilation_context}", "")
         old_cover = (prompt_dir / "cover_brief.md").read_text().replace("{compilation_context}", "")
-        # title.md changed on purpose twice: by the exaggeration boundary (6e0669e1f) the candidate gets an `exaggeration_support`
+        # title.md changed on purpose four times: first by the exaggeration boundary (6e0669e1f) the candidate gets an `exaggeration_support`
         # field (its bullet and its slot in the JSON example; c973059d1302ea30dc15d50f06bafaef592d2b8fb35faa5889b02781ebc9e39a), and
         # by the owner's /11 rulings (titles may exaggerate actions) the field's bullet and its JSON slot also name a
-        # dramatised motive for an immediate mishap (dd5c543afe2ae4491fa427fea969749eced57cc92639d53bd75ee703db4d6809).  Only those
-        # two lines differ; the compilation-free bytes of the rest are what this pin holds.
-        assert hashlib.sha256(old_title.encode()).hexdigest() == "df95cd5d76111cadc18d6bfaf1b45538093937671d7e817bffa18eb148489f48"
+        # dramatised motive for an immediate mishap (dd5c543afe2ae4491fa427fea969749eced57cc92639d53bd75ee703db4d6809), and
+        # by the title/cover pair design  the writer states the division of the pair (`pair`, its paragraph and its slot in the
+        # JSON example), and by the reviewed pair wording  the second cover line is the cover's big-text line, not a punch line.
+        # Only those lines differ; the compilation-free bytes of the rest are what this pin holds.
+        assert hashlib.sha256(old_title.encode()).hexdigest() == "75dfc438b2907425899f6f02aec4fb05903340fa3bd74a538f17ca66585298a3"
         assert hashlib.sha256(old_cover.encode()).hexdigest() == "3415dd38c1d69470494ad8cd01965c4f2b2432035f3ae392ec56ea96715b9358"
         old_title, old_cover = channel.fill(old_title), channel.fill(old_cover)     # the channel's names come from the profile
         track, lines, _ = step6_title.title_inputs(ctx, names)
