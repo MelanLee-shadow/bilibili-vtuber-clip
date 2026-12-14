@@ -26,6 +26,7 @@ def _load_remote(name: str, monkeypatch: pytest.MonkeyPatch):
 def test_survey_screen_ocr_detects_zones_and_deduplicates_scrolling_chat_and_sc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     survey = _load_remote("survey_screen_ocr", monkeypatch)
     monkeypatch.setattr(survey.ocr_frames, "ocr_available", lambda: True)
+    monkeypatch.setattr(survey, "_vision_configured", lambda: ("", "", False))
     monkeypatch.setattr(survey.pick_frame, "extract", lambda _cut, _t, path: Path(path).write_bytes(b"jpg"))
 
     def fake_read_batch(tier, frames, roi=None):
@@ -158,3 +159,92 @@ def test_look_at_frames_answers_multi_box_chat_sc_and_ui_queries_via_local_ocr_z
     doc = json.loads(out_path.read_text(encoding="utf-8"))
     assert doc["ocr_frames"] == 1 and doc["vision_frames"] == 0
     assert "芝麻酱万岁" in doc["frames"][0]["answer"] and "200个舰长" in doc["frames"][0]["answer"]
+
+
+def test_real_obs_chat_styles_stacked_bubble_and_timestamp_headers_and_static_noise(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    survey = _load_remote("survey_screen_ocr", monkeypatch)
+    monkeypatch.setattr(survey.ocr_frames, "ocr_available", lambda: True)
+    monkeypatch.setattr(survey.pick_frame, "extract", lambda _cut, _t, path: Path(path).write_bytes(b"jpg"))
+    monkeypatch.setattr(survey, "_vision_configured", lambda: ("", "", False))
+
+    def lidousha_batch(_tier, frames, roi=None):
+        rows = []
+        for idx, f in enumerate(frames):
+            boxes = [
+                {"box": [0.02, 0.02, 0.31, 0.07], "text": "本月舰礼：熊猫锅+舰限电台音声", "score": 0.96},
+                {"box": [0.02, 0.25, 0.18, 0.29], "text": "竹风菌 23:40", "score": 0.95},
+                {"box": [0.02, 0.30, 0.32, 0.36], "text": "上学的时候班上有同学风油精兑水喝", "score": 0.96},
+                {"box": [0.02, 0.40, 0.22, 0.44], "text": "有无人开团 23:41", "score": 0.94},
+                {"box": [0.02, 0.45, 0.28, 0.50], "text": f"藿香正气水呢第{idx % 3}句", "score": 0.95},
+                {"box": [0.92, 0.85, 0.98, 0.95], "text": str(100 + idx), "score": 0.92},
+            ]
+            rows.append({"id": f["id"], "t": float(f["t"]), "boxes": boxes})
+        return {"engine": {"model": "small"}, "frames": rows}
+
+    monkeypatch.setattr(survey.ocr_frames, "read_batch", lidousha_batch)
+    lf1, lnf1 = tmp_path / "l1.json", tmp_path / "ln1.json"
+    assert survey.main(["survey_screen_ocr.py", "cut.mp4", str(tmp_path / "f1"), str(lf1), str(lnf1), "15.0"]) == 0
+    z1 = json.loads(lf1.read_text(encoding="utf-8"))["zones"]
+    r1 = json.loads(lnf1.read_text(encoding="utf-8"))
+    assert z1["lyrics_roi"] is None
+    assert z1["chat_style"] == "header_time_body"
+    assert not any(r["text"] in {"40", "41"} or "熊猫锅" in r["text"] for r in r1), r1
+    assert any(r.get("sender") == "竹风菌" and "风油精" in r["text"] for r in r1), r1
+
+    def bubble_batch(_tier, frames, roi=None):
+        rows = []
+        for idx, f in enumerate(frames):
+            boxes = [
+                {"box": [0.72, 0.02, 0.80, 0.06], "text": "Wed", "score": 0.95},
+                {"box": [0.81, 0.02, 0.90, 0.06], "text": "12/09", "score": 0.95},
+                {"box": [0.68, 0.20, 0.80, 0.23], "text": "+Hopetul0728+", "score": 0.93},
+                {"box": [0.68, 0.24, 0.96, 0.29], "text": "两年半的发育速度没有这一个月快", "score": 0.96},
+                {"box": [0.68, 0.35, 0.78, 0.38], "text": "+自由高松灯+", "score": 0.94},
+                {"box": [0.68, 0.39, 0.88, 0.44], "text": f"大大方方虚度{idx % 2}", "score": 0.95},
+            ]
+            rows.append({"id": f["id"], "t": float(f["t"]), "boxes": boxes})
+        return {"engine": {"model": "small"}, "frames": rows}
+
+    monkeypatch.setattr(survey.ocr_frames, "read_batch", bubble_batch)
+    lf2, lnf2 = tmp_path / "l2.json", tmp_path / "ln2.json"
+    assert survey.main(["survey_screen_ocr.py", "cut.mp4", str(tmp_path / "f2"), str(lf2), str(lnf2), "12.0"]) == 0
+    r2 = json.loads(lnf2.read_text(encoding="utf-8"))
+    texts2 = [r["text"] for r in r2]
+    assert "Wed" not in texts2 and "12/09" not in texts2
+    assert "+Hopetul0728+" not in texts2 and "Hopetul0728" not in texts2
+    assert any(r.get("sender") == "Hopetul0728" and "两年半" in r["text"] for r in r2), r2
+
+
+def test_one_call_vision_layout_survey_and_layout_only_mode_with_known_xml(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from PIL import Image
+    survey = _load_remote("survey_screen_ocr", monkeypatch)
+    monkeypatch.setattr(survey.ocr_frames, "ocr_available", lambda: True)
+    monkeypatch.setattr(survey.pick_frame, "extract", lambda _cut, _t, path: Image.new("RGB", (320, 180), "navy").save(path))
+    monkeypatch.setattr(survey, "_vision_configured", lambda: ("mock-cpa", "mock-key", True))
+    vision_calls = []
+
+    def fake_ask(_base, _key, sheet_b64, _prompt, *, max_tokens, kind, t):
+        vision_calls.append((kind, len(sheet_b64)))
+        survey.pick_frame.CALLS.append({"kind": kind, "t": t, "model": "gpt-6.2-sol", "rc": 0})
+        return json.dumps({
+            "chat_roi": [0.66, 0.08, 0.99, 0.88],
+            "chat_style": "stacked_bubble",
+            "chat_has_timestamp": False,
+            "sc_roi": None,
+            "bgm_widget": {"present": True, "lyrics_roi": [0.05, 0.84, 0.42, 0.94], "title_roi": [0.05, 0.78, 0.35, 0.83], "song_title": "还是会寂寞", "artist": "陈绮贞"},
+            "video_player": {"playing": False, "video_box": None, "subtitle_roi": None, "has_burned_subtitles": False, "subtitle_language": "无"},
+            "ignore_rois": [[0.70, 0.0, 0.95, 0.07]],
+        }, ensure_ascii=False)
+
+    monkeypatch.setattr(survey.pick_frame, "ask", fake_ask)
+    monkeypatch.setattr(survey.ocr_frames, "read_batch", lambda tier, frames, roi=None: {"frames": [{"id": f["id"], "t": f["t"], "boxes": []} for f in frames]})
+
+    known = tmp_path / "known.json"
+    known.write_text(json.dumps([{"t_s": 2.0, "text": "已知弹幕"}], ensure_ascii=False), encoding="utf-8")
+    lf, lnf = tmp_path / "layout.json", tmp_path / "lines.json"
+    assert survey.main(["survey_screen_ocr.py", "cut.mp4", str(tmp_path / "fr"), str(lf), str(lnf), "20.0", "--layout-only", "--known-chat", str(known)]) == 0
+    assert len(vision_calls) == 1 and vision_calls[0][0] == "layout_survey"
+    doc = json.loads(lf.read_text(encoding="utf-8"))
+    assert doc["layout_only"] is True and doc["zones"]["layout_source"] == "vision"
+    assert doc["zones"]["bgm_widget"]["song_title"] == "还是会寂寞"
+    assert json.loads(lnf.read_text(encoding="utf-8")) == []

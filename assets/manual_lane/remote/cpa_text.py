@@ -26,6 +26,7 @@ budget_attempts excludes only definite, text-free quota refusals.  FILTER_STREAK
 (content_filter or empty) end the tries early and write `filtered_streak`: the caller asks the fallback model instead.
 """
 import argparse
+import base64
 import contextlib
 import fcntl
 import hashlib
@@ -85,10 +86,18 @@ busy_window = _busy_window_module()
 
 
 def build_body(prompt, model="gpt-6.2-sol", effort="medium", max_tokens=16000, stream=True, cache_key=None,
-               response_format=None):
-    """`response_format` is the Responses `text.format` object, given by the caller as it is (structured_output.openai_format
-    decides it: this script runs alone on the media host and cannot import it); None leaves the body as it was."""
-    body = {"model": model, "input": prompt, "reasoning": {"effort": effort}, "max_output_tokens": max_tokens}
+               response_format=None, images=()):
+    """`response_format` is the Responses `text.format` object; `images` is an optional sequence of `(label, b64_jpeg)`."""
+    if images:
+        content = [{"type": "input_text", "text": prompt}]
+        for label, b64 in images:
+            if label:
+                content.append({"type": "input_text", "text": f"[附图：{label}]"})
+            content.append({"type": "input_image", "image_url": "data:image/jpeg;base64," + b64})
+        input_val = [{"role": "user", "content": content}]
+    else:
+        input_val = prompt
+    body = {"model": model, "input": input_val, "reasoning": {"effort": effort}, "max_output_tokens": max_tokens}
     if response_format:
         body["text"] = {"format": response_format}
     if cache_key and model.startswith("gpt-"):
@@ -358,6 +367,7 @@ def main(argv=None):
     ap.add_argument("--logical-id")
     ap.add_argument("--source", help="JSON: where this request came from (task, call, cid); relayed into the records, never read")
     ap.add_argument("--route-salt", help="record route_tag (salted hash of the answering account) and the reported model")
+    ap.add_argument("--images-json", help="optional JSON file of [{label, path, sha256}] multimodal image attachments")
     a = ap.parse_args(argv)
     if a.route_salt == "":
         raise SystemExit("--route-salt must not be empty")
@@ -370,7 +380,12 @@ def main(argv=None):
     if a.response_format is not None and not (isinstance(a.response_format, dict) and a.response_format.get("type")):
         raise SystemExit("--response-format must be a JSON object with a type")
     prompt = Path(a.prompt_file).read_text(encoding="utf-8")
-    payload = build_body(prompt, a.model, a.effort, a.max_tokens, a.stream, a.cache_key, a.response_format)
+    loaded_images = []
+    if a.images_json:
+        for item in json.loads(Path(a.images_json).read_text(encoding="utf-8")):
+            b64 = base64.b64encode(Path(item["path"]).read_bytes()).decode("ascii")
+            loaded_images.append((str(item.get("label") or ""), b64))
+    payload = build_body(prompt, a.model, a.effort, a.max_tokens, a.stream, a.cache_key, a.response_format, images=loaded_images)
     body = json.dumps(payload).encode()
     request_key = a.logical_id
     if not request_key:

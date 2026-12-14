@@ -361,7 +361,9 @@ class _Agent:
         prompt = self.base_prompt + '\n此前代理和工具轨迹：\n' + prelisten_dispatch.prompt_events(self.trace['events'])
         self.trace['text_calls'] += 1
         self.event('cpa_dispatch', call_id=call_id)
-        call = _ask_cpa(self.ctx, call_id, prompt, purpose='subtitle-agent', cache_key=f'vtuber-s3-{self.identity[:24]}')
+        imgs = agent_frame.images_of(self.trace['events'])
+        call = _ask_cpa(self.ctx, call_id, prompt, purpose='subtitle-agent', cache_key=f'vtuber-s3-{self.identity[:24]}',
+                        **({'images': imgs} if imgs else {}))
         self.calls.append(call)
         self.trace['text_calls'] += call['requests'] - 1     # the cap counts every request actually made
         rejected = call.get('rejected_answers', [])
@@ -505,16 +507,7 @@ class _Agent:
         return gaps_with_speech(sorted(shown, key=lambda c: (c['start_s'], c['end_s'])), list(self.bcut))
 
     def _layout(self, answers):
-        """final.srt's lines as finish writes them, before the visual shape: (lines, join_lone_chars' rows, whether the
-        release shape was refused).  Without `parts` the rows' own lines (decided_cues).  With `parts` the times are
-        the agent's either way, the ones `unsubtitled` checked: a line that took in a neighbour's words covers that
-        neighbour's time, also where its words no longer resemble what the recogniser wrote there (foreign speech
-        restored from a mishearing), which merged_timing cannot see.  A sentence of the agent's that is one lone
-        character (the release check's verdict) goes the way it goes in every writer, normalize.join_lone_chars (U138):
-        into the touching sentence beside it, else not subtitled (subs/lone_dropped.json) - never joined across a
-        silence.  The release shape is refused when it would change or lose any other of CPA's words (a character its
-        cut leaves alone inside a longer sentence), or cannot lay out a line it joined: every sentence then stays one
-        line, uncut, and only the sentences that are one lone character take U138."""
+        """final.srt lines before visual wrap: (lines, join_lone_chars rows, whether release shape was refused)."""
         _rows, final, partitioned = self.partition(answers)
         solo, turns = not linked_session(self.ctx.session), playbook_turns.splitter(self.ctx, self.bcut, self.jianying)   # a line never joins two voices (playbook_turns)
         if partitioned is None:

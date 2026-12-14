@@ -161,6 +161,10 @@ def _request(ctx: Ctx, mode: str, requests: Sequence[FrameRequest], question: st
         rows = json.loads(lines.read_bytes()) if lines.is_file() else []
         if rows or mode == "cue":
             request["danmaku"] = [{"t_s": r["t_s"], "text": r["text"]} for r in rows if isinstance(r.get("text"), str)]
+    if mode in {"screen", "cue"}:
+        from . import screen_danmaku_ocr
+        if (zones := screen_danmaku_ocr.load_zones(ctx.clip_dir)) is not None:
+            request["screen_layout"] = zones
     return request
 
 
@@ -180,7 +184,8 @@ def read_frames(ctx: Ctx, mode: str, requests: Sequence[FrameRequest], *, script
     clip = ctx.state.data["clip"]
     cut = [clip.get(k) for k in ("source_dir", "source_name", "start_ms", "end_ms")]
     pins = (REMOTE_TOOLS / "requirements-ocr.txt").read_text(encoding="utf-8")
-    stamp = hashlib.sha256(json.dumps(["ocr-v1", ctx.remote_dir, cut, request, models, pins,
+    ver = "ocr-v2-self" if purpose == "subtitle-frame" else "ocr-v1"
+    stamp = hashlib.sha256(json.dumps([ver, ctx.remote_dir, cut, request, models, pins,
                                        [p.read_text(encoding="utf-8") for p in tools]],
                                       ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
     reading_local = _local(ctx, f"speaker/{mode}-readings.json")
@@ -206,7 +211,8 @@ def read_frames(ctx: Ctx, mode: str, requests: Sequence[FrameRequest], *, script
     ctx.adapters.remote.put(frames_local, f"{rd}/speaker/{mode}-frames.json")
     from .step3_materials import hybrid_vision_command
 
-    run = (root_script(hybrid_vision_command(remote_python(f"{rd}/speaker/{script.name} {rd}/cut/cut.mp4 "
+    self_env = "export MANUAL_LANE_AGENT_SELF_VISION=1; " if purpose == "subtitle-frame" else ""
+    run = (root_script(self_env + hybrid_vision_command(remote_python(f"{rd}/speaker/{script.name} {rd}/cut/cut.mp4 "
                                      f"{rd}/speaker/{mode}-frames {rd}/speaker/{mode}-frames.json {out_remote}"), rd),
                        env=["cpa"], owned=f"{rd}/speaker/{mode}-frames {out_remote} {out_remote}.rows.jsonl",
                        recursive=True))

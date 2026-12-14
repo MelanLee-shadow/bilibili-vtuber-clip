@@ -52,6 +52,25 @@ def text() -> dict[str, Any]:
     return doc
 
 
+MIN_CAUSAL_DELAY_S = 0.8
+DEFAULT_READ_ALOUD_DELAY_S = 2.0
+
+
+def read_aloud_min_delay_s() -> float:
+    """Per-channel sender-clock causal delay X (seconds) for native `.xml` danmaku; physical lower bound 0.8 s."""
+    raw = os.environ.get("MANUAL_LANE_READ_ALOUD_MIN_DELAY_S", "").strip()
+    if raw:
+        try:
+            return max(MIN_CAUSAL_DELAY_S, float(raw))
+        except ValueError:
+            pass
+    val = text().get("read_aloud_min_delay_s", DEFAULT_READ_ALOUD_DELAY_S)
+    try:
+        return max(MIN_CAUSAL_DELAY_S, float(val))
+    except (TypeError, ValueError):
+        return DEFAULT_READ_ALOUD_DELAY_S
+
+
 def heavy_curse() -> dict[str, Any]:
     """The channel's heavy-curse data (curse_rule.py): {"words": [{"word", "pattern"}], "softened": [{"curse", "forms"}]}.  A
     channel that lists none has nothing for the rule to match (the key is optional)."""

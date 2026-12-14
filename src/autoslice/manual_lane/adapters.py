@@ -649,7 +649,7 @@ class SshCpaJudge:
     def ask(self, *, call_id: str, prompt_text: str, model: str = CPA_JUDGE_MODEL,
             effort: str = CPA_JUDGE_EFFORT, remote_dir: str, tries: int = CPA_TEXT_TRIES,
             max_output_tokens: int | None = None, cache_key: str | None = None, json_object: bool = False,
-            source: Mapping[str, str] | None = None) -> CpaResult:
+            source: Mapping[str, str] | None = None, images: Sequence[Mapping[str, str]] | None = None) -> CpaResult:
         """`json_object`: the answer is one JSON object, so the request asks for the provider's JSON mode (the format is
         response_format.JSON_OBJECT, the one structured_output.openai_format sends on every other CPA transport).  It reaches the CPA client only; Antigravity
         (agy_cli.py) has no format constraint on this route and the caller's own reading and re-asking cover it.
@@ -673,6 +673,13 @@ class SshCpaJudge:
             raise ValueError("JSON_MODE_NEEDS_THE_WORD_JSON_IN_THE_PROMPT")   # the provider refuses json_object without it
         if response_format:
             identity.append(f"response_format={json.dumps(response_format, sort_keys=True)}")
+        images_arg, images_heredoc = "", ""
+        if images:
+            img_rows = [{"label": str(i.get("label") or ""), "path": str(i["remote_path"]), "sha256": str(i.get("sha256") or "")} for i in images]
+            identity.append(f"images={[r['sha256'] for r in img_rows]}")
+            images_path = f"{cdir}/{call_id}.images.json"
+            images_arg = f" --images-json {shlex.quote(images_path)}"
+            images_heredoc = f"cat > {shlex.quote(images_path)} <<'MANUAL_LANE_IMAGES_EOF'\n{json.dumps(img_rows, ensure_ascii=False)}\nMANUAL_LANE_IMAGES_EOF\n"
         request_id = hashlib.sha256(json.dumps(identity,
                                                ensure_ascii=False).encode()).hexdigest()
         token_arg = f" --max-tokens {shlex.quote(str(max_output_tokens))}" if max_output_tokens is not None else ""
@@ -687,14 +694,14 @@ class SshCpaJudge:
         self.remote.put(BUSY_WINDOW_SCRIPT, f"{cdir}/{call_id}/cpa_busy_window.py")
         cpa_cmd = (f"{REMOTE_SYSTEM_PY} -B {shlex.quote(client_path)} {shlex.quote(prompt_path)} "
                    f"{shlex.quote(out_path)} --model {shlex.quote(model)} --effort {shlex.quote(effort)} "
-                   f"--tries {tries}{token_arg}{cache_arg}{format_arg} --stream --route-salt {shlex.quote(PurePosixPath(remote_dir).name)} --journal-dir {shlex.quote(journal_dir)} --logical-id {request_id}{source_arg}")
+                   f"--tries {tries}{token_arg}{cache_arg}{format_arg}{images_arg} --stream --route-salt {shlex.quote(PurePosixPath(remote_dir).name)} --journal-dir {shlex.quote(journal_dir)} --logical-id {request_id}{source_arg}")
         cpa_step = root_script(cpa_cmd.replace("'", "'\\''"), env=["cpa"], owned=shlex.quote(out_path))
         agy_cmd = None
         if _supports_agy_cli(model, effort):
             self.remote.put(AGY_CLI_SCRIPT, agy_client_path)
             agy_cmd = (f"MANUAL_LANE_AGY_FIRST=1 {REMOTE_SYSTEM_PY} -B {shlex.quote(agy_client_path)} text "
                        f"{shlex.quote(prompt_path)} {shlex.quote(out_path)} --model {shlex.quote(model)} "
-                       f"--effort {shlex.quote(effort)}{token_arg} --journal-dir {shlex.quote(journal_dir)} "
+                       f"--effort {shlex.quote(effort)}{token_arg}{images_arg} --journal-dir {shlex.quote(journal_dir)} "
                        f"--logical-id {request_id}{source_arg}")
         dispatch_block = pfc.agy_then_cpa_shell(agy_cmd, cpa_step)      # Antigravity first, CPA only when it fails: one definition
         body = (
@@ -703,7 +710,7 @@ class SshCpaJudge:
             f"if [ -f {shlex.quote(prompt_path)} ]; then psha=$(sha256sum {shlex.quote(prompt_path)} | cut -d ' ' -f1); "
             f"cp -n {shlex.quote(prompt_path)} {shlex.quote(history_dir)}/{shlex.quote(call_id)}.prompt.$psha.txt; fi\n"
             f"cat > {shlex.quote(prompt_path)} <<'MANUAL_LANE_PROMPT_EOF'\n{_wire_prompt(prompt_text)}MANUAL_LANE_PROMPT_EOF\n"
-            + dispatch_block
+            + images_heredoc + dispatch_block
         )
         t0 = time.time()
         # The client limits idle reads per attempt; do not kill a stream which is still making progress.

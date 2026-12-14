@@ -1,19 +1,31 @@
 #!/usr/bin/env python3
-"""survey_screen_ocr.py CUT.mp4 FRAME_DIR OUT_LAYOUT.json OUT_LINES.json DURATION_S
+"""survey_screen_ocr.py CUT.mp4 FRAME_DIR OUT_LAYOUT.json OUT_LINES.json DURATION_S [--layout-only] [--known-chat KNOWN.json]
 
-Phase 1 (Screen Zone Survey): sample frames across CUT.mp4 with local RapidOCR ("tiny")
-and geometrically locate `chat_roi`, `sc_roi`, and `lyrics_roi`.
-Phase 2 (Screen Danmaku Extraction): crop to `chat_roi` / `sc_roi` at ~1.5 s intervals with
-local RapidOCR ("small"), deduplicate scrolling lines across frames, and write `danmaku/lines.json`
-tagged with `clock="screen", source="screen_ocr"` (streamer-screen visibility time `t_s..end_t_s`).
-Zero LLM calls.
+Upfront screen layout survey & per-zone local RapidOCR extraction:
+1. Layout Survey (runs for BOTH clips with native `.xml` and clips without `.xml`):
+   - Extracts 4 representative frames across `CUT.mp4` into a 2x2 contact sheet (`layout_sheet_2x2.jpg`)
+     and makes AT MOST ONE vision call (`pick_frame.ask`) to identify exact screen regions & chat format:
+     `chat_roi`, `chat_style` (`inline_colon` | `stacked_bubble` | `header_time_body` | `plain_lines` | `none`),
+     `chat_has_timestamp`, `sc_roi`, `bgm_widget` (`present`, `lyrics_roi`, `title_roi`, `song_title`, `artist`),
+     `video_player` (`playing`, `video_box`, `subtitle_roi`, `has_burned_subtitles`, `subtitle_language`),
+     and `ignore_rois` (clocks, dates, static room announcements, host nameplate, corner counters).
+   - Also runs local RapidOCR (`tiny`) on survey frames: cross-verifies `chat_roi` & `ignore_rois` against
+     `--known-chat` (`.xml` danmaku) when available, and provides a zero-LLM geometric fallback when offline.
+2. Per-Zone Local RapidOCR Extraction (when `--layout-only` is NOT passed, i.e. no native `.xml`):
+   - Crops `CUT.mp4` at ~1.5 s intervals strictly to `chat_roi` / `sc_roi` with RapidOCR (`small`),
+     excluding `ignore_rois`, stripping `HH:MM` timestamps, pairing `stacked_bubble` / `header_time_body`
+     sender headers with message bodies, dropping cross-frame static overlays, and writing deduplicated
+     `clock="screen", source="screen_ocr"` rows to `OUT_LINES.json`.
 """
 from __future__ import annotations
 
+import argparse
+import base64
 import json
 import os
 import re
 import sys
+from collections import Counter
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -22,8 +34,42 @@ import ocr_frames
 import pick_frame
 
 SC_HEADER_RE = re.compile(r"(?:CN¥|RMB|￥|¥)\s*\d+(?:\.\d+)?", re.I)
+HEADER_TIME_RE = re.compile(r"^(.{1,20}?)\s+(\d{1,2}[:：.]\d{2}(?:[:：.]\d{2})?)$")
+TRAILING_TIME_RE = re.compile(r"\s+\d{1,2}[:：]\d{2}(?:[:：]\d{2})?$")
 COLON_RE = re.compile(r"^([^:：]{1,16})[:：]\s*(.+)$")
 BADGE_ONLY_RE = re.compile(r"^[\[\]【】()（）0-9Lv.+\-\s]+$", re.I)
+DATE_CLOCK_RE = re.compile(
+    r"^(?:mon|tue|wed|thu|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday"
+    r"|星期[一二三四五六日天]|周[一二三四五六日天]"
+    r"|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|\d{4}[/-]\d{1,2}[/-]\d{1,2}"
+    r"|\d{1,2}[:：]\d{2}(?:[:：]\d{2})?)$",
+    re.I,
+)
+STATIC_BANNER_PREFIX_RE = re.compile(r"^(?:本月舰礼|上舰福利|直播通知|房间公告|粉丝群|歌单|点歌规则|置顶)[:：\s]")
+PLUS_HANDLE_RE = re.compile(r"^\+[^+]{1,20}\+?$|^[+·•✦★☆♡♥]\s*\S.{1,18}$")
+
+LAYOUT_SURVEY_PROMPT = (
+    "这张 2x2 拼图按时间顺序展示了同一条直播切片的 4 个时刻（左上1、右上2、左下3、右下4）。"
+    "请识别这套直播画面的固定版面分区。所有矩形坐标均按**单张画面内部**的归一化比例 [左x0, 上y0, 右x1, 下y1]（0.0~1.0）填写；"
+    "不存在的区域填 null。只输出一个 JSON 对象，格式如下：\n"
+    "{\n"
+    '  "chat_roi": [x0,y0,x1,y1] 或 null（观众实时滚动弹幕聊天栏，不含顶栏日期或静态舰礼公告）,\n'
+    '  "chat_style": "inline_colon"（同行 昵称：正文）| "stacked_bubble"（上一行小字昵称、下一行气泡正文，无冒号）'
+    ' | "header_time_body"（上一行 昵称 HH:MM 时间、下一行正文）| "plain_lines"（纯弹幕无昵称）| "none",\n'
+    '  "chat_has_timestamp": true 或 false（弹幕行是否带 HH:MM 时间戳）,\n'
+    '  "sc_roi": [x0,y0,x1,y1] 或 null（固定醒目留言/SC付费卡片区）,\n'
+    '  "bgm_widget": {"present": true或false, "lyrics_roi": [x0,y0,x1,y1]或null, "title_roi": [x0,y0,x1,y1]或null, '
+    '"song_title": "画面可见歌名或空串", "artist": "歌手或空串"}（仅当画面确有音乐播放器或实时滚动歌词条时 present=true；角落人数/计数角标/时钟绝不算歌词）,\n'
+    '  "video_player": {"playing": true或false, "video_box": [x0,y0,x1,y1]或null, "subtitle_roi": [x0,y0,x1,y1]或null, '
+    '"has_burned_subtitles": true或false, "subtitle_language": "中文|日文|英文|其他|无"}（正在播放的外部视频/动画小窗及其内嵌字幕带）,\n'
+    '  "ignore_rois": [[x0,y0,x1,y1], ...]（必须排除的静态干扰区：时钟、星期日期如 Wed 12/09、静态舰礼公告横幅、主播名牌、角落跳动数字角标）\n'
+    "}"
+)
+
+
+def _rect(val: object) -> list[float] | None:
+    r = ocr_frames.rect(val)
+    return [round(float(v), 3) for v in r] if r else None
 
 
 def _clamp_roi(x0: float, y0: float, x1: float, y1: float, pad_x: float = 0.02, pad_y: float = 0.02) -> list[float]:
@@ -36,25 +82,178 @@ def _union_roi(rois: list[list[float]]) -> list[float]:
     return [min(r[0] for r in rois), min(r[1] for r in rois), max(r[2] for r in rois), max(r[3] for r in rois)]
 
 
-def _inside(box: list[float], roi: list[float] | None) -> bool:
+def _inside(box: list[float], roi: list[float] | None, tol: float = 0.02) -> bool:
     if roi is None:
         return False
     cx, cy = (box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0
-    return roi[0] - 0.02 <= cx <= roi[2] + 0.02 and roi[1] - 0.02 <= cy <= roi[3] + 0.02
+    return roi[0] - tol <= cx <= roi[2] + tol and roi[1] - tol <= cy <= roi[3] + tol
 
 
-def survey_zones(frames_out: list[dict]) -> dict:
+def _in_any(box: list[float], rois: list[list[float]] | None) -> bool:
+    return any(_inside(box, r, tol=0.01) for r in (rois or []) if r)
+
+
+def _is_noise_token(text: str) -> bool:
+    s = " ".join(text.strip().split())
+    if not s or ocr_frames.player_chrome(s) or BADGE_ONLY_RE.fullmatch(s):
+        return True
+    if DATE_CLOCK_RE.fullmatch(s) or STATIC_BANNER_PREFIX_RE.match(s):
+        return True
+    return False
+
+
+def build_contact_sheet(frame_paths: list[str], out_path: Path) -> str:
+    """Stitch up to 4 frames into a 1920x1080 2x2 grid JPEG and return base64."""
+    from PIL import Image, ImageDraw
+
+    cell_w, cell_h = 960, 540
+    canvas = Image.new("RGB", (cell_w * 2, cell_h * 2), (0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
+    for idx, fp in enumerate(frame_paths[:4]):
+        with Image.open(fp) as im:
+            resized = im.convert("RGB").resize((cell_w, cell_h), Image.Resampling.BILINEAR)
+        ox, oy = (idx % 2) * cell_w, (idx // 2) * cell_h
+        canvas.paste(resized, (ox, oy))
+        draw.rectangle([ox, oy, ox + 36, oy + 26], fill="black")
+        draw.text((ox + 8, oy + 5), f"#{idx + 1}", fill="yellow")
+    canvas.save(out_path, format="JPEG", quality=85)
+    return base64.b64encode(out_path.read_bytes()).decode("ascii")
+
+
+def parse_vision_layout(raw_text: str) -> dict | None:
+    m = re.search(r"\{.*\}", raw_text, re.DOTALL)
+    if not m:
+        return None
+    try:
+        doc = json.loads(m.group(0))
+    except ValueError:
+        return None
+    if not isinstance(doc, dict):
+        return None
+    style = str(doc.get("chat_style") or "")
+    if style not in {"inline_colon", "stacked_bubble", "header_time_body", "plain_lines", "none"}:
+        style = "none" if not _rect(doc.get("chat_roi")) else "inline_colon"
+    bgm_raw = doc.get("bgm_widget") if isinstance(doc.get("bgm_widget"), dict) else {}
+    vp_raw = doc.get("video_player") if isinstance(doc.get("video_player"), dict) else {}
+    ignores = [r for r in (_rect(x) for x in (doc.get("ignore_rois") or [])) if r is not None]
+    lyrics_roi = _rect(bgm_raw.get("lyrics_roi")) if bgm_raw.get("present") is True else None
+    return {
+        "chat_roi": _rect(doc.get("chat_roi")),
+        "chat_style": style,
+        "chat_has_timestamp": bool(doc.get("chat_has_timestamp")),
+        "sc_roi": _rect(doc.get("sc_roi")),
+        "lyrics_roi": lyrics_roi,
+        "bgm_widget": {
+            "present": bool(bgm_raw.get("present") and (lyrics_roi or _rect(bgm_raw.get("title_roi")))),
+            "lyrics_roi": lyrics_roi,
+            "title_roi": _rect(bgm_raw.get("title_roi")),
+            "song_title": str(bgm_raw.get("song_title") or "").strip(),
+            "artist": str(bgm_raw.get("artist") or "").strip(),
+        },
+        "video_player": {
+            "playing": bool(vp_raw.get("playing")),
+            "video_box": _rect(vp_raw.get("video_box")),
+            "subtitle_roi": _rect(vp_raw.get("subtitle_roi")),
+            "has_burned_subtitles": bool(vp_raw.get("has_burned_subtitles")),
+            "subtitle_language": str(vp_raw.get("subtitle_language") or "无").strip(),
+        },
+        "ignore_rois": ignores,
+        "layout_source": "vision",
+    }
+
+
+def _vision_configured() -> tuple[str, str, bool]:
+    base = os.environ.get("CPA_BASE_URL", "").rstrip("/")
+    key = os.environ.get("CPA_API_KEY", "")
+    agy_ok = False
+    try:
+        agy = pick_frame._load_agy_cli()
+        agy_ok = bool(pick_frame.pfc.agy_usable(agy, pick_frame.MODEL, "low"))
+    except Exception:
+        agy_ok = False
+    return base, key, bool((base and key) or agy_ok)
+
+
+def _infer_chat_style_from_boxes(items: list[tuple[float, dict]]) -> tuple[str, bool]:
+    texts = [b["text"].strip() for _, b in items if not _is_noise_token(b["text"])]
+    if not texts:
+        return "inline_colon", False
+    header_times = sum(1 for s in texts if HEADER_TIME_RE.match(s))
+    if header_times >= 2:
+        return "header_time_body", True
+    colons = sum(
+        1 for s in texts
+        if (m := COLON_RE.match(s)) and not m.group(2).strip()[:2].isdigit() and not STATIC_BANNER_PREFIX_RE.match(s)
+    )
+    if colons >= max(2, len(texts) // 4):
+        return "inline_colon", False
+    plus_handles = sum(1 for s in texts if PLUS_HANDLE_RE.match(s))
+    if plus_handles >= 2:
+        return "stacked_bubble", False
+    by_frame: dict[float, list[dict]] = {}
+    for t, b in items:
+        if not _is_noise_token(b["text"]):
+            by_frame.setdefault(t, []).append(b)
+    tight_pairs, total_gaps = 0, 0
+    for fboxes in by_frame.values():
+        ordered = sorted(fboxes, key=lambda x: x["box"][1])
+        for up, dn in zip(ordered, ordered[1:], strict=False):
+            gap = dn["box"][1] - up["box"][3]
+            total_gaps += 1
+            up_txt = up["text"].strip()
+            if -0.008 <= gap <= 0.022 and len(up_txt) <= 14 and ":" not in up_txt and "：" not in up_txt:
+                tight_pairs += 1
+    if total_gaps >= 4 and tight_pairs >= max(2, total_gaps // 3):
+        return "stacked_bubble", False
+    return "inline_colon", False
+
+
+def survey_zones(frames_out: list[dict], *, known_chat: list[dict] | None = None, vision_zones: dict | None = None) -> dict:
+    """Combine optional 1-call vision layout with local-OCR geometry & known `.xml` cross-matching."""
+    n_frames = len(frames_out)
+    pos_text_counts: Counter[tuple[int, int, str]] = Counter()
+    pos_boxes: dict[tuple[int, int, str], list[float]] = {}
+    for row in frames_out:
+        seen_in_frame: set[tuple[int, int, str]] = set()
+        for b in row.get("boxes", []):
+            if b.get("score", 0.0) < 0.45 or not b.get("text", "").strip():
+                continue
+            norm = ocr_frames.normalized(b["text"])
+            if not norm:
+                continue
+            key = (round(b["box"][0] * 25), round(b["box"][1] * 25), norm)
+            seen_in_frame.add(key)
+            pos_boxes[key] = b["box"]
+        for key in seen_in_frame:
+            pos_text_counts[key] += 1
+
+    static_ignores: list[list[float]] = []
+    known_norms = {ocr_frames.normalized(r.get("text", "")) for r in (known_chat or []) if len(ocr_frames.normalized(r.get("text", ""))) >= 3}
+    for key, cnt in pos_text_counts.items():
+        bx = pos_boxes[key]
+        # Only auto-ignore isolated top-edge room title / nameplate banners (y1 <= 0.075) without SC markers;
+        # pinned SCs and slow-scrolling chat messages can legitimately stay at the same coordinates across 4 survey frames!
+        if n_frames >= 3 and cnt >= n_frames and bx[3] <= 0.075 and key[2] not in known_norms and "cn" not in key[2]:
+            static_ignores.append(_clamp_roi(*bx, pad_x=0.008, pad_y=0.008))
+
     left_col, right_col, sc_boxes, bottom_band = [], [], [], []
+    xml_matched_boxes: list[list[float]] = []
     for row in frames_out:
         t = float(row["t"])
-        frame_boxes = [
-            b for b in row.get("boxes", [])
-            if b.get("score", 0.0) >= 0.45 and b.get("text", "").strip() and not ocr_frames.player_chrome(b["text"])
-        ]
-        for b in frame_boxes:
+        for b in row.get("boxes", []):
+            if b.get("score", 0.0) < 0.45 or not b.get("text", "").strip():
+                continue
+            txt = b["text"].strip()
+            if _is_noise_token(txt):
+                static_ignores.append(_clamp_roi(*b["box"], pad_x=0.006, pad_y=0.006))
+                continue
+            if _in_any(b["box"], static_ignores):
+                continue
             x0, y0, x1, y1 = b["box"]
             w, h, cx = x1 - x0, y1 - y0, (x0 + x1) / 2.0
-            txt = b["text"].strip()
+            norm = ocr_frames.normalized(txt)
+            if known_norms and len(norm) >= 3 and any(norm == kn or (len(kn) >= 4 and kn in norm) for kn in known_norms):
+                xml_matched_boxes.append(b["box"])
             if SC_HEADER_RE.search(txt) and y0 < 0.72:
                 sc_boxes.append([max(0.0, x0 - 0.02), max(0.0, y0 - 0.04), min(1.0, x1 + 0.22), min(1.0, y1 + 0.22)])
             if w <= 0.48 and h <= 0.09:
@@ -62,7 +261,8 @@ def survey_zones(frames_out: list[dict]) -> dict:
                     left_col.append((t, b))
                 elif cx > 0.54:
                     right_col.append((t, b))
-            if y0 >= 0.62 and h <= 0.09 and ":" not in txt and "：" not in txt:
+            non_digit = [c for c in norm if not c.isdigit()]
+            if y0 >= 0.62 and h <= 0.09 and w >= 0.14 and len(non_digit) >= 4 and ":" not in txt and "：" not in txt:
                 bottom_band.append((t, b))
 
     def pick_chat_col(items: list[tuple[float, dict]]) -> list[float] | None:
@@ -80,25 +280,74 @@ def survey_zones(frames_out: list[dict]) -> dict:
         return None
 
     left_roi, right_roi = pick_chat_col(left_col), pick_chat_col(right_col)
-    chat_roi = (left_roi if len(left_col) >= len(right_col) else right_roi) if (left_roi and right_roi) else (left_roi or right_roi)
+    ocr_chat_roi = (left_roi if len(left_col) >= len(right_col) else right_roi) if (left_roi and right_roi) else (left_roi or right_roi)
+    if len(xml_matched_boxes) >= 2:
+        xml_roi = _clamp_roi(
+            min(b[0] for b in xml_matched_boxes), min(b[1] for b in xml_matched_boxes),
+            max(b[2] for b in xml_matched_boxes), max(b[3] for b in xml_matched_boxes),
+            pad_x=0.04, pad_y=0.06,
+        )
+        ocr_chat_roi = _union_roi([ocr_chat_roi, xml_roi]) if ocr_chat_roi and abs(ocr_chat_roi[0] - xml_roi[0]) < 0.25 else xml_roi
+
+    active_col = left_col if (ocr_chat_roi and ocr_chat_roi[0] < 0.45) else right_col
+    inferred_style, inferred_ts = _infer_chat_style_from_boxes(active_col)
+
+    if vision_zones is not None:
+        merged = dict(vision_zones)
+        if merged.get("chat_roi") is None and ocr_chat_roi is not None and len(xml_matched_boxes) >= 2:
+            merged["chat_roi"] = ocr_chat_roi
+            merged["chat_style"] = inferred_style
+            merged["chat_has_timestamp"] = inferred_ts
+        merged["ignore_rois"] = [*(merged.get("ignore_rois") or []), *static_ignores]
+        return merged
+
     sc_roi = _union_roi(sc_boxes) if sc_boxes else None
-    lyrics_items = [(t, b) for t, b in bottom_band if not _inside(b["box"], chat_roi)]
-    lyrics_texts = {ocr_frames.normalized(b["text"]) for _, b in lyrics_items if len(ocr_frames.normalized(b["text"])) >= 3}
+    lyrics_items = [(t, b) for t, b in bottom_band if not _inside(b["box"], ocr_chat_roi)]
+    lyrics_texts = {ocr_frames.normalized(b["text"]) for _, b in lyrics_items if len(ocr_frames.normalized(b["text"])) >= 4}
     lyrics_roi = (
         _clamp_roi(min(b["box"][0] for _, b in lyrics_items), min(b["box"][1] for _, b in lyrics_items),
                    max(b["box"][2] for _, b in lyrics_items), max(b["box"][3] for _, b in lyrics_items))
         if len(lyrics_items) >= 2 and len(lyrics_texts) >= 2 else None
     )
-    return {"chat_roi": chat_roi, "sc_roi": sc_roi, "lyrics_roi": lyrics_roi}
+    return {
+        "chat_roi": ocr_chat_roi,
+        "chat_style": inferred_style if ocr_chat_roi else "none",
+        "chat_has_timestamp": inferred_ts,
+        "sc_roi": sc_roi,
+        "lyrics_roi": lyrics_roi,
+        "bgm_widget": {"present": lyrics_roi is not None, "lyrics_roi": lyrics_roi, "title_roi": None, "song_title": "", "artist": ""},
+        "video_player": {"playing": False, "video_box": None, "subtitle_roi": None, "has_burned_subtitles": False, "subtitle_language": "无"},
+        "ignore_rois": static_ignores,
+        "layout_source": "local_ocr",
+    }
 
 
-def _parse_chat_line(raw: str) -> tuple[str, str]:
-    text = " ".join(raw.strip().split())
-    if not text or BADGE_ONLY_RE.fullmatch(text):
+def _looks_like_stacked_header(up: dict, dn: dict, gap_above: float) -> bool:
+    up_txt, dn_txt = up["text"].strip(), dn["text"].strip()
+    if not up_txt or not dn_txt or ":" in up_txt or "：" in up_txt:
+        return False
+    dy = dn["box"][1] - up["box"][3]
+    if not (-0.012 <= dy <= 0.032) or abs(dn["box"][0] - up["box"][0]) > 0.09:
+        return False
+    if PLUS_HANDLE_RE.match(up_txt):
+        return True
+    up_h, dn_h = up["box"][3] - up["box"][1], dn["box"][3] - dn["box"][1]
+    if len(up_txt) <= 14 and dy < gap_above * 0.78 and (up_h <= dn_h * 1.15 or any(c.isascii() and c.isalnum() for c in up_txt)):
+        return True
+    return False
+
+
+def _parse_inline_chat_line(raw: str) -> tuple[str, str]:
+    text = TRAILING_TIME_RE.sub("", " ".join(raw.strip().split())).strip()
+    if not text or _is_noise_token(text):
+        return "", ""
+    if HEADER_TIME_RE.match(text):
         return "", ""
     m = COLON_RE.match(text)
     if m:
-        sender, body = m.group(1).strip(), m.group(2).strip()
+        sender, body = TRAILING_TIME_RE.sub("", m.group(1)).strip(), m.group(2).strip()
+        if re.fullmatch(r"\d{2}(?:[:：]\d{2})?", body) and sender[-1:].isdigit():
+            return "", ""
         if sender.lower() not in {"sc", "弹幕", "系统", "提示"} and len(ocr_frames.normalized(body)) >= 1:
             return sender, body
     return "", text
@@ -132,7 +381,8 @@ def deduplicate_observations(observations: list[dict], *, window_s: float = 45.0
             if obs.get("sender") and not matched.get("sender"):
                 matched["sender"] = obs["sender"]
         else:
-            entry = {"t_s": t, "end_t_s": t, "text": obs["text"], "clock": "screen", "source": "screen_ocr", "_norm": norm, "_score": obs.get("score", 0.0)}
+            entry = {"t_s": t, "end_t_s": t, "text": obs["text"], "clock": "screen", "source": "screen_ocr",
+                     "_norm": norm, "_score": obs.get("score", 0.0)}
             if obs.get("sender"):
                 entry["sender"] = obs["sender"]
             if kind:
@@ -146,36 +396,114 @@ def deduplicate_observations(observations: list[dict], *, window_s: float = 45.0
 
 def extract_lines_from_frames(frames_out: list[dict], zones: dict) -> list[dict]:
     chat_roi, sc_roi = zones.get("chat_roi"), zones.get("sc_roi")
+    ignore_rois = zones.get("ignore_rois") or []
+    chat_style = str(zones.get("chat_style") or "inline_colon")
+
+    n_dense = len(frames_out)
+    cell_counts: Counter[tuple[int, int, str]] = Counter()
+    if n_dense >= 6:
+        for row in frames_out:
+            seen_cells = {
+                (round(b["box"][0] * 20), round(b["box"][1] * 20), ocr_frames.normalized(b.get("text", "")))
+                for b in row.get("boxes", []) if b.get("score", 0) >= 0.50 and ocr_frames.normalized(b.get("text", ""))
+            }
+            for c in seen_cells:
+                cell_counts[c] += 1
+    frozen_cells = {c for c, cnt in cell_counts.items() if cnt >= max(6, int(0.90 * n_dense)) and c[1] <= 1}
+
+    known_senders: set[str] = set()
     observations: list[dict] = []
+
     for row in sorted(frames_out, key=lambda r: float(r["t"])):
         t = float(row["t"])
-        boxes = sorted(
-            (b for b in row.get("boxes", []) if b.get("score", 0.0) >= 0.55 and b.get("text", "").strip() and not ocr_frames.player_chrome(b["text"])),
-            key=lambda b: (round(b["box"][1], 2), round(b["box"][0], 2)),
-        )
+        boxes = []
+        for b in row.get("boxes", []):
+            txt = (b.get("text") or "").strip()
+            if b.get("score", 0.0) < 0.55 or not txt or _is_noise_token(txt) or _in_any(b["box"], ignore_rois):
+                continue
+            cell = (round(b["box"][0] * 20), round(b["box"][1] * 20), ocr_frames.normalized(txt))
+            if cell in frozen_cells:
+                continue
+            boxes.append(b)
+        boxes.sort(key=lambda b: (round(b["box"][1], 3), round(b["box"][0], 3)))
+
         i = 0
+        prev_bottom = -1.0
         while i < len(boxes):
             b = boxes[i]
             txt = b["text"].strip()
+            gap_above = (b["box"][1] - prev_bottom) if prev_bottom >= 0 else 1.0
+
             if sc_roi and _inside(b["box"], sc_roi) and SC_HEADER_RE.search(txt):
-                header_clean = SC_HEADER_RE.sub("", txt).strip(" :：-·|")
+                header_clean = TRAILING_TIME_RE.sub("", SC_HEADER_RE.sub("", txt)).strip(" :：-·|")
                 body_parts, j = [], i + 1
                 while j < len(boxes) and _inside(boxes[j]["box"], sc_roi) and not SC_HEADER_RE.search(boxes[j]["text"]):
-                    if boxes[j]["box"][1] - b["box"][3] > 0.16:
+                    if boxes[j]["box"][1] - boxes[j - 1]["box"][3] > 0.08:
                         break
                     body_parts.append(boxes[j]["text"].strip())
                     j += 1
                 if body_parts:
-                    observations.append({"t_s": t, "type": "sc", "sender": header_clean[:24] if header_clean else "", "text": " ".join(body_parts), "score": b["score"]})
+                    observations.append({"t_s": t, "type": "sc", "sender": header_clean[:24], "text": " ".join(body_parts), "score": b["score"]})
+                    prev_bottom = boxes[j - 1]["box"][3]
                     i = j
                     continue
-            if (chat_roi and _inside(b["box"], chat_roi)) or (sc_roi and _inside(b["box"], sc_roi)):
-                if not SC_HEADER_RE.fullmatch(txt):
-                    sender, body = _parse_chat_line(txt)
-                    if body:
-                        observations.append({"t_s": t, "sender": sender, "text": body, "score": b["score"]})
+
+            if not ((chat_roi and _inside(b["box"], chat_roi)) or (sc_roi and _inside(b["box"], sc_roi))):
+                prev_bottom = b["box"][3]
+                i += 1
+                continue
+
+            ht = HEADER_TIME_RE.match(" ".join(txt.split()))
+            if ht:
+                sender = ht.group(1).strip(" :：+·")
+                known_senders.add(ocr_frames.normalized(sender))
+                if i + 1 < len(boxes) and 0 <= boxes[i + 1]["box"][1] - b["box"][3] <= 0.055 and not HEADER_TIME_RE.match(boxes[i + 1]["text"].strip()):
+                    body = boxes[i + 1]["text"].strip()
+                    if not _is_noise_token(body):
+                        observations.append({"t_s": t, "sender": sender, "text": body, "score": boxes[i + 1]["score"]})
+                    prev_bottom = boxes[i + 1]["box"][3]
+                    i += 2
+                    continue
+                prev_bottom = b["box"][3]
+                i += 1
+                continue
+
+            if chat_style == "stacked_bubble":
+                norm_txt = ocr_frames.normalized(txt)
+                if PLUS_HANDLE_RE.match(txt) or norm_txt in known_senders:
+                    sender = txt.strip("+·•✦★☆ ")
+                    known_senders.add(ocr_frames.normalized(sender))
+                    if i + 1 < len(boxes) and -0.012 <= boxes[i + 1]["box"][1] - b["box"][3] <= 0.045 and not PLUS_HANDLE_RE.match(boxes[i + 1]["text"].strip()):
+                        body = boxes[i + 1]["text"].strip()
+                        if not _is_noise_token(body):
+                            observations.append({"t_s": t, "sender": sender, "text": body, "score": boxes[i + 1]["score"]})
+                        prev_bottom = boxes[i + 1]["box"][3]
+                        i += 2
+                        continue
+                    prev_bottom = b["box"][3]
+                    i += 1
+                    continue
+                if i + 1 < len(boxes) and _looks_like_stacked_header(b, boxes[i + 1], gap_above):
+                    sender = txt.strip("+·•✦★☆ ")
+                    known_senders.add(ocr_frames.normalized(sender))
+                    body = boxes[i + 1]["text"].strip()
+                    if not _is_noise_token(body):
+                        observations.append({"t_s": t, "sender": sender, "text": body, "score": boxes[i + 1]["score"]})
+                    prev_bottom = boxes[i + 1]["box"][3]
+                    i += 2
+                    continue
+
+            if not SC_HEADER_RE.fullmatch(txt):
+                sender, body = _parse_inline_chat_line(txt)
+                if body and ocr_frames.normalized(body) not in known_senders:
+                    if sender:
+                        known_senders.add(ocr_frames.normalized(sender))
+                    observations.append({"t_s": t, "sender": sender, "text": body, "score": b["score"]})
+            prev_bottom = b["box"][3]
             i += 1
-    return deduplicate_observations(observations)
+
+    cleaned = [r for r in observations if ocr_frames.normalized(r["text"]) not in known_senders or len(r["text"]) > 16]
+    return deduplicate_observations(cleaned)
 
 
 def _sample_times(duration_s: float, count: int) -> list[float]:
@@ -186,17 +514,39 @@ def _sample_times(duration_s: float, count: int) -> list[float]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 6:
-        raise SystemExit("usage: survey_screen_ocr.py CUT.mp4 FRAME_DIR OUT_LAYOUT.json OUT_LINES.json DURATION_S")
-    cut, frame_dir, out_layout, out_lines, dur_raw = argv[1], Path(argv[2]), Path(argv[3]), Path(argv[4]), float(argv[5])
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cut")
+    ap.add_argument("frame_dir")
+    ap.add_argument("out_layout")
+    ap.add_argument("out_lines")
+    ap.add_argument("duration_s", type=float)
+    ap.add_argument("--layout-only", action="store_true")
+    ap.add_argument("--known-chat", default="")
+    args = ap.parse_args(argv[1:])
+
+    cut, frame_dir = args.cut, Path(args.frame_dir)
+    out_layout, out_lines = Path(args.out_layout), Path(args.out_lines)
+    dur_raw = args.duration_s
     out_layout.parent.mkdir(parents=True, exist_ok=True)
     out_lines.parent.mkdir(parents=True, exist_ok=True)
-    if not ocr_frames.ocr_available():
-        out_layout.write_text(json.dumps({"available": False, "zones": {}}, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    ocr_ok = ocr_frames.ocr_available()
+    base, key, vision_ok = _vision_configured()
+    if not ocr_ok and not vision_ok:
+        out_layout.write_text(json.dumps({"available": False, "zones": {}, "calls": []}, ensure_ascii=False, indent=1), encoding="utf-8")
         out_lines.write_text("[]\n", encoding="utf-8")
         return 0
+
+    known_chat: list[dict] = []
+    if args.known_chat and Path(args.known_chat).is_file():
+        try:
+            known_chat = json.loads(Path(args.known_chat).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            known_chat = []
+
     frame_dir.mkdir(parents=True, exist_ok=True)
     extracted: dict[float, str] = {}
+    pick_frame.CALLS.clear()
 
     def ensure_frames(times: list[float], prefix: str) -> list[dict]:
         reqs = []
@@ -209,18 +559,25 @@ def main(argv: list[str]) -> int:
             reqs.append({"id": f"{prefix}_{idx}", "t": t, "path": extracted[t]})
         return reqs
 
-    survey_n = min(12, max(4, round(dur_raw / 15.0)))
-    survey_reqs = ensure_frames(_sample_times(dur_raw, survey_n), "s")
-    survey_doc = ocr_frames.read_batch("tiny", survey_reqs)
-    if survey_doc is None:
-        out_layout.write_text(json.dumps({"available": False, "zones": {}}, ensure_ascii=False, indent=1), encoding="utf-8")
-        out_lines.write_text("[]\n", encoding="utf-8")
-        return 0
-    zones = survey_zones(survey_doc["frames"])
-    active_rois = [r for r in (zones.get("chat_roi"), zones.get("sc_roi")) if r is not None]
+    grid_reqs = ensure_frames(_sample_times(dur_raw, 4), "g")
+    vision_zones = None
+    if vision_ok:
+        try:
+            sheet_b64 = build_contact_sheet([r["path"] for r in grid_reqs], frame_dir / "layout_sheet_2x2.jpg")
+            raw_ans = pick_frame.ask(base, key, sheet_b64, LAYOUT_SURVEY_PROMPT, max_tokens=700, kind="layout_survey", t=grid_reqs[0]["t"])
+            vision_zones = parse_vision_layout(raw_ans)
+        except Exception:
+            vision_zones = None
+
+    survey_n = 4 if vision_zones is not None else min(10, max(4, round(dur_raw / 15.0)))
+    survey_reqs = grid_reqs if survey_n == 4 else ensure_frames(_sample_times(dur_raw, survey_n), "s")
+    survey_doc = ocr_frames.read_batch("tiny", survey_reqs) if ocr_ok else {"frames": []}
+    zones = survey_zones((survey_doc or {"frames": []})["frames"], known_chat=known_chat, vision_zones=vision_zones)
+
     lines: list[dict] = []
     step_s = max(1.5, round(dur_raw / 160.0, 2))
-    if active_rois:
+    active_rois = [r for r in (zones.get("chat_roi"), zones.get("sc_roi")) if r is not None]
+    if not args.layout_only and ocr_ok and active_rois:
         roi = _union_roi(active_rois)
         dense_times, t = [], 0.2
         while t < max(0.3, dur_raw - 0.1):
@@ -229,7 +586,16 @@ def main(argv: list[str]) -> int:
         dense_doc = ocr_frames.read_batch("small", ensure_frames(dense_times, "d"), roi=roi)
         if dense_doc is not None:
             lines = extract_lines_from_frames(dense_doc["frames"], zones)
-    layout_payload = {"available": True, "survey_frames": len(survey_reqs), "sample_step_s": step_s if active_rois else None, "extracted_lines": len(lines), "zones": zones}
+
+    layout_payload = {
+        "available": True,
+        "layout_only": bool(args.layout_only),
+        "survey_frames": len(survey_reqs),
+        "sample_step_s": (step_s if active_rois and not args.layout_only else None),
+        "extracted_lines": len(lines),
+        "zones": zones,
+        "calls": list(pick_frame.CALLS),
+    }
     out_layout.write_text(json.dumps(layout_payload, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     out_lines.write_text(json.dumps(lines, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return 0

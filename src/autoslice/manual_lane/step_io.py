@@ -63,7 +63,8 @@ def _run_remote(ctx: Ctx, name: str, body: str, timeout: int = 1800) -> RemoteRe
 
 
 def _cpa_cache_path(ctx: Ctx, prompt_text: str, run: int = 0, effort: str = CPA_JUDGE_EFFORT,
-                    model: str = CPA_JUDGE_MODEL, max_output_tokens: int | None = None) -> Path:
+                    model: str = CPA_JUDGE_MODEL, max_output_tokens: int | None = None,
+                    images: Sequence[Mapping[str, str]] | None = None) -> Path:
     """COST-07: the answer is keyed by the complete prompt text, the model and the effort.  An unchanged prompt is never
     sent again; a changed prompt (new candidates, new context, new work lookup) is a new request.  `run` > 0 is one of
     several independent answers an authority asks for to the same prompt (the title judge runs twice): each run is
@@ -73,7 +74,8 @@ def _cpa_cache_path(ctx: Ctx, prompt_text: str, run: int = 0, effort: str = CPA_
     tier.  The key keeps the `[run]` tail only when run > 0, so an entry stored before this task (medium, run 0) still
     matches when the purpose asks for medium."""
     parts = ([model, effort, prompt_text] + ([run] if run else [])
-             + ([f"max_output_tokens={max_output_tokens}"] if max_output_tokens is not None else []))
+             + ([f"max_output_tokens={max_output_tokens}"] if max_output_tokens is not None else [])
+             + ([["images", [str(i.get("sha256") or "") for i in images]]] if images else []))
     key = hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode("utf-8")).hexdigest()
     return ctx.clip_dir.parent.parent / "cache" / "cpa" / f"{key}.json"
 
@@ -285,9 +287,9 @@ def _ask_cpa_model(
     ctx: Ctx, call_id: str, prompt_text: str, *, active_model: str, active_effort: str, run: int,
     max_output_tokens: int | None, accepts: Callable[[Any], str] | None, max_attempts: int,
     transport_tries: int | None, answer_parser: Callable[[str], Any] | None, suffix: str = "", cache_key: str | None = None,
-    json_object: bool = False,
+    json_object: bool = False, images: Sequence[Mapping[str, str]] | None = None,
 ) -> tuple[CpaEvent, Path, float, int]:
-    active_cache = _cpa_cache_path(ctx, prompt_text, run, active_effort, active_model, max_output_tokens)
+    active_cache = _cpa_cache_path(ctx, prompt_text, run, active_effort, active_model, max_output_tokens, images)
     active_rel = f"cpa/{call_id}{suffix}"
     rejected: list[RejectedAnswer] = []
     chosen: CpaEvent | None = None
@@ -304,7 +306,7 @@ def _ask_cpa_model(
     # a question that moved on to the fallback, whose answer there is cached, asks this model nothing (D6, 12-12 1587650: nine
     # refusals for ten requests left one ask, 183 s of an empty answer); one that never moved on still probes it first
     fb = _cpa_fallback_of(active_model, active_effort) if moved_on and not suffix and not active_cache.exists() else None
-    reuse = fb is not None and _cpa_cache_path(ctx, prompt_text, run, fb[1], fb[0], _fb_tokens(max_output_tokens, fb[2])).exists()
+    reuse = fb is not None and _cpa_cache_path(ctx, prompt_text, run, fb[1], fb[0], _fb_tokens(max_output_tokens, fb[2]), images).exists()
     for attempt in range(before + 1, before + max_attempts + 1):
         cached = active_cache.exists()      # an answer already accepted for this question costs no request
         left = 0 if reuse or left_out >= cpa_ledger.LEFT_OUT_STREAK else CPA_TEXT_TRIES - spent_http
@@ -326,6 +328,8 @@ def _ask_cpa_model(
                 extra["source"] = {"cid": str(ctx.state.data["clip"]["cid"])}
             if json_object and _accepts_kwarg(ctx.adapters.cpa.ask, "json_object"):
                 extra["json_object"] = True
+            if images and _accepts_kwarg(ctx.adapters.cpa.ask, "images"):
+                extra["images"] = [dict(i) for i in images]
             answer = cast(CpaEvent, ask_under_slot(ctx.adapters.cpa.ask, call_id=reply_id, prompt_text=prompt_text,
                                                    model=active_model, effort=active_effort,
                                                    remote_dir=ctx.remote_dir, **extra))
@@ -373,7 +377,8 @@ def _ask_cpa_model(
 def _ask_cpa(ctx: Ctx, call_id: str, prompt_text: str, *, run: int = 0, purpose: str | None = None,
              accepts: Callable[[Any], str] | None = None, max_attempts: int = CPA_TEXT_TRIES,
              transport_tries: int | None = None, answer_parser: Callable[[str], Any] | None = None,
-             cache_key: str | None = None, json_object: bool = False) -> CpaEvent:
+             cache_key: str | None = None, json_object: bool = False,
+             images: Sequence[Mapping[str, str]] | None = None) -> CpaEvent:
     """Full record (with response_text) for parsing; _log() strips it before it reaches the state file.
     The prompt and the completion are kept under clip_dir/cpa/ as the record of what CPA was asked and said.
     A successful answer to an identical prompt is read from the cache: no CPA call.
@@ -413,7 +418,7 @@ def _ask_cpa(ctx: Ctx, call_id: str, prompt_text: str, *, run: int = 0, purpose:
         ctx, call_id, prompt_text, active_model=model, active_effort=effort, run=run,
         max_output_tokens=max_output_tokens, accepts=accepts, max_attempts=max_attempts,
         transport_tries=transport_tries, answer_parser=answer_parser, cache_key=cache_key,
-        json_object=json_object,
+        json_object=json_object, images=images,
     )
     tried, first_model, first_reason, notes, own = {model}, model, "", [], (requests, spent)   # own: what the model asked now spent
     while True:

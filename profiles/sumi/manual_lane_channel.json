@@ -23,5 +23,6 @@
   "西瓜龙",
   "生姜龙"
  ],
- "_editor_nicknames": "Nicknames only an editor uses for the host in titles (she does not call herself that). A title clause that carries one and is not in the subtitles is treated as the editor's own tail."
+ "_editor_nicknames": "Nicknames only an editor uses for the host in titles (she does not call herself that). A title clause that carries one and is not in the subtitles is treated as the editor's own tail.",
+ "read_aloud_min_delay_s": 1.5
 }

@@ -146,3 +146,4 @@ export AUTOSLICE_PROFILE=<id>
   重新用绝对路径 `discover`，或把列出的字段改成绝对路径后从第 8 步接着跑。现在建任务时路径都按绝对路径记录。
 
 同仓库的爬虫等工具（`scripts/crawl_*.py`）目前仍按示例频道的资产格式名校验，还没有按频道参数化；切片流水线不依赖它们。
+- `manual_lane_channel.json` 可选配 `read_aloud_min_delay_s`（原生 `.xml` 弹幕发送时刻到主播开口念读的最小因果延迟秒数，下界 `0.8`，默认 `1.5`；画面 OCR 弹幕走实时可见时钟不扣此延迟）。

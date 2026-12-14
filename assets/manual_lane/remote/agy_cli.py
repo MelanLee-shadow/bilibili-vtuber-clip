@@ -793,6 +793,7 @@ def run_text_cli(
     ap.add_argument("--logical-id")
     ap.add_argument("--source", help="JSON: where this request came from (task, call, cid); relayed into the record, never read")
     ap.add_argument("--timeout", type=int, help="seconds; default: what the model and --max-tokens are given (pfc.agy_call_seconds)")
+    ap.add_argument("--images-json", help="optional JSON file of [{label, path, sha256}] multimodal image attachments")
     args = ap.parse_args(argv)
 
     prompt = Path(args.prompt_file).read_text(encoding="utf-8")
@@ -818,16 +819,29 @@ def run_text_cli(
             print(f"{args.out_json}: REUSED terminal answer")
             return 0
 
+    img_specs = json.loads(Path(args.images_json).read_text(encoding="utf-8")) if args.images_json else []
     try:
-        text, receipt = invoke_agy(
-            prompt,
-            model=args.model,
-            effort=args.effort,
-            timeout=args.timeout,
-            output_tokens=args.max_tokens,
-            runner=runner,
-            env=env,
-        )
+        if img_specs:
+            with tempfile.TemporaryDirectory(prefix="agy-text-img-") as img_dir_str:
+                img_dir = Path(img_dir_str)
+                os.chmod(img_dir, 0o755)
+                lines_hdr = []
+                for idx, spec in enumerate(img_specs):
+                    dest = img_dir / f"frame_{idx}.jpg"
+                    _stage_vision_image(Path(spec["path"]), 1280, dest)
+                    lines_hdr.append(f"- Image {idx + 1} ({spec.get('label', '')}): {dest}")
+                mm_prompt = "Use read_file to inspect these attached frame images in exact order, do not call any other tools, then follow the prompt:\n" + "\n".join(lines_hdr) + "\n\n" + prompt
+                text, receipt = invoke_agy(mm_prompt, model=args.model, effort=args.effort, add_dirs=[img_dir], timeout=args.timeout, output_tokens=args.max_tokens, runner=runner, env=env)
+        else:
+            text, receipt = invoke_agy(
+                prompt,
+                model=args.model,
+                effort=args.effort,
+                timeout=args.timeout,
+                output_tokens=args.max_tokens,
+                runner=runner,
+                env=env,
+            )
     except AgyFallbackError as exc:
         print(f"AGY_FALLBACK_TO_CPA: {exc.category} {exc.detail}", file=sys.stderr, flush=True)
         # The reason survives the process: the CPA client that runs next carries it into the answer (cpa_text.py), so the

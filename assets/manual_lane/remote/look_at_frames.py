@@ -1,16 +1,25 @@
 #!/usr/bin/env python3
 """look_at_frames.py CUT.mp4 FRAME_DIR FRAMES.json OUT.json
 
-Answer one subtitle-agent question on up to three frames. Transcription and
-chat/SC/UI reading run directly on local RapidOCR when available (0 Vision LLM calls).
-Visual appearance questions and ambiguous single-caption probes use the vision client.
+1. Unconditionally tries local RapidOCR first whenever available:
+   - Anchored ROI reads, pure text reads, and chat/SC/UI panel reads return directly from local RapidOCR (0 LLM calls).
+2. When local RapidOCR cannot settle the frame (visual appearance / outfit / sticker character / blurry text / no OCR):
+   - In Subtitle-Agent self-vision mode (`MANUAL_LANE_AGENT_SELF_VISION=1` or lane `budget_s` batch), NEVER spawns a
+     separate blind Vision LLM! Instead, stages `{id}.self.jpg` (1280px JPEG) + any auxiliary local-OCR text boxes
+     (`ocr_hint`) so `playbook_step3` attaches the actual frame picture directly into the Subtitle Agent's own
+     multimodal conversation turn!
+   - In standalone script mode (without `budget_s` or `MANUAL_LANE_AGENT_SELF_VISION=0`), keeps standalone `look()`.
 """
+import hashlib
 import json
+import os
 import re
-import unicodedata
+import shutil
 import subprocess
 import sys
+import unicodedata
 import urllib.error
+from pathlib import Path
 
 import frame_batch
 import ocr_frames
@@ -103,8 +112,11 @@ def anchored_readings(frames, spec, lines):
     area = spec["roi"]
     anchors = tuple(_literal(x) for x in spec["anchors"])
     result = ocr_frames.read_batch("small", frames, roi=area)
-    local = {}
+    local, hints = {}, {}
     for row in result["frames"] if result else ():
+        boxes = [b for b in row["boxes"] if b["score"] >= 0.45 and b["text"].strip() and not ocr_frames.player_chrome(b["text"])]
+        if boxes:
+            hints[row["id"]] = " / ".join(f"[{_zone_tag(b['box'])}] {b['text'].strip()}" for b in boxes)
         hits = [b for b in row["boxes"] if any(a in _literal(b["text"]) for a in anchors)]
         if len(hits) != 1:
             continue
@@ -115,23 +127,26 @@ def anchored_readings(frames, spec, lines):
             continue
         local[row["id"]] = {"id": row["id"], "t": row["t"], "ok": True, "seen": True,
                             "answer": hit["text"].strip(), "source": "local_ocr"}
-    return {"local": local, "model": "small" if result is not None else None}
+    return {"local": local, "hints": hints, "model": "small" if result is not None else None}
 
 
 def text_readings(frames, question, lines):
     result = ocr_frames.read_batch("small", frames)
-    local = {}
+    local, hints = {}, {}
     if result is not None:
         area = next((rect for word, rect in REGIONS.items() if word in question), (0, 0, 1, 1))
         all_text = bool(re.search(r"(?:全部|所有)(?:文字|字)|(?:all |on[- ]screen |visible )text", question, re.I))
         for row in result["frames"]:
+            hint_b = [b for b in row["boxes"] if b["score"] >= 0.45 and b["text"].strip() and not ocr_frames.player_chrome(b["text"])]
+            if hint_b:
+                hints[row["id"]] = " / ".join(f"[{_zone_tag(b['box'])}] {b['text'].strip()}" for b in hint_b)
             boxes = [b for b in row["boxes"] if area[0] <= b["box"][0] < b["box"][2] <= area[2]
                      and area[1] <= b["box"][1] < b["box"][3] <= area[3] and b["text"].strip() and
                      not ocr_frames.player_chrome(b["text"]) and not ocr_frames.matches_chat(b["text"], lines, row["t"])]
             if boxes and (all_text or len(boxes) == 1) and min(b["score"] for b in boxes) >= .80:
                 local[row["id"]] = {"id": row["id"], "t": row["t"], "ok": True, "seen": True,
                                     "answer": " ".join(b["text"] for b in boxes), "source": "local_ocr"}
-    return {"local": local, "model": "small" if result is not None else None}
+    return {"local": local, "hints": hints, "model": "small" if result is not None else None}
 
 
 def panel_readings(frames, question, lines):
@@ -140,7 +155,7 @@ def panel_readings(frames, question, lines):
     result = ocr_frames.read_batch("small", frames, roi=roi)
     local = {}
     if result is None:
-        return {"local": local, "model": None}
+        return {"local": local, "hints": {}, "model": None}
     keep_chat = bool(_CHAT_TARGET_RE.search(question))
     for row in result["frames"]:
         boxes = [
@@ -152,7 +167,58 @@ def panel_readings(frames, question, lines):
         formatted = " / ".join(f"[{_zone_tag(b['box'])}] {b['text'].strip()}" for b in boxes)
         local[row["id"]] = {"id": row["id"], "t": row["t"], "ok": True, "seen": bool(boxes),
                             "answer": formatted if boxes else "本地OCR未读到可见文字", "source": "local_ocr"}
-    return {"local": local, "model": "small"}
+    return {"local": local, "hints": {}, "model": "small"}
+
+
+def hint_only_readings(frames):
+    result = ocr_frames.read_batch("small", frames)
+    hints = {}
+    for row in (result or {}).get("frames", ()):
+        boxes = sorted(
+            (b for b in row["boxes"] if b["score"] >= 0.45 and b["text"].strip() and not ocr_frames.player_chrome(b["text"])),
+            key=lambda b: (round(b["box"][1], 2), round(b["box"][0], 2)),
+        )
+        if boxes:
+            hints[row["id"]] = " / ".join(f"[{_zone_tag(b['box'])}] {b['text'].strip()}" for b in boxes)
+    return {"local": {}, "hints": hints, "model": "small" if result is not None else None}
+
+
+def _stage_self_image(src_jpg: Path, dest_jpg: Path) -> str:
+    try:
+        from PIL import Image
+
+        with Image.open(src_jpg) as im:
+            rgb = im.convert("RGB")
+            if rgb.width > 1280:
+                rgb = rgb.resize((1280, round(rgb.height * 1280 / rgb.width)), Image.Resampling.BILINEAR)
+            rgb.save(dest_jpg, format="JPEG", quality=82)
+    except Exception:
+        shutil.copyfile(src_jpg, dest_jpg)
+    return hashlib.sha256(dest_jpg.read_bytes()).hexdigest()
+
+
+def defer_to_agent(cut, frame_dir, item, *, prepared: bool, ocr_hint: str) -> dict:
+    fid = item["id"]
+    row = {"id": fid, "t": item["t"], "ok": False}
+    try:
+        src_jpg = Path(frame_dir) / f"{fid}.jpg"
+        if not prepared or not src_jpg.is_file():
+            pick_frame.extract(cut, item["t"], str(src_jpg))
+        dest_jpg = Path(frame_dir) / f"{fid}.self.jpg"
+        sha = _stage_self_image(src_jpg, dest_jpg)
+    except (subprocess.CalledProcessError, OSError, ValueError) as exc:
+        row["error"] = type(exc).__name__
+        return row
+    return {
+        "id": fid,
+        "t": item["t"],
+        "ok": True,
+        "deferred_to_agent": True,
+        "source": "agent_self_vision",
+        "remote_image": str(dest_jpg.resolve()),
+        "image_sha256": sha,
+        "ocr_hint": ocr_hint,
+    }
 
 
 def look(cut, frame_dir, question, item, prepared=False):
@@ -173,7 +239,11 @@ def look(cut, frame_dir, question, item, prepared=False):
 
 
 def main(argv):
-    cut, frame_dir, doc, out_json = frame_batch.inputs(argv)
+    pick_frame.CALLS.clear()
+    clean_argv = [a for a in argv if a != "--self-vision"]
+    cut, frame_dir, doc, out_json = frame_batch.inputs(clean_argv)
+    env_sv = os.environ.get("MANUAL_LANE_AGENT_SELF_VISION")
+    self_vision = (len(clean_argv) != len(argv)) or (env_sv == "1") or (env_sv != "0" and "budget_s" in doc)
     question = doc["question"]
     plan = None
     frames = doc["frames"]
@@ -182,20 +252,22 @@ def main(argv):
         question = (f"只在全画面归一化坐标 [左,上,右,下] {spec['roi']} 内找含任一字串 {spec['anchors']} 的完整一行字。"
                     "找到唯一一行才逐字抄出，多个或看不清则说无法确定。排除直播弹幕，不猜文字从哪里来。")
         if ocr_frames.ocr_available():
-            plan = frame_batch.prepare_ocr(doc, cut, frame_dir, lambda frames:
-                                           anchored_readings(frames, spec, doc.get("danmaku", [])))
+            plan = frame_batch.prepare_ocr(doc, cut, frame_dir, lambda fs: anchored_readings(fs, spec, doc.get("danmaku", [])))
     elif text_question(question) and ocr_frames.ocr_available():
-        plan = frame_batch.prepare_ocr(doc, cut, frame_dir, lambda frames:
-                                       text_readings(frames, question, doc.get("danmaku", [])))
+        plan = frame_batch.prepare_ocr(doc, cut, frame_dir, lambda fs: text_readings(fs, question, doc.get("danmaku", [])))
     elif ocr_panel_question(question) and ocr_frames.ocr_available():
-        plan = frame_batch.prepare_ocr(doc, cut, frame_dir, lambda frames:
-                                       panel_readings(frames, question, doc.get("danmaku", [])))
+        plan = frame_batch.prepare_ocr(doc, cut, frame_dir, lambda fs: panel_readings(fs, question, doc.get("danmaku", [])))
+    elif self_vision and ocr_frames.ocr_available():
+        plan = frame_batch.prepare_ocr(doc, cut, frame_dir, hint_only_readings)
 
     def read(item):
         if plan is not None:
             for kind in ("failures", "local"):
                 if item["id"] in plan[kind]:
                     return plan[kind][item["id"]]
+        if self_vision:
+            hint = (plan.get("hints") or {}).get(item["id"], "") if plan else ""
+            return defer_to_agent(cut, frame_dir, item, prepared=plan is not None, ocr_hint=hint)
         return look(cut, frame_dir, question, item, prepared=plan is not None)
 
     frame_batch.run(doc, out_json, read, WORKERS, {"question": question, "ocr_model": plan["model"] if plan else None})

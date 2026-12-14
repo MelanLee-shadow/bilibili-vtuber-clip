@@ -30,6 +30,8 @@ PURPOSE = "subtitle-frame"
 MAX_FRAMES = 3
 MAX_QUESTION = 200
 NOTE = "画面读数来自文字识别或视觉模型，也会看错：只是证据。seen 为 false 表示画面上看不出，不算正反证据；与各来源的音对不上就不套。"
+SELF_NOTE = "本地OCR未单独定案，已将该刻画面原图随本轮消息直接发给你自己查看（如有本地OCR预扫文字已一并附上）；请结合语音与上下文亲眼看图判断，看不出就按未知处理，与音对不上不套。"
+MAX_ATTACHED_IMAGES = 6
 
 
 class TextRead(TypedDict):
@@ -117,7 +119,25 @@ def look(ctx: Ctx, req: dict[str, Any], cut_len: float, tag: str, pay: Callable[
     if got.error:       # unknown, not absent; what it cost is still counted (unless both vision routes are unavailable)
         raise_if_vision_unavailable(got.error)
         return {"question": question, "error": f"读取失败，结果未知（不是没有）：{got.error}"[:400], **spent}
-    rendered = [{k: v for k, v in f.items() if k in ("t", "seen", "answer", "error", "source")} for f in got.frames]
+    rendered: list[dict[str, Any]] = []
+    attached: list[dict[str, str]] = []
+    for idx, f in enumerate(got.frames):
+        if f.get("deferred_to_agent") and f.get("remote_image"):
+            rpath = str(f["remote_image"])
+            sha = str(f.get("image_sha256") or "")
+            try:
+                local_copy = ctx.clip_dir / f"subs/frames/{key}_f{idx}.jpg"
+                if not local_copy.is_file():
+                    ctx.adapters.remote.get(rpath, local_copy)
+            except (OSError, RuntimeError, KeyError):
+                pass
+            attached.append({"label": f"t={f['t']}s ({question})", "remote_path": rpath, "sha256": sha})
+            rendered.append({"t": f["t"], "attached_to_agent": True, "source": "agent_self_vision",
+                             **({"ocr_hint": str(f["ocr_hint"])} if f.get("ocr_hint") else {})})
+        else:
+            rendered.append({k: v for k, v in f.items() if k in ("t", "seen", "answer", "error", "source")})
+    if attached:
+        return {"question": question, "frames": rendered, "attached_images": attached, "note": SELF_NOTE, **spent}
     return {"question": question, "frames": rendered, "note": NOTE, **spent}
 
 
@@ -126,3 +146,23 @@ def paid(request: object, result: object) -> list[dict[str, Any]]:
     if not (isinstance(request, dict) and request.get("tool") == TOOL and isinstance(result, dict)):
         return []
     return [r for r in result.get("cpa") or [] if isinstance(r, dict)]
+
+
+def images_of(events: Sequence[Any]) -> list[dict[str, str]]:
+    """Collect deduplicated frame attachments requested so far in a Subtitle Agent trace for multimodal self-vision."""
+    seen: set[tuple[str, str]] = set()
+    found: list[dict[str, str]] = []
+    for e in events:
+        if not isinstance(e, dict) or e.get("event") != "tool_result":
+            continue
+        res = e.get("result")
+        if not isinstance(res, dict):
+            continue
+        for item in res.get("attached_images") or ():
+            if not isinstance(item, dict) or not item.get("remote_path"):
+                continue
+            ident = (str(item["remote_path"]), str(item.get("sha256") or ""))
+            if ident not in seen:
+                seen.add(ident)
+                found.append({"label": str(item.get("label") or ""), "remote_path": ident[0], "sha256": ident[1]})
+    return found[-MAX_ATTACHED_IMAGES:]

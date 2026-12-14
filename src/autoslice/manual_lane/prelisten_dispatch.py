@@ -251,6 +251,8 @@ def prompt_events(events):
         result = e.get('result')
         if _listen_tool_result(e) and any('prelisten' in b for b in result.get('blocks') or [] if isinstance(b, dict)):
             rendered.append({**e, 'result': {**result, 'blocks': [_screened(b) for b in result['blocks']]}})
+        elif e.get('event') == 'tool_result' and isinstance(result, dict) and 'attached_images' in result:
+            rendered.append({**e, 'result': {k: v for k, v in result.items() if k != 'attached_images'}})
         else:
             rendered.append(e)
     return json.dumps(rendered, ensure_ascii=False)

@@ -159,13 +159,43 @@ def _remembered_frame(directory, doc, item, read):
     return row
 
 
+def _excluded_zones(doc):
+    layout = doc.get("screen_layout")
+    if not isinstance(layout, dict):
+        return []
+    rois = []
+    for k in ("chat_roi", "sc_roi"):
+        if r := ocr_frames.rect(layout.get(k)):
+            rois.append(r)
+    for item in layout.get("ignore_rois") or []:
+        if r := ocr_frames.rect(item):
+            rois.append(r)
+    return rois
+
+
+def _filter_frame_boxes(frames, excluded):
+    if not excluded:
+        return frames
+    cleaned = []
+    for row in frames:
+        kept = []
+        for b in row.get("boxes", []):
+            cx, cy = (b["box"][0] + b["box"][2]) / 2.0, (b["box"][1] + b["box"][3]) / 2.0
+            if any(r[0] - 0.01 <= cx <= r[2] + 0.01 and r[1] - 0.01 <= cy <= r[3] + 0.01 for r in excluded):
+                continue
+            kept.append(b)
+        cleaned.append({**row, "boxes": kept})
+    return cleaned
+
+
 def _cue_pass(cut, frame_dir, doc, out_json):
     refs = [r for r in doc.get("screen_frames", []) if r.get("ok") and isinstance(r.get("video_playing"), bool)]
     screen_dir = Path(frame_dir).with_name("screen-frames")
     pictures = {r["id"]: str(path) for r in refs if (path := screen_dir / (r["id"] + ".jpg")).is_file()}
     lines = doc.get("danmaku", [])
+    excluded = _excluded_zones(doc)
     def analyze(frames):
-        plan = spatial_reading.plan(frames, refs, lines, doc.get("cue_texts", {}), pictures)
+        plan = spatial_reading.plan(_filter_frame_boxes(frames, excluded), refs, lines, doc.get("cue_texts", {}), pictures)
         if any(ref.get("synced_lyrics") for ref in refs):
             for window in plan["windows"]:
                 window["lyric_anchors"] = [region["box"] for ref in refs if ref.get("synced_lyrics")

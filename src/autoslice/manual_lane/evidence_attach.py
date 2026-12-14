@@ -37,6 +37,7 @@ from ..text.chat_read_aloud_match import (
     normalize_chat_text,
 )
 from . import doubt_policy
+from . import channel
 from .recorder_events import event_lookback_s, evidence_texts, evidence_view
 from .recorder_events import Danmaku as Danmaku
 
@@ -457,7 +458,7 @@ def read_aloud_hit(cue: TimedText, rows: Sequence[Danmaku]) -> ReadAloudHit | No
             continue  # gift/guard labels and usernames are not read-aloud message bodies
         t = float(row["t_s"])
         before = event_lookback_s(row["type"]) if "type" in row else DANMAKU_BEFORE_S
-        if not in_chat_time_window(row, a, b, lookback_s=before, min_delay_s=READ_ALOUD_MIN_DELAY_MS / 1000):
+        if not in_chat_time_window(row, a, b, lookback_s=before, min_delay_s=channel.read_aloud_min_delay_s()):
             continue
         norm = normalize_chat_text(row["text"])
         if len(norm) < READ_ALOUD_MIN_CHARS:

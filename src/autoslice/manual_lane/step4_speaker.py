@@ -979,31 +979,13 @@ def _speaker_video_review(ctx: Ctx, final_cues: Sequence[SrtCue], decided: Seque
     if not asked:
         return fused, calls, process
     _unshown(fused, final_cues, video.cue.frames)
-    showing = [f for f in video.screen.frames if f["ok"] and f.get("video_playing")]
-    solo = (session := getattr(ctx, "session", None)) is None or confirmed_solo(session)
-    if (solo and showing and all(f.get("synced_lyrics") for f in showing)
-            and ov.own_subtitles(video.cue.frames) and not any(ov.is_unresolved(f) for f in video.cue.frames)):
-        before_lines = [" ".join(plain_text_of(c["text"]).split()) for c in final_cues]
-        clean_lyrics = True
-        for i in asked:
-            txt, prior = before_lines[i], (before_lines[i - 1] if i > 0 else "")
-            rest = ov.without_shown(txt, float(final_cues[i]["start_s"]), float(final_cues[i]["end_s"]), video.cue.frames, prior)
-            pure_lyric = not any(ch.isalnum() for ch in rest)
-            pure_host = (ov.text_overlap.letters(rest) == ov.text_overlap.letters(txt)
-                         and (video.screen_only or fused[i]["speaker"] == speaker_v8.HOST))
-            if not (pure_lyric or pure_host):
-                clean_lyrics = False
-                break
-        if clean_lyrics:
-            for i in asked:
-                fused[i].update(speaker=speaker_v8.HOST, speaker_how="同步歌词机械去重，其余归主播", speaker_cpa=None)
-            process.append("同步歌词栏：逐句画面歌词与台词无混合句，直接按画面字幕去重（未调 speaker-video）")
-            process.extend(_already_on_screen(fused, final_cues, video.cue.frames, {}, ctx.clip_dir / "asr" if ctx else None))
-            apply_watch_display(fused, final_cues, video.cue.frames, {})
-            for row in fused:
-                if row["speaker"] == speaker_v8.HOST and row.get("watch_display") == "default":
-                    row.update(watch_display="host", watch_speech_source="host")
-            return fused, calls, process
+    if (session := getattr(ctx, "session", None)) is None or confirmed_solo(session):
+        from . import bgm_lyrics
+        if fast := bgm_lyrics.try_fast_omit_synced_lyrics(
+            ctx, fused, asked, final_cues, video, calls, process,  # type: ignore[arg-type]
+            plain_fn=plain_text_of, already_on_screen_fn=_already_on_screen, apply_watch_display_fn=apply_watch_display,
+        ):
+            return fast  # type: ignore[return-value]
     record = _ask_cpa(ctx, "speaker-video", _video_prompt(ctx, fused, asked, final_cues, frames),
                       purpose="speaker-video")
     calls.append(record)

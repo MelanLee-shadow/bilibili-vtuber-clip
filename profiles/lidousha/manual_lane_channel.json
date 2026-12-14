@@ -167,5 +167,6 @@
         ]
       }
     ]
-  }
+  },
+  "read_aloud_min_delay_s": 2.0
 }
