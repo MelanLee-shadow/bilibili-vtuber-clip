@@ -1,0 +1,303 @@
+"""Before the first clip: is everything the steps will read there, on this side and on the media host?
+
+`manual_lane.py preflight` asks once what the steps would otherwise find out one at a time, some of them after an hour
+of work (a new channel's first clip stopped at step 5 and at step 6 on two files its template did not have).  Nothing is
+changed and no model is called.  Each check is one line: what is fine, what is missing and which step needs it.
+A missing thing is a problem (exit code 2); a note (the voiceprint, the optional recognisers, no intro) only says what
+the pipeline will do without it."""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path, PurePath
+
+from . import channel, layout as _layout_mod
+from .adapters import Remote
+from .auto_run import PAUSE_MARKER
+from .layout import LAYOUT_FILE, PRODUCTION_HOST_ROOT, REPO_ROOT, layout
+
+
+@dataclass
+class Report:
+    lines: list[str] = field(default_factory=list)
+    problems: int = 0
+
+    def ok(self, text: str) -> None:
+        self.lines.append(f"正常  {text}")
+
+    def note(self, text: str) -> None:
+        self.lines.append(f"提示  {text}")
+
+    def problem(self, text: str) -> None:
+        self.problems += 1
+        self.lines.append(f"缺    {text}")
+
+    def tried(self, what: str, step: str, load: Callable[[], object]) -> None:
+        """One file the steps load, loaded the way they load it."""
+        try:
+            load()
+        except Exception as exc:            # each loader has its own error class; the message is what the reader needs
+            self.problem(f"{what}（{step}要用）：{str(exc)[:240]}")
+        else:
+            self.ok(what)
+
+
+def local_checks(report: Report) -> bool:
+    """The channel's files the steps read on the controller.  Returns whether the channel uses an intro."""
+    from src.autoslice import branding_intro
+    from src.autoslice.title_editorial_method import load_title_editorial_method
+    from src.autoslice.upload_tag_policy import load_selected_upload_tag_policy
+
+    from . import title_authority, title_verdicts
+
+    layout_file = _layout_mod._profile_dir(os.environ) / LAYOUT_FILE
+    unfilled = [key for key, value in json.loads(layout_file.read_text(encoding="utf-8")).items()
+                if not key.startswith("_") and isinstance(value, str) and "replace_me" in value.lower()]
+    if unfilled:
+        report.problem(f"{LAYOUT_FILE} 里这些键还是模板占位值：{'、'.join(unfilled)}")
+    else:
+        report.ok(f"{LAYOUT_FILE}（主机、目录、录像位置）")
+    report.tried("manual_lane_channel.json（提示词里关于频道的话）", "各步提示词", channel.text)
+    _identity_still_template(report)
+    _assets_still_template(report)
+    for name, step in (("proper_nouns.json", "第 3、6 步"), ("mishearing_pairs.json", "第 3 步")):
+        table = channel.name_table(name)
+        report.tried(f"本频道的{'名字表' if name.startswith('proper') else '误听对照表'} {table.relative_to(REPO_ROOT)}", step,
+                     lambda table=table: json.loads(table.read_text(encoding="utf-8")))
+    report.tried("投稿标签规则 upload_tag_policy.json", "选片和第 7 步", load_selected_upload_tag_policy)
+    _host_name_in_base_tags(report, load_selected_upload_tag_policy)
+    report.tried("标题方法 title_editorial_method.json", "第 6 步", load_title_editorial_method)
+    report.tried("title_style.md 的「## 标题」「## 封面文案」两节", "第 6 步",
+                 lambda: title_authority._style_sections(title_authority.TITLE_STYLE.read_text(encoding="utf-8")))
+    report.tried("频道主对标题的评语 title_owner_verdicts.v1.json（可以是空列表）", "第 6 步", title_verdicts.load_verdicts)
+    _thinly_measured_numbers(report)
+    manifest = REPO_ROOT / branding_intro.BRANDING_INTRO_MANIFEST_RELPATH
+    try:
+        enabled = json.loads(manifest.read_text(encoding="utf-8")).get("enabled") is not False
+    except (OSError, ValueError) as exc:
+        report.problem(f"片头清单 {manifest.name}（第 5 步要用）：{exc}")
+        return False
+    if enabled:
+        report.tried("片头清单（启用）", "第 5 步", lambda: branding_intro.load_branding_intro_policy(manifest))
+    else:
+        report.note("片头清单写明不用片头（enabled: false）：第 5 步不加片头，第 8 步按没有片头检查成片")
+    return enabled
+
+
+def _thinly_measured_numbers(report: Report) -> None:
+    """The lane_rules numbers that are starting values: `measured_on` names fewer than two clips for them.  A note, not a
+    problem: the pipeline runs on them, but a new channel or a new kind of watched video is where they are checked first."""
+    from .lane_rules import thinly_measured
+
+    thin = thinly_measured("other_voices")
+    if thin:
+        listed = "、".join(f"{key}（{'/'.join(clips) or '无'}）" for key, clips in thin.items())
+        report.note(f"lane_rules other_voices 有 {len(thin)} 个数量过的片不足 2 条（measured_on）：{listed}；"
+                    "遇到新频道或新的看视频片先核对这些")
+
+
+# identity keys the template fills with an explanation or a placeholder; its speaker labels (主播/嘉宾) are usable as they are
+_TEMPLATE_PLACEHOLDERS = ("display_name", "prompt_name", "room_id", "output_directory", "cover_identity.")
+
+
+def _identity_still_template(report: Report) -> None:
+    """profile.json's identity keys whose text is still the template's (a goldfish's channel ran with the template's
+    prompt_name and its nine cover_identity explanations: the validator accepts them, the cover judge reads them)."""
+    from src.autoslice.channel_profile import resolve_channel_profile_manifest
+
+    def strings(node: object, at: str = "") -> dict[str, str]:
+        if isinstance(node, dict):
+            return {k: v for key, value in node.items() for k, v in strings(value, f"{at}.{key}" if at else key).items()}
+        return {at: node} if isinstance(node, str) and node.strip() else {}
+
+    template = REPO_ROOT / "profiles/_template/profile.json"
+    manifest = resolve_channel_profile_manifest(REPO_ROOT, environ=os.environ)
+    if not template.is_file() or manifest.resolve() == template.resolve():
+        return
+    ours = strings(json.loads(manifest.read_text(encoding="utf-8")).get("identity"))
+    theirs = strings(json.loads(template.read_text(encoding="utf-8")).get("identity"))
+    left = sorted(key for key, value in ours.items() if theirs.get(key) == value and key.startswith(_TEMPLATE_PLACEHOLDERS))
+    if left:
+        report.problem(f"profile.json 的 identity 里这些键还是模板原文：{'、'.join('identity.' + k for k in left)}"
+                       "（第 6 步封面判官和各步提示词会照它读）")
+    else:
+        report.ok("profile.json 的 identity 都已改成本频道的内容")
+
+
+_IDENTITY_ASSETS = ("glossary", "persona", "cover_identity_prompt")   # title_style.md runs as the template (SETUP §3; goldfish 5)
+
+
+def _assets_still_template(report: Report) -> None:
+    """The channel's own words (layer-1 identity files) still the template's, or its host subtitle style the default
+    channel's (goldfish 4: persona.md carried the example channel's real-case lines; the public template's style was
+    the default channel's blue)."""
+    from src.autoslice.channel_profile import load_channel_profile
+
+    profile = load_channel_profile(REPO_ROOT)
+    template = REPO_ROOT / "assets/_template"
+    if not template.is_dir() or profile.asset_root.resolve() == template.resolve():
+        return
+    same = []
+    for key in _IDENTITY_ASSETS:
+        try:
+            ours = profile.asset_file(key)
+        except (KeyError, ValueError):
+            continue
+        theirs = template / ours.name
+        if ours.is_file() and theirs.is_file() and ours.read_bytes() == theirs.read_bytes():
+            same.append(ours.name)
+    if same:
+        report.problem(f"assets/{profile.profile_id}/ 里这些文件还是模板原文：{'、'.join(same)}（各步提示词照它读，要换成本频道的）")
+    try:
+        default = load_channel_profile(REPO_ROOT, environ={})      # the tree's default channel (no AUTOSLICE_PROFILE)
+        mine = json.loads(profile.asset_file("subtitle_burn_style").read_text(encoding="utf-8"))
+        theirs = json.loads(default.asset_file("subtitle_burn_style").read_text(encoding="utf-8"))
+    except Exception:                       # no default channel in this tree, or the style is reported elsewhere
+        return
+    if default.profile_id != profile.profile_id and mine.get("host") == theirs.get("host"):
+        report.problem("subtitle_burn_style.json 的 host 和示例频道的主播样式一样：换成本频道自己的颜色（第 5 步烧进成片）")
+    contrast = outline_contrast(str(mine.get("host") or ""))
+    if contrast is not None and contrast < OUTLINE_MIN_CONTRAST:
+        report.problem(f"subtitle_burn_style.json 的 host 描边和字色对比只有 {contrast:.1f}（至少 {OUTLINE_MIN_CONTRAST}）："
+                       "代表色当描边看不清时改用形象的主色（如眼睛颜色）")
+
+
+# 频道的要求 — the outline is the
+# host's representative colour when it reads as an outline, otherwise the image's main colour.  "Reads" is measured as
+# the WCAG contrast between the fill and the outline; the accepted outlines sit at 2.3 (sumire) to 7.2 (lidousha).
+OUTLINE_MIN_CONTRAST = 2.0
+
+
+def _luminance(ass_colour: str) -> float:
+    bgr = int(ass_colour.strip().removeprefix("&H")[-6:], 16)
+    def lin(c: int) -> float:
+        v = c / 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * lin(bgr & 0xFF) + 0.7152 * lin((bgr >> 8) & 0xFF) + 0.0722 * lin(bgr >> 16)
+
+
+def outline_contrast(style: str) -> float | None:
+    """Contrast of an ASS style's fill (field 3) against its outline (field 5); None when the fields are not colours."""
+    fields = style.split(",")
+    try:
+        a, b = sorted((_luminance(fields[2]), _luminance(fields[4])))
+    except (IndexError, ValueError):
+        return None
+    return (b + 0.05) / (a + 0.05)
+
+
+def _channel_tree_digest() -> tuple[list[str], str] | None:
+    """The channel's profile and asset directories as `sha256sum` lists them, hashed (the host runs the same pipe):
+    goldfish 4 had to remember to rsync after every profile edit, and a missed sync runs the old files silently."""
+    import hashlib
+
+    from src.autoslice.channel_profile import load_channel_profile
+
+    try:
+        profile = load_channel_profile(REPO_ROOT)
+    except Exception:                       # reported by the profile checks
+        return None
+    roots = [profile.manifest_path.parent, profile.asset_root]
+    dirs = [r.resolve().relative_to(REPO_ROOT.resolve()).as_posix() for r in roots]
+    files = sorted((p for r in roots for p in r.rglob("*") if p.is_file()),
+                   key=lambda p: p.resolve().relative_to(REPO_ROOT.resolve()).as_posix().encode())
+    lines = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.resolve().relative_to(REPO_ROOT.resolve()).as_posix()}\n"
+                    for p in files)
+    return dirs, hashlib.sha256(lines.encode()).hexdigest()
+
+
+def _host_name_in_base_tags(report: Report, load: Callable[[], object]) -> None:
+    """`init --display-name` puts the host's name first in base_tags of a channel it creates; a channel made before
+    that, or edited by hand, may lack it, and then no clip carries the host's name as a tag."""
+    from src.autoslice.channel_profile import load_channel_profile
+
+    try:
+        base = tuple(getattr(load(), "base_tags"))
+        name = load_channel_profile(REPO_ROOT).display_name
+    except Exception:                       # the lines above already reported an unreadable policy or profile
+        return
+    if name not in base:
+        report.note(f"投稿标签的基础位（upload_tag_policy.json 的 base_tags）里没有主播名「{name}」："
+                    "第 7 步出的标签不会带主播名；要带就把它写进 base_tags 第一位")
+
+
+def _resolves_in_production(key: str, path: str) -> str:
+    """Shell test: `path` exists and, with its links followed, still lies under the production root (a venv's python is a
+    link to the system interpreter by design, so for it the venv directory is the one resolved)."""
+    target = str(PurePath(path).parent.parent) if key == "python" else path
+    return (f"test -e {shlex.quote(path)} && case \"$(readlink -f {shlex.quote(target)})\" in "
+            f"{shlex.quote(PRODUCTION_HOST_ROOT)}/*) ;; *) false ;; esac")
+
+
+def host_checks(report: Report, remote: Remote, *, intro: bool, repo_root: Path | None = None) -> None:
+    """What the steps need on the media host, asked in one script."""
+    lay = layout()
+    q = shlex.quote
+    voice = [v for v in lay.speaker_v8.values() if v]
+    for key in lay.speaker_v8_off_production():
+        report.problem(f"speaker_v8.{key}（{lay.speaker_v8[key]}）不在登记的生产根 {PRODUCTION_HOST_ROOT} 下：生产依赖不放在工作/实验目录里"
+                       "（会被清理），用 scripts/provision_oci3_speaker_env.sh 放到生产路径")
+    rows = [
+        ("sudo", "sudo -n true", "免密 sudo（需要密钥的命令在 root 子 shell 里跑）", True),
+        ("python3", "test -x /usr/bin/python3", "/usr/bin/python3（脚本与 root 命令的超时看门狗、root 命令的截止时刻靠它）", True),
+        ("sudo_python3", "sudo -n /usr/bin/python3 -I -c pass", "免密 sudo 能起 /usr/bin/python3（root 命令的看门狗）", True),
+        ("ffmpeg", "command -v ffmpeg && command -v ffprobe", "ffmpeg、ffprobe（第 2、5 步）", True),
+        ("repo", f"test -f {q(lay.remote_repo)}/scripts/manual_lane.py", f"仓库副本 {lay.remote_repo}", True),
+        ("python", f"cd {q(lay.remote_repo)} && {q(lay.remote_py)} -c 'import src.autoslice'",
+         f"主机端解释器 {lay.remote_py} 能导入仓库代码", True),
+        ("cpa", f"sudo -n test -f {q(lay.env_file('cpa'))}", f"模型网关凭据 {lay.env_file('cpa')}", True),
+        ("mai", f"sudo -n test -f {q(lay.env_file('mai'))}", "整片识别 mai.env（没有就不用这一家）", False),
+        ("moss", f"sudo -n test -f {q(lay.env_file('moss'))}", "整片识别 moss.env（没有就不用这一家）", False),
+        ("font", f"test -r {q(lay.cover_font)}", f"封面字体 {lay.cover_font}（第 6 步）", True),
+        ("work", f"mkdir -p {q(lay.work_root)} && test -w {q(lay.work_root)}", f"工作根 {lay.work_root} 可写", True),
+        ("archive", f"sudo -n test -d {q(lay.archive_room_dir.rsplit('/', 1)[0])}", f"录像根 {lay.archive_room_dir.rsplit('/', 1)[0]}", True),
+        ("room", f"sudo -n test -d {q(lay.archive_room_dir)}", f"这个直播间的录像目录 {lay.archive_room_dir}（没有＝还没录过）", False),
+    ]
+    tree = _channel_tree_digest()
+    if tree is not None:
+        dirs, digest = tree
+        listing = (f"cd {q(lay.remote_repo)} && find {' '.join(q(d) for d in dirs)} -type f -print0 | LC_ALL=C sort -z"
+                   " | xargs -0 sha256sum | sha256sum | cut -d' ' -f1")
+        rows.append(("sync", f"test \"$({listing})\" = {digest}",
+                     f"主机仓库副本里本频道的 {'、'.join(dirs)} 和这边一致（改了 profile 或资产要同步过去）", True))
+    if intro:
+        rows.append(("intro", f"test -n \"$(ls {q(lay.intro_dir)} 2>/dev/null)\"", f"片头素材目录 {lay.intro_dir}（第 5 步）", True))
+    if voice:
+        rows.append(("voice", " && ".join(_resolves_in_production(k, v) for k, v in lay.speaker_v8.items() if v),
+                     f"声纹工作区（speaker_v8 的各路径存在，且解掉软链后仍在 {PRODUCTION_HOST_ROOT} 下）", True))
+    pause_path = f"{lay.autoslice_base}/{PAUSE_MARKER}"
+    probes = [*((key, cmd) for key, cmd, _t, _r in rows), ("pause_switch", f"test -e {q(pause_path)}")]
+    body = "".join(f"if ({cmd}) >/dev/null 2>&1; then echo PF {key} OK; else echo PF {key} MISSING; fi\n" for key, cmd in probes)
+    result = remote.run_script(name="preflight", body=body, timeout=180)
+    seen = dict(line.split()[1:3] for line in result.stdout.splitlines() if line.startswith("PF ") and len(line.split()) == 3)
+    if not seen:
+        report.problem(f"连不上媒体主机或脚本没跑起来（rc={result.rc}）：{(result.stdout + result.stderr)[-200:]}")
+        return
+    for key, _cmd, text, required in rows:
+        if seen.get(key) == "OK":
+            report.ok(text)
+        elif required:
+            report.problem(text)
+        else:
+            report.note(f"没有：{text}")
+    local_paused = ((repo_root or REPO_ROOT) / PAUSE_MARKER).exists()
+    host_paused = seen.get("pause_switch") == "OK"
+    if local_paused or host_paused:
+        where = "、".join([*(f"仓库根 {PAUSE_MARKER}" for _ in (1,) if local_paused), *(pause_path for _ in (1,) if host_paused)])
+        report.ok(f"无人值守自动投稿已由 {PAUSE_MARKER} 暂停（{where}）")
+    else:
+        report.note(f"未设置 {PAUSE_MARKER}（仓库根与 {pause_path} 均不存在）：新频道启用 --upload 前请先 touch {pause_path}")
+    if not voice:
+        report.note("没有配置声纹工作区：只有主播一个人说话的片照常做；有嘉宾或在看视频的片会停在第 4 步")
+
+
+def preflight(remote: Remote | None, *, repo_root: Path | None = None) -> Report:
+    report = Report()
+    intro = local_checks(report)
+    if remote is not None:
+        host_checks(report, remote, intro=intro, repo_root=repo_root)
+    return report

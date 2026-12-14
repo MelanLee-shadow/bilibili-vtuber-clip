@@ -1,0 +1,4449 @@
+{
+ "source_root": "/private/tmp/claude-501/s/743860567766/scratchpad/main-src",
+ "new_packages": [
+  "finished_media_review",
+  "lane_publish",
+  "manual_lane",
+  "who_said"
+ ],
+ "old_module_count": 769,
+ "entry_scripts": [
+  "manual_lane.py",
+  "run_publication_queue.py",
+  "crawl_clip_performance.py",
+  "crawl_community_names.py",
+  "crawl_news_events.py",
+  "crawl_psplive_roster.py",
+  "crawl_streamer_dynamics.py",
+  "crawl_streamer_registry.py",
+  "crawl_timely_terms.py",
+  "crawl_topic_entity_graph.py"
+ ],
+ "from_new_packages": {
+  "acoustic_pinyin": {
+   "import_sites": [
+    "src/autoslice/manual_lane/noun_common.py:19"
+   ],
+   "names": {
+    "phrase_words": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/name_match.py:429",
+      "src/autoslice/manual_lane/noun_common.py:33"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/name_match.py:27"
+     ],
+     "type_checking_only": false
+    },
+    "text_pinyin_tokens": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/discover_aids.py:51",
+      "src/autoslice/manual_lane/discover_aids.py:55",
+      "src/autoslice/manual_lane/name_match.py:189",
+      "src/autoslice/manual_lane/name_match.py:211",
+      "src/autoslice/manual_lane/name_match.py:328",
+      "src/autoslice/manual_lane/name_match.py:489",
+      "src/autoslice/manual_lane/name_match.py:611"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover_aids.py:23",
+      "src/autoslice/manual_lane/name_match.py:27"
+     ],
+     "type_checking_only": false
+    },
+    "valid_syllables": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/name_match.py:378"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/name_match.py:27"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/discover_aids.py",
+    "src/autoslice/manual_lane/name_match.py",
+    "src/autoslice/manual_lane/noun_common.py"
+   ]
+  },
+  "authorized_upload_metadata": {
+   "import_sites": [],
+   "names": {
+    "validate_tag_generation": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/checks.py:607"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:585"
+     ],
+     "type_checking_only": false
+    },
+    "validate_tags": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/checks.py:606",
+      "src/autoslice/lane_publish/audit.py:94",
+      "src/autoslice/manual_lane/step7_tags.py:167",
+      "src/autoslice/manual_lane/step7_tags.py:207"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:585",
+      "src/autoslice/lane_publish/audit.py:16",
+      "src/autoslice/manual_lane/step7_tags.py:14"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/checks.py",
+    "src/autoslice/lane_publish/audit.py",
+    "src/autoslice/manual_lane/step7_tags.py"
+   ]
+  },
+  "authorized_upload_recovery_cli": {
+   "import_sites": [],
+   "names": {
+    "_complete_response_payload": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/lane_publish/bili.py:135"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/lane_publish/bili.py:17"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/lane_publish/bili.py"
+   ]
+  },
+  "authorized_upload_title_repair": {
+   "import_sites": [],
+   "names": {
+    "SCHEMA_VERSION": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:34"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:23"
+     ],
+     "type_checking_only": false
+    },
+    "TitleRepairError": {
+     "kind": "class",
+     "calls": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:33",
+      "src/autoslice/finished_media_review/title_receipt_shape.py:35",
+      "src/autoslice/finished_media_review/title_receipt_shape.py:38",
+      "src/autoslice/finished_media_review/title_receipt_shape.py:43",
+      "src/autoslice/finished_media_review/title_receipt_shape.py:45",
+      "src/autoslice/finished_media_review/title_receipt_shape.py:48",
+      "src/autoslice/finished_media_review/title_receipt_shape.py:52",
+      "src/autoslice/finished_media_review/title_receipt_shape.py:58"
+     ],
+     "refs": [
+      "src/autoslice/finished_media_review/package.py:74",
+      "src/autoslice/manual_lane/title_history.py:396"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/package.py:65",
+      "src/autoslice/finished_media_review/title_receipt_shape.py:23",
+      "src/autoslice/manual_lane/title_history.py:369"
+     ],
+     "type_checking_only": false
+    },
+    "_binding_from_receipt": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:30"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:23"
+     ],
+     "type_checking_only": false
+    },
+    "_normal_sha": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:51"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:23"
+     ],
+     "type_checking_only": false
+    },
+    "_read_json": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:29"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:23"
+     ],
+     "type_checking_only": false
+    },
+    "_required_text": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:40",
+      "src/autoslice/finished_media_review/title_receipt_shape.py:50"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:23"
+     ],
+     "type_checking_only": false
+    },
+    "_stable_without_title": {
+     "kind": "function",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:57"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:23"
+     ],
+     "type_checking_only": false
+    },
+    "_surface_identity": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:54"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:23"
+     ],
+     "type_checking_only": false
+    },
+    "_validate_receipt": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:36"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:23"
+     ],
+     "type_checking_only": false
+    },
+    "validate_title_repair_successor": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/package.py:69",
+      "src/autoslice/manual_lane/title_history.py:395"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/package.py:65",
+      "src/autoslice/manual_lane/title_history.py:369"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/package.py",
+    "src/autoslice/finished_media_review/title_receipt_shape.py",
+    "src/autoslice/manual_lane/title_history.py"
+   ]
+  },
+  "base_default": {
+   "import_sites": [],
+   "names": {
+    "default_base": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/intro_attestation.py:70"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/intro_attestation.py:68"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/intro_attestation.py"
+   ]
+  },
+  "bilibili_member_api": {
+   "import_sites": [],
+   "names": {
+    "BiliSession": {
+     "kind": "class",
+     "calls": [
+      "src/autoslice/lane_publish/bili.py:40",
+      "src/autoslice/lane_publish/bili.py:55"
+     ],
+     "refs": [
+      "src/autoslice/lane_publish/bili.py:54",
+      "src/autoslice/lane_publish/bili.py:58"
+     ],
+     "imported_at": [
+      "src/autoslice/lane_publish/bili.py:18"
+     ],
+     "type_checking_only": false
+    },
+    "QUOTA_FREQUENCY_CODE": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/lane_publish/first.py:169"
+     ],
+     "imported_at": [
+      "src/autoslice/lane_publish/first.py:27"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/lane_publish/bili.py",
+    "src/autoslice/lane_publish/first.py"
+   ]
+  },
+  "bounded_http": {
+   "import_sites": [],
+   "names": {
+    "BoundedHttpClient": {
+     "kind": "class",
+     "calls": [
+      "src/autoslice/manual_lane/bilibili_lookup.py:42"
+     ],
+     "refs": [
+      "src/autoslice/manual_lane/bilibili_lookup.py:41"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/bilibili_lookup.py:26"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/bilibili_lookup.py"
+   ]
+  },
+  "branding_intro": {
+   "import_sites": [
+    "src/autoslice/manual_lane/preflight.py:50"
+   ],
+   "names": {
+    "BRANDING_INTRO_MANIFEST_RELPATH": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/preflight.py:77"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "BrandingIntroError": {
+     "kind": "re-export/import",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/checks.py:353",
+      "src/autoslice/finished_media_review/checks.py:379"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:343",
+      "src/autoslice/finished_media_review/checks.py:367"
+     ],
+     "type_checking_only": false
+    },
+    "CHANNEL_PROFILE": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/checks.py:208",
+      "src/autoslice/finished_media_review/checks.py:378",
+      "src/autoslice/finished_media_review/checks.py:698",
+      "src/autoslice/manual_lane/speaker_v8.py:175",
+      "src/autoslice/manual_lane/speaker_v8.py:176"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:194",
+      "src/autoslice/finished_media_review/checks.py:367",
+      "src/autoslice/finished_media_review/checks.py:696",
+      "src/autoslice/manual_lane/speaker_v8.py:15"
+     ],
+     "type_checking_only": false
+    },
+    "_COPY_CONCAT_DURATION_TOLERANCE_MS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/checks.py:399"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:367"
+     ],
+     "type_checking_only": false
+    },
+    "_REENCODE_DURATION_TOLERANCE_MS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/checks.py:400"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:367"
+     ],
+     "type_checking_only": false
+    },
+    "_probe_media": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/checks.py:351"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:343"
+     ],
+     "type_checking_only": false
+    },
+    "_stream_contract": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/checks.py:352"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:343"
+     ],
+     "type_checking_only": false
+    },
+    "load_branding_intro_policy": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/checks.py:378",
+      "src/autoslice/manual_lane/preflight.py:84"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:367"
+     ],
+     "type_checking_only": false
+    },
+    "policy_intros": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/checks.py:388"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:367"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/checks.py",
+    "src/autoslice/manual_lane/preflight.py",
+    "src/autoslice/manual_lane/speaker_v8.py"
+   ]
+  },
+  "burned_subtitles": {
+   "import_sites": [],
+   "names": {
+    "burn_rule": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/step5_burn.py:73"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/step5_burn.py:15"
+     ],
+     "type_checking_only": false
+    },
+    "burned_selection": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/step5_burn.py:114"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/step5_burn.py:15"
+     ],
+     "type_checking_only": false
+    },
+    "uses_burned_cues": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/step5_burn.py:95",
+      "src/autoslice/manual_lane/step5_burn.py:109"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/step5_burn.py:15"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/step5_burn.py"
+   ]
+  },
+  "channel_envelope": {
+   "import_sites": [],
+   "names": {
+    "ENVELOPE_OPENER": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/stage_package.py:686"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/stage_package.py:15"
+     ],
+     "type_checking_only": false
+    },
+    "EnvelopeError": {
+     "kind": "class",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/stage_package.py:395",
+      "src/autoslice/manual_lane/step6_title.py:1228"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/stage_package.py:15",
+      "src/autoslice/manual_lane/step6_title.py:21"
+     ],
+     "type_checking_only": false
+    },
+    "HOST_NAME": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/circle_context.py:166",
+      "src/autoslice/manual_lane/circle_context.py:186"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/circle_context.py:29"
+     ],
+     "type_checking_only": false
+    },
+    "HOST_NAMES": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/circle_context.py:329",
+      "src/autoslice/manual_lane/collab_guests.py:109",
+      "src/autoslice/manual_lane/collab_guests.py:228",
+      "src/autoslice/manual_lane/step6_title.py:293",
+      "src/autoslice/manual_lane/step6_title.py:319",
+      "src/autoslice/manual_lane/step6_title.py:404",
+      "src/autoslice/manual_lane/step6_title.py:408",
+      "src/autoslice/manual_lane/step6_title.py:1227"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/circle_context.py:29",
+      "src/autoslice/manual_lane/collab_guests.py:92",
+      "src/autoslice/manual_lane/collab_guests.py:226",
+      "src/autoslice/manual_lane/step6_title.py:21"
+     ],
+     "type_checking_only": false
+    },
+    "description_extra_problems": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/member.py:113"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/member.py:111"
+     ],
+     "type_checking_only": false
+    },
+    "load_related_streamers": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/collab_guests.py:100",
+      "src/autoslice/manual_lane/collab_guests.py:181"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/collab_guests.py:92",
+      "src/autoslice/manual_lane/collab_guests.py:178"
+     ],
+     "type_checking_only": false
+    },
+    "parse_talk_title": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/cover_guests.py:240",
+      "src/autoslice/manual_lane/review_owner.py:213",
+      "src/autoslice/manual_lane/stage_package.py:717",
+      "src/autoslice/manual_lane/step6_title.py:282",
+      "src/autoslice/manual_lane/step6_title.py:290",
+      "src/autoslice/manual_lane/step6_title.py:385",
+      "src/autoslice/manual_lane/step6_title.py:480",
+      "src/autoslice/manual_lane/step6_title.py:516",
+      "src/autoslice/manual_lane/step6_title.py:741",
+      "src/autoslice/manual_lane/step6_title.py:994",
+      "src/autoslice/manual_lane/step6_title.py:1006",
+      "src/autoslice/manual_lane/step6_title.py:1231",
+      "src/autoslice/manual_lane/title_authority.py:264",
+      "src/autoslice/manual_lane/title_authority.py:343",
+      "src/autoslice/manual_lane/title_history.py:42"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/cover_guests.py:31",
+      "src/autoslice/manual_lane/review_owner.py:22",
+      "src/autoslice/manual_lane/stage_package.py:15",
+      "src/autoslice/manual_lane/step6_title.py:21",
+      "src/autoslice/manual_lane/title_authority.py:261",
+      "src/autoslice/manual_lane/title_authority.py:340",
+      "src/autoslice/manual_lane/title_history.py:29"
+     ],
+     "type_checking_only": false
+    },
+    "render_talk_title": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/step6_title.py:1227"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/step6_title.py:21"
+     ],
+     "type_checking_only": false
+    },
+    "render_talk_title_prefix": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/title_authority.py:117"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/title_authority.py:110"
+     ],
+     "type_checking_only": false
+    },
+    "talk_envelope_violations": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/step6_title.py:269"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/step6_title.py:258"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/member.py",
+    "src/autoslice/manual_lane/circle_context.py",
+    "src/autoslice/manual_lane/collab_guests.py",
+    "src/autoslice/manual_lane/cover_guests.py",
+    "src/autoslice/manual_lane/review_owner.py",
+    "src/autoslice/manual_lane/stage_package.py",
+    "src/autoslice/manual_lane/step6_title.py",
+    "src/autoslice/manual_lane/title_authority.py",
+    "src/autoslice/manual_lane/title_history.py"
+   ]
+  },
+  "channel_profile": {
+   "import_sites": [],
+   "names": {
+    "ChannelProfile": {
+     "kind": "class",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/channel.py:36"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/channel.py:22"
+     ],
+     "type_checking_only": false
+    },
+    "ChannelProfileError": {
+     "kind": "class",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/name_match.py:77"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/name_match.py:28"
+     ],
+     "type_checking_only": false
+    },
+    "DEFAULT_CHANNEL_PROFILE_ID": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/lane_publish/manifest.py:37"
+     ],
+     "imported_at": [
+      "src/autoslice/lane_publish/manifest.py:33"
+     ],
+     "type_checking_only": false
+    },
+    "load_channel_profile": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/lane_publish/manifest.py:35",
+      "src/autoslice/manual_lane/channel.py:37",
+      "src/autoslice/manual_lane/discover.py:173",
+      "src/autoslice/manual_lane/discover_aids.py:71",
+      "src/autoslice/manual_lane/entity_pronoun.py:193",
+      "src/autoslice/manual_lane/graph_context.py:123",
+      "src/autoslice/manual_lane/knowledge_observe.py:43",
+      "src/autoslice/manual_lane/layout.py:215",
+      "src/autoslice/manual_lane/person_colours.py:56",
+      "src/autoslice/manual_lane/person_colours.py:97",
+      "src/autoslice/manual_lane/preflight.py:139",
+      "src/autoslice/manual_lane/preflight.py:155",
+      "src/autoslice/manual_lane/preflight.py:200",
+      "src/autoslice/manual_lane/preflight.py:219",
+      "src/autoslice/manual_lane/step_io.py:571",
+      "src/autoslice/manual_lane/step_io.py:584"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/lane_publish/manifest.py:33",
+      "src/autoslice/manual_lane/channel.py:22",
+      "src/autoslice/manual_lane/discover.py:170",
+      "src/autoslice/manual_lane/discover_aids.py:24",
+      "src/autoslice/manual_lane/entity_pronoun.py:20",
+      "src/autoslice/manual_lane/graph_context.py:22",
+      "src/autoslice/manual_lane/knowledge_observe.py:25",
+      "src/autoslice/manual_lane/layout.py:213",
+      "src/autoslice/manual_lane/person_colours.py:54",
+      "src/autoslice/manual_lane/person_colours.py:95",
+      "src/autoslice/manual_lane/preflight.py:137",
+      "src/autoslice/manual_lane/preflight.py:197",
+      "src/autoslice/manual_lane/preflight.py:215",
+      "src/autoslice/manual_lane/step_io.py:20"
+     ],
+     "type_checking_only": false
+    },
+    "resolve_channel_profile_manifest": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/layout.py:209",
+      "src/autoslice/manual_lane/preflight.py:117"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/layout.py:207",
+      "src/autoslice/manual_lane/preflight.py:109"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/lane_publish/manifest.py",
+    "src/autoslice/manual_lane/channel.py",
+    "src/autoslice/manual_lane/discover.py",
+    "src/autoslice/manual_lane/discover_aids.py",
+    "src/autoslice/manual_lane/entity_pronoun.py",
+    "src/autoslice/manual_lane/graph_context.py",
+    "src/autoslice/manual_lane/knowledge_observe.py",
+    "src/autoslice/manual_lane/layout.py",
+    "src/autoslice/manual_lane/name_match.py",
+    "src/autoslice/manual_lane/person_colours.py",
+    "src/autoslice/manual_lane/preflight.py",
+    "src/autoslice/manual_lane/step_io.py"
+   ]
+  },
+  "chat_context_horizons": {
+   "import_sites": [],
+   "names": {
+    "GIFT_PRE_CONTEXT_MS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/recorder_events.py:28"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/recorder_events.py:10"
+     ],
+     "type_checking_only": false
+    },
+    "GUARD_PRE_CONTEXT_MS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/recorder_events.py:29"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/recorder_events.py:10"
+     ],
+     "type_checking_only": false
+    },
+    "SC_PRE_CONTEXT_MS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/recorder_events.py:28"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/recorder_events.py:10"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/recorder_events.py"
+   ]
+  },
+  "chat_read_aloud_match": {
+   "import_sites": [],
+   "names": {
+    "READ_ALOUD_MIN_DELAY_MS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/evidence_attach.py:451"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/evidence_attach.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "_match_metrics": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/evidence_attach.py:419",
+      "src/autoslice/manual_lane/evidence_attach.py:456"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/evidence_attach.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "normalize_chat_text": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/evidence_attach.py:399",
+      "src/autoslice/manual_lane/evidence_attach.py:408",
+      "src/autoslice/manual_lane/evidence_attach.py:416",
+      "src/autoslice/manual_lane/evidence_attach.py:424",
+      "src/autoslice/manual_lane/evidence_attach.py:442",
+      "src/autoslice/manual_lane/evidence_attach.py:453"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/evidence_attach.py:32"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/evidence_attach.py"
+   ]
+  },
+  "clip_profile": {
+   "import_sites": [
+    "src/autoslice/lane_publish/manifest.py:41"
+   ],
+   "names": {
+    "SEASON_TITLES": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/lane_publish/manifest.py:43"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "season_ids": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/lane_publish/manifest.py:43"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/lane_publish/manifest.py"
+   ]
+  },
+  "combined_knowledge_graph": {
+   "import_sites": [],
+   "names": {
+    "load_layers": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/discover_aids.py:71",
+      "src/autoslice/manual_lane/graph_context.py:125",
+      "src/autoslice/manual_lane/graph_context.py:138"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover_aids.py:25",
+      "src/autoslice/manual_lane/graph_context.py:24"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/discover_aids.py",
+    "src/autoslice/manual_lane/graph_context.py"
+   ]
+  },
+  "cover_canvas": {
+   "import_sites": [],
+   "names": {
+    "_COVER_CANVAS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/cover_import.py:70",
+      "src/autoslice/manual_lane/cover_import.py:71"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/cover_import.py:61"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/cover_import.py"
+   ]
+  },
+  "cover_emote": {
+   "import_sites": [],
+   "names": {
+    "EmoteEntry": {
+     "kind": "class",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/cover_emote_pick.py:36",
+      "src/autoslice/manual_lane/cover_emote_pick.py:41"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/cover_emote_pick.py:20"
+     ],
+     "type_checking_only": false
+    },
+    "EmoteLibrary": {
+     "kind": "class",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/cover_emote_pick.py:36"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/cover_emote_pick.py:20"
+     ],
+     "type_checking_only": false
+    },
+    "load_emote_library": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/cover_emote_pick.py:51",
+      "src/autoslice/manual_lane/step6_cover.py:627"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/cover_emote_pick.py:48",
+      "src/autoslice/manual_lane/step6_cover.py:619"
+     ],
+     "type_checking_only": false
+    },
+    "pick_emote_for_text": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/step6_cover.py:629"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/step6_cover.py:619"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/cover_emote_pick.py",
+    "src/autoslice/manual_lane/step6_cover.py"
+   ]
+  },
+  "cover_generation": {
+   "import_sites": [],
+   "names": {
+    "_COVER_CANVAS": {
+     "kind": "re-export/import",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/checks.py:629"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:620"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/checks.py"
+   ]
+  },
+  "cover_layout_rotation": {
+   "import_sites": [
+    "src/autoslice/lane_publish/cover_rotation.py:15",
+    "src/autoslice/manual_lane/cover_layout_feedback.py:10",
+    "src/autoslice/manual_lane/review_cover_recompose.py:16",
+    "src/autoslice/manual_lane/step6_cover.py:12",
+    "src/autoslice/manual_lane/step6_title.py:23"
+   ],
+   "names": {
+    "PACK_COMPOSITIONS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/lane_publish/cover_rotation.py:104"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "SCHEMA": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/step6_cover.py:79",
+      "src/autoslice/manual_lane/step6_cover.py:81",
+      "src/autoslice/manual_lane/step6_cover.py:83"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "__file__": {
+     "kind": "module-attr",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/step6_cover.py:62"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "adjacent_text_layouts": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/cover_layout_feedback.py:132"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "layout_family": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/lane_publish/cover_rotation.py:102",
+      "src/autoslice/lane_publish/cover_rotation.py:107"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "load_table": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/lane_publish/cover_rotation.py:47",
+      "src/autoslice/manual_lane/cover_layout_feedback.py:68",
+      "src/autoslice/manual_lane/cover_layout_feedback.py:272",
+      "src/autoslice/manual_lane/step6_cover.py:650",
+      "src/autoslice/manual_lane/step6_title.py:1435"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "measured_layout": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/cover_pick.py:49"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/cover_pick.py:16"
+     ],
+     "type_checking_only": false
+    },
+    "order": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/cover_layout_feedback.py:77",
+      "src/autoslice/manual_lane/cover_layout_feedback.py:300",
+      "src/autoslice/manual_lane/review_cover_recompose.py:268"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "text_layout_key": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/cover_layout_feedback.py:135"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/lane_publish/cover_rotation.py",
+    "src/autoslice/manual_lane/cover_layout_feedback.py",
+    "src/autoslice/manual_lane/cover_pick.py",
+    "src/autoslice/manual_lane/review_cover_recompose.py",
+    "src/autoslice/manual_lane/step6_cover.py",
+    "src/autoslice/manual_lane/step6_title.py"
+   ]
+  },
+  "cover_profile_assets": {
+   "import_sites": [],
+   "names": {
+    "CHANNEL_PROFILE": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/step6_cover.py:69",
+      "src/autoslice/manual_lane/step6_cover.py:589"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/step6_cover.py:68",
+      "src/autoslice/manual_lane/step6_cover.py:583"
+     ],
+     "type_checking_only": false
+    },
+    "ROOT": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/step6_cover.py:69",
+      "src/autoslice/manual_lane/step6_cover.py:589"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/step6_cover.py:68",
+      "src/autoslice/manual_lane/step6_cover.py:583"
+     ],
+     "type_checking_only": false
+    },
+    "profile_asset_text": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/step6_cover.py:935"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/step6_cover.py:917"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/step6_cover.py"
+   ]
+  },
+  "cover_style_rotation": {
+   "import_sites": [
+    "src/autoslice/manual_lane/step6_cover.py:12"
+   ],
+   "names": {
+    "REPO_TABLE": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/step6_cover.py:57"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/step6_cover.py:13"
+     ],
+     "type_checking_only": false
+    },
+    "__file__": {
+     "kind": "module-attr",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/step6_cover.py:58"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/step6_cover.py"
+   ]
+  },
+  "cpa_gemini_client": {
+   "import_sites": [],
+   "names": {
+    "JsonMap": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/cost_receipts.py:34",
+      "src/autoslice/manual_lane/cost_receipts.py:52",
+      "src/autoslice/manual_lane/cost_receipts.py:71",
+      "src/autoslice/manual_lane/cost_summary.py:57",
+      "src/autoslice/manual_lane/cost_summary.py:61",
+      "src/autoslice/manual_lane/cost_summary.py:72",
+      "src/autoslice/manual_lane/cost_summary.py:85",
+      "src/autoslice/manual_lane/cost_summary.py:103",
+      "src/autoslice/manual_lane/cost_summary.py:108",
+      "src/autoslice/manual_lane/cost_summary.py:272",
+      "src/autoslice/manual_lane/cost_summary.py:316",
+      "src/autoslice/manual_lane/cost_summary.py:334",
+      "src/autoslice/manual_lane/cost_summary.py:341",
+      "src/autoslice/manual_lane/cost_summary.py:360",
+      "src/autoslice/manual_lane/cost_summary.py:459"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/adapters.py:36",
+      "src/autoslice/manual_lane/cost_receipts.py:14",
+      "src/autoslice/manual_lane/cost_summary.py:16"
+     ],
+     "type_checking_only": false
+    },
+    "JsonObject": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/cost_receipts.py:34",
+      "src/autoslice/manual_lane/cost_receipts.py:35",
+      "src/autoslice/manual_lane/cost_receipts.py:83",
+      "src/autoslice/manual_lane/cost_receipts.py:106",
+      "src/autoslice/manual_lane/cost_receipts.py:108",
+      "src/autoslice/manual_lane/cost_receipts.py:116",
+      "src/autoslice/manual_lane/cost_receipts.py:129",
+      "src/autoslice/manual_lane/cost_receipts.py:146",
+      "src/autoslice/manual_lane/cost_summary.py:39",
+      "src/autoslice/manual_lane/cost_summary.py:40",
+      "src/autoslice/manual_lane/cost_summary.py:43",
+      "src/autoslice/manual_lane/cost_summary.py:48",
+      "src/autoslice/manual_lane/cost_summary.py:265",
+      "src/autoslice/manual_lane/cost_summary.py:277",
+      "src/autoslice/manual_lane/cost_summary.py:279",
+      "src/autoslice/manual_lane/cost_summary.py:380",
+      "src/autoslice/manual_lane/cost_summary.py:415",
+      "src/autoslice/manual_lane/cost_summary.py:424",
+      "src/autoslice/manual_lane/cost_summary.py:432",
+      "src/autoslice/manual_lane/cost_summary.py:438",
+      "src/autoslice/manual_lane/cost_summary.py:449",
+      "src/autoslice/manual_lane/cost_summary.py:460"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/cost_receipts.py:14",
+      "src/autoslice/manual_lane/cost_summary.py:16"
+     ],
+     "type_checking_only": false
+    },
+    "JsonValue": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/adapters.py:106",
+      "src/autoslice/manual_lane/adapters.py:123",
+      "src/autoslice/manual_lane/clip_init.py:58",
+      "src/autoslice/manual_lane/clip_init.py:59",
+      "src/autoslice/manual_lane/clip_init.py:60",
+      "src/autoslice/manual_lane/config.py:80",
+      "src/autoslice/manual_lane/config.py:81",
+      "src/autoslice/manual_lane/config.py:85",
+      "src/autoslice/manual_lane/config.py:86",
+      "src/autoslice/manual_lane/config.py:87",
+      "src/autoslice/manual_lane/config.py:91",
+      "src/autoslice/manual_lane/config.py:103",
+      "src/autoslice/manual_lane/cost_receipts.py:24",
+      "src/autoslice/manual_lane/cost_summary.py:43",
+      "src/autoslice/manual_lane/doubt_policy.py:113",
+      "src/autoslice/manual_lane/doubt_policy.py:114",
+      "src/autoslice/manual_lane/doubt_policy.py:115",
+      "src/autoslice/manual_lane/doubt_policy.py:116",
+      "src/autoslice/manual_lane/doubt_policy.py:117",
+      "src/autoslice/manual_lane/doubt_policy.py:118",
+      "src/autoslice/manual_lane/doubt_policy.py:119",
+      "src/autoslice/manual_lane/doubt_policy.py:120",
+      "src/autoslice/manual_lane/doubt_policy.py:121",
+      "src/autoslice/manual_lane/doubt_policy.py:122",
+      "src/autoslice/manual_lane/doubt_policy.py:123",
+      "src/autoslice/manual_lane/doubt_policy.py:124",
+      "src/autoslice/manual_lane/doubt_policy.py:125",
+      "src/autoslice/manual_lane/doubt_policy.py:126",
+      "src/autoslice/manual_lane/doubt_policy.py:127",
+      "src/autoslice/manual_lane/doubt_policy.py:128",
+      "src/autoslice/manual_lane/lane_rules.py:268",
+      "src/autoslice/manual_lane/lane_rules.py:272",
+      "src/autoslice/manual_lane/layout.py:179",
+      "src/autoslice/manual_lane/layout.py:218",
+      "src/autoslice/manual_lane/layout.py:228",
+      "src/autoslice/manual_lane/layout.py:239",
+      "src/autoslice/manual_lane/mishearing.py:48",
+      "src/autoslice/manual_lane/mishearing.py:49",
+      "src/autoslice/manual_lane/mishearing.py:55",
+      "src/autoslice/manual_lane/mishearing.py:56",
+      "src/autoslice/manual_lane/name_consistency.py:101",
+      "src/autoslice/manual_lane/name_consistency.py:102",
+      "src/autoslice/manual_lane/name_consistency.py:103",
+      "src/autoslice/manual_lane/name_consistency.py:104",
+      "src/autoslice/manual_lane/name_consistency.py:105",
+      "src/autoslice/manual_lane/name_match.py:47",
+      "src/autoslice/manual_lane/name_match.py:48",
+      "src/autoslice/manual_lane/name_match.py:49",
+      "src/autoslice/manual_lane/name_match.py:50",
+      "src/autoslice/manual_lane/redo.py:325",
+      "src/autoslice/manual_lane/stage_package.py:84",
+      "src/autoslice/manual_lane/stage_package.py:85",
+      "src/autoslice/manual_lane/stage_package.py:89",
+      "src/autoslice/manual_lane/stage_package.py:90",
+      "src/autoslice/manual_lane/stage_package.py:91",
+      "src/autoslice/manual_lane/stage_package.py:92",
+      "src/autoslice/manual_lane/stage_package.py:133",
+      "src/autoslice/manual_lane/stage_package.py:134",
+      "src/autoslice/manual_lane/stage_package.py:167",
+      "src/autoslice/manual_lane/state.py:122",
+      "src/autoslice/manual_lane/state.py:158",
+      "src/autoslice/manual_lane/state.py:210",
+      "src/autoslice/manual_lane/state.py:211",
+      "src/autoslice/manual_lane/state.py:215",
+      "src/autoslice/manual_lane/state.py:216",
+      "src/autoslice/manual_lane/step3_evidence.py:126",
+      "src/autoslice/manual_lane/step3_evidence.py:134",
+      "src/autoslice/manual_lane/step6_cover.py:304",
+      "src/autoslice/manual_lane/step6_cover.py:796",
+      "src/autoslice/manual_lane/step6_cover.py:823",
+      "src/autoslice/manual_lane/step6_cover.py:836",
+      "src/autoslice/manual_lane/step6_cover_round.py:73",
+      "src/autoslice/manual_lane/step6_cover_round.py:74",
+      "src/autoslice/manual_lane/step6_cover_round.py:84",
+      "src/autoslice/manual_lane/step6_cover_round.py:207",
+      "src/autoslice/manual_lane/step6_cover_round.py:230",
+      "src/autoslice/manual_lane/step6_cover_round.py:498",
+      "src/autoslice/manual_lane/step6_cover_round.py:508",
+      "src/autoslice/manual_lane/step6_cover_types.py:23",
+      "src/autoslice/manual_lane/step6_cover_types.py:61",
+      "src/autoslice/manual_lane/step6_cover_types.py:65",
+      "src/autoslice/manual_lane/step6_cover_types.py:67",
+      "src/autoslice/manual_lane/step6_cover_types.py:75",
+      "src/autoslice/manual_lane/step6_cover_types.py:122",
+      "src/autoslice/manual_lane/step6_cover_types.py:144",
+      "src/autoslice/manual_lane/step6_cover_types.py:155",
+      "src/autoslice/manual_lane/step6_cover_types.py:156",
+      "src/autoslice/manual_lane/step6_cover_types.py:157",
+      "src/autoslice/manual_lane/step6_cover_types.py:158",
+      "src/autoslice/manual_lane/step6_cover_types.py:160",
+      "src/autoslice/manual_lane/step6_cover_types.py:162",
+      "src/autoslice/manual_lane/step6_cover_types.py:174",
+      "src/autoslice/manual_lane/step6_cover_types.py:177",
+      "src/autoslice/manual_lane/step6_cover_types.py:178",
+      "src/autoslice/manual_lane/step6_cover_types.py:184",
+      "src/autoslice/manual_lane/step6_cover_types.py:199",
+      "src/autoslice/manual_lane/step6_cover_types.py:232",
+      "src/autoslice/manual_lane/step_cut.py:61",
+      "src/autoslice/manual_lane/step_cut.py:82",
+      "src/autoslice/manual_lane/variant_c.py:134",
+      "src/autoslice/manual_lane/variant_c.py:135",
+      "src/autoslice/manual_lane/variant_c.py:475",
+      "src/autoslice/manual_lane/work_context.py:58",
+      "src/autoslice/manual_lane/work_context.py:59",
+      "src/autoslice/manual_lane/work_context.py:60",
+      "src/autoslice/manual_lane/work_context.py:62",
+      "src/autoslice/manual_lane/work_context.py:162",
+      "src/autoslice/manual_lane/work_context.py:197",
+      "src/autoslice/manual_lane/work_lookup.py:135"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/adapters.py:36",
+      "src/autoslice/manual_lane/clip_init.py:22",
+      "src/autoslice/manual_lane/config.py:16",
+      "src/autoslice/manual_lane/cost_receipts.py:14",
+      "src/autoslice/manual_lane/cost_summary.py:16",
+      "src/autoslice/manual_lane/cover_import.py:33",
+      "src/autoslice/manual_lane/cover_pick.py:22",
+      "src/autoslice/manual_lane/doubt_policy.py:29",
+      "src/autoslice/manual_lane/lane_rules.py:15",
+      "src/autoslice/manual_lane/layout.py:33",
+      "src/autoslice/manual_lane/mishearing.py:17",
+      "src/autoslice/manual_lane/name_consistency.py:43",
+      "src/autoslice/manual_lane/name_match.py:35",
+      "src/autoslice/manual_lane/redo.py:58",
+      "src/autoslice/manual_lane/stage_package.py:37",
+      "src/autoslice/manual_lane/state.py:26",
+      "src/autoslice/manual_lane/step3_evidence.py:38",
+      "src/autoslice/manual_lane/step6_cover.py:51",
+      "src/autoslice/manual_lane/step6_cover_round.py:52",
+      "src/autoslice/manual_lane/step6_cover_types.py:9",
+      "src/autoslice/manual_lane/step_cut.py:48",
+      "src/autoslice/manual_lane/step_import.py:28",
+      "src/autoslice/manual_lane/variant_c.py:45",
+      "src/autoslice/manual_lane/work_context.py:38",
+      "src/autoslice/manual_lane/work_lookup.py:42"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/adapters.py",
+    "src/autoslice/manual_lane/clip_init.py",
+    "src/autoslice/manual_lane/config.py",
+    "src/autoslice/manual_lane/cost_receipts.py",
+    "src/autoslice/manual_lane/cost_summary.py",
+    "src/autoslice/manual_lane/cover_import.py",
+    "src/autoslice/manual_lane/cover_pick.py",
+    "src/autoslice/manual_lane/doubt_policy.py",
+    "src/autoslice/manual_lane/lane_rules.py",
+    "src/autoslice/manual_lane/layout.py",
+    "src/autoslice/manual_lane/mishearing.py",
+    "src/autoslice/manual_lane/name_consistency.py",
+    "src/autoslice/manual_lane/name_match.py",
+    "src/autoslice/manual_lane/redo.py",
+    "src/autoslice/manual_lane/stage_package.py",
+    "src/autoslice/manual_lane/state.py",
+    "src/autoslice/manual_lane/step3_evidence.py",
+    "src/autoslice/manual_lane/step6_cover.py",
+    "src/autoslice/manual_lane/step6_cover_round.py",
+    "src/autoslice/manual_lane/step6_cover_types.py",
+    "src/autoslice/manual_lane/step_cut.py",
+    "src/autoslice/manual_lane/step_import.py",
+    "src/autoslice/manual_lane/variant_c.py",
+    "src/autoslice/manual_lane/work_context.py",
+    "src/autoslice/manual_lane/work_lookup.py"
+   ]
+  },
+  "crawl_window": {
+   "import_sites": [],
+   "names": {
+    "CrawlWindow": {
+     "kind": "class",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/graph_context.py:208",
+      "src/autoslice/manual_lane/graph_context.py:235"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/graph_context.py:25"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/graph_context.py"
+   ]
+  },
+  "cue_split_hygiene": {
+   "import_sites": [],
+   "names": {
+    "merge_release_grade_cues": {
+     "kind": "function",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/normalize.py:497"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/normalize.py:495"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/normalize.py"
+   ]
+  },
+  "danmaku_evidence": {
+   "import_sites": [],
+   "names": {
+    "BURST_HINT_AFTER_MS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/discover_select.py:465"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover_select.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "BURST_LEAD_MS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/discover_select.py:399"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover_select.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "DanmakuItem": {
+     "kind": "class",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/discover_select.py:267",
+      "src/autoslice/manual_lane/discover_select.py:275",
+      "src/autoslice/manual_lane/discover_select.py:292",
+      "src/autoslice/manual_lane/discover_select.py:361"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover_select.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "SessionDensity": {
+     "kind": "class",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/discover.py:245",
+      "src/autoslice/manual_lane/discover_select.py:286",
+      "src/autoslice/manual_lane/discover_select.py:296",
+      "src/autoslice/manual_lane/discover_select.py:303",
+      "src/autoslice/manual_lane/discover_select.py:322"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover.py:45",
+      "src/autoslice/manual_lane/discover_select.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "burst_hint_lines": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/discover_select.py:338"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover_select.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "find_session_bursts": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/discover_select.py:317",
+      "src/autoslice/manual_lane/discover_select.py:338"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover_select.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "laughs": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/discover_select.py:293"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover_select.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "load_danmaku_xml": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/discover_select.py:281"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover_select.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "session_density": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/discover_select.py:289",
+      "src/autoslice/manual_lane/discover_select.py:300"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover_select.py:32"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/discover.py",
+    "src/autoslice/manual_lane/discover_select.py"
+   ]
+  },
+  "evidence_identity": {
+   "import_sites": [],
+   "names": {
+    "file_sha256": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/common.py:44"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/common.py:42"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/common.py"
+   ]
+  },
+  "final_subtitle_audio_gate": {
+   "import_sites": [],
+   "names": {
+    "FinalSubtitleAudioGateError": {
+     "kind": "class",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/checks.py:290"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:266"
+     ],
+     "type_checking_only": false
+    },
+    "_default_extract_audio": {
+     "kind": "function",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/checks.py:320"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:313"
+     ],
+     "type_checking_only": false
+    },
+    "capture_final_subtitle_audio_check": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/checks.py:286"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:266"
+     ],
+     "type_checking_only": false
+    },
+    "validate_final_subtitle_audio_check": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/checks.py:288"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:266"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/checks.py"
+   ]
+  },
+  "intro_receipt": {
+   "import_sites": [],
+   "names": {
+    "declared_no_intro": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/checks.py:237",
+      "src/autoslice/manual_lane/gates.py:263",
+      "src/autoslice/manual_lane/intro_attestation.py:51"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:234",
+      "src/autoslice/manual_lane/gates.py:261",
+      "src/autoslice/manual_lane/intro_attestation.py:49"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/checks.py",
+    "src/autoslice/manual_lane/gates.py",
+    "src/autoslice/manual_lane/intro_attestation.py"
+   ]
+  },
+  "knowledge_graph": {
+   "import_sites": [],
+   "names": {
+    "EDGES_FILE": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/graph_context.py:131"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/graph_context.py:23"
+     ],
+     "type_checking_only": false
+    },
+    "Edge": {
+     "kind": "class",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/graph_context.py:213",
+      "src/autoslice/manual_lane/graph_context.py:241",
+      "src/autoslice/manual_lane/graph_context.py:260"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/graph_context.py:23"
+     ],
+     "type_checking_only": false
+    },
+    "Graph": {
+     "kind": "class",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/entity_settle.py:191",
+      "src/autoslice/manual_lane/entity_settle.py:226",
+      "src/autoslice/manual_lane/entity_settle.py:481",
+      "src/autoslice/manual_lane/entity_settle.py:490",
+      "src/autoslice/manual_lane/entity_settle.py:637",
+      "src/autoslice/manual_lane/entity_settle.py:714",
+      "src/autoslice/manual_lane/graph_context.py:71",
+      "src/autoslice/manual_lane/graph_context.py:157",
+      "src/autoslice/manual_lane/graph_context.py:174",
+      "src/autoslice/manual_lane/graph_context.py:213",
+      "src/autoslice/manual_lane/graph_context.py:228",
+      "src/autoslice/manual_lane/knowledge_observe.py:42",
+      "src/autoslice/manual_lane/knowledge_observe.py:46",
+      "src/autoslice/manual_lane/knowledge_observe.py:64",
+      "src/autoslice/manual_lane/knowledge_observe.py:91",
+      "src/autoslice/manual_lane/noun_recheck.py:95",
+      "src/autoslice/manual_lane/noun_recheck.py:138",
+      "src/autoslice/manual_lane/noun_review.py:59",
+      "src/autoslice/manual_lane/noun_review.py:79",
+      "src/autoslice/manual_lane/noun_review.py:94",
+      "src/autoslice/manual_lane/noun_review.py:107",
+      "src/autoslice/manual_lane/noun_review.py:158",
+      "src/autoslice/manual_lane/noun_settle.py:214",
+      "src/autoslice/manual_lane/noun_settle.py:447",
+      "src/autoslice/manual_lane/noun_settle.py:458",
+      "src/autoslice/manual_lane/noun_settle.py:494",
+      "src/autoslice/manual_lane/noun_settle.py:508",
+      "src/autoslice/manual_lane/noun_settle.py:533",
+      "src/autoslice/manual_lane/noun_settle.py:556",
+      "src/autoslice/manual_lane/noun_settle.py:567",
+      "src/autoslice/manual_lane/noun_settle.py:641",
+      "src/autoslice/manual_lane/noun_settle.py:696",
+      "src/autoslice/manual_lane/spelling_evidence.py:20"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/entity_settle.py:41",
+      "src/autoslice/manual_lane/graph_context.py:23",
+      "src/autoslice/manual_lane/knowledge_observe.py:26",
+      "src/autoslice/manual_lane/noun_recheck.py:29",
+      "src/autoslice/manual_lane/noun_review.py:32",
+      "src/autoslice/manual_lane/noun_settle.py:40",
+      "src/autoslice/manual_lane/spelling_evidence.py:9"
+     ],
+     "type_checking_only": false
+    },
+    "NODES_FILE": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/graph_context.py:131",
+      "src/autoslice/manual_lane/step_io.py:585"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/graph_context.py:23",
+      "src/autoslice/manual_lane/step_io.py:21"
+     ],
+     "type_checking_only": false
+    },
+    "NODE_KINDS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/knowledge_observe.py:113",
+      "src/autoslice/manual_lane/noun_settle.py:551"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/knowledge_observe.py:26",
+      "src/autoslice/manual_lane/noun_settle.py:40"
+     ],
+     "type_checking_only": false
+    },
+    "Node": {
+     "kind": "class",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/entity_settle.py:221",
+      "src/autoslice/manual_lane/graph_context.py:72",
+      "src/autoslice/manual_lane/graph_context.py:157",
+      "src/autoslice/manual_lane/graph_context.py:165",
+      "src/autoslice/manual_lane/graph_context.py:174",
+      "src/autoslice/manual_lane/graph_context.py:213",
+      "src/autoslice/manual_lane/graph_context.py:228",
+      "src/autoslice/manual_lane/graph_context.py:241",
+      "src/autoslice/manual_lane/graph_context.py:260",
+      "src/autoslice/manual_lane/noun_review.py:94",
+      "src/autoslice/manual_lane/noun_settle.py:214",
+      "src/autoslice/manual_lane/noun_settle.py:228",
+      "src/autoslice/manual_lane/noun_settle.py:254",
+      "src/autoslice/manual_lane/noun_settle.py:379",
+      "src/autoslice/manual_lane/noun_settle.py:396",
+      "src/autoslice/manual_lane/noun_settle.py:447",
+      "src/autoslice/manual_lane/spelling_evidence.py:20"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/entity_settle.py:41",
+      "src/autoslice/manual_lane/graph_context.py:23",
+      "src/autoslice/manual_lane/noun_review.py:32",
+      "src/autoslice/manual_lane/noun_settle.py:40",
+      "src/autoslice/manual_lane/spelling_evidence.py:9"
+     ],
+     "type_checking_only": false
+    },
+    "Source": {
+     "kind": "class",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/graph_context.py:179",
+      "src/autoslice/manual_lane/spelling_evidence.py:16"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/graph_context.py:23",
+      "src/autoslice/manual_lane/spelling_evidence.py:9"
+     ],
+     "type_checking_only": false
+    },
+    "load_graph": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/graph_context.py:124",
+      "src/autoslice/manual_lane/knowledge_observe.py:43",
+      "src/autoslice/manual_lane/step_io.py:587"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/graph_context.py:23",
+      "src/autoslice/manual_lane/knowledge_observe.py:26",
+      "src/autoslice/manual_lane/step_io.py:21"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/entity_settle.py",
+    "src/autoslice/manual_lane/graph_context.py",
+    "src/autoslice/manual_lane/knowledge_observe.py",
+    "src/autoslice/manual_lane/noun_recheck.py",
+    "src/autoslice/manual_lane/noun_review.py",
+    "src/autoslice/manual_lane/noun_settle.py",
+    "src/autoslice/manual_lane/spelling_evidence.py",
+    "src/autoslice/manual_lane/step_io.py"
+   ]
+  },
+  "cover_style": {
+   "import_sites": [],
+   "names": {
+    "MIN_PUNCH": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/checks.py:672"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:648"
+     ],
+     "type_checking_only": false
+    },
+    "SAFE_X0": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/checks.py:675"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:648"
+     ],
+     "type_checking_only": false
+    },
+    "SAFE_X1": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/checks.py:675"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:648"
+     ],
+     "type_checking_only": false
+    },
+    "missing_glyphs": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/checks.py:661"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:648"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/checks.py"
+   ]
+  },
+  "name_initials": {
+   "import_sites": [
+    "src/autoslice/manual_lane/circle_context.py:28",
+    "src/autoslice/manual_lane/graph_context.py:21"
+   ],
+   "names": {
+    "ALIAS_QUERY": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/circle_context.py:187",
+      "src/autoslice/manual_lane/circle_context.py:193"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "letters": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/circle_context.py:245"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "listed": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/circle_context.py:192"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "same_letters": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/graph_context.py:91"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "signs": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/circle_context.py:249"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "written": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/circle_context.py:247"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/circle_context.py",
+    "src/autoslice/manual_lane/graph_context.py"
+   ]
+  },
+  "new_bv_repair_authority": {
+   "import_sites": [],
+   "names": {
+    "NewBvRepairAuthorityError": {
+     "kind": "class",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/package.py:51"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/package.py:42"
+     ],
+     "type_checking_only": false
+    },
+    "build_new_bv_repair_authority": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/title_history.py:389",
+      "src/autoslice/manual_lane/title_history.py:440"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/title_history.py:371",
+      "src/autoslice/manual_lane/title_history.py:436"
+     ],
+     "type_checking_only": false
+    },
+    "replay_first_publication_manifest": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/title_history.py:460"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/title_history.py:458"
+     ],
+     "type_checking_only": false
+    },
+    "validate_new_bv_repair_authority": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/package.py:49"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/package.py:42"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/package.py",
+    "src/autoslice/manual_lane/title_history.py"
+   ]
+  },
+  "part_name_contract": {
+   "import_sites": [],
+   "names": {
+    "same_stable": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:57"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/title_receipt_shape.py:27"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/title_receipt_shape.py"
+   ]
+  },
+  "principles_markers": {
+   "import_sites": [],
+   "names": {
+    "markers": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/entity_pronoun.py:143",
+      "src/autoslice/manual_lane/entity_pronoun.py:181"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/entity_pronoun.py:21"
+     ],
+     "type_checking_only": false
+    },
+    "strip_markers": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/entity_pronoun.py:204",
+      "src/autoslice/manual_lane/step_io.py:577"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/entity_pronoun.py:21",
+      "src/autoslice/manual_lane/step_io.py:22"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/entity_pronoun.py",
+    "src/autoslice/manual_lane/step_io.py"
+   ]
+  },
+  "prompt_material_hash": {
+   "import_sites": [],
+   "names": {
+    "prompt_material_sha256": {
+     "kind": "function",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/adapters.py:636"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/adapters.py:626"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/adapters.py"
+   ]
+  },
+  "provider_failure_class": {
+   "import_sites": [
+    "src/autoslice/manual_lane/adapters.py:26",
+    "src/autoslice/manual_lane/focused_retry.py:7",
+    "src/autoslice/manual_lane/step3_evidence.py:18",
+    "src/autoslice/manual_lane/step_io.py:19",
+    "src/autoslice/manual_lane/suspend.py:29"
+   ],
+   "names": {
+    "BALANCE": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/step_io.py:222"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "QUOTA": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/step3_evidence.py:260",
+      "src/autoslice/manual_lane/step_io.py:222"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "STALL": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/step3_evidence.py:260"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "WAITING_KINDS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/focused_retry.py:33",
+      "src/autoslice/manual_lane/suspend.py:125"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "WAIT_LIMIT_S": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/suspend.py:37"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "agy_then_cpa_shell": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/adapters.py:670"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "agy_usable": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/adapters.py:606"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "classify_failure": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/suspend.py:123"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "classify_text": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/focused_retry.py:33",
+      "src/autoslice/manual_lane/step_io.py:222",
+      "src/autoslice/manual_lane/suspend.py:124"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/adapters.py",
+    "src/autoslice/manual_lane/focused_retry.py",
+    "src/autoslice/manual_lane/step3_evidence.py",
+    "src/autoslice/manual_lane/step_io.py",
+    "src/autoslice/manual_lane/suspend.py"
+   ]
+  },
+  "public_bilibili_search": {
+   "import_sites": [],
+   "names": {
+    "PublicBilibiliSearch": {
+     "kind": "class",
+     "calls": [
+      "src/autoslice/manual_lane/bilibili_lookup.py:71"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/bilibili_lookup.py:27"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/bilibili_lookup.py"
+   ]
+  },
+  "publication_authority_store": {
+   "import_sites": [],
+   "names": {
+    "same_binding": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/lane_publish/authority.py:67",
+      "src/autoslice/lane_publish/metadata.py:227",
+      "src/autoslice/lane_publish/metadata.py:420",
+      "src/autoslice/lane_publish/repair.py:84"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/lane_publish/authority.py:18",
+      "src/autoslice/lane_publish/metadata.py:32",
+      "src/autoslice/lane_publish/repair.py:25"
+     ],
+     "type_checking_only": false
+    },
+    "same_file": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/lane_publish/repair.py:87"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/lane_publish/repair.py:25"
+     ],
+     "type_checking_only": false
+    },
+    "with_durable_authority": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/lane_publish/registry.py:70"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/lane_publish/registry.py:30"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/lane_publish/authority.py",
+    "src/autoslice/lane_publish/metadata.py",
+    "src/autoslice/lane_publish/registry.py",
+    "src/autoslice/lane_publish/repair.py"
+   ]
+  },
+  "publication_registry": {
+   "import_sites": [
+    "src/autoslice/manual_lane/auto_run.py:524"
+   ],
+   "names": {
+    "load_publication_registry": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/lane_publish/registry.py:57",
+      "src/autoslice/manual_lane/intro_attestation.py:194",
+      "src/autoslice/manual_lane/title_history.py:105",
+      "src/autoslice/manual_lane/title_history.py:193",
+      "src/autoslice/manual_lane/title_history.py:254",
+      "src/autoslice/manual_lane/title_history.py:283",
+      "src/autoslice/manual_lane/title_history.py:427"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/lane_publish/registry.py:31",
+      "src/autoslice/manual_lane/intro_attestation.py:192",
+      "src/autoslice/manual_lane/title_history.py:28"
+     ],
+     "type_checking_only": false
+    },
+    "published_at": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/title_history.py:429"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/title_history.py:28"
+     ],
+     "type_checking_only": false
+    },
+    "verified_publication": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/title_history.py:192",
+      "src/autoslice/manual_lane/title_history.py:218",
+      "src/autoslice/manual_lane/title_history.py:255",
+      "src/autoslice/manual_lane/title_history.py:284"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/title_history.py:28"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/lane_publish/registry.py",
+    "src/autoslice/manual_lane/auto_run.py",
+    "src/autoslice/manual_lane/intro_attestation.py",
+    "src/autoslice/manual_lane/title_history.py"
+   ]
+  },
+  "publication_state_projection": {
+   "import_sites": [],
+   "names": {
+    "RECONCILIATION_SCHEMA": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/lane_publish/registry.py:88"
+     ],
+     "imported_at": [
+      "src/autoslice/lane_publish/registry.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "RUNTIME_REGISTRY_SCHEMA": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/lane_publish/registry.py:41"
+     ],
+     "imported_at": [
+      "src/autoslice/lane_publish/registry.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "_reconciliation_lock": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/lane_publish/registry.py:75"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/lane_publish/registry.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "validate_runtime_registry_entry": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/lane_publish/registry.py:71"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/lane_publish/registry.py:32"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/lane_publish/registry.py"
+   ]
+  },
+  "published_song_history": {
+   "import_sites": [],
+   "names": {
+    "normalize_song_title": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/song_day.py:74",
+      "src/autoslice/manual_lane/song_day.py:88"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/song_day.py:24"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/song_day.py"
+   ]
+  },
+  "response_format": {
+   "import_sites": [],
+   "names": {
+    "JSON_OBJECT": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/adapters.py:640"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/adapters.py:627"
+     ],
+     "type_checking_only": false
+    },
+    "guard_json_object": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/adapters.py:640"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/adapters.py:627"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/adapters.py"
+   ]
+  },
+  "review_evidence": {
+   "import_sites": [],
+   "names": {
+    "SourceCue": {
+     "kind": "class",
+     "calls": [
+      "src/autoslice/manual_lane/discover_select.py:263"
+     ],
+     "refs": [
+      "src/autoslice/manual_lane/discover_select.py:222",
+      "src/autoslice/manual_lane/discover_select.py:262",
+      "src/autoslice/manual_lane/discover_select.py:361",
+      "src/autoslice/manual_lane/discover_select.py:435"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover_select.py:43"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/discover_select.py"
+   ]
+  },
+  "review_package_ass_audit": {
+   "import_sites": [],
+   "names": {
+    "audit_review_package_ass": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/checks.py:198"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:195"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/checks.py"
+   ]
+  },
+  "romaji_kana": {
+   "import_sites": [],
+   "names": {
+    "fold_romaji_words": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/score.py:140"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/score.py:22"
+     ],
+     "type_checking_only": false
+    },
+    "kana_as_hiragana": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/score.py:140"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/score.py:22"
+     ],
+     "type_checking_only": false
+    },
+    "romaji_to_hiragana": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/name_match.py:636"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/name_match.py:29"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/name_match.py",
+    "src/autoslice/manual_lane/score.py"
+   ]
+  },
+  "selection_scorecard": {
+   "import_sites": [],
+   "names": {
+    "selection_rank_key": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/discover_select.py:600"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover_select.py:44"
+     ],
+     "type_checking_only": false
+    },
+    "selection_scorecard_is_valid": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/discover_select.py:772"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover_select.py:44"
+     ],
+     "type_checking_only": false
+    },
+    "selection_scorecard_production_admission": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/discover_select.py:621"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover_select.py:44"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/discover_select.py"
+   ]
+  },
+  "semantic_candidate_selector": {
+   "import_sites": [],
+   "names": {
+    "LlmCallError": {
+     "kind": "re-export/import",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/discover_select.py:476"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover_select.py:438"
+     ],
+     "type_checking_only": false
+    },
+    "chat_is_cheer": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/discover_select.py:272"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover_select.py:270"
+     ],
+     "type_checking_only": false
+    },
+    "select_semantic_session_candidates_covered": {
+     "kind": "function",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/discover_select.py:123"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover_select.py:121"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/discover_select.py"
+   ]
+  },
+  "session_relation_authority": {
+   "import_sites": [],
+   "names": {
+    "resolve_session_relation": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/step6_cover.py:589"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/step6_cover.py:584"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/step6_cover.py"
+   ]
+  },
+  "source_media_concat": {
+   "import_sites": [],
+   "names": {
+    "_concat_piece_command": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/compilation.py:362"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/compilation.py:342"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/compilation.py"
+   ]
+  },
+  "subtitle_display_limits": {
+   "import_sites": [
+    "src/autoslice/manual_lane/normalize.py:21"
+   ],
+   "names": {
+    "DEFAULT_MAX_VISUAL_LINES": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/checks.py:169",
+      "src/autoslice/finished_media_review/checks.py:202"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:40"
+     ],
+     "type_checking_only": false
+    },
+    "DEFAULT_MAX_VISUAL_LINE_CHARS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/checks.py:171",
+      "src/autoslice/finished_media_review/checks.py:203"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:40"
+     ],
+     "type_checking_only": false
+    },
+    "LONG_STATIC_CUE_SECONDS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/checks.py:173"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:40"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/checks.py",
+    "src/autoslice/manual_lane/normalize.py"
+   ]
+  },
+  "subtitle_rendering": {
+   "import_sites": [],
+   "names": {
+    "PERSON_STYLE_PREFIX": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/person_colours.py:82"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/person_colours.py:17"
+     ],
+     "type_checking_only": false
+    },
+    "_unsafe_word_cuts": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/subtitle_shape.py:88"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/subtitle_shape.py:12"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/person_colours.py",
+    "src/autoslice/manual_lane/subtitle_shape.py"
+   ]
+  },
+  "subtitle_validation": {
+   "import_sites": [],
+   "names": {
+    "_LEADING_PUNCT_RE": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/normalize.py:275",
+      "src/autoslice/manual_lane/normalize.py:335"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/normalize.py:22"
+     ],
+     "type_checking_only": false
+    },
+    "read_speed_error": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/step3_read_time.py:87"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/step3_read_time.py:7"
+     ],
+     "type_checking_only": false
+    },
+    "validate_srt_file": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/checks.py:162",
+      "src/autoslice/finished_media_review/checks.py:184"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:158",
+      "src/autoslice/finished_media_review/checks.py:179"
+     ],
+     "type_checking_only": false
+    },
+    "validate_srt_text": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/normalize.py:508",
+      "src/autoslice/manual_lane/playbook_step3.py:601"
+     ],
+     "refs": [
+      "src/autoslice/manual_lane/normalize.py:488"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/normalize.py:486",
+      "src/autoslice/manual_lane/normalize.py:504",
+      "src/autoslice/manual_lane/playbook_step3.py:589"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/checks.py",
+    "src/autoslice/manual_lane/normalize.py",
+    "src/autoslice/manual_lane/playbook_step3.py",
+    "src/autoslice/manual_lane/step3_read_time.py"
+   ]
+  },
+  "surface_canon": {
+   "import_sites": [],
+   "names": {
+    "canonicalize_caption_display_surfaces": {
+     "kind": "function",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/checks.py:531",
+      "src/autoslice/manual_lane/normalize.py:119"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:524",
+      "src/autoslice/manual_lane/normalize.py:23"
+     ],
+     "type_checking_only": false
+    },
+    "canonicalize_expected_value_surfaces": {
+     "kind": "function",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/normalize.py:120"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/normalize.py:23"
+     ],
+     "type_checking_only": false
+    },
+    "canonicalize_hard_meme_surfaces": {
+     "kind": "function",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/checks.py:531",
+      "src/autoslice/manual_lane/normalize.py:119"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:524",
+      "src/autoslice/manual_lane/normalize.py:23"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/checks.py",
+    "src/autoslice/manual_lane/normalize.py"
+   ]
+  },
+  "talk_filler": {
+   "import_sites": [],
+   "names": {
+    "MIN_TALK_EFFECTIVE_DURATION_MS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/finished_media_review/checks.py:492",
+      "src/autoslice/finished_media_review/checks.py:513"
+     ],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:486"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/checks.py"
+   ]
+  },
+  "talk_quota_authority": {
+   "import_sites": [],
+   "names": {
+    "resolve_quota_grant": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/discover_select.py:711"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/discover_select.py:49"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/discover_select.py"
+   ]
+  },
+  "title_cover_quotes": {
+   "import_sites": [],
+   "names": {
+    "check_cover_quotes": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/checks.py:572"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:561"
+     ],
+     "type_checking_only": false
+    },
+    "check_title_quotes": {
+     "kind": "re-export/import",
+     "calls": [
+      "src/autoslice/finished_media_review/checks.py:554"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:550"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/checks.py"
+   ]
+  },
+  "title_cover_scoring": {
+   "import_sites": [],
+   "names": {
+    "AXES": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/review_cover_recompose.py:446"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/review_cover_recompose.py:17"
+     ],
+     "type_checking_only": false
+    },
+    "TEXT_ON_FACE_MAX_SHARE": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/review_cover.py:357",
+      "src/autoslice/manual_lane/review_cover_recompose.py:498"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/review_cover.py:353",
+      "src/autoslice/manual_lane/review_cover_recompose.py:17"
+     ],
+     "type_checking_only": false
+    },
+    "contact_sheet": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/step6_cover_round.py:458"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/step6_cover_round.py:423"
+     ],
+     "type_checking_only": false
+    },
+    "score_candidate": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/step6_cover.py:762"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/step6_cover.py:739"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/review_cover.py",
+    "src/autoslice/manual_lane/review_cover_recompose.py",
+    "src/autoslice/manual_lane/step6_cover.py",
+    "src/autoslice/manual_lane/step6_cover_round.py"
+   ]
+  },
+  "title_editorial_method": {
+   "import_sites": [],
+   "names": {
+    "AuthorityError": {
+     "kind": "class",
+     "calls": [
+      "src/autoslice/manual_lane/title_authority.py:75",
+      "src/autoslice/manual_lane/title_authority.py:89",
+      "src/autoslice/manual_lane/title_authority.py:149",
+      "src/autoslice/manual_lane/title_authority.py:315",
+      "src/autoslice/manual_lane/title_authority.py:318",
+      "src/autoslice/manual_lane/title_authority.py:320",
+      "src/autoslice/manual_lane/title_authority.py:324",
+      "src/autoslice/manual_lane/title_authority.py:327",
+      "src/autoslice/manual_lane/title_verdicts.py:140",
+      "src/autoslice/manual_lane/title_verdicts.py:146",
+      "src/autoslice/manual_lane/title_verdicts.py:149",
+      "src/autoslice/manual_lane/title_verdicts.py:152",
+      "src/autoslice/manual_lane/title_verdicts.py:157",
+      "src/autoslice/manual_lane/title_verdicts.py:163",
+      "src/autoslice/manual_lane/title_verdicts.py:165",
+      "src/autoslice/manual_lane/title_verdicts.py:173",
+      "src/autoslice/manual_lane/title_verdicts.py:176",
+      "src/autoslice/manual_lane/title_verdicts.py:179",
+      "src/autoslice/manual_lane/title_verdicts.py:182",
+      "src/autoslice/manual_lane/title_verdicts.py:189",
+      "src/autoslice/manual_lane/title_verdicts.py:195",
+      "src/autoslice/manual_lane/title_verdicts.py:201",
+      "src/autoslice/manual_lane/title_verdicts.py:352",
+      "src/autoslice/manual_lane/title_verdicts.py:354",
+      "src/autoslice/manual_lane/title_verdicts.py:357"
+     ],
+     "refs": [
+      "src/autoslice/manual_lane/title_verdicts.py:343"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/title_authority.py:30",
+      "src/autoslice/manual_lane/title_verdicts.py:31"
+     ],
+     "type_checking_only": false
+    },
+    "EXAMPLES_FILE": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/title_authority.py:30"
+     ],
+     "type_checking_only": false
+    },
+    "JUDGE_RULES_LAST": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/title_authority.py:30"
+     ],
+     "type_checking_only": false
+    },
+    "JUDGE_RULES_START": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/title_authority.py:30"
+     ],
+     "type_checking_only": false
+    },
+    "Source": {
+     "kind": "class",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/title_authority.py:81",
+      "src/autoslice/manual_lane/title_authority.py:93",
+      "src/autoslice/manual_lane/title_authority.py:126",
+      "src/autoslice/manual_lane/title_authority.py:133",
+      "src/autoslice/manual_lane/title_authority.py:171",
+      "src/autoslice/manual_lane/title_authority.py:177",
+      "src/autoslice/manual_lane/title_authority.py:257",
+      "src/autoslice/manual_lane/title_authority.py:337",
+      "src/autoslice/manual_lane/title_verdicts.py:214"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/title_authority.py:30",
+      "src/autoslice/manual_lane/title_verdicts.py:31"
+     ],
+     "type_checking_only": false
+    },
+    "SourceRecord": {
+     "kind": "class",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/title_authority.py:129",
+      "src/autoslice/manual_lane/title_authority.py:242"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/title_authority.py:30"
+     ],
+     "type_checking_only": false
+    },
+    "_read": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/title_authority.py:83",
+      "src/autoslice/manual_lane/title_authority.py:141",
+      "src/autoslice/manual_lane/title_verdicts.py:348"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/title_authority.py:30",
+      "src/autoslice/manual_lane/title_verdicts.py:31"
+     ],
+     "type_checking_only": false
+    },
+    "cover_text": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/title_authority.py:174"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/title_authority.py:30"
+     ],
+     "type_checking_only": false
+    },
+    "format_title_editorial_method": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/title_authority.py:154"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/title_authority.py:30"
+     ],
+     "type_checking_only": false
+    },
+    "load_title_editorial_method": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/title_authority.py:140",
+      "src/autoslice/manual_lane/title_authority.py:168",
+      "src/autoslice/manual_lane/title_authority.py:173",
+      "src/autoslice/manual_lane/title_authority.py:179",
+      "src/autoslice/manual_lane/title_authority.py:246",
+      "src/autoslice/manual_lane/title_authority.py:263",
+      "src/autoslice/manual_lane/title_authority.py:342",
+      "src/autoslice/manual_lane/title_authority.py:363",
+      "src/autoslice/manual_lane/title_authority.py:376"
+     ],
+     "refs": [
+      "src/autoslice/manual_lane/preflight.py:72"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/preflight.py:51",
+      "src/autoslice/manual_lane/title_authority.py:30"
+     ],
+     "type_checking_only": false
+    },
+    "title_rules": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/title_authority.py:347"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/title_authority.py:30"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/preflight.py",
+    "src/autoslice/manual_lane/title_authority.py",
+    "src/autoslice/manual_lane/title_verdicts.py"
+   ]
+  },
+  "title_policy": {
+   "import_sites": [
+    "src/autoslice/manual_lane/gates.py:276",
+    "src/autoslice/manual_lane/title_authority.py:109"
+   ],
+   "names": {
+    "_TITLE_BANNED_FILLER_WORDS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/gates.py:279"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "_TITLE_BANNED_REGEXES": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/gates.py:280"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "_TITLE_MAX_LEN": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/title_authority.py:114"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "_TITLE_MIN_CANDIDATES": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/title_authority.py:113"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "_TITLE_MIN_LEN": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/title_authority.py:114"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "_TITLE_PLATFORM_MAX_LEN": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/title_authority.py:115"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "_automatic_title_bans_prompt": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/title_authority.py:118"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "_title_wording": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/gates.py:278"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "canonicalize_publish_title": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/step6_title.py:270"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/step6_title.py:259"
+     ],
+     "type_checking_only": false
+    },
+    "publish_title_length_violations": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/step6_title.py:268"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/step6_title.py:259"
+     ],
+     "type_checking_only": false
+    },
+    "publish_title_policy_violations": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/checks.py:553",
+      "src/autoslice/manual_lane/step6_title.py:267"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:551",
+      "src/autoslice/manual_lane/step6_title.py:259"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/checks.py",
+    "src/autoslice/manual_lane/gates.py",
+    "src/autoslice/manual_lane/step6_title.py",
+    "src/autoslice/manual_lane/title_authority.py"
+   ]
+  },
+  "title_quote_check": {
+   "import_sites": [],
+   "names": {
+    "check_title_quotes": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/step6_title.py:415"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/step6_title.py:371"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/step6_title.py"
+   ]
+  },
+  "topic_entity_graph_load": {
+   "import_sites": [],
+   "names": {
+    "load_topic_entity_graph": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/manual_lane/step3_adjudicate.py:222"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/manual_lane/step3_adjudicate.py:16"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/manual_lane/step3_adjudicate.py"
+   ]
+  },
+  "unresolved_findings_gate": {
+   "import_sites": [],
+   "names": {
+    "unresolved_findings_problem": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/lane_publish/manifest.py:82",
+      "src/autoslice/lane_publish/manifest.py:145"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/lane_publish/manifest.py:16"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/lane_publish/manifest.py"
+   ]
+  },
+  "upload_description": {
+   "import_sites": [],
+   "names": {
+    "EXPECTED_SOURCE": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "src/autoslice/lane_publish/metadata.py:138"
+     ],
+     "imported_at": [
+      "src/autoslice/lane_publish/metadata.py:34"
+     ],
+     "type_checking_only": false
+    },
+    "description_for_title": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/checks.py:567",
+      "src/autoslice/manual_lane/stage_package.py:260"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:560",
+      "src/autoslice/manual_lane/stage_package.py:17"
+     ],
+     "type_checking_only": false
+    },
+    "with_source_line": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/lane_publish/repair.py:62"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/lane_publish/repair.py:24"
+     ],
+     "type_checking_only": false
+    },
+    "without_source_line": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/lane_publish/first.py:165",
+      "src/autoslice/lane_publish/repair.py:62",
+      "src/autoslice/manual_lane/revision_authority.py:165",
+      "src/autoslice/manual_lane/revision_authority.py:166"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/lane_publish/first.py:28",
+      "src/autoslice/lane_publish/repair.py:24",
+      "src/autoslice/manual_lane/revision_authority.py:32"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/checks.py",
+    "src/autoslice/lane_publish/first.py",
+    "src/autoslice/lane_publish/metadata.py",
+    "src/autoslice/lane_publish/repair.py",
+    "src/autoslice/manual_lane/revision_authority.py",
+    "src/autoslice/manual_lane/stage_package.py"
+   ]
+  },
+  "upload_tag_policy": {
+   "import_sites": [],
+   "names": {
+    "apply_tag_policy": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/lane_publish/manifest.py:106",
+      "src/autoslice/lane_publish/metadata.py:128",
+      "src/autoslice/manual_lane/step7_tags.py:84",
+      "src/autoslice/manual_lane/step7_tags.py:86",
+      "src/autoslice/manual_lane/step7_tags.py:182"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/lane_publish/manifest.py:17",
+      "src/autoslice/lane_publish/metadata.py:35",
+      "src/autoslice/manual_lane/step7_tags.py:15"
+     ],
+     "type_checking_only": false
+    },
+    "load_selected_upload_tag_policy": {
+     "kind": "function",
+     "calls": [],
+     "refs": [
+      "src/autoslice/manual_lane/preflight.py:70",
+      "src/autoslice/manual_lane/preflight.py:71"
+     ],
+     "imported_at": [
+      "src/autoslice/manual_lane/preflight.py:52"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/lane_publish/manifest.py",
+    "src/autoslice/lane_publish/metadata.py",
+    "src/autoslice/manual_lane/preflight.py",
+    "src/autoslice/manual_lane/step7_tags.py"
+   ]
+  },
+  "witness_disagreement": {
+   "import_sites": [],
+   "names": {
+    "find_witness_disagreements": {
+     "kind": "function",
+     "calls": [
+      "src/autoslice/finished_media_review/checks.py:297",
+      "src/autoslice/finished_media_review/checks.py:326"
+     ],
+     "refs": [],
+     "imported_at": [
+      "src/autoslice/finished_media_review/checks.py:271",
+      "src/autoslice/finished_media_review/checks.py:314"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "src/autoslice/finished_media_review/checks.py"
+   ]
+  }
+ },
+ "from_entry_scripts": {
+  "base_default": {
+   "import_sites": [],
+   "names": {
+    "default_base": {
+     "kind": "function",
+     "calls": [
+      "scripts/run_publication_queue.py:30"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/run_publication_queue.py:23"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/run_publication_queue.py"
+   ]
+  },
+  "bilibili_search_router": {
+   "import_sites": [],
+   "names": {
+    "router_search": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_community_names.py:234",
+      "scripts/crawl_news_events.py:177",
+      "scripts/crawl_streamer_registry.py:162",
+      "scripts/crawl_timely_terms.py:97"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_community_names.py:21",
+      "scripts/crawl_news_events.py:25",
+      "scripts/crawl_streamer_registry.py:25",
+      "scripts/crawl_timely_terms.py:17"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/crawl_community_names.py",
+    "scripts/crawl_news_events.py",
+    "scripts/crawl_streamer_registry.py",
+    "scripts/crawl_timely_terms.py"
+   ]
+  },
+  "channel_profile": {
+   "import_sites": [],
+   "names": {
+    "load_channel_profile": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_community_names.py:42",
+      "scripts/crawl_news_events.py:45",
+      "scripts/crawl_psplive_roster.py:28",
+      "scripts/crawl_streamer_dynamics.py:33",
+      "scripts/crawl_streamer_registry.py:47",
+      "scripts/crawl_timely_terms.py:33",
+      "scripts/crawl_topic_entity_graph.py:28"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_community_names.py:23",
+      "scripts/crawl_news_events.py:31",
+      "scripts/crawl_psplive_roster.py:18",
+      "scripts/crawl_streamer_dynamics.py:18",
+      "scripts/crawl_streamer_registry.py:23",
+      "scripts/crawl_timely_terms.py:18",
+      "scripts/crawl_topic_entity_graph.py:17"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/crawl_community_names.py",
+    "scripts/crawl_news_events.py",
+    "scripts/crawl_psplive_roster.py",
+    "scripts/crawl_streamer_dynamics.py",
+    "scripts/crawl_streamer_registry.py",
+    "scripts/crawl_timely_terms.py",
+    "scripts/crawl_topic_entity_graph.py"
+   ]
+  },
+  "clip_performance": {
+   "import_sites": [
+    "scripts/crawl_clip_performance.py:23"
+   ],
+   "names": {
+    "Fetch": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "scripts/crawl_clip_performance.py:46",
+      "scripts/crawl_clip_performance.py:55"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "Readers": {
+     "kind": "class",
+     "calls": [
+      "scripts/crawl_clip_performance.py:75"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "load_config": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_clip_performance.py:65"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "run": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_clip_performance.py:79"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/crawl_clip_performance.py"
+   ]
+  },
+  "community_comment_discovery": {
+   "import_sites": [],
+   "names": {
+    "fetch_wbi_mixin_key": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_news_events.py:136"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_news_events.py:28"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/crawl_news_events.py"
+   ]
+  },
+  "community_name_crawler": {
+   "import_sites": [],
+   "names": {
+    "CommunityNameError": {
+     "kind": "class",
+     "calls": [
+      "scripts/crawl_community_names.py:224"
+     ],
+     "refs": [
+      "scripts/crawl_community_names.py:287"
+     ],
+     "imported_at": [
+      "scripts/crawl_community_names.py:24"
+     ],
+     "type_checking_only": false
+    },
+    "RuntimeBudgetedLlmCall": {
+     "kind": "class",
+     "calls": [
+      "scripts/crawl_community_names.py:231"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_community_names.py:24"
+     ],
+     "type_checking_only": false
+    },
+    "canonical_json": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_community_names.py:244",
+      "scripts/crawl_community_names.py:249"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_community_names.py:24"
+     ],
+     "type_checking_only": false
+    },
+    "crawl": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_community_names.py:235"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_community_names.py:24"
+     ],
+     "type_checking_only": false
+    },
+    "load_config": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_community_names.py:187",
+      "scripts/crawl_news_events.py:122"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_community_names.py:24",
+      "scripts/crawl_news_events.py:29"
+     ],
+     "type_checking_only": false
+    },
+    "load_state": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_community_names.py:188"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_community_names.py:24"
+     ],
+     "type_checking_only": false
+    },
+    "validate_snapshot": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_community_names.py:247"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_community_names.py:24"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/crawl_community_names.py",
+    "scripts/crawl_news_events.py"
+   ]
+  },
+  "community_name_graph": {
+   "import_sites": [
+    "scripts/crawl_news_events.py:24"
+   ],
+   "names": {
+    "ORIGINS_FILE": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "scripts/crawl_news_events.py:168"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "ORIGIN_LIMIT": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "scripts/crawl_news_events.py:65"
+     ],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "load": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_news_events.py:167"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "probe_videos": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_news_events.py:142"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/crawl_news_events.py"
+   ]
+  },
+  "cpa_model_ladder": {
+   "import_sites": [],
+   "names": {
+    "TOP_CPA_MODEL": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "scripts/crawl_clip_performance.py:28",
+      "scripts/crawl_community_names.py:45",
+      "scripts/crawl_news_events.py:48"
+     ],
+     "imported_at": [
+      "scripts/crawl_clip_performance.py:24",
+      "scripts/crawl_community_names.py:19",
+      "scripts/crawl_news_events.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "cpa_call_timeout_seconds": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_clip_performance.py:78",
+      "scripts/crawl_community_names.py:195",
+      "scripts/crawl_news_events.py:185"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_clip_performance.py:24",
+      "scripts/crawl_community_names.py:19",
+      "scripts/crawl_news_events.py:32"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/crawl_clip_performance.py",
+    "scripts/crawl_community_names.py",
+    "scripts/crawl_news_events.py"
+   ]
+  },
+  "crawl_degradation": {
+   "import_sites": [
+    "scripts/crawl_community_names.py:20",
+    "scripts/crawl_news_events.py:24",
+    "scripts/crawl_streamer_registry.py:24",
+    "scripts/crawl_timely_terms.py:16"
+   ],
+   "names": {
+    "exit_code": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_news_events.py:221",
+      "scripts/crawl_streamer_registry.py:331",
+      "scripts/crawl_timely_terms.py:137"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    },
+    "stamp": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_community_names.py:279",
+      "scripts/crawl_news_events.py:219",
+      "scripts/crawl_streamer_registry.py:323",
+      "scripts/crawl_timely_terms.py:126"
+     ],
+     "refs": [],
+     "imported_at": [],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/crawl_community_names.py",
+    "scripts/crawl_news_events.py",
+    "scripts/crawl_streamer_registry.py",
+    "scripts/crawl_timely_terms.py"
+   ]
+  },
+  "llm_client": {
+   "import_sites": [],
+   "names": {
+    "LlmConfig": {
+     "kind": "class",
+     "calls": [
+      "scripts/crawl_clip_performance.py:78",
+      "scripts/crawl_community_names.py:192",
+      "scripts/crawl_news_events.py:182"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_clip_performance.py:25",
+      "scripts/crawl_community_names.py:33",
+      "scripts/crawl_news_events.py:33"
+     ],
+     "type_checking_only": false
+    },
+    "build_llm_call": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_clip_performance.py:77",
+      "scripts/crawl_community_names.py:191",
+      "scripts/crawl_news_events.py:181"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_clip_performance.py:25",
+      "scripts/crawl_community_names.py:33",
+      "scripts/crawl_news_events.py:33"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/crawl_clip_performance.py",
+    "scripts/crawl_community_names.py",
+    "scripts/crawl_news_events.py"
+   ]
+  },
+  "news_event_crawler": {
+   "import_sites": [],
+   "names": {
+    "MAX_SEEDS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "scripts/crawl_news_events.py:67"
+     ],
+     "imported_at": [
+      "scripts/crawl_news_events.py:36"
+     ],
+     "type_checking_only": false
+    },
+    "NewsEventError": {
+     "kind": "class",
+     "calls": [],
+     "refs": [
+      "scripts/crawl_news_events.py:205"
+     ],
+     "imported_at": [
+      "scripts/crawl_news_events.py:36"
+     ],
+     "type_checking_only": false
+    },
+    "RouterSearch": {
+     "kind": "class",
+     "calls": [
+      "scripts/crawl_news_events.py:195"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_news_events.py:36"
+     ],
+     "type_checking_only": false
+    },
+    "crawl": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_news_events.py:188"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_news_events.py:36"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/crawl_news_events.py"
+   ]
+  },
+  "news_event_seeds": {
+   "import_sites": [],
+   "names": {
+    "clip_seed_names": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_news_events.py:200"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_news_events.py:35"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/crawl_news_events.py"
+   ]
+  },
+  "psplive_roster_crawler": {
+   "import_sites": [],
+   "names": {
+    "PspliveRosterError": {
+     "kind": "class",
+     "calls": [],
+     "refs": [
+      "scripts/crawl_psplive_roster.py:103"
+     ],
+     "imported_at": [
+      "scripts/crawl_psplive_roster.py:19"
+     ],
+     "type_checking_only": false
+    },
+    "build_snapshot": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_psplive_roster.py:83"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_psplive_roster.py:19"
+     ],
+     "type_checking_only": false
+    },
+    "load_source_config": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_psplive_roster.py:64",
+      "scripts/crawl_streamer_registry.py:266"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_psplive_roster.py:19",
+      "scripts/crawl_streamer_registry.py:26"
+     ],
+     "type_checking_only": false
+    },
+    "snapshot_json": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_psplive_roster.py:84"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_psplive_roster.py:19"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/crawl_psplive_roster.py",
+    "scripts/crawl_streamer_registry.py"
+   ]
+  },
+  "public_bilibili_search": {
+   "import_sites": [],
+   "names": {
+    "DEFAULT_BREAKER_THRESHOLD": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "scripts/crawl_news_events.py:141",
+      "scripts/crawl_streamer_registry.py:160"
+     ],
+     "imported_at": [
+      "scripts/crawl_news_events.py:26",
+      "scripts/crawl_streamer_registry.py:27"
+     ],
+     "type_checking_only": false
+    },
+    "DEFAULT_INTERVAL_SECONDS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "scripts/crawl_streamer_registry.py:159"
+     ],
+     "imported_at": [
+      "scripts/crawl_streamer_registry.py:27"
+     ],
+     "type_checking_only": false
+    },
+    "RouterSearch": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "scripts/crawl_news_events.py:121"
+     ],
+     "imported_at": [
+      "scripts/crawl_news_events.py:27"
+     ],
+     "type_checking_only": false
+    },
+    "search_for": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_community_names.py:234",
+      "scripts/crawl_news_events.py:140",
+      "scripts/crawl_news_events.py:147",
+      "scripts/crawl_streamer_registry.py:156"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_community_names.py:22",
+      "scripts/crawl_news_events.py:26",
+      "scripts/crawl_streamer_registry.py:27"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/crawl_community_names.py",
+    "scripts/crawl_news_events.py",
+    "scripts/crawl_streamer_registry.py"
+   ]
+  },
+  "publication_queue": {
+   "import_sites": [],
+   "names": {
+    "consume_ready_publication_queue": {
+     "kind": "function",
+     "calls": [
+      "scripts/run_publication_queue.py:37"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/run_publication_queue.py:35"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/run_publication_queue.py"
+   ]
+  },
+  "streamer_dynamics": {
+   "import_sites": [],
+   "names": {
+    "ALLOWED_HOSTS": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "scripts/crawl_streamer_dynamics.py:82"
+     ],
+     "imported_at": [
+      "scripts/crawl_streamer_dynamics.py:19"
+     ],
+     "type_checking_only": false
+    },
+    "REQUEST_BUDGET": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "scripts/crawl_streamer_dynamics.py:83"
+     ],
+     "imported_at": [
+      "scripts/crawl_streamer_dynamics.py:19"
+     ],
+     "type_checking_only": false
+    },
+    "StreamerDynamicsError": {
+     "kind": "class",
+     "calls": [
+      "scripts/crawl_streamer_dynamics.py:79"
+     ],
+     "refs": [
+      "scripts/crawl_streamer_dynamics.py:106"
+     ],
+     "imported_at": [
+      "scripts/crawl_streamer_dynamics.py:19"
+     ],
+     "type_checking_only": false
+    },
+    "build_snapshot": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_streamer_dynamics.py:90"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_streamer_dynamics.py:19"
+     ],
+     "type_checking_only": false
+    },
+    "snapshot_json": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_streamer_dynamics.py:91"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_streamer_dynamics.py:19"
+     ],
+     "type_checking_only": false
+    },
+    "validate_dynamics_snapshot": {
+     "kind": "function",
+     "calls": [],
+     "refs": [
+      "scripts/crawl_news_events.py:162"
+     ],
+     "imported_at": [
+      "scripts/crawl_news_events.py:42"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/crawl_news_events.py",
+    "scripts/crawl_streamer_dynamics.py"
+   ]
+  },
+  "streamer_registry_crawler": {
+   "import_sites": [],
+   "names": {
+    "SNAPSHOT_TTL": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "scripts/crawl_streamer_registry.py:190"
+     ],
+     "imported_at": [
+      "scripts/crawl_streamer_registry.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "StreamerRegistryError": {
+     "kind": "class",
+     "calls": [
+      "scripts/crawl_streamer_registry.py:171",
+      "scripts/crawl_streamer_registry.py:260"
+     ],
+     "refs": [
+      "scripts/crawl_streamer_registry.py:290",
+      "scripts/crawl_streamer_registry.py:333"
+     ],
+     "imported_at": [
+      "scripts/crawl_streamer_registry.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "build_snapshot": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_streamer_registry.py:293"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_streamer_registry.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "load_source_config": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_streamer_registry.py:261"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_streamer_registry.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "snapshot_json": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_streamer_registry.py:300"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_streamer_registry.py:32"
+     ],
+     "type_checking_only": false
+    },
+    "validate_snapshot": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_community_names.py:145",
+      "scripts/crawl_community_names.py:152",
+      "scripts/crawl_news_events.py:161"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_community_names.py:34",
+      "scripts/crawl_news_events.py:43"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/crawl_community_names.py",
+    "scripts/crawl_news_events.py",
+    "scripts/crawl_streamer_registry.py"
+   ]
+  },
+  "timely_term_crawler": {
+   "import_sites": [],
+   "names": {
+    "BILIBILI_USER_AGENT": {
+     "kind": "re-export/import",
+     "calls": [],
+     "refs": [
+      "scripts/crawl_clip_performance.py:47",
+      "scripts/crawl_streamer_registry.py:113"
+     ],
+     "imported_at": [
+      "scripts/crawl_clip_performance.py:26",
+      "scripts/crawl_streamer_registry.py:39"
+     ],
+     "type_checking_only": false
+    },
+    "BoundedHttpClient": {
+     "kind": "re-export/import",
+     "calls": [
+      "scripts/crawl_clip_performance.py:75",
+      "scripts/crawl_community_names.py:198",
+      "scripts/crawl_news_events.py:126",
+      "scripts/crawl_psplive_roster.py:65",
+      "scripts/crawl_streamer_dynamics.py:81",
+      "scripts/crawl_streamer_registry.py:269",
+      "scripts/crawl_timely_terms.py:99",
+      "scripts/crawl_topic_entity_graph.py:109"
+     ],
+     "refs": [
+      "scripts/crawl_clip_performance.py:46",
+      "scripts/crawl_streamer_registry.py:104",
+      "scripts/crawl_streamer_registry.py:142"
+     ],
+     "imported_at": [
+      "scripts/crawl_clip_performance.py:26",
+      "scripts/crawl_community_names.py:35",
+      "scripts/crawl_news_events.py:30",
+      "scripts/crawl_psplive_roster.py:25",
+      "scripts/crawl_streamer_dynamics.py:26",
+      "scripts/crawl_streamer_registry.py:39",
+      "scripts/crawl_timely_terms.py:19",
+      "scripts/crawl_topic_entity_graph.py:19"
+     ],
+     "type_checking_only": false
+    },
+    "CrawlError": {
+     "kind": "re-export/import",
+     "calls": [
+      "scripts/crawl_topic_entity_graph.py:84"
+     ],
+     "refs": [
+      "scripts/crawl_streamer_dynamics.py:106",
+      "scripts/crawl_streamer_registry.py:120",
+      "scripts/crawl_streamer_registry.py:289",
+      "scripts/crawl_streamer_registry.py:332",
+      "scripts/crawl_timely_terms.py:138",
+      "scripts/crawl_topic_entity_graph.py:149"
+     ],
+     "imported_at": [
+      "scripts/crawl_streamer_dynamics.py:26",
+      "scripts/crawl_streamer_registry.py:39",
+      "scripts/crawl_timely_terms.py:19",
+      "scripts/crawl_topic_entity_graph.py:19"
+     ],
+     "type_checking_only": false
+    },
+    "CrawlWindow": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "scripts/crawl_timely_terms.py:91"
+     ],
+     "imported_at": [
+      "scripts/crawl_timely_terms.py:19"
+     ],
+     "type_checking_only": false
+    },
+    "DEFAULT_NETWORK_REQUEST_BUDGET": {
+     "kind": "constant",
+     "calls": [],
+     "refs": [
+      "scripts/crawl_timely_terms.py:75"
+     ],
+     "imported_at": [
+      "scripts/crawl_timely_terms.py:19"
+     ],
+     "type_checking_only": false
+    },
+    "FetchLimitError": {
+     "kind": "re-export/import",
+     "calls": [
+      "scripts/crawl_community_names.py:88",
+      "scripts/crawl_community_names.py:91"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_community_names.py:35"
+     ],
+     "type_checking_only": false
+    },
+    "HttpCache": {
+     "kind": "re-export/import",
+     "calls": [
+      "scripts/crawl_community_names.py:203",
+      "scripts/crawl_news_events.py:129",
+      "scripts/crawl_psplive_roster.py:69",
+      "scripts/crawl_streamer_dynamics.py:80",
+      "scripts/crawl_streamer_registry.py:274",
+      "scripts/crawl_timely_terms.py:98",
+      "scripts/crawl_topic_entity_graph.py:108"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_community_names.py:35",
+      "scripts/crawl_news_events.py:30",
+      "scripts/crawl_psplive_roster.py:25",
+      "scripts/crawl_streamer_dynamics.py:26",
+      "scripts/crawl_streamer_registry.py:39",
+      "scripts/crawl_timely_terms.py:19",
+      "scripts/crawl_topic_entity_graph.py:19"
+     ],
+     "type_checking_only": false
+    },
+    "SeedSnapshotAdapter": {
+     "kind": "class",
+     "calls": [
+      "scripts/crawl_timely_terms.py:110"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_timely_terms.py:19"
+     ],
+     "type_checking_only": false
+    },
+    "crawl": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_timely_terms.py:111"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_timely_terms.py:19"
+     ],
+     "type_checking_only": false
+    },
+    "load_source_config": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_timely_terms.py:96"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_timely_terms.py:19"
+     ],
+     "type_checking_only": false
+    },
+    "snapshot_json": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_timely_terms.py:135"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_timely_terms.py:19"
+     ],
+     "type_checking_only": false
+    },
+    "write_snapshot_atomically": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_timely_terms.py:132"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_timely_terms.py:19"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/crawl_clip_performance.py",
+    "scripts/crawl_community_names.py",
+    "scripts/crawl_news_events.py",
+    "scripts/crawl_psplive_roster.py",
+    "scripts/crawl_streamer_dynamics.py",
+    "scripts/crawl_streamer_registry.py",
+    "scripts/crawl_timely_terms.py",
+    "scripts/crawl_topic_entity_graph.py"
+   ]
+  },
+  "topic_entity_crawler": {
+   "import_sites": [],
+   "names": {
+    "crawl_topic_entity_graph": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_topic_entity_graph.py:118"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_topic_entity_graph.py:20"
+     ],
+     "type_checking_only": false
+    },
+    "graph_json": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_topic_entity_graph.py:146"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_topic_entity_graph.py:20"
+     ],
+     "type_checking_only": false
+    },
+    "write_graph_atomically": {
+     "kind": "function",
+     "calls": [
+      "scripts/crawl_topic_entity_graph.py:88"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_topic_entity_graph.py:20"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/crawl_topic_entity_graph.py"
+   ]
+  },
+  "topic_entity_graph": {
+   "import_sites": [],
+   "names": {
+    "load_topic_entity_graph": {
+     "kind": "re-export/import",
+     "calls": [
+      "scripts/crawl_topic_entity_graph.py:106"
+     ],
+     "refs": [],
+     "imported_at": [
+      "scripts/crawl_topic_entity_graph.py:25"
+     ],
+     "type_checking_only": false
+    }
+   },
+   "importing_files": [
+    "scripts/crawl_topic_entity_graph.py"
+   ]
+  }
+ },
+ "dynamic_imports": [],
+ "string_hints": []
+}

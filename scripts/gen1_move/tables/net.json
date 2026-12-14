@@ -1,0 +1,254 @@
+{
+ "schema": "gen1-move-table.v1",
+ "batch": "net",
+ "draft": "new_file 沿用旧文件名，执行者改文件名和拆分后再提交；本文件是搬迁的账",
+ "moves": [
+  {
+   "old_module": "bilibili_member_api",
+   "old_name": "QUOTA_FREQUENCY_CODE",
+   "new_file": "src/autoslice/net/bilibili_member_api.py",
+   "new_name": "QUOTA_FREQUENCY_CODE",
+   "kind": "const"
+  },
+  {
+   "old_module": "bilibili_member_api",
+   "old_name": "SEASON_ALREADY_IN_CODE",
+   "new_file": "src/autoslice/net/bilibili_member_api.py",
+   "new_name": "SEASON_ALREADY_IN_CODE",
+   "kind": "const"
+  },
+  {
+   "old_module": "bilibili_member_api",
+   "old_name": "DEFAULT_BILIUP_COOKIES",
+   "new_file": "src/autoslice/net/bilibili_member_api.py",
+   "new_name": "DEFAULT_BILIUP_COOKIES",
+   "kind": "const"
+  },
+  {
+   "old_module": "bilibili_member_api",
+   "old_name": "EDIT_CLONE_FIELDS",
+   "new_file": "src/autoslice/net/bilibili_member_api.py",
+   "new_name": "EDIT_CLONE_FIELDS",
+   "kind": "const"
+  },
+  {
+   "old_module": "bilibili_member_api",
+   "old_name": "CookieSchemaError",
+   "new_file": "src/autoslice/net/bilibili_member_api.py",
+   "new_name": "CookieSchemaError",
+   "kind": "class"
+  },
+  {
+   "old_module": "bilibili_member_api",
+   "old_name": "load_cookie_pairs",
+   "new_file": "src/autoslice/net/bilibili_member_api.py",
+   "new_name": "load_cookie_pairs",
+   "kind": "function"
+  },
+  {
+   "old_module": "bilibili_member_api",
+   "old_name": "build_edit_payload",
+   "new_file": "src/autoslice/net/bilibili_member_api.py",
+   "new_name": "build_edit_payload",
+   "kind": "function"
+  },
+  {
+   "old_module": "bilibili_member_api",
+   "old_name": "BiliSession",
+   "new_file": "src/autoslice/net/bilibili_member_api.py",
+   "new_name": "BiliSession",
+   "kind": "class"
+  },
+  {
+   "old_module": "bilibili_search_router",
+   "old_name": "ROWS_ASKED",
+   "new_file": "src/autoslice/net/bilibili_search_router.py",
+   "new_name": "ROWS_ASKED",
+   "kind": "const"
+  },
+  {
+   "old_module": "bilibili_wbi",
+   "old_name": "signed_params",
+   "new_file": "src/autoslice/net/bilibili_wbi.py",
+   "new_name": "signed_params",
+   "kind": "function"
+  },
+  {
+   "old_module": "bounded_http",
+   "old_name": "BILIBILI_USER_AGENT",
+   "new_file": "src/autoslice/net/bounded_http.py",
+   "new_name": "BILIBILI_USER_AGENT",
+   "kind": "const"
+  },
+  {
+   "old_module": "bounded_http",
+   "old_name": "CrawlError",
+   "new_file": "src/autoslice/net/bounded_http.py",
+   "new_name": "CrawlError",
+   "kind": "class"
+  },
+  {
+   "old_module": "bounded_http",
+   "old_name": "FetchLimitError",
+   "new_file": "src/autoslice/net/bounded_http.py",
+   "new_name": "FetchLimitError",
+   "kind": "class"
+  },
+  {
+   "old_module": "bounded_http",
+   "old_name": "CachedResponse",
+   "new_file": "src/autoslice/net/bounded_http.py",
+   "new_name": "CachedResponse",
+   "kind": "class"
+  },
+  {
+   "old_module": "bounded_http",
+   "old_name": "HttpCache",
+   "new_file": "src/autoslice/net/bounded_http.py",
+   "new_name": "HttpCache",
+   "kind": "class"
+  },
+  {
+   "old_module": "bounded_http",
+   "old_name": "WHOLE_RANGE",
+   "new_file": "src/autoslice/net/bounded_http.py",
+   "new_name": "WHOLE_RANGE",
+   "kind": "const"
+  },
+  {
+   "old_module": "bounded_http",
+   "old_name": "BoundedHttpClient",
+   "new_file": "src/autoslice/net/bounded_http.py",
+   "new_name": "BoundedHttpClient",
+   "kind": "class"
+  },
+  {
+   "old_module": "community_comment_discovery",
+   "old_name": "fetch_wbi_mixin_key",
+   "new_file": "src/autoslice/net/community_comment_discovery.py",
+   "new_name": "fetch_wbi_mixin_key",
+   "kind": "function"
+  },
+  {
+   "old_module": "crawl_degradation",
+   "old_name": "EXIT_DEGRADED",
+   "new_file": "src/autoslice/net/crawl_degradation.py",
+   "new_name": "EXIT_DEGRADED",
+   "kind": "const"
+  },
+  {
+   "old_module": "crawl_window",
+   "old_name": "CrawlWindow",
+   "new_file": "src/autoslice/net/crawl_window.py",
+   "new_name": "CrawlWindow",
+   "kind": "class"
+  },
+  {
+   "old_module": "public_bilibili_search",
+   "old_name": "Json",
+   "new_file": "src/autoslice/net/public_bilibili_search.py",
+   "new_name": "Json",
+   "kind": "const"
+  },
+  {
+   "old_module": "public_bilibili_search",
+   "old_name": "JsonMap",
+   "new_file": "src/autoslice/net/public_bilibili_search.py",
+   "new_name": "JsonMap",
+   "kind": "const"
+  },
+  {
+   "old_module": "public_bilibili_search",
+   "old_name": "RouterSearch",
+   "new_file": "src/autoslice/net/public_bilibili_search.py",
+   "new_name": "RouterSearch",
+   "kind": "const"
+  },
+  {
+   "old_module": "public_bilibili_search",
+   "old_name": "API",
+   "new_file": "src/autoslice/net/public_bilibili_search.py",
+   "new_name": "API",
+   "kind": "const"
+  },
+  {
+   "old_module": "public_bilibili_search",
+   "old_name": "ROUTER_SOURCE",
+   "new_file": "src/autoslice/net/public_bilibili_search.py",
+   "new_name": "ROUTER_SOURCE",
+   "kind": "const"
+  },
+  {
+   "old_module": "public_bilibili_search",
+   "old_name": "DEFAULT_INTERVAL_SECONDS",
+   "new_file": "src/autoslice/net/public_bilibili_search.py",
+   "new_name": "DEFAULT_INTERVAL_SECONDS",
+   "kind": "const"
+  },
+  {
+   "old_module": "public_bilibili_search",
+   "old_name": "DEFAULT_BREAKER_THRESHOLD",
+   "new_file": "src/autoslice/net/public_bilibili_search.py",
+   "new_name": "DEFAULT_BREAKER_THRESHOLD",
+   "kind": "const"
+  },
+  {
+   "old_module": "public_bilibili_search",
+   "old_name": "obj",
+   "new_file": "src/autoslice/net/public_bilibili_search.py",
+   "new_name": "obj",
+   "kind": "function"
+  },
+  {
+   "old_module": "public_bilibili_search",
+   "old_name": "SearchFailure",
+   "new_file": "src/autoslice/net/public_bilibili_search.py",
+   "new_name": "SearchFailure",
+   "kind": "class"
+  },
+  {
+   "old_module": "public_bilibili_search",
+   "old_name": "SearchUnavailable",
+   "new_file": "src/autoslice/net/public_bilibili_search.py",
+   "new_name": "SearchUnavailable",
+   "kind": "class"
+  },
+  {
+   "old_module": "public_bilibili_search",
+   "old_name": "SearchCircuitOpen",
+   "new_file": "src/autoslice/net/public_bilibili_search.py",
+   "new_name": "SearchCircuitOpen",
+   "kind": "class"
+  },
+  {
+   "old_module": "public_bilibili_search",
+   "old_name": "router_rows",
+   "new_file": "src/autoslice/net/public_bilibili_search.py",
+   "new_name": "router_rows",
+   "kind": "function"
+  },
+  {
+   "old_module": "public_bilibili_search",
+   "old_name": "PublicBilibiliSearch",
+   "new_file": "src/autoslice/net/public_bilibili_search.py",
+   "new_name": "PublicBilibiliSearch",
+   "kind": "class"
+  },
+  {
+   "old_module": "public_bilibili_search",
+   "old_name": "search_for",
+   "new_file": "src/autoslice/net/public_bilibili_search.py",
+   "new_name": "search_for",
+   "kind": "function"
+  }
+ ],
+ "_summary": {
+  "names": 34,
+  "rename_required": 0,
+  "passthrough_skipped": 0,
+  "closure_modules_without_package": [],
+  "dependents_left_behind": [
+   "bilibili_search_router.router_search"
+  ]
+ }
+}

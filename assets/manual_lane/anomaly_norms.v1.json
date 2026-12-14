@@ -1,0 +1,113 @@
+{
+ "kinds": {
+  "collab": {
+   "attrs": {
+    "chars": {
+     "clips": 6,
+     "range": [
+      2.0,
+      22.0
+     ],
+     "rate": 0.0
+    },
+    "density": {
+     "clips": 6,
+     "range": [
+      1.84,
+      7.01
+     ],
+     "rate": 0.5
+    },
+    "duration": {
+     "clips": 6,
+     "range": [
+      0.66,
+      4.32
+     ],
+     "rate": 0.0
+    },
+    "gap": {
+     "clips": 6,
+     "range": [
+      0.05,
+      1.52
+     ],
+     "rate": 0.0
+    },
+    "repeat": {
+     "clips": 6,
+     "rate": 0.167
+    },
+    "script": {
+     "clips": 6,
+     "rate": 0.167
+    },
+    "speaker": {
+     "clips": 6,
+     "rate": 0.0
+    }
+   },
+   "clips": 6
+  },
+  "song": {
+   "attrs": {},
+   "clips": 0
+  },
+  "talk": {
+   "attrs": {
+    "chars": {
+     "clips": 8,
+     "range": [
+      3.0,
+      21.0
+     ],
+     "rate": 0.0
+    },
+    "density": {
+     "clips": 8,
+     "range": [
+      2.28,
+      6.25
+     ],
+     "rate": 0.0
+    },
+    "duration": {
+     "clips": 8,
+     "range": [
+      0.96,
+      5.56
+     ],
+     "rate": 0.0
+    },
+    "gap": {
+     "clips": 8,
+     "range": [
+      0.05,
+      2.9
+     ],
+     "rate": 0.0
+    },
+    "repeat": {
+     "clips": 8,
+     "rate": 0.25
+    },
+    "script": {
+     "clips": 8,
+     "rate": 0.625
+    },
+    "speaker": {
+     "clips": 5,
+     "rate": 0.0
+    }
+   },
+   "clips": 8
+  },
+  "watching": {
+   "attrs": {},
+   "clips": 0
+  }
+ },
+ "left_out": 25,
+ "schema": "manual-lane-anomaly-norms.v1",
+ "source": "reports/publication-evidence-*/BV*: published clips with no row in review_findings.jsonl and no revision"
+}

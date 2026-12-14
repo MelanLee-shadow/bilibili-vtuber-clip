@@ -1,0 +1,103 @@
+[
+ {
+  "name": "枝堇Sumire",
+  "aliases": [
+   "枝堇",
+   "Sumire"
+  ],
+  "role": "主播",
+  "canonical": "枝堇Sumire",
+  "variants": [
+   "枝堇Sumire"
+  ],
+  "condition": "说的是主播的完整称呼；aliases 是同人称呼，不是拼写等价关系",
+  "source": "萌娘百科「枝堇」条目（公开资料，未经直播听音核对）"
+ },
+ {
+  "name": "枝堇",
+  "aliases": [],
+  "role": "主播称呼",
+  "canonical": "枝堇",
+  "variants": [
+   "枝堇"
+  ],
+  "condition": "说的是主播的简称",
+  "source": "萌娘百科「枝堇」条目（公开资料，未经直播听音核对）"
+ },
+ {
+  "name": "妈妈",
+  "aliases": [
+   "枝堇妈妈"
+  ],
+  "role": "观众对主播的称呼",
+  "canonical": "妈妈",
+  "variants": [
+   "妈妈"
+  ],
+  "condition": "弹幕与观众对主播的称呼（频道梗）；只在确指主播时用",
+  "source": "萌娘百科「枝堇」条目（公开资料，未经直播听音核对）"
+ },
+ {
+  "name": "小粉螈",
+  "aliases": [],
+  "role": "粉丝勋章/粉丝称呼",
+  "canonical": "小粉螈",
+  "variants": [
+   "小粉螈"
+  ],
+  "condition": "说的是粉丝勋章名",
+  "source": "萌娘百科「枝堇」条目（公开资料，未经直播听音核对）"
+ },
+ {
+  "name": "小松绿",
+  "aliases": [
+   "Viridis"
+  ],
+  "role": "同期（VR28）",
+  "canonical": "小松绿",
+  "variants": [
+   "小松绿"
+  ],
+  "condition": "说的是同期成员小松绿",
+  "source": "萌娘百科「枝堇」条目（公开资料，未经直播听音核对）"
+ },
+ {
+  "name": "四时小路",
+  "aliases": [
+   "小路"
+  ],
+  "role": "同期（VR28）",
+  "canonical": "四时小路",
+  "variants": [
+   "四时小路"
+  ],
+  "condition": "说的是同期成员四时小路",
+  "source": "萌娘百科「枝堇」条目（公开资料，未经直播听音核对）"
+ },
+ {
+  "name": "灯羽啾",
+  "aliases": [
+   "羽啾"
+  ],
+  "role": "同期（VR28）",
+  "canonical": "灯羽啾",
+  "variants": [
+   "灯羽啾"
+  ],
+  "condition": "说的是同期成员灯羽啾",
+  "source": "萌娘百科「枝堇」条目（公开资料，未经直播听音核对）"
+ },
+ {
+  "name": "VirtuaReal",
+  "aliases": [
+   "VR"
+  ],
+  "role": "所属团体",
+  "canonical": "VirtuaReal",
+  "variants": [
+   "VirtuaReal"
+  ],
+  "condition": "说的是虚拟艺人团体 VirtuaReal",
+  "source": "萌娘百科「枝堇」条目（公开资料，未经直播听音核对）"
+ }
+]

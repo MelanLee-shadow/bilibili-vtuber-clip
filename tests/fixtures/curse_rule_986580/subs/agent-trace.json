@@ -1,0 +1,13 @@
+{
+ "final_rows": [
+  {
+   "id": "d048",
+   "state": "FIT_CONTEXT",
+   "final_text": "宝宝你骂人像撒娇\n捏麻麻滴！",
+   "drop": false,
+   "confidence": "高",
+   "affects_meaning": true,
+   "reason": "195.71 秒弹幕原文止于撒娇。205.5 秒后的回嘴由 MOSS 听成念麻麻的，AG0024 记为娘麻痹近音，其他几家压成你妈的等。结合改唱及 177.11 秒实发弹幕定捏麻麻滴。"
+  }
+ ]
+}

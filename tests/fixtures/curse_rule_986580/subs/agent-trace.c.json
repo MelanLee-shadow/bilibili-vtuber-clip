@@ -1,0 +1,13 @@
+{
+ "final_rows": [
+  {
+   "id": "d048",
+   "state": "FIT_CONTEXT",
+   "final_text": "宝宝你骂人像撒娇\n你妈的！",
+   "drop": false,
+   "confidence": "高",
+   "affects_meaning": false,
+   "reason": "195.71秒弹幕逐字匹配第一段。205.6秒附近两窗38m与MAI同报「你妈的」，BCUT、剪映同样仅一个ma音。MOSS有叠音异读，取有独立支持的三音接话。"
+  }
+ ]
+}

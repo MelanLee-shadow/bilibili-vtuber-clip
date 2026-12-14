@@ -1,0 +1,182 @@
+{
+ "schema": "gen1-move-table.v1",
+ "batch": "knowledge",
+ "draft": "new_file 沿用旧文件名，执行者改文件名和拆分后再提交；本文件是搬迁的账",
+ "moves": [
+  {
+   "old_module": "combined_knowledge_graph",
+   "old_name": "LayeredGraph",
+   "new_file": "src/autoslice/knowledge/combined_knowledge_graph.py",
+   "new_name": "LayeredGraph",
+   "kind": "class"
+  },
+  {
+   "old_module": "combined_knowledge_graph",
+   "old_name": "load_layers",
+   "new_file": "src/autoslice/knowledge/combined_knowledge_graph.py",
+   "new_name": "load_layers",
+   "kind": "function"
+  },
+  {
+   "old_module": "knowledge_graph",
+   "old_name": "JsonValue",
+   "new_file": "src/autoslice/knowledge/knowledge_graph.py",
+   "new_name": "JsonValue",
+   "kind": "const"
+  },
+  {
+   "old_module": "knowledge_graph",
+   "old_name": "EDGE_TYPES",
+   "new_file": "src/autoslice/knowledge/knowledge_graph.py",
+   "new_name": "EDGE_TYPES",
+   "kind": "const"
+  },
+  {
+   "old_module": "knowledge_graph",
+   "old_name": "NAME_USES",
+   "new_file": "src/autoslice/knowledge/knowledge_graph.py",
+   "new_name": "NAME_USES",
+   "kind": "const"
+  },
+  {
+   "old_module": "knowledge_graph",
+   "old_name": "NODE_KEYS",
+   "new_file": "src/autoslice/knowledge/knowledge_graph.py",
+   "new_name": "NODE_KEYS",
+   "kind": "const"
+  },
+  {
+   "old_module": "knowledge_graph",
+   "old_name": "EDGE_KEYS",
+   "new_file": "src/autoslice/knowledge/knowledge_graph.py",
+   "new_name": "EDGE_KEYS",
+   "kind": "const"
+  },
+  {
+   "old_module": "knowledge_graph",
+   "old_name": "NODE_OPTIONAL",
+   "new_file": "src/autoslice/knowledge/knowledge_graph.py",
+   "new_name": "NODE_OPTIONAL",
+   "kind": "const"
+  },
+  {
+   "old_module": "knowledge_graph",
+   "old_name": "EDGE_OPTIONAL",
+   "new_file": "src/autoslice/knowledge/knowledge_graph.py",
+   "new_name": "EDGE_OPTIONAL",
+   "kind": "const"
+  },
+  {
+   "old_module": "knowledge_graph",
+   "old_name": "NODES_FILE",
+   "new_file": "src/autoslice/knowledge/knowledge_graph.py",
+   "new_name": "NODES_FILE",
+   "kind": "const"
+  },
+  {
+   "old_module": "knowledge_graph",
+   "old_name": "EDGES_FILE",
+   "new_file": "src/autoslice/knowledge/knowledge_graph.py",
+   "new_name": "EDGES_FILE",
+   "kind": "const"
+  },
+  {
+   "old_module": "knowledge_graph",
+   "old_name": "GraphError",
+   "new_file": "src/autoslice/knowledge/knowledge_graph.py",
+   "new_name": "GraphError",
+   "kind": "class"
+  },
+  {
+   "old_module": "knowledge_graph",
+   "old_name": "Source",
+   "new_file": "src/autoslice/knowledge/knowledge_graph.py",
+   "new_name": "Source",
+   "kind": "class"
+  },
+  {
+   "old_module": "knowledge_graph",
+   "old_name": "Node",
+   "new_file": "src/autoslice/knowledge/knowledge_graph.py",
+   "new_name": "Node",
+   "kind": "class"
+  },
+  {
+   "old_module": "knowledge_graph",
+   "old_name": "Edge",
+   "new_file": "src/autoslice/knowledge/knowledge_graph.py",
+   "new_name": "Edge",
+   "kind": "class"
+  },
+  {
+   "old_module": "knowledge_graph",
+   "old_name": "_key",
+   "new_file": "src/autoslice/knowledge/knowledge_graph.py",
+   "new_name": "_key",
+   "kind": "function"
+  },
+  {
+   "old_module": "knowledge_graph",
+   "old_name": "Graph",
+   "new_file": "src/autoslice/knowledge/knowledge_graph.py",
+   "new_name": "Graph",
+   "kind": "class"
+  },
+  {
+   "old_module": "knowledge_graph",
+   "old_name": "validate_graph",
+   "new_file": "src/autoslice/knowledge/knowledge_graph.py",
+   "new_name": "validate_graph",
+   "kind": "function"
+  },
+  {
+   "old_module": "knowledge_graph",
+   "old_name": "load_graph",
+   "new_file": "src/autoslice/knowledge/knowledge_graph.py",
+   "new_name": "load_graph",
+   "kind": "function"
+  },
+  {
+   "old_module": "topic_entity_graph_fields",
+   "old_name": "MAX_TOPICS",
+   "new_file": "src/autoslice/knowledge/topic_entity_graph_fields.py",
+   "new_name": "MAX_TOPICS",
+   "kind": "const"
+  },
+  {
+   "old_module": "topic_entity_graph_fields",
+   "old_name": "TopicEntityGraphError",
+   "new_file": "src/autoslice/knowledge/topic_entity_graph_fields.py",
+   "new_name": "TopicEntityGraphError",
+   "kind": "class"
+  },
+  {
+   "old_module": "topic_entity_graph_fields",
+   "old_name": "dedupe_key",
+   "new_file": "src/autoslice/knowledge/topic_entity_graph_fields.py",
+   "new_name": "dedupe_key",
+   "kind": "function"
+  },
+  {
+   "old_module": "topic_entity_graph_load",
+   "old_name": "validate_topic_entity_graph",
+   "new_file": "src/autoslice/knowledge/topic_entity_graph_load.py",
+   "new_name": "validate_topic_entity_graph",
+   "kind": "function"
+  },
+  {
+   "old_module": "topic_entity_graph_load",
+   "old_name": "load_topic_entity_graph",
+   "new_file": "src/autoslice/knowledge/topic_entity_graph_load.py",
+   "new_name": "load_topic_entity_graph",
+   "kind": "function"
+  }
+ ],
+ "_summary": {
+  "names": 24,
+  "rename_required": 0,
+  "passthrough_skipped": 1,
+  "closure_modules_without_package": [],
+  "dependents_left_behind": []
+ }
+}

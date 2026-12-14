@@ -1,0 +1,46 @@
+[
+  {
+    "name": "花礼",
+    "aliases": [],
+    "role": "主播",
+    "canonical": "花礼",
+    "variants": [
+      "花礼"
+    ],
+    "condition": "说的是主播的名字；aliases 是同一个人的称呼，不是拼写等价关系",
+    "source": "init_channel_profile（profile.json identity）；同圈主播、作品等专名照这一行的格式往下加"
+  },
+  {
+    "name": "点酥",
+    "aliases": [],
+    "role": "同组合成员",
+    "canonical": "点酥",
+    "variants": [
+      "点酥"
+    ],
+    "condition": "公开资料所列；未经主播口播核实",
+    "source": "wikiwiki.jp 花礼页面（公开资料）"
+  },
+  {
+    "name": "桃代",
+    "aliases": [],
+    "role": "同组合成员",
+    "canonical": "桃代",
+    "variants": [
+      "桃代"
+    ],
+    "condition": "公开资料所列；未经主播口播核实",
+    "source": "wikiwiki.jp 花礼页面（公开资料）"
+  },
+  {
+    "name": "小礼猫",
+    "aliases": [],
+    "role": "粉丝名",
+    "canonical": "小礼猫",
+    "variants": [
+      "小礼猫"
+    ],
+    "condition": "公开资料所列；未经主播口播核实",
+    "source": "wikiwiki.jp 花礼页面（公开资料）"
+  }
+]

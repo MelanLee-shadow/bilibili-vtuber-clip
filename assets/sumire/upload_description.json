@@ -1,0 +1,9 @@
+{
+ "schema_version": "channel-upload-description.v1",
+ "note": "简介第一行之后的本频道各行（第一行固定是项目署名）。写法同礼墨（频道主 2026-11-15：简介写明检验换 Profile；不写“人工看过后上传”）。主页 uid 1150976664 由直播间 1727076670 的公开接口读回（主播名 枝堇Sumire，2026-11-15）。",
+ "lines": [
+  "这是为了检验流水线在换Profile时能否正常切片：这条切片由同一条切片流水线换成枝堇的 Profile 后做出。",
+  "枝堇个人主页：https://space.bilibili.com/1150976664",
+  "枝堇直播间：https://live.bilibili.com/1727076670"
+ ]
+}

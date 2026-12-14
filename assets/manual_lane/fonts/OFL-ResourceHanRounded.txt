@@ -1,0 +1,14 @@
+Resource Han Rounded CN Heavy (思源柔黑特粗 / ResourceHanRoundedCN-Heavy.ttf)
+
+This font is derived from Source Han Sans / Noto Sans CJK (Adobe / Google)
+by Cyano / Cyans Studio and is licensed under the SIL Open Font License, Version 1.1.
+
+Full SIL OFL 1.1 license text is identical to `OFL.txt` in this same directory:
+  https://scripts.sil.org/OFL
+
+Copyright Notice:
+  Copyright (c) 2014-2018 Adobe Systems Incorporated, with Reserved Font Name 'Source'.
+  Copyright (c) 2018 Cyano (Cyans Studio) for Resource Han Rounded CN.
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+No Warranty: The Font Software is provided "as is", without warranty of any kind.

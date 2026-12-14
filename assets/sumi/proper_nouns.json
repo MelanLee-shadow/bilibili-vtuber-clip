@@ -1,0 +1,34 @@
+[
+ {
+  "name": "礼墨Sumi",
+  "aliases": [
+   "礼墨",
+   "Sumi",
+   "瓜咪"
+  ],
+  "role": "主播",
+  "origin": "owner_2026-11-14_U346",
+  "canonical": "礼墨Sumi",
+  "variants": [
+   "礼墨Sumi",
+   "礼墨 Sumi"
+  ],
+  "condition": "说的是主播的完整名字（中文名连着英文名）；只说“礼墨”或“Sumi”时照她说的写；aliases 是同一个人的称呼，不是拼写等价关系",
+  "source": "频道的要求，频道主听过）；名字写法见 assets/sumi/glossary.txt"
+ },
+ {
+  "name": "安晚awa",
+  "aliases": [
+   "安晚",
+   "awawa"
+  ],
+  "role": "同圈主播",
+  "origin": "owner_2026-11-15",
+  "canonical": "安晚awa",
+  "variants": [
+   "安晚awa"
+  ],
+  "condition": "awawa 是安晚awa 的昵称：她叫 awawa 时写 awawa，说全名时写 安晚awa；识别器常把 awawa 写成“阿娃娃”",
+  "source": "频道的要求，频道主指出“阿娃娃”应为 awawa）"
+ }
+]

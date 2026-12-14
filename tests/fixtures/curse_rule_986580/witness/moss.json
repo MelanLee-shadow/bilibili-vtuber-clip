@@ -1,0 +1,35 @@
+{
+ "status": "OK",
+ "segments": [
+  {
+   "start_ms": 191760,
+   "end_ms": 199760,
+   "text": "到时候大家呃1月2号去萤火虫玩的话就就能知道了我也会也会同步直播的",
+   "speaker": "S02"
+  },
+  {
+   "start_ms": 200290,
+   "end_ms": 202960,
+   "text": "丢脸在哪遗憾退场遗憾在哪",
+   "speaker": "S02"
+  },
+  {
+   "start_ms": 203490,
+   "end_ms": 205560,
+   "text": "宝宝你骂人像撒娇",
+   "speaker": "S02"
+  },
+  {
+   "start_ms": 205590,
+   "end_ms": 206660,
+   "text": "念麻麻的",
+   "speaker": "S02"
+  },
+  {
+   "start_ms": 206890,
+   "end_ms": 208260,
+   "text": "这是撒娇吗",
+   "speaker": "S02"
+  }
+ ]
+}

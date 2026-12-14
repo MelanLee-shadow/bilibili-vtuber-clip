@@ -1,0 +1,72 @@
+{
+  "schema_version": "manual-lane-person-colours.v1",
+  "policy": {
+    "owner": "the channel's request",
+    "colour": "烧录字幕描边色（白字），按人取；本频道主播的那一句仍用频道 profile 的主播样式（subtitle_burn_style.json host），这里的色给她作别的频道的嘉宾时用",
+    "source": "公开规则",
+    "legible": "白字配描边，WCAG 对比度至少 preflight.OUTLINE_MIN_CONTRAST（2.0）；同场两人的描边色要分得开",
+    "missing": "没有出处的人不写色，她的句子用频道的通用嘉宾样式（subtitle_burn_style.json guest）"
+  },
+  "people": [
+    {
+      "name": "李豆沙",
+      "id": "lidousha",
+      "outline": "#0F52BA",
+      "kind": "形象色·瞳色（蓝瞳），也是本频道已批准的主播描边色；未查到公开代表色",
+      "how": "就是本频道主播样式的描边色（assets/lidousha/subtitle_burn_style.json host：&H00BA520F，Sapphire）",
+      "sources": [
+        "https://zh.moegirl.org.cn/李豆沙（萌娘百科：蓝瞳）",
+        "assets/lidousha/subtitle_burn_style.json"
+      ],
+      "fetched_at": "2026-11-25"
+    },
+    {
+      "name": "礼墨Sumi",
+      "id": "sumi",
+      "outline": "#C8901A",
+      "kind": "形象色·金瞳、金色龙角（她自己频道 profile 的主播描边色）；未查到公开代表色，不是官方代表色",
+      "how": "就是她自己频道 profile 的主播描边色（assets/sumi/subtitle_burn_style.json host：&H001A90C8，取她金色龙角/尾巴的颜色）；从官方立绘量的瞳色是 #C7854E（对比度 3.05），与之相近",
+      "sources": [
+        "https://zh.moegirl.org.cn/礼墨（萌娘百科：金瞳）",
+        "https://psplive.com/static/images/liver/sumi-body-788b5c8865.webp（sha256 7e25301e78ef135ee5c203cdd5827e6326c81f36b750835803a307d071290746）",
+        "assets/sumi/subtitle_burn_style.json"
+      ],
+      "fetched_at": "2026-11-25"
+    },
+    {
+      "name": "安晚awa",
+      "id": "awa",
+      "outline": "#9C4E64",
+      "kind": "形象色·瞳色（红瞳）；未查到公开代表色，不是官方代表色",
+      "how": "官方立绘脸部框 [738,350,880,482] 里色相 330–10°、饱和度≥0.45、明度≥0.5 的像素取中位数（77 个像素）；与白字对比度 5.7",
+      "sources": [
+        "https://zh.moegirl.org.cn/安晚（萌娘百科：红瞳）",
+        "https://psplive.com/static/images/liver/awa-body-1098a75a09.webp（assets/manual_lane/person_assets.v1.json 同一张）"
+      ],
+      "fetched_at": "2026-11-25"
+    },
+    {
+      "name": "南町Nightin",
+      "id": "nightin",
+      "outline": "#496E56",
+      "kind": "形象色·发色（绿发）；未查到公开代表色，不是官方代表色",
+      "how": "官方立绘全图色相 85–160°、饱和度≥0.3、明度≥0.35 的像素取中位数（4450 个像素）；与白字对比度 5.76。她是金瞳，取瞳色会和礼墨Sumi 的金色分不开，所以改取发色（这是实现时的取舍，不是规则）",
+      "sources": [
+        "https://zh.moegirl.org.cn/南町（萌娘百科：金瞳、绿发）",
+        "https://psplive.com/static/images/liver/nightin-body-00b976bee9.webp（assets/manual_lane/person_assets.v1.json 同一张）"
+      ],
+      "fetched_at": "2026-11-25"
+    }
+  ],
+  "missing": [
+    "无前",
+    "星汐Seki",
+    "萱萱卡娅Kaya",
+    "白神遥",
+    "东爱璃",
+    "绫奈奈奈",
+    "病院坂Rei",
+    "尾幼",
+    "其余 assets/lidousha/psplive_roster.v1.md 里的主播"
+  ]
+}

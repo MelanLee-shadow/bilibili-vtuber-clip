@@ -1,0 +1,5 @@
+{
+  "schema_version": "vtuber-slice.community-name-wiki-sources.v1",
+  "wiki_source_hosts": ["zh.moegirl.org.cn"],
+  "wiki_page_limit": 4
+}

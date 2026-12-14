@@ -1,0 +1,143 @@
+# 切片流水线：从零搭起来
+
+给第一次搭这条流水线的人（或代理），只写代码实际要求的东西。日常操作见 [操作说明](../docs/pipeline/manual-lane-supervision.md)。
+照着做卡住了——某一步要求一个这里没提到的文件、目录或服务，或仍假定是示例频道——是这份说明或代码的缺口，请提 issue 并附上那一步写下的原因。
+
+## 1. 两个角色：控制端和媒体主机
+
+- **控制端**：运行 `scripts/manual_lane.py` 的仓库检出。
+- **媒体主机**：做剪辑、识别、烧录、看图的机器，控制端用 ssh 别名连它（`manual_lane.json` 的 `remote_host`）；
+  可以是同一台机器。加 `--on-media-host` 时两者都在媒体主机上跑。读取位置：`layout.py`、`adapters.py`。
+
+## 2. 媒体主机上要有什么
+
+`manual_lane.json` 只写几个根，其他路径由它们推出：
+
+| 位置 | 内容 |
+|---|---|
+| `<autoslice_base>/current/repo` | **和控制端内容相同的一份仓库**（主机端工具从这里读）。你的 profile 和资产是未提交的文件，所以用 `rsync -a --exclude=.venv --exclude=.git ./ <主机>:<autoslice_base>/current/repo/` 同步；每次改 profile、资产或代码后、拉了新版本后都重新同步（主机上这份没有 `.git`，不在主机上 `git pull`）。不要加 `--delete-excluded`：macOS 自带的 rsync 会报 `recv_rules` 错误断开 |
+| `<autoslice_base>/venv-main` | 装好 `requirements.txt` 的虚拟环境，主机端工具用它的 `bin/python` |
+| `<autoslice_base>/cpa.env` | 模型网关的地址和密钥：`CPA_BASE_URL`、`CPA_API_KEY`。文字、看图、复听用的音频模型都走这个网关（用哪些模型见 `assets/manual_lane/lane_rules.json`）；流水线只读 `<autoslice_base>/` 下的这几个 `*.env`，不读别处的 `.env`。整片识别用的 `mai.env`、`moss.env` 可选。[凭据说明](../docs/credentials.md) 写于早先版本，其中的 `preflight.py`、发布工具、别的 `.env` 路径和模型名以本文为准 |
+| `<autoslice_base>/PUBLISH_PAUSED` | 无人值守自动投稿的暂停开关：新搭频道默认先建好它，成片未人工抽检稳定前不自动首发 |
+| `<work_root>` | 工作根：每个录像日一个目录，共用资产在 `<work_root>/assets` |
+| `<work_root>/assets/fonts`、`<work_root>/assets/intro` | 封面字体和片头。默认字体文件名 `RuiZiZhenYan.ttf` 不随仓库分发：放一个同名字体，或在 `manual_lane.json` 的 `cover_font` 写另一个字体文件在**媒体主机上的完整路径**（`assets/<id>/fonts/` 里有开源字体，同步后在 `<autoslice_base>/current/repo/assets/<id>/fonts/` 下）。没有片头就让 `assets/<id>/intro/branding_intro.v1.json` 保持 `enabled: false`（模板默认），第 5 步不加片头 |
+
+最小布置（`venv-main` 和各 `*.env` 可以是指向已有环境和凭据文件的软链）：
+
+```bash
+ssh <主机> 'mkdir -p <autoslice_base>/current/repo <work_root>/assets/fonts <work_root>/assets/intro <archive_root> && touch <autoslice_base>/PUBLISH_PAUSED'
+rsync -a --exclude=.venv --exclude=.git ./ <主机>:<autoslice_base>/current/repo/      # 先同步，cover_font 指向的字体才在主机上
+```
+
+`mai.env`、`moss.env` 缺失时这两家识别记为不可用，流程照常往下走。
+
+另外需要：
+
+- `ffmpeg`、`ffprobe`，CJK 字体。
+- **`remote_user` 必须能免密 `sudo -n`。** 需要密钥的命令在 root 子 shell 里读 `*.env` 再运行，控制端从不读取或打印密钥；
+  没有免密 sudo 时第一次主机调用就会失败。先在主机上试 `sudo -n true`。
+- 声纹工作区（`manual_lane.json` 的 `speaker_v8`）按频道登记。**还没有就四项都留空**：只有主播一个人说话的片不用它；
+  有嘉宾或在看视频的片会停在第 4 步并写明缺它。
+
+## 3. 建频道
+
+```bash
+.venv/bin/python scripts/init_channel_profile.py <id> --display-name <主播名> --room <直播间号>
+```
+
+它从模板建好 `assets/<id>/` 和 `profiles/<id>/` 下的三个文件，替换能机械替换的部分（`prompt_name`、`cover_identity` 的占位仍要手填，preflight 会查）。
+`assets/<id>/` 里写着「（待填」的字段是还没填的说明，不是值。然后逐项填写：
+
+1. `profiles/<id>/profile.json`：主播的名字和自称、说话人标签、标题前缀、封面身份描述、资产清单。
+   标题前缀（`talk_prefix` 等）的【】里写主播全名（如【礼墨Sumi】），不写简称；`short_name` 是主播的简称（没有就写全名）；`self_reference_aliases` 只列她真的用来称呼自己的词。
+   **每次改完都要登记**：`.venv/bin/python scripts/archive_channel_profile.py profiles/<id>/profile.json`（不登记，校验会报
+   `manifest history not updated`；每次登记在 `profiles/manifest_history/` 多一条记录，这是预期的）。
+   `tools.cover_regenerator` 指向早先流水线的一个脚本，不在这一版里：照模板留着即可，校验不查它，做片不需要它。
+2. `profiles/<id>/manual_lane.json`：第 1、2 节的那些根，以及录像位置（第 4 节）。`_` 开头的键是说明。
+3. `profiles/<id>/manual_lane_channel.json`：流水线提示词里关于这个频道的几句话，每个字段在文件里有说明，
+   写法可对照 `profiles/lidousha/manual_lane_channel.json`。拿不准的留空，不要编；粉丝名、自称以直播里实际说的为准，第一条片后对照字幕改。
+4. `assets/<id>/`：词表、人设、标题风格、封面身份等。模板文件开头是“问频道主人”的清单；其中的示例频道例子换成自己的或删掉。
+   - `title_style.md` 里的「## 标题」「## 封面文案」两节会原样进提示词，节标题必须保留。还没有自己手定的标题时，
+     这个文件保持模板原样就能跑；【主播名】是写法说明里的占位，不用逐个替换。
+   - 外貌（`persona.md`、`cover_identity_prompt.txt`、`profile.json` 的 `cover_identity`）要以真实直播画面为准：
+     百科等公开设定常和直播形象不同（颜色、配饰），两者不一致时信画面。还没有录像时先按公开资料写并标“待核实”；
+     第一条片做过第 6 步后，媒体主机上 `<work_root>/<日期>/<片号>/cover/frame.png` 就是一张直播画面（控制端没有，`scp` 下来看），
+     对着它改。谁读哪一处：`cover_identity_prompt.txt` 给封面生成和封面判官（判官认不出主播时封面记 `HOST_MISSING`）；
+     `persona.md` 给字幕、标题等文字步骤的提示词；`profile.json` 的 `cover_identity` 给在画面里找主播、核对是不是她的检查。
+   - 标题的编辑方法：原文在 `assets/<id>/title_method/`（模板带一份通用写法），流水线读由它生成的
+     `assets/<id>/title_editorial_method.json`。改了原文就重新生成：
+     `AUTOSLICE_PROFILE=<id> .venv/bin/python scripts/build_title_editorial_method.py`。
+   - `subtitle_burn_style.json`：烧进成片的字幕样式，`host` 是主播的话、`guest` 是别人的话（ASS Style 的值，颜色写法
+     `&HAABBGGRR`）。换成自己频道的颜色，不要沿用别的频道的主播颜色；没有这个文件第 5 步会停下。主播描边先用她的代表色
+     （应援色），代表色当描边看不清（比如白色）就取形象的主色，如眼睛颜色；开工检查要求字色和描边的对比至少 2。联动里定到具体某人的嘉宾句用 `guest` 样式换上她自己的描边色（`assets/manual_lane/person_colours.v1.json`，各频道共用；没有登记的人用 `guest` 原样）。
+   - `proper_nouns.json`（名字表）和 `mishearing_pairs.json`（误听对照）：第 3 步写字幕时查名字用。`init_channel_profile`
+     已建好，名字表里只有主播一行；同圈主播、常提到的作品和人照那一行的格式往下加，加完运行
+     `AUTOSLICE_PROFILE=<id> .venv/bin/python -m src.autoslice.manual_lane.mishearing` 重新生成误听对照。
+   - `slice_selection_metric.md`：必须换成自己频道的，是「## 优先级分层」里以「第一层」开头的那一条（这个频道什么题材最要紧）。
+     文中的 `lidousha_centrality` 是代码里的评分字段名，意思是“和主播本人有多相关”，不要改名。
+
+填 `profile.json` 时：`host_speaker_label` / `guest_speaker_label` 是字幕里主播和其他人的说话人标签（主播的通常就是主播名）；
+`speaker_identity_aliases` 是固定的名单：人工标注或导入的说话人记录里，写着这些名字的句子算主播说的（通常是主播名和 profile id）；`cover_identity` 的每一项都不能是空串，没有内容就写“（暂无）”。
+校验输出里 `census_clues_status: ABSENT` 是正常的（可选的选片线索文件）。
+
+用 `AUTOSLICE_PROFILE=<id>` 选频道（进程启动时读取）。检查：
+
+```bash
+.venv/bin/python scripts/archive_channel_profile.py profiles/<id>/profile.json
+AUTOSLICE_PROFILE=<id> .venv/bin/python scripts/validate_channel_profile.py --profile <id> --config-only
+AUTOSLICE_PROFILE=<id> .venv/bin/python -m pytest -q tests/manual_lane/test_channel_neutral.py
+```
+
+`--config-only` 只查配置能否读通；不带它会连同声纹、名额授权等生产素材一起查，新频道在备齐之前是 `BLOCKED`，这不妨碍做片。
+输出里的 `lane_config_unfilled` 列出 `manual_lane.json` 里还是模板占位的键；`notes` 说明哪些缺项是预期的。
+整套测试不要设 `AUTOSLICE_PROFILE`；只有上面这一条是带着自己的 profile 跑的。
+
+## 4. 录像放在哪
+
+`manual_lane.json` 的 `archive_root` 是媒体主机上的录像根：`<archive_root>/<直播间号>/<YYYY-MM-DD>/` 下放当天的录像
+（`.flv` / `.mp4`）和同名弹幕 `.xml`。`discover` 就看这里：这个房间还没有目录时，输出的 `deferred` 里有一条
+`NO_RECORDINGS_YET`，不算失败；`archive_root` 本身不存在则报 `ARCHIVE_ROOT_MISSING` 并停下——路径打错，或者录像器还没录过、
+还没把这个目录建出来（先 `mkdir -p` 建好它）。没有录像时整个流程就停在 `discover`，后面的步骤都要等第一场录像。
+
+`danmaku_host` / `danmaku_root` 是**控制端**取弹幕文件用的：一个从控制端能 ssh 到的别名，和那台机器上的同一个录像根。
+录像就在媒体主机上时，`danmaku_host` 填媒体主机的别名，`danmaku_root` 填和 `archive_root` 相同的路径。
+没有弹幕文件也能做，只是少了弹幕这类证据。
+
+## 5. 做第一条片
+
+```bash
+export AUTOSLICE_PROFILE=<id>
+.venv/bin/python scripts/manual_lane.py preflight                                 # 开工前自检：频道文件和主机上缺什么，一次查完
+.venv/bin/python scripts/manual_lane.py discover --task-dir <任务目录>            # 一天的录像 → 候选 → 建任务
+.venv/bin/python scripts/manual_lane.py status --task-dir <任务目录>              # 每天的账本和各条片的片号、做到哪一步
+.venv/bin/python scripts/manual_lane.py run --task-dir <任务目录> --cid <片号> --until 9
+```
+
+`preflight` 不改任何东西、不调用模型；有“缺”的先补上再开始，免得做到后面几步才停。录像根可以是只读目录。
+一条两分钟的片，字幕一步通常要二十分钟到一个多小时（疑点要逐个复听），`run` 期间每一步开始和结束会在终端打一行。
+
+每条片的目录里有 `PROCESS.md`：每一步做了什么、模型怎么判、采用了什么；某一步停下时，原因写在那里和状态文件里。
+停下就读原因，不要重复运行去碰运气。第 10 步（上传）用 `run ... --upload` 单独触发，见 README「投稿（第 10 步）」。公开仓自带 `<repo>/PUBLISH_PAUSED`，第 2 节最小布置也在主机建了 `<autoslice_base>/PUBLISH_PAUSED`；任一处保留期间，无人值守 `auto --upload` 都只做到封存包而暂停自动首发，人工看过成片并由频道主明确放行前不要删除它们。
+
+- **discover 一个座位都没排上**：`status` 会逐条列出落选的候选和原因（置信度不够、留作备选、是歌）。
+  要做其中一条，用 `manual_lane.py init`（参数见 `init --help`）：`--selection` 是那段录像的
+  `<任务目录>/discover/<日期>/<录像名>/recall.json`，`--cid` 用 `status` 列出的片号，`--session` 是
+  `<任务目录>/discover/<日期>/session.json`。显式给 `--date` 时，录像器可能还在写的最后一个文件会被留到下一次
+  （报告里记为 RECORDING_MAY_BE_IN_PROGRESS），不必另外挑出已完成的文件。
+
+- **第 9 步扣下了句子**（`PROCESS.md` 的“定不下且影响意思”、`pkg/REVIEW.md`）：是名字、自称、梗的写法拿不准时，把写法补进
+  `assets/<id>/glossary.txt`（听错的写法也写进去），再 `redo --task-dir <任务目录> --cid <片号> --from subtitles` 重做；要人听才能定的，
+  `listen-queue` 列出要听的句子，人听后用 `listen-import` 记下，再 `run`。
+  - `REVIEW.md` 里扣下的句子写成 `d050（成片第 34 句）「…」`：`d050` 是疑点号（`subs/doubts.json` 的 `id`，
+    `listen-queue --doubt <片号>:d050` 要的就是它），成片第几句是 `subs/final.srt` 的序号。复听页上的“识别稿第 N 句”是识别稿里的序号，和成片序号不同。
+  - 复听页（`--out` 目录里的 `index.html`）用浏览器打开：每句有音频（默认静音，点播放前先开声音）、几种候选写法和“手填”；
+    听完选一个或手填，最后点“导出标注 JSON”，存下 `reviewer_labels_<时间>.json`，再 `listen-import --task-dir <任务目录> --export <这个文件>`。
+    导出文件是 `{"labels": {"<片号>:<疑点号>": {"cid", "doubt_id", "cue_id", "abs_start_ms", "abs_end_ms", "current", "text",
+    "choice": "candidate"|"custom", "note"}}, "exported_at", "cues_version"}`，导入时逐条核对，有一条对不上就整份不导。
+  - 往 `glossary.txt` 写一个名字的误听写法，要有人听过这一句、确定她说的是这个名字；只看画面（比如画面上有这个名字）不够，
+    它说明名字存在，不说明这一句说的是它。没人能听时就让这句扣着：片不发，或删掉这句再发，都由频道主定。
+- `cover/spec.json` 是截图那条路线的输入，不代表最后选了哪条路线；选了哪条看 `PROCESS.md` 第 6 步和 `cover/choose.json`。
+- 早先用相对路径的 `--task-dir` 建的任务，状态里留着相对路径，第 8 步报 `FMR_MEMBER_SOURCE_PATH_NOT_ABSOLUTE` 并列出是哪些：
+  重新用绝对路径 `discover`，或把列出的字段改成绝对路径后从第 8 步接着跑。现在建任务时路径都按绝对路径记录。
+
+同仓库的爬虫等工具（`scripts/crawl_*.py`）目前仍按示例频道的资产格式名校验，还没有按频道参数化；切片流水线不依赖它们。

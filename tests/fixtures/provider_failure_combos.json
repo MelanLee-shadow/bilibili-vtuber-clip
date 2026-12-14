@@ -1,0 +1,1259 @@
+{
+ "_doc": "Every (HTTP status, duration bucket, answer text or not, upstream error-code strings) combination the CPA gateway produced from 2026-12-01 to 2026-12-05, read-only: main.log on the CPA host for status, duration and error codes; for what main.log lacks (whether an answer text arrived) the usage db's non-credential columns only (failed, fail_status_code, latency_ms, model, endpoint, total_quality). No credential, request id, or auth text is in it. bucket: lt10s / lt120s / ge120s (provider_failure_class.duration_bucket). has_text for a 200 that had upstream failures on the way is expanded to every value the usage db shows for that model and bucket.",
+ "window": "2026-12-01..2026-12-05",
+ "generated": "2026-12-05",
+ "combos": [
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": true,
+   "codes": [],
+   "n": 12851,
+   "first": "2026-12-01",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log",
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt10s",
+   "has_text": true,
+   "codes": [],
+   "n": 11737,
+   "first": "2026-12-01",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log",
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 503,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [],
+   "n": 2157,
+   "first": "2026-12-01",
+   "last": "2026-12-03",
+   "sources": [
+    "main.log",
+    "usage"
+   ]
+  },
+  {
+   "http": 403,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [],
+   "n": 1905,
+   "first": "2026-12-01",
+   "last": "2026-12-01",
+   "sources": [
+    "main.log",
+    "usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "ge120s",
+   "has_text": true,
+   "codes": [],
+   "n": 1072,
+   "first": "2026-12-01",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log",
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 503,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [
+    "auth_unavailable"
+   ],
+   "n": 451,
+   "first": "2026-12-02",
+   "last": "2026-12-02",
+   "sources": [
+    "main.log"
+   ]
+  },
+  {
+   "http": 429,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [],
+   "n": 371,
+   "first": "2026-12-01",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log",
+    "usage"
+   ]
+  },
+  {
+   "http": 502,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [],
+   "n": 368,
+   "first": "2026-12-01",
+   "last": "2026-12-01",
+   "sources": [
+    "usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "ge120s",
+   "has_text": false,
+   "codes": [
+    "UNAVAILABLE"
+   ],
+   "n": 318,
+   "first": "2026-12-02",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "ge120s",
+   "has_text": true,
+   "codes": [
+    "UNAVAILABLE"
+   ],
+   "n": 265,
+   "first": "2026-12-02",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 504,
+   "bucket": "ge120s",
+   "has_text": false,
+   "codes": [],
+   "n": 236,
+   "first": "2026-12-01",
+   "last": "2026-12-01",
+   "sources": [
+    "usage"
+   ]
+  },
+  {
+   "http": 400,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [],
+   "n": 223,
+   "first": "2026-12-01",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log",
+    "usage"
+   ]
+  },
+  {
+   "http": 403,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [
+    "insufficient_user_quota",
+    "permission_error"
+   ],
+   "n": 215,
+   "first": "2026-12-04",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": false,
+   "codes": [
+    "UNAVAILABLE"
+   ],
+   "n": 127,
+   "first": "2026-12-02",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": true,
+   "codes": [
+    "UNAVAILABLE"
+   ],
+   "n": 125,
+   "first": "2026-12-02",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 403,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [
+    "PERMISSION_DENIED"
+   ],
+   "n": 121,
+   "first": "2026-12-04",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "ge120s",
+   "has_text": false,
+   "codes": [],
+   "n": 114,
+   "first": "2026-12-02",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": false,
+   "codes": [
+    "server_is_overloaded",
+    "service_unavailable_error"
+   ],
+   "n": 108,
+   "first": "2026-12-01",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": true,
+   "codes": [
+    "server_is_overloaded",
+    "service_unavailable_error"
+   ],
+   "n": 108,
+   "first": "2026-12-01",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 503,
+   "bucket": "lt120s",
+   "has_text": false,
+   "codes": [],
+   "n": 102,
+   "first": "2026-12-01",
+   "last": "2026-12-01",
+   "sources": [
+    "usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [
+    "UNAVAILABLE"
+   ],
+   "n": 102,
+   "first": "2026-12-02",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt10s",
+   "has_text": true,
+   "codes": [
+    "UNAVAILABLE"
+   ],
+   "n": 102,
+   "first": "2026-12-02",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": true,
+   "codes": [
+    "RESOURCE_EXHAUSTED"
+   ],
+   "n": 102,
+   "first": "2026-12-02",
+   "last": "2026-12-03",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": false,
+   "codes": [
+    "RESOURCE_EXHAUSTED"
+   ],
+   "n": 91,
+   "first": "2026-12-02",
+   "last": "2026-12-03",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [
+    "server_is_overloaded",
+    "service_unavailable_error"
+   ],
+   "n": 87,
+   "first": "2026-12-01",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt10s",
+   "has_text": true,
+   "codes": [
+    "server_is_overloaded",
+    "service_unavailable_error"
+   ],
+   "n": 87,
+   "first": "2026-12-01",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 402,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [],
+   "n": 61,
+   "first": "2026-12-01",
+   "last": "2026-12-01",
+   "sources": [
+    "usage"
+   ]
+  },
+  {
+   "http": 499,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [],
+   "n": 46,
+   "first": "2026-12-01",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log",
+    "usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "ge120s",
+   "has_text": true,
+   "codes": [
+    "model_error"
+   ],
+   "n": 42,
+   "first": "2026-12-03",
+   "last": "2026-12-03",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": false,
+   "codes": [],
+   "n": 42,
+   "first": "2026-12-02",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [
+    "RESOURCE_EXHAUSTED"
+   ],
+   "n": 32,
+   "first": "2026-12-02",
+   "last": "2026-12-03",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt10s",
+   "has_text": true,
+   "codes": [
+    "RESOURCE_EXHAUSTED"
+   ],
+   "n": 32,
+   "first": "2026-12-02",
+   "last": "2026-12-03",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 404,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [],
+   "n": 32,
+   "first": "2026-12-01",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log",
+    "usage"
+   ]
+  },
+  {
+   "http": 499,
+   "bucket": "lt120s",
+   "has_text": false,
+   "codes": [],
+   "n": 32,
+   "first": "2026-12-01",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log",
+    "usage"
+   ]
+  },
+  {
+   "http": 502,
+   "bucket": "lt120s",
+   "has_text": false,
+   "codes": [],
+   "n": 32,
+   "first": "2026-12-01",
+   "last": "2026-12-01",
+   "sources": [
+    "usage"
+   ]
+  },
+  {
+   "http": 401,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [],
+   "n": 31,
+   "first": "2026-12-01",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "ge120s",
+   "has_text": false,
+   "codes": [
+    "RESOURCE_EXHAUSTED"
+   ],
+   "n": 27,
+   "first": "2026-12-02",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "ge120s",
+   "has_text": true,
+   "codes": [
+    "RESOURCE_EXHAUSTED"
+   ],
+   "n": 26,
+   "first": "2026-12-02",
+   "last": "2026-12-03",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": true,
+   "codes": [
+    "RESOURCE_EXHAUSTED",
+    "UNAVAILABLE"
+   ],
+   "n": 17,
+   "first": "2026-12-02",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 402,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [
+    "RESOURCE_EXHAUSTED"
+   ],
+   "n": 16,
+   "first": "2026-12-02",
+   "last": "2026-12-02",
+   "sources": [
+    "main.log"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": false,
+   "codes": [
+    "RESOURCE_EXHAUSTED",
+    "UNAVAILABLE"
+   ],
+   "n": 16,
+   "first": "2026-12-02",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [],
+   "n": 14,
+   "first": "2026-12-02",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 503,
+   "bucket": "ge120s",
+   "has_text": false,
+   "codes": [],
+   "n": 11,
+   "first": "2026-12-01",
+   "last": "2026-12-01",
+   "sources": [
+    "usage"
+   ]
+  },
+  {
+   "http": 402,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [
+    "out_of_credit"
+   ],
+   "n": 8,
+   "first": "2026-12-02",
+   "last": "2026-12-03",
+   "sources": [
+    "main.log"
+   ]
+  },
+  {
+   "http": 404,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [
+    "NOT_FOUND"
+   ],
+   "n": 6,
+   "first": "2026-12-03",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "ge120s",
+   "has_text": true,
+   "codes": [
+    "RESOURCE_EXHAUSTED",
+    "UNAVAILABLE"
+   ],
+   "n": 6,
+   "first": "2026-12-02",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [
+    "PERMISSION_DENIED"
+   ],
+   "n": 5,
+   "first": "2026-12-04",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt10s",
+   "has_text": true,
+   "codes": [
+    "PERMISSION_DENIED"
+   ],
+   "n": 5,
+   "first": "2026-12-04",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "ge120s",
+   "has_text": false,
+   "codes": [
+    "RESOURCE_EXHAUSTED",
+    "UNAVAILABLE"
+   ],
+   "n": 5,
+   "first": "2026-12-02",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": false,
+   "codes": [
+    "rate_limit_error"
+   ],
+   "n": 4,
+   "first": "2026-12-02",
+   "last": "2026-12-02",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": true,
+   "codes": [
+    "rate_limit_error"
+   ],
+   "n": 4,
+   "first": "2026-12-02",
+   "last": "2026-12-02",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": false,
+   "codes": [
+    "usage_limit_reached"
+   ],
+   "n": 4,
+   "first": "2026-12-02",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": true,
+   "codes": [
+    "usage_limit_reached"
+   ],
+   "n": 4,
+   "first": "2026-12-02",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 499,
+   "bucket": "ge120s",
+   "has_text": false,
+   "codes": [],
+   "n": 4,
+   "first": "2026-12-01",
+   "last": "2026-12-01",
+   "sources": [
+    "usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "ge120s",
+   "has_text": false,
+   "codes": [
+    "PERMISSION_DENIED",
+    "UNAVAILABLE"
+   ],
+   "n": 4,
+   "first": "2026-12-05",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "ge120s",
+   "has_text": true,
+   "codes": [
+    "PERMISSION_DENIED",
+    "UNAVAILABLE"
+   ],
+   "n": 4,
+   "first": "2026-12-05",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [
+    "RESOURCE_EXHAUSTED",
+    "UNAVAILABLE"
+   ],
+   "n": 3,
+   "first": "2026-12-03",
+   "last": "2026-12-03",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt10s",
+   "has_text": true,
+   "codes": [
+    "RESOURCE_EXHAUSTED",
+    "UNAVAILABLE"
+   ],
+   "n": 3,
+   "first": "2026-12-03",
+   "last": "2026-12-03",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "ge120s",
+   "has_text": false,
+   "codes": [
+    "PERMISSION_DENIED"
+   ],
+   "n": 3,
+   "first": "2026-12-05",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "ge120s",
+   "has_text": true,
+   "codes": [
+    "PERMISSION_DENIED"
+   ],
+   "n": 3,
+   "first": "2026-12-05",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": false,
+   "codes": [
+    "PERMISSION_DENIED"
+   ],
+   "n": 3,
+   "first": "2026-12-05",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": true,
+   "codes": [
+    "PERMISSION_DENIED"
+   ],
+   "n": 3,
+   "first": "2026-12-05",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 408,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [],
+   "n": 3,
+   "first": "2026-12-01",
+   "last": "2026-12-04",
+   "sources": [
+    "main.log",
+    "usage"
+   ]
+  },
+  {
+   "http": 429,
+   "bucket": "lt120s",
+   "has_text": false,
+   "codes": [],
+   "n": 3,
+   "first": "2026-12-01",
+   "last": "2026-12-01",
+   "sources": [
+    "main.log"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "ge120s",
+   "has_text": false,
+   "codes": [
+    "usage_limit_reached"
+   ],
+   "n": 2,
+   "first": "2026-12-02",
+   "last": "2026-12-02",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "ge120s",
+   "has_text": true,
+   "codes": [
+    "usage_limit_reached"
+   ],
+   "n": 2,
+   "first": "2026-12-02",
+   "last": "2026-12-02",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": false,
+   "codes": [
+    "model_error"
+   ],
+   "n": 2,
+   "first": "2026-12-03",
+   "last": "2026-12-03",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": true,
+   "codes": [
+    "model_error"
+   ],
+   "n": 2,
+   "first": "2026-12-03",
+   "last": "2026-12-03",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 402,
+   "bucket": "lt120s",
+   "has_text": false,
+   "codes": [],
+   "n": 2,
+   "first": "2026-12-01",
+   "last": "2026-12-01",
+   "sources": [
+    "main.log"
+   ]
+  },
+  {
+   "http": 403,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [
+    "permission_error"
+   ],
+   "n": 2,
+   "first": "2026-12-01",
+   "last": "2026-12-01",
+   "sources": [
+    "main.log"
+   ]
+  },
+  {
+   "http": 403,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [
+    "PERMISSION_DENIED",
+    "UNAVAILABLE"
+   ],
+   "n": 2,
+   "first": "2026-12-04",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log"
+   ]
+  },
+  {
+   "http": 403,
+   "bucket": "lt120s",
+   "has_text": false,
+   "codes": [
+    "insufficient_user_quota",
+    "permission_error"
+   ],
+   "n": 2,
+   "first": "2026-12-05",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [
+    "NOT_FOUND",
+    "UNAVAILABLE"
+   ],
+   "n": 1,
+   "first": "2026-12-02",
+   "last": "2026-12-02",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt10s",
+   "has_text": true,
+   "codes": [
+    "NOT_FOUND",
+    "UNAVAILABLE"
+   ],
+   "n": 1,
+   "first": "2026-12-02",
+   "last": "2026-12-02",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": false,
+   "codes": [
+    "server_error"
+   ],
+   "n": 1,
+   "first": "2026-12-02",
+   "last": "2026-12-02",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": true,
+   "codes": [
+    "server_error"
+   ],
+   "n": 1,
+   "first": "2026-12-02",
+   "last": "2026-12-02",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [
+    "NOT_FOUND",
+    "RESOURCE_EXHAUSTED"
+   ],
+   "n": 1,
+   "first": "2026-12-02",
+   "last": "2026-12-02",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt10s",
+   "has_text": true,
+   "codes": [
+    "NOT_FOUND",
+    "RESOURCE_EXHAUSTED"
+   ],
+   "n": 1,
+   "first": "2026-12-02",
+   "last": "2026-12-02",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [
+    "usage_limit_reached"
+   ],
+   "n": 1,
+   "first": "2026-12-04",
+   "last": "2026-12-04",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt10s",
+   "has_text": true,
+   "codes": [
+    "usage_limit_reached"
+   ],
+   "n": 1,
+   "first": "2026-12-04",
+   "last": "2026-12-04",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": false,
+   "codes": [
+    "NOT_FOUND",
+    "UNAVAILABLE"
+   ],
+   "n": 1,
+   "first": "2026-12-05",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": true,
+   "codes": [
+    "NOT_FOUND",
+    "UNAVAILABLE"
+   ],
+   "n": 1,
+   "first": "2026-12-05",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "lt120s",
+   "has_text": true,
+   "codes": [
+    "NOT_FOUND"
+   ],
+   "n": 1,
+   "first": "2026-12-05",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "ge120s",
+   "has_text": false,
+   "codes": [
+    "DEADLINE_EXCEEDED"
+   ],
+   "n": 1,
+   "first": "2026-12-05",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "ge120s",
+   "has_text": false,
+   "codes": [
+    "NOT_FOUND",
+    "UNAVAILABLE"
+   ],
+   "n": 1,
+   "first": "2026-12-05",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 200,
+   "bucket": "ge120s",
+   "has_text": true,
+   "codes": [
+    "NOT_FOUND",
+    "UNAVAILABLE"
+   ],
+   "n": 1,
+   "first": "2026-12-05",
+   "last": "2026-12-05",
+   "sources": [
+    "main.log+usage"
+   ]
+  },
+  {
+   "http": 400,
+   "bucket": "ge120s",
+   "has_text": false,
+   "codes": [],
+   "n": 1,
+   "first": "2026-12-01",
+   "last": "2026-12-01",
+   "sources": [
+    "main.log"
+   ]
+  },
+  {
+   "http": 408,
+   "bucket": "lt120s",
+   "has_text": false,
+   "codes": [],
+   "n": 1,
+   "first": "2026-12-01",
+   "last": "2026-12-01",
+   "sources": [
+    "usage"
+   ]
+  },
+  {
+   "http": 429,
+   "bucket": "lt10s",
+   "has_text": false,
+   "codes": [
+    "rate_limit_error"
+   ],
+   "n": 1,
+   "first": "2026-12-02",
+   "last": "2026-12-02",
+   "sources": [
+    "main.log"
+   ]
+  },
+  {
+   "http": 429,
+   "bucket": "ge120s",
+   "has_text": false,
+   "codes": [],
+   "n": 1,
+   "first": "2026-12-01",
+   "last": "2026-12-01",
+   "sources": [
+    "usage"
+   ]
+  },
+  {
+   "http": 502,
+   "bucket": "ge120s",
+   "has_text": false,
+   "codes": [],
+   "n": 1,
+   "first": "2026-12-01",
+   "last": "2026-12-01",
+   "sources": [
+    "usage"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,575 @@
+{
+  "mode": "guests_heard_v8",
+  "heard": {
+    "others": true,
+    "share": 0.2358,
+    "longest_run": 3,
+    "basis": "声纹分段（约 1.2 秒一段）：不像主播的占 23.6%，最长连续 3 段（占比达到 5% 或连续 3 段算有他人的声音）"
+  },
+  "rule": "v8: host iff top=李豆沙 and p>=0.5 (2 people, lane_rules speaker); uncertain or no unit = guest; mid band -> CPA review; 8c1: MOSS clusters named by the host voiceprint give the label (v8 without them, or when v8 outside its mid band and MAI both oppose it); flagged cues read by CPA, which changes a label only on an acoustic tie or with explicit content evidence (speaker_v8.adopt_review); a cut only at the label engine switch, parts labelled by it",
+  "cues": [
+    {
+      "start_ms": 19,
+      "end_ms": 3320,
+      "speaker": "李豆沙",
+      "conf": 0.5163,
+      "units": 3,
+      "host_prob": 0.5163,
+      "v8_mid": "tie",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "连线",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "低",
+      "speaker_why": "moss 簇（按主播声纹定名）判为连线，v8 判为李豆沙；mai 簇判为李豆沙",
+      "speaker_acoustic": "连线",
+      "speaker_how": "打平，按语境",
+      "speaker_cpa": "李豆沙",
+      "speaker_cpa_evidence": "语境",
+      "speaker_cpa_reason": "声音证据打平，句末「其实我是好熊，」接着下一句读来像是李豆沙在致谢后继续念同一条 SC。"
+    },
+    {
+      "start_ms": 3320,
+      "end_ms": 6740,
+      "speaker": "李豆沙",
+      "conf": 0.8436,
+      "units": 3,
+      "host_prob": 0.8436,
+      "v8_mid": "",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "连线",
+        "mai": "李豆沙"
+      },
+      "label_from": "v8",
+      "outvoted": "moss",
+      "speaker_confidence": "高",
+      "speaker_why": ""
+    },
+    {
+      "start_ms": 7020,
+      "end_ms": 8180,
+      "speaker": "李豆沙",
+      "conf": 0.6313,
+      "units": 1,
+      "host_prob": 0.6313,
+      "v8_mid": "tie",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "高",
+      "speaker_why": ""
+    },
+    {
+      "start_ms": 8380,
+      "end_ms": 9320,
+      "speaker": "李豆沙",
+      "conf": 0.5238,
+      "units": 1,
+      "host_prob": 0.5238,
+      "v8_mid": "tie",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "高",
+      "speaker_why": ""
+    },
+    {
+      "start_ms": 9320,
+      "end_ms": 11880,
+      "speaker": "李豆沙",
+      "conf": 0.6377,
+      "units": 2,
+      "host_prob": 0.6377,
+      "v8_mid": "tie",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "高",
+      "speaker_why": ""
+    },
+    {
+      "start_ms": 11880,
+      "end_ms": 13660,
+      "speaker": "李豆沙",
+      "conf": 0.8514,
+      "units": 1,
+      "host_prob": 0.8514,
+      "v8_mid": "",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "高",
+      "speaker_why": ""
+    },
+    {
+      "start_ms": 13660,
+      "end_ms": 16700,
+      "speaker": "李豆沙",
+      "conf": 0.878,
+      "units": 3,
+      "host_prob": 0.878,
+      "v8_mid": "",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "高",
+      "speaker_why": ""
+    },
+    {
+      "start_ms": 16700,
+      "end_ms": 19350,
+      "speaker": "李豆沙",
+      "conf": 0.8413,
+      "units": 2,
+      "host_prob": 0.8413,
+      "v8_mid": "",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "高",
+      "speaker_why": ""
+    },
+    {
+      "start_ms": 19730,
+      "end_ms": 22950,
+      "speaker": "李豆沙",
+      "conf": 0.6984,
+      "units": 3,
+      "host_prob": 0.6984,
+      "v8_mid": "tie",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "高",
+      "speaker_why": ""
+    },
+    {
+      "start_ms": 22950,
+      "end_ms": 24410,
+      "speaker": "李豆沙",
+      "conf": 0.8615,
+      "units": 1,
+      "host_prob": 0.8615,
+      "v8_mid": "",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "高",
+      "speaker_why": ""
+    },
+    {
+      "start_ms": 26140,
+      "end_ms": 29940,
+      "speaker": "李豆沙",
+      "conf": 0.7877,
+      "units": 3,
+      "host_prob": 0.7877,
+      "v8_mid": "",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "高",
+      "speaker_why": ""
+    },
+    {
+      "start_ms": 30540,
+      "end_ms": 31420,
+      "speaker": "李豆沙",
+      "conf": 0.9169,
+      "units": 1,
+      "host_prob": 0.9169,
+      "v8_mid": "",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "高",
+      "speaker_why": ""
+    },
+    {
+      "start_ms": 32540,
+      "end_ms": 33220,
+      "speaker": "连线",
+      "conf": 0.9869,
+      "units": 1,
+      "host_prob": 0.0131,
+      "v8_mid": "",
+      "source": "v8",
+      "v8_speaker": "连线",
+      "clusters": {},
+      "label_from": "v8",
+      "speaker_confidence": "低",
+      "speaker_why": "moss 簇没有覆盖本句，按 v8",
+      "speaker_acoustic": "连线",
+      "speaker_how": "按声音证据",
+      "speaker_cpa": "连线",
+      "speaker_cpa_evidence": "无",
+      "speaker_cpa_reason": "单独一声「嗯」不能表明身份，保留声音证据支持的连线。"
+    },
+    {
+      "start_ms": 41620,
+      "end_ms": 45580,
+      "speaker": "李豆沙",
+      "conf": 0.7868,
+      "units": 3,
+      "host_prob": 0.7868,
+      "v8_mid": "",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "高",
+      "speaker_why": ""
+    },
+    {
+      "start_ms": 46700,
+      "end_ms": 47780,
+      "speaker": "李豆沙",
+      "conf": 0.5955,
+      "units": 1,
+      "host_prob": 0.5955,
+      "v8_mid": "tie",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "高",
+      "speaker_why": ""
+    },
+    {
+      "start_ms": 49800,
+      "end_ms": 51480,
+      "speaker": "李豆沙",
+      "conf": 0.6286,
+      "units": 1,
+      "host_prob": 0.3714,
+      "v8_mid": "tie",
+      "source": "v8",
+      "v8_speaker": "连线",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "低",
+      "speaker_why": "moss 簇（按主播声纹定名）判为李豆沙，v8 判为连线",
+      "speaker_acoustic": "李豆沙",
+      "speaker_how": "按声音证据",
+      "speaker_cpa": "李豆沙",
+      "speaker_cpa_evidence": "无",
+      "speaker_cpa_reason": "感谢打赏并非只有一方才会说的话，保留声音多数判定的李豆沙。"
+    },
+    {
+      "start_ms": 51480,
+      "end_ms": 53220,
+      "speaker": "李豆沙",
+      "conf": 0.8605,
+      "units": 1,
+      "host_prob": 0.1395,
+      "v8_mid": "",
+      "source": "v8",
+      "v8_speaker": "连线",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "低",
+      "speaker_why": "moss 簇（按主播声纹定名）判为李豆沙，v8 判为连线",
+      "speaker_acoustic": "李豆沙",
+      "speaker_how": "按声音证据",
+      "speaker_cpa": "李豆沙",
+      "speaker_cpa_evidence": "无",
+      "speaker_cpa_reason": "提到「小李」并不能确认说话人是谁，保留声音多数判定的李豆沙。"
+    },
+    {
+      "start_ms": 53220,
+      "end_ms": 55680,
+      "speaker": "李豆沙",
+      "conf": 0.5026,
+      "units": 2,
+      "host_prob": 0.5026,
+      "v8_mid": "tie",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "高",
+      "speaker_why": ""
+    },
+    {
+      "start_ms": 56850,
+      "end_ms": 58130,
+      "speaker": "李豆沙",
+      "conf": 0.5019,
+      "units": 1,
+      "host_prob": 0.5019,
+      "v8_mid": "tie",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "高",
+      "speaker_why": ""
+    },
+    {
+      "start_ms": 58650,
+      "end_ms": 61270,
+      "speaker": "李豆沙",
+      "conf": 0.5373,
+      "units": 2,
+      "host_prob": 0.4627,
+      "v8_mid": "tie",
+      "source": "v8",
+      "v8_speaker": "连线",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "低",
+      "speaker_why": "moss 簇（按主播声纹定名）判为李豆沙，v8 判为连线",
+      "speaker_acoustic": "李豆沙",
+      "speaker_how": "按声音证据",
+      "speaker_cpa": "李豆沙",
+      "speaker_cpa_evidence": "无",
+      "speaker_cpa_reason": "这句致谢没有自报身份，也没有说只有一方才有的经历，保留声音多数判定的李豆沙。"
+    },
+    {
+      "start_ms": 61390,
+      "end_ms": 65369,
+      "speaker": "李豆沙",
+      "conf": 0.5235,
+      "units": 4,
+      "host_prob": 0.4765,
+      "v8_mid": "tie",
+      "source": "v8",
+      "v8_speaker": "连线",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "低",
+      "speaker_why": "moss 簇（按主播声纹定名）判为李豆沙，v8 判为连线",
+      "speaker_acoustic": "李豆沙",
+      "speaker_how": "按声音证据",
+      "speaker_cpa": "李豆沙",
+      "speaker_cpa_evidence": "无",
+      "speaker_cpa_reason": "模仿狗叫及附带的动作描述不能确认说话人身份，保留声音多数判定的李豆沙。"
+    },
+    {
+      "start_ms": 65369,
+      "end_ms": 68780,
+      "speaker": "李豆沙",
+      "conf": 0.7858,
+      "units": 3,
+      "host_prob": 0.7858,
+      "v8_mid": "",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "高",
+      "speaker_why": ""
+    },
+    {
+      "start_ms": 68780,
+      "end_ms": 71420,
+      "speaker": "李豆沙",
+      "conf": 0.9498,
+      "units": 2,
+      "host_prob": 0.9498,
+      "v8_mid": "",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "高",
+      "speaker_why": ""
+    },
+    {
+      "start_ms": 72330,
+      "end_ms": 74250,
+      "speaker": "李豆沙",
+      "conf": 0.9742,
+      "units": 2,
+      "host_prob": 0.9742,
+      "v8_mid": "",
+      "source": "v8",
+      "v8_speaker": "李豆沙",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "高",
+      "speaker_why": ""
+    },
+    {
+      "start_ms": 74250,
+      "end_ms": 76890,
+      "speaker": "李豆沙",
+      "conf": 0.5197,
+      "units": 2,
+      "host_prob": 0.4803,
+      "v8_mid": "tie",
+      "source": "v8",
+      "v8_speaker": "连线",
+      "clusters": {
+        "moss": "李豆沙",
+        "mai": "李豆沙"
+      },
+      "label_from": "moss",
+      "speaker_confidence": "低",
+      "speaker_why": "moss 簇（按主播声纹定名）判为李豆沙，v8 判为连线",
+      "speaker_acoustic": "李豆沙",
+      "speaker_how": "按声音证据",
+      "speaker_cpa": "李豆沙",
+      "speaker_cpa_evidence": "无",
+      "speaker_cpa_reason": "「请停止狗塑自己」是对对方的劝说，不是说话人自报身份，保留声音多数判定的李豆沙。"
+    }
+  ],
+  "lone_chars": [],
+  "inclip": {
+    "enabled": true,
+    "fallback": "insufficient_anchors",
+    "clock_issue": null,
+    "anchor_count": 6,
+    "anchors": [
+      {
+        "i": 2,
+        "cluster": "S01",
+        "host": true,
+        "score": 0.8436,
+        "threshold": 0.5
+      },
+      {
+        "i": 6,
+        "cluster": "S02",
+        "host": true,
+        "score": 0.8514,
+        "threshold": 0.5
+      },
+      {
+        "i": 7,
+        "cluster": "S02",
+        "host": true,
+        "score": 0.878,
+        "threshold": 0.5
+      },
+      {
+        "i": 8,
+        "cluster": "S02",
+        "host": true,
+        "score": 0.8413,
+        "threshold": 0.5
+      },
+      {
+        "i": 23,
+        "cluster": "S02",
+        "host": true,
+        "score": 0.9498,
+        "threshold": 0.5
+      },
+      {
+        "i": 24,
+        "cluster": "S02",
+        "host": true,
+        "score": 0.9742,
+        "threshold": 0.5
+      }
+    ],
+    "votes": {
+      "S01": {
+        "host": 1,
+        "other": 0
+      },
+      "S02": {
+        "host": 5,
+        "other": 0
+      }
+    },
+    "names": {},
+    "clusters": {
+      "S01": {
+        "name": "unknown",
+        "host": 1,
+        "other": 0
+      },
+      "S02": {
+        "name": "unknown",
+        "host": 5,
+        "other": 0
+      }
+    },
+    "insufficient_anchors": [
+      "S01"
+    ],
+    "changes": [],
+    "word_timing_note": ""
+  },
+  "video_subtitled": false
+}

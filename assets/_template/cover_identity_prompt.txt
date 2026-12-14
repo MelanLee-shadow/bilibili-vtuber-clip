@@ -1,0 +1,8 @@
+描述主播视觉身份的英文 prompt（AI 封面生成用）。要素：发色发型、标志性
+特征、衍生形象名、必须保真的细节、绝对禁止的改动。
+
+首次配置时请向频道使用者确认：发色？标志特征（耳朵/饰品/服装）？有没有
+Q 版衍生形象？封面绝对不能出现什么？
+
+示例（仅示范字段，替换成自己的内容）：
+A virtual host with a documented visual identity and prohibited changes.

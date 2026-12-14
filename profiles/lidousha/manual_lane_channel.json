@@ -1,0 +1,171 @@
+{
+  "schema": "manual-lane.channel-text.v1",
+  "_doc": "What the lane's prompts say about this channel (read by src/autoslice/manual_lane/channel.py). The prompts themselves name no channel: they say {host}, {fans_name}, {channel_entities}, {listen_name_examples}, {cover_expression_rule}. The host's names, speaker label, title prefix and cover identity are in profile.json.",
+  "fans_name": "kmx",
+  "channel_entities": "  频道通用实体补充（来自共享规则，不是本片答案）：主播李豆沙，自称豆沙、小李、lds，说哪个写哪个；\n  流沙、刘彩、留下、刘禅、里豆沙只在确属主播自称且无其他人物来源时作为误听候选。\n  常客观众 kmx，口播近 kimo熊；停放熊、提莫熊、QQ熊、请问熊是可能的误听面，须结合音节和近窗语境核对。",
+  "listen_name_examples": "豆沙 / 李豆沙、礼墨 / Sumi、阿晚 / 安晚 / 阿娃娃 / aWaWa",
+  "cover_expression_rule": "，不吐舌头",
+  "title_name_forms": "李豆沙|小李|熊猫头|李姐|(?<![李礼室悠璃恬晚])豆沙(?!歌)|(?i:\\blds\\b)|白色奶龙",
+  "title_name_note": "小李、李豆沙、熊猫头都是已有称呼，应在适合的场景来回换；不要因不默认小李而一直避用它。",
+  "fans_emote_id": "25",
+  "picture_body_hint": "（白发，造型以当场画面为准），依据名牌和画面辨认；她可能戴帽子或眼罩，不能以熊猫耳不可见就认作别人",
+  "picture_face_hint": "她白发，也可能戴帽子或眼罩，不要假定熊猫耳一定可见；",
+  "editor_nicknames": [
+    "熊猫头",
+    "李姐",
+    "小李"
+  ],
+  "cover_room_ui": {
+    "basis": "1920×1080 源帧 826020 frames.json 的 danmaku[0,3] 实测舰礼和进度；在 135710、251510、298620、687120、916190 帧复量。左列弹幕起点用于辨认此直播间布局。 标题笔画内外亮度点对在上述谈话帧复量；用于无弹幕框时辨认布局。",
+    "size": [
+      1920,
+      1080
+    ],
+    "chat_origin": [
+      45,
+      290,
+      105,
+      399
+    ],
+    "bars": [
+      [
+        44,
+        15,
+        607,
+        79
+      ],
+      [
+        0,
+        1025,
+        582,
+        1080
+      ]
+    ],
+    "header_strokes": [
+      [
+        60,
+        34,
+        60,
+        30
+      ],
+      [
+        80,
+        34,
+        80,
+        30
+      ],
+      [
+        114,
+        48,
+        114,
+        52
+      ],
+      [
+        120,
+        52,
+        116,
+        52
+      ],
+      [
+        138,
+        30,
+        138,
+        26
+      ],
+      [
+        172,
+        52,
+        176,
+        52
+      ],
+      [
+        182,
+        30,
+        182,
+        26
+      ],
+      [
+        204,
+        46,
+        200,
+        46
+      ],
+      [
+        234,
+        36,
+        230,
+        36
+      ],
+      [
+        240,
+        30,
+        240,
+        26
+      ],
+      [
+        264,
+        36,
+        268,
+        36
+      ],
+      [
+        278,
+        30,
+        278,
+        26
+      ],
+      [
+        306,
+        38,
+        302,
+        38
+      ]
+    ]
+  },
+  "heavy_curse": {
+    "_doc": "Words with a very low prior for this host (she almost never curses: 公开规则), written into a subtitle only under the heavy-curse rule (lane_rules.json curse_rule; curse_rule.py). words: the word and the regular expression that finds it as a word (not inside 妈妈, 爸爸妈妈的, 你妈妈, 曹操, 我操作, ...). softened: for a curse, the forms the host says in its place (compared with line breaks and spaces removed); the first one is written. Not heavy: 我靠, 我去, 滚, SB, 变态.",
+    "words": [
+      {
+        "word": "你妈的",
+        "pattern": "你妈的"
+      },
+      {
+        "word": "他妈的",
+        "pattern": "他妈的"
+      },
+      {
+        "word": "妈的",
+        "pattern": "(?<![爸妈你他她])妈的"
+      },
+      {
+        "word": "卧槽",
+        "pattern": "卧槽"
+      },
+      {
+        "word": "我操",
+        "pattern": "我操(?![作心场控练纵盘])"
+      },
+      {
+        "word": "我草",
+        "pattern": "我草(?![莓原地])"
+      },
+      {
+        "word": "傻逼",
+        "pattern": "傻逼"
+      },
+      {
+        "word": "妈逼",
+        "pattern": "妈逼"
+      }
+    ],
+    "softened": [
+      {
+        "curse": "你妈的",
+        "forms": [
+          "捏麻麻滴",
+          "捏麻麻的"
+        ]
+      }
+    ]
+  }
+}

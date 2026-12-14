@@ -1,0 +1,12 @@
+{
+ "schema_version": "manual-lane-mishearing-pairs.v2",
+ "generated_by": "python3.14 -m src.autoslice.manual_lane.mishearing",
+ "source_files": [
+  "assets/sumi/entity_confusables.json",
+  "assets/sumi/subtitle_truth_ledger.v1.json",
+  "assets/sumi/speech_memory_ledger.v1.json",
+  "assets/sumi/psplive_roster_sources.json",
+  "assets/sumi/proper_nouns.json"
+ ],
+ "entries": []
+}

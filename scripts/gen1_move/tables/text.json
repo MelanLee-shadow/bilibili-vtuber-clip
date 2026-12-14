@@ -1,0 +1,158 @@
+{
+ "schema": "gen1-move-table.v1",
+ "batch": "text",
+ "draft": "new_file 沿用旧文件名，执行者改文件名和拆分后再提交；本文件是搬迁的账",
+ "moves": [
+  {
+   "old_module": "acoustic_pinyin",
+   "old_name": "text_pinyin_tokens",
+   "new_file": "src/autoslice/text/acoustic_pinyin.py",
+   "new_name": "text_pinyin_tokens",
+   "kind": "function"
+  },
+  {
+   "old_module": "chat_read_aloud_match",
+   "old_name": "normalize_chat_text",
+   "new_file": "src/autoslice/text/chat_read_aloud_match.py",
+   "new_name": "normalize_chat_text",
+   "kind": "function"
+  },
+  {
+   "old_module": "jingting_chunker",
+   "old_name": "SrtCue",
+   "new_file": "src/autoslice/text/jingting_chunker.py",
+   "new_name": "SrtCue",
+   "kind": "class"
+  },
+  {
+   "old_module": "jingting_chunker",
+   "old_name": "parse_srt_cues",
+   "new_file": "src/autoslice/text/jingting_chunker.py",
+   "new_name": "parse_srt_cues",
+   "kind": "function"
+  },
+  {
+   "old_module": "name_initials",
+   "old_name": "PASSAGE_CHARS",
+   "new_file": "src/autoslice/text/name_initials.py",
+   "new_name": "PASSAGE_CHARS",
+   "kind": "const"
+  },
+  {
+   "old_module": "name_initials",
+   "old_name": "letters",
+   "new_file": "src/autoslice/text/name_initials.py",
+   "new_name": "letters",
+   "kind": "function"
+  },
+  {
+   "old_module": "name_initials",
+   "old_name": "signs",
+   "new_file": "src/autoslice/text/name_initials.py",
+   "new_name": "signs",
+   "kind": "function"
+  },
+  {
+   "old_module": "name_initials",
+   "old_name": "same_letters",
+   "new_file": "src/autoslice/text/name_initials.py",
+   "new_name": "same_letters",
+   "kind": "function"
+  },
+  {
+   "old_module": "name_initials",
+   "old_name": "written",
+   "new_file": "src/autoslice/text/name_initials.py",
+   "new_name": "written",
+   "kind": "function"
+  },
+  {
+   "old_module": "name_initials",
+   "old_name": "passage",
+   "new_file": "src/autoslice/text/name_initials.py",
+   "new_name": "passage",
+   "kind": "function"
+  },
+  {
+   "old_module": "name_initials",
+   "old_name": "listed",
+   "new_file": "src/autoslice/text/name_initials.py",
+   "new_name": "listed",
+   "kind": "function"
+  },
+  {
+   "old_module": "surface_canon",
+   "old_name": "CHANNEL_PROFILE",
+   "new_file": "src/autoslice/text/surface_canon.py",
+   "new_name": "CHANNEL_PROFILE",
+   "kind": "const"
+  },
+  {
+   "old_module": "surface_canon",
+   "old_name": "_HARD_MEME_SURFACE_RULES",
+   "new_file": "src/autoslice/text/surface_canon.py",
+   "new_name": "_HARD_MEME_SURFACE_RULES",
+   "kind": "const"
+  },
+  {
+   "old_module": "surface_canon",
+   "old_name": "_CAPTION_DISPLAY_SURFACE_RULES",
+   "new_file": "src/autoslice/text/surface_canon.py",
+   "new_name": "_CAPTION_DISPLAY_SURFACE_RULES",
+   "kind": "const"
+  },
+  {
+   "old_module": "surface_canon",
+   "old_name": "_canonicalize_expected_value_surfaces_with_rules",
+   "new_file": "src/autoslice/text/surface_canon.py",
+   "new_name": "_canonicalize_expected_value_surfaces_with_rules",
+   "kind": "function"
+  },
+  {
+   "old_module": "surface_canon",
+   "old_name": "canonicalize_hard_meme_surfaces",
+   "new_file": "src/autoslice/text/surface_canon.py",
+   "new_name": "canonicalize_hard_meme_surfaces",
+   "kind": "function"
+  },
+  {
+   "old_module": "surface_canon",
+   "old_name": "canonicalize_caption_display_surfaces",
+   "new_file": "src/autoslice/text/surface_canon.py",
+   "new_name": "canonicalize_caption_display_surfaces",
+   "kind": "function"
+  },
+  {
+   "old_module": "term_authority",
+   "old_name": "CHANNEL_PROFILE",
+   "new_file": "src/autoslice/text/term_authority.py",
+   "new_name": "CHANNEL_PROFILE",
+   "kind": "const"
+  },
+  {
+   "old_module": "term_authority",
+   "old_name": "spelling_equivalence_rules",
+   "new_file": "src/autoslice/text/term_authority.py",
+   "new_name": "spelling_equivalence_rules",
+   "kind": "function"
+  },
+  {
+   "old_module": "text_scripts",
+   "old_name": "character_script",
+   "new_file": "src/autoslice/text/text_scripts.py",
+   "new_name": "character_script",
+   "kind": "function"
+  }
+ ],
+ "_summary": {
+  "names": 20,
+  "rename_required": 1,
+  "passthrough_skipped": 0,
+  "closure_modules_without_package": [],
+  "dependents_left_behind": [
+   "surface_canon._partition_expected_value_surface_rules",
+   "surface_canon.canonicalize_expected_value_surfaces",
+   "term_authority.expected_value_surface_rules"
+  ]
+ }
+}

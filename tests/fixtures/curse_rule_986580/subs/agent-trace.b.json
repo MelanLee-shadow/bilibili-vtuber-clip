@@ -1,0 +1,13 @@
+{
+ "final_rows": [
+  {
+   "id": "d048",
+   "state": "FIT_CONTEXT",
+   "final_text": "宝宝你骂人像撒娇\n你妈的！",
+   "drop": false,
+   "confidence": "高",
+   "affects_meaning": false,
+   "reason": "首段逐字照195.71秒弹幕。后段MAI与AGB0007、0022听成三音你妈的，BCUT和剪映也给出三音，取为主播接话并换行。"
+  }
+ ]
+}
