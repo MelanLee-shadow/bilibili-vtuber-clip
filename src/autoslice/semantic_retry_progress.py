@@ -8,15 +8,6 @@ three unresolved answers. This module never supplies mutation or release rights.
 from __future__ import annotations
 
 
-import hashlib
-import json
-
-
-def digest(value: object) -> str:
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
-                                    separators=(',', ':'), allow_nan=False).encode()).hexdigest()
-
-
 class RetryNeedsPlan(RuntimeError):
     pass
 

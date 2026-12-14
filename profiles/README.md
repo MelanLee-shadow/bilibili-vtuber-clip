@@ -20,7 +20,7 @@ Profile manifests are strict and fail on unknown keys, unsafe paths, missing
 pipeline fields, or malformed protocol tokens. Start a new channel from the
 neutral template instead of deleting Li Dousha knowledge in place:
 
-One command does the mechanical part (copies the templates, replaces every placeholder id, registers the manifest):
+First follow [channel research](SETUP.md#3-建频道) to look up public sources. Then create the skeleton:
 `python3 scripts/init_channel_profile.py <profile-id> --display-name <name> --room <room id>`. After each edit of
 `profile.json` run `python3 scripts/archive_channel_profile.py profiles/<profile-id>/profile.json`. The manual steps below
 are what that command does:
@@ -46,8 +46,8 @@ The clip pipeline (`scripts/manual_lane.py`) reads two more files beside `profil
   the title-cover scripts, the speaker workspace). Each key can be overridden by `MANUAL_LANE_<KEY>`.
 - `manual_lane_channel.json`: the few sentences the pipeline's prompts say about the channel (what the host calls
   the audience, how she refers to herself and how recognisers mis-hear it, names likely to be spoken, how to tell her
-  in a picture, the forms of her name used in titles). Every field is explained in the template; fill them from what
-  the channel owner tells you and leave a field empty rather than invent it.
+  in a picture, the forms of her name used in titles). Use verified public sources and the owner's corrections.
+  Leave uncertain fields empty.
 
 The pipeline's own prompts, rule numbers and code name no channel: they say `{host}`, `{fans_name}` and so on, and the
 active profile fills them in (`src/autoslice/manual_lane/channel.py`). A test fails when a profile's names are spelled

@@ -42,7 +42,6 @@ from src.autoslice.surface_canon import (
 )
 
 SCHEMA_VERSION = "subtitle-witness-disagreement.v1"
-PROVENANCE_KIND = "subtitle_audio_witness_disagreement"
 EVIDENCE_SOURCE = "witness"
 
 # Same bounds as final_review_auditor (MAX_EDIT_SPAN_CODEPOINTS / DELTA); a

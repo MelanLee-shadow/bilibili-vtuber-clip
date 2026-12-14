@@ -7,11 +7,8 @@ section 5, render_cover.py's _check_lines): the writer's prompt states them, a l
 from __future__ import annotations
 
 import json
-import os
 import re
-from pathlib import Path
 
-import pytest
 from test_title_regen_and_blur import _cand, _ctx
 
 from src.autoslice.manual_lane import stage_impl as si
@@ -31,10 +28,7 @@ def test_the_caps_are_the_renderers_per_line_cap_and_carry_their_basis():
     16-character first line was always written, refused at the renderer and shortened."""
     assert si.cover_line_limits() == (COVER["first_line_max_chars"], PUNCH) == (9, 9)
     assert "渲染器" in COVER["punch_line_max_chars_source"] and "模板" in COVER["first_line_max_chars_source"]
-    scripts = os.environ.get("MANUAL_LANE_COVER_SKILL_SCRIPTS")
-    if not scripts:
-        pytest.skip("MANUAL_LANE_COVER_SKILL_SCRIPTS names no skill checkout")
-    source = (Path(scripts) / "render_cover.py").read_text(encoding="utf-8")
+    source = si.COVER_RENDERER.read_text(encoding="utf-8")
     body = source[source.index("def _check_lines"):]
     assert re.search(r"len\(ln\['text'\]\) > (\d+)", body).group(1) == str(PUNCH)
 

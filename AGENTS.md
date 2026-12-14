@@ -1,6 +1,6 @@
 # AGENTS.md — 公开版操作约定
 
-本项目优先由 AI 代理完成配置与验证，人类提供真实频道信息与授权。开始前读 [README.md](README.md)，
+本项目由 AI 代理协助配置与验证。首次配置拿到主播名字或链接就按 [建频道](profiles/SETUP.md#3-建频道) 查公开资料，无需用户先填问卷。开始前读 [README.md](README.md)，
 修改某一步前读 [流水线索引](docs/pipeline/README.md) 及对应 step。
 以下是操作地图，不覆盖代码、schema、profile 或分步规则。
 
@@ -20,8 +20,8 @@ Agent 配置流程与李豆沙示例，供使用者按自己的频道选择、�
    .venv/bin/python -m pytest -q
    ```
 
-3. 按 [profiles/SETUP.md](profiles/SETUP.md) 从零搭起来，按 [profiles/README.md](profiles/README.md) 建立自己的频道；词表、人设、标题风格和
-   封面身份描述来自频道提供者，不能代为编造。模板资产和真实运营状态必须区分。
+3. 先运行 `scripts/research_channel.py`，按 [profiles/SETUP.md](profiles/SETUP.md) 第 3 节核对资料并填入新频道。
+   只问身份歧义、重要缺口和用户自己的偏好。离线时可跳过检索，未知留空。
 4. 按 [凭据说明](docs/credentials.md) 配置服务。文字/看图模型、复听模型和整片识别服务要分别验证。
 5. 真实制作前确认源素材、目录、额度和所需外部工具。这不是离线测试：会联网、写入工作目录并调用计费服务。
 6. 发布（第 10 步）用随仓的 `scripts/lane_publish.py`（见 README「发布」一节），需要频道自己的 B 站账号、

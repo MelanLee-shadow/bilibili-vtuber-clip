@@ -281,7 +281,7 @@ def test_a_revision_the_owner_asked_to_retitle_takes_the_new_pick(tmp_path, monk
     assert not isinstance(picked, StepOutcome), picked
     title, _lines, process, _calls, _path = picked
     assert title != "【李豆沙】线上的标题" and "破防" in title
-    assert any(line.startswith("频道的要求（要求换标题（原话））") for line in process)
+    assert any(line.startswith(f"频道主要求换标题（原话：{asked['evidence']}）") for line in process)
     # the title rounds are written from what he says the draw is, not from the model's own reading of the clip
     assert all("我可听kmx的啦" in p and "她讲改ID，后段撒娇" in p for p in cpa.title_prompts)
     stored = json.loads((ctx.clip_dir / "title/candidates.json").read_text(encoding="utf-8"))["understanding"]["merged"]

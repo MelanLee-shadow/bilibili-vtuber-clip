@@ -37,7 +37,7 @@ from PIL import Image, ImageDraw
 from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane.adapters import Adapters, RemoteResult
 from src.autoslice.manual_lane.lane_rules import rules
-from src.autoslice.manual_lane.step6_cover import cover_layout_table
+from src.autoslice.manual_lane.step6_cover import COVER_FONT_REMOTE, cover_layout_table
 from src.autoslice.manual_lane.runner import Ctx
 from src.autoslice.manual_lane.state import ClipState
 
@@ -45,7 +45,8 @@ from src.autoslice.manual_lane.state import ClipState
 COVER_RULES = {k: v for k, v in rules("cover").items() if not (k.startswith("_") or k.endswith("_source") or k == "source")}
 FACE_PX = round(COVER_RULES["face_target_frac"] * 1080)
 FLOOR_PX = round(COVER_RULES["face_floor_frac"] * 1080)
-FONT = Path(os.environ.get("LIDOUSHA_COVER_FONT") or Path.home() / ".local/share/fonts/lidousha/RuiZiZhenYan.ttf")
+_SHIPPED = Path(__file__).resolve().parents[2] / "assets/manual_lane/fonts" / Path(COVER_FONT_REMOTE).name
+FONT = _SHIPPED if _SHIPPED.is_file() else Path(os.environ.get("LIDOUSHA_COVER_FONT") or Path.home() / ".local/share/fonts/lidousha/RuiZiZhenYan.ttf")
 needs_renderer = pytest.mark.skipif(not (FONT.is_file() and si.COVER_RENDERER.is_file()),
                                     reason="private cover font or skill renderer not present")
 TITLE = json.dumps({"candidates": [{"title": "【李豆沙×雾深Girimi】半分钟后她破防了", "on_stage": ["李豆沙", "雾深Girimi"],
@@ -105,7 +106,7 @@ class LocalRemote(FakeRemote):
         if name == "s6-cover-frame":        # the frame extraction and the font copy
             cover = Path(body.split("mkdir -p ")[1].split()[0]).parent
             (cover / "fonts").mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(FONT, cover / "fonts/RuiZiZhenYan.ttf")
+            shutil.copyfile(FONT, cover / "fonts" / Path(COVER_FONT_REMOTE).name)
             _picture(cover / "frame.png", alpha=False)
         if name.startswith("s6-cover-job"):              # one route job: the uploaded tool run in-process on its own job file
             tool, job_file = re.search(r"(\S+/cover/cover_candidates[.]py) '?([^\s']+)", body).groups()

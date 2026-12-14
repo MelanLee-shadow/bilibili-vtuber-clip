@@ -111,13 +111,12 @@ BCUT→CPA 与按需局部听证、文字/边界/声源/标题封面门负责；
 
 ## 公开快照
 
-公开仓分两步生成，不手改公开树。
+运行 `tools/oss_slim/build_public.sh <全新目录>` 连续完成两步。只有末尾校验成功的 `tree/` 可推送，`export/` 只供比较。不要手改公开树。
 
-1. `python3 scripts/export_oss_snapshot.py <export-dir>`：整库脱敏导出并做禁词扫描；`docs/oss/**` 最后落盘，覆盖同名文件。
+1. `python3 scripts/export_oss_snapshot.py <export-dir>`：按 `config/title_skill_source.json` 从 `AGENT_TOOLKIT_ROOT` 或 `AGENT_TOOLKIT` 带入封面脚本，整库脱敏并扫描；`docs/oss/**` 最后落盘，覆盖同名文件。
    登记与精确锚点的漂移（含已删文档的残留登记）由 `find_drift` 检查。
 2. `tools/oss_slim/build_public.sh <export-dir> <out-tree>`：只留 `roots-export.txt` 可达的部分。
-   `PYTHON`（pytest）、`RUFF_PYTHON`（ruff，缺则停）、`AGENT_TOOLKIT`（title-cover，钉在
-   `config/title_skill_source.json`）；公开根 conftest 派生自私库根（`public_conftest.py`）；语句数比已提交的
+   `PYTHON`（pytest）、`RUFF_PYTHON`（ruff，缺则停）；公开根 conftest 派生自私库根（`public_conftest.py`）；语句数比已提交的
    `report-export.json` 涨超 25% 即停，预期才设 `PUBLIC_GROWTH_OK=1`。末步
    `rescan.py` 重跑禁词与 owner-word 门（账本缺失则失败；命中靠 `PUBLIC_PHRASINGS` 或 `docs/oss` 替换文档修）。
 

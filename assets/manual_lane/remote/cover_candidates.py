@@ -619,6 +619,7 @@ class Run:
         self.table, self.layouts, self.rows = cover_compose.load(job), {}, []   # the templates; route -> its selection; rows
         self.renderer = fast_text.fast_renderer(load(job["renderer"], "render_cover"))
         self.redraw = load(job["redraw"], "redraw_background")
+        self.redraw.IDENTITY = job.get("identity") or "以参考图中主播的实际造型为准，不添加服装或配饰。"
         self.renderer.install_table(self.renderer.load_styles(job["styles"]))
         self.frame = job["frame"]                     # extracted by the caller's script at the picked moment
         self.lines = [{"text": t} for t in job["lines"]]
@@ -631,8 +632,7 @@ class Run:
         self.host_side = job.get("host_side") or ("right" if self.host_right else "left")
         self.brief = job["brief"]
         # the candidates of this run: the routes the caller asked for (it scores and compares all of them together)
-        self.routes = job.get("routes") or ["screenshot", "emote", "cutout",
-                                            "ai_sticker"]
+        self.routes = job.get("routes") or ["screenshot", "emote", "cutout", "ai_sticker"]
         self.specs, self.failed = [], []
         self.game_screen = job.get("game_screen") is True
         self.frame_guest = []                 # the guest's face in the live frame, read once when a candidate needs it

@@ -57,27 +57,9 @@ def _atomic(path: Path, payload: bytes) -> None:
         os.close(fd)
 
 
-def finding_documents(finding: PreparedFinding) -> tuple[RetainedObject, ...]:
-    values: tuple[RetainedObject,...] = (finding.finding,finding.check,finding.materials)
-    if finding.origin_check is not None:
-        values=(*values,finding.origin_check)
-    return (*values,finding.projection) if finding.projection is not None else values
-
-
 def _legacy(function: object, *args: object, **kwargs: object) -> object:
     """The sole call boundary to not-yet-typed existing owners."""
     return cast(Callable[..., object], function)(*args, **kwargs)
-
-
-@dataclass(frozen=True)
-class ReviewerRequest:
-    srt_text: str
-    authority: RetainedObject
-    authority_reader: Callable[[], RetainedObject]
-    timeline_offset_ms: int
-    source_end_ms: int
-    protected_cues: frozenset[int]
-    retained_configuration: RetainedObject | None = None
 
 
 @dataclass(frozen=True)
@@ -279,16 +261,6 @@ class RulingCapture:
 _RECEIPT_FAILED = 'FAILED'     # AttemptReceipt.status of an attempt that got no reply
 _RULING_CAPTURE: ContextVar[RulingCapture | None] = ContextVar('closure_ruling_capture',default=None)
 _SELECTED_ROUTE: ContextVar[Route | None] = ContextVar('closure_selected_route',default=None)
-
-
-@contextmanager
-def ruling_capture(call: object, finding: PreparedFinding | None = None) -> Iterator[RulingCapture]:
-    capture=RulingCapture(finding,call if isinstance(call,FinalReviewCall) else None,[])
-    token=_RULING_CAPTURE.set(capture)
-    try:
-        yield capture
-    finally:
-        _RULING_CAPTURE.reset(token)
 
 
 def current_ruling_capture() -> RulingCapture | None:
@@ -635,13 +607,6 @@ def install_first_document(path: Path, document: RetainedObject) -> None:
 
 
 _PROVIDER_CALLS_ALLOWED: ContextVar[bool] = ContextVar('closure_provider_calls_allowed',default=True)
-
-
-@contextmanager
-def provider_permission(allowed: bool) -> Iterator[None]:
-    token=_PROVIDER_CALLS_ALLOWED.set(_PROVIDER_CALLS_ALLOWED.get() and allowed)
-    try:yield
-    finally:_PROVIDER_CALLS_ALLOWED.reset(token)
 
 
 def ensure_provider_calls_allowed() -> None:

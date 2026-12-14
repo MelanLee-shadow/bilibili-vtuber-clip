@@ -16,7 +16,7 @@ import unicodedata
 
 from src.autoslice.profile.channel_envelope import ENVELOPE_OPENER, parse_talk_title
 
-from . import channel, normalize, writing_canon
+from . import channel, writing_canon
 
 if TYPE_CHECKING:
     from .runner import Ctx

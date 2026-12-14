@@ -6,7 +6,6 @@ from pathlib import Path
 from src.autoslice.source_fact_review import EDITORIAL_RESEARCH_METHOD_PROVENANCE
 
 
-
 EDITORIAL_RESEARCH_METHOD_PROFILE = "lidousha"
 
 

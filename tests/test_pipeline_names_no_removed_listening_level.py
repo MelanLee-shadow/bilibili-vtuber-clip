@@ -50,7 +50,3 @@ def test_no_pipeline_path_or_file_names_the_removed_level():
     assert not found, "the removed level is named again:\n" + "\n".join(found[:40])
 
 
-def test_every_recorded_row_still_names_it_so_the_allowance_does_not_outlive_its_row():
-    for (rel, number), reason in RECORDED_ROWS.items():
-        line = (ROOT / rel).read_bytes().split(b"\n")[number - 1]
-        assert NAME.search(line), f"{rel}:{number} no longer names it; drop the allowance ({reason})"

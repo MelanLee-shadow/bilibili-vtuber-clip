@@ -13,10 +13,15 @@ REPO = Path(__file__).resolve().parents[2]
 PROMPTS = REPO / "assets/manual_lane/prompts"
 
 
-def test_style_table_declares_three_font_pool_and_routing_config():
+def test_style_table_declares_available_font_pool_and_routing_config():
     table = rot.load_table(rot.REPO_TABLE)
     pool = table["font_pool"]
-    assert set(pool) == {"zhenyan", "rounded_heavy", "sans_heavy"}
+    expected = {"rounded_heavy", "sans_heavy"}
+    if (REPO / "config/title_skill_source.json").is_file():
+        expected.add("zhenyan")
+    assert set(pool) == expected
+    for mode in ("giant", "giant_soft", "blocks_short", "blocks_dense"):
+        assert table["font_routing"][mode] and set(table["font_routing"][mode]) <= expected
     assert pool["rounded_heavy"]["file"] == "ResourceHanRoundedCN-Heavy.ttf"
     assert pool["sans_heavy"]["file"] == "SourceHanSansSC-Heavy.otf"
     script = cover_fonts.remote_stage_script("/w/assets/fonts/RuiZiZhenYan.ttf", "/r")

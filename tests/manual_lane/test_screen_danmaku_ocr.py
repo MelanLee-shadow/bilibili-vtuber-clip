@@ -248,3 +248,16 @@ def test_one_call_vision_layout_survey_and_layout_only_mode_with_known_xml(tmp_p
     assert doc["layout_only"] is True and doc["zones"]["layout_source"] == "vision"
     assert doc["zones"]["bgm_widget"]["song_title"] == "还是会寂寞"
     assert json.loads(lnf.read_text(encoding="utf-8")) == []
+
+
+def test_mixed_time_headers_do_not_consume_the_next_sender(monkeypatch):
+    survey = _load_remote("survey_screen_ocr", monkeypatch)
+    zones = {"chat_roi": [.69, .148, .895, .851], "chat_style": "header_time_body"}
+    boxes = [{"text": s, "score": .96, "box": [.70, y, .84, y + .027]}
+             for y, s in [(.20, "久笙Sava"), (.235, "大大方方虚度"),
+                          (.31, "上一条正文缺失"), (.345, "竹风菌 23:40"), (.38, "风油精兑水喝")]]
+    rows = survey.extract_lines_from_frames([{"t": 1, "boxes": boxes}], zones)
+    pairs = [(r.get("sender"), r["text"]) for r in rows]
+    assert ("久笙Sava", "大大方方虚度") in pairs
+    assert ("竹风菌", "风油精兑水喝") in pairs
+    assert all("23:40" not in body for _, body in pairs)

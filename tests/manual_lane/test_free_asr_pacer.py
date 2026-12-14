@@ -237,11 +237,16 @@ def test_shared_assets_are_derived_from_work_root_not_a_dated_task_directory():
     profile = lay.REPO_ROOT / "profiles" / "lidousha" / "manual_lane.json"
     got = lay.load_layout({"MANUAL_LANE_ROOM_ID": "1"}, path=profile)
     assert got.intro_dir == f"{got.work_root}/assets/intro"
-    assert got.cover_font == f"{got.work_root}/assets/fonts/RuiZiZhenYan.ttf"
+    bundled = json.loads(profile.read_text(encoding="utf-8")).get("cover_font")
+    if bundled:
+        assert got.cover_font == f"{got.remote_repo}/{bundled}"
+        assert (lay.REPO_ROOT / bundled).is_file()
+    else:
+        assert got.cover_font == f"{got.work_root}/assets/fonts/RuiZiZhenYan.ttf"
     for path in (got.intro_dir, got.cover_font):
         assert "supercut" not in path and not any(part[:2] == "20" and part[2:4].isdigit() for part in path.split("/"))
     moved = lay.load_layout({"MANUAL_LANE_ROOM_ID": "1", "MANUAL_LANE_WORK_ROOT": "/w"}, path=profile)
-    assert (moved.intro_dir, moved.cover_font) == ("/w/assets/intro", "/w/assets/fonts/RuiZiZhenYan.ttf")
+    assert (moved.intro_dir, moved.cover_font) == ("/w/assets/intro", got.cover_font if bundled else "/w/assets/fonts/RuiZiZhenYan.ttf")
     pinned = lay.load_layout({"MANUAL_LANE_ROOM_ID": "1", "MANUAL_LANE_INTRO_DIR": "/i", "MANUAL_LANE_COVER_FONT": "/f.ttf"},
                              path=profile)
     assert (pinned.intro_dir, pinned.cover_font) == ("/i", "/f.ttf")

@@ -41,6 +41,7 @@ from .step_io import REMOTE_TOOLS, _local, _render, _run_remote, ask_json
 
 if TYPE_CHECKING:
     from .cover_thumb import ThumbVerdict
+    from .state import CpaEvent
     from .runner import Ctx
 
 BLOCKS_TOOL = REMOTE_TOOLS / "cover_blocks_run.py"

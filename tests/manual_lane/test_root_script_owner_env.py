@@ -236,6 +236,7 @@ def test_every_run_switch_the_remote_tools_read_is_either_listed_or_known_to_be_
     for tool in [*(REPO / "assets" / "manual_lane" / "remote").glob("*.py"), *imported]:      # the tools and the modules they import
         read |= set(re.findall(r"MANUAL_LANE_[A-Z0-9_]+", tool.read_text(encoding="utf-8")))
     set_by_generator = {"MANUAL_LANE_REMOTE_REPO", "MANUAL_LANE_INTRO_DIR", "MANUAL_LANE_PIN_INTRO",      # remote_python / step5_burn
+                        "MANUAL_LANE_AGENT_SELF_VISION",  # step4_other_voices, only for subtitle-frame
                         "MANUAL_LANE_ROUTE_SALT", "MANUAL_LANE_LOCAL_USER"}  # step3_materials / root_script
     assert read - set_by_generator <= set(adapters.ROOT_ENV_PASSTHROUGH), read - set_by_generator - set(adapters.ROOT_ENV_PASSTHROUGH)
 

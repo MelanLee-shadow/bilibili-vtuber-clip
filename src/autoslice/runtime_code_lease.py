@@ -22,12 +22,6 @@ LEASE_ENV = 'AUTOSLICE_RUNTIME_CODE_LEASE_FD'
 VERSION_ENV = 'AUTOSLICE_RUNTIME_VERSION_ROOT'
 
 
-def repository_runtime_root(repo: Path) -> Path:
-    """Keep shared credentials/cache outside the immutable code versions."""
-    repo = repo.resolve()
-    return repo.parent.parent.parent if immutable_version(repo) else repo.parent
-
-
 def immutable_version(repo: Path) -> bool:
     """Completed version directories are never overwritten by deployment."""
     repo = repo.resolve()
@@ -164,57 +158,6 @@ def _inherited_lease(path: Path, *, directory: bool = False) -> int | None:
         return fd
     except OSError:
         return None
-
-
-def ensure_cli_code_lease(repo_root: Path, script: Path) -> None:
-    """Re-enter a deployed CLI through the protected, fresh-code wrapper."""
-    repo_root = repo_root.resolve()
-    if not (repo_root / 'DEPLOYED_COMMIT').is_file():
-        return
-    if immutable_version(repo_root):
-        pin_version(repo_root)
-        return
-    lock = repo_root.parent / LOCK_NAME
-    if not lock.exists():
-        raise RuntimeError('RUNTIME_CODE_LEASE_NOT_INSTALLED')
-    if _inherited_lease(lock) is not None:
-        return
-    # The deployment also installs this stdlib-only bootstrap outside repo, so
-    # it remains available while repo components are swapped or rolled back.
-    wrapper = repo_root.parent / 'runtime-code-lease.py'
-    if not wrapper.is_file() or wrapper.is_symlink():
-        raise RuntimeError('RUNTIME_CODE_LEASE_BOOTSTRAP_MISSING')
-    os.execv(sys.executable, [sys.executable, str(wrapper), str(repo_root),
-                             str(script.absolute()), *sys.argv[1:]])
-
-
-
-def ensure_import_code_lease(repo_root: Path) -> None:
-    """Protect normal library consumers, including private drivers and -c."""
-    repo_root = repo_root.resolve()
-    if not (repo_root / 'DEPLOYED_COMMIT').is_file():
-        return
-    if immutable_version(repo_root):
-        pin_version(repo_root)
-        return
-    lock = repo_root.parent / LOCK_NAME
-    if _inherited_lease(lock) is not None:
-        return
-    main_file = getattr(sys.modules.get('__main__'), '__file__', None)
-    if main_file and Path(main_file).absolute().is_relative_to(repo_root):
-        ensure_cli_code_lease(repo_root, Path(main_file))
-        return
-    fd = _open_lock(lock)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_SH)
-        if any(repo_root.parent.glob('.oci3-shadow-autoslice-*')):
-            raise RuntimeError('RUNTIME_CODE_RECOVERY_REQUIRED')
-        os.environ[LEASE_ENV] = str(fd)
-        os.set_inheritable(fd, True)
-        atexit.register(os.close, fd)
-    except BaseException:
-        os.close(fd)
-        raise
 
 
 def main(argv: list[str] | None = None) -> int:

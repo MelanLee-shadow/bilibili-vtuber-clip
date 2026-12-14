@@ -30,7 +30,6 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
 from . import text_overlap
 from ..text.chat_read_aloud_match import (
-    READ_ALOUD_MIN_DELAY_MS,
     in_chat_time_window,
     is_screen_clock,
     match_metrics,

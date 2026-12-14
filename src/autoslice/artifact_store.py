@@ -2,21 +2,12 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
-import fcntl
 import os
 from pathlib import Path
 import stat
 import tempfile
 
-from .artifact_contract import (
-    canonical,
-    require,
-    sha,
-    stat_identity,
-    strict_json,
-    valid_sha,
-)
+from .artifact_contract import require, sha, stat_identity, valid_sha  # noqa: F401
 
 MAX_ARTIFACT_BYTES = 32_000_000
 
@@ -173,10 +164,6 @@ def immutable(path: Path, raw: bytes) -> None:
         require(read(path) == raw, "IMMUTABLE_ARTIFACT_CONFLICT")
 
 
-def put_json(path: Path, value: dict) -> None:
-    immutable(path, canonical(value))
-
-
 def blob(root: Path, raw: bytes) -> str:
     digest = sha(raw)
     # A blob name is its complete content identity.  Writers may therefore
@@ -198,27 +185,3 @@ def get_blob(root: Path, digest: str) -> bytes:
     return raw
 
 
-def get_json(path: Path) -> dict:
-    return strict_json(read(path))
-
-
-@contextmanager
-def locked(root: Path):
-    directory(root)
-    lock = root / "advance.lock"
-    fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-    try:
-        info = os.fstat(fd)
-        require(
-            stat.S_ISREG(info.st_mode)
-            and info.st_nlink == 1
-            and info.st_size == 0
-            and info.st_uid == os.geteuid()
-            and not stat.S_IMODE(info.st_mode) & 0o077,
-            "EXECUTION_LOCK_UNSAFE",
-        )
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        require(lock.stat(follow_symlinks=False).st_ino == info.st_ino, "EXECUTION_LOCK_REPLACED")
-        yield
-    finally:
-        os.close(fd)

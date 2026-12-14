@@ -12,8 +12,8 @@ profile.json 的占位——全是确定性机械动作。本脚本只做机械�
 可选身份字段）；资产文本里的 `REPLACE_ME` 全替换为 `<id>`；最后跑一次
 `validate_channel_profile --config-only` 给出下一步指引。
 
-**层 1 身份四件套（词表/人设/标题风格/封面形象）仍然要按模板里的问题清单
-问频道主人后填写**——那是判断，不是机械动作，本脚本不代劳。
+Agent 建档前先用 scripts/research_channel.py 查公开资料，见 profiles/SETUP.md 第 3 节。
+本命令只建模板，可离线执行。
 """
 
 from __future__ import annotations
@@ -25,7 +25,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -83,17 +82,7 @@ def init_profile(
             f"目标已存在（{assets_dst} 或 {manifest_dst}）——不覆盖既有频道"
         )
 
-    if (repo_root / "scripts/export_oss_snapshot.py").is_file() or (
-        not (assets_src / "title_method").is_dir() and (ROOT / "scripts/export_oss_snapshot.py").is_file()
-    ):
-        from scripts.export_oss_snapshot import build_template_assets
-
-        with tempfile.TemporaryDirectory() as scratch:
-            template_root = Path(scratch)
-            build_template_assets(template_root)
-            shutil.copytree(template_root / "assets/_template", assets_dst)
-    else:
-        shutil.copytree(assets_src, assets_dst)
+    shutil.copytree(assets_src, assets_dst)
     replaced_files = 0
     for path in assets_dst.rglob("*"):
         if path.is_file() and path.suffix in {".json", ".md", ".txt"}:
@@ -199,7 +188,7 @@ def init_profile(
         "next_steps": [
             "按 profiles/SETUP.md 第 3 节逐项填：profiles/<id>/ 下的 profile.json、manual_lane.json、manual_lane_channel.json，和 assets/<id>/",
             "profile.json 里还要手改的键：identity.prompt_name（没给 --prompt-name 时）、cover_identity 九键、titles 里的歌切前缀",
-            "层 1 身份文件按模板内问题清单问频道主人后填写：glossary.txt / persona.md / cover_identity_prompt.txt（title_style.md 可先保持模板）",
+            "未查资料时先运行 scripts/research_channel.py --room <直播间号>，按 profiles/SETUP.md 第 3 节核对粉丝名、喜好和常见梗，未知留空",
             "profile.json 的 identity（display_name/room_id/cover_identity 九键）按真实频道改——封面外貌事实务必先抽真实直播帧取证；每次改完运行 scripts/archive_channel_profile.py",
             "外貌事实三处必须同步：profile.json cover_identity + persona.md + cover_identity_prompt.txt",
             "标题方法在 assets/<id>/title_method/（通用写法）；改了就运行 scripts/build_title_editorial_method.py 重新生成 title_editorial_method.json",

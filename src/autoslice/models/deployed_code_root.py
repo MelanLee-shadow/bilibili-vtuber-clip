@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import inspect
 from pathlib import Path
 import re
 
@@ -120,53 +119,3 @@ def task_code_root_reference(base: Path = DEFAULT_RUNTIME_BASE) -> Path:
     return deployed_code_root_reference(base)
 
 
-def deployed_code_root_bootstrap(
-    base: Path = DEFAULT_RUNTIME_BASE, *, bind_repo: bool = True
-) -> str:
-    """Generate a stdlib-only Python program binding ``repo`` on its host.
-
-    Ship the actual resolver implementation so SSH snippets cannot drift into
-    another definition or import retired code while trying to locate current.
-    With ``bind_repo=False``, emit only definitions so a request-driven program
-    can call the same resolver with its runtime root after reading the request.
-    """
-    return (
-        "import os, re\nfrom pathlib import Path\n"
-        + f"_VERSION_TARGET_RX = re.compile({_VERSION_TARGET_RX.pattern!r})\n"
-        + f"_EXECUTING_REPO = None\n_VERSION_ENV = {_VERSION_ENV!r}\n"
-        + inspect.getsource(DeployedCodeRootError)
-        + "\n"
-        + inspect.getsource(deployed_code_root)
-        + (f"\nrepo = deployed_code_root(Path({os.fspath(base)!r}))\n" if bind_repo else "")
-    )
-
-
-def task_code_root_bootstrap(base: Path = DEFAULT_RUNTIME_BASE, *, bind_repo: bool = True) -> str:
-    """deployed_code_root_bootstrap for a program a task runs on the host: ``repo`` is the task's pinned version when it
-    has one (task_code_root_reference), else the published pointer as before."""
-    text = deployed_code_root_bootstrap(base, bind_repo=bind_repo)
-    pinned = task_code_root_reference(base)
-    if pinned == deployed_code_root_reference(base):
-        return text
-    return text.replace("_EXECUTING_REPO = None\n", f"_EXECUTING_REPO = Path({os.fspath(pinned)!r})\n", 1)
-
-
-def main() -> None:
-    """Stdlib-only entry for shell consumers, including remote references."""
-    import argparse
-
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", type=Path, default=DEFAULT_RUNTIME_BASE)
-    parser.add_argument("--reference", action="store_true")
-    parser.add_argument("--bootstrap", action="store_true")
-    args = parser.parse_args()
-    if args.bootstrap:
-        print(deployed_code_root_bootstrap(args.base), end="")
-    elif args.reference:
-        print(deployed_code_root_reference(args.base))
-    else:
-        print(deployed_code_root(args.base))
-
-
-if __name__ == "__main__":
-    main()

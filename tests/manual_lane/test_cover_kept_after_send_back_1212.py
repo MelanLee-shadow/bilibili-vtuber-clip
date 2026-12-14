@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 from fakes import COVER_BRIEF, SESSION, FakeCpa, FakeDanmaku, cover_verdict, srt
 from PIL import Image, ImageDraw
-from test_cover_rotation_peers import FONT, LocalRemote, needs_renderer
+from test_cover_rotation_peers import COVER_FONT_REMOTE, FONT, LocalRemote, needs_renderer
 
 from src.autoslice import cover_generation
 from src.autoslice.manual_lane import cover_blocks, cover_rewind, step6_cover_round
@@ -86,7 +86,7 @@ class SendBackRemote(LocalRemote):
         elif cut := re.search(r"-ss (\S+) -i \S+ -frames:v 1 (\S+)", body):    # a frame cut (step 6's, or a redo's)
             if name == "s6-cover-frame":
                 (cover / "fonts").mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(FONT, cover / "fonts/RuiZiZhenYan.ttf")
+                shutil.copyfile(FONT, cover / "fonts" / Path(COVER_FONT_REMOTE).name)
             im = Image.new("RGB", (1920, 1080), (200, 205, 215))
             if abs(float(cut.group(1)) - KEPT_T) < 0.01:          # she is in the frame the first pass chose
                 ImageDraw.Draw(im).rectangle(HOST_FIG, fill=(235, 220, 210))

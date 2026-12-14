@@ -29,7 +29,7 @@
 
 ## 快速开始
 
-把仓库克隆到本地后，用 `Claude Code`、`Codex`、`Antigravity` 等支持终端命令的 AI Agent 打开它，直接对 Agent 说**「按 [AGENTS.md](AGENTS.md) 和 [profiles/SETUP.md](profiles/SETUP.md) 帮我搭建这条流水线并试切第一条片」**即可。配置中需要主播资料、录播目录或 API Key 时，Agent 会一步步向你询问并指引填写。
+用 Claude Code、Codex 或 Antigravity 打开仓库，告诉 Agent **「我要切〈主播名或直播间链接〉，按 [AGENTS.md](AGENTS.md) 帮我配置并试切第一条片。」** Agent 会先查主播的公开动态、粉丝称呼、喜好和常见梗，给你看带出处的草稿。重名时再确认是哪位，录播目录、服务配置和授权按需询问。
 
 <details>
 <summary>给开发者：离线自检命令</summary>

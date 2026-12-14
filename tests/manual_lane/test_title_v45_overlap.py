@@ -366,6 +366,7 @@ def test_pair_judge_injects_read_aloud_block_and_render_cover_latin_font_metadat
     p_alt = str(mac_pool / "ZCOOLKuaiLe-Regular.ttf")
     pool_styles = {
         **styles,
+        "font_routing": {**styles["font_routing"], "giant": ["zhenyan", "rounded_heavy"]},
         "font_pool": {
             "zhenyan": {"file": "SmileySans-Oblique.ttf", "sha256": rc.GLYPHS.file_sha256(p_main)},
             "rounded_heavy": {"file": "ZCOOLKuaiLe-Regular.ttf", "sha256": rc.GLYPHS.file_sha256(p_alt)},

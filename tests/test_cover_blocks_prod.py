@@ -167,9 +167,13 @@ def test_the_scoring_and_review_tolerance_mirrors_the_skills_one(renderer):
 def test_no_other_module_keeps_its_own_face_rule():
     """A layout or a check that measures a face with its own fraction or tolerance is a second definition: the numbers live
     in the skill's face_zones.py; the audit (every layout's last word) reads renderer.FACE."""
-    pattern = re.compile(r"PROTECT_FRACTION|FACE_COVER_MAX_SHARE|EYES_NOSE_FRACTION|\b0\.62\b|FACE_MARGIN\s*=\s*10")
+    pattern = re.compile(r"PROTECT_FRACTION|FACE_COVER_MAX_SHARE|EYES_NOSE_FRACTION|FACE_MARGIN\s*=\s*10")
     for path in [*sorted((REPO / "assets/manual_lane/remote").glob("*.py")), *sorted((REPO / "src/autoslice/manual_lane").glob("*.py"))]:
-        assert not pattern.search(path.read_text(encoding="utf-8")), f"{path.name} keeps its own face rule"
+        text = path.read_text(encoding="utf-8")
+        assert not pattern.search(text), f"{path.name} keeps its own face rule"
+        # The bare fraction is also a lyric-band coordinate in screen OCR.
+        if "cover" in path.stem or "face" in path.stem:
+            assert not re.search(r"\b0\.62\b", text), f"{path.name} keeps its own face fraction"
     source = (REPO / "assets/manual_lane/remote/cover_pixel_audit.py").read_text(encoding="utf-8")
     assert "renderer.FACE" in source
 

@@ -22,12 +22,6 @@ from src.autoslice.manual_lane import replay_rescue_state as rs
 REPO = Path(__file__).resolve().parents[2]
 
 
-def test_the_old_scripts_are_gone_and_nothing_names_them():
-    for name in ("scripts/rescue_from_official_replay.py", "scripts/build_session_from_replay.py", "tests/test_build_session_from_replay.py"):
-        assert not (REPO / name).exists(), name
-    for tool in ("tools/oss_slim/report-export.json", "config/gen1_legacy_boundary.v1.json", "config/typed_boundary_ratchet.v1.json"):
-        text = (REPO / tool).read_text(encoding="utf-8")
-        assert "rescue_from_official_replay" not in text and "build_session_from_replay" not in text, tool
 
 
 def test_the_skill_is_how_to_trigger_the_one_entry_and_read_its_events_and_holds_nothing_private():

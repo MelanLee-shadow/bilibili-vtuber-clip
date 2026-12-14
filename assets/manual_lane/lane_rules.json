@@ -943,6 +943,7 @@
       "pick_frame.look_at_clean": "free｜这一帧不干净就看下一帧（找更大主播脸时同样）",
       "pick_frame.look_at_boxes": "free｜读不出人物与脸框记 HOST_UNVERIFIED：这一帧不当主播帧，看下一帧或用固定版式",
       "cover_side.collect_guest_faces": "none｜脸部证据被拒后读一次源帧里其他人物的脸框（读数取证），读不出算这次重试失败",
+      "survey_screen_ocr.main": "none｜四宫格只定位画面区域，读不出时用本地 OCR 估计",
       "look_at_frames.look": "none｜字幕代理看画面取证",
       "read_banner.main": "none｜读横幅上的字",
       "read_screen_subtitles.read_frame": "none｜读画面里的字幕",

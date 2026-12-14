@@ -1,6 +1,6 @@
 {
  "schema": "manual-lane.channel-text.v1",
- "_doc": "What the pipeline's prompts say about YOUR channel. Fill every field from what the channel owner tells you; do not invent. The host's names, speaker label, title prefix and cover identity go in profile.json. See profiles/lidousha/manual_lane_channel.json for a filled example.",
+ "_doc": "Use verified public sources and the owner's corrections (profiles/SETUP.md, section 3). Leave unknowns empty. The host's names, speaker label, title prefix and cover identity go in profile.json. See profiles/lidousha/manual_lane_channel.json for a filled example.",
  "fans_name": "",
  "_fans_name": "What the host calls the audience (one name, as written in subtitles). Leave empty if there is none.",
  "channel_entities": "",

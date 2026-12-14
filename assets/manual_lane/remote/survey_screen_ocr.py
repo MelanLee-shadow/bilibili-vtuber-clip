@@ -468,12 +468,16 @@ def extract_lines_from_frames(frames_out: list[dict], zones: dict) -> list[dict]
                 i += 1
                 continue
 
-            if chat_style == "stacked_bubble":
+            # A single layout label covers the entire clip. Some headers lack a clock.
+            if (chat_style in {"stacked_bubble", "header_time_body"} and i + 1 < len(boxes)
+                    and chat_roi and _inside(b["box"], chat_roi) and _inside(boxes[i + 1]["box"], chat_roi)
+                    and not HEADER_TIME_RE.match(boxes[i + 1]["text"].strip())
+                    and not SC_HEADER_RE.search(boxes[i + 1]["text"])):
                 norm_txt = ocr_frames.normalized(txt)
                 if PLUS_HANDLE_RE.match(txt) or norm_txt in known_senders:
                     sender = txt.strip("+·•✦★☆ ")
                     known_senders.add(ocr_frames.normalized(sender))
-                    if i + 1 < len(boxes) and -0.012 <= boxes[i + 1]["box"][1] - b["box"][3] <= 0.045 and not PLUS_HANDLE_RE.match(boxes[i + 1]["text"].strip()):
+                    if -0.012 <= boxes[i + 1]["box"][1] - b["box"][3] <= 0.045 and not PLUS_HANDLE_RE.match(boxes[i + 1]["text"].strip()):
                         body = boxes[i + 1]["text"].strip()
                         if not _is_noise_token(body):
                             observations.append({"t_s": t, "sender": sender, "text": body, "score": boxes[i + 1]["score"]})
@@ -483,7 +487,7 @@ def extract_lines_from_frames(frames_out: list[dict], zones: dict) -> list[dict]
                     prev_bottom = b["box"][3]
                     i += 1
                     continue
-                if i + 1 < len(boxes) and _looks_like_stacked_header(b, boxes[i + 1], gap_above):
+                if _looks_like_stacked_header(b, boxes[i + 1], gap_above):
                     sender = txt.strip("+·•✦★☆ ")
                     known_senders.add(ocr_frames.normalized(sender))
                     body = boxes[i + 1]["text"].strip()
