@@ -56,7 +56,7 @@
     "_doc": "The listening ladder and the whole-clip ASR witnesses: the production defaults TASK-11 measured and accepted, with level 38m switched from Gemini 3.8 Flash (Low) to Gemini 4 Hydrogen (Low) on 2026-12-01 per 维护者's ruling to retire 3.8.  asr_first: each doubt window is first re-recognised by MAI and MOSS, Gemini 4 Hydrogen Low (level key 38m) for what that leaves unsettled; the whole clip is also recognised by MAI and MOSS (step 4 then labels speakers by the MOSS clusters named by the host voiceprint, 8c1).  change_needs_listening (TASK-30, COACH e05 §2/§4; change_source): on a level that does not listen (window ASR, text only) and has a listening level after it, a doubt CPA decided to change in content while no Gemini reading of it exists stays open for that listening level.  MANUAL_LANE_LADDER / MANUAL_LANE_WHOLE_WITNESS still override for experiments.",
     "source": "公开规则",
     "models": {
-      "_doc": "Which CPA models each listening level asks, in order; the first that answers is the level's hearing, and one the account or the route refuses is skipped (listen_windows.py, LEVELS); so is one that gives no answer (an empty reply or a timeout after minutes: 2026-11-14 the first level's model did that all afternoon and a clip's subtitles took five hours), so a level with two or more skips the one that does not answer, and a level with one model asks it once more at once and then marks the window 待听 (PENDING): the same model only, never a dearer one (公开规则), asked again after a bounded backoff while the clip goes on; it becomes 听音缺失 for the final review only when the backoff runs out (STALL / PENDING in listen_windows.py; admin rulings 2026-12-05 after Hydrogen stalled on every route for hours and each 8 s window waited four times ten minutes). The keys are the level labels and do not change with the model. No Carbon: the second hearing level was switched off on 2026-11-16 and has since been removed, because it cost 3-4 USD a day and the channel's request (found that too much (ledger U381), and U382: first measure the accuracy without it); his 「不能有carbon」 in U387 was about how to run the ablation, not an order to keep the level off, and it cost about 0.3 USD a clip, double on 2026-12-01. Measured 2026-11-16 on the six training clips (reports/listening-cost-live-20261116/): the second level unavailable, so the agent is handed the MAI and MOSS readings of the window instead, gave 17 and 20 true errors against 16, 17, 16, 18 with Carbon, and 23 and 22 against 21-24 right in the regression set; Gemini 3.8 Flash (High) as the second level left most windows empty. Measured 2026-11-13 on 14 windows against the finals (pinyin similarity): 3.8 Low 0.88, Carbon low/medium/high 0.92/0.93/0.93, Hydrogen low 0.93; 2026-11-26 shared-window weighted pinyin similarity on 1024780_1219950: Hydrogen Low 0.866 vs 3.8 Low 0.784 (~0.15 USD/clip at 1.50/7.50 USD per 1M, half of Carbon; 2026-11-13 six-clip run gave 24 true errors vs 19-27 on 3.8 Low), not Gemini 4 Neon (Low) (3.00/15.00 USD per 1M, ~1.04 USD/clip, 75.6 s/window, 6/14 empty or timed out on CPA) and not 3.6/3.5 Flash (CPA pool silently downgrades 12/13 calls to 3.1-flash-lite) or 3.5-transcribe (HTTP 400 on JSON mode). Switched 38m to [\"Gemini 4 Hydrogen (Low)\"] on 2026-12-01 (公开规则: retire 3.8 and use Hydrogen for listening after CPA's Ultra pool dropped gemini-3.8-flash and AI Studio prepaid balance depleted): cpa_gemini_client.wire_model / model_thinking maps Gemini 4 Hydrogen (Low) to wire model gemini-4-hydrogen with thinkingLevel LOW (~15.9 s/window on CPA gemini-moeapi), and listen_windows.py rejects missing-audio error payloads instead of recording empty lines as OK.",
+      "_doc": "Which CPA models each listening level asks, in order; the first that answers is the level's hearing, and one the account or the route refuses is skipped (listen_windows.py, LEVELS); so is one that gives no answer (an empty reply or a timeout after minutes: 2026-11-14 the first level's model did that all afternoon and a clip's subtitles took five hours), so a level with two or more skips the one that does not answer, and a level with one model asks it once more at once and then marks the window 待听 (PENDING): the same model only, never a dearer one (the channel owner), asked again after a bounded backoff while the clip goes on; it becomes 听音缺失 for the final review only when the backoff runs out (STALL / PENDING in listen_windows.py; admin rulings 2026-12-05 after Hydrogen stalled on every route for hours and each 8 s window waited four times ten minutes). The keys are the level labels and do not change with the model. No second hearing level: that level was switched off on 2026-11-16 and has since been removed, because it cost 3-4 USD a day and the channel owner found that too much (ledger U381: cut that tier's spend, and U382: first measure the accuracy without it; U387 was about how to run the ablation, not an order to keep the level off, and it cost about 0.3 USD a clip, double on 2026-12-01). Measured 2026-11-16 on the six training clips (reports/listening-cost-live-20261116/): the second level unavailable, so the agent is handed the MAI and MOSS readings of the window instead, gave 17 and 20 true errors against 16, 17, 16, 18 with that second-tier model, and 23 and 22 against 21-24 right in the regression set; Gemini 3.8 Flash (High) as the second level left most windows empty. Measured 2026-11-13 on 14 windows against the finals (pinyin similarity): 3.8 Low 0.88, removed second-tier model low/medium/high 0.92/0.93/0.93, Hydrogen low 0.93; 2026-11-26 shared-window weighted pinyin similarity on 1024780_1219950: Hydrogen Low 0.866 vs 3.8 Low 0.784 (~0.15 USD/clip at 1.50/7.50 USD per 1M, half of that removed second-tier model; 2026-11-13 six-clip run gave 24 true errors vs 19-27 on 3.8 Low), not Gemini 4 Neon (Low) (3.00/15.00 USD per 1M, ~1.04 USD/clip, 75.6 s/window, 6/14 empty or timed out on CPA) and not 3.6/3.5 Flash (CPA pool silently downgrades 12/13 calls to 3.1-flash-lite) or 3.5-transcribe (HTTP 400 on JSON mode). Switched 38m to [\"Gemini 4 Hydrogen (Low)\"] on 2026-12-01 (the channel owner: retire 3.8 and use Hydrogen for listening after CPA's Ultra pool dropped gemini-3.8-flash and AI Studio prepaid balance depleted): cpa_gemini_client.wire_model / model_thinking maps Gemini 4 Hydrogen (Low) to wire model gemini-4-hydrogen with thinkingLevel LOW (~15.9 s/window on CPA gemini-moeapi), and listen_windows.py rejects missing-audio error payloads instead of recording empty lines as OK.",
       "38m": [
         "Gemini 4 Hydrogen (Low)"
       ]
@@ -155,11 +155,11 @@
     "shared_path_min_clips": 2
   },
   "cpa": {
-    "_doc": "CPA 文本与看图调用的模型和换模型兜底（step_io._ask_cpa、pick_frame.py、cover_vision.py）。model 是所有未单独指定模型的文本调用默认模型，vision_model 是看图调用默认模型，默认均为 gpt-6.2-sol。一个模型先走完自己的各条通道（Antigravity → CPA；CPA 内部免费 → 中转 → 付费由 CPA 管）仍没答成——明确额度不足、空答案、内容被拒、截断、超时、5xx 都算——就换兜底模型再走一遍通道，不停工（REQUIREMENTS §8、§3，U600；2026-12-03 1493180 的 cover-brief 在 Neon 上十次空答案或内容过滤、没换模型就停在第 6 步）。兜底模型按主模型查 fallback_models（Neon→Hydrogen；Hydrogen→Sol，写空串＝没有兜底），表里没有的用 fallback_model（gemini-4-neon，即 Sol→Neon）；兜底只许同价或更便宜，不往更贵的模型走，仅两条例外：Sol→Neon 同档判断模型互换，Hydrogen 的非听音用途（标题盲读、封面剧透读、封面字、混合字幕看图）→Sol（频道的要求）；听音永不换模型，只标待听挂起（频道的要求；守卫 tests/test_fallback_never_dearer.py 按 assets/manual_lane/price_table.v1.json 的 list_route 核对，只放行这两条），思考档按 fallback_efforts 一对一对应（low→low、medium→medium、high→high）；fallback_min_output_tokens 为回退模型保底输出上限（11-26 实测 gemini-4-neon 的 reasoning_tokens 计入 max_output_tokens，high 档在默认 16000 上限下有 2/30 次判官调用因思考用满 16000 token 被截断，而 32768 上限下思考到 16757 token 的 5/5 次复审均完整返回）。每次新调用都先试主模型，恢复后自然回到主模型；缓存键带实际作答模型，不互相冒充。回退模型也不可用时：账号拒绝（余额、花费上限、额度）可再走下一级（Neon→Hydrogen→Sol，同一次调用内，每级不比首选模型的现金价贵，走过的不再走），走尽仍不通则整片挂起、下一轮续跑；其余失败停下并同时写出两条路失败的原因。judge_purposes 列出按主模型校准过的判官类用途（title-judge、review）：采用保守做法允许回退以免一条路由断流停摆整条线，但在 PROCESS、cpa[]、title/accepted.json、REVIEW.md 与 FMR reviewer_id 里标出回退模型，并由 manual_lane.py status 单列“由回退模型判定的片”供人工抽查。",
+    "_doc": "CPA 文本与看图调用的模型和换模型兜底（唯一真值由 provider_failure_class.configured_fallback_model 读取本节，供 step_io._ask_cpa、cpa_model_ladder.py / llm_via_cpa.sh、pick_frame.py、cover_vision.py 共用）。model 是所有未单独指定模型的文本调用默认模型，vision_model 是看图调用默认模型，默认均为 gpt-6.2-sol。主模型先走完自己的各条通道（Antigravity → CPA；CPA 内部免费 → 中转 → 付费由 CPA 管）；兜底模型按主模型查 fallback_models（写空串＝没有兜底），表里没有的用 fallback_model。现行全线统一使用 gpt-6.2-sol，fallback_model 设为空串 \"\"——Sol 在自身通道全部耗尽或受阻时绝不自动切往 gemini-4-neon，遇到额度/余额/繁忙直接按 suspend.py 挂起切片、待恢复后续跑；fallback_models 仅服务显式开启 pure_gemini 或 hybrid 实验开关时的 Gemini 主模型（Neon→Hydrogen；Hydrogen 的非听音用途→Sol，现金价更低；听音永不换模型，只标待听挂起，守卫 tests/test_fallback_never_dearer.py 核对）。思考档按 fallback_efforts 一对一对应（low→low、medium→medium、high→high）；fallback_min_output_tokens 为 Gemini 回退模型保底输出上限（32768，防 reasoning_tokens 挤占输出被截断）。每次新调用都先试主模型，缓存键带实际作答模型，不互相冒充。judge_purposes 列出判官类用途（title-judge、review）：若在实验开关下触发了回退模型，在 PROCESS、cpa[]、title/accepted.json、REVIEW.md 与 FMR reviewer_id 里留痕，并由 manual_lane.py status 单列待抽查。",
     "source": "docs/pipeline/41-semantic-repair.md（CPA 模型、推理档位与换模型兜底）",
     "model": "gpt-6.2-sol",
     "vision_model": "gpt-6.2-sol",
-    "fallback_model": "gemini-4-neon",
+    "fallback_model": "",
     "fallback_models": {
       "gemini-4-neon": "gemini-4-hydrogen",
       "gemini-4-hydrogen": "gpt-6.2-sol"
@@ -295,7 +295,7 @@
       },
       "cover-blocks": {
         "effort": "medium",
-        "reason": "多块字封面字：同一张图放两三块字，每块写明是谁说的、放在谁旁边、是不是笑点；每行都要在成品字幕、现行封面字或标题里找得到。属于生成，档位、模型与 cover-text-fix 相同（公开规则选定多块字版式，不换模型）。",
+        "reason": "多块字封面字：同一张图放两三块字，每块写明是谁说的、放在谁旁边、是不是笑点；每行都要在成品字幕、现行封面字或标题里找得到。属于生成，档位、模型与 cover-text-fix 相同（频道主选定多块字版式，不换模型）。",
         "source": "U168（生成 -> medium）"
       },
       "review": {
@@ -357,7 +357,7 @@
     }
   },
   "title_pipeline": {
-    "_doc": "Step 6 题封文本与看图的模型：pure_gemini 为 false（2026-12-12 起默认）时，标题与封面文字各用途走 cpa.model（gpt-6.2-sol）、看图走 cpa.vision_model，盲读（title-blind-read）、封面字剧透读（cover-spoiler-read）与读房间标题（session-work）也走 cpa.model，effort.purposes 里没有任何用途写自己的模型（the channel's request (EST，U764)）；下面的 gemini_models 与 cover_vision_* 只在开关为 true 时生效。以下是开关打开时的旧说明（2026-12-01 全 Gemini 题封规格）：pure_gemini 为 true（或 MANUAL_LANE_TITLE_PURE_GEMINI=1）时，不仅标题全链路（title-read / title-merge / title-context / title / title-polish / title-blind-read / title-pick / title-judge）走 Neon + Hydrogen，封面文本（cover-brief / cover-emote / cover-text / cover-text-fix）与封面视觉看图（cover_vision_model=gemini-4-neon，fallback=gemini-4-hydrogen）同样纯走 Gemini 系列，彻底消除第 6 步对 gpt-6.2-sol 或 Claude 的主路依赖（生图仍按需低频走 gpt-image-2.6-sunburst/2.5）。chain 决定标题链：lean（2026-12-06 起；读片一遍并前置知识图、同场他人标题和看点分档，写手一次答完候选、润色和替频道主挑定，盲读，只留事实判官，不做圈内语境查询）或 full（读两遍加合并、圈内语境、润色与挑选各一次调用、事实与写法两位判官）；缺省按 full。",
+    "_doc": "Step 6 题封文本与看图的模型：pure_gemini 为 false（2026-12-12 起默认）时，标题与封面文字各用途走 cpa.model（gpt-6.2-sol）、看图走 cpa.vision_model，盲读（title-blind-read）、封面字剧透读（cover-spoiler-read）与读房间标题（session-work）也走 cpa.model，effort.purposes 里任何用途都不指定 Gemini 模型（除 subtitle-agent 与 entity-settle 显式写 gpt-6.2-sol 外，其余均继承 cpa.model）（the channel's request (EST，U764)）；下面的 gemini_models 与 cover_vision_* 只在开关为 true 时生效。以下是开关打开时的旧说明（2026-12-01 全 Gemini 题封规格）：pure_gemini 为 true（或 MANUAL_LANE_TITLE_PURE_GEMINI=1）时，不仅标题全链路（title-read / title-merge / title-context / title / title-polish / title-blind-read / title-pick / title-judge）走 Neon + Hydrogen，封面文本（cover-brief / cover-emote / cover-text / cover-text-fix）与封面视觉看图（cover_vision_model=gemini-4-neon，fallback=gemini-4-hydrogen）同样纯走 Gemini 系列，彻底消除第 6 步对 gpt-6.2-sol 或 Claude 的主路依赖（生图仍按需低频走 gpt-image-2.6-sunburst/2.5）。chain 决定标题链：lean（2026-12-06 起；读片一遍并前置知识图、同场他人标题和看点分档，写手一次答完候选、润色和替频道主挑定，盲读，只留事实判官，不做圈内语境查询）或 full（读两遍加合并、圈内语境、润色与挑选各一次调用、事实与写法两位判官）；缺省按 full。",
     "source": "2026-12-01 全 Gemini 题封与治理松绑规格（一.3 纯 Gemini 三段式生成与选拔链：Neon 主写/润色/挑题 + Hydrogen 零上下文路人盲读）；2026-12-12 频道的要求（把 pure_gemini 关回）（生产 12-12 的 title-read 先问 Neon 得空值、HTTP 403、额度拒绝，才落 Hydrogen）",
     "chain": "lean",
     "polish_enabled": true,
@@ -449,7 +449,7 @@
     ]
   },
   "screen_work": {
-    "_doc": "字幕代理开工前从画面认出在看/在玩的作品并取角色名（work_context.py）。开（公开规则U257：看视频先认作品）。实测（2026-11-11，三遍取多数各跑两次）：看视频的只测片关着是 30、30 个错字，开着是 27、23；没有画面文字栏的普通片读到的是 NONE，训练六条真错 18/2704（关着的整轮九条 32/4442），不变差。此前默认关的依据是一次单遍对比（24 对 26），单遍波动比这个差大，不成立。",
+    "_doc": "字幕代理开工前从画面认出在看/在玩的作品并取角色名（work_context.py）。开（频道主：看视频先认作品）。实测（2026-11-11，三遍取多数各跑两次）：看视频的只测片关着是 30、30 个错字，开着是 27、23；没有画面文字栏的普通片读到的是 NONE，训练六条真错 18/2704（关着的整轮九条 32/4442），不变差。此前默认关的依据是一次单遍对比（24 对 26），单遍波动比这个差大，不成立。",
     "enabled": true
   },
   "subtitle_agent": {
@@ -477,10 +477,10 @@
     }
   },
   "subtitle_models": {
-    "_doc": "字幕两步（第 3 步字幕、第 4 步说话人）用哪些模型；代码只读这一处（src/autoslice/manual_lane/subtitle_models.py），docs/pipeline/40 的模型分工照抄这里。mode=hybrid（混合组；生产当前取哪种见 mode 与 mode_note）：整片听写三份初稿用 draft_model，复听只用 relisten_model（listen 工具代号 38m，实为 Hydrogen Low），看图（说话人看帧、作品横幅、预读屏幕、代理看帧）用 vision_model，这两步里所有文字判断调用（字幕代理、裁定、并句检查、名字一致、写法规范、引用、说话人复核等）用 judge_model，各用途的思考档位不变（同档对换）。换模型兜底照 cpa.fallback_models（Neon→Hydrogen；Hydrogen 的非听音用途看图→Sol，公开规则特许；听音不换模型）。mode=sol 保留旧路径：这两步沿用 cpa.model 与 cpa.vision_model，复听按代理提示里原有的模型阶梯。这一节只管 steps 里列的步骤；同一用途在别的步骤（如第 6 步封面的 writing-canon）照旧用 cpa 的模型。MANUAL_LANE_SUBTITLE_HYBRID=1/0 只为单次运行覆盖 mode。",
+    "_doc": "字幕两步（第 3 步字幕、第 4 步说话人）用哪些模型；代码只读这一处（src/autoslice/manual_lane/subtitle_models.py），docs/pipeline/44-models.md 照抄这里。mode=sol（现行生产定案，见 mode 与 mode_note）：经 6 片 63 轮三方案对照与 108 遍六组重听实测，这两步文字主推理与看图统一沿用 cpa.model 与 cpa.vision_model（gpt-6.2-sol），局部疑点按 30 秒固定块（listen_obs.py）一步给齐 Gemini 4 Hydrogen (Low)（38m）与带动态热词的 MAI-Transcribe-2.5。mode=hybrid（混合组，可选实验开关）：整片听写三份初稿用 draft_model（Hydrogen High），复听只用 relisten_model（listen 工具代号 38m，实为 Hydrogen Low），看图（说话人看帧、作品横幅、预读屏幕、代理看帧）用 vision_model，这两步里所有文字判断调用（字幕代理、裁定、并句检查、名字一致、写法规范、引用、说话人复核等）用 judge_model（Neon），各用途的思考档位不变（同档对换）。换模型兜底照 cpa.fallback_models（Neon→Hydrogen；Hydrogen 的非听音用途看图→Sol，频道主特许；听音不换模型）。这一节只管 steps 里列的步骤；同一用途在别的步骤（如第 6 步封面的 writing-canon）照旧用 cpa 的模型。MANUAL_LANE_SUBTITLE_HYBRID=1/0 只为单次运行覆盖 mode。",
     "source": "批准换成 Neon——回复行政提问「生产字幕要不要换成 Hydrogen 听写加 Neon 判断」；REQUIREMENTS §3 换模型按角色对等",
     "mode": "sol",
-    "mode_note": "2026-12-05 起生产暂走 sol（行政裁定止血：混合字幕在 215 秒的 1533470 上 draft 撞输出上限、反复 504 卡住）；字幕模式按三组同环境重测的结果定（行政按预设判据裁），之前生产保持 sol。",
+    "mode_note": "经 6 片 63 轮三方案对照与 108 遍六组重听实测，mode=sol（文字主推理与看图统一走 gpt-6.2-sol，局部疑点按 30 秒固定块一步给齐 Gemini 4 Hydrogen (Low) 38m 与带动态热词的 MAI-Transcribe-2.5）已正式定为现行生产方案；mode=hybrid（整片 Hydrogen High 三遍预听写 + Neon 判断）因长片易超时（如 215 秒的 1533470 draft 撞输出上限、反复 504）且无净准确率/成本收益，仅保留为可选实验开关（MANUAL_LANE_SUBTITLE_HYBRID=1）。",
     "steps": [
       "subtitles",
       "speaker"
@@ -554,7 +554,7 @@
     "observe_max": 5,
     "observed_min_sessions": 2,
     "typed": {
-      "_doc": "进图的证据只认人手打的字（name_evidence.py）：弹幕或 SC 至少 min_sessions 场直播且至少 min_viewers 名不同观众（先剥掉表情包代码），或主播自己打的直播标题、百科与 Bangumi、公开规则亲口说的；站外别人的视频标题和评论至少 min_uploaders 个不同 UP 主（自己的投稿不算）。成片字幕是模型写的，不是证据，只提示哪个词值得去查（公开规则/11）。",
+      "_doc": "进图的证据只认人手打的字（name_evidence.py）：弹幕或 SC 至少 min_sessions 场直播且至少 min_viewers 名不同观众（先剥掉表情包代码），或主播自己打的直播标题、百科与 Bangumi、频道主亲口说的；站外别人的视频标题和评论至少 min_uploaders 个不同 UP 主（自己的投稿不算）。成片字幕是模型写的，不是证据，只提示哪个词值得去查（频道主/11）。",
       "min_sessions": 2,
       "min_viewers": 2,
       "min_uploaders": 2
@@ -972,7 +972,7 @@
       "cover-text": "none｜把封面字压短",
       "cover-text-fix": "repeated｜只改判官或检查指出的那一处（落在别的落点或没有封面字时按标题这一下另写）、标题不变，改后再判；至多 step6_title.COVER_TEXT_FIXES 次，仍不过停在第 6 步",
       "cover-blocks": "repeated｜写一次；放不下时带原因回写一次，仍不过就留现行版式（不停片）",
-      "review": "repeated｜定不下且影响意思的句子再做两轮宽窗复听（wide_held），仍定不下才扣片",
+      "review": "repeated｜定不下且影响意思的句子再做一轮宽窗复听（wide_held），仍定不下才扣片",
       "review-c": "none｜标出要再听的句子",
       "import-meaning": "none｜只判换写法会不会变意思；扣不扣片由 review 定",
       "writing-canon": "none｜逐处定写法",

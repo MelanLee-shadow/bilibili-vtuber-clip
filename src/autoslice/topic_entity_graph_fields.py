@@ -4,4 +4,4 @@ Split out of topic_entity_graph (with topic_entity_graph_load) so the lane valid
 chat authority that the resolver half of that module needs; topic_entity_graph imports the names back."""
 from __future__ import annotations
 
-from .knowledge.topic_entity_graph_fields import MAX_TOPICS as MAX_TOPICS, dedupe_key as dedupe_key  # noqa: F401
+from .knowledge.topic_entity_graph_fields import MAX_TOPICS as MAX_TOPICS, TopicEntityGraphError as TopicEntityGraphError, dedupe_key as dedupe_key  # noqa: F401

@@ -520,7 +520,7 @@ def test_recordings_of_a_reopened_day_can_be_reclaimed_again(tmp_path):
     def host(name, body, remote):
         assert name == f"auto-reclaim-recordings-{date}"
         assert "late.flv" in body and "old.flv" not in body
-        assert ' "$as" = "$s" ' in body and 'fuser -s "$f"' in body and '! -e "$h"' in body
+        assert ' "$as" = "$s" ' in body and 'fuser -f "$f"' in body and '! -e "$h"' in body
         return RemoteResult(0, "DELETED late.flv 2000000\nRECLAIM_DONE\n", "")
 
     remote = FakeRemote(on_script=host)
@@ -538,8 +538,8 @@ def test_a_released_days_videos_go_only_once_115_has_them_and_the_spool_let_go(t
     from src.autoslice.manual_lane import discover_media
     from src.autoslice.manual_lane.adapters import RemoteResult
 
-    if b"GNU" not in subprocess.run(["stat", "--version"], capture_output=True).stdout or not shutil.which("fuser"):
-        pytest.skip("needs GNU stat and fuser (the media host)")
+    if not shutil.which("fuser"):
+        pytest.skip("needs fuser (the media host)")
     date, after = "2026-11-15", "2026-11-16"
     direct, arch, spool = (tmp_path / name / "room" for name in ("direct", "archive", "spool"))
     for root in (direct, arch, spool):
@@ -555,16 +555,16 @@ def test_a_released_days_videos_go_only_once_115_has_them_and_the_spool_let_go(t
     (direct / date / "done.xml").write_bytes(b"<x/>")
     (direct / date / "short.flv").write_bytes(big)            # 115 has only part of it
     (arch / date / "short.flv").write_bytes(big[:-1])
-    (direct / date / "held.flv").write_bytes(big)             # the mover still holds it (not proven on both drives)
-    (arch / date / "held.flv").write_bytes(big)
-    (spool / date / "held.flv").write_bytes(big)
+    (direct / date / "held.mp4").write_bytes(big)             # the mover still holds it (not proven on both drives)
+    (arch / date / "held.mp4").write_bytes(big)
+    (spool / date / "held.mp4").write_bytes(big)
     (direct / date / "stub.flv").write_bytes(b"0" * 100)        # a reconnect stub 115 never gets
     _days(tmp_path, {date: "COMPLETE"})
     from src.autoslice.manual_lane import discover
     doc = json.loads(discover.ledger_path(tmp_path).read_text())
     doc["days"][date]["recording_coverage"] = {"gaps": [{"status": "OPEN"}]}
-    doc["days"][date]["segments"] = [{"path": str(direct / day / f"{n}.flv")} for day, n in
-                                     ((date, "done"), (date, "short"), (date, "held"), (date, "stub"), (after, "late"))]
+    doc["days"][date]["segments"] = [{"path": str(direct / day / name)} for day, name in
+                                     ((date, "done.flv"), (date, "short.flv"), (date, "held.mp4"), (date, "stub.flv"), (after, "late.flv"))]
     discover.ledger_path(tmp_path).write_text(json.dumps(doc))
     topology = tmp_path / "topology.json"
     topology.write_text(json.dumps({"spool_root": str(tmp_path / "spool")}))
@@ -572,7 +572,7 @@ def test_a_released_days_videos_go_only_once_115_has_them_and_the_spool_let_go(t
     monkeypatch.setattr(ar, "layout", lambda: type("L", (), {"room_id": "room"})())
     monkeypatch.setattr(discover_media, "direct_room", lambda: str(direct))
     monkeypatch.setattr(discover_media, "archive_dir", lambda d: f"{arch}/{d}")
-    monkeypatch.setattr(ar, "root_script", lambda cmd, env: cmd + "\n")
+    monkeypatch.setattr(ar, "root_script", lambda cmd, env: cmd.replace("'\\''", "'") + "\n")
 
     def host(name, body, remote):
         done = subprocess.run(["bash", "-c", body], capture_output=True, text=True)
@@ -581,11 +581,11 @@ def test_a_released_days_videos_go_only_once_115_has_them_and_the_spool_let_go(t
     first = ar.reclaim_recordings(tmp_path, ledger, FakeRemote(on_script=host))
     assert first[0]["deleted"] == ["done.flv", "late.flv"] and date not in ledger.get("recordings_reclaimed", {})
     assert discover.load_ledger(tmp_path)["days"][date]["recordings_reclaimed"]     # marked before anything went
-    assert sorted(p.name for p in (direct / date).iterdir()) == ["done.xml", "early.flv", "held.flv", "short.flv", "stub.flv"]
-    (spool / date / "held.flv").unlink()                       # proven on 115 and 123: the mover let go
+    assert sorted(p.name for p in (direct / date).iterdir()) == ["done.xml", "early.flv", "held.mp4", "short.flv", "stub.flv"]
+    (spool / date / "held.mp4").unlink()                       # proven on 115 and 123: the mover let go
     (arch / date / "short.flv").write_bytes(big)
     second = ar.reclaim_recordings(tmp_path, ledger, FakeRemote(on_script=host))
-    assert sorted(second[0]["deleted"]) == ["held.flv", "short.flv"]
+    assert sorted(second[0]["deleted"]) == ["held.mp4", "short.flv"]
     assert date in ledger["recordings_reclaimed"]
     assert sorted(p.name for p in (direct / date).iterdir()) == ["done.xml", "early.flv", "stub.flv"]
     assert not list((direct / after).iterdir())

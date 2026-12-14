@@ -402,11 +402,9 @@ def cmd_status(args: argparse.Namespace) -> int:
     from .published_retitle import status_lines
 
     if args.cid is None:         # no clip named: the discovery ledger
-        from .discover import ledger_lines
-
-        from .song_day import ledger_lines as song_lines
-
         from .cover_guests import wanted_lines
+        from .discover import ledger_lines
+        from .song_day import ledger_lines as song_lines
 
         print("\n".join(ledger_lines(Path(args.task_dir)) + song_lines(Path(args.task_dir)) + wanted_lines(Path(args.task_dir)) + terminal.lines(Path(args.task_dir))))
         print(_streak_line(Path(args.task_dir)))
@@ -450,9 +448,12 @@ def cmd_status(args: argparse.Namespace) -> int:
 def _streak_line(task_dir: Path) -> str:
     from . import channel, review_streak
 
+    ledger = channel.asset(review_streak.LEDGER)
     try:
-        return review_streak.line(review_streak.write(task_dir, channel.asset(review_streak.LEDGER)))
+        return review_streak.line(review_streak.write(task_dir, ledger))
     except (OSError, ValueError) as exc:
+        if isinstance(exc, FileNotFoundError) and exc.filename == str(ledger):
+            return "连续无改场次：暂无复核记录"
         return f"连续无改场次：算不出（{type(exc).__name__}: {exc!s:.300}）"
 
 
@@ -492,13 +493,11 @@ def cmd_listen_queue(args: argparse.Namespace) -> int:
         if not sep or not cid or not doubt_id:
             raise ListenError(f"--doubt wants CID:DOUBT_ID, got {spec!r}")
         named.setdefault(cid, set()).add(doubt_id)
-    if wanted:
-        wanted |= set(named)
     queued: set[str] = set()
     for path in sorted((task / "state").glob("*.json")):
         state = ClipState.load(path)
         cid = state.data["clip"]["cid"]
-        if wanted and cid not in wanted:
+        if wanted and cid not in wanted and cid not in named:
             continue
         if state.data["clip"].get("status") == SUPERSEDED:
             continue      # a replaced candidate is not listened to (its successor is)
@@ -509,7 +508,7 @@ def cmd_listen_queue(args: argparse.Namespace) -> int:
             queued.add(cid)
     for cid in sorted(set(named) - queued):
         raise ListenError(f"{cid}: a named doubt cannot be queued (stage 3 or cut product missing)")
-    summary = write_queue(out, plans, remote_for=lambda p: SshRemote(scripts_dir=f"{p['remote_dir']}/steps"))
+    summary = write_queue(out, plans, remote_for=lambda p: _adapters(f"{p['remote_dir']}/steps", args.on_media_host).remote)
     print(json.dumps(summary, ensure_ascii=False))
     return 0
 
@@ -881,6 +880,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("listen-queue")
     p.add_argument("--task-dir", required=True)
+    p.add_argument("--on-media-host", action="store_true", help="cut listening excerpts on this media host")
     p.add_argument("--dev-low-confidence", action="store_true",
                    help="development only: also queue the doubts CPA marked 低把握 (the final version does not)")
     p.add_argument("--out", default=None)

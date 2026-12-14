@@ -566,7 +566,7 @@ def _cpa_lines(completed: subprocess.CompletedProcess[str]) -> list[str]:
 def test_group_capability_400_retries_the_same_model_and_then_succeeds(tmp_path):
     """金丝雀⑤：分组抽签 400 必须退避重试，不是判死候选。
 
- 上游 sudocode 把凭据分成两组（公开规则裁定 #8：一组带 gpt-image 能力、一组带
+ 上游 sudocode 把凭据分成两组（频道主裁定 #8：一组带 gpt-image 能力、一组带
  gpt-5.6-sol 能力）。请求轮询落到没有该能力的分组就 400
  ``group_capability_unavailable``——**请求本身合法**，原样重发就可能落到对
  的分组。实测单次失败率 ~15–17%，与 payload 大小无关（0B 失败而 2000B 成

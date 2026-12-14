@@ -231,8 +231,8 @@ def test_step3_stops_as_a_tool_failure_when_every_answer_is_cut(tmp_path):
     tries = getattr(adapters, "CPA_TEXT_TRIES", TRIES)
     asked = sum(1 for call in cpa.calls if call.startswith("adjudicate-p1-1") and "--fallback" not in call)
     assert asked == tries, f"{asked} calls; the retry count is cpa_text.py's"
-    # a cut answer is not answering: the fallback model is asked the same way (41 §换模型兜底), and is cut too
-    assert sum(1 for call in cpa.calls if call.startswith("adjudicate-p1-1--fallback")) == tries
+    # Sol defaults to no cross-model fallback (cpa.fallback_model == "")
+    assert sum(1 for call in cpa.calls if call.startswith("adjudicate-p1-1--fallback")) == 0
     assert not any("UNRESOLVED" in line for line in out.process)
 
 
@@ -265,4 +265,4 @@ def test_a_call_the_provider_failed_is_not_asked_again_here(tmp_path):
     calls: list[dict] = []
     rows, failure = si._adjudicate_all(ctx, _doubts(3), "上下文", calls, tag="p1")
     assert rows == {} and failure is not None
-    assert failure.reason == "CPA_CALL_FAILED" and cpa.calls == ["adjudicate-p1-1", "adjudicate-p1-1--fallback"]
+    assert failure.reason == "CPA_CALL_FAILED" and cpa.calls == ["adjudicate-p1-1"]

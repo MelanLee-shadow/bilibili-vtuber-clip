@@ -8,7 +8,7 @@
   belongs to the day its stream started; `broadcast_days` is the one definition (selection, reclaim and the reclaimed-day
   skip all read the ledger days it makes).  The recorder's own directories are calendar days, so a day is read from the
   directories before, of and after it.
-- `inventory`: every `.flv` of a day with its size and modification time and whether the same-name `.xml` (danmaku) is
+- `inventory`: every `.flv` or `.mp4` of a day with its size and modification time and whether the same-name `.xml` (danmaku) is
   there; a file under `stub_max_bytes` is the empty shell of a stream's first moment and is not prepared.
 - `prepare`: the recording's audio track (a host CPU job: the `host_encode` gate), its whole-recording BCUT subtitles
   (paced across every clip and process on the host by free_asr_paced.py) and its danmaku XML, copied beside the task as
@@ -32,7 +32,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
-from .adapters import Remote, root_script
+from .adapters import REMOTE_SYSTEM_PY, Remote, root_script
 from .lane_rules import rules
 from .layout import layout
 from .parallel import slot
@@ -85,6 +85,71 @@ RESCUE_SUFFIXES = {REPLAY_SUFFIX: "replay", COPY_SUFFIX: "copy"}
 # what the spool mover leaves beside a rescued video once it has judged (Mover.may_leave) that every file of it is safe on 115 (and 123): the
 # lane removes its own copy of a rescued recording only where this is (ops/recording/recording_rescued_archive.py)
 RECEIPT_SUFFIX = ".archive-receipt.json"
+RECORDING_SUFFIXES = (".flv", ".mp4")
+
+# Retain GNU find's timestamp text in fingerprints so deployed prepared audio remains reusable.
+_SCAN = '''
+import os, re, sys, time
+from pathlib import Path
+
+def files(directory, suffixes, marker=False):
+    if os.environ.get('MANUAL_LANE_LOCAL_USER') == '1' and directory.stat().st_uid != os.geteuid():
+        sys.exit(f'recording directory is not owned by the effective user: {directory}')
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            if ((entry.name.endswith(suffixes) or (marker and entry.name == '.copy_pending'))
+                    and entry.is_file(follow_symlinks=False)):
+                info = entry.stat(follow_symlinks=False)
+                sec, ns = divmod(info.st_mtime_ns, 10**9)
+                yield entry, info.st_size, f'{sec}.{ns:09d}0'
+
+mode, archive, direct, *args = sys.argv[1:]
+rooms = [Path(archive)] + ([Path(direct)] if direct else [])
+recordings = tuple(args.pop(0).split(','))
+print('NOW', int(time.time()))
+if mode == 'dates':
+    if not rooms[0].parent.is_dir():
+        print('NO_ARCHIVE_ROOT')
+    elif not rooms[0].is_dir():
+        print('NO_ROOM_DIR')
+    for room in rooms:
+        if not room.is_dir():
+            continue
+        with os.scandir(room) as entries:
+            days = sorted(entry.name for entry in entries if entry.is_dir())
+        for day in days:
+            print('D', day, sep='\\t')
+        calendar = [day for day in days if re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', day)]
+        for day in calendar[-int(args[0]):]:
+            for entry, _, mtime in files(room / day, recordings):
+                print('R', room / day, entry.name, mtime, sep='\\t')
+else:
+    suffixes = recordings + tuple(args.pop(0).split(','))
+    for day in args:
+        for room in reversed(rooms):
+            directory = room / day
+            if directory.is_dir():
+                print('DIR', day, sep='\\t')
+                for entry, size, mtime in files(directory, suffixes, marker=True):
+                    print('F', entry.path, size, mtime, sep='\\t')
+'''
+
+
+def file_size(path_arg: str, *, timeout: int = 0, follow_links: bool = False) -> str:
+    """A shell command that stats a quoted path with an optional per-file deadline."""
+    code = (f"import os, signal, sys; signal.alarm({timeout}); "
+            f"print(os.stat(sys.argv[1], follow_symlinks={follow_links}).st_size)")
+    return shlex.join([REMOTE_SYSTEM_PY, "-I", "-c", code]) + " " + path_arg
+
+
+def _scan(remote: Remote, name: str, mode: str, *args: str, timeout: int) -> str:
+    room, direct = archive_room(), direct_room()
+    command = shlex.join([REMOTE_SYSTEM_PY, "-I", "-c", _SCAN, mode, room, direct or "",
+                          ",".join(RECORDING_SUFFIXES), *args])
+    # The archive/room may legitimately be absent. Check ownership where it exists.
+    local_dirs = tuple(p for p in (str(PurePosixPath(room).parent), room, direct) if p)
+    return _need_ok(_as_root(remote, name, command, timeout=timeout, local_dirs=local_dirs),
+                    "ARCHIVE_LISTING_FAILED").stdout
 
 
 @dataclass(frozen=True)
@@ -264,13 +329,16 @@ def copy_direct(remote: Remote, done: Sequence[str] = ()) -> dict[str, str] | No
             # provenance file beside it) that the archive does not hold whole - the video, its danmaku and the provenance, each under the
             # same name and with the same size - or that the spool mover has not released (its receipt): no other copy, the day is kept and reported.  A provenance with no video
             # beside it is what a landing killed half way left: nothing to archive, so the day goes, and says so once
-            f"same() {{ [ -f \"$1\" ] && [ -f \"$2\" ] && [ \"$(wc -c < \"$1\")\" -eq \"$(wc -c < \"$2\")\" ]; }}\n"
-            f"ls {shlex.quote(room)} | grep -E '{day}' | sort | head -n -{int(cfg['direct_keep_days'])} | "
+            'same() { [ -f "$1" ] && [ -f "$2" ] && [ "$(' + file_size('"$1"', follow_links=True)
+            + ')" -eq "$(' + file_size('"$2"', follow_links=True) + ')" ]; }\n'
+            f"ls {shlex.quote(room)} | grep -E '{day}' | sort | "
+            f"awk -v keep={int(cfg['direct_keep_days'])} '{{ dates[NR]=$0; if (NR > keep) print dates[NR-keep] }}' | "
             f"while read -r d; do keep=0; orphans=; here={shlex.quote(room)}/\"$d\"; there={shlex.quote(archive_room())}/\"$d\"; "
             f"for p in \"$here\"/*{REPLAY_SUFFIX} \"$here\"/*{COPY_SUFFIX}; do "
             f"[ -e \"$p\" ] || continue; stem=$(basename \"$p\"); stem=${{stem%{REPLAY_SUFFIX}}}; stem=${{stem%{COPY_SUFFIX}}}; "
-            f"if [ ! -e \"$here/$stem.flv\" ]; then [ -e \"$there/$stem.flv\" ] || orphans=\"$orphans $stem\"; continue; fi; "
-            f"for f in \"$stem.flv\" \"$stem.xml\" \"$(basename \"$p\")\"; do [ -e \"$here/$f\" ] && ! same \"$here/$f\" \"$there/$f\" && {{ keep=1; echo \"RESCUED_KEPT $d $f\"; }}; done; "
+            f"if [ ! -e \"$here/$stem.flv\" ] && [ ! -e \"$here/$stem.mp4\" ]; then "
+            f"[ -e \"$there/$stem.flv\" ] || [ -e \"$there/$stem.mp4\" ] || orphans=\"$orphans $stem\"; continue; fi; "
+            f"for f in \"$stem.flv\" \"$stem.mp4\" \"$stem.xml\" \"$(basename \"$p\")\"; do [ -e \"$here/$f\" ] && ! same \"$here/$f\" \"$there/$f\" && {{ keep=1; echo \"RESCUED_KEPT $d $f\"; }}; done; "
             f"[ -e \"$here/$stem{RECEIPT_SUFFIX}\" ] || {{ keep=1; echo \"RESCUED_KEPT $d $stem{RECEIPT_SUFFIX}\"; }}; done; "
             f"if [ \"$keep\" = 0 ]; then for o in $orphans; do echo \"RESCUE_ORPHAN_REMOVED $d $o\"; done; rm -rf \"$here\"; fi; done\n"
             "echo DIRECT_COPY_OK $days\n")
@@ -287,9 +355,10 @@ def copy_direct(remote: Remote, done: Sequence[str] = ()) -> dict[str, str] | No
     return {"status": "OK", "detail": result.stdout.strip().splitlines()[-1]}
 
 
-def _as_root(remote: Remote, name: str, command: str, *, timeout: int, owned: str | None = None) -> RemoteResult:
-    """`command` as root on the media host; with `owned`, what it wrote under that directory is handed back to the lane's user."""
-    body = root_script(command.replace("'", "'\\''"), env=(), owned=owned, recursive=True)
+def _as_root(remote: Remote, name: str, command: str, *, timeout: int, owned: str | None = None,
+             local_dirs: Sequence[str] = ()) -> RemoteResult:
+    """Run the media command and hand back any root-owned outputs under `owned`."""
+    body = root_script(command.replace("'", "'\\''"), env=(), owned=owned, recursive=True, local_dirs=local_dirs)
     return remote.run_script(name=name, body=body, timeout=timeout)
 
 
@@ -315,24 +384,7 @@ def list_dates(remote: Remote) -> tuple[list[str], float, bool]:
     room = archive_room()
     root = os.path.dirname(room)
     newest = int(rules("discover")["auto_recent_dates"]) + 2
-
-    def _scan_base(base: str) -> str:
-        q = shlex.quote(base)
-        return (
-            f"ds=$(find {q} -mindepth 1 -maxdepth 1 '(' -type d -o -xtype d ')' -printf '%f\\n' || echo LISTING_FAILED); "
-            "if printf '%s\\n' \"$ds\" | grep -qxF LISTING_FAILED; then echo LISTING_FAILED; else "
-            "printf '%s\\n' \"$ds\" | awk 'NF {printf \"D\\t%s\\n\", $0}'; "
-            f"printf '%s\\n' \"$ds\" | grep -E '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}$' | sort | tail -n {newest} | "
-            f"while read -r d; do find {q}/\"$d\" -maxdepth 1 -type f -name '*.flv' "
-            r"-printf 'R\t%h\t%f\t%T@\n' || echo LISTING_FAILED; done; fi"
-        )
-
-    find = (f"if [ ! -d {shlex.quote(root)} ]; then echo NO_ARCHIVE_ROOT; "
-            f"elif [ -d {shlex.quote(room)} ]; then {_scan_base(room)}; else echo NO_ROOM_DIR; fi")
-    direct = direct_room()
-    if direct:           # the days copied straight from the recorder count too (the archive may not have the day yet)
-        find += f"; if [ -d {shlex.quote(direct)} ]; then {_scan_base(direct)}; fi"
-    out = _need_ok(_as_root(remote, "disc-dates", f"echo NOW $(date +%s); {find}", timeout=300), "ARCHIVE_LISTING_FAILED").stdout
+    out = _scan(remote, "disc-dates", "dates", str(newest), timeout=300)
     if "NO_ARCHIVE_ROOT" in out.splitlines():
         raise DiscoverError("ARCHIVE_ROOT_MISSING", f"{root} does not exist on the media host (manual_lane.json archive_root)")
     dirs = {line.split("\t", 1)[1] for line in out.splitlines() if line.startswith("D\t")}
@@ -357,45 +409,39 @@ def inventory(remote: Remote, date: str) -> DayInventory:
     before only to see whether its stream ran on into this day's directory). Direct copies take precedence by filename;
     archive-only recordings can arrive later. `.copy_pending` (touched while the copy
     from the recorder's spool is behind, oci3_lane_spool_copy.sh) in the day's own two directories only counts as a write."""
-    def listing(directory: str, day: str) -> str:
-        find = shlex.join(["find", directory, "-maxdepth", "1", "-type", "f", "(", "-name", "*.flv", "-o", "-name", "*.xml",
-                           *[a for suffix in RESCUE_SUFFIXES for a in ("-o", "-name", f"*{suffix}")], "-o", "-name", ".copy_pending", ")"])
-        return f"printf 'DIR\\t%s\\n' {day}; {find}" + r" -printf 'F\t%p\t%s\t%T@\n'"
-
-    direct, parts = direct_room(), []
-    for day in (neighbour(date, -1), date, neighbour(date, 1)):
-        directory = archive_dir(day)
-        part = f"if [ -d {shlex.quote(directory)} ]; then {listing(directory, day)}; fi"
-        if direct:
-            part = f"if [ -d {shlex.quote(direct + '/' + day)} ]; then {listing(direct + '/' + day, day)}; fi; {part}"
-        parts.append(part)
-    out = _need_ok(_as_root(remote, f"disc-inv-{date}", "echo NOW $(date +%s); " + "; ".join(parts), timeout=600),
-                   "ARCHIVE_LISTING_FAILED").stdout
+    if not is_date(date):
+        raise DiscoverError("BAD_DATE", f"{date!r} is not YYYY-MM-DD")
+    direct = direct_room()
+    out = _scan(remote, f"disc-inv-{date}", "inventory", ",".join((".xml", *RESCUE_SUFFIXES)),
+                neighbour(date, -1), date, neighbour(date, 1), timeout=600)
     files: dict[str, tuple[int, str]] = {}
     for line in out.splitlines():
         if line.startswith("F\t"):
             _tag, path, size, mtime = line.split("\t")
             files[path] = (int(size), mtime)
-    if direct:
-        # Keep each recording and its sidecar from the same supplier. Direct copies win ties.
-        source_order = sorted(files, key=lambda p: p.startswith(direct + "/"))
-        chosen = {PurePosixPath(p).stem: p for p in source_order if p.endswith(".flv")}
-        files = {p: row for p, row in files.items()
-                 if (flv_path := str(PurePosixPath(p).with_suffix(".flv"))) == chosen.get(PurePosixPath(p).stem, flv_path)}
-    flv = {p for p in files if p.endswith(".flv")}
-    # a rescued recording's provenance file is written before its danmaku and its video (replay_land): a danmaku file with a provenance and
-    # no video yet is a landing in progress, not a danmaku waiting for its recording
-    rescued = {p[: -len(suffix)]: kind for p in files for suffix, kind in RESCUE_SUFFIXES.items() if p.endswith(suffix)}
-    lone = {p for p in files if p.endswith(".xml") and str(PurePosixPath(p).with_suffix(".flv")) not in files
-            and str(PurePosixPath(p).with_suffix("")) not in rescued}
+    def stem_path(path: str) -> str:
+        suffix = next((s for s in RESCUE_SUFFIXES if path.endswith(s)), None)
+        return path[:-len(suffix)] if suffix else str(PurePosixPath(path).with_suffix(""))
+
+    # Direct copies win across containers. When both formats of one recording are
+    # available from the same supplier, keep the FLV used by existing session IDs.
+    source_order = sorted(files, key=lambda p: (bool(direct and p.startswith(direct + "/")), p.endswith(".flv"), p))
+    chosen = {PurePosixPath(p).stem: p for p in source_order if p.endswith(RECORDING_SUFFIXES)}
+    recordings = set(chosen.values())
+    files = {p: row for p, row in files.items()
+             if stem_path(p) == stem_path(chosen.get(PurePosixPath(stem_path(p)).name, p))}
+    rescued = {stem_path(p): kind for p in files for suffix, kind in RESCUE_SUFFIXES.items() if p.endswith(suffix)}
+    recording_stems = {stem_path(p) for p in recordings}
+    lone = {p for p in files if p.endswith(".xml") and stem_path(p) not in recording_stems | rescued.keys()}
     written = {PurePosixPath(p).stem: max(float(m) for q, (_s, m) in files.items()
                                           if PurePosixPath(q).with_suffix("") == PurePosixPath(p).with_suffix(""))
-               for p in flv | lone}
+               for p in recordings | lone}
     started = {stem: started_at(stem) for stem in written}
     day_of = broadcast_days({stem: (started[stem], written[stem]) for stem in written})
     limit = int(rules("discover")["stub_max_bytes"])
     segments = []
-    for path in sorted((p for p in flv if day_of[PurePosixPath(p).stem] == date), key=lambda p: started[PurePosixPath(p).stem]):
+    for path in sorted((p for p in recordings if day_of[PurePosixPath(p).stem] == date),
+                       key=lambda p: (started[PurePosixPath(p).stem], p)):
         size, mtime = files[path]
         xml = files.get(str(PurePosixPath(path).with_suffix(".xml")))
         segments.append(Segment(date=date, path=path, size=size, mtime=mtime, xml_size=xml[0] if xml else None,

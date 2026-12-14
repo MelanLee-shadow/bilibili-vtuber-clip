@@ -1,8 +1,8 @@
 """Single authority for CPA quality routing, quota fallback, and wall-clock budget.
 
 Order follows OpenAI's model capability ranking: 6.2 Sol is the primary default
-(6.1 Sol as transient OpenAI ladder step), and Gemini 4 Neon is the cross-route
-fallback used strictly on definite quota exhaustion.
+(6.1 Sol as transient OpenAI ladder step).  Definite-quota fallback is read from
+the single authority in `assets/manual_lane/lane_rules.json` (`cpa`, disabled by default for Sol).
 Credential order (Pro -> Plus -> sudocode) remains CPA server authority.
 """
 from __future__ import annotations
@@ -20,16 +20,17 @@ from typing import TYPE_CHECKING
 # Defined in provider_failure_class so the lane reads it without the LLM client.  scripts/llm_via_cpa.sh also runs
 # this file directly (no package; its own directory is on sys.path), so both import forms are needed.
 if __package__:
-    from .provider_failure_class import QUOTA_REFUSAL_CODES
+    from .provider_failure_class import QUOTA_REFUSAL_CODES, cpa_fallback_section, configured_fallback_model
 else:
-    from provider_failure_class import QUOTA_REFUSAL_CODES
+    from provider_failure_class import QUOTA_REFUSAL_CODES, cpa_fallback_section, configured_fallback_model
 
 if TYPE_CHECKING:
     from .llm_client import LlmCall, LlmCallError, LlmConfig
 
 CPA_MODEL_LADDER = ("gpt-6.2-sol", "gpt-6.1-sol")
 TOP_CPA_MODEL = CPA_MODEL_LADDER[0]
-CPA_QUOTA_FALLBACK_MODEL = "gemini-4-neon"
+_INITIAL_QUOTA_FALLBACK = configured_fallback_model(TOP_CPA_MODEL)
+CPA_QUOTA_FALLBACK_MODEL = _INITIAL_QUOTA_FALLBACK
 CPA_QUOTA_FALLBACK_MIN_OUTPUT_TOKENS = 32768
 CPA_DEFER_QUOTA_FALLBACK_ENV = "AUTOSLICE_CPA_DEFER_QUOTA_FALLBACK"
 _DEFER_QUOTA_FALLBACK: contextvars.ContextVar[bool] = contextvars.ContextVar("cpa_defer_quota_fallback", default=False)
@@ -37,8 +38,22 @@ _DEFER_QUOTA_FALLBACK: contextvars.ContextVar[bool] = contextvars.ContextVar("cp
 CPA_HEALTH_MODEL = "gpt-6-luna"
 ASTRA_MODEL = "gpt-6-astra"
 ASTRA_PREVIEW_MODEL = "gpt-6.1-astra"
+
+
+def quota_fallback_model(primary_model: str = TOP_CPA_MODEL) -> str:
+    """Single-authority definite-quota fallback model from `lane_rules.json` `cpa` (`""` when disabled)."""
+    if CPA_QUOTA_FALLBACK_MODEL != _INITIAL_QUOTA_FALLBACK:
+        return "" if CPA_QUOTA_FALLBACK_MODEL == primary_model else CPA_QUOTA_FALLBACK_MODEL
+    return configured_fallback_model(primary_model)
+
+
+def quota_fallback_min_output_tokens() -> int:
+    raw = cpa_fallback_section().get("fallback_min_output_tokens")
+    return int(raw) if isinstance(raw, int) and raw > 0 else CPA_QUOTA_FALLBACK_MIN_OUTPUT_TOKENS
+
+
 RAW_AV_UNSUPPORTED_MODELS = frozenset(
-    (*CPA_MODEL_LADDER, "gpt-6-sol", CPA_QUOTA_FALLBACK_MODEL, ASTRA_MODEL, ASTRA_PREVIEW_MODEL)
+    m for m in (*CPA_MODEL_LADDER, "gpt-6-sol", CPA_QUOTA_FALLBACK_MODEL, ASTRA_MODEL, ASTRA_PREVIEW_MODEL) if m
 )
 DEFAULT_CPA_ATTEMPT_TIMEOUT_SECONDS = 150
 
@@ -100,7 +115,9 @@ def model_ladder(model: str | None = None) -> tuple[str, ...]:
 def resolve_models(value: str | None = None, *, exact_model: bool = False) -> tuple[str, ...]:
     selected = (value or TOP_CPA_MODEL).split()
     if exact_model:
-        if not value or len(selected) != 1 or selected[0] not in (*CPA_MODEL_LADDER, CPA_QUOTA_FALLBACK_MODEL):
+        fb = quota_fallback_model()
+        allowed = (*CPA_MODEL_LADDER, *((fb,) if fb else ()))
+        if not value or len(selected) != 1 or selected[0] not in allowed:
             raise ValueError('CPA_EXACT_MODEL_REQUIRES_ONE_CANONICAL_MODEL')
         return tuple(selected)
     # Compatibility with explicitly supplied non-production test/experiment chains.
@@ -148,7 +165,9 @@ def is_definite_quota_exception(exc: BaseException) -> bool:
 
 
 def min_output_tokens_for_model(model: str | None, requested: int) -> int:
-    return max(requested, CPA_QUOTA_FALLBACK_MIN_OUTPUT_TOKENS) if model == CPA_QUOTA_FALLBACK_MODEL else requested
+    fb = quota_fallback_model()
+    is_gemini_fb = bool(model and ((fb and model == fb) or model.startswith("gemini-")))
+    return max(requested, quota_fallback_min_output_tokens()) if is_gemini_fb else requested
 
 
 def defer_quota_fallback_active(env: Mapping[str, str] | None = None) -> bool:
@@ -171,8 +190,9 @@ def quota_fallback_action(code: object, err_code: str, attempt: int, attempts: i
         return None
     if defer_quota_fallback_active():
         return 'RAISE'
-    if CPA_QUOTA_FALLBACK_MODEL and CPA_QUOTA_FALLBACK_MODEL != model:
-        return CPA_QUOTA_FALLBACK_MODEL
+    fb = quota_fallback_model(model)
+    if fb and fb != model:
+        return fb
     return 'RAISE'
 
 
@@ -205,8 +225,10 @@ def rewrite_cpa_command_template(template: str, target_model: str, default_effor
 
 
 def is_quota_fallback_redirect(routing: Mapping[str, object], answered: Mapping[str, object]) -> bool:
-    return (answered.get("models") == [CPA_QUOTA_FALLBACK_MODEL]
-            and routing.get("models") != [CPA_QUOTA_FALLBACK_MODEL])
+    req = routing.get("models")
+    p_model = req[0] if isinstance(req, list) and req else TOP_CPA_MODEL
+    fb = quota_fallback_model(str(p_model))
+    return bool(fb and answered.get("models") == [fb] and req != [fb])
 
 
 def run_with_cpa_quota_fallback(
@@ -215,10 +237,13 @@ def run_with_cpa_quota_fallback(
     error_cls: type[LlmCallError], fb_holder: dict[str, LlmCall],
 ) -> str:
     cur_id: Mapping[str, object] | None = getattr(call_obj, "cpa_cache_identity", None)
-    if (not cpa_text or getattr(call_obj, "pinned_model_route", False) or not isinstance(cur_id, Mapping)
-            or cur_id.get("models") == [CPA_QUOTA_FALLBACK_MODEL]):
+    models = cur_id.get("models") if isinstance(cur_id, Mapping) else None
+    p_model = str(models[0]) if isinstance(models, list) and models else (config.model or TOP_CPA_MODEL)
+    fb_model = quota_fallback_model(p_model)
+    if (not fb_model or not cpa_text or getattr(call_obj, "pinned_model_route", False)
+            or not isinstance(cur_id, Mapping) or cur_id.get("models") == [fb_model]):
         return run_primary(prompt)
-    fb_config = fallback_llm_config(config)
+    fb_config = fallback_llm_config(config, primary_model=p_model)
     if fb_config is None:
         return run_primary(prompt)
     try:
@@ -229,40 +254,41 @@ def run_with_cpa_quota_fallback(
             raise
         if "fb" not in fb_holder:
             fb_call = build_call(fb_config)
-            fb_id = {**cur_id, "models": [CPA_QUOTA_FALLBACK_MODEL]}
+            fb_id = {**cur_id, "models": [fb_model]}
             if "max_tokens" in fb_id:
                 fb_id["max_tokens"] = fb_config.max_tokens
             setattr(fb_call, "cpa_cache_identity", fb_id)
             rb: Mapping[str, object] | None = getattr(call_obj, "provider_runtime_binding", None)
             if rb is not None:
                 setattr(fb_call, "provider_runtime_binding", {
-                    **rb, **({"provider_model": [CPA_QUOTA_FALLBACK_MODEL]} if "provider_model" in rb else {})})
+                    **rb, **({"provider_model": [fb_model]} if "provider_model" in rb else {})})
             fb_holder["fb"] = fb_call
         try:
             return fb_holder["fb"](prompt)
         except error_cls as fb_exc:
-            models = cur_id.get("models")
-            p_model = models[0] if isinstance(models, list) and models else config.model or TOP_CPA_MODEL
             err_code = str(exc.provider_diagnostics.get("provider_error_code") or "")
-            msg = f"CPA quota fallback failed: primary {p_model} quota exhausted ({err_code}); fallback {CPA_QUOTA_FALLBACK_MODEL} failed ({fb_exc})"
+            msg = f"CPA quota fallback failed: primary {p_model} quota exhausted ({err_code}); fallback {fb_model} failed ({fb_exc})"
             out = error_cls(msg, provider_diagnostics=fb_exc.provider_diagnostics, response_received=fb_exc.response_received)
             setattr(out, "quota_fallback_exhausted", True)
             raise out from fb_exc
 
 
-def fallback_llm_config(config: LlmConfig) -> LlmConfig | None:
+def fallback_llm_config(config: LlmConfig, *, primary_model: str | None = None) -> LlmConfig | None:
     from dataclasses import replace
 
+    fb_model = quota_fallback_model(primary_model or config.model or TOP_CPA_MODEL)
+    if not fb_model:
+        return None
     env_base = dict(config.command_child_env) if config.command_child_env is not None else None
     if env_base is not None:
         env_base.pop(CPA_DEFER_QUOTA_FALLBACK_ENV, None)
     if config.transport == "direct":
-        if not config.model or config.model == CPA_QUOTA_FALLBACK_MODEL:
+        if not config.model or config.model == fb_model:
             return None
-        return replace(config, model=CPA_QUOTA_FALLBACK_MODEL,
-                       max_tokens=min_output_tokens_for_model(CPA_QUOTA_FALLBACK_MODEL, config.max_tokens))
+        return replace(config, model=fb_model,
+                       max_tokens=min_output_tokens_for_model(fb_model, config.max_tokens))
     if config.transport == "command":
-        rewritten = rewrite_cpa_command_template(config.command_template or "", CPA_QUOTA_FALLBACK_MODEL)
+        rewritten = rewrite_cpa_command_template(config.command_template or "", fb_model)
         if rewritten is None:
             return None
         return replace(config, command_template=rewritten, command_child_env=env_base)
@@ -279,7 +305,7 @@ if __name__ == '__main__':
     elif sys.argv[1] == 'deadline':
         print(chain_deadline_seconds(models=int(sys.argv[2]), attempts=int(sys.argv[3])))
     elif sys.argv[1] == 'quota-fallback':
-        print(CPA_QUOTA_FALLBACK_MODEL)
+        print(quota_fallback_model(sys.argv[2] if len(sys.argv) > 2 else TOP_CPA_MODEL))
     elif sys.argv[1] == 'is-quota-file':
         try:
             with open(sys.argv[2], 'rb') as fh:

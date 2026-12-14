@@ -2,7 +2,7 @@
 
 ## 本步要求
 
-执行者先读本节：一条一行，括号里是编号，公开规则原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。
+执行者先读本节：一条一行，括号里是编号，频道主原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。
 
 1. 封面先用免费候选；都不合格才出 1 张 AI 图，生图用最新版。
 2. 生图低频、按需，用 gpt-image-2.6-sunburst 或 2.5（U171，2026-12-01）。
@@ -10,7 +10,7 @@
 4. 封面构图按同行学多种，不许一律字上人下：一图可放两三块字贴说话人，不加放字黑条或大遮罩；封面不压主角眼鼻（U691）。
 5. 多块字上下按说话先后（先说的在上，优先项），字要用上画面最大空白（放字或放大）；这些都改排法，不设门（U701）。
 6. 封面字号不小于 120px 才算看清，多块字每块都同（U719）。
-7. 字母 O 与数字 0 必须分清：单独出现的 0 画斜线零；多位数里的 0 不画斜线；画了斜线在缩略图上仍读成别的字（O、8、日）就改用第二字体；只改画法，不改字串（U722；多位数不画斜线是 Fable 12-07 对它的解释）。其余英文词和数字（含多位数）跟封面主字体走，主字体缺字形才用第二字体（行政 12-12 裁定：「SC」在第二字体里读成「5C」）；同一封面上主字体画得一样的两个字符照常出图、记 COVER_GLYPH_AMBIGUOUS，第 9 步复审单独看这几个字符；缩略图判官不看封面字、逐字抄写，代码拿抄本对封面字（12-12，213850「纱」被读成「约」：先拿到原文的读者都照着念）：笑点块里抄成别的字的英文字母或数字同样处理、不换字体，汉字不论量法判不判撞都换第二字体再读一遍；其余小字行在 180px 上只有约 7px，抄错只记录不算。所有候选都被代码否决、由看图兜底挑的那张，缩略图读不对就停片（213850 就是从这里出去的）。
+7. O 与 0 须分清：单独 0 画斜线（仍混换第二字体），多位数不画，只改画法（U722；Fable 12-07）；英文数字跟主字体、缺字才换（12-12），撞形记 COVER_GLYPH_AMBIGUOUS 交复审；180px 盲读（`cover_readback.py`）笑点主行零容错，副行 `<4` 字错 1 字或错 `>=2` 字/整行糊掉均 FAIL（`>=4` 字容 1 字微瑕记 `small`）；汉字误读切第二字体重画，仍不清的非块级切 `sans_heavy` 去白描边与 `<0.80` 小字号比免费重画，全不过报 `COVER_TEXT_UNREADABLE` 换构图重试。
 - 另见 70 步（封面构图）本步要求第 1、3 条（字色字号字位轮换、先定构图再写字；U446、U608）
 - 另见 80 步本步要求第 1 条（无转场封面编码并行；U25、U26）
 
@@ -19,12 +19,11 @@
 
 ## 多块字版式
 
-- 一张图可放两三块字（spec 的 `blocks`，技能 `cover_blocks.py`）：每块有自己的颜色和倾斜、紧挨说这句话的人，先取每块都过字号下限（非笑点块 `OTHER_FLOOR` 120px、笑点块 120px）且笑点块最大的排法，其中从上到下按说话先后（块表按字幕时间核对，`cover_blocks.said_order`）的优先，再比画面最大空处小、笑点字大、总字号大，排完把非笑点块放大进余地；没有同样合格的顺序排法才用不按顺序的，都不合格回写字步改短一次，仍不行留现行版式（U701，优先项不设门）；字直接落在画面上，不留放字黑条、不用大遮罩把背景换成波点（requirements §6，U675/U691）。这是新增的一类版式，旧版式先留着，真片验证后另删。
-- 选定封面后，同一张图再试一次块文字（`step6_cover_round.blocks_cover` → `manual_lane/cover_blocks.py`，渲染在媒体主机的 `cover_blocks_run.py`）：写字一次（用途 `cover-blocks`，模型与档位同 `cover-text-fix`），每块写明谁说的、放谁旁边、是不是笑点；每行字须在成品字幕、现行封面字或标题里找得到。放不下（含 `BLOCKS_NONE_QUALIFIED`：没有任何排法让每块过下限且笑点块最大）按「回写字步改短」带原因与容量回写一次（`cover.blocks_writes` 共 2 次调用，第 2 次记在 `cover_blocks.rewrote_for` 与 PROCESS）；仍放不下（最低字号也没有位置）、缩略图不过或像素回放不过，就留现行版式，不停片；块的笑点字小也照出（公开规则看着更小的样张仍选了多块字）。`cover.blocks_enabled` 可关。
-- 复审不改封面字（60-title 第 14 条）：只有第 6 步写字、画多块字；复审的异议把题封退回第 6 步成对重写。封面图、`choose.json` 的 `cover_blocks`、成片包清单的封面字三处同字，`review_reach` 的逐字比对留作守卫。清单的封面字取「现封面图」那张图的块文字（`cover_blocks.shown_cover_lines`），不取早先某张图的记录。
-- 封面的背景裁切要露出主播的脸（12-11，1587650）：竖屏源帧（720×1280）铺满 1920 宽只露一条，默认从顶部切会只剩头顶和耳朵，窗口先按测得的脸摆到能装下整张脸（`cover_side.seat_face`）；脸在画布内不足 85% 的候选不出（`BACKGROUND_HOST_FACE_CUT`），按「放不下就换版式、都放不下就停」处理，不拿无脸的图顶替。
-- 竖屏源帧先摆成 16:9 再进任何版式（12-11，1587650、213850）：版式都在帧的 16:9 窗口里排，竖屏帧最宽的窗口只有帧宽，脸占窗口三分之二，渲染器在脸旁和脸下都找不到文字区。媒体主机工具 `cover_stage.py` 把窄于 16:9 的帧按高度缩进 1920×1080 正中，两侧用同一帧放大后模糊填满；选帧阶段在竖屏帧上量的框按同一份几何（`geometry`，与选帧工具的 1920 视图一致）换到这张舞台上，取帧、重做换帧两处都先过它。16:9 及更宽的帧一个字节不动。窗口、重裁、免费版式和第三档生图都在这张舞台上做；免费版式仍放不下字时，照常按顺序落到那 1 张 AI 图。
-- 脸只有一份定义（技能 `face_zones.py`，requirements §12 ④）：主角的眼睛和鼻子任何版式都不压；先按整张脸不压排，只有不压会让字变小时才压嘴和下巴；嘉宾、背景人物的眼鼻也不压。线式版式、像素回放、复审重渲都读这一份，细则见 [70-cover-layout.md](70-cover-layout.md)。
+- 成对题封、多块上限与署名核对（V4.5/V4.6.2/V4.6.8/V4.6.11，`title_pair.py`）：写手内联产出 `cover_mode`（`giant`/`blocks`）与 1–3 行 `cover_lines`（`polish_of` 继承，`cover_is_subset` 拒标题删字子序列或 `>=80%` 近拷贝）；线式通用单行上限 9 字（随模板与实测字区收紧）。多块版式（`cover_blocks.py`）支持 **2–4 块、单块至多 3 行、单行至多 12 字、总行数至多 5 行**（`lane_publish/cover_rotation.py` 支持 `pack+blocks` 轮换）：各块自有色与倾斜、贴说话人直落画面，无黑条或大遮罩（U675/U691）；取各块过 120px 下限（`OTHER_FLOOR`）且笑点最大的排法，说话先后从上到下（`said_order`）优先，再比空处小、笑点大并放大余地，无序排法仅兜底（U701）。署名除嘉宾真名 `名字：台词` 外，允许 `SC：台词` / `弹幕：台词`（及频道粉丝名），由 `title_pair.cover_chat_quote_problem` 机械回查当场聊天记录（须在主播首句念读前真实发过 `t_s <= cue.start_s`、类型匹配且保留否定词，无前缀续行须属同记录或主播回应，防编造与事后复读弹幕倒灌）。
+- 同图试排多块与 180px 盲读（`step6_cover_round.blocks_cover` → `manual_lane/cover_blocks.py`，远端 `cover_blocks_run.py`）：`giant` 不拆块，`blocks` 按 `verbatim_problem` 原字原序分块；每行须在字幕、封面字或标题中有据，排不下（含 `BLOCKS_NONE_QUALIFIED`）带容量回写一次（`cover.blocks_writes` 共 2 次，记 `rewrote_for`），仍不过留现行版式（`blocks_enabled` 可关）。成图经 `cover_thumb.post_render` → `assets/manual_lane/remote/cover_readback.py` 做 180px 裸眼抄字：笑点主行（`punch_line`）零容错（错 1 字或漏读即 FAIL）；副行 `<4` 字错 1 字即 FAIL、`>=4` 字容 1 字轻微笔画误读（记 `small`）、错 `>=2` 字或糊成别的话（`cost * 2 > len(folded)`）直接 FAIL。汉字误读走 `cover_glyph_redraw.redraw` 切第二字体重画；仍因清晰度 FAIL 的非块级候选走 `cover_glyph_redraw.legibility_redraw` 切思源黑体（`sans_heavy`）并排除白描边与多行 `<0.80` 小字号比样式免费重画再读；全部候选仍读不清报 `COVER_TEXT_UNREADABLE` 换下一构图重试。
+- 复审不改封面字（60-title 第 14 条）：异议把题封退回第 6 步成对重写；封面图、`choose.json` 的 `cover_blocks` 与成片包清单（取现封面图 `cover_blocks.shown_cover_lines`）三处同字，`review_reach` 逐字守卫。
+- 竖屏舞台与露脸裁切（12-11，1587650、213850）：窄于 16:9 的源帧在取帧与换帧时先经 `cover_stage.py` 按高度置入 1920×1080 正中、两侧同帧放大模糊填满，量脸框按同一 `geometry` 映射（`>=16:9` 原字节不动），窗口、重裁、免费版式与 1 张 AI 图均在该舞台上进行；背景裁切按 `cover_side.seat_face` 装下整脸，画布内主播脸不足 85% 以 `BACKGROUND_HOST_FACE_CUT` 拒出。
+- 护脸 `160px` 整脸优先阈值（技能 `face_zones.py` + `cover_blocks.py`，requirements §12 ④）：主角与嘉宾上 `62%`（`EYES_NOSE_FRACTION = 0.62`）眉眼鼻任何版式零像素不可碰；排布先求主角**整张脸 100% 不碰**，只要整脸不碰时笑点字号已达 `>=160px`（`CLEAR_PUNCH_ENOUGH = 160`）就死守整张脸不压嘴；仅当整脸不碰达不到 `160px` 且放开嘴和下巴（`lower_ok`）确实能让字更大时，才允许自然压过嘴部/下巴。细则见 [70-cover-layout.md](70-cover-layout.md)。
 
 ## 非歌切的现行候选工作流
 
@@ -33,7 +32,7 @@
 ## 私有素材准备与单候选验收入口
 
 仅在部署 owner 审查后的安装窗口准备运行资产，不改共享 skill。字体准备与 producer/portable
-消费者共用 cover_private_font.py 的来源合同：官方 HTTPS 下载，或 公开规则明确批准的唯一一份
+消费者共用 cover_private_font.py 的来源合同：官方 HTTPS 下载，或频道主明确批准的唯一一份
 本地文件。批准本地分支不是通用镜像/任意本地字体入口，不伪造官网下载记录；已完成的生产
 安装无需重复执行。以下 create-only 命令仅供有权安装的 owner 在批准窗口使用：
 
@@ -60,14 +59,13 @@ HD/alpha 全部进入候选来源清单与普通 checkpoint 身份。
 
 ## 锐字真言体与像素安全
 
-普通非歌切按 skill render_cover.py 的渐变字、粗白描边、软阴影、3–4°倾斜和双行主次渲染；
-实现为 cover_style.py。字体只留非 repo、非 symlink 的受管私有目录，不随 Git、包或
+普通非歌切按 skill `render_cover.py` 的渐变字、白/深色/双层描边、软阴影、2–4°倾斜及线式或多块主次渲染（实现为 `cover_style.py`）。现行 `render_cover.py`（`select_cover_font`）已按字数、语气与版式在三款 SHA-256 核验超粗字体间自动路由与轮换：`zhenyan`（锐字真言体，受管私有目录绑定，不随公开仓分发）、`rounded_heavy`（`ResourceHanRoundedCN-Heavy.ttf`，SIL OFL 随仓分发）、`sans_heavy`（`SourceHanSansSC-Heavy.otf`，SIL OFL）——大字狠话（`giant` / `giant_soft`）轮换锐字真言体与资源圆体 Heavy（`SC：` 前缀行避开 `zhenyan`），多块对话（`blocks_short` / `blocks_dense`，实字 `>=16` 或 `>=3` 块为密块）优先资源圆体 Heavy 与思源黑体 Heavy，自动跳过 `recent_font_ids`；缺字、斜线零易混或汉字撞形时按 `SECOND_POOL_ORDER`（`sans_heavy → rounded_heavy`，兜底 `ZCOOLKuaiLe-Regular.ttf`）切第二字体。私有锐字真言体只留非 repo、非 symlink 的受管私有目录，不随 Git、包或
 OSS 导出。cover_private_font.py 同时用于普通 producer、portable choice 审计和字形像素重放。
 官方分支保持 OFFICIAL_DOWNLOAD 与真实 reeji.com HTTPS 页面/下载记录；另有唯一批准本地分支：
 USER_APPROVED_LOCAL_FILE，来源 运营方本机的字体文件（路径不随仓分发），
 1433148 bytes，SHA-256 ec8523db8f8373eb49e0fa87da5fd12c4d0d0896f2072a220c578c0e778d10da，
 实际 ZhenyanGB / Regular / face 0。来源诚实记录 https://github.com/wordshub/free-font、
-公开规则明确批准及 download_url=null；不能借该分支接入未知字体或伪造官方 URL。
+频道主明确批准及 download_url=null；不能借该分支接入未知字体或伪造官方 URL。
 scripts/prepare_cover_font.py 的 --approved-local-file 只读这个固定来源并核验精确字节，
 不接受调用者任意指定文件；输出 create-only 私有副本和 binding。该工具不修改服务或系统字体。
 默认受管 binding 为 /opt/bilive/private/title-cover/fonts/cover-font.json，可由部署 owner 用
@@ -76,7 +74,7 @@ LIDOUSHA_COVER_FONT_BINDING 显式指定另一个非 repo 私有目录；本地�
 LIDOUSHA_COVER_FONT_SHA256；来源、字节数、hash、family/style/face、缺字和最终像素逐门验证。
 缺少有效私有绑定不能转用系统回退字体或包内自选路径。取得字体不等于已安装生产。
 
-最终画布1920×1080，文字全部实际像素（含描边、阴影）横向260–1660，梗字至少120px。
+最终画布1920×1080，线式版式文字全部实际像素（含描边、阴影）横向260–1660（多块版式横向安全区96–1824并避开四角界面区），梗字及各文字块至少120px。
 manual lane 的 `cover_pixel_audit.py` 对每个候选重画字形、描边和阴影到原背景，核对最终 RGB 并保存文字蒙版；超界、裁断或像素不符就拒绝该候选。它是候选生成时的检查，不替代下述可移植包的独立审计。
 独立审计从部署方字体绑定解析实际文件，重放 render spec、glyph mask、背景与最终 RGB；
 不能只相信 bbox、字号或“已用锐字”字段。明确冻结的旧封面返修和歌切继续按原字体/布局合同重放，
@@ -84,8 +82,7 @@ manual lane 的 `cover_pixel_audit.py` 对每个候选重画字形、描边和�
 
 历史 lidousha-cover-punch-semantic-review.v2 未声明新 shape_contract 时，公共消费者按冻结的
 2–12 canonical 字且不超过9全角字宽、禁冒号合同重验，不重签旧回执。新生成写入
-shape_contract=lidousha-title-cover-punch-shape.v1；skill.candidates 及其候选/route 标识始终强制
-1–9字符、禁逗号的新门，即使回执来自旧 D、未带该字段也不能放宽。未知合同、schema、来源/
+shape_contract=lidousha-title-cover-punch-shape.v1；skill.candidates 线式版式保持单行 1–9 字符、禁句内逗号的新门（成对内联支持 1–3 行及 `blocks` 2–4 块、单行至多 12 字、总计至多 5 行），即使回执来自旧 D、未带该字段也不能放宽。未知合同、schema、来源/
 文字/hash/重试谱系漂移继续拒绝；此兼容分派不替代原语义、route 或最终像素审计。
 
 
@@ -140,6 +137,8 @@ journal。未接此 callback 的旧 caller 保留原外层 lease。孤立 genera
 
 ## 当前路由优先级
 
+> **历史第一代（gen1）与兼容重放契约归档**：以下各节仅约束旧 schema 历史包重放与兼容审计（背景总览见 [../history/gen1-legacy-contracts.md](../history/gen1-legacy-contracts.md)）；现行生产统一走上方 manual_lane V4.6.11 成对题封与多块候选工作流。
+
 局部返修说明，导演 CPA 与
 实际生图请求都须消费同一说明，并在生成记录保存内容及 SHA。它只纠正可选画面细节，
 不能覆盖已验故事、当场身份或频道画风；仅将意见写在旁边的报告里不算执行。
@@ -176,7 +175,7 @@ VTuber 互动、虚拟表演或 3D 动作仍可按实际语境描述，但游戏
 
 - 普通非歌切 auto 走上方分阶段候选。游戏保留真实内容与主播；人物到齐、来源和不补造他人继续验收。
 - 旧 screenshot_direct/polish schema 的返修按原故事与真实素材尺寸重放：`source-led` 保留完整源帧，用当前字体实测紧凑标题带，合成前比较布局可保留的源图大小；横向素材放进侧栏明显缩小时回退 footer。poster、overlay 与最终 art_direction 消费同一个布局/文字区。中央 4:3 源画面完整、不被文字覆盖，背景只延展源色调，不强制卡片或图形皮肤。指定的历史样式与关系型整帧 compositor 可忠实重放。卡片、配色轮换不算构图多样性。截图直出必须记 `image_generation_used=false`、`image_gen_model=none`，不得伪造生图回执；实际轻修/重绘才记录真实 CPA `images.edit` provenance。路线失败保留证据并修复，不能用未经审阅的随手截帧冒充成品。
-- **游戏场分叉**：游戏场的截图封面不要求主播占画面主体；画面本来就是游戏，只要截图足够有趣，主体就是游戏——本场 `session-game-context.v1` 已 RESOLVED **且**本条选帧探到固定面捕小窗 `camera_window_bbox_frac` 时判为游戏场（两条缺一即按谈话场，fail-closed，不新建探测器）。游戏场的见证与终检都改问「小窗可见可辨 + 画面本身有事件」，`subject_confident=false` 与累计动作热区超过半屏**不再**构成重绘理由，路线走 camera-window 分支的截图 polish，物化保留**整幅**游戏画面（裁成她的小窗会丢掉 公开规则要的游戏主体）。
+- **游戏场分叉**：游戏场的截图封面不要求主播占画面主体；画面本来就是游戏，只要截图足够有趣，主体就是游戏——本场 `session-game-context.v1` 已 RESOLVED **且**本条选帧探到固定面捕小窗 `camera_window_bbox_frac` 时判为游戏场（两条缺一即按谈话场，fail-closed，不新建探测器）。游戏场的见证与终检都改问「小窗可见可辨 + 画面本身有事件」，`subject_confident=false` 与累计动作热区超过半屏**不再**构成重绘理由，路线走 camera-window 分支的截图 polish，物化保留**整幅**游戏画面（裁成她的小窗会丢掉频道主要的游戏主体）。
 - 形象铁律：以当场直播形象为原型，只改动作/表情/Q版；禁加饰品服装；多人场景主体锁定李豆沙；表情永不吐舌头。
  HOST_ONLY 重绘使用当前 source-composition 见证的主播 bbox 原比例像素作为生图参考，
  不把小窗扩成 16:9 后混入旁边角色；参考裁片绑定原帧、bbox、见证回执和输出 hash。
@@ -198,7 +197,7 @@ VTuber 互动、虚拟表演或 3D 动作仍可按实际语境描述，但游戏
 - **源图眼罩是身份特征，不是缺脸**：当 hash-bound source reference 明确显示角色原本以眼罩遮住一眼时，眼罩属于 intentional occlusion。source-composition、screenshot-polish 最终像素脸部门与 final-host identity 门不得仅因被眼罩覆盖的眼睛不可见就写 `FACE_INCOMPLETE`，也不得要求重绘揭开或凭空补出隐藏眼睛。仍必须确认可见眼、眼罩本体、嘴、下巴与脸部轮廓完整在画面内，且没有被画面边缘、卡片、已渲染标题或新增物件遮挡。Q版或其他重绘必须保留 source-visible 眼罩、当场服装层次、发型和发饰；历史 FAIL 回执保持不可变，规则修复后只以绑定新最终像素的新回执重新裁决。
 - 同场创新按故事表达判断：`cover_diversity_slot` 仅给缺省布局/强调色建议，模型的有效选择可覆盖；六背景家族仅留显式历史样式重放，不再默认轮换，背景不撞色不等于多样性已完成。截图的有效 layout/title_style 不依赖 AI visual_brief；`art_direction.visual_brief` 在需要生成图像时选择镜头尺度、叙事次序、主次关系和质感，并由实际生图 prompt 消费；需要原型对照时，明确同一人的时间分格与真正多人联动的区别。真实人物、服装、故事事实与无伪字约束继续有效。
 - 显式旧 schema 返修的版式按原合同选 left-split/right-split/banner/footer；短梗字先用受信字体算实际字号，够 120px 就保留所选区，装不下才在生图前换宽区，叠字时不偷换构图。歌切保留 song-clean。`title_style=clean` 使用 committed 字体链中的 SmileySans 优先、不额外旋转的奶油字与已知细描边；默认 outline 仍可用。两者都由同一 render spec/glyph mask/逐像素重放验证。双行副句保持八成字号，避免反差的后半句在缩略图里消失。
-- 所有 talk 封面（含自动标题、公开规则手定标题与 same-BV 冻结投稿标题）
+- 旧 v2 合同的 talk 封面（含自动标题、频道主手定标题与 same-BV 冻结投稿标题）
  采用 每行1–9字、共1–2行的原话/质问/反差梗字，配能说明事件的图像；历史高播放样本不构成大脸、配色或CTR最优的因果证据；
  投稿标题 authority 只冻结投稿字段，不授权把完整长标题塞进封面。只有另立且绑定
  exact `cover_text` 的 `lidousha-full-text-cover-contract.v1`
@@ -298,7 +297,7 @@ VTuber 互动、虚拟表演或 3D 动作仍可按实际语境描述，但游戏
  `PENDING_COVER`；整句上封面只走显式 full-text contract。
  包审计须要求 final rendered lines 与 CPA `final_punch` 逐行完全一致，并重新校验
  StoryContract/cover_text hashes 与该回执。
-- 所有 talk 最终封面都必须通过同一缩略图文字门：物理行数只能是 1–2 行，每行最多
+- 旧 v2 合同的 talk 最终封面都必须通过同一缩略图文字门：物理行数只能是 1–2 行，每行最多
  9 个全角字宽。producer 成图出口、最终包收口和独立 package auditor 都执行该门；
  `reviewer_manual_override`、`cover_punch_allowed=false` 或空 punch review 均不是豁免。
  只有上文独立显式的 exact-text full-text-cover contract 可豁免全文版式；该 contract

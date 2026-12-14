@@ -2,11 +2,11 @@
 
 ## 本步要求
 
-执行者先读本节：一条一行，括号里是编号，公开规则原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。
+执行者先读本节：一条一行，括号里是编号，频道主原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。
 
 1. 质量第一：所有疑点解决才发；仅「真听不清、但语境完全吻合」的小错可发（B2、GOAL-03、SUB-18）。
 2. 事务管理与发布分开（GOAL-12）。
-3. 过了终审、题封质检、包审计就发，不等 公开规则。
+3. 过了终审、题封质检、包审计就发，不等频道主。
 4. 不比发布时机（下播后自动切，U474）。
 5. 修已发布视频：编辑同一稿件，不新传；不分 P，只留一个 P。
 6. 小修复逐个上线，不积压。
@@ -134,7 +134,7 @@ plan/run/verify-live 拒绝，`manual_lane` 的 revise、redo、run、retitle、
 既有列表在包审计中免新策略拦截，已公开稿元数据编辑传入去空白后与线上一致的既有标签时不重验，
 改动标签或首发清单违反策略时附原因拒绝。
 
-## 最终产品的自主运行目标（公开规则）
+## 最终产品的自主运行目标（频道主）
 
 日常生产由流水线自身从正常入口启动、调度、调用既有 CPA、执行内容与工程检查、
 消费结果、按真实故障及 provider backoff 恢复、持久队列接续，并在完整质量和发布准入
@@ -158,7 +158,7 @@ Talk 局部重试不会吞掉未受阻的 Song lane。数量目标不降低任�
 未知提交、baseline 和完整质量门继续有效；目标本身不授权跳过这些边界。
 
 成片通过字幕终审、题封联合质检、包审计及现行发布准入后，按长期授权默认直接发布，
-无需再等 公开规则逐片确认。无人值守发布暂停开关为仓库根 `PUBLISH_PAUSED`（公开导出默认保留）与 `<AUTOSLICE_BASE>/PUBLISH_PAUSED`（如 `/opt/bilive/autoslice/PUBLISH_PAUSED`；新频道默认建好，人工确认后再移除）。
+无需再等频道主逐片确认。无人值守发布暂停开关为仓库根 `PUBLISH_PAUSED`（公开导出默认保留）与 `<AUTOSLICE_BASE>/PUBLISH_PAUSED`（如 `/opt/bilive/autoslice/PUBLISH_PAUSED`；新频道默认建好，人工确认后再移除）。
 暂停在选片前和实际动作前重查，不强杀已提交的上传；
 既有 UNKNOWN 隔离与后续公开核验规则不变。
 manual lane 自动轮的暂停只拦无人放行的首发；人已看过并放行后若在等平台，自动轮按放行时的上传清单续投，
@@ -172,7 +172,7 @@ manual lane 自动轮的暂停只拦无人放行的首发；人已看过并放�
 源时间。上传查重门只拦「基本是同一条视频」（频道的要求）：
 引用同一段录像的不同视频不算重复。源窗口重叠按同一 `source_sha256` 对两侧各自取并集后，重叠总时长须
 同时不低于本次上传源窗口并集总时长和该条历史上传源窗口并集总时长的 80%（双向，含等号；任一侧无窗口或总时长为 0 则不据此匹配）才判同一内容。
-80% 是行政对「同一条视频」的判据，不是 公开规则给的数字。重渲染、重编码、换候选 id 重切、首尾各多几秒仍是同一条；
+80% 是行政对「同一条视频」的判据，不是频道主给的数字。重渲染、重编码、换候选 id 重切、首尾各多几秒仍是同一条；
 合集、加长版、截短版、多题汇总即使用到已发切片的大部分画面也是不同作品，不被 hold。
 精确身份（视频/record SHA、package locator、候选别名、同日 lineage）匹配不受此阈值影响。
 
@@ -180,7 +180,7 @@ manual lane 自动轮的暂停只拦无人放行的首发；人已看过并放�
 
 ## 机械验收与真实人工复核的分流（2026-09-14）
 
-公开规则最新要求：已验证的机械烧录流程及本次输入/输出检查正确时，不必每片再完整读/看一遍。
+频道主最新要求：已验证的机械烧录流程及本次输入/输出检查正确时，不必每片再完整读/看一遍。
 正常交付不额外增加全片人工或模型观看；流程/字体/布局变化与具体异常只做影响范围复核。
 本段替代历史“每片完整观看”的普遍前置，不抹掉既有内容失败、原件缺口或真实发布权限。
 
@@ -216,14 +216,14 @@ receipt/input/result 和 predecessor 链，才能与不可变 first-publication 
 ## 快车道授权与串行发布边界
 
 对 Claude line 947 穷举批次，候选点名错误修复完成即使用本页既有 package、manifest、
-audit、授权和公开验收门进入上传；不新增 公开规则二次看片/复审。按 公开规则
+audit、授权和公开验收门进入上传；不新增频道主二次看片/复审。按频道主
 [最新就绪优先指令](../reviews/2026-09-08-ready-first-publication.md)，已通过全部发布门的候选
 先进入串行上传队列；较早候选未就绪不能卡住后面的合格片。就绪集合内优先时效性，其余
 按原批次顺序选取；问题候选留在独立修复队列。candidate-private prepare/package/QC 可并行；transcription/AGY 之后仅 bounded per-cue
 short calls 彼此并行，待字幕、媒体和标题输入冻结后 burn 与 cover 可并行；commit lease、formal state+journal、same-BV apply、upload mutation 与 queue
 advancement 必须串行。mutation 完成后 public/Creator/section 三个 read-only probes 可并行，
 但 joint acceptance 是屏障，三面收敛前不得释放下一候选。workflow 病因修复可并行推进，但
-不能改写 artifact release critical path 或重新引入 公开规则review node。`review_ready` 不是
+不能改写 artifact release critical path 或重新引入人工复审节点。`review_ready` 不是
 publication 状态。
 
 ## 增量 receipt 与发布隔离
@@ -241,7 +241,7 @@ snapshot/manifest，CLI 参数只是显式声明，不是独立信任来源。`R
 `HISTORICAL_EVIDENCE` 只能保留为不可变 parent，不能成为 current 发布产物。时间优先级只适用于
 同一角色、同一 lineage。诊断样本默认保留，待无引用扫描、独立封存和清理授权完成后才可删除。
 
-因此，旧修复即使内容上符合 公开规则要求，也必须先被重新绑定为同一 canonical package 的
+因此，旧修复即使内容上符合频道主要求，也必须先被重新绑定为同一 canonical package 的
 `RELEASE_CANDIDATE`，通过本页所有现有门禁；较晚的流水线诊断输出不得取代它，也不得被误传。
 
 部署树中的 `assets/lidousha/publication_registry.v1.json` 由
@@ -319,8 +319,8 @@ authority manifest 缺失、漂移、损坏或含 symlink 时，对账必须在�
   缺失、整体错位、锚点不足和哈希漂移均拒绝。已冻结、正在平台审核中的旧修复事务继续按
   既有 resume 合同校验原字节；仅换封面且已有 scope 证明视频未变的事务不重新调用 ASR。
 
-- 每条都需 公开规则明确授权；manifest 存授权原话，工具不能替他创造授权。
-- publication registry 的人工搁置不靠删历史解除：公开规则明确放行后改为 `released_for_upload`，
+- 每条都需频道主明确授权；manifest 存授权原话，工具不能替他创造授权。
+- publication registry 的人工搁置不靠删历史解除：频道主明确放行后改为 `released_for_upload`，
  保留放行日期/原话与剩余准入门；它只解除 `hold_pending_review`，不等于 audit 通过，也不触发上传。
 - 新投稿只接受 `authorized-upload-manifest.v3`。它必须绑定同 stem 的最终视频、封面、
  record、SRT、review manifest、冻结标题、最终 tags、StoryContract 与当前 package audit。
@@ -375,7 +375,7 @@ authority manifest 缺失、漂移、损坏或含 symlink 时，对账必须在�
  `unrelated_or_misleading_elements=[]`、`pass=true`。任一不确定、AGY 代答、无关/误导元素、
  主体不突出、破碎钩子或三行以上叠字都 BLOCK，先重做封面/标题。
 2. 在上述 receipt 和审片字节冻结后运行 `make-manifest --title-cover-qc ...`，只引用 package 内
- 最终文件与 公开规则授权原话。普通新 BV 缺 receipt 直接拒绝；exact same-BV repair 继续走下文
+ 最终文件与频道主授权原话。普通新 BV 缺 receipt 直接拒绝；exact same-BV repair 继续走下文
  `--final-human-review` carrier，按前述机械/真实人工 schema 分流。
 3. 先运行 `verify`；它必须重算全部 hashes、current audit、联合质检语义与政策绑定。
 4. `upload` 只从 manifest 取路径/标题/元数据，不另手输参数。ledger 硬拒同 artifact
@@ -390,7 +390,7 @@ authority manifest 缺失、漂移、损坏或含 symlink 时，对账必须在�
 
 连续 10 场直播的人工复看都没有要改的，就可以撤掉人工复看、直接自动上传（要求 §4）。仍逐条看过才传，`PUBLISH_PAUSED` 不动。
 传前改过、发布后谁查出要改的，各记一行进频道资产 `review_findings.jsonl`，每行落成检查。`review_streak.py` 按直播日算连续无改场次（有账或有同 BV 修订即不干净），第 10 步写进
-`review_streak.json` 和 note，`status`、`review-streak` 可读；到 10 场报 公开规则，他点头才撤。
+`review_streak.json` 和 note，`status`、`review-streak` 可读；到 10 场报频道主，他点头才撤。
 
 ## 已发稿修复：只改同一个 BV
 
@@ -463,7 +463,7 @@ dry plan；本地有代码/测试不等于 production 可用，也不等于线�
  observations。不得把人工全片观看作为每片默认
  前置，也不得给未观看的人工 receipt 补签；
 4. `make-manifest --final-human-review ...` 同时冻结 package/audit/receipt、publication
- authority 和 公开规则的修复授权原话；缺 receipt 的 recovery manifest 直接拒绝；
+ authority 和频道主的修复授权原话；缺 receipt 的 recovery manifest 直接拒绝；
  `make-manifest` 是新投稿与同 BV 修复共用的无副作用冻结入口，已登记 BVID 的 publication
  authority 在这里必须保留并允许生成 manifest；“已发布不得新建 BV”的 registry gate 只在
  普通 `upload` 副作用入口硬拒。否则会在 `repair-plan` 读取 authority 之前把唯一合法修复

@@ -232,7 +232,7 @@ def test_a_highlight_heard_as_hers_is_hers_only_when_the_model_also_reads_her_as
 
 
 def test_a_seat_that_turns_on_the_story_is_labelled_three_times_and_takes_what_two_say(monkeypatch):
-    """11-23 20:11 (公开规则chose its title): in one replay of fifteen the label said 「其他完整的事」, the collab lost its
+    """11-23 20:11 (the channel owner chose its title): in one replay of fifteen the label said 「其他完整的事」, the collab lost its
  points and the clip was not made. A recording with a candidate whose collab counts only on some stories is asked
  `votes` times; the story and the role are the middle of the answers (with three: what two say)."""
     stories = iter([("person", "party"), ("other", "party"), ("person", "participant")])

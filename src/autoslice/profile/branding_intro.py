@@ -20,6 +20,10 @@ CHANNEL_PROFILE = load_channel_profile(REPO_ROOT)
 BRANDING_INTRO_SCHEMA = f"{CHANNEL_PROFILE.profile_id}-branding-intro.v1"
 
 
+
+
+
+
 BRANDING_INTRO_SCHEMA_V2 = f"{CHANNEL_PROFILE.profile_id}-branding-intro.v2"
 
 

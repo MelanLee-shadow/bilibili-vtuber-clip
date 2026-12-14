@@ -21,9 +21,17 @@ from pathlib import Path
 
 
 def ocr_python():
+    override = os.environ.get("AUTOSLICE_OCR_PYTHON")
+    if override is not None:
+        return override
     # remote_python supplies the channel's runtime base. Standalone runs use the sibling of venv-main.
     base = Path(os.environ.get("AUTOSLICE_BASE") or Path(sys.prefix).parent)
-    return os.environ.get("AUTOSLICE_OCR_PYTHON", str(base / "venv-ocr/bin/python"))
+    dedicated = base / "venv-ocr/bin/python"
+    if dedicated.is_file() and os.access(dedicated, os.X_OK):
+        return str(dedicated)
+    if (Path(sys.prefix) / "models" / "PP-OCRv6_det_tiny.onnx").is_file():
+        return sys.executable
+    return str(dedicated)
 
 
 def rect(value):

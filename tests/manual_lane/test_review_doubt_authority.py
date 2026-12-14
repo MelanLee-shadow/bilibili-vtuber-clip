@@ -643,7 +643,7 @@ def test_returned_exhausted_failure_is_preserved_and_not_restarted(tmp_path, mon
     ctx.adapters.cpa = failed_adapter
     first = run_clip(ctx, steps)
     assert first.stopped_at == 9 and first.reason == 'CPA_CALL_FAILED'
-    assert failed_adapter.calls == ['review-held', 'review-held--fallback']     # 41 §换模型兜底: both routes ran out
+    assert failed_adapter.calls == ['review-held']     # Sol defaults to no cross-model fallback (cpa.fallback_model == "")
     event = next(c for c in ctx.state.data['review']['cpa'] if c['call_id'] == 'review-held')
     assert event['rc'] == 1 and event['attempts'] == 4 and event['reason'] == 'CPA_ANSWER_INCOMPLETE'
     never = CaptureCpa([])

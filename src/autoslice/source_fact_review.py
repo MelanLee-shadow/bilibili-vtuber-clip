@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 
+import hashlib
+import json
+
+
 # Existing read-only editorial research is projected into normal staging/tag
 # receipts as method provenance. These references identify the already
 # consumed source material; production must not read the report tree as a
@@ -40,3 +44,14 @@ EDITORIAL_RESEARCH_METHOD_PROVENANCE: tuple[dict[str, str], ...] = (
 )
 
 
+def _finalize_receipt(receipt: dict[str, object]) -> dict[str, object]:
+    encoded = json.dumps(
+        receipt,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return {
+        **receipt,
+        "receipt_sha256": "sha256:" + hashlib.sha256(encoded).hexdigest(),
+    }

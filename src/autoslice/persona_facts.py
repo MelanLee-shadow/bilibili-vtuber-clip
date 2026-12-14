@@ -386,6 +386,25 @@ def claim_fingerprint(claim: FactClaim) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def screen_proposals(
+    proposals: Sequence[ProposedFact],
+    *,
+    ledger: PersonaFactLedger,
+    sealed: SealedFinalSubtitle,
+) -> tuple[ScreenOutcome, ...]:
+    """Deterministic screen; can propose, append evidence or screen out, never accept."""
+
+    from .persona_fact_extraction import screen
+    return screen(proposals, ledger=ledger, sealed=sealed).outcomes
+
+
+def observations_from_corrections(sealed: SealedFinalSubtitle) -> tuple[DirectionalSurfaceObservation, ...]:
+    """Turn correction records into interval-scoped observations for owner review."""
+
+    from .persona_fact_extraction import observations_from_corrections as observations
+    return observations(sealed)
+
+
 def append_screened(
     ledger: PersonaFactLedger,
     proposals: Sequence[ProposedFact],

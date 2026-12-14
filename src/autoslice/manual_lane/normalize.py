@@ -185,13 +185,19 @@ def _cn_int(text: str) -> int | None:
     if all(ch in _CN_DIGIT for ch in text) and len(text) > 1:      # 二零二六: digit by digit
         return int("".join(str(_CN_DIGIT[ch]) for ch in text))
     total, section, digit = 0, 0, None
-    for ch in text:
+    for index, ch in enumerate(text):
         if ch in _CN_DIGIT:
             digit = _CN_DIGIT[ch]
         elif ch in "十百千":
-            section += (1 if digit is None else digit) * {"十": 10, "百": 100, "千": 1000}[ch]
+            if digit is None:
+                if ch != "十" or index != 0:
+                    return None
+                digit = 1
+            section += digit * {"十": 10, "百": 100, "千": 1000}[ch]
             digit = None
         elif ch == "万":
+            if section == 0 and digit is None:
+                return None
             total += (section + (digit or 0)) * 10000
             section, digit = 0, None
     return total + section + (digit or 0)
@@ -540,7 +546,7 @@ def join_lone_chars(cues: Sequence[TrackCue], *, one_speaker: bool = False
  release check rejects as a lone character joins the neighbouring cue of the same speaker that touches it (gap at
  most release_contiguous_gap_s; the nearer side, the next one on a tie, as the repo's producer does). Never across
  a silence and never into another speaker's line; nothing is added. A lone character that no such neighbour can
- take is not subtitled (公开规则11-02, U138: 「对」「那」能分就分出来，不能分出来可以不进入字幕，不计入打分; an exception for
+ take is not subtitled (频道主, U138: 「对」「那」能分就分出来，不能分出来可以不进入字幕，不计入打分; an exception for
  isolated single characters only, decided by the release check itself, never widened to other cues). Two cues are
  the same speaker when both carry the same `speaker` label, or when the caller says the session has one speaker
  (`one_speaker`); unlabelled cues of a linked session are left for the step that labels them (step 4), so nothing

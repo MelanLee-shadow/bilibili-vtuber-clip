@@ -170,11 +170,7 @@ def test_the_playbook_finish_gives_the_same_answer(tmp_path, table, monkeypatch,
 ENTRY = "step3_subtitles"
 DOCS = ("40-subtitle-text.md", "41-semantic-repair.md", "42-subtitle-regression-tests.md", "44-models.md", "45-entity-settle.md")
 # Modules the docs name that step 3 does not reach, each with why.  A module that becomes reachable (or goes) must leave this list.
-DORMANT = {
-    "noun_settle": "名词定案：12-10 e3f5535f8 起第 3 步不再调用，45 步「退场说明」；写法统一由 name_consistency 接管，近音门已在 name_sound（本文件上半）",
-    "noun_recheck": "第 4 步后复核名词，只被 noun_review 引用，随 noun_settle 退场；待行政决定删除",
-    "noun_review": "第 9 步复核新写的名词，没有调用方（review_owner 只带 noun_questions）；待行政决定删除或接回",
-}
+DORMANT: dict[str, str] = {}
 
 
 def _runtime_uses(path: Path, modules: set[str]) -> set[str]:

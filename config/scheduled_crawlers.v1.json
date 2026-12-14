@@ -1,0 +1,132 @@
+{
+  "schema_version": "scheduled-crawler-jobs.v1",
+  "comment": "Read-only public crawlers. {base} is the configured autoslice runtime directory.",
+  "crawlers": [
+    {
+      "id": "streamer-registry",
+      "script": "crawl_streamer_registry.py",
+      "cron": "7 6 * * 0",
+      "free_cron_var": "streamer_registry_cron",
+      "needs_cpa_env": false,
+      "lock": "{base}/streamer-registry.lock",
+      "log": "{base}/logs/streamer-registry.log",
+      "args": [
+        "--cache-dir",
+        "{base}/cache/streamer-registry-crawler",
+        "--write",
+        "{base}/state/streamer_registry.json"
+      ],
+      "description": "Official streamer roster (VirtuaReal / PSPLive) -> state/streamer_registry.json; weekly."
+    },
+    {
+      "id": "psplive-roster",
+      "script": "crawl_psplive_roster.py",
+      "cron": "12 6 * * 0",
+      "free_cron_var": "psplive_roster_cron",
+      "needs_cpa_env": false,
+      "lock": "{base}/psplive-roster.lock",
+      "log": "{base}/logs/psplive-roster.log",
+      "args": [
+        "--cache-dir",
+        "{base}/cache/psplive-roster-crawler",
+        "--write",
+        "{base}/state/psplive_roster.json"
+      ],
+      "description": "Legacy PSPLive roster snapshot -> state/psplive_roster.json; weekly."
+    },
+    {
+      "id": "timely-terms",
+      "script": "crawl_timely_terms.py",
+      "cron": "17 6 * * *",
+      "free_cron_var": "timely_terms_cron",
+      "needs_cpa_env": false,
+      "lock": "{base}/timely-terms.lock",
+      "log": "{base}/logs/timely-terms.log",
+      "args": [
+        "--cache-dir",
+        "{base}/cache/timely-term-crawler",
+        "--write",
+        "{base}/state/timely_terms.json"
+      ],
+      "description": "News / timely term candidates -> state/timely_terms.json; daily."
+    },
+    {
+      "id": "community-names",
+      "script": "crawl_community_names.py",
+      "cron": "27 6 * * *",
+      "free_cron_var": "community_names_cron",
+      "needs_cpa_env": true,
+      "lock": "{base}/community-names.lock",
+      "log": "{base}/logs/community-names.log",
+      "args": [
+        "--registry",
+        "{base}/state/streamer_registry.json",
+        "--cache-dir",
+        "{base}/cache/community-name-crawler",
+        "--state",
+        "{base}/state/community_name_state.json",
+        "--write",
+        "{base}/state/community_names.json"
+      ],
+      "description": "Community nicknames / fan names / memes for registry members -> state/community_names.json; daily; reads streamer_registry.json and calls CPA."
+    },
+    {
+      "id": "topic-entity",
+      "script": "crawl_topic_entity_graph.py",
+      "cron": "37 6 * * *",
+      "free_cron_var": "topic_entity_cron",
+      "needs_cpa_env": false,
+      "lock": "{base}/topic-entity.lock",
+      "log": "{base}/logs/topic-entity.log",
+      "args": [
+        "--timely-terms",
+        "{base}/state/timely_terms.json",
+        "--cache-dir",
+        "{base}/cache/topic-entity-crawler",
+        "--write",
+        "{base}/state/topic_entity_graph.json"
+      ],
+      "description": "Topic entity graph built from timely terms -> state/topic_entity_graph.json; daily; reads timely_terms.json."
+    },
+    {
+      "id": "streamer-dynamics",
+      "script": "crawl_streamer_dynamics.py",
+      "cron": "47 6 * * *",
+      "free_cron_var": "streamer_dynamics_cron",
+      "needs_cpa_env": false,
+      "lock": "{base}/streamer-dynamics.lock",
+      "log": "{base}/logs/streamer-dynamics.log",
+      "args": [
+        "--cache-dir",
+        "{base}/cache/streamer-dynamics-crawler",
+        "--write",
+        "{base}/state/streamer_dynamics.json"
+      ],
+      "description": "Channel owner's recent Bilibili dynamics -> state/streamer_dynamics.json; daily."
+    },
+    {
+      "id": "news-events",
+      "script": "crawl_news_events.py",
+      "cron": "57 6 * * *",
+      "free_cron_var": null,
+      "needs_cpa_env": true,
+      "lock": "{base}/news-events.lock",
+      "log": "{base}/logs/news-events.log",
+      "args": [
+        "--registry",
+        "{base}/state/streamer_registry.json",
+        "--dynamics",
+        "{base}/state/streamer_dynamics.json",
+        "--write-root",
+        "{base}/state/news_event_graph",
+        "--community-names",
+        "{base}/state/community_names.json",
+        "--community-state",
+        "{base}/state/community_name_state.json"
+      ],
+      "description": "Circle news (events, projects, alliances, collaborations) found through the Search Router and judged by CPA -> candidate entity graph at state/news_event_graph/knowledge/ (format: knowledge_graph.py) + crawl_report.json; daily; reads streamer_registry.json, streamer_dynamics.json and the community-name crawler's names (folded in, deduped against the graph, with their earliest video and a looked-up origin in state/community_name_origins.json) and calls CPA."
+    }
+  ],
+  "free_other_jobs": {},
+  "unit_prefix": "autoslice-crawl-"
+}

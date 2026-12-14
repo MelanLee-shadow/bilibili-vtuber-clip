@@ -8,6 +8,10 @@ the already-large public CLI while preserving its adapters and policy gates.
 from __future__ import annotations
 
 
+class UploadRecoveryError(RuntimeError):
+    """An explicit-BVID recovery cannot prove the original upload binding."""
+
+
 def _complete_response_payload(payload: str) -> bool:
     """An inner closing brace or unterminated string cannot complete a frame."""
     stack = []

@@ -16,7 +16,7 @@ import unicodedata
 
 from src.autoslice.profile.channel_envelope import ENVELOPE_OPENER, parse_talk_title
 
-from . import channel, writing_canon
+from . import channel, normalize, writing_canon
 
 if TYPE_CHECKING:
     from .runner import Ctx
@@ -156,7 +156,10 @@ def cover_chat_quote_problem(
             c_txt = str(cue["text"])
             for r in chat_rows:
                 if id(r) not in aligned_ids and r.get("type") not in {"gift", "guard"}:
-                    if float(str(r.get("t_s") or 0.0)) <= c_start and read_aloud_copy.reading(c_txt, str(r.get("text") or "")):
+                    from ..text.chat_read_aloud_match import in_chat_time_window, is_screen_clock
+                    causal = (in_chat_time_window(r, c_start, float(str(cue["end_s"])), lookback_s=1e9)
+                              if is_screen_clock(r) else float(str(r.get("t_s") or 0.0)) <= c_start)
+                    if causal and read_aloud_copy.reading(c_txt, str(r.get("text") or "")):
                         aligned_ids.add(id(r))
                         eligible_rows.append(r)
         own_cues_text = " ".join(

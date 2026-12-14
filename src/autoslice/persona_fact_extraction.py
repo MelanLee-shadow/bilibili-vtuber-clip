@@ -481,7 +481,7 @@ def render_summary(receipt: pf.ExtractionReceipt, sealed: pf.SealedFinalSubtitle
             if e.speaker_basis == "UNIFORM_HOST_SINGLE_SPEAKER_SESSION":
                 lines.extend(["说话人未经声纹证实。", ""])
         if outcome.outcome == "CONFLICT_PROPOSED":
-            lines.extend([f"CONFLICT：与 {outcome.target_fact_id} 极性相反，请 公开规则裁定。", ""])
+            lines.extend([f"CONFLICT：与 {outcome.target_fact_id} 极性相反，请频道主裁定。", ""])
     for owner in receipt.owner_proposals:
         observation = owner.observation
         if observation:

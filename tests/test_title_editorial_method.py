@@ -245,9 +245,9 @@ def _quality_answer(whose, banned):
 
 
 @pytest.mark.parametrize("channel,landing", [("lidousha", ("host", "to_host", "material", "event_action")),
-                                              ("sumi", ("host", "to_host", "material")),
-                                              ("huali", ("host", "to_host", "material")),
-                                              ("sumire", ("host", "to_host", "material"))])
+                                              ("sumi", ("host", "to_host", "material", "event_action")),
+                                              ("huali", ("host", "to_host", "material", "event_action")),
+                                              ("sumire", ("host", "to_host", "material", "event_action"))])
 def test_each_channels_writing_judge_lets_only_its_own_section_four_endings_close_a_title(monkeypatch, channel, landing):
     """Review the other channels and the public template carried lidousha's writing judge (kmx, endings
     only hers or said to her), though their own section 四 also ends a title on a fan's line, a question or a verdict
@@ -277,7 +277,9 @@ def test_the_template_channels_carry_the_public_templates_writing_judge():
     source = REPO / "docs/oss" / rel
     public = (source if source.is_file() else REPO / rel).read_bytes()
     assert "kmx" not in public.decode() and "李豆沙" not in public.decode()
-    assert title_authority.quality_shape(public.decode()).landing == ("host", "to_host", "material")
+    shape = title_authority.quality_shape(public.decode())
+    assert shape.landing == ("host", "to_host", "material", "event_action")
+    assert shape.pair
     for channel in ("sumi", "huali", "sumire"):
         if (REPO / "profiles" / channel).is_dir():
             assert (REPO / "assets" / channel / "title_method/references/quality-judge-prompt.md").read_bytes() == public
@@ -325,3 +327,85 @@ def test_optional_pair_rules_section_extracted_when_present_and_omitted_when_abs
     m_with = title_editorial_method.extract_title_editorial_method(skill)
     assert m_with.pair_rules == "- 唯一真值哨兵：PAIR_SSOT_SENTINEL_46"
     assert title_editorial_method.projection_data(m_with)["pair_rules"] == "- 唯一真值哨兵：PAIR_SSOT_SENTINEL_46"
+
+
+def _assert_matches_lidousha_ssot(candidate: dict, authority: dict, *, label: str) -> None:
+    import re
+    from src.autoslice.manual_lane import title_authority
+
+    auth_shape = title_authority.quality_shape(authority["quality_template"])
+    cand_shape = title_authority.quality_shape(candidate["quality_template"])
+    assert cand_shape.landing == auth_shape.landing, label
+    assert cand_shape.pair == auth_shape.pair is True, label
+    assert cand_shape == auth_shape, label
+
+    cand_q_json = json.loads([ln for ln in candidate["quality_template"].splitlines() if ln.startswith('{"named"')][-1])
+    auth_q_json = json.loads([ln for ln in authority["quality_template"].splitlines() if ln.startswith('{"named"')][-1])
+    assert cand_q_json == auth_q_json, label
+    assert set(re.findall(r"@@[A-Z0-9_]+@@", candidate["quality_template"])) == set(
+        re.findall(r"@@[A-Z0-9_]+@@", authority["quality_template"])
+    ), label
+
+    cand_j_json = json.loads([ln for ln in candidate["judge_template"].splitlines() if ln.startswith("{")][-1])
+    auth_j_json = json.loads([ln for ln in authority["judge_template"].splitlines() if ln.startswith("{")][-1])
+    assert cand_j_json == auth_j_json, label
+    assert {
+        "title_overall", "title_hit_rule", "title_fail_reasons",
+        "cover_overall", "cover_hit_rule", "cover_fail_reasons",
+    } <= set(cand_j_json), label
+    sample_pass = {
+        k: ("PASS" if k.endswith("_overall") else "none" if k.endswith("_hit_rule") else [])
+        for k in cand_j_json
+    }
+    verdict = title_authority.judge_verdict(sample_pass)
+    assert verdict["overall"] == "PASS" and verdict["hit_rule"] == "none" and verdict["fail_reasons"] == [], label
+    assert verdict["cover"] == {"overall": "PASS", "hit_rule": "none", "fail_reasons": []}, label
+    assert candidate["judge_rules"] == authority["judge_rules"], label
+    assert set(re.findall(r"@@[A-Z0-9_]+@@", candidate["judge_template"])) == set(
+        re.findall(r"@@[A-Z0-9_]+@@", authority["judge_template"])
+    ), label
+
+    # V4.6.11 paired cover-title contract & structural SSOT
+    assert authority.get("pair_rules") and candidate.get("pair_rules") == authority["pair_rules"], label
+    assert "单核换话写足" in candidate["pair_rules"] and "禁封闭指认泄底" in candidate["pair_rules"], label
+    assert "@@PAIR_RULES@@" in candidate["quality_template"], label
+    assert bool(candidate.get("hooks")) == bool(authority.get("hooks")) is True, label
+    norm_h = lambda s: [re.sub(r"（[^）]*）", "", ln.strip()) for ln in s.splitlines() if ln.startswith("#")]
+    assert norm_h(candidate["sections"]) == norm_h(authority["sections"]), label
+    exag_h = lambda s: re.findall(r"^\d+\.\s+\*\*[^*]+\*\*", s, re.M)
+    assert exag_h(candidate.get("exaggeration", "")) == exag_h(authority.get("exaggeration", "")), label
+
+
+def test_public_template_and_subchannels_match_lidousha_title_method_ssot():
+    authority = json.loads((REPO / "assets/lidousha/title_editorial_method.json").read_text(encoding="utf-8"))
+    oss_dir = REPO / "docs/oss/assets/_template/title_method"
+    tmpl_dir = oss_dir if oss_dir.is_dir() else REPO / "assets/_template/title_method"
+    assert "V4.6.11" in (tmpl_dir / "SKILL.md").read_text(encoding="utf-8").splitlines()[0]
+    tmpl_proj = title_editorial_method.projection_data(title_editorial_method.extract_title_editorial_method(tmpl_dir))
+    tmpl_dump = json.dumps(tmpl_proj, ensure_ascii=False)
+    assert "kmx" not in tmpl_dump and "李豆沙" not in tmpl_dump
+    _assert_matches_lidousha_ssot(tmpl_proj, authority, label="_template")
+
+    for channel in ("sumi", "huali", "sumire"):
+        if (REPO / "profiles" / channel).is_dir():
+            deployed = json.loads((REPO / "assets" / channel / "title_editorial_method.json").read_text(encoding="utf-8"))
+            rebuilt = title_editorial_method.projection_data(
+                title_editorial_method.extract_title_editorial_method(REPO / "assets" / channel / "title_method")
+            )
+            assert deployed == rebuilt, channel
+            _assert_matches_lidousha_ssot(deployed, authority, label=channel)
+
+
+def test_ssot_guard_fails_immediately_when_lidousha_advances_ahead_of_template():
+    authority = json.loads((REPO / "assets/lidousha/title_editorial_method.json").read_text(encoding="utf-8"))
+    oss_dir = REPO / "docs/oss/assets/_template/title_method"
+    tmpl_dir = oss_dir if oss_dir.is_dir() else REPO / "assets/_template/title_method"
+    tmpl_proj = title_editorial_method.projection_data(title_editorial_method.extract_title_editorial_method(tmpl_dir))
+
+    for mutated in (
+        {**authority, "pair_rules": authority["pair_rules"] + "\n- 新增成对底线"},
+        {**authority, "judge_template": authority["judge_template"].replace("modality_shifted", "modality_shifted|new_redline")},
+        {**authority, "quality_template": authority["quality_template"].replace("event_action|others", "event_action|new_landing|others")},
+    ):
+        with pytest.raises(AssertionError):
+            _assert_matches_lidousha_ssot(tmpl_proj, mutated, label="_template")

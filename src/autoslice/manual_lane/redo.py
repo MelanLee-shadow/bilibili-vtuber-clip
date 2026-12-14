@@ -124,6 +124,20 @@ def _delete_products(product_paths: Sequence[Path], steps: list[Step], clip_dir:
     return deleted
 
 
+def _archive_subtitle_traces(clip_dir: Path) -> int:
+    """Clear active traces, including failed attempts which registered no products."""
+    archived = 0
+    for path in sorted((clip_dir / "subs").glob("agent-trace*.json")):
+        if not re.fullmatch(r"agent-trace(?:\.[a-z])?\.json", path.name) or not path.is_file() or not _inside(path, clip_dir):
+            continue
+        number = 1
+        while (backup := path.with_name(f"{path.stem}.stale-{number}.json")).exists() or backup.is_symlink():
+            number += 1
+        path.rename(backup)
+        archived += 1
+    return archived
+
+
 def _carry_receipt_involved(clip_dir: Path, *, step6_status: str) -> str:
     """Before `redo` deletes `title/candidates.json`, copy `chosen.involved` into a valid old-format
     `title/accepted.json` that lacks `involved` ONLY when all three hold: step 6 (`title_cover`) is `DONE` in clip
@@ -241,6 +255,7 @@ def invalidate_for_recut(ctx: Ctx) -> tuple[int, list[str], bool]:
         needs_rebuild = compilation.load_manifest(ctx.clip_dir) is not None
 
     recut_steps = closure(resolve_step("cut"))
+    _archive_subtitle_traces(ctx.clip_dir)
     deleted = _delete_products(product_paths, recut_steps, ctx.clip_dir)
     for name in LOCAL_RECUT_DIRS:
         if (p := ctx.clip_dir / name).is_dir():
@@ -358,6 +373,8 @@ def redo_clip(*, task: Path, cid: str, start: str, adapters_for: AdaptersFor,
         deleted, remote_removed, rebuilt = invalidate_for_recut(ctx)
         summary = f"{summary}；主机已清派生目录：{', '.join(remote_removed) if remote_removed else '无'}"
     else:
+        if "subtitles" in keys and (archived := _archive_subtitle_traces(clip_dir)):
+            summary += f"；已归档 {archived} 份字幕尝试轨迹"
         deleted = _delete_products(product_paths, steps, clip_dir)
         if fresh_payload is not None:
             receipt = clip_dir / title_acceptance.RECEIPT

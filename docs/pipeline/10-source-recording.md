@@ -2,7 +2,7 @@
 
 ## 本步要求
 
-执行者先读本节：一条一行，括号里是编号，公开规则原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。
+执行者先读本节：一条一行，括号里是编号，频道主原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。
 
 1. 录制只录李豆沙的直播间；暂停切片也照常录。
 2. 弹幕只取录制下来的弹幕文件；看图时不去问弹幕（U607）。
@@ -243,7 +243,7 @@ apply 新选择逻辑给出的清单，而这份清单没有人看过（2026-12-
  `n100_archive_root` 禁止直接写入的 N100 归档根，`rooms` 房间列表（单房间入口用首项），
  `consumer_mounts` 三个容器挂载点；房间根由根与房间号派生，日期目录、紧凑时间戳及文件名不变。
  `recorders` 定义各录制器的主机、探测方式与 `active`/`paused`（暂停记起始日与
- 公开规则原话依据）；监控只读此处：暂停者不计 DOWN，在用者真探测。
+ 频道主原话依据）；监控只读此处：暂停者不计 DOWN，在用者真探测。
  spool 必须位于本地 ext4/xfs/btrfs；CloudDrive 不可用时继续录制，告警不停录。
 - `ops/recording/recording_topology.py` 是 Python 读取及渲染入口；shell 在仓库中 source
  `ops/recording/recording-health.env`，调用同一模块派生变量，无第二份值。
@@ -544,7 +544,7 @@ create-only sidecar 保留下来；同字节可幂等复用，symlink 或字节�
 - `scripts/clouddrive_upload_fatal_sentinel.sh`（部署为
  `/opt/bilive/autoslice/upload_fatal_sentinel.sh`，*/5 cron）扫描 clouddrive2
  日志中的 Fatal 上传错误，每个新文件在 `reports/ALERT_UPLOAD_FATAL.txt` 记一行；不拷录像，失败只靠搬运器
- 重传（公开规则11-18）；spool 无原件时标 NEEDS HUMAN。
+ 重传（频道主）；spool 无原件时标 NEEDS HUMAN。
 - producer 源缺失语义（`producer_media._absent_source_media_error`）：挂载根
  不可读 → `SOURCE_RECORDING_ROOT_UNAVAILABLE`（基础设施等待，归档可读恢复
  后按 timer 重试）；挂载健康但源文件消失 → `SOURCE_MEDIA_MISSING`（终态

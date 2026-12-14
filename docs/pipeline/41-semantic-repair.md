@@ -4,10 +4,10 @@
 
 ## 本步要求
 
-执行者先读本节：一条一行，括号里是编号，公开规则原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。
+执行者先读本节：一条一行，括号里是编号，频道主原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。
 
 1. 疑点：任一可信来源（识别、听写、历史、往期成片与专名表、弹幕、整片审读、说话人矛盾）给出与现稿不同、可能影响意思且排除不了的读法，就是疑点（U57）。
-2. 能维持现稿的只有 公开规则亲听，或两家以上独立听音来源一致（同厂家算一家；听写用 Hydrogen，U595；难句升级须抵费，U122、U306、U382、U389），其余只能提出疑点（QA-02、U59）。
+2. 能维持现稿的只有频道主亲听，或两家以上独立听音来源一致（同厂家算一家；听写用 Hydrogen，U595；难句升级须抵费，U122、U306、U382、U389），其余只能提出疑点（QA-02、U59）。
 3. 定字交 CPA 按全片上下文取最可能的读法，不默认留现稿（U108）。
 4. 上下文也定不了、且影响意思，才拦（U58）。
 5. 终审逐疑点并行收口，改字后只重审受影响的疑点（H29、QA-13）。
@@ -16,31 +16,31 @@
 8. 有听音证据且读法通顺即定，不另加开强模型做多遍盲听；复审改判同此（U698）。
 9. 推翻已定的读法，须指出它在语境上错在哪；多一家识别结果一致不够（U700）。
 - 另见 README 总则第 9 条（CPA 是代理；U44）
-- 另见 40 步本步要求第 3、4、6、7、14、15、16、17、18 条（念读先查原文、念读逐字照抄、直播互动属语义、的地得语气词不纠、说话人只分两类、说话人定人依据、说话人能力须泛化、公开规则标注为真值、副句与非人声不出字幕；U644、U229、U54、U459、H7）
+- 另见 40 步本步要求第 3、4、6、7、14、15、16、17、18 条（念读先查原文、念读逐字照抄、直播互动属语义、的地得语气词不纠、说话人只分两类、说话人定人依据、说话人能力须泛化、频道主标注为真值、副句与非人声不出字幕；U644、U229、U54、U459、H7）
 - 另见 90 步本步要求第 1 条（疑点全解才发；B2、GOAL-03、SUB-18）
 
 ## 终审字幕之后的人设事实审核
 
 `extract_persona_facts.py` 的终审字幕抽取与确定性筛选只产生提案和批量摘要；纠错记录只产生
 有方向的源区间观察，不产生事实或通用别名。`persona_facts` 是只追加台账：状态改变追加修订，
-旧修订和 suppression 列表必须保留原样前缀。任何进入 ACCEPTED 的决定只认 公开规则的
+旧修订和 suppression 列表必须保留原样前缀。任何进入 ACCEPTED 的决定只认频道主的
 `HumanAuthorityEvidence`（原 thread/message id、时间戳、原始消息 SHA256、完整原话）。
-行政准备摘要、转录原始回复；机器与行政不得代替 公开规则作出接受决定。
+行政准备摘要、转录原始回复；机器与行政不得代替频道主作出接受决定。
 
 普通离线入口为 `scripts/apply_persona_review.py prepare --ledger ... --profile-id ...
 --extraction-receipt ... --output-dir <新目录> --recorded-at <UTC>`，它输出绑定台账和抽取回执
-SHA 的 `batch.json`、保留原提案编号的 `review-summary.md`，不写资产。将该页交 公开规则后，
+SHA 的 `batch.json`、保留原提案编号的 `review-summary.md`，不写资产。将该页交频道主后，
 保留原始回复 UTF-8 字节（含末尾换行）以及与之 SHA/全文严格相符的 authority JSON，运行
 `apply_persona_review.py review --ledger ... --profile-id ... --batch-dir ... --authority ...
 --raw-message ...`；默认只预览，确认转录与原话一致后加 `--apply` 追加写入。
-操作者负责核原始消息确由 公开规则回复本批摘要；JSON 中自报 公开规则不能证明账号身份。
+操作者负责核原始消息确由频道主回复本批摘要；JSON 中自报频道主不能证明账号身份。
 批次、摘要或台账发生变化就重出批次，不将旧回复自动用于新提案。
 
 回复第一行支持 `全收`、`收除第 2、3 条`、`拒 2、3`、`缓 2`。全收只接受可审核项；
 收除的项记 DEFERRED，其余接受；拒默认 `EVIDENCE_ONLY`，未点名项保持提案状态。
 可另起一行 `改写 1：新的一句表述`（仅限被接受项），或
 `rejection_scope 2：CLAIM|CLAIM_UNLESS_HUMAN_EVIDENCE|EVIDENCE_ONLY`（实际填写一个值，
-仅限被拒项）。无效编号、含混语句、缺人工证据、非 公开规则来源的改写行均拒绝；把机器事实改写成“身份/形象”的行同样拒绝。
+仅限被拒项）。无效编号、含混语句、缺人工证据、非频道主来源的改写行均拒绝；把机器事实改写成“身份/形象”的行同样拒绝。
 机器来源事实、人工或迁移来源的身份外形/编辑规则继续由 `persona_facts.py` 的类型和状态机约束。
 
 接受事实不会立即改变标题、封面使用的 `persona.md`。它只由
@@ -49,7 +49,7 @@ SHA 的 `batch.json`、保留原提案编号的 `review-summary.md`，不写资�
 显示代码派生的绑定面、当前/目标 SHA、在途回执和阻塞。实际提升遵循
 [80 的资产写入规则](80-package-delivery.md#资产写入先查绑定面)，不得直接手改投影。
 
-## 字幕可接受判定顺序（公开规则定稿）
+## 字幕可接受判定顺序（频道主定稿）
 
 依据 [PROCEDURE-FINAL](../consultations/2026-10-21-subtitle-acceptability/PROCEDURE-FINAL.md)
 及 SUB-18/19/20/21/22；参数、C 档写法、披露面和无来源专名规则只读
@@ -162,7 +162,7 @@ F2 的无实意声音有唯一定义（语气词/填充词读现行 acceptabilit
 完整答复须验原始绑定后复用，仍由原消费者验证 JSON/schema、内容及放行条件。见 `cpa_request_lifecycle.TextRequest`。
 Idempotency-Key 用于关联同一发送输入的恢复，不能仅凭 header 或日志宣称服务端去重或免重复计费；
 上游未验证的部分仍记可能重复计费。native 音频恢复不继承这项文本额度，原账户与精确许可另行保留。
-按 SUB-20（公开规则V1704，10-21 重申）三次之后理由与预期价值须更强：实际新增区间、
+按 SUB-20（频道主，10-21 重申）三次之后理由与预期价值须更强：实际新增区间、
 来源语境或具体可区分字音及核验；`targeted_relisten.admit_plan` 复验物理目标、实际输入差异、争议字、
 两种支持/排除结果与失败出口。无合格增益且材料已满足穷尽合同，走下述终裁；未知、失败及在途不冒充听过。
 
@@ -351,7 +351,7 @@ Provider 字段依据：[OpenAI Responses](https://developers.openai.com/api/doc
 
 CPA 文字与看图默认为 `gpt-6.2-sol`（频道的要求；探针 `gpt-6-luna`，`gpt-6-astra` 仅显式单次实验，旧 GPT-5 请求前拒绝）。各步保留原 effort（首轮/代词 `low`，裁定/生成 `medium`，复核/判官/复审 `high`）。
 
-主模型走完通道（Antigravity → CPA）仍没答成——**明确额度不足**（码表 `cpa_model_ladder.QUOTA_REFUSAL_CODES`）、空答案、过滤、截断、超时、5xx——就换兜底模型再走一遍，不停工（§8；频道的要求；12-03 1493180）。兜底按 `cpa.fallback_models`、表外 `fallback_model`，只许同价或更便宜（公开规则12-05；例外 44）；档位、输出上限按 `fallback_efforts`、`fallback_min_output_tokens`；账号拒绝连走下级、走尽挂起续跑(44)；余者双路败报 `CPA_FALLBACK_FAILED` 停下。回退记入 `PROCESS.md` 与 `cpa[]`；`title-judge` 与 `review` 允许回退并在 `title/accepted.json`、`REVIEW.md`、FMR `reviewer_id` 留痕，由 `status` 单列抽查。
+主模型走完自身各条通道（Antigravity → CPA）仍没答成时，统一由 `provider_failure_class.configured_fallback_model` 读取 `lane_rules.json` 的 `cpa.fallback_models` 与 `cpa.fallback_model` 决定有无下级模型：现行全线默认 `gpt-6.2-sol` 的 `cpa.fallback_model=""`（绝不切往 `gemini-4-neon`），遇到额度、余额或繁忙直接挂起续跑（见 [44](44-models.md)）；仅显式开启 Gemini 实验开关时才按 `Neon→Hydrogen→Sol` 同档/降价兜底（档位、输出上限按 `fallback_efforts`、`fallback_min_output_tokens`，双路皆败报 `CPA_FALLBACK_FAILED`）。回退记入 `PROCESS.md` 与 `cpa[]`；`title-judge` 与 `review` 允许回退并在 `title/accepted.json`、`REVIEW.md`、FMR `reviewer_id` 留痕，由 `status` 单列抽查。
 
 答案是一个 JSON 对象的调用（第 9 步复审与聚焦复审、标题、封面字等；清单见 `tests/manual_lane/test_json_mode_members.py`）请求带 JSON 模式（`json_object`）；读不成 JSON 的回答不进缓存，同一问题当场再问，至多 `CPA_TEXT_TRIES` 次，问满记 `CPA_CALL_FAILED`，下一轮接着问；键后没写值的回答（`"cues":,`）连续两次即换后备模型，不问满（`cpa_ledger.LEFT_OUT_STREAK`）。
 
@@ -386,17 +386,17 @@ CPA 缓存按完整 prompt、实际作答模型与档位隔离，回退与主模
 
 1. **检测≠裁决≠落地**，三层独立记账。历史教训：检测层可能全部命中而落地层仍全军覆没——事后审计必须能分清是哪层坏了（review-flags 的 `infra_unresolved` 字段就是这个用途）。
 2. **CPA 是一般语义改字的最终裁决权，但保留期望值旁路**。AGY/ASR 是证人；普通文字证据
- 只提候选。允许绕过 CPA 的三类是：公开规则operator truth、纯机械规范化，以及显式
- `expected-value canon`。后者只允许“未登记近音误听面→glossary/roster 登记规范词”且须过
- 拼音门；current/proposed 都是登记词面时触发专名平等守卫，自动退出旁路交 CPA。
+   只提候选。允许绕过 CPA 的三类是：频道主审定真值（operator truth）、纯机械规范化，以及显式
+   `expected-value canon`。后者只允许“未登记近音误听面→glossary/roster 登记规范词”且须过
+   拼音门；current/proposed 都是登记词面时触发专名平等守卫，自动退出旁路交 CPA。
 3. **裁决分层**：
- - **T0 确定性旁路**：公开规则operator truth / 纯机械规范化 / expected-value canon——零模型。
- expected-value 每条保留 provenance、拼音门和 `registered_name_conflict=false` 收据。
- - **T0.5 同音候选**：glossary/roster 高先验且 current 未登记时可进 T0；两个登记词面冲突、
- 其他 provenance 或越过拼音门的候选一律送 CPA。
- - **T1 见证近音**（旧 `witnessed_near_homophone_fix`）：`source_surface`、相似度和 typed
- orthography receipt 只提高候选可信度，不能直接改字；仍由 CPA 结合整片语境与指代选
- CURRENT/PROPOSED。raw glossary prose、同片 ASR recurrence、宽泛 context 只能召回。
+   - **T0 确定性旁路**：频道主审定真值（operator truth）/ 纯机械规范化 / expected-value canon——零模型。
+     expected-value 每条保留 provenance、拼音门和 `registered_name_conflict=false` 收据。
+   - **T0.5 同音候选**：glossary/roster 高先验且 current 未登记时可进 T0；两个登记词面冲突、
+     其他 provenance 或越过拼音门的候选一律送 CPA。
+   - **T1 见证近音**（旧 `witnessed_near_homophone_fix`）：`source_surface`、相似度和 typed
+     orthography receipt 只提高候选可信度，不能直接改字；仍由 CPA 结合整片语境与指代选
+     CURRENT/PROPOSED。raw glossary prose、同片 ASR recurrence、宽泛 context 只能召回。
 
    - 其他局部声学路线的接入/替换必须区分待测候选与已验收默认。BCUT span 重转写、
      MAI 或 Gemini 输出只能按真实来源进入候选闭集；不按模型名先验偏信，不以拼音距离
@@ -406,8 +406,7 @@ CPA 缓存按完整 prompt、实际作答模型与档位隔离，回退与主模
 4. **infra 失败不是裁决**：AGY 额度耗尽导致的 UNCERTAIN 不许偷换成 keep-current；已有完整文字闭集时必须继续交 CPA 纯文字裁决，只有 CPA 本身不可用、或候选本身必须由新的声学事实生成时，才以 `FINAL_REVIEW_ADJUDICATION_INFRA_UNRESOLVED` 拒绝带伤交付，runner 按 provider_transient 有界重试。correction discovery/routing 本身异常时，对 SRT 与 chat audit 必须原子回滚，保存 typed `AUDITOR_UNAVAILABLE` 原因、空 findings 与零 applied；后续 exact-final 空扫描不能洗白，只允许 `final_review_correction_discovery` 有界重试。若 CPA 返回非空 findings 但全部违反 finding schema，同一 discovery 最多追加一次 CPA schema-repair 复审；第二次 prompt 必须携带机器的逐行拒绝原因，要求每个怀疑要么补成有界 `proposed_full_cue`、要么撤回，仍无效才继续 fail closed，禁止把坏响应折叠成 CLEAN。`spoken_unit` 的小范围插入或删除只会产生完整 cue 闭集候选：须通过有界单段 diff、候选无关 AGY 见证、CPA 明确选中 `PROPOSED` 和 typed mutation receipt 才能落盘；整 cue 删除仍只走 `acoustic_drop_cue`。终审 transport 的内部模型链必须能在 caller 的外层 deadline 内完整耗尽：当前终审请求 GPT‑6 Sol，沿既有有界瞬态重试与400秒派发deadline，单次curl最长180秒、外层600秒；不得再配置成内部最坏 27 分钟、外层 5 分钟而必然被中途杀死的假 failover。
  exact-final 的 `carryover_persisted_count` 是允许的单项附加回执，不能掩盖原 provider transient。
  其他共享字段不一致或未知附加字段仍按 contract corruption fail closed。见 `talk_lane._final_review_failure_evidence`。
-5. **生产音频默认 AGY，显式启用的候选盲拼音以 web 为首选；例外必须候选盲、hash-bound 且无裁决权**：CPA 与普通文字模型绝不
- 接收音频。candidate-aware 实体二选一仍只交 AGY；允许直连 Gemini API 的显式专线是：
+5. **生产音频默认 AGY，显式启用的候选盲拼音以 web 为首选；例外必须候选盲、hash-bound 且无裁决权**：纯文字模型调用（如 `/responses` 上的 `gpt-6.2-sol`）绝不接收音频；多模态 Gemini 音频听写则统一经 `agy_cli.py` 优先、`cpa_gemini_client.py` 原生 `generateContent` 内联音频后备（见 [README](README.md) 总则第 8 条）。candidate-aware 实体二选一仍只交 AGY；允许直连 Gemini API 的显式专线是：
  上文外语原声 span、`entity_audio_verifier.py` 的候选盲拼音 witness、exact-final 同一 target-marker
  几何的候选盲全文 transcript、上文普通 CPA 请求的候选盲完整语义块，以及
  [50-song-lane.md](50-song-lane.md) 中 AGY typed failure 后的完整音轨 + canonical LRC 观察。
@@ -419,10 +418,10 @@ CPA 缓存按完整 prompt、实际作答模型与档位隔离，回退与主模
  timeout、无效回执、单次 429/rate-limit 都不得打开该熔断；下一 producer run 重新从 AGY 闭路开始。
  先复用身份完整匹配的 AGY 成功缓存；仍无证据但文字闭集已完整时，
  CPA 必须仅按文字语境继续选边；只有候选生成依赖尚未得到的声学事实时才写
- `provider_transient` 并由 runner 有界重试。CPA 只接收文字闭集、AGY 观察文字（若有）和片级文字
- 语境，保持最终选边权，但绝不直接收音频。
+ `provider_transient` 并由 runner 有界重试。纯文字终裁（`/responses`）只接收文字闭集、AGY/Gemini 听音观察文字（若有）和片级文字
+ 语境，保持最终选边权，绝不直接收音频。
 6. **方言保真**：长沙话方言词（glossary「长沙话方言词保护」节）修复方向 = 方言原字 > 普通话意译 > 保留误听；通用中文纠错「归一到普通话」的默认方向在方言词上是反的。
-7. **漏听 recall**：选片钩子/弹幕/SC 里的词表专名在字幕零出现 → 审片员漏听检查（prompt 规则7）→ 插入提案 → 声学仲裁（插入永远走 T3，不进 T1）。**已知盲区**：专名在片内它处出现过时零出现触发器不响，单句漏听无人怀疑，最终只能走公开规则审定 ledger 钉子兜底。改成逐句怀疑会假阳性爆炸；候选方向是「称呼/接话/突击等强语境句位 + 专名句位模板」的窄触发，进欠账。
+7. **漏听 recall**：选片钩子/弹幕/SC 里的词表专名在字幕零出现 → 审片员漏听检查（prompt 规则7）→ 插入提案 → 声学仲裁（插入永远走 T3，不进 T1）。**已知盲区**：专名在片内它处出现过时零出现触发器不响，单句漏听无人怀疑，最终只能走频道主审定 ledger 钉子兜底。改成逐句怀疑会假阳性爆炸；候选方向是「称呼/接话/突击等强语境句位 + 专名句位模板」的窄触发，进欠账。
 8. **长程呼应属于片级语境**：检测器和审片员必须看到整片 cue 链，显式枚举
  `earlier_claim → later_callback / parody / correction`。后文对前文原句的调侃可用于定位“这里
  在复述哪句话”，但同源 ASR 仍不是独立文字权威；具体词面必须由音频、source truth、
@@ -435,37 +434,37 @@ CPA 缓存按完整 prompt、实际作答模型与档位隔离，回退与主模
  合并进一条 cue、任一 mention 无法唯一归因或父窗口另有未审词面时，必须在 mutation 前阻断。
 
 11. **专名高先验与专名平等同时成立**：profile/glossary/roster 的规范词面可让未登记近音
- 误听走 expected-value canon；profile 显式 `林墨 → 礼墨` 与 glossary 明列的三字以上
- 单目标误听（如 `下斗里 → 沙豆李`）属于此类。两字常用词默认不进入无条件机械表，除非
- profile 对该精确对单独授权。若误听面以后也作为独立规范词面入表，registered-term guard
- 会自动撤销旁路，交 CPA 判断。任何两个已登记专名/作品/
- 梗词（如 kmx/乒乓球、恋青/恋死、梦限大/Mujica）都平等，禁止按频率互相覆盖。该 guard
- 必须同时约束审片 finding 路由和所有 mutable stage 之后的最终机械重写；最终重写遇到
- 双登记冲突时保留原字，写 `registered_name_conflict=true / CPA_REQUIRED` 收据。correction
- pass 必须在 protected-term 披露分支之前识别该收据，并把 CURRENT/PROPOSED 交声学见证和
- CPA 闭集裁决；“受保护”只能禁止机械覆盖，不能阻止 CPA 作出最终选择。
- 候选盲声学证人只约束发音，不能取得同音字正字权威；因此当 correction 明载
- `orthography_authority=BLOCK`、拼音候选打平，且低置信证人的全部音节均 uncertain 时，晚期
- expected-value canon 若确定性地把 CPA `PROPOSED` 精确改回 profile canonical，终稿验证器
- 不要求旧 CPA 词面继续存活。该退位只接受外层 CLEAN/PASS 的 `final-review-audit.v2`，其
- correction pass 可为全量 `APPLIED` 或因无关披露项而 `PARTIAL`，但目标 finding 必须已落字且
- 内层 mutation audit 仍须全量 PASS；同时还须有
- `expected-value-surface-audit.v1` 的单次规则复算、hard→expected 输入 hash 链、最终 SRT 自身
- hash、同一 cue/不可变时窗与终稿 text/speaker 精确词面全部闭合，并写
- `expected-value-canon-entity-supersession.v1`；任一缺失或额外变化均 fail closed。
+    误听走 expected-value canon；profile 显式 `林墨 → 礼墨` 与 glossary 明列的三字以上
+    单目标误听（如 `下斗里 → 沙豆李`）属于此类。两字常用词默认不进入无条件机械表，除非
+    profile 对该精确对单独授权。若误听面以后也作为独立规范词面入表，registered-term guard
+    会自动撤销旁路，交 CPA 判断。任何两个已登记专名/作品/
+    梗词（如 kmx/乒乓球、恋青/恋死、梦限大/Mujica）都平等，禁止按频率互相覆盖。该 guard
+    必须同时约束审片 finding 路由和所有 mutable stage 之后的最终机械重写；最终重写遇到
+    双登记冲突时保留原字，写 `registered_name_conflict=true / CPA_REQUIRED` 收据。correction
+    pass 必须在 protected-term 披露分支之前识别该收据，并把 CURRENT/PROPOSED 交声学见证和
+    CPA 闭集裁决；“受保护”只能禁止机械覆盖，不能阻止 CPA 作出最终选择。
+    候选盲声学证人只约束发音，不能取得同音字正字权威；因此当 correction 明载
+    `orthography_authority=BLOCK`、拼音候选打平，且低置信证人的全部音节均 uncertain 时，晚期
+    expected-value canon 若确定性地把 CPA `PROPOSED` 精确改回 profile canonical，终稿验证器
+    不要求旧 CPA 词面继续存活。该退位只接受外层 CLEAN/PASS 的 `final-review-audit.v2`，其
+    correction pass 可为全量 `APPLIED` 或因无关披露项而 `PARTIAL`，但目标 finding 必须已落字且
+    内层 mutation audit 仍须全量 PASS；同时还须有
+    `expected-value-surface-audit.v1` 的单次规则复算、hard→expected 输入 hash 链、最终 SRT 自身
+    hash、同一 cue/不可变时窗与终稿 text/speaker 精确词面全部闭合，并写
+    `expected-value-canon-entity-supersession.v1`；任一缺失或额外变化均 fail closed。
 12. **晚期 source truth 只接受 operator 直改**：`subtitle_truth_ledger.v1.json` 的
- `source-subtitle-truth-governance.v2` 边界之后，每行必须有
- revision/state/evidence/authority/decision_authority；`VERIFIED_ACTIVE` 只允许
- `decision_authority=REVIEWER_OPERATOR_TRUTH`，否则拒绝加载。CPA/机器/结构化事件结论只能保持
- PROPOSED 候选，不得在 CPA 后面再覆盖字幕；旧错行必须 SUPERSEDED，不能原地改历史。
- 对显式 VERIFIED_ACTIVE / REVIEWER_OPERATOR_TRUTH 的整句 replace_cue，若当前多条字幕完全
- 位于审定区间，不能只因拼接文字“包含”审定句就报已满足。首尾多字须沿已有分句分配修复，
- 不改时间；含无法对应的额外整条字幕时仍拒绝，不自行删句。跨审定边界的邻句、旧未声明
- operator 身份的条目及最终文字验证保持原规则，不将本规则推广为普通 ASR 的自动删词权。
- 候选专属并行字幕/多轨投影不得绕开这条 lane：它可以保留旧 reviewed SRT 作为不可变前像，
- 但必须在 output rows 与输出 SHA 封印前应用 hash-bound operator entity correction。专名正字来自
- 公开规则truth；“同一称呼在短窗里出现几遍”来自独立局部观察。修复只作用于绑定的 source row 和
- 精确 span，不在词表或全局字符串层把所有近音表面替换为该专名。
+    `source-subtitle-truth-governance.v2` 边界之后，每行必须有
+    revision/state/evidence/authority/decision_authority；`VERIFIED_ACTIVE` 只允许
+    `decision_authority=REVIEWER_OPERATOR_TRUTH`，否则拒绝加载。CPA/机器/结构化事件结论只能保持
+    PROPOSED 候选，不得在 CPA 后面再覆盖字幕；旧错行必须 SUPERSEDED，不能原地改历史。
+    对显式 VERIFIED_ACTIVE / REVIEWER_OPERATOR_TRUTH 的整句 replace_cue，若当前多条字幕完全
+    位于审定区间，不能只因拼接文字“包含”审定句就报已满足。首尾多字须沿已有分句分配修复，
+    不改时间；含无法对应的额外整条字幕时仍拒绝，不自行删句。跨审定边界的邻句、旧未声明
+    operator 身份的条目及最终文字验证保持原规则，不将本规则推广为普通 ASR 的自动删词权。
+    候选专属并行字幕/多轨投影不得绕开这条 lane：它可以保留旧 reviewed SRT 作为不可变前像，
+    但必须在 output rows 与输出 SHA 封印前应用 hash-bound operator entity correction。专名正字来自
+    频道主审定真值；“同一称呼在短窗里出现几遍”来自独立局部观察。修复只作用于绑定的 source row 和
+    精确 span，不在词表或全局字符串层把所有近音表面替换为该专名。
 
 ## 两次审查不可合并
 
@@ -485,7 +484,7 @@ CPA 缓存按完整 prompt、实际作答模型与档位隔离，回退与主模
 |---|---|
 | 词表/专名权威 | `term_authority.py`、`assets/lidousha/glossary.txt`（含方言节）、`entity_confusables.json` |
 | 声学证人/裁决 | `entity_audio_verifier.py`、`scripts/gemini_web_subscription.py`（复用已登录 consumer profile，不读写 cookies/storage，直接 CDP+临时 Xvfb 并保证子进程回收）、`acoustic_pinyin.py`、`acoustic_witness_protocol.py`；调用与权威见上文。 |
-| 源真值 ledger | `subtitle_truth_ledger.v1.json`（公开规则审定钉子，唯一不受 provider 故障影响的通道；已审定完整口播必须用 `replace_cue`，不能假设 ASR 仍保留待替换误词；整 cue 静音幻听用严格包含语义的 `drop_cue`，跨界即冲突停用；官方回放等替代源只能用 ledger 内显式 alias，且候选 piece 必须同时精确绑定替代源 SHA-256 与审定时间轴偏移，文件名相似不继承真值） |
+| 源真值 ledger | `subtitle_truth_ledger.v1.json`（频道主审定钉子，唯一不受 provider 故障影响的通道；已审定完整口播必须用 `replace_cue`，不能假设 ASR 仍保留待替换误词；整 cue 静音幻听用严格包含语义的 `drop_cue`，跨界即冲突停用；官方回放等替代源只能用 ledger 内显式 alias，且候选 piece 必须同时精确绑定替代源 SHA-256 与审定时间轴偏移，文件名相似不继承真值） |
 | 梗词铁律 | `surface_canon.py`（直女→侄女等 hard canon） |
 
 普通 word-choice CPA 会收到 `surface_canon.py` 的 profile-driven hard-meme 语义约束；

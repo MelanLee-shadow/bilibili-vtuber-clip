@@ -42,6 +42,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
+from ..text.chat_read_aloud_match import in_chat_time_window
 from .evidence_attach import DANMAKU_BEFORE_S
 from .name_match import raw_pinyin, sound_key
 from .recorder_events import event_lookback_s
@@ -271,8 +272,8 @@ def _in_window(row: Mapping[str, object], start: float, end: float) -> bool:
     kind = row.get("type")
     if kind in {"gift", "guard"} or _STICKER.fullmatch(str(row["text"]).strip()):
         return False
-    t = float(str(row["t_s"]))
-    return start - (event_lookback_s(str(kind)) if kind else DANMAKU_BEFORE_S) <= t <= end
+    lookback = event_lookback_s(str(kind)) if kind else DANMAKU_BEFORE_S
+    return in_chat_time_window(row, start, end, lookback_s=lookback)
 
 
 def _part_text(text: str) -> str:

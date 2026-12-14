@@ -98,7 +98,7 @@ def test_group_capability_cascade_reads_as_service_not_rejected():
  free 直打 CPA 实测：单次失败率 ~15–17%，与 payload 大小无关
  （0B 失败而 2000B 成功，非单调）、与模型无关（sol 5/6、gpt-5.5 5/6、
  gpt-5.4 6/6）。归成 ``rejected`` 会让上层把一次抽签失败误读成"请求本身写
- 错了"而停止重试。根治是 公开规则裁定 #8 的 oracle 侧分组修复。
+ 错了"而停止重试。根治是频道主裁定 #8 的 oracle 侧分组修复。
  """
 
     cascade = (

@@ -852,7 +852,7 @@ def suggest_for_slice(
 ) -> dict:
     """suppress_tags/add_tags: 人工裁定通道 {tag: 理由}。
 
- 用于成品字幕尚未修复、但 公开规则已裁定事实的场合(例: 03 全片"安晚"=
+ 用于成品字幕尚未修复、但频道主已裁定事实的场合(例: 03 全片"安晚"=
  大N老师误听且安晚未出场 → suppress 安晚awa + add 南町)。裁定记录进
  输出; 字幕修复换源后应去掉裁定重算。
  """
@@ -1044,7 +1044,7 @@ def generate_upload_tags(
 
 def render_markdown(results: list[dict]) -> str:
     lines = [
-        '# 切片 tag 建议 — 公开规则口径',
+        '# 切片 tag 建议 — 频道主口径',
         "",
         f"- 基础位({len(BASE_TAGS)} 个): `{','.join(BASE_TAGS)}`",
         "- 专名层=确定性规则(glossary/roster, 只出可搜索正主名), 内容层=CPA LLM(贴内容×通用可搜); 专名绝不由 LLM 产出。",

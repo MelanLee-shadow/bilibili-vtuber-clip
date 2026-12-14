@@ -1120,11 +1120,11 @@ def check(package: Package, api: PublicBilibili, *, max_videos: int = 20,
                             if audio_asr is None:
                                 raise
                             cues, receipt = audio_asr.transcribe(api, bvid, cid)
-                            if receipt.get('status') == 'UNFINISHED':
+                            part.update(audio_receipt=receipt, transcript_source='free_audio_asr')
+                            unfinished = receipt.get('status') == 'UNFINISHED'
+                            if unfinished and package.subtitle_stage == 'final':
                                 raise _AudioUnfinished(bvid, cid, number_of_part, str(receipt.get('reason')))
-                            part['audio_receipt'] = receipt
-                            part['transcript_source'] = 'free_audio_asr'
-                            if not cues:
+                            if unfinished or not cues:
                                 raise CrawlError(str(receipt.get('reason', 'AUDIO_ASR_EMPTY')))
                         progress.keep_part(f'{bvid}:{cid}', {
                             'cues': cast(list[Json], [asdict(cue) for cue in cues]),

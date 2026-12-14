@@ -1,14 +1,7 @@
-"""Step 4, a single-participant clip with other voices (the streamer watching a video or an animation): the picture
-evidence.  Nothing here decides who speaks; it reads frames with the cover step's CPA vision client and computes the
-facts the CPA speaker review is given (lane_rules other_voices, assets/manual_lane/remote/read_screen_subtitles.py).
+"""Read screen evidence for step 4 using the clip's cut.mp4 on OCI3.
 
-Two readings of the same kind, both on OCI3 against the clip's own cut.mp4:
-  screen  a few frames spread over the clip: is a video someone else made playing at all?  (the signal that sends the
-          clip to the other-voices route; a clip that shows none keeps uniform host)
-  cue     frames inside each final cue: the video's own burned-in subtitle at that moment, which the review compares
-          with the cue's recognised text.
-
-Split out of step4_speaker.py; stage_impl re-exports the names.
+The screen pass detects external video playback or a synchronized lyric panel. The cue pass samples each
+final cue for its visible subtitles or lyrics, which the speaker review compares with the recognized words.
 """
 
 from __future__ import annotations
@@ -66,6 +59,7 @@ class FrameReading(TypedDict):
     ocr_language: NotRequired[str]
     subtitle_layout: NotRequired[str]
     subtitle_regions: NotRequired[list[SubtitleRegion]]
+    synced_lyrics: NotRequired[bool]
     verified_subtitle_absence: NotRequired[bool]
     reason: NotRequired[str]
     source: NotRequired[str]
@@ -91,9 +85,10 @@ class Readings:
 
 @dataclass
 class VideoEvidence:
-    """The picture evidence of one clip with other voices: the screen pass and the per-cue pass."""
+    """The screen pass and per-cue pass for a clip with other voices."""
     screen: Readings
     cue: Readings
+    screen_only: bool = False
 
 
 def screen_requests(cues: Sequence[SrtCue]) -> list[FrameRequest]:
@@ -119,7 +114,7 @@ def cue_requests(cues: Sequence[SrtCue]) -> list[FrameRequest]:
 
 
 def video_playing(frames: Sequence[FrameReading]) -> bool:
-    """The screen pass saw a video someone else made playing in at least `screen_min_hits` readable frames."""
+    """External playback or synchronized lyrics appeared in at least `screen_min_hits` readable frames."""
     hits = sum(1 for f in frames if f["ok"] and f.get("video_playing"))
     return hits >= int(rules("other_voices")["screen_min_hits"])
 
@@ -148,7 +143,8 @@ def _request(ctx: Ctx, mode: str, requests: Sequence[FrameRequest], question: st
         request["mode"] = mode
     if mode == "cue":
         fields = ("id", "t", "ok", "video_playing", "video_box", "video_subtitle", "subtitle_language",
-                  "has_burned_subtitles", "signature", "luma", "ocr_language", "subtitle_layout", "subtitle_regions")
+                  "has_burned_subtitles", "signature", "luma", "ocr_language", "subtitle_layout", "subtitle_regions",
+                  "synced_lyrics")
         request["screen_frames"] = [cast(FrameReading, {k: v for k, v in f.items() if k in fields})
                                     for f in screen_frames]
         final = ctx.clip_dir / "subs/final.srt"
@@ -334,35 +330,44 @@ def coverage(cue_text: str, subtitle: str) -> float:
 
 
 def own_subtitles(frames: Sequence[FrameReading]) -> bool:
-    """The watched video carries its own subtitles: of the frames that show it, at least `own_subtitles_share` show one."""
+    """Confirmed lyrics or enough visible subtitles establish that the playback is captioned."""
     showing = [f for f in frames if f["ok"] and f.get("video_playing")]
-    with_text = sum(1 for f in showing if str(f.get("video_subtitle") or "").strip())
-    return bool(showing) and with_text / len(showing) >= float(rules("other_voices")["own_subtitles_share"])
+    with_text = [f for f in showing if str(f.get("video_subtitle") or "").strip()]
+    return any(f.get("synced_lyrics") for f in with_text) or (
+        bool(showing) and len(with_text) / len(showing) >= float(rules("other_voices")["own_subtitles_share"]))
+
+
+def _subtitle_parts(frame: FrameReading) -> list[str]:
+    if frame.get("synced_lyrics") and (regions := frame.get("subtitle_regions")):
+        return [region["text"].strip() for region in regions]
+    return str(frame.get("video_subtitle") or "").split()
 
 
 def _spoken_lines(frames: Sequence[FrameReading]) -> list[tuple[float, list[str]]]:
-    """(time, lines) of what each frame shows of the watched video's own subtitle, as spoken lines (letters only): without
-    the pieces the reader marked as captions (a leading *) and without a piece that stays on the screen through the
-    video (a title or a name plate: in `static_text_share` of the frames or more), which is not a line anybody says."""
+    """The visible spoken lines and the times they were sampled."""
     showing = [f for f in frames if f["ok"] and f.get("video_playing")]
-    pieces = [str(f.get("video_subtitle") or "").split() for f in showing]
-    return [(float(frame["t"]), lines) for frame, lines in zip(showing, _nonstatic_lines(pieces), strict=True)]
+    pieces = [_subtitle_parts(f) for f in showing]
+    lyrics = {i for i, f in enumerate(showing) if f.get("synced_lyrics")}
+    return [(float(frame["t"]), lines) for frame, lines in zip(showing, _nonstatic_lines(pieces, lyrics), strict=True)]
 
 
-def _nonstatic_lines(pieces: Sequence[list[str]]) -> list[list[str]]:
-    pieces = [[x for x in row if not x.startswith("*")] for row in pieces]
+def _nonstatic_lines(pieces: Sequence[list[str]], lyrics: set[int]) -> list[list[str]]:
+    """Discard annotations and repeated title/nameplate text. Located lyrics can hold for several samples."""
     seen: dict[str, int] = {}
-    for row in pieces:
-        for piece in set(row):
-            seen[piece] = seen.get(piece, 0) + 1
-    most = float(rules("other_voices")["static_text_share"]) * len(pieces)
-    return [[text_overlap.letters(x) for x in row
-             if (seen[x] < most or len(pieces) < 4) and text_overlap.letters(x)] for row in pieces]
+    for i, row in enumerate(pieces):
+        if i not in lyrics:
+            for piece in set(row):
+                seen[piece] = seen.get(piece, 0) + 1
+    sampled = len(pieces) - len(lyrics)
+    most = float(rules("other_voices")["static_text_share"]) * sampled
+    return [[text_overlap.letters(x) for x in row if not x.startswith("*") and
+             (i in lyrics or seen[x] < most or sampled < 4) and text_overlap.letters(x)]
+            for i, row in enumerate(pieces)]
 
 
 def confirmed_dialogue(frames: Sequence[FrameReading]) -> dict[int, list[tuple[float, list[str]]]]:
     """Frame-local OCR in a confirmed lane, or separately located dialogue from the vision reader."""
-    bound, pieces = [], []
+    bound, pieces, lyrics = [], [], set()
     for frame in frames:
         if not frame["ok"] or not frame.get("video_playing") or frame.get("has_burned_subtitles") is False:
             continue
@@ -370,7 +375,7 @@ def confirmed_dialogue(frames: Sequence[FrameReading]) -> dict[int, list[tuple[f
         if not cue_frame:
             continue
         if frame.get("source") == "local_ocr":
-            lines = str(frame.get("video_subtitle") or "").split()
+            lines = _subtitle_parts(frame)
         elif frame.get("source") == "vision":
             displayed = str(frame.get("video_subtitle") or "").split()
             spoken = text_overlap.letters(" ".join(part for part in displayed if not part.startswith("*")))
@@ -379,10 +384,12 @@ def confirmed_dialogue(frames: Sequence[FrameReading]) -> dict[int, list[tuple[f
                      and (words := text_overlap.letters(text)) and words in spoken and words not in labels]
         else:
             continue
+        if frame.get("synced_lyrics"):
+            lyrics.add(len(pieces))
         bound.append((int(cue_frame[1]), frame["t"]))
         pieces.append(lines)
     out: dict[int, list[tuple[float, list[str]]]] = {}
-    for (cue_id, t), lines in zip(bound, _nonstatic_lines(pieces), strict=True):
+    for (cue_id, t), lines in zip(bound, _nonstatic_lines(pieces, lyrics), strict=True):
         if lines:
             out.setdefault(cue_id, []).append((t, lines))
     return out
@@ -668,6 +675,8 @@ def frame_line(f: FrameReading) -> str:
     if verified_no_caption(f):
         return f"{f['t']:.1f}s 被看视频画面，已确认此帧没有可见对白字幕"
     sub, lang = str(f.get("video_subtitle") or ""), str(f.get("subtitle_language") or "")
+    if f.get("synced_lyrics"):
+        return f"{f['t']:.1f}s 同步歌词栏，字幕（{lang}）「{sub}」"
     return f"{f['t']:.1f}s 被看视频画面，" + (f"字幕（{lang}）「{sub}」" if sub else "没有读到字幕")
 
 

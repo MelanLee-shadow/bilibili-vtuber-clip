@@ -164,3 +164,25 @@ def test_a_kept_unheard_receipt_hands_the_window_over_without_a_tool_failure(tmp
                                             [{'status': 'PENDING', 'model': HYDROGEN, 'tried': tried * 2}])
     assert problem == '' and result['usage'] == WITNESS_USAGE and 'raw_response' not in result
     assert result['other_recognisers'] and agent.trace['audio_not_consumed'] == {'AGC0001': 2}
+
+
+def test_late_http_200_receipt_keeps_usage_and_pending_queue_entry(tmp_path):
+    events, charges = [], []
+    receipt = {'status': 'RESPONDED', 'http_status': 200, 'usage': HEARD_USAGE,
+               'text_sha256': hashlib.sha256(LINES.encode()).hexdigest()}
+
+    def get(remote, local):
+        if not remote.endswith('.receipt.json'):
+            raise FileNotFoundError(remote)
+        local.write_text(json.dumps(receipt))
+
+    agent = SimpleNamespace(trace={}, event=lambda kind, **kw: events.append({'event': kind, **kw}),
+                            usage_known=bool, charge=lambda usage: charges.append(usage) or '',
+                            other_recognisers=lambda _w: [], ctx=SimpleNamespace(remote_dir='/r', clip_dir=tmp_path,
+                            adapters=SimpleNamespace(remote=SimpleNamespace(get=get))))
+    win = {'win': 'W001', 'audio': [0.0, 8.0]}
+    result, problem = playbook_listen.heard(agent, win, LEVEL, '38m', [{'status': 'PENDING', 'model': HYDROGEN}])
+    assert problem == '' and 'raw_response' not in result
+    _, owed = playbook_listen.record(agent, 'binding', 0, win, '38m', result)
+    assert owed == '' and charges == [HEARD_USAGE]
+    assert playbook_listen.pending_windows(events) == [(win, '38m', 'binding', 0)]

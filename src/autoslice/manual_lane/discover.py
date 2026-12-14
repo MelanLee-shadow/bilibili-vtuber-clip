@@ -59,7 +59,7 @@ from . import (
     terminal,
 )
 from .adapters import Adapters, Remote
-from .clip_init import clip_from_entry, create_clip_state, selection_entry
+from .clip_init import clip_from_entry, create_clip_state, entry_source_name, selection_entry
 from .config import SessionBlock, SessionConfig, load_session_config
 from .discover_media import (
     NO_SPEECH,
@@ -335,12 +335,13 @@ def _build_joined(task: Path, session: SessionConfig, adapters: Adapters, entry:
     source_dirs = {str(PurePosixPath(m["source"]["path"]).parent) for m in members}
     if len(source_dirs) != 1:
         raise DiscoverError("TOPIC_RECORDINGS_APART", f"{cid}: the members' recordings are in {sorted(source_dirs)}; one directory is joined")
-    names = list(dict.fromkeys(str(m["source"]["name"]) for m in members))
-    recordings = [compilation.RecordingInput(name=f"{name}.flv", bcut_srt=Path(next(
-        m["source"]["directory"] for m in members if m["source"]["name"] == name)) / "bcut.srt") for name in names]
+    member_names = [entry_source_name(member) for member in members]
+    names = list(dict.fromkeys(member_names))
+    recordings = [compilation.RecordingInput(name=name, bcut_srt=Path(members[member_names.index(name)]["source"]["directory"]) / "bcut.srt")
+                  for name in names]
     decided = {"compilation": True, "reason": str(entry.get("topic_why", "")), "hook": str(entry["topic_theme"]),
-               "segments": [{"segment": names.index(str(m["source"]["name"])) + 1, "start_cue": int(m["cue_ids"][0]),
-                             "end_cue": int(m["cue_ids"][-1]), "why": str(m.get("hook", ""))} for m in members]}
+               "segments": [{"segment": names.index(name) + 1, "start_cue": int(m["cue_ids"][0]), "end_cue": int(m["cue_ids"][-1]),
+                             "why": str(m.get("hook", ""))} for name, m in zip(member_names, members, strict=True)]}
     remote_root = layout().session_root(session.recording_date)
     result = compilation.compile_session(task=task, cid=cid, theme=str(entry["topic_theme"]), session=session,
                                          recordings=recordings, source_dir=source_dirs.pop(), remote_root=remote_root,
@@ -351,10 +352,9 @@ def _build_joined(task: Path, session: SessionConfig, adapters: Adapters, entry:
     # the joined clip's own entry carries what the members were chosen for: the key moments on the joined clock
     doc = json.loads(selection.read_text(encoding="utf-8"))
     moments: dict[tuple[int, str], dict[str, Any]] = {}
-    for member in members:        # members sharing a stretch were cut as one piece (their union): the piece holding the member
+    for name, member in zip(member_names, members, strict=True):        # overlapping members can share a piece
         first = int(member["cue_ids"][0])
-        piece = next(p for p in manifest["pieces"] if p["recording"] == f"{member['source']['name']}.flv"
-                     and p["start_cue"] <= first <= p["end_cue"])
+        piece = next(p for p in manifest["pieces"] if p["recording"] == name and p["start_cue"] <= first <= p["end_cue"])
         for peak in member.get("peaks") or []:      # a moment two members both named is one moment, said once
             at = max(0, piece["compiled_start_ms"] + int(peak["at_ms"]) - piece["source_start_ms"])
             seen = moments.setdefault((at, str(peak.get("quote") or "")), dict(peak, at_ms=at))

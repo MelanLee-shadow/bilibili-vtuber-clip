@@ -17,8 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "ops" / "recording" / "oci3_lane_spool_copy.sh"
 DAY = "2026-11-18"
 
-gnu = shutil.which("rsync") and b"GNU" in subprocess.run(["find", "--version"], capture_output=True).stdout
-pytestmark = pytest.mark.skipif(not gnu, reason="needs GNU find/stat/df and rsync (the media host)")
+pytestmark = pytest.mark.skipif(not shutil.which("rsync"), reason="the spool handover requires rsync")
 
 
 def _file(path: Path, minutes_ago: float, data: bytes = b"x" * 64) -> None:
@@ -100,6 +99,19 @@ def test_a_video_copied_on_the_spool_file_system_is_reported_as_the_fallback(tmp
     _, lane, out = _run_out(tmp_path)
     assert (lane / "a.flv").read_bytes() == (day / "a.flv").read_bytes()
     assert "LANE_SPOOL_COPY_FALLBACK day=" + DAY + " videos=1 same_device=1" in out
+
+
+def test_posix_df_defers_copy_that_would_consume_the_reserve(tmp_path, monkeypatch):
+    day = _spool_day(tmp_path)
+    _file(day / "a.flv", 120)
+    shim = tmp_path / "df"
+    shim.write_text("#!/bin/sh\n[ \"$1\" = -Pk ] || exit 1\n"
+                    "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/test 5 4 1 80%% /\\n'\n")
+    shim.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    _, lane, out = _run_out(tmp_path)
+    assert "LANE_SPOOL_COPY_DEFERRED day=" + DAY in out
+    assert (lane / ".copy_pending").exists() and not (lane / "a.flv").exists()
 
 
 def test_chat_only_copies_are_not_a_video_fallback(tmp_path):

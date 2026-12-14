@@ -15,6 +15,29 @@ class AnchorCandidate:
 
 
 @dataclass(frozen=True)
+class TalkCue:
+    cue_id: str
+    start_ms: int
+    end_ms: int
+    text: str
+    starts_topic: bool = False
+    ends_topic: bool = False
+    has_payoff: bool = False
+    open_loop_delta: int = 0
+
+
+@dataclass(frozen=True)
+class BoundaryPolicy:
+    # Short complete talk clips are allowed below this; this is a publish warning,
+    # not a mechanical padding target.
+    min_publish_ms: int = 20_000
+    soft_max_ms: int = 180_000
+    hard_max_ms: int = 300_000
+    start_publish_score: float = 0.92
+    end_publish_score: float = 0.95
+
+
+@dataclass(frozen=True)
 class BoundaryResolution:
     candidate_id: str
     action: DecisionAction

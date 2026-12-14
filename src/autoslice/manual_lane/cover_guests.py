@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
 from src.autoslice.profile.channel_envelope import parse_talk_title
 
-from . import text_overlap
+from . import channel, text_overlap
 from .config import unknown_participant
 from .layout import REPO_ROOT, layout
 

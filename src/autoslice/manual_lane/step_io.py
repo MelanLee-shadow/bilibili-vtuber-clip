@@ -135,20 +135,13 @@ def _cpa_settings_of(purpose: str | None) -> tuple[str, str, int | None, str]:
 
 
 def fallback_model_of(primary_model: str) -> str:
-    """The model a call `primary_model` did not answer moves to (lane_rules `cpa.fallback_models[primary]`, else
-    `cpa.fallback_model`), or "" when there is none other than the primary itself.  A primary listed with "" has no
-    fallback.  Never a dearer model (维护者), but Sol for Neon and, for Hydrogen's non-listening uses, Sol:
-    listening never asks this (it keeps Hydrogen and goes 待听)."""
+    """The model a call `primary_model` did not answer moves to (`provider_failure_class.configured_fallback_model`
+    over `lane_rules` `cpa`), or "" when none is configured.  Listening never asks this (it keeps Hydrogen and goes 待听)."""
     try:
         cpa_sec = rules("cpa")
     except KeyError:
         return ""
-    per = cpa_sec.get("fallback_models")
-    if isinstance(per, Mapping) and primary_model in per:
-        fb = str(per[primary_model] or "").strip()
-    else:
-        fb = str(cpa_sec.get("fallback_model") or "").strip()
-    return "" if fb == primary_model else fb
+    return pfc.configured_fallback_model(primary_model, cpa_sec)
 
 
 def _cpa_fallback_of(primary_model: str, primary_effort: str) -> tuple[str, str, int | None] | None:

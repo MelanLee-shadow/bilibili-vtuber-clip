@@ -31,6 +31,7 @@ from src.autoslice.timely_term_crawler import (
 
 
 SNAPSHOT_SCHEMA = "vtuber-slice.streamer-dynamics.v1"
+RECEIPT_SCHEMA = "session-theme-hints.v1"
 OCCURRENCE_POLICY = "THEME_HINT_NOT_CUE_OCCURRENCE_OR_MUTATION_AUTHORITY"
 ROOM_INFO_ENDPOINT = "https://api.live.bilibili.com/room/v1/Room/get_info"
 OPUS_FEED_ENDPOINT = "https://api.bilibili.com/x/polymer/web-dynamic/v1/opus/feed/space"
@@ -50,6 +51,7 @@ MAX_TEXT_CHARS = 500
 SNAPSHOT_TTL = dt.timedelta(hours=48)
 
 _STATUSES = frozenset({"fresh"})
+_HINT_STATUSES = frozenset({"HINTS", "NO_HINTS"})
 _INSTRUCTION_RX = re.compile(r"(?i)ignore |system prompt")
 _ROOM_ID_RX = re.compile(r"^[0-9]{1,32}$")
 _DYNAMIC_ID_RX = re.compile(r"^[0-9]{1,32}$")
@@ -284,3 +286,42 @@ def build_snapshot(
     return validate_dynamics_snapshot(snapshot), skipped
 
 
+def validate_session_theme_hints(payload: object) -> dict[str, Any]:
+    if not isinstance(payload, Mapping) or payload.get("schema_version") != RECEIPT_SCHEMA:
+        raise StreamerDynamicsError("unsupported session theme hints schema")
+    if payload.get("occurrence_policy") != OCCURRENCE_POLICY:
+        raise StreamerDynamicsError("session theme hints occurrence-neutral policy missing")
+    status = payload.get("status")
+    if status not in _HINT_STATUSES:
+        raise StreamerDynamicsError("session theme hints status invalid")
+    hints = payload.get("hints")
+    if not isinstance(hints, list) or len(hints) > MAX_ITEMS:
+        raise StreamerDynamicsError("session theme hints list is invalid")
+    if (status == "HINTS") != bool(hints):
+        raise StreamerDynamicsError("session theme hints status/hints mismatch")
+    for index, hint in enumerate(hints):
+        if not isinstance(hint, Mapping) or set(hint) != {"dynamic_id", "published_at", "text"}:
+            raise StreamerDynamicsError(f"session theme hint {index} has invalid fields")
+        text = hint.get("text")
+        if not isinstance(text, str) or not text or len(text) > MAX_TEXT_CHARS:
+            raise StreamerDynamicsError(f"session theme hint {index} text is invalid")
+        if _INSTRUCTION_RX.search(text.casefold()):
+            raise StreamerDynamicsError(f"session theme hint {index} text is instruction-shaped")
+        if any(unicodedata.category(char).startswith("C") for char in text):
+            raise StreamerDynamicsError(f"session theme hint {index} text contains control characters")
+        _parse_time(hint["published_at"])
+    return dict(payload)
+
+
+def render_theme_hints_context(receipt: Mapping[str, Any]) -> str:
+    """Render associated theme hints as an occurrence-neutral prompt block."""
+
+    if receipt.get("status") != "HINTS":
+        return ""
+    lines = [
+        "主播动态主题提示（近期 B 站动态；只是主题提示候选，绝不证明本句出现，"
+        "没有机械改字权限；逐处仍须本句音频、结构化弹幕/SC 与语境仲裁）:",
+    ]
+    for hint in receipt["hints"]:
+        lines.append(f"- {hint['text']}")
+    return "\n".join(lines) + "\n"

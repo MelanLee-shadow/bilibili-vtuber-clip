@@ -25,7 +25,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 
-from .profile.channel_envelope import ENVELOPE_OPENER as ENVELOPE_OPENER, _TALK_PREFIX as _TALK_PREFIX, HOST_NAMES as HOST_NAMES, EnvelopeError as EnvelopeError, RelatedStreamer as RelatedStreamer, render_talk_title_prefix as render_talk_title_prefix, parse_talk_title as parse_talk_title, render_talk_title as render_talk_title, resolve_partners as resolve_partners, talk_envelope_violations as talk_envelope_violations  # noqa: F401
+from .profile.channel_envelope import CHANNEL_PROFILE as CHANNEL_PROFILE, ENVELOPE_OPENER as ENVELOPE_OPENER, _TALK_PREFIX as _TALK_PREFIX, HOST_NAME as HOST_NAME, HOST_NAMES as HOST_NAMES, EnvelopeError as EnvelopeError, RelatedStreamer as RelatedStreamer, render_talk_title_prefix as render_talk_title_prefix, parse_talk_title as parse_talk_title, render_talk_title as render_talk_title, load_related_streamers as load_related_streamers, resolve_partners as resolve_partners, talk_envelope_violations as talk_envelope_violations  # noqa: F401
 
 
 RELATED_STREAMER_LABEL = "相关主播："
@@ -98,6 +98,12 @@ def publish_description_for_title(
     """The description whose related-streamer lines come from the title's partners."""
 
     return render_publish_description(base, talk_title_partners(str(title or "").strip()), registry=registry)
+
+
+
+
+
+
 
 
 DESCRIPTION_EXTRA_MAX_CHARS = 300

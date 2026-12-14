@@ -75,7 +75,7 @@ GROUPS = ("single", "same_gender", *ep.GROUP_MARKERS)     # same_gender: a group
 # guess gives no source: the draft glyph stays, the pronoun is `open`, and the question list says so.
 KEPT_AMBIGUOUS, KEPT_GENERIC, KEPT_CONFLICT, KEPT_GROUP, KEPT_GUESSED_CLASS, KEPT_NO_GENDER, KEPT_NO_SOURCE = (
     "ambiguous", "generic", "conflict", "group", "guessed_class", "no_gender", "no_source")
-KEPT_UNKNOWN = "unknown"      # a noun nothing could say what it is (noun_settle)
+KEPT_UNKNOWN = "unknown"      # legacy reason tag retained only for historical record compatibility
 # Administrator ruling an open item blocks the clip only when it AFFECTS THE MEANING, and that means one thing for
 # pronouns and nouns alike: WHICH OBJECT is meant is not determined.  A near-sound spelling of the same object, a gender nobody
 # found for a known person, a generic word, a spelling without a source: the object is the same, so they do not block.
@@ -85,10 +85,8 @@ KEPT_UNKNOWN = "unknown"      # a noun nothing could say what it is (noun_settle
 # "按 §6 只有影响意思才拦，修判据不加白名单").  The agent that heard the place and asked answers the second
 # (`affects_meaning` of its question); only where nobody asked does the code's own reading stand (`affects_meaning`).
 OBJECT_UNCLEAR = frozenset({KEPT_AMBIGUOUS, KEPT_GROUP})
-# The records this module writes carry RECORD_VERSION.  From NOUNS_FROM on a record must hold the `nouns` key (an empty
-# list counts): its absence means the noun settlement did not run, and the step 8 check says so.  Older records are exempt.
+# The records this module writes carry RECORD_VERSION (version 1 predates meaning-blocking checks on open pronoun bindings).
 RECORD_VERSION = 2
-NOUNS_FROM = 2
 
 
 def affects_meaning(kept: str, declared: bool | None = None) -> bool:
@@ -698,8 +696,8 @@ def settle_step3(ctx: Ctx, outcome: StepOutcome, *, imported: ImportRecord | Non
 def unsettled(ctx: Ctx) -> str:
     """"" when the settlement ran: the record says `settled` and no review settlement failed; else why not,
     for ENTITY_UNSETTLED (package_guards.check).  A settlement that did not run blocks - a call that failed or
-    suspended the clip, a glyph that did not fit, a review settlement that failed, a step 3 that never wrote its
-    record on a clip that holds pronouns, or a record of RECORD_VERSION without its `nouns` key (noun_settle.unsettled).
+    suspended the clip, a glyph that did not fit, a review settlement that failed, or a step 3 that never wrote its
+    record on a clip that holds pronouns.
     An open item blocks only when it affects the meaning (`affects_meaning`: which object is meant is not determined);
     the others - a gender not found, a spelling without a source - are in the record's `questions` and the PROCESS lines."""
     from . import subtitle_track as st
@@ -716,7 +714,7 @@ def unsettled(ctx: Ctx) -> str:
         return f"实体定案没有跑成（{record.get('status')}）：{record.get('error') or ''}"[:600]
     if failed := record.get("review_failed"):
         return f"第 9 步复核后的实体定案没有跑成：{'；'.join(failed)}"[:600]
-    if record.get("version", 1) >= NOUNS_FROM:
+    if record.get("version", 1) >= RECORD_VERSION:
         for b in [*record["bindings"], *(b for r in record.get("review") or [] for b in r["bindings"])]:
             if b["state"] == OPEN and b.get("affects_meaning"):
                 return f"句{b['cue']}「{b['before']}」指哪个对象没有定下（{_KEPT_WORDS[b['kept']]}），影响意思"[:600]

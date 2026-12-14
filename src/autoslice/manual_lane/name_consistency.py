@@ -1,28 +1,9 @@
-"""One name, one spelling, in one clip (TASK-36; COACH-ADVICE e05 §5.1, §5.4, §5.6, §5.8; 维护者, U169).
+"""Use one spelling per name across the clip (TASK-36, COACH-ADVICE e05 §5.1/§5.4/§5.6–8).
 
-The doubt pass decides one sentence at a time, in batches of ten, and a batch never sees how an earlier batch wrote a
-name.  So one clip could write the same name three ways: a table name in one sentence, a near-homophone of it in the
-next, a fan's spelling of a player name in two variants.  e05 §5.6 is the rule this pass exists for — 同一片里同一个名字
-只用一种写法 — and the hand push did it last, after the words were decided.
-
-What each side does (U169: what code can do stays in code, judgement goes to CPA):
-
-- code: after the words are decided, scan the clip's decided subtitles and group every run of two to five Chinese
-  characters whose sound is the same (name_match.sound_key: toneless pinyin, zh/z ch/c sh/s n/l, in/ing en/eng merged,
-  the rule `near_names` already uses).  A Latin word joins such a group when its letters are the initials of that sound
-  one per syllable (e05 §5.4's second matching rule), so `ntnt` and 南亭南亭 are one group.  Groups with one spelling
-  are not touched and cost no CPA call.
-- code: the spelling a group must use, where a written source already fixes it — the proper-noun table first
-  (§5.1), so a group whose sound is a table entry's is written as the table writes it (its note included).
-- CPA: one call per clip, every group at once: is this group a name at all, and which of its places really are that
-  name.  Only the places CPA names are changed; a homophone that is an ordinary word in its sentence is left alone
-  (§5.4: no global string replacement, 41-semantic-repair 第11条).  The spelling CPA chooses must already exist — the
-  table, the danmaku, the title, or one of the group's own spellings; a spelling it invents from the sound is refused
-  (§5.4, §5.8).  A group it cannot settle is left as it is and goes to the 未定专名 list (§5.7).
-
-The pass never stops the clip: a failed call or an answer that does not parse leaves every sentence as it was, with the
-groups recorded.  Every change is written to subs/name_consistency.json (old spelling → new spelling, the group, where
-the spelling came from, CPA's reason) and the summary to PROCESS.
+Group the decided text by Chinese sound or Latin initials. The proper-noun table fixes the spelling when it
+matches. CPA identifies which occurrences are names and may choose a spelling attested in the table, the chat,
+the title or the group. Chat readings retain the viewer's wording. Unsettled names keep their spelling and go
+on the 未定专名 list. The groups, changes and reasons go to subs/name_consistency.json and PROCESS.
 """
 
 from __future__ import annotations
@@ -34,8 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, cast
 
-from . import chat_window, gift_names, name_sound, text_overlap
-from . import name_match
+from . import chat_window, gift_names, name_match, name_sound, read_aloud_copy, text_overlap
 from .lane_rules import rules
 from .srt_text import _json_from_text
 
@@ -193,21 +173,11 @@ def _latin_sound(word: str) -> tuple[str, ...]:
 
 
 def _latin_table_groups(texts: Mapping[CueId, str]) -> list[Group]:
-    """One group per proper-noun row spelled in another script in this clip: `Shadow Lee` where the clip also writes a
-    Chinese name of that row, the host's short code where it writes her full name.
+    """Group Latin aliases with their Chinese table name, preferring ownership stated in notes (e05 §5.1).
 
-    Sound grouping cannot join them (the letters are not that name's initials), and e05 §5.1 says it plainly: an alias
-    in another script, spoken in a Chinese sentence, is written the table's (or its note's) Chinese way — with §5.6 the
-    same name is written one way in the whole clip.  Which row owns the spelling: a row whose note names it wins over a
-    plain alias list (the note is the table's own statement about that spelling, §5.1), else the row that lists it as an
-    alias.  Two neighbouring rules bound this:
-    - the row's name must be Chinese.  A name that already mixes scripts (雾深Girimi) is not this case: §5.1 says a
-      speaker who says only the letters of such a name is written as said (Girimi), not completed to 雾深.
-    - a Chinese *alias* (the host's short names) is never a target here: §5.1 says a short form the speaker said is written as said,
-      so those stay their own sound groups.
-
-    Returns one group per owning row: the places of its Latin spelling plus the places of its Chinese name, `fixed` =
-    that name (what the Latin spelling is written as)."""
+    Mixed-script names and Chinese short aliases are written as spoken. Each resulting group contains the Latin
+    occurrences and any occurrences of the owning Chinese name, which fixes the spelling for the group.
+    """
     rows = name_match.table_rows()
     latin_seen: dict[str, list[Place]] = {}
     # the spellings of a row in another script: its Latin aliases, and the Latin words its note names (§5.1: the note is
@@ -379,7 +349,7 @@ def _table_for(group: Group) -> list[name_match.NameRow]:
     for row in name_match.table_rows():
         spellings = (row["name"], *row["aliases"])
         if group.sound.startswith("py:"):
-            if any(name_match.sound_key(s) == group.key for s in spellings if _HAN.search(s)):
+            if any(name_match.sound_key(s) == group.key for s in spellings if _HAN.search(s) and not _LATIN_WORD.search(s)):
                 rows.append(row)
         elif any(_latin_sound(s) == group.key for s in spellings):
             rows.append(row)
@@ -399,7 +369,8 @@ def _table_spellings(group: Group, rows: Sequence[name_match.NameRow]) -> list[s
     out = []
     for row in rows:
         for spelling in (row["name"], *row["aliases"]):
-            same = _latin_sound(spelling) == group.key if latin else name_match.sound_key(spelling) == group.key
+            same = (_latin_sound(spelling) == group.key if latin else
+                    _HAN.search(spelling) and not _LATIN_WORD.search(spelling) and name_match.sound_key(spelling) == group.key)
             if same:
                 out.append(str(spelling))
     return out
@@ -453,6 +424,34 @@ def _rewrite(doubt: FinalDoubt, text: str, fixes: Sequence[NameFix]) -> None:
         doubt["state"] = "ADOPT"
     doubt.setdefault("name_fix", [])
     doubt["name_fix"] = [*doubt["name_fix"], *fixes]
+
+
+def _protected_spans(ctx: Ctx, doubts: Sequence[FinalDoubt]) -> dict[CueId, list[tuple[int, int]]]:
+    """Map the shared read-aloud match's alphanumeric offsets back to the original decided text."""
+    from .subtitle_track import doubt_span
+
+    chat = [r for r in chat_window.rows(ctx.clip_dir) if r.get("text") and isinstance(r.get("t_s"), int | float)]
+    if not chat:
+        return {}
+    clip_start = int(ctx.state.data["clip"].get("start_ms") or 0)
+    protected: dict[CueId, list[tuple[int, int]]] = {}
+    for doubt in doubts:
+        text = decided_text(doubt)
+        if not text or (clock := doubt_span(doubt, {}, clip_start)) is None:
+            continue
+        content, offsets = read_aloud_copy._content(text)
+        heard = [v for v in (doubt.get("readings") or {}).values() if v]
+        for row in chat:
+            if not read_aloud_copy._in_window(row, *clock):
+                continue
+            original = str(row["text"])
+            if content and content == read_aloud_copy._content(original)[0]:
+                protected[doubt.get("cue_id")] = [(0, len(text))]
+                break
+            if span := read_aloud_copy.reading(text, original, heard):
+                a, b = span
+                protected.setdefault(doubt.get("cue_id"), []).append((offsets[a], offsets[b - 1] + 1))
+    return protected
 
 
 # ----- the prompt ---------------------------------------------------------------------------------------------------
@@ -527,14 +526,10 @@ def _chosen_spelling(group: Group, row: NameAnswer, sources: str) -> tuple[str, 
 
 def apply_answers(groups: Sequence[Group], answers: Mapping[str, NameAnswer], sources: str
                   ) -> tuple[dict[CueId, list[NameFix]], list[Group]]:
-    """Describe the changes per cue id: [{from, to, group, place, start, end, spelling_source, reason}], non-overlapping
-    (the longest place wins where two groups' places overlap).  Returns (changes, groups with no decision).
+    """Return changes by cue and unsettled groups. Only places identified as names can change.
 
-    The split e05 and the task book draw: CPA names the places that really are the name (nothing else is ever touched —
-    a homophone that is an ordinary word in its sentence stays), and the spelling is one written source already has.
-    Where the proper-noun table has this sound it fixes the spelling (its note included, §5.1) and CPA's answer only adds
-    the reason; CPA still says which places are the name, so a phrase that merely sounds like the table's name is not
-    rewritten on the table's word alone."""
+    The table fixes the spelling when it has this sound. The longest place wins if two selections overlap.
+    """
     wanted: list[tuple[Group, Place, str, str]] = []
     undecided: list[Group] = []
     for group in groups:
@@ -594,23 +589,35 @@ def danmaku_pool(clip_dir: Path) -> list[str]:
 def resolve(ctx: Ctx, doubts: Sequence[FinalDoubt], cue_order: Sequence[CueId], *,
             ask: Callable[..., CpaEvent] | None = None,
             extra_candidates: Mapping[CueId, Sequence[str]] | None = None) -> NameRecord:
-    """One pass over one clip's decided subtitles: group the spellings of one sound, decide the spelling where a written
-    source fixes it, ask CPA once about every group (which are names, and which places are), and apply only the places
-    it names.  The doubt rows are changed in place — the caller's own list, so the four-state count, the 未定专名 list
-    and doubts.json all describe the text that is written.  Returns the record."""
+    """Settle the decided names with one CPA call and update the caller's doubt rows in place."""
     from .step_io import _ask_cpa, _cpa_ok
 
     cfg = rules("name_consistency")
     record: NameRecord = {"enabled": bool(cfg.get("enabled", True)), "groups": [], "changes": [],
                               "undecided": [], "refused": [], "cpa_call": None, "cpa_error": ""}
-    record["changes"] += cast("list[NameChange]", gift_names.settle(ctx, doubts, decided_text, _rewrite)) if doubts else []  # a gift name is the closed list's, not a hearing's (SUB-12)
+    protected_spans = _protected_spans(ctx, doubts)
+
+    def mask_reading(text: str, cue_id: CueId) -> str:
+        for a, b in protected_spans.get(cue_id, ()):
+            text = text[:a] + "\0" * (b - a) + text[b:]
+        return text
+
+    if doubts:
+        # Gift fixes preserve length, so the same protected offsets apply after that pass.
+        record["changes"] += cast("list[NameChange]", gift_names.settle(
+            ctx, doubts, lambda d: mask_reading(decided_text(d), d.get("cue_id")),
+            lambda d, _text, fixes: _apply_fixes(d, fixes)))
     if not record["enabled"] or not doubts:
         return record
     texts = decided_texts(doubts)
-    groups = scan(texts, min_syllables=int(cfg.get("min_syllables") or 2),
-                  max_syllables=int(cfg.get("max_syllables") or 5),
-                  extra_candidates=extra_candidates)
+    scannable = {c: mask_reading(text, c) for c, text in texts.items()}
+    candidates = {c: alts for c, alts in (extra_candidates or {}).items()
+                  if c not in protected_spans or any(ch.isalnum() for ch in scannable[c])}
+    groups = scan(scannable, min_syllables=int(cfg.get("min_syllables") or 2),
+                  max_syllables=int(cfg.get("max_syllables") or 5), extra_candidates=candidates)
     if not groups:
+        if protected_spans and (ctx.clip_dir / RECORD).is_file():
+            write_record(ctx.clip_dir, record)
         return record
     record["groups"] = groups
     pool = danmaku_pool(ctx.clip_dir)
@@ -641,15 +648,19 @@ def resolve(ctx: Ctx, doubts: Sequence[FinalDoubt], cue_order: Sequence[CueId], 
         doubt = by_cue.get(cue_id)
         if doubt is None:
             continue
-        text = decided_text(doubt)
-        for fix in sorted(fixes, key=lambda f: -f["start"]):        # right to left: offsets stay valid
-            text = text[:fix["start"]] + fix["to"] + text[fix["end"]:]
-        _rewrite(doubt, text, fixes)
+        _apply_fixes(doubt, fixes)
         record["changes"].extend(cast(NameChange, dict(fix, cue_id=cue_id, doubt_id=doubt.get("id")))
                                  for fix in sorted(fixes, key=lambda f: f["start"]))
     record["undecided"] = [g.gid for g in undecided]
     write_record(ctx.clip_dir, record)
     return record
+
+
+def _apply_fixes(doubt: FinalDoubt, fixes: Sequence[NameFix]) -> None:
+    text = decided_text(doubt)
+    for fix in sorted(fixes, key=lambda f: -f["start"]):
+        text = text[:fix["start"]] + fix["to"] + text[fix["end"]:]
+    _rewrite(doubt, text, fixes)
 
 
 def write_record(clip_dir: Path, record: NameRecord) -> Path:
@@ -732,8 +743,8 @@ def settle_playbook_rows(agent: object, answers: list[dict[str, object]]) -> tup
     rows = copy.deepcopy(answers)
     ctx, bcut = getattr(agent, "ctx"), getattr(agent, "bcut")
     _rows_map, final = getattr(agent, "decisions")(rows)
-    from . import answer_context, chat_window
-    chat = answer_context.Context(list(bcut), chat_window.rows(ctx.clip_dir))   # each place's chat: the one definition (answer_context)
+    from . import answer_context
+    chat = answer_context.Context(list(bcut), chat_window.rows(ctx.clip_dir))
     for d in final:
         if (k := chat.index_of(d.get("cue_id"))) is not None:
             d["danmaku"] = chat.chat_lines(k)

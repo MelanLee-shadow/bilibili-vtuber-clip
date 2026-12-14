@@ -24,6 +24,7 @@ from __future__ import annotations
 from datetime import datetime
 import math
 import re
+from typing import Iterable
 
 
 def timestamp(value: object) -> float | None:
@@ -42,3 +43,14 @@ def timestamp(value: object) -> float | None:
         return None
 
 
+def merge_intervals(intervals: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Union half-open intervals; touching intervals merge, reversed ones reject."""
+    merged: list[tuple[float, float]] = []
+    for start, end in sorted(intervals):
+        if not (math.isfinite(start) and math.isfinite(end)) or end < start:
+            raise ValueError("invalid timing interval")
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged

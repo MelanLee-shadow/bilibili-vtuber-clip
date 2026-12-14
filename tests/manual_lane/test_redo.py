@@ -78,6 +78,27 @@ def test_from_a_step_the_forgotten_steps_are_that_step_and_those_that_depend_on_
     assert out["summary"] in (ctx.clip_dir / "PROCESS.md").read_text(encoding="utf-8")
 
 
+def test_redo_subtitles_archives_unregistered_attempts(tmp_path):
+    from src.autoslice.manual_lane.cli import main
+
+    ctx = make_ctx(tmp_path, remote=None, cpa=None)
+    ctx.state.data["clip"]["remote_dir"] = str(tmp_path / "media/clip")
+    ctx.state.save()
+    subs = ctx.clip_dir / "subs"
+    subs.mkdir(parents=True, exist_ok=True)
+    refused = '{"status": "REFUSED", "events": []}'
+    for name in ("agent-trace.json", "agent-trace.b.json"):
+        (subs / name).write_text(refused)
+    (subs / "agent-trace.stale-1.json").write_text("earlier attempt")
+    assert "subtitles" not in ctx.state.data["steps"]
+    assert main(["redo", "--task-dir", str(tmp_path), "--cid", "clip", "--from", "subtitles", "--on-media-host"]) == 0
+    assert not (subs / "agent-trace.json").exists() and not (subs / "agent-trace.b.json").exists()
+    assert (subs / "agent-trace.stale-1.json").read_text() == "earlier attempt"
+    assert (subs / "agent-trace.stale-2.json").read_text() == refused
+    assert (subs / "agent-trace.b.stale-1.json").read_text() == refused
+    assert "已归档 2 份字幕尝试轨迹" in (ctx.clip_dir / "PROCESS.md").read_text()
+
+
 def test_what_is_not_a_step_product_stays_and_the_review_state_goes_with_the_review(tmp_path):
     ctx = done_clip(tmp_path)
     redo.redo_clip(task=tmp_path, cid="clip", start="package", adapters_for=no_adapters)

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -168,16 +169,16 @@ def run_tag_tool(ctx: Ctx, *, rd: str, title: Path, srt: Path, reading: dict[str
     remote.put(title, f"{rd}/tags/title.txt")
     remote.put(srt, f"{rd}/tags/final.srt")
     remote.put(REMOTE_TOOLS / "tags_remote.py", f"{rd}/tools/tags_remote.py")
-    read_arg = ""
+    args = [f"{rd}/tools/tags_remote.py", f"{rd}/tags/title.txt", f"{rd}/tags/final.srt", f"{rd}/tags/tags.json"]
     if reading is not None:
         reading_file = local_out.with_name("reading.json")
         reading_file.write_text(json.dumps(reading, ensure_ascii=False, indent=2), encoding="utf-8")
         remote.put(reading_file, f"{rd}/tags/reading.json")
-        read_arg = f" {rd}/tags/reading.json"
-    body = (f"mkdir -p {rd}/tags {rd}/tools\n"
-            + root_script(remote_python(f"{rd}/tools/tags_remote.py {rd}/tags/title.txt {rd}/tags/final.srt "
-                                        f"{rd}/tags/tags.json{read_arg}"),
-                          env=["cpa"], owned=f"{rd}/tags", recursive=True))      # the tool's own files in tags/ too (it writes .normal-text-generations)
+        args.append(f"{rd}/tags/reading.json")
+    tags_dir = shlex.quote(f"{rd}/tags")
+    body = (f"mkdir -p {tags_dir} {shlex.quote(f'{rd}/tools')}\n"
+            + root_script(remote_python(shlex.join(args)).replace("'", "'\\''"), env=["cpa"], owned=tags_dir,
+                          recursive=True, local_dirs=(rd, f"{rd}/tags")))
     res = _run_remote(ctx, name, body, timeout=1800)
     if res.rc != 0:
         raise TagToolFailed("TAGS_TOOL_FAILED", (res.stdout + res.stderr)[-400:])
@@ -276,7 +277,7 @@ def step7_tags(ctx: Ctx) -> StepOutcome:
                        note=f"{len(final)} 个标签（CPA 判定，直接采用）",
                        process=[f"标签（CPA 判定，直接采用）：{'、'.join(str(t) for t in final)}",
                                 *extra_process,
-                                f"标签工具在 OCI3 内部调用 CPA 文本（content_review_status="
+                                f"标签工具调用 CPA 文本（content_review_status="
                                 f"{tags.get('content_review_status')}；工具不报告次数，未计入 cpa 记录）"])
 
 

@@ -1,7 +1,7 @@
 """The review sends the pair back only for a named hard fault in its words (admin 12-12, h1212-v3-finish-2): a fact error,
 an attribution error, a wrong word or name. The catch-all 「硬门」 is no send-back (the publish gates are checked by code),
 and an opinion on how the title and the cover split the beats is recorded while the clip goes on: that division is the
-calibrated pair judge's at step 6 and either order holds (公开规则12-12 01:13). The kinds have one definition
+calibrated pair judge's at step 6 and either order holds (the channel owner). The kinds have one definition
 (review_pair_objection.KINDS) that both the code and review.md read.
 
 12-12 replay: four of nine send-backs were 「硬门」 carrying an opinion on the division ("题封没有各担一拍").

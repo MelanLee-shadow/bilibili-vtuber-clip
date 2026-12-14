@@ -11,6 +11,7 @@ from src.autoslice.text import listen_marks
 
 from . import text_overlap
 from . import name_match
+from ..text.chat_read_aloud_match import in_chat_time_window, is_screen_clock
 from .recorder_events import evidence_texts
 
 
@@ -115,7 +116,7 @@ def readout_matches(cue: dict, readings: list[str], rows: list[dict]) -> list[di
     for row in rows:
         sent = float(row['t_s'])
         before = math.inf if row.get('type') else 90   # the streamer reads missed SCs long after they were sent
-        if not cue['start_s'] - before <= sent <= cue['end_s'] + 30:
+        if not in_chat_time_window(row, float(cue['start_s']), float(cue['end_s']), lookback_s=before, after_s=30.0):
             continue
         old = sent < cue['start_s'] - 90   # only a paid record reaches here: every earlier one of the session is a
         for text in evidence_texts(row):   # candidate, so a few shared characters no longer say it is being read
@@ -134,7 +135,8 @@ def readout_matches(cue: dict, readings: list[str], rows: list[dict]) -> list[di
                     hits.append({'sent_s': sent, 'text': text, 'type': row.get('type', 'danmaku'),
                                  'sender': row.get('sender'), 'shared_characters': common,
                                  'pinyin_match': phonetic,
-                                 'relation': 'readout_candidate' if sent <= cue['end_s'] else 'viewer_echo'})
+                                 **({'clock': 'screen'} if is_screen_clock(row) else {}),
+                                 'relation': 'readout_candidate' if (sent <= cue['end_s'] or is_screen_clock(row)) else 'viewer_echo'})
                     break
     return hits
 
@@ -329,7 +331,8 @@ def said_in_chat_before(word: str, cue: dict, rows: list[dict], *, within_s: flo
     probably answering them), else {}.  At most the two latest."""
     key = text_overlap.key(word).casefold()
     found = [{'sent_s': float(r['t_s']), 'text': r['text']} for r in rows
-             if cue['end_s'] - within_s <= float(r['t_s']) <= cue['end_s'] and key and key in text_overlap.key(r['text']).casefold()]
+             if in_chat_time_window(r, float(cue['end_s']) - within_s, float(cue['end_s']), lookback_s=0.0)
+             and key and key in text_overlap.key(r['text']).casefold()]
     return {'chat_just_before': found[-2:]} if found else {}
 
 

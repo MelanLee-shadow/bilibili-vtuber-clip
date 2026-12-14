@@ -8,7 +8,7 @@ A 16:9 or wider frame is left byte for byte as it is. Run as `cover_stage.py FRA
 `{"size": [w, h], "staged": bool}` is printed (the frame's size before).
 
 The finished video is staged by the same definition (`video_filter`: the same fit by height, the same blur), before the subtitles are
-rendered and burned, so every packaged video is 1920x1080 (公开规则; step 5):
+rendered and burned, so every packaged video is 1920x1080 (the channel owner; step 5):
  cover_stage.py --video CUT DEST prints the path of the video to burn: CUT when it is 16:9 or wider, else DEST (the staged copy,
  made when missing or older than CUT, so a partial re-burn keeps its stamp on the same file);
  cover_stage.py --check-video FILE exit 0 when FILE is 16:9 or wider, 4 when it is narrower (what the package gate refuses)."""

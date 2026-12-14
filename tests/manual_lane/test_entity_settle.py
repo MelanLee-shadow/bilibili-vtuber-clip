@@ -407,9 +407,6 @@ def step(tmp_path, rows, cpa, **kw):
     ctx = clip(tmp_path, rows, cpa, speaker=kw.get("speaker", True))
     outcome = es.settle_step3(ctx, StepOutcome(True), imported=kw.get("imported"), graph=Graph([], []),
                               lookup=kw.get("lookup"))
-    if outcome.ok:      # step 3 runs the noun settlement next; a record of this version must hold its `nouns` key
-        from src.autoslice.manual_lane import noun_settle
-        noun_settle.settle_step3(ctx, outcome, graph=Graph([], []))
     return ctx, outcome
 
 

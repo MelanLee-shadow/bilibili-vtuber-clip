@@ -652,6 +652,17 @@ def test_gc_root_is_optional_and_cli_reports_it(world, capsys):
     assert [gc_exists(world, c) for c in 'abcdef'] == [False, False, False, True, True, True]
 
 
+def test_gc_pin_is_read_from_the_wrapper_the_installer_really_writes(world):
+    """Unseen member: the shipped wrapper template, rewritten by the installer's own sed, on the production root."""
+    template = (Path(__file__).resolve().parents[1] / 'config/runtime-gc/oci3-runtime-gc').read_text()
+    assert '/opt/bilive/runtime-gc/current/' in template
+    (world.sbin / 'oci3-runtime-gc').write_text(template.replace('/opt/bilive/runtime-gc/current/', f'/opt/bilive/runtime-gc/{sha("c")}/'))
+    layout = vr.Layout(sbin=world.sbin, gc_root=vr.PRODUCTION_GC_ROOT)
+    versions = [vr.Version(sha(c), Path('/x'), sha(c), 1, 1.0) for c in 'bc']
+    assert vr.read_gc_pins(layout, versions) == [sha('c')]
+    (world.sbin / 'oci3-runtime-gc').write_text(template)  # a wrapper that still follows `current` pins nothing
+    with pytest.raises(vr.RetirementRefused, match='GC_WRAPPER_NOT_PINNED'):
+        vr.read_gc_pins(layout, versions)
 
 
 def test_version_lease_and_gc_retirement_share_one_directory_lock(world, monkeypatch):

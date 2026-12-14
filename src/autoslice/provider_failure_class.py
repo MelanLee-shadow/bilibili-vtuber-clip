@@ -118,7 +118,7 @@ def classify_provider_failure(text: str) -> str:
 
  补测（free 直打 CPA）修正了那条级联里 400 的读法：
  ``group_capability_unavailable`` **不是**次级 leg 的拒绝，而是上游 sudocode
- 的分组路由抽签（公开规则裁定 #8：一组带 gpt-image 能力、一组带 gpt-5.6-sol
+ 的分组路由抽签（频道主裁定 #8：一组带 gpt-image 能力、一组带 gpt-5.6-sol
  能力）。同一个请求原样重发就可能落到对的分组：单次失败率 ~15–17%，与
  payload 大小无关（0B 失败而 2000B 成功）、与模型无关。所以它现在归
  **service**（等/重试）而不是 ``rejected``——桥接脚本已按瞬时故障退避重试，
@@ -654,3 +654,33 @@ def is_terminal_answer(payload: object) -> bool:
     apply the same test).  A refusal, a timeout, an empty answer or a cut one is not."""
     return (isinstance(payload, dict) and payload.get("complete") is True
             and isinstance(payload.get("text"), str) and bool(payload["text"].strip()))
+
+_DEFAULT_LANE_RULES = Path(__file__).resolve().parents[2] / "assets" / "manual_lane" / "lane_rules.json"
+
+
+def cpa_fallback_section(cpa_rules: Mapping[str, object] | None = None) -> Mapping[str, object]:
+    """Read the one CPA fallback configuration (`assets/manual_lane/lane_rules.json` `cpa`, or `MANUAL_LANE_RULES`)."""
+    if isinstance(cpa_rules, Mapping):
+        return cpa_rules
+    raw_path = os.environ.get("MANUAL_LANE_RULES", "").strip()
+    path = Path(raw_path) if raw_path else _DEFAULT_LANE_RULES
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    sec = doc.get("cpa") if isinstance(doc, Mapping) else None
+    return sec if isinstance(sec, Mapping) else {}
+
+
+def configured_fallback_model(primary_model: str, cpa_rules: Mapping[str, object] | None = None) -> str:
+    """Single source of truth for which model a failed non-listening call moves to (`lane_rules.json` `cpa`), or `""`."""
+    primary = str(primary_model or "").strip()
+    if not primary:
+        return ""
+    sec = cpa_fallback_section(cpa_rules)
+    per = sec.get("fallback_models")
+    if isinstance(per, Mapping) and primary in per:
+        fb = str(per[primary] or "").strip()
+    else:
+        fb = str(sec.get("fallback_model") or "").strip()
+    return "" if fb == primary else fb

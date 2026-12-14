@@ -27,12 +27,12 @@ def test_committed_song_grant_has_exact_human_authority():
         "既然如此，我希望能做《快乐手帐》，《快乐手帐》这首歌我也很喜欢，我希望做这个。"
         "但是《失眠飞行》反正已经做了，那也可以做，无所谓啊，这个就上传两个呗。"
     )
-    assert row["authority"] == '公开规则T18:18:00Z（逐字）：' + quote
+    assert row["authority"] == '频道主T18:18:00Z（逐字）：' + quote
     assert row["authority_timestamp"] == "2026-10-23T18:18:00Z"
     assert row["authority_source"] == "transcript c02e95b9（type=user，origin=human）；REQUIREMENTS H35"
     default = document["default_policy"]["song"]
     assert default["cap"] == 1
-    assert default["authority"].startswith('公开规则T21:42:45.772Z（逐字，')
+    assert default["authority"].startswith('频道主T21:42:45.772Z（逐字，')
     assert "默认每天 5 条谈话切片、1 条歌切" in default["authority"]
 
 

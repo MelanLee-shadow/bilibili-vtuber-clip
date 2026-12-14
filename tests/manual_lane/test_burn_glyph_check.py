@@ -68,7 +68,8 @@ def test_step5_adds_the_lane_fonts_to_fontconfig_for_the_glyph_check_and_the_bur
     speaker = ctx.clip_dir / "speaker/speaker.srt"
     speaker.parent.mkdir(parents=True)
     speaker.write_text("1\n00:00:00,000 --> 00:00:01,000\nhi\n")
-    assert step5_burn(ctx).ok
+    outcome = step5_burn(ctx)
+    assert outcome.ok and "OCI3" not in outcome.note + " ".join(outcome.process)
     script = remote.scripts[-1][1]
     conf = script.index("export FONTCONFIG_FILE=")
     assert f"<dir>{REMOTE_LANE_FONTS}</dir>" in script[:conf]

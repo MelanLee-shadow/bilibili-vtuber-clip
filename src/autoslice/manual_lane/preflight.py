@@ -16,9 +16,10 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 
 from . import channel, layout as _layout_mod
-from .adapters import Remote
+from .adapters import REMOTE_SYSTEM_PY, LocalRemote, Remote
+from .local_runtime import credential_loaded, credential_probe, local_directory_probe
 from .auto_run import PAUSE_MARKER
-from .layout import LAYOUT_FILE, PRODUCTION_HOST_ROOT, REPO_ROOT, layout
+from .layout import LAYOUT_FILE, PRODUCTION_HOST_ROOT, REPO_ROOT, Layout, layout
 
 
 @dataclass
@@ -53,6 +54,10 @@ def local_checks(report: Report) -> bool:
     from src.autoslice.upload_tag_policy import load_selected_upload_tag_policy
 
     from . import title_authority, title_verdicts
+    from .subtitle_shape import word_boundaries
+
+    report.tried("系统 ICU 库 libicu（Debian/Ubuntu/WSL 请安装发行版的 libicu 运行库）", "第 3 步分词",
+                 lambda: word_boundaries("字幕"))
 
     layout_file = _layout_mod._profile_dir(os.environ) / LAYOUT_FILE
     unfilled = [key for key, value in json.loads(layout_file.read_text(encoding="utf-8")).items()
@@ -229,14 +234,29 @@ def _resolves_in_production(key: str, path: str) -> str:
     """Shell test: `path` exists and, with its links followed, still lies under the production root (a venv's python is a
     link to the system interpreter by design, so for it the venv directory is the one resolved)."""
     target = str(PurePath(path).parent.parent) if key == "python" else path
-    return (f"test -e {shlex.quote(path)} && case \"$(readlink -f {shlex.quote(target)})\" in "
-            f"{shlex.quote(PRODUCTION_HOST_ROOT)}/*) ;; *) false ;; esac")
+    code = ("import sys; from pathlib import Path; p, target, root = map(Path, sys.argv[1:]); "
+            "sys.exit(not (p.exists() and root in target.resolve().parents))")
+    return shlex.join([REMOTE_SYSTEM_PY, "-I", "-c", code, path, target, PRODUCTION_HOST_ROOT])
+
+
+def _host_credential(lay: Layout, name: str, *, local: bool) -> str:
+    path = lay.env_file(name)
+    probe = credential_probe(path, python=REMOTE_SYSTEM_PY, local=local)
+    if not local:
+        return "sudo -n " + probe
+    return f"{probe} || {{ [ \"$?\" = 1 ] && {credential_loaded(name)}; }}"
 
 
 def host_checks(report: Report, remote: Remote, *, intro: bool, repo_root: Path | None = None) -> None:
     """What the steps need on the media host, asked in one script."""
     lay = layout()
     q = shlex.quote
+    local = isinstance(remote, LocalRemote) and not remote.uses_sudo()
+    archive = str(PurePath(lay.archive_room_dir).parent)
+    def directory(path: str) -> str:
+        return (local_directory_probe(path, python=REMOTE_SYSTEM_PY) if local
+                else f"sudo -n test -d {q(path)}")
+
     voice = [v for v in lay.speaker_v8.values() if v]
     for key in lay.speaker_v8_off_production():
         report.problem(f"speaker_v8.{key}（{lay.speaker_v8[key]}）不在登记的生产根 {PRODUCTION_HOST_ROOT} 下：生产依赖不放在工作/实验目录里"
@@ -249,19 +269,32 @@ def host_checks(report: Report, remote: Remote, *, intro: bool, repo_root: Path 
         ("repo", f"test -f {q(lay.remote_repo)}/scripts/manual_lane.py", f"仓库副本 {lay.remote_repo}", True),
         ("python", f"cd {q(lay.remote_repo)} && {q(lay.remote_py)} -c 'import src.autoslice'",
          f"主机端解释器 {lay.remote_py} 能导入仓库代码", True),
-        ("cpa", f"sudo -n test -f {q(lay.env_file('cpa'))}", f"模型网关凭据 {lay.env_file('cpa')}", True),
-        ("mai", f"sudo -n test -f {q(lay.env_file('mai'))}", "整片识别 mai.env（没有就不用这一家）", False),
-        ("moss", f"sudo -n test -f {q(lay.env_file('moss'))}", "整片识别 moss.env（没有就不用这一家）", False),
+        ("cpa", _host_credential(lay, "cpa", local=local), f"模型网关凭据 {lay.env_file('cpa')}", True),
+        ("mai", _host_credential(lay, "mai", local=local), "整片识别 mai.env（没有就不用这一家）", False),
+        ("moss", _host_credential(lay, "moss", local=local), "整片识别 moss.env（没有就不用这一家）", False),
         ("font", f"test -r {q(lay.cover_font)}", f"封面字体 {lay.cover_font}（第 6 步）", True),
-        ("work", f"mkdir -p {q(lay.work_root)} && test -w {q(lay.work_root)}", f"工作根 {lay.work_root} 可写", True),
-        ("archive", f"sudo -n test -d {q(lay.archive_room_dir.rsplit('/', 1)[0])}", f"录像根 {lay.archive_room_dir.rsplit('/', 1)[0]}", True),
-        ("room", f"sudo -n test -d {q(lay.archive_room_dir)}", f"这个直播间的录像目录 {lay.archive_room_dir}（没有＝还没录过）", False),
+        ("work", f"mkdir -p {q(lay.work_root)} && test -w {q(lay.work_root)}"
+         + (f" && {directory(lay.work_root)}" if local else ""), f"工作根 {lay.work_root} 可写", True),
+        ("archive", directory(archive), f"录像根 {archive}", True),
+        ("room", directory(lay.archive_room_dir), f"这个直播间的录像目录 {lay.archive_room_dir}（没有＝还没录过）", False),
+        ("ocr", 'ocr="${AUTOSLICE_OCR_PYTHON:-}"; '
+         f'[ -n "$ocr" ] || ocr={q(str(Path(lay.autoslice_base) / "venv-ocr/bin/python"))}; '
+         "\"$ocr\" -c 'from rapidocr import RapidOCR'", "RapidOCR（第 6 步 OCR，安装到 venv-ocr 或设置 AUTOSLICE_OCR_PYTHON）", False),
     ]
+    if local:
+        rows = [row for row in rows if row[0] not in {"sudo", "sudo_python3"}]
     tree = _channel_tree_digest()
     if tree is not None:
         dirs, digest = tree
         listing = (f"cd {q(lay.remote_repo)} && find {' '.join(q(d) for d in dirs)} -type f -print0 | LC_ALL=C sort -z"
                    " | xargs -0 sha256sum | sha256sum | cut -d' ' -f1")
+        if local:
+            code = ("import hashlib, sys; from pathlib import Path; "
+                    "paths = sorted({p.resolve().relative_to(Path.cwd()) for d in sys.argv[1:] for p in Path(d).rglob('*') "
+                    "if p.is_file()}, key=lambda p: p.as_posix().encode()); "
+                    "lines = ''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.as_posix()}\\n' for p in paths); "
+                    "print(hashlib.sha256(lines.encode()).hexdigest())")
+            listing = f"cd {q(lay.remote_repo)} && " + shlex.join([REMOTE_SYSTEM_PY, "-I", "-c", code, *dirs])
         rows.append(("sync", f"test \"$({listing})\" = {digest}",
                      f"主机仓库副本里本频道的 {'、'.join(dirs)} 和这边一致（改了 profile 或资产要同步过去）", True))
     if intro:
@@ -271,7 +304,9 @@ def host_checks(report: Report, remote: Remote, *, intro: bool, repo_root: Path 
                      f"声纹工作区（speaker_v8 的各路径存在，且解掉软链后仍在 {PRODUCTION_HOST_ROOT} 下）", True))
     pause_path = f"{lay.autoslice_base}/{PAUSE_MARKER}"
     probes = [*((key, cmd) for key, cmd, _t, _r in rows), ("pause_switch", f"test -e {q(pause_path)}")]
-    body = "".join(f"if ({cmd}) >/dev/null 2>&1; then echo PF {key} OK; else echo PF {key} MISSING; fi\n" for key, cmd in probes)
+    body = "".join(f"if detail=$( ({cmd}) 2>&1 >/dev/null); then echo PF {key} OK; "
+                   f"elif [ -n \"$detail\" ]; then echo PF {key} ERROR; printf '[{key}] %s\\n' \"$detail\" >&2; "
+                   f"else echo PF {key} MISSING; fi\n" for key, cmd in probes)
     result = remote.run_script(name="preflight", body=body, timeout=180)
     seen = dict(line.split()[1:3] for line in result.stdout.splitlines() if line.startswith("PF ") and len(line.split()) == 3)
     if not seen:
@@ -280,10 +315,15 @@ def host_checks(report: Report, remote: Remote, *, intro: bool, repo_root: Path 
     for key, _cmd, text, required in rows:
         if seen.get(key) == "OK":
             report.ok(text)
+        elif seen.get(key) == "ERROR":
+            report.problems += int(required)
+            report.lines.append(f"失败  {text}（见探针 stderr）")
         elif required:
             report.problem(text)
         else:
             report.note(f"没有：{text}")
+    if result.stderr.strip():
+        report.note(f"媒体主机探针 stderr:\n{result.stderr.rstrip()}")
     local_paused = ((repo_root or REPO_ROOT) / PAUSE_MARKER).exists()
     host_paused = seen.get("pause_switch") == "OK"
     if local_paused or host_paused:
@@ -292,7 +332,7 @@ def host_checks(report: Report, remote: Remote, *, intro: bool, repo_root: Path 
     else:
         report.note(f"未设置 {PAUSE_MARKER}（仓库根与 {pause_path} 均不存在）：新频道启用 --upload 前请先 touch {pause_path}")
     if not voice:
-        report.note("没有配置声纹工作区：只有主播一个人说话的片照常做；有嘉宾或在看视频的片会停在第 4 步")
+        report.note("没有配置声纹工作区：默认不使用声纹证据，单人、看视频与联动切片照常按画面字幕、到达时间差与上下文继续执行")
 
 
 def preflight(remote: Remote | None, *, repo_root: Path | None = None) -> Report:

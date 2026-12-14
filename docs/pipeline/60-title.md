@@ -2,20 +2,20 @@
 
 ## 本步要求
 
-执行者先读本节：一条一行，括号里是编号，公开规则原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。
+执行者先读本节：一条一行，括号里是编号，频道主原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。
 
-1. 题封以 公开规则的高播放调研与同场他人切片为准，兼学传播学和现成 skill（Hemingway 等）；先学透再出，可推倒、按同行重建；封面字单独写、不截标题；写法看同行有没有（U537）；所学及他认可的写进 lidousha-title-cover skill 供流水线读、行政按它审，不自评。
+1. 题封以频道主的高播放调研与同场他人切片为准，兼学传播学和现成 skill（Hemingway 等）；先学透再出，可推倒、按同行重建；封面字单独写、不截标题；写法看同行有没有（U537）；所学及他认可的写进 lidousha-title-cover skill 供流水线读、行政按它审，不自评。
 2. 学他与同行的偏好替他选；他要选时给精选候选（盲评只请他挑最好的，中差不强求，U594）；他选的不是最优时，不逐字当真值（U74）。
 3. 一条标题人称一致；联动片的「我」必须看得出是谁（不必是她的视角，U467）；他讨厌的风格归纳后毙，不按体裁一刀切（U442、U443）。
 4. 他夸某种写法不等于只认它：不立唯一样板或硬规则，判官只拦毛病，免得别的写法出不来（U589）。
-5. 写法判官退场，只留代码检查（机械项改成代码）与事实核对；换后读每片的调用数与 公开规则的改稿数，变差就回退（U673、U687）。
+5. 写法判官退场，只留代码检查（机械项改成代码）与事实核对；换后读每片的调用数与频道主的改稿数，变差就回退（U673、U687）。
 6. 标题他明说的即终稿，原样发（U63）。
 7. 先读懂主线、贴最大看点；他讲的看点可用、化用或另起（U342、U343、U345）；标题与封面字被误解或看不懂就是大错（U510、U518）；前缀写全名，正文里人名非必需，已有的、分不清的不写（可用短名），不用名字加引号框（U262）。
 8. 标题不必含原话，可夸张但不造假，可化用梗，可用剪辑者评价（U539）；留悬念、不说全前因（封面字同理，不揭结尾反转、谜底、真实目的，这是判断项、不是硬拦，U622）；按题材（撒娇、感悟、怪叫等）各有写法，不止「反常」一种（U81）；引号内须逐字（U101、TTL-03）；无引号句尾挂引号去引他人的话多数差，但她自述在前、引号里是对方原话对此的当场评价并成反差的好，所以不默认禁止，免得一律拦死（U577）。
 9. 事实判官只防 5 类真欺诈，不审查封面两行并置引起的脑补。
 10. 标题正文（不含前缀）不超过 49 字，整条不超过 80 字（U64）。
 11. 看点可以是全片呈现的特质，概括后夸张，不必讲具体事件；可隐去少许真实信息留出模糊印象；可学喜剧抖包袱（预期违背、惊讶）（U685）。这是允许不是要求；刻意加夸张手法的实验已被 12-07 盲选否决（U725）。
-12. 上线的那份文本须先用真片在已部署版上重放，并标出它与 公开规则认可的标题是否落在同一看点（U702）。
+12. 上线的那份文本须先用真片在已部署版上重放，并标出它与频道主认可的标题是否落在同一看点（U702）。
 13. 标题和封面字是一对，一起读、写、判：读片定配合（互相解释／各自成立）和两半各落在哪几句（`title_understanding`）；写手一次写出一对并在 `pair` 标明分工；封面字每一行都能从标题删字得到就退回重写，三轮后仍是就停、不封存（`title_pair`）；写法判官的 `pair` 项判分工和顺序；分块一步只排版；旧标题回执不是现行成对规则（`PAIR_RULES`）写的，重做时连封面字一起重写。
 14. 只有第 6 步的写手写题封（标题和封面字一对；候选可内联 `cover_mode`、`cover_lines`），之后谁都不改字：第 6 步对封面字的核对（缺字、换落点、文本检查、事实判官、剧透判读）不过、版式先换构图并拆竖列（字不改）仍放不下、复审只为题封字的事实、归属、错字错名硬伤（`review_pair_objection.KINDS`，review.md 读同一份）在 `fixes.title_cover` 写类别与原因，都经 `cover_rewind` 带原因退回写手成对重写，共用封面重试预算；发布硬门归代码，题封分工归第 6 步成对判，复审对此只记、放行；复审每片只退回一次，第二次再有硬伤就停（`REVIEW_PAIR_OBJECTION`）。`lean` 链只加问写法判官的 `pair` 项，回执顶层 `pair` 绑定封存的字（`title_pair_judge`）；成对规则唯一原文在标题 skill 第五节「题封成对」（投影字段 `pair_rules`），互相解释两种顺序都可，只拦一边说穿另一边的悬念。读片两半取高张力字幕句。
 - 另见 20 步本步要求第 8 条（选片联动标题自决；U442、U445）
@@ -76,7 +76,7 @@ named/voice/setup，未过排后，居首未过重写）；标题不要求含原
  `title_policy.publish_title_policy_violations`。同一门由
  `src/autoslice/manual_lane/step6_title.py` 与 `src/autoslice/finished_media_review/checks.py` 各自调用；任何入口
  不能靠 `title_llm_call=None` 或手工 JSON 绕过。
-- 公开规则手定标题拥有**正文 authority**：正文逐字保留，不送 LLM 改写，也不套自动标题的
+- 频道主手定标题拥有**正文 authority**：正文逐字保留，不送 LLM 改写，也不套自动标题的
  selection-hook/机器味重写；它无权绕过频道 archive envelope。talk 前缀是
  profile 的标题前缀（默认 profile：`【李豆沙】`）或 CP/双主播写法 `【李豆沙×对方】`（全角 `×` U+00D7，李豆沙在前，对方非空、
  不含 `【】×`、两端无空白、不重复、不是李豆沙本人，可多段 `×`；频道的要求）。`【对方×李豆沙】`、`【李豆沙×】`、半角 `x`/带空格的 `×`、
@@ -153,22 +153,15 @@ named/voice/setup，未过排后，居首未过重写）；标题不要求含原
  全被标成连线（一句 [李豆沙] 都没有）的 850930、1627860 两遍都判旁观——所以一句都没标成她时停成 `NO_HOST_LINES`，
  意思是先查第 4 步的说话人，不是对内容下结论。不判这一项的（`step6_title._host_stop`）：频道主定过标题或说过看点
  （`title_owner_verdicts` 的 approved/retitle）；频道主在弹幕里「标记」要切的那段（选片文件里带 `owner_mark`，
- `clip_init.owner_marked`）；已发片的修订（`revised_from`：片已经在线，撤不撤是 公开规则的事，不归这次阅读；这一条是
+ `clip_init.owner_marked`）；已发片的修订（`revised_from`：片已经在线，撤不撤是频道主的事，不归这次阅读；这一条是
  接管会话 11-24 的裁定）。停下的片当天的席位不让给别的候选（联动不占席位，撒娇占席位的这种情况还没处理）。所有调用都
  有回答，`auto_run` 把它当本片自己的停（同 `TITLE_NOT_ACCEPTED`：连停 `STUCK_AFTER` 轮后列为 stuck），不当成等模型。
-- 标题链（`lane_rules.json` `title_pipeline.chain`，`lane_rules.title_chain`；缺省 `full`，其他值报错）：2026-12-06 起为 `lean`
- （频道的要求：现行 18、精简不带写法判官 20、精简带短判官 23，按事先定的规则取不带判官的；写法判官退出，
- 代码检查与事实判官保留）。`lean` 五步：① 读片一遍（`title_understanding.understand_lean`，`title-read-1`，档位同合并），
- 字幕前先给读片背景（[60-title-reading.md](60-title-reading.md)）和同场他人已发标题（`collab_guests.peer_video_titles`，至多 12 条），每处落点标看点档 `layer`
- （`prompts/title_read_layer.md`；非正整数当没标）；不读第二遍、不合并、不查圈内语境（`circle_context.empty`）。
- ② 写手一次答完（`prompts/title_lean_writer.md`：字幕在最前，接 `title.md`，再接润色原则与挑选规则的原文切片
- `title_polish.polish_rules`、`title_pick.pick_rules`）：候选、每条的 `polished_title_body`、封面字三档 `cover_lines_tiers`（只记录）、
- 替频道主排好的 `pick_order`/`picks`；润色经 `_offer_polishes` 入候选（与 `title-polish` 调用同一入口），排序经
- `title_pick.rank_round(writer_pick=…)`，不再单独调用；写手没排到的候选排最后、记「还可以」并写明。③ 盲读照旧。
- ④ 判官顺序看点档优先（`on_layer_first`：档次、再选片点出、再口味；有落点没标档时同 `on_picked_landing_first`），
- 只问事实判官（`title_judge` 的 `writing` 缺省随链；`title_acceptance.writing_required`：lean 下回执没有写法判官记录也算完整）。
- ⑤ 每片的调用次数按用途写进 PROCESS（「标题链（lean）调用 N 次：…」）和 candidates.json 的 `chain`、`chain_calls`。
- 下面写的两份阅读加合并、圈内语境、润色与挑选调用、写法判官，是 `chain=full` 时的做法；落点、覆盖、机械检查、事实判官和封面字两条链相同。
+- 标题链（`lane_rules.json` `title_pipeline.chain`，`lane_rules.title_chain`；缺省 `full`，其他值报错）：2026-12-06 起为 `lean`（盲评三组各 36 遍「愿意直接发」18/20/23，按预设规则取精简链；完整写法判官退出，留代码检查、事实判官与成对 `pair` 判项）。V4.6.11 现行调用结构（顺利一轮共 6–8 次调用）：
+ ① 读片 `title-read-1` 1 次（`title_understanding.understand_lean`，档位同合并）：字幕前先给读片背景（[60-title-reading.md](60-title-reading.md)）和同场他人已发标题（`collab_guests.peer_video_titles`，至多 12 条），每处落点标看点档 `layer`（`prompts/title_read_layer.md`；非正整数当没标）；不读第二遍、不合并、不查圈内语境（`circle_context.empty`）。
+ ② 写手 `title` 1 次内联产出成对候选标题+`cover_lines`+润色+排序（`prompts/title_lean_writer.md`：字幕在最前，接 `title.md` 与 `title_polish.polish_rules`、`title_pick.pick_rules`）：一次答完候选、`cover_lines`（及只记录的 `cover_lines_tiers`）、`polished_title_body` 与 `pick_order`/`picks`；润色经 `_offer_polishes` 入候选，排序经 `title_pick.rank_round(writer_pick=…)`，不另调 `title-polish`/`title-pick`（未排到的候选排最后、记「还可以」）。
+ ③ 成对盲读 2 次：`cover_blind_read.check_pair_lazy` 并行派发单封面盲读与整卡盲读。
+ ④ 判官与剧透审读（按 `on_layer_first` 看点档优先、再选片点出、再口味；缺档同 `on_picked_landing_first`）：`title_judge` 事实判官首遍 PASS 1 次 + `title_pair_judge` 成对分工判官 2 次 + `cover-spoiler-read` 1 次（`title_acceptance.writing_required`：lean 下不跑完整写法判官，回执顶层 `pair` 绑定成对判项）。
+ ⑤ 调用次数按用途写进 PROCESS（「标题链（lean）调用 N 次：…」）和 candidates.json 的 `chain`、`chain_calls`。下文两遍阅读加合并、圈内语境、独立润色/挑选与完整写法判官仅属 `chain=full`；落点、覆盖、机械检查、事实判官和封面字两条链相同。
 - 读片与落点（`title_understanding.py`；频道的要求）：
  写标题前两份独立阅读加一次合并，定出主线和**一组落点**（`landings`，至多 `LANDINGS_MAX` 处；回答列得更多时按它排的先后留前几处，没列进的写进合并的 `conflicts`，不当格式错误重问），不是一处笑点：选片点出的
  每一下各算一处（`picked`），再加读者自己找到的最反常的一两句；排先后按看点分层，同一层里选片点出的在前（标题封面落在最高一层的看点上，这条不变）；岔话题只留和主线无关的。选片写下的东西由 `clip_init` 存进任务状态——`hook`、最细的那段理由
@@ -212,7 +205,7 @@ named/voice/setup，未过排后，居首未过重写）；标题不要求含原
  说话人、原话、数字、先后和事件仍以字幕核对。判官输入只带本稿件及其修订对应的频道主原话，不传其他片的裁定。
  事实判官把标题和封面字分开判（`title_overall`、`cover_overall`；各查各的真欺诈红线，标题单独读就有的毛病归标题那边判，换一版封面字消不掉的毛病不记在封面字上）：标题首遍过（或 2/3 多数决过）、写法过，标题就采用；封面字没过（或写了说话人标签、身份未知的占位名，或落在频道主否掉的那一下上：本片在 `title_owner_verdicts` 里判差、且他否的是这一下本身（`refused: moment`，原话摘进 `refused_evidence`，如 897000「这句话根本不是笑点啊」）的标题，连同它和字幕连着 4 个字以上相同的那几句及其前后各一句，就是那一下；封面字去掉人名后有一半以上的字按顺序出现在那里、其中至少 3 个连着，又比落在他认可、选定的标题所在那几句更像，就算落在那里，改写了也算（897000：「你刚刚还在抓矿耶」「豆沙：谁在抓？」）；标题用同一个判定 `title_verdicts.refused_lines`（`title_checks` 的 `owner_refused_moment`，硬否决，复审改题同样查）。他只批评写法的（`refused: writing`：写得不好、没理解好、看不懂；676950：这个选题不错，但写法还要再好一点）不否这一下，作为本片的写法反馈交写手和润色（`writing_feedback`，`prompts/title_owner_writing.md`）；判差条目都要标这两类之一，缺了读不进来）只改封面字——
  写手写的封面字是标准（skill 第五节），后面的步骤不改字（本步第 14 条）；沿用的过判标题没存封面字时，带上这一轮写手的封面字一起判（`writer_cover_for_prior`，11-28 687120）。
- 写手先收到所定构图容量；均不否决当轮标题（11-24 178410 两轮 16 条因封面字多一字全灭；298620 榜首因封面字事实不过被刷）。打包前重判时标题和封面字都过才算过（`judged_whole`）。封面字和标题一样把缺口留给片子，不说穿结尾才揭晓的反转、谜底或答案（skill 第四节 “标题不要把前因全说出来，否则就没有可看的了”说的是标题，U608 行政 2026-12-03 解释封面字同理；skill 第五节）：机械检查和事实判官都过后，`cover_spoiler.Reading` 用 `prompts/cover_spoiler_read.md`（`cover-spoiler-read`，Hydrogen）对照字幕读一次；判为说穿就退回写手，预算用完或判读没答复只记 PROCESS、不停片（判断项，不是 §12 硬底线）；修订沿用的已发布封面不重读（926880）。三轮都不过停在第 6 步（`TITLE_NOT_ACCEPTED`），不按
+ 写手先收到所定构图容量；均不否决当轮标题（11-24 178410 两轮 16 条因封面字多一字全灭；298620 榜首因封面字事实不过被刷）。打包前重判时标题和封面字都过才算过（`judged_whole`）。封面字和标题一样把缺口留给片子，不说穿结尾才揭晓的反转、谜底或答案（skill 第四节 “标题不要把前因全说出来，否则就没有可看的了”说的是标题，U608 行政 2026-12-03 解释封面字同理；skill 第五节）：机械检查和事实判官都过后，`cover_spoiler.Reading` 用 `prompts/cover_spoiler_read.md`（`cover-spoiler-read`，默认走 `cpa.model` 即 `gpt-6.2-sol`；仅 `pure_gemini=true` 时走 Hydrogen）对照字幕读一次；判为说穿就退回写手，预算用完或判读没答复只记 PROCESS、不停片（判断项，不是 §12 硬底线）；修订沿用的已发布封面不重读（926880）。三轮都不过停在第 6 步（`TITLE_NOT_ACCEPTED`），不按
  自检得分硬选一条（频道的要求——
  11-23 那批联动标题只过了事实判官，其中两条一个判官都没过，是按得分硬选出去的）。频道主自己定的标题不受判官否决。判官的回包读不成它的结论（不是 JSON、闭合但不合法、缺 `title_overall`/`cover_overall` 或合法的 `title_hit_rule`/`cover_hit_rule`、写法判官回包不是对象或对象里没有任何规定判项）时没有结论：不记成过，也不记成不过，第 6 步按判官调用没答复停下（`CPA_CALL_FAILED`，原因写明读不成），不烧题轮、不是 `TITLE_NOT_ACCEPTED`（`step6_title.title_judge`、`title_authority.UnreadableVerdict`）。
  第 9 步复审不写标题（第 14 条）；修订沿用的线上标题也交写法判官判，但不过不换题（见下文修订片一段）。凡写 `title/title.txt` 的地方同时写
@@ -223,25 +216,22 @@ named/voice/setup，未过排后，居首未过重写）；标题不要求含原
  同一条标题再判一遍（沿用的线上标题只再判写法；`online_kept` 与 `owner` 不再判），两位都过才往下走并改写记录，不过就停（`TITLE_NOT_ACCEPTED`，
  从第 6 步重做）；沿用的线上标题本身重判不过不停，记录改成 `online_kept` 带上异议，照样沿用（封面字不过仍从第 6 步重做）（`step6_title.title_current`；判官模型与额度回退见 [41](41-semantic-repair.md)）。标题要合的是发出去那一刻的技能（我 11-24 的裁定：316670、673640
  在技能 230a913 上线后只从第 9 步重做，带着按上一版判过的标题走到了打包）。
-- 第 6 步重跑时，若存在有效的既有过判记录（`title/accepted.json`，记录原题及 `involved`、`cover_lines` 等候选元数据；`redo` 删除旧 `title/candidates.json` 前若有效旧回执缺 `involved`，仅在第 6 步状态为 `DONE`、回执来源为 `step6` 且 `title/title.txt` 与回执标题一致时先迁入 `chosen.involved`，任一条件不满足时不迁入并在重做摘要与 `PROCESS.md` 记明）且未显式要求重起标题（唯一入口为 `redo --fresh-title`，持久记入状态并附原题、唯一请求标识与尝试计数，由第 6 步消费并在产出标题后清除；已发布修订拒绝 `--fresh-title`；或尚未满足的 `retitle` 要求；无旧回执的普通片、已发布修订与频道主选定标题保持原路径不变），则将该既有过判标题作为第 0 轮的一条候选（`prior_accepted`）一并进入现有生成链路：按完全相同的规范写法、确定性自检、硬否决（`published_duplicate`、`placeholder_identity`、`owner_rejected`，其中新增的频道主历史差评否决与规范化后查重仅作用于注入的 `prior_accepted` 候选）与两位判官验收，并由既有封面字链路核对或补写封面字（回执缺封面字时不捏造）；因原题在其采用时已过口味排序与落点要求，注入的 `prior_accepted` 候选不参与本轮口味重排，也不受本轮落点覆盖重写门约束。选定阶段在既有 `owner_approved` 筛选与硬否决之后，优先采用通过验收的 `prior_accepted` 候选；未通过时按正常候选选定，并在 `PROCESS.md` 写明未沿用原因。显式要求重起标题时，既有标题不入候选、每轮生成提示词均点名不得重复旧题并带本次重起的唯一请求/尝试与轮次标识（保证每轮、每次重试及跨次重起都不命中旧缓存），并对重复旧题施加硬否决。`title/accepted.json` 缺失时静默；存在但形态不合法（含嵌套 `judge` / `judge.cover` 缺字段或类型错误）时不加候选、不崩溃，并在 `PROCESS.md` 记明错误原因。强制层：`title_acceptance.py`、`step6_title.py`、`stage_package.py`、`redo.py`、`cli.py`。
+- 第 6 步重跑时，若存在有效的既有过判记录（`title/accepted.json`，记录原题及 `involved`、`cover_lines` 等候选元数据；`redo` 删除旧 `title/candidates.json` 前若有效旧回执缺 `involved`，仅在第 6 步状态为 `DONE`、回执来源为 `step6` 且 `title/title.txt` 与回执标题一致时先迁入 `chosen.involved`，任一条件不满足时不迁入并在重做摘要与 `PROCESS.md` 记明）且未显式要求重起标题（唯一入口为 `redo --fresh-title`，持久记入状态并附原题、唯一请求标识与尝试计数，由第 6 步消费并在产出标题后清除；已发布修订拒绝 `--fresh-title`；或尚未满足的 `retitle` 要求；无旧回执的普通片、已发布修订与频道主选定标题保持原路径不变），则将该既有过判标题作为第 0 轮的一条候选（`prior_accepted`）一并进入现有生成链路：按完全相同的规范写法、确定性自检、硬否决（`published_duplicate`、`placeholder_identity`、`owner_rejected`，其中新增的频道主历史差评否决与规范化后查重仅作用于注入的 `prior_accepted` 候选）与两位判官验收，并由既有封面字链路核对或补写封面字（回执缺封面字时不捏造）；因原题在其采用时已过口味排序与落点要求，注入的 `prior_accepted` 候选不参与本轮口味重排，也不受本轮落点覆盖重写门约束。选定阶段在 `owner_approved` 与硬否决后优先采用过检的 `prior_accepted`，未通过则按正常候选选并在 `PROCESS.md` 记原因。显式重起时旧题不入池、每轮提示点名禁重旧题并带唯一请求/尝试与轮次标识防中旧缓存，重复旧题硬否决。`title/accepted.json` 缺失静默；形态不合法（含 `judge`/`judge.cover` 缺字段或类型错）时不入池、不崩溃，在 `PROCESS.md` 记错因。强制层：`title_acceptance.py`、`step6_title.py`、`stage_package.py`、`redo.py`、`cli.py`。
 - 第 9 步复审不改标题和封面字，只提异议退回第 6 步（第 14 条），重写的题封照常过 `title_checks` 与判官（11-23：443680 复审改出「游戏里提议用炸弹取暖…」撞本批开头，还把连线方的提议写成像她提的）。
 - 人工审稿可对未发布片执行 `manual_lane retitle --task-dir T --cid C --title TITLE --by WHO --reason WHY [--on-media-host]`：
  正文自动沿用现有前缀，完整标题照常检查；经复审改题的禁词、发布门、第 6 步检查及带现有封面字的两位判官通过后才写标题与
  `reviewer` 回执，记录审稿人和理由。持有同一片运行锁，频道主已定题或已发布的稿件拒绝；已发布稿件的审稿人改题加 `--published`，按 [90-publish](90-publish.md) 核验原稿和线上读回。
  必须先完成第 6 步且封面文件和非空封面字齐全；导入封面的实际文字同样须通过事实判官。判官使用本片普通目录及
  `retitle-` 开头的调用标识；锁内拒绝只记录本次尝试及调用。未取得运行锁时只追加 PROCESS，不与持锁进程争写状态。
- 通过后在写回执和标题前重读状态，若已被取代则拒绝并在最新状态记录尝试；否则先原子替换回执，再原子替换标题，
- 并再次重读最新状态，忘掉标签、包和旧复审；下一次 `run` 重建并重新复审。
- 若两次替换之间中断，回执与标题不一致会被第 8 步阻止；若标题替换后、状态保存前中断，旧步骤状态可能仍在，
- 此时不能依靠回执不一致检查发现。中断后应以同一标题、审稿人和理由重跑 `retitle` 完成改题与回退，之后再 `run`。
- 强杀时尚未记录的判官调用可能缺失，不能据此断言其未发生。
+ 通过后写前重读状态，若已被取代则拒绝并记尝试；否则先原子换回执、再原子换标题，重读状态清掉标签、包和旧复审，下次 `run` 重建复审。
+ 两次替换间中断由第 8 步回执不一致拦下；换标题后未存状态即中断时旧步状态仍在，须以同一参数重跑 `retitle` 完成回退后再 `run`（强杀前未记的判官调用不作未发生断言）。
 - 前缀与简介相关主播行是同一个机械信封，只在 `channel_envelope.py` 定义一次（频道的要求）：`render_talk_title_prefix`
  从结构化对方元组生成，`parse_talk_title` 还原同一元组，只接受 render 的值域；
  `title_policy`、`title_cover_quotes`、封面默认字与事实复审的前缀检查都读它。
  模型和人只写正文：自动标题的 prompt 不让写前缀，脚本按结构化对方重渲染，丢弃模型写的前缀。manual 生成支路用 `title_body` 明确表示正文，按本场 `participants` 核对 `on_stage`，
  由同一渲染器在自检与判官前生成完整标题；正文原有的括号文字保留。旧候选的 `title` 是完整标题，
  直接检查不重渲，解析出的对方须与去重后的出场名单一致，顺序不限；
- 同时给出两字段的候选拒绝，原始模型回包保留。引号外她的名字与“我”并存（公开规则11-20）、联动里的“我”指谁（有的地方用一个“我”，观众不知道这是联动里的谁）由写法判官按 skill 第四节判
+ 同时给出两字段的候选拒绝，原始模型回包保留。引号外她的名字与“我”并存（频道主）、联动里的“我”指谁（有的地方用一个“我”，观众不知道这是联动里的谁）由写法判官按 skill 第四节判
  （模板的 `person_switch`、`pronouns`、`setup`），说话人写错由事实判官判；她自己的话里叫自己名字、句子里点了对方
  名字让“我”只能是她，机械检查分不出来，不再由它否决。
  修订片沿用线上标题前，先重查（`ONLINE_RECHECK`：引语、标签当名字、名字加引号署名框），
@@ -261,13 +251,15 @@ named/voice/setup，未过排后，居首未过重写）；标题不要求含原
  仍按整条量同一对边界；两者整条都不得超过 `platform_max_length`，并验外层空白与括号/引号栈。长度判定只在
  `title_policy.publish_title_length_violations` 一处，其余消费者调 `talk_title_length_ok`。已发布标题不因
  口径变更重判。
+> **历史 gen1 / 单候选兼容契约归档**（现行生产走上方 manual_lane V4.6.11 题封链；背景总览见 ../history/gen1-legacy-contracts.md）
+
 - `assets/lidousha/manual_title_overrides.v1.json` 存正文，不存一条可免检的“最终发布标题”。
 - 单个候选若只有**公共生成文案**中的逐字专名裁决，而没有整份字幕/说话人的完整人工复审，
  只能使用
  `assets/lidousha/candidate_public_text_surface_authorities/<candidate>.public-text-surface-authority.v1.json`。
  它必须绑定 candidate、exact selected interval、带 padding 的 clip-context source pieces、source
  SHA、clip-context SHA、原 selection hook、被替换的机器标题，以及用户只授权的 exact
- substitution；冻结标题只能是该机器标题的最小字节替换，不得记成整题 公开规则手定标题。
+ substitution；冻结标题只能是该机器标题的最小字节替换，不得记成整题频道主手定标题。
  authority 仅约束 selection hook/title/cover/publication 的生成公共词面，不得修改或暗示已复审
  subtitle/speaker，不得解除 publication registry hold，也不得授权上传。title、封面 rendered
  lines、publish draft 与 package/current audit 必须消费并重验同一 authority/consumption；任一
@@ -281,24 +273,24 @@ named/voice/setup，未过排后，居首未过重写）；标题不要求含原
 - CPA 只对人工标题提出了**未获授权的改写**时，可用
  `assets/lidousha/authorities/<candidate>.manual-title-keep-authority.v1.json` 做一次候选级
  KEEP adjudication。它必须封存完整 FAILED receipt、原 title/hook、最终字幕、当次裁决使用的
- clip-context prompt、scorecard、speaker/entity evidence、公开规则的原题批准与发布授权；消费后写
+ clip-context prompt、scorecard、speaker/entity evidence、频道主的原题批准与发布授权；消费后写
  `PASS_WITH_RECORDED_DISSENT`，保留模型异议而不重掷 provider。任一 current bytes/hash/surface
  漂移都继续阻断，不能把这条门当成“人工标题永远正确”。fresh ASR 重建出的 clip-context
  只作为 diagnostic 另记 SHA；它不得替换、伪装或否决已经封存并绑定原 FAILED receipt 的裁决
  prompt。
 - `auto_123655_1613_1676` 的 operator exact title/source-fact projection 只可消费
  `assets/lidousha/authorities/auto_123655_1613_1676.operator-exact-title-source-fact-authority.v1.json`。
- 它逐字绑定 公开规则的 Claude JSONL 身份、line、时间和原话，及 exact title；并重放当前 SRT、
+ 它逐字绑定频道主的 Claude JSONL 身份、line、时间和原话，及 exact title；并重放当前 SRT、
  final-review、chat、boundary、source media、StoryContract/context/scorecard 与完整 FAILED
  source-fact receipt。它只产生 `OPERATOR_EXACT_TITLE_WITH_RECORDED_SOURCE_FACT_DISSENT`：
- CPA 已支持的 `final_selection_hook` 是唯一 final hook；公开规则只裁定 exact title，
+ CPA 已支持的 `final_selection_hook` 是唯一 final hook；频道主只裁定 exact title，
  `provider_pass_claim=false`，完整 CPA FAILED/REPAIR 回执仍保留，绝不可写成 provider PASS。
  此 authority 不授权字幕、媒体、边界、封面或上传；任一候选/标题/sidecar/hash 漂移都必须在
  provider 或封面调用前阻断。
 - 已完整人审字幕但 source-fact provider 只返回不可用形状时，只有 deploy-sealed
  `deterministic-text-narrowing.v1` 才可把候选的旧人工 title/hook 收窄为封存的唯一新 surface。
  authority 必须保存原 FAILED attempt、逐字渲染计划、字幕/entity/uniform-host/source 区间与
- 公开规则/Pro 证据；runtime 重建 transcript/scorecard/entity，并从 Git/deploy-sealed 独立资产重放
+ 频道主/Pro 证据；runtime 重建 transcript/scorecard/entity，并从 Git/deploy-sealed 独立资产重放
  原裁决 prompt 后才可确定性消费，且不得再调 provider。fresh ASR context 只另记 diagnostic SHA，
  不进入裁决 identity。当前唯一 50-codepoint 标题例外也只删除该 candidate、该 exact title/hook/receipt 的
  `publish_title_length_out_of_bounds`；2026-10-31 起正文口径下该标题（45 字正文）已不触发该码，例外保留但不再必需；
@@ -310,7 +302,7 @@ named/voice/setup，未过排后，居首未过重写）；标题不要求含原
  用显式 asset SHA 一次解析**完整队列**，缺任一 candidate 即拒绝；生成的
  `recovery-same-bv-publication-authority.v1` 随 queue→spec→record→publish draft→review
  manifest→authorized manifest→repair plan 全链传递。`verified_public_exact` 逐字保留已
- 合规的公开标题；`reviewer_manual_override` 则要求 registry 中的旧公开正文与现有 公开规则手定
+ 合规的公开标题；`reviewer_manual_override` 则要求 registry 中的旧公开正文与现有频道主手定
  正文完全相等，再统一补当前频道前缀。历史 `authorized-upload-public-verify.v2` receipt
  保留作 registry 的生成/本地复核证据；production 只依赖受管部署的 hash-bound asset，不
  依赖默认不部署的 `reports/`。任一 asset、身份、模式、标题或 surface 漂移都阻断。
@@ -425,4 +417,4 @@ named/voice/setup，未过排后，居首未过重写）；标题不要求含原
 
 - 封面文字按 [70-cover.md](70-cover.md) 的短梗字/歌切/显式全文合同选择；投稿标题与封面
  文案是不同字段。旧“封面必须等于完整标题去前缀”已被后来的短梗字要求取代，不能因
- 投稿标题是 公开规则手定就恢复该旧默认。
+ 投稿标题是频道主手定就恢复该旧默认。

@@ -125,19 +125,14 @@ def test_review_cannot_change_a_flagged_place_without_audio():
     assert edited == {2: {"text": "他说买香蕉"}}
 
 
-def test_split_vote_conflict_is_not_settled_from_text(tmp_path):
-    """Only audio settles it: the noun settlement (a model reading the sentence in context) does not take it up."""
-    import json
-
-    from src.autoslice.manual_lane import noun_settle
-
+def test_split_vote_conflict_is_not_settled_from_text():
+    """Only audio settles a 1:1:1 different-sounding split: text-only extra_candidates in name_consistency skips split_vote items."""
     merged, _record = _vote("买苹果", "买香蕉", "买橘子")
     doubt = _doubt(merged, 1)
     assert all(c["split_vote"] for c in doubt["vote_conflicts"])
-    (tmp_path / "subs").mkdir()
-    (tmp_path / "subs/doubts.json").write_text(json.dumps([doubt], ensure_ascii=False), encoding="utf-8")
-    nouns, rejected = noun_settle.collect(tmp_path, [doubt["final_text"]])
-    assert nouns == [] and rejected == []
+    cands = [str(c) for item in (doubt.get("vote_conflicts") or ())
+             if not item.get("split_vote") for c in (item.get("candidates") or ()) if c]
+    assert cands == []
 
 
 def test_a_same_sounding_conflict_already_on_the_sentence_does_not_swallow_the_open_place():

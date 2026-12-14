@@ -407,9 +407,9 @@ def test_overloaded_through_every_try_still_refuses_by_name_and_keeps_the_eviden
     outcome = step._step3_body(ctx)
     trace = trace_of(ctx)
     assert outcome.reason == 'CPA_CALL_FAILED' and trace['refusal'] == 'CPA_CALL_FAILED'
-    # the model, then the fallback model (41 §换模型兜底), each through its own tries
-    assert cpa.tries_seen == [CPA_TEXT_TRIES] * 2 and cpa.requests == 2 * CPA_TEXT_TRIES
-    assert trace['text_calls'] == 2 * CPA_TEXT_TRIES and trace['events'][-1]['rc'] == 1
+    # Sol defaults to no cross-model fallback (cpa.fallback_model == ""), exhausting its own tries only
+    assert cpa.tries_seen == [CPA_TEXT_TRIES] and cpa.requests == CPA_TEXT_TRIES
+    assert trace['text_calls'] == CPA_TEXT_TRIES and trace['events'][-1]['rc'] == 1
     assert not (ctx.clip_dir / 'subs/final.srt').exists()
 
 
@@ -420,14 +420,13 @@ def test_cut_through_every_ask_still_refuses_by_name_and_keeps_every_original(tm
     trace = trace_of(ctx)
     last = trace['events'][-1]
     assert outcome.reason == 'CPA_CALL_FAILED' and trace['refusal'] == 'CPA_CALL_FAILED'
-    # a cut answer is not answering: the fallback model is asked the same way (41 §换模型兜底), and is cut too
-    # every cut answer of both models is kept and charged, the model's under its name
-    assert last['rc'] == 1 and len(last['rejected_answers']) == 2 * CPA_TEXT_TRIES == last['requests']
+    # Sol defaults to no cross-model fallback: every cut answer on Sol is kept and charged
+    assert last['rc'] == 1 and len(last['rejected_answers']) == CPA_TEXT_TRIES == last['requests']
     assert [r.get('model') for r in last['rejected_answers']].count(None) == CPA_TEXT_TRIES
-    assert trace['text_calls'] == 2 * CPA_TEXT_TRIES and trace['total_tokens'] == 2 * 7 * CPA_TEXT_TRIES
+    assert trace['text_calls'] == CPA_TEXT_TRIES and trace['total_tokens'] == 7 * CPA_TEXT_TRIES
     for attempt in range(1, CPA_TEXT_TRIES + 1):
-        for route in ('agent-001', 'agent-001--fallback'):
-            assert (ctx.clip_dir / f'cpa/{route}.rejected-{attempt}.completion.txt').is_file()
+        assert (ctx.clip_dir / f'cpa/agent-001.rejected-{attempt}.completion.txt').is_file()
+        assert not (ctx.clip_dir / f'cpa/agent-001--fallback.rejected-{attempt}.completion.txt').exists()
 
 
 def test_call_cap_counts_the_retried_requests_not_only_the_turns(tmp_path, monkeypatch):

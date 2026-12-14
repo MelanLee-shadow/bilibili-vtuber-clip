@@ -12,7 +12,7 @@
   "danmaku_root": "replace_me_recordings_root",
   "cover_skill_scripts": "skills/title-cover/scripts",
   "cover_font": "",
-  "_cover_font": "The cover font: a path in the repo (init_channel_profile.py writes assets/<profile>/fonts/ZCOOLKuaiLe-Regular.ttf, an open font; read under <autoslice_base>/current/repo) or a full path on the media host. Empty: <work_root>/assets/fonts/RuiZiZhenYan.ttf, which is not shipped.",
+  "_cover_font": "A repo-relative or media-host absolute font path. The initializer chooses assets/<profile>/fonts/ResourceHanRoundedCN-Heavy.ttf. Keep SourceHanSansSC-Heavy.otf beside it for automatic rotation and ZCOOLKuaiLe-Regular.ttf for glyph fallback. Repo-relative paths are read under <autoslice_base>/current/repo.",
   "intro_dir": "",
   "_intro_dir": "Directory of the branding intro clips on the media host. Empty: <work_root>/assets/intro. A channel without an intro turns the intro off in its branding-intro asset.",
   "search_mcp_url": "",
@@ -23,7 +23,7 @@
     "model": "",
     "score": ""
   },
-  "_speaker_v8": "The channel's voiceprint workspace. Leave all four empty until you have one: a clip where only the host speaks does not use it; a clip with a guest or a watched video stops at step 4 and says so.",
+  "_speaker_v8": "The channel's voiceprint workspace. Leave all four empty until you have one: without it, solo, watched-video, and collab clips still run using on-screen subtitles, arrival-time offsets, and dialogue context.",
   "free_asr": {
     "min_interval_s": 60,
     "rate_limit_cooldown_s": 900,

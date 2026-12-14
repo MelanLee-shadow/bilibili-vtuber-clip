@@ -392,7 +392,17 @@ def danmaku_timeline(ctx: Ctx, cut_len: float) -> tuple[list[evidence_attach.Dan
         source, directory = session_chat(ctx.adapters.danmaku, clip["recording_date"], clip.get("source_dir"))
         stem = Path(clip["source_name"]).stem
         if not local_xml.exists():
-            local_xml.write_bytes(source.fetch(f"{directory}/{stem}.xml"))
+            try:
+                local_xml.write_bytes(source.fetch(f"{directory}/{stem}.xml"))
+            except (OSError, RuntimeError):
+                from . import screen_danmaku_ocr
+                ocr_rows = screen_danmaku_ocr.fallback_timeline(ctx, cut_len)
+                if ocr_rows is not None:
+                    _local(ctx, "danmaku/lines.json").write_text(
+                        json.dumps(ocr_rows, ensure_ascii=False, indent=1), encoding="utf-8"
+                    )
+                    return ocr_rows, []  # type: ignore[return-value]
+                raise
         session, unknown = session_events.load(source, directory, stem, local_xml.read_bytes(),
                                                _local(ctx, "danmaku/session.json"))
     start = clip["start_ms"] / 1000

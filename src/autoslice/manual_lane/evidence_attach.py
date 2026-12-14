@@ -29,7 +29,13 @@ from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
 from . import text_overlap
-from ..text.chat_read_aloud_match import READ_ALOUD_MIN_DELAY_MS, match_metrics, normalize_chat_text
+from ..text.chat_read_aloud_match import (
+    READ_ALOUD_MIN_DELAY_MS,
+    in_chat_time_window,
+    is_screen_clock,
+    match_metrics,
+    normalize_chat_text,
+)
 from . import doubt_policy
 from .recorder_events import event_lookback_s, evidence_texts, evidence_view
 from .recorder_events import Danmaku as Danmaku
@@ -59,6 +65,7 @@ class ReadAloudHit(TimedComment):
 class RankedDanmaku(TimedComment):
     match: float
     quality: float
+    clock: NotRequired[str]
 
 
 class AudioWindow(TypedDict):
@@ -410,7 +417,7 @@ def danmaku_for_cue(cue: TimedText, rows: Sequence[Danmaku], readings: Sequence[
     for row in rows:
         t = float(row["t_s"])
         before = event_lookback_s(row["type"]) if "type" in row else DANMAKU_BEFORE_S
-        if not (a - before <= t <= b + DANMAKU_AFTER_S):
+        if not in_chat_time_window(row, a, b, lookback_s=before, after_s=DANMAKU_AFTER_S):
             continue
         view = evidence_view(row)
         key = normalize_chat_text(view)
@@ -418,7 +425,8 @@ def danmaku_for_cue(cue: TimedText, rows: Sequence[Danmaku], readings: Sequence[
             continue
         match = max((match_metrics(written, r)[0] for written in evidence_texts(row) for r in texts), default=0.0)
         item: RankedDanmaku = {"text": view, "dt_s": round(t - a, 1), "match": round(match, 3),
-                               "quality": round(_quality(view), 2)}
+                               "quality": round(_quality(view), 2),
+                               **({"clock": "screen"} if is_screen_clock(row) else {})}
         if key not in best or (item["match"], item["quality"]) > (best[key]["match"], best[key]["quality"]):
             best[key] = item
     ranked = sorted(best.values(), key=lambda x: (-x["match"], -x["quality"], -len(normalize_chat_text(x["text"]))))
@@ -431,7 +439,8 @@ def danmaku_view(items: Sequence[TimedComment]) -> list[str]:
     for it in items:
         dt = float(it["dt_s"])
         when = f"句前 {-dt:.0f} 秒" if dt < 0 else f"句起点后 {dt:.0f} 秒"
-        out.append(f"{it['text']}（{when}发送）")
+        verb = "画面可见" if it.get("clock") == "screen" else "发送"
+        out.append(f"{it['text']}（{when}{verb}）")
     return out
 
 
@@ -448,7 +457,7 @@ def read_aloud_hit(cue: TimedText, rows: Sequence[Danmaku]) -> ReadAloudHit | No
             continue  # gift/guard labels and usernames are not read-aloud message bodies
         t = float(row["t_s"])
         before = event_lookback_s(row["type"]) if "type" in row else DANMAKU_BEFORE_S
-        if not (a - before <= t <= b - READ_ALOUD_MIN_DELAY_MS / 1000):
+        if not in_chat_time_window(row, a, b, lookback_s=before, min_delay_s=READ_ALOUD_MIN_DELAY_MS / 1000):
             continue
         norm = normalize_chat_text(row["text"])
         if len(norm) < READ_ALOUD_MIN_CHARS:

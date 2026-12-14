@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
-from fakes import FakeCpa, FakeRemote, make_ctx
+from fakes import FakeCpa, FakeRemote, make_ctx, root_commands
 from test_fmr_calls import Recorder, _patch, _prepared
 
 from src.autoslice.manual_lane import cli, stage_package
@@ -65,9 +65,9 @@ def test_the_duplicate_check_runs_as_root_and_hands_its_files_back(tmp_path):
     remote.files["/r/clip/dedup/result.json"] = json.dumps({"decision": "UNKNOWN"}).encode()
     assert step0_dedupe(_dedupe_ctx(tmp_path, remote)).ok
     [body] = [b for n, b in remote.scripts if n == "s0-dedupe"]
-    [as_root] = [line for line in body.splitlines() if "check_external_duplicate_clips.py" in line]
-    assert as_root.startswith("sudo -n /usr/bin/python3 ") and " bash -c '" in as_root and "--upload-account if-configured" in as_root
-    assert f"--asr-cache-dir {layout().external_asr_cache_dir} " in as_root     # the one place every check reads and keeps external transcripts
+    [command] = root_commands(body)
+    assert "check_external_duplicate_clips.py" in command and "--upload-account if-configured" in command
+    assert f"--asr-cache-dir {layout().external_asr_cache_dir} " in command     # the one place every check reads and keeps external transcripts
     assert "sudo -n /usr/bin/python3 " in body and "sudo -n chown -R" in body and "/r/clip/dedup" in body and body.rstrip().endswith("exit $rc")
 
 

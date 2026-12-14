@@ -6,6 +6,12 @@ from collections.abc import Sequence
 from typing import NotRequired, TypedDict
 
 
+class Line(TypedDict):
+    start_ms: int
+    end_ms: int
+    text: str
+
+
 class Person(TypedDict):
     name: str
     aliases: NotRequired[list[str]]
@@ -13,6 +19,12 @@ class Person(TypedDict):
     voice: NotRequired[list[Sequence[float]]]   # reference speaker embeddings (same embedder as the windows)
     same_session_voice: NotRequired[list[Sequence[float]]]   # ... recorded over the same sound paths as this recording
                                                 # (her settled lines of another clip of the same session)
+
+
+class Window(TypedDict):
+    start_ms: int
+    end_ms: int
+    vector: Sequence[float]
 
 
 class Opinion(TypedDict):

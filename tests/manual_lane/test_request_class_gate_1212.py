@@ -1,4 +1,4 @@
-"""12-12 (公开规则): where a request lands decides how it is paced. 「对于API API你只要不请求到API自己的rate limit就无所谓」;
+"""12-12 (the channel owner): where a request lands decides how it is paced. 「对于API API你只要不请求到API自己的rate limit就无所谓」;
 「订阅也不要薅的太猛，以免订阅被封号」; 「剪映、CapCut这种免费接口不要薅太猛」.
 
 CPA is not one class (docs/pipeline/44-models.md item 14): a GPT model goes to the GPT Plus subscription first, a Gemini model to

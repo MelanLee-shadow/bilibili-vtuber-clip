@@ -1,7 +1,7 @@
-"""Where a sentence answers someone else's line, and what the deciding stages are shown there (公开规则U756;
+"""Where a sentence answers someone else's line, and what the deciding stages are shown there (the channel owner;
 h1212-context-debate FINAL §1.3).
 
-公开规则EST (U756): what listening cannot settle is decided by the same clip's context, and the context
+the channel owner EST (U756): what listening cannot settle is decided by the same clip's context, and the context
 includes the SC, the comment or the other speaker's line a sentence answers (a viewer writes 「不要吃<word>」, she answers
 「就要吃<word>」). (U762, a garbled word decided by what the clip is about, is not here: the paragraph and the names section
 written for it were taken out, 40-step item 22.)
@@ -39,6 +39,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict
 
+from ..text.chat_read_aloud_match import is_screen_clock
 from . import read_aloud_copy, split_vote, text_overlap
 from .evidence_attach import DANMAKU_BEFORE_S
 from .lane_rules import rules
@@ -103,11 +104,12 @@ class Context:
 
     def unread(self, k: int) -> tuple[list[Row], list[Row]]:
         """(the unread SCs, the unread comments) sent before sentence k, nearest first."""
-        cfg, start = _cfg(), float(self.cues[k]["start_s"])
-        before = sorted((r for r in self.rows if float(r["t_s"]) < start and _key(r) not in self._read),
-                        key=lambda r: -float(r["t_s"]))
+        cfg, start, end = _cfg(), float(self.cues[k]["start_s"]), float(self.cues[k]["end_s"])
+        before = sorted((r for r in self.rows if (float(r["t_s"]) < start or (is_screen_clock(r) and float(r["t_s"]) <= end + 5.0))
+                         and _key(r) not in self._read), key=lambda r: -float(r["t_s"]))
         sc = [r for r in before if r.get("type") == "sc"][:int(cfg["unread_sc"])]
-        said = [r for r in before if r.get("type") is None and float(r["t_s"]) >= start - DANMAKU_BEFORE_S
+        said = [r for r in before if r.get("type") is None
+                and (float(r["t_s"]) >= start - DANMAKU_BEFORE_S or (is_screen_clock(r) and float(r["t_s"]) >= start - 30.0))
                 and letters(r["text"])][:int(cfg["unread_comments"])]
         return sc, said
 
@@ -138,7 +140,8 @@ class Context:
 def chat_line(row: Row, start_s: float) -> str:
     dt = float(row["t_s"]) - start_s
     when = f"句前 {-dt:.0f} 秒" if dt < 0 else f"句起点后 {dt:.0f} 秒"
-    return f"{'SC' if row.get('type') == 'sc' else '弹幕'}：{row['text']}（{when}发送）"
+    verb = "画面可见" if is_screen_clock(row) else "发送"
+    return f"{'SC' if row.get('type') == 'sc' else '弹幕'}：{row['text']}（{when}{verb}）"
 
 
 def chat_body(line: str) -> str:

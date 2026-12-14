@@ -369,5 +369,5 @@ def step5_burn(ctx: Ctx) -> StepOutcome:
         process.append(colour_line)
     return StepOutcome(True, products=products,
                        note=f"intro={verdict.evidence.get('intro_id')} offset={verdict.evidence.get('intro_offset_ms')}ms "
-                            f"OCI3 {rd}/burn/final.mp4",
+                            f"{rd}/burn/final.mp4",
                        process=process)

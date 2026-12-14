@@ -5,7 +5,13 @@ fallback model answered.  The answer is whole and the same each time, so asking 
 A cut answer or a good one between them starts the count again.  Offline fakes only."""
 from __future__ import annotations
 
+import pytest
 from fakes import FakeRemote, make_ctx
+
+
+@pytest.fixture(autouse=True)
+def _pure_gemini_neon_chain(monkeypatch):
+    monkeypatch.setenv("MANUAL_LANE_TITLE_PURE_GEMINI", "1")
 
 from src.autoslice.manual_lane import cpa_ledger, step_io
 from src.autoslice.manual_lane.adapters import CPA_TEXT_TRIES
@@ -19,7 +25,7 @@ class _Scripted:
     """The main model answers from `script` in turn (then keeps leaving a value out); any other model answers well."""
 
     def __init__(self, script):
-        self.script, self.models, self.main = list(script), [], step_io._cpa_settings_of(None)[0]
+        self.script, self.models, self.main = list(script), [], step_io._cpa_settings_of("title-read")[0]
 
     def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None, source=None):
         self.models.append(model)
@@ -34,7 +40,7 @@ class _Scripted:
 def _ask(tmp_path, script, call_id="title-read-1"):
     cpa = _Scripted(script)
     ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
-    return ctx, cpa, step_io._ask_cpa(ctx, call_id, "Q")
+    return ctx, cpa, step_io._ask_cpa(ctx, call_id, "Q", purpose="title-read")
 
 
 def test_two_answers_with_a_value_left_out_in_a_row_send_the_third_request_to_the_fallback(tmp_path):
@@ -70,5 +76,5 @@ def test_a_rerun_counts_the_left_out_answers_earlier_runs_kept(tmp_path):
         cpa_ledger.keep(path, "Q", f"{cpa_ledger.LEFT_OUT}: x)")
     assert cpa_ledger.left_out_streak(ctx.clip_dir / "cpa", "title-read-1", "Q") == 2
     assert cpa_ledger.left_out_streak(ctx.clip_dir / "cpa", "title-read-1", "another question") == 0
-    record = step_io._ask_cpa(ctx, "title-read-1", "Q")
+    record = step_io._ask_cpa(ctx, "title-read-1", "Q", purpose="title-read")
     assert cpa.models == [step_io.fallback_chain(cpa.main)[0]] and record["model"] == cpa.models[0]     # the main model is not asked

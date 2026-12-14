@@ -20,7 +20,7 @@
 | `<autoslice_base>/cpa.env` | 模型网关的地址和密钥：`CPA_BASE_URL`、`CPA_API_KEY`。文字、看图、复听用的音频模型都走这个网关（用哪些模型见 `assets/manual_lane/lane_rules.json`）；流水线只读 `<autoslice_base>/` 下的这几个 `*.env`，不读别处的 `.env`。整片识别用的 `mai.env`、`moss.env` 可选。[凭据说明](../docs/credentials.md) 写于早先版本，其中的 `preflight.py`、发布工具、别的 `.env` 路径和模型名以本文为准 |
 | `<autoslice_base>/PUBLISH_PAUSED` | 无人值守自动投稿的暂停开关：新搭频道默认先建好它，成片未人工抽检稳定前不自动首发 |
 | `<work_root>` | 工作根：每个录像日一个目录，共用资产在 `<work_root>/assets` |
-| `<work_root>/assets/fonts`、`<work_root>/assets/intro` | 封面字体和片头。默认字体文件名 `RuiZiZhenYan.ttf` 不随仓库分发：放一个同名字体，或在 `manual_lane.json` 的 `cover_font` 写另一个字体文件在**媒体主机上的完整路径**（`assets/<id>/fonts/` 里有开源字体，同步后在 `<autoslice_base>/current/repo/assets/<id>/fonts/` 下）。没有片头就让 `assets/<id>/intro/branding_intro.v1.json` 保持 `enabled: false`（模板默认），第 5 步不加片头 |
+| `assets/<id>/fonts/`、`<work_root>/assets/intro` | 封面字体和片头。初始化会为 `cover_font` 选随仓的资源圆体 Heavy，也可填写媒体主机上的绝对路径。没有片头时保留 `assets/<id>/intro/branding_intro.v1.json` 的 `enabled: false` |
 
 最小布置（`venv-main` 和各 `*.env` 可以是指向已有环境和凭据文件的软链）：
 
@@ -33,11 +33,12 @@ rsync -a --exclude=.venv --exclude=.git ./ <主机>:<autoslice_base>/current/rep
 
 另外需要：
 
-- `ffmpeg`、`ffprobe`，CJK 字体。
+- 安装 `ffmpeg` 和 `ffprobe`。烧录默认用资源圆体 Heavy（84 号、6 描边），封面在资源圆体 Heavy 与思源黑体 Heavy 间轮换。四款 CJK 字体的授权见 [NOTICE](../NOTICE)。
+- 在媒体主机运行 `python3 scripts/setup_local_ocr.py`，准备用于读取画面内字幕的免费本地 RapidOCR（PP-OCRv6）。
+- 将题封渲染工具装到 `manual_lane.json` 的 `cover_skill_scripts` 指定目录。
 - **`remote_user` 必须能免密 `sudo -n`。** 需要密钥的命令在 root 子 shell 里读 `*.env` 再运行，控制端从不读取或打印密钥；
   没有免密 sudo 时第一次主机调用就会失败。先在主机上试 `sudo -n true`。
-- 声纹工作区（`manual_lane.json` 的 `speaker_v8`）按频道登记。**还没有就四项都留空**：只有主播一个人说话的片不用它；
-  有嘉宾或在看视频的片会停在第 4 步并写明缺它。
+- 声纹工作区（`manual_lane.json` 的 `speaker_v8`）按频道登记。**还没有就四项都留空**：默认不使用声纹证据，单人、看视频与联动切片照常按画面字幕、到达时间差与上下文继续制作；配好后自动启用声纹。
 
 ## 3. 建频道
 
@@ -71,7 +72,7 @@ rsync -a --exclude=.venv --exclude=.git ./ <主机>:<autoslice_base>/current/rep
      `&HAABBGGRR`）。换成自己频道的颜色，不要沿用别的频道的主播颜色；没有这个文件第 5 步会停下。主播描边先用她的代表色
      （应援色），代表色当描边看不清（比如白色）就取形象的主色，如眼睛颜色；开工检查要求字色和描边的对比至少 2。联动里定到具体某人的嘉宾句用 `guest` 样式换上她自己的描边色（`assets/manual_lane/person_colours.v1.json`，各频道共用；没有登记的人用 `guest` 原样）。
    - `proper_nouns.json`（名字表）和 `mishearing_pairs.json`（误听对照）：第 3 步写字幕时查名字用。`init_channel_profile`
-     已建好，名字表里只有主播一行；同圈主播、常提到的作品和人照那一行的格式往下加，加完运行
+     会按实际读法分列主播全名和简称，可用 `--short-name` 指定简称。同圈主播、作品等专名照这个格式追加，加完运行
      `AUTOSLICE_PROFILE=<id> .venv/bin/python -m src.autoslice.manual_lane.mishearing` 重新生成误听对照。
    - `slice_selection_metric.md`：必须换成自己频道的，是「## 优先级分层」里以「第一层」开头的那一条（这个频道什么题材最要紧）。
      文中的 `lidousha_centrality` 是代码里的评分字段名，意思是“和主播本人有多相关”，不要改名。
@@ -91,6 +92,10 @@ AUTOSLICE_PROFILE=<id> .venv/bin/python -m pytest -q tests/manual_lane/test_chan
 `--config-only` 只查配置能否读通；不带它会连同声纹、名额授权等生产素材一起查，新频道在备齐之前是 `BLOCKED`，这不妨碍做片。
 输出里的 `lane_config_unfilled` 列出 `manual_lane.json` 里还是模板占位的键；`notes` 说明哪些缺项是预期的。
 整套测试不要设 `AUTOSLICE_PROFILE`；只有上面这一条是带着自己的 profile 跑的。
+
+公开爬虫按频道读 `assets/<id>/` 里的名册、热词和圈内称呼来源。`config/scheduled_crawlers.v1.json` 列出时间、参数和状态文件。
+调用 `src.autoslice.scheduled_crawlers` 的 `render_units(load_jobs(), base="/path/to/autoslice", profile="<id>")` 生成 systemd 单元。
+每个频道用自己的运行目录，先准备 `logs/` 和 `state/`，圈内称呼与新闻任务使用该目录下的 `cpa.env`。
 
 ## 4. 录像放在哪
 

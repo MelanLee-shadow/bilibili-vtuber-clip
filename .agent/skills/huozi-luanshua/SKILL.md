@@ -1,38 +1,37 @@
 ---
 name: huozi-luanshua
-description: Build, repair, verify, or review the host's “活字乱刷” reconstructions from historical recordings; find source phrases, distinguish speakers, suggest edits, and produce no-upload comparisons.
+description: 从历史直播录播中检索、拼装、核验或修复主播“活字乱刷”语音重组；负责找原话出处、核对说话人、给顺畅改词建议并产出不自动上传的试听对比。
 ---
 
 # 活字乱刷
 
-Use `src/autoslice/models/deployed_code_root.py` to locate committed code on the task host; its live cache and recordings are source authority. The Mac worktree is for code, tests, and review.
+先通过 `src/autoslice/models/deployed_code_root.py` 定位任务主机上已部署的代码目录，并以主机上的实时缓存与原始录播作为唯一素材权威；本机工作树只用于改代码、跑测试与审片。
 
-Use `scripts/huozi_luanshua.py`; do not replace its evidence and render gates with an ad-hoc concat script.
+统一使用 `scripts/huozi_luanshua.py` 执行重组与检验，不要手写临时拼接脚本绕过证据校验与渲染门禁。
 
-## Procedure
+## 操作步骤
 
-1. Search all indexed historical transcripts. Treat a date suggested by 维护者 as a lead, not the only search scope.
-2. Re-extract promising intervals from the immutable original recording. Bind the media hash and run word-timed BCUT plus an independent second transcript authority. If they differ only on a name homophone, or an 维护者 export cue fixes a misheard span, keep both raw results, add a hash-bound human review, plan on the spoken audio; never rewrite ASR.
-   Attach via source manifest `proper_name_review_path` and `proper_name_review_sha256`; see `bind_name_review` for repeated utterances.
-3. In mixed-speaker recordings, verify every selected cue as the host. Explicitly reject known guest cues even when their wording is a perfect match.
-4. Record the exact millisecond coverage of each human or voiceprint decision. Never promote context, an adjacent cue, or a partially confirmed phrase to a wider trusted range. A confirmation of `小李是` does not authorize the following `零`.
-5. Plan exact reconstruction with the fewest, longest natural pieces. Prefer a continuous `是零` or longer phrase over a standalone clause-final `零`. Inspect the actual selected source IDs and ranges; do not infer continuity from ASR text.
-6. If a small wording change preserves the joke and materially improves segment length, render both the original and suggested sentences and label them plainly for 维护者.
-7. Render only a verified plan. Keep `upload_enabled=false` and `REVIEW_READY_NO_UPLOAD` unless 维护者 separately authorizes publication.
-8. Validate each final with full decode, ffprobe, subtitle checks, and fresh BCUT plus Jianying whole-video ASR. Report homophones or uncertain recognition instead of rewriting the evidence.
+1. 检索全部已建索引的历史转写稿；频道主给出的日期只作线索，不要把检索范围死锁在单个日期。
+2. 从不可变原始录播重新截取候选区间，绑定媒体文件哈希，并同时跑通带逐字时间戳的 BCUT 与独立第二家识别稿。如果两份识别只差在专名同音字，或人工导入的字幕纠正了听错片段，两份原始识别都要保留，再额外挂一份绑定哈希的人工复核记录来规划拼接语音，绝不要修改原始识别结果（通过素材清单的 `proper_name_review_path` 和 `proper_name_review_sha256` 挂载；同一句话重复出现时的处理见 `bind_name_review`）。
+3. 遇到多人同场的混音录播，必须逐条核验选中的每一句确实是主播本人说话；哪怕嘉宾的字面和台词严丝合缝，也要明确剔除。
+4. 精确记下每次人工或声纹确认所覆盖的毫秒起止范围，绝不把上下文、邻近片段或只确认了一半的短语外推成更大的可信区间——确认了「小李是」不等于自动放行紧跟着的「零」。
+5. 用最少、最长、最自然的连续原话片段规划拼装：优先取整段连续的「是零」或更长短语，少用句末孤立的单个「零」。规划前必须核对实际选中的素材编号与毫秒区间，不能只看识别文字猜测发音是否连贯。
+6. 若微调一两个字就能保住笑点并明显拉长连续原话片段，把“原句”和“建议改句”两版都渲染出来并标明区别，交给频道主试听挑定。
+7. 只有整套方案都通过证据核验才能渲染成片；始终保持 `upload_enabled=false` 与 `REVIEW_READY_NO_UPLOAD`，未经频道主单独授权绝不上传。
+8. 对每条输出成片做完整解码检查、`ffprobe` 校验、字幕检查，以及全新一遍 BCUT 加剪映整片识别复验；复验发现同音或拿不准的字如实汇报，不篡改验证证据。
 
-## Source audit gate
+## 素材溯源门禁
 
-For every delivered candidate, keep a manifest row for each piece with:
+每个交付候选的清单里都必须逐段记录：
 
-- original recording date and absolute media path;
-- source utterance and exact core/cut milliseconds;
-- immutable media and evidence hashes;
-- transcript authorities;
-- speaker authority and its exact covered range.
+- 原始录播日期与绝对媒体路径；
+- 原句内容以及核心字与切分处的精确毫秒区间；
+- 不可变源媒体与证据文件的哈希；
+- 双家转写证据来源；
+- 说话人认定依据及其精确覆盖的时间区间。
 
-If 维护者 says a source is wrong, stop tuning fades. Trace the delivered file hash through the manifest and intermediate piece back to the original recording, discard the disputed source, and rebuild from newly verified material.
+一旦频道主指出某段素材源不对，立刻停止调淡入淡出或音量参数；顺着成品哈希、清单和中间片段追回原始录播，废弃有争议的那段素材，从新核实的片段重新拼装。
 
-## Handoff
+## 交付要求
 
-Deliver clickable local MP4 paths and a compact source table. Do not upload as part of试听交付. When code or workflow changes were requested, run focused tests first, then the repository suite and the production smoke required by `AGENTS.md` before claiming the runtime is updated.
+只交付可点击的本机 MP4 文件路径和精简后的出处对照表；试听交付严禁自动投稿。如果本轮还应要求改动了代码或流程，交差前必须先跑完针对性单测，再跑全仓测试以及 `AGENTS.md` 要求的生产冒烟检查。

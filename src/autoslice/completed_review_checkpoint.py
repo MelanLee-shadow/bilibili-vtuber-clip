@@ -45,6 +45,17 @@ def response_in_progress() -> bool:
     return _active_response.get()
 
 
+def inherit_ruling_context(wrapper: Callable, source: Callable) -> Callable:
+    """Keep a recording/routing wrapper on the source's ordinary raw lane."""
+    for name in ('cpa_cache_identity', 'provider_runtime_binding', 'provider_diagnostics',
+                 'completed_review_root', 'completed_review_binding', 'semantic_policy_version',
+                 'cpa_resource_pressure', '_semantic_attempt_recorder', 'terminal_retry_capable',
+                 'timeout_seconds', 'terminal_retry_wallclock_seconds','durable_text_transport'):
+        if hasattr(source, name):
+            setattr(wrapper, name, getattr(source, name))
+    return wrapper
+
+
 def _semantic_binding(binding: Mapping[str, object]) -> dict:
     """Execution locations and transport snapshots describe an observation, not a question."""
     result = dict(binding)

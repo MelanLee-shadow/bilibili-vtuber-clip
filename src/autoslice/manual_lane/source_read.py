@@ -33,10 +33,10 @@ class SourceMissing(StateError):
     """No file of the named recording in any directory it could be in; the message says which were looked in."""
 
 
-def _as_root(command: str, owned_dir: str, *, recursive: bool = True) -> str:
-    """`command` as root, its exit code kept, `owned_dir` handed back to the lane's user (root_script puts the command in
-    single quotes, so a quote inside it is closed, escaped and reopened)."""
-    return root_script(command.replace("'", "'\\''"), env=(), owned=owned_dir, recursive=recursive)
+def _as_root(command: str, owned_dir: str, *, recursive: bool = True, source: str | None = None) -> str:
+    """Run a recording command and hand elevated outputs back to the lane user."""
+    local_dirs = (str(PurePosixPath(source).parent), owned_dir) if source is not None else (owned_dir,)
+    return root_script(command.replace("'", "'\\''"), env=(), owned=owned_dir, recursive=recursive, local_dirs=local_dirs)
 
 
 def _input_seek(at_s: float) -> list[str]:
@@ -60,7 +60,7 @@ def source_cut_script(source: str, *, start_s: float, duration_s: float, output:
     argv = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *_input_seek(coarse), "-i", source,
             "-ss", f"{lead:.3f}", "-map", "0:v:0", "-map", "0:a:0", *VIDEO_ENCODE, "-af", audio,
             *AUDIO_ENCODE, "-t", f"{duration_s:.3f}", "-movflags", "+faststart", output]
-    return _as_root(shlex.join(argv), str(PurePosixPath(output).parent))
+    return _as_root(shlex.join(argv), str(PurePosixPath(output).parent), source=source)
 
 
 def source_audio_probe_script(source: str, windows: Mapping[str, tuple[float, float]], *, audio_filter: str,
@@ -73,7 +73,7 @@ def source_audio_probe_script(source: str, windows: Mapping[str, tuple[float, fl
         argv = ["ffmpeg", "-hide_banner", "-nostdin", *_input_seek(start), "-t", f"{end - start:.3f}", "-i", source,
                 "-vn", "-af", audio_filter, "-f", "null", "-"]
         commands.append(f"{shlex.join(argv)} 2> {shlex.quote(f'{log_dir}/snap-{name}.log')}")
-    return _as_root("; ".join(commands), log_dir)
+    return _as_root("; ".join(commands), log_dir, source=source)
 
 
 def source_audio_script(source: str, *, workdir: str, fingerprint: str) -> str:
@@ -88,12 +88,13 @@ def source_audio_script(source: str, *, workdir: str, fingerprint: str) -> str:
     command = (f"if {kept}; then echo AUDIO_REUSED; else rm -f {shlex.quote(audio)} {shlex.quote(part)} {shlex.quote(mark)}; "
                f"{shlex.join(argv)} && mv {shlex.quote(part)} {shlex.quote(audio)} "
                f"&& printf %s {shlex.quote(fingerprint)} > {shlex.quote(mark)} && echo AUDIO_OK; fi")
-    return _as_root(command, workdir)
+    return _as_root(command, workdir, source=source)
 
 
 def source_exists_script(path: str) -> str:
     """Exit code 0 when `path` (a link is followed) is a non-empty file; asked as root, like the reading."""
-    return root_script(f"test -s {shlex.quote(path)}".replace("'", "'\\''"), env=())
+    return root_script(f"test -s {shlex.quote(path)}".replace("'", "'\\''"), env=(),
+                       local_dirs=(str(PurePosixPath(path).parent),))
 
 
 def find_source_dir(remote: Remote, name: str, directories: Sequence[str]) -> str | None:

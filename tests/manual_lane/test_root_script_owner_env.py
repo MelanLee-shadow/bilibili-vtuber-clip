@@ -54,8 +54,9 @@ def host(tmp_path, monkeypatch):
     monkeypatch.setattr(adapters, "layout", lambda: dataclasses.replace(adapters._LAYOUT, work_root=str(work)))
     for name in adapters.ROOT_ENV_PASSTHROUGH:
         monkeypatch.delenv(name, raising=False)
-    return type("Host", (), {"work": work, "log": log, "remote": adapters.LocalRemote(scripts_dir=str(tmp_path / "scripts")),
-                             "tmp": tmp_path})()
+    remote = adapters.LocalRemote(scripts_dir=str(tmp_path / "scripts"))
+    monkeypatch.setattr(remote, "uses_sudo", lambda: True)
+    return type("Host", (), {"work": work, "log": log, "remote": remote, "tmp": tmp_path})()
 
 
 def _run(host, body, name="t", timeout=30):
@@ -235,13 +236,14 @@ def test_every_run_switch_the_remote_tools_read_is_either_listed_or_known_to_be_
     for tool in [*(REPO / "assets" / "manual_lane" / "remote").glob("*.py"), *imported]:      # the tools and the modules they import
         read |= set(re.findall(r"MANUAL_LANE_[A-Z0-9_]+", tool.read_text(encoding="utf-8")))
     set_by_generator = {"MANUAL_LANE_REMOTE_REPO", "MANUAL_LANE_INTRO_DIR", "MANUAL_LANE_PIN_INTRO",      # remote_python / step5_burn
-                        "MANUAL_LANE_ROUTE_SALT"}      # step3_materials.hybrid_vision_command: exported inside the command root_script runs
+                        "MANUAL_LANE_ROUTE_SALT", "MANUAL_LANE_LOCAL_USER"}  # step3_materials / root_script
     assert read - set_by_generator <= set(adapters.ROOT_ENV_PASSTHROUGH), read - set_by_generator - set(adapters.ROOT_ENV_PASSTHROUGH)
 
 
 def test_the_script_still_runs_in_a_shell_with_nothing_set_and_keeps_its_structure(host):
-    """No switch set and no credentials: the command line is the one it was (sudo watchdog, bash -c, the command)."""
+    """Without a local adapter the command still needs the elevated watchdog header."""
     script = adapters.root_script("echo hi", env=["cpa"])
-    assert "bash -c 'set -a; . " in script and "set +a; export PYTHONDONTWRITEBYTECODE=1; echo hi'\n" in script
+    assert "_lane_command='echo hi'" in script and "bash -c 'set -a; if " in script
+    assert "set +a; export PYTHONDONTWRITEBYTECODE=1; unset MANUAL_LANE_LOCAL_USER;" in script
     out = subprocess.run(["bash", "-c", "MANUAL_LANE_WATCHDOG=''\n" + script], capture_output=True, text=True, check=False)
     assert out.returncode != 0 and "MANUAL_LANE_WATCHDOG" in out.stderr           # outside an adapters script it still stops loudly

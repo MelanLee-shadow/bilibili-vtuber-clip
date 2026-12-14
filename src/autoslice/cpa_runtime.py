@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from src.autoslice.cpa_model_ladder import TOP_CPA_MODEL, cpa_call_timeout_seconds
 
 import json
 import os
@@ -12,7 +13,7 @@ import socket
 import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 USAGE_ENV = "AUTOSLICE_CPA_USAGE_FILE"
@@ -116,6 +117,18 @@ def observed_cpa_request(request, *, timeout: float, model: str, kind: str):
                            elapsed_seconds=time.monotonic() - started)
 
 
+def cpa_attempt_count(path: Path) -> int | None:
+    if not path.is_file():
+        return None
+    try:
+        rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        if not all(isinstance(row, dict) and 'kind' in row for row in rows):
+            return None
+        return sum(row.get('event_type', 'http_attempt') == 'http_attempt' for row in rows)
+    except (OSError, ValueError):
+        return None
+
+
 @contextmanager
 def observed_model_request(*, model: str, kind: str, transport: str):
     started, status = time.monotonic(), 'COMPLETED'
@@ -129,3 +142,20 @@ def observed_model_request(*, model: str, kind: str, transport: str):
             'status':status, 'elapsed_seconds':round(time.monotonic()-started,3)})
 
 
+def build_cpa_qa_command(
+    env_path: Path,
+    *,
+    load_env_file: Callable[[Path], Mapping[str, str]],
+    environment: Mapping[str, str],
+) -> str:
+    """Build the direct semantic-QA command from the bound CPA endpoint."""
+
+    env_file = load_env_file(env_path)
+    base = (env_file.get("CPA_BASE_URL") or environment.get("CPA_BASE_URL") or "").rstrip("/")
+    if not base:
+        raise RuntimeError(f"CPA_BASE_URL missing from environment and {env_path}")
+    return (
+        "python3 scripts/cpa_semantic_qa_llm.py --request {request_json} --response {response_json} "
+        f"--transport direct --model {TOP_CPA_MODEL} --api-mode responses "
+        f"--reasoning-effort medium --max-tokens 16000 --retries 3 --timeout-seconds {cpa_call_timeout_seconds()} --api-base {base} --api-key-env CPA_API_KEY"
+    )

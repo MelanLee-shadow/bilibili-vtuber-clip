@@ -128,15 +128,15 @@ def test_an_answer_the_provider_did_not_complete_fails_retries_and_is_not_cached
     # a cut answer gets every try; an answer held back (filtered or empty) FILTER_STREAK times in a row ends the
     # model's tries early; then the fallback model is asked the same way (41 §换模型兜底) and fails the same way
     tries = 10 if kind == "cut" else oci.cpa_text.FILTER_STREAK
-    assert oci.models == ["gpt-6.2-sol", "gemini-4-neon"]
-    assert oci.requests == 2 * tries, f"{kind}: {oci.requests} request(s); each model must retry up to its tries"
+    assert oci.models == ["gpt-6.2-sol"]
+    assert oci.requests == tries, f"{kind}: {oci.requests} request(s); Sol retries up to its tries without Neon fallback"
     assert record.get("filtered_streak", 0) == (0 if kind == "cut" else tries)
     assert not Path(record["cache_path"]).exists(), f"{kind}: the incomplete answer was cached"
     assert record["response_text"] == ""   # half an answer never reaches a parser
     assert (ctx.clip_dir / "cpa/title-0.completion.txt").read_text(encoding="utf-8") == ""
     out = json.loads(oci.out.read_text(encoding="utf-8"))
     assert out["complete"] is False and out["text"] == "" and out["reason"]
-    assert record["reason"] and record["stderr_tail"].startswith("CPA_FALLBACK_FAILED")
+    assert record["reason"] and not record["stderr_tail"].startswith("CPA_FALLBACK_FAILED")
     assert "CPA_NOT_COMPLETE" in record["stderr_tail"]
 
 

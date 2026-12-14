@@ -1,16 +1,46 @@
-"""搬自旧模块 autoslice.chat_read_aloud_match：只含新流水线在用的名字，定义逐字照搬(搬迁表 scripts/gen1_move/tables/text.json)。"""
+"""搬自旧模块 autoslice.chat_read_aloud_match：只含新流水线在用的名字，并统一发送时钟与画面可见时钟窗口。"""
 
 from __future__ import annotations
+
+from collections.abc import Mapping
 from difflib import SequenceMatcher
 from src.autoslice.text.text_scripts import character_script
 
-
-# Preserve the former re.IGNORECASE ASCII range's four Unicode fold surfaces.
-# This is normalization compatibility, not another script inventory.
 _CHAT_CASEFOLD_SURFACES = frozenset("İıſK")
 
-
 READ_ALOUD_MIN_DELAY_MS = 2_000
+SCREEN_CHAT_LOOKBACK_S = 30.0
+SCREEN_CHAT_AFTER_S = 15.0
+
+
+def is_screen_clock(row: Mapping[str, object]) -> bool:
+    return row.get("clock") == "screen" or row.get("source") == "screen_ocr"
+
+
+def chat_end_s(row: Mapping[str, object]) -> float:
+    t = float(str(row["t_s"]))
+    end = row.get("end_t_s")
+    return max(t, float(str(end))) if isinstance(end, int | float) else t
+
+
+def in_chat_time_window(
+    row: Mapping[str, object],
+    cue_start_s: float,
+    cue_end_s: float,
+    *,
+    lookback_s: float = 90.0,
+    after_s: float = 0.0,
+    min_delay_s: float = 0.0,
+    screen_before_s: float = SCREEN_CHAT_LOOKBACK_S,
+    screen_after_s: float = SCREEN_CHAT_AFTER_S,
+) -> bool:
+    if is_screen_clock(row):
+        t0, t1 = float(str(row["t_s"])), chat_end_s(row)
+        before = lookback_s if lookback_s > 90.0 else screen_before_s
+        return t1 >= cue_start_s - before and t0 <= cue_end_s + max(after_s, screen_after_s)
+    t = float(str(row["t_s"]))
+    upper = cue_end_s + after_s if after_s > 0.0 else cue_end_s - min_delay_s
+    return cue_start_s - lookback_s <= t <= upper
 
 
 def normalize_chat_text(text: str) -> str:

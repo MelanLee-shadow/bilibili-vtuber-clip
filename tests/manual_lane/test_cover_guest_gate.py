@@ -211,6 +211,20 @@ def test_three_equals_words_use_global_140px_floor_without_wordy_override():
     assert table["short_punch_chars"] == 6 and table["short_punch_chars_people_min"] == 3
 
 
+def test_every_channels_copy_of_the_template_table_says_the_same():
+    assets = REPO / "assets"
+    filename = "cover_layout_templates.json"
+    canonical = (assets / "lidousha" / filename).read_bytes()
+    copies = {assets / channel / filename for channel in ("huali", "sumi", "sumire", "_template")}
+    copies.add(REPO / "docs/oss/templates" / filename)
+    copies.update(assets.glob(f"*/{filename}"))
+    for manifest in (REPO / "profiles").glob("*/profile.json"):
+        if manifest.parent.name == "_template":  # Its manifest points to a placeholder; the shipped asset is above.
+            continue
+        profile = load_channel_profile(REPO, manifest_path=manifest, environ={})
+        copies.add(profile.asset_file("cover_layout_templates"))
+    for copy in sorted(copies):
+        assert copy.read_bytes() == canonical, f"{copy} differs from the lidousha cover layout table"
 
 
 def test_a_cover_of_two_is_not_wordy(tmp_path, monkeypatch):

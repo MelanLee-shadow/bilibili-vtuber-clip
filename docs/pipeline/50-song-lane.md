@@ -24,8 +24,8 @@
   只作历史案例，不是 schema authority。生产音频输入优先交 AGY；只有 AGY 出现机器可判定的
   quota、timeout、不可用或无效输出时，才允许把完整、hash 绑定的音轨与 canonical LRC
   交给直接 Gemini API 作有 provenance 的降级观察。降级结果仍须通过同一观察结构、时间证据、
-  本人演唱与完整编曲门；free key 轮换及 paid backup 受独立门控。CPA 不接收音频，只保留
-  文本/语义终审权；普通文字模型不得冒充音频证人。
+  本人演唱与完整编曲门；free key 轮换及 paid backup 受独立门控。纯文字模型调用（如 `/responses` 上的 `gpt-6.2-sol`）绝不接收音频，只保留
+  文本/语义终审权（普通文字模型不得冒充音频证人）；多模态 Gemini 音频听写则统一经 `agy_cli.py` 优先、`cpa_gemini_client.py` 原生 `generateContent` 内联音频后备（见 [README](README.md) 总则第 8 条）。
   观察时交付同源完整音轨（从源局部零点提取、SHA 与时长绑定、低于工具体积限制）和
   无时间的歌词正文/序号；带时间的 reference LRC 留在代码侧，观察后按序号回填，
   最终字幕由参考歌词与同源 BCUT ASR 锚点的单一或分段常量偏移生成。AGY 必须留下成功读取该音轨且在

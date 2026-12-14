@@ -62,6 +62,42 @@ def test_without_a_role_topic_and_for_fixed_phrases_the_characters_stay():
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
+        ("芝麻酱万岁", "芝麻酱万岁"),
+        ("百岁老人", "百岁老人"),
+        ("千岁", "千岁"),
+        ("万元户", "万元户"),
+        ("万年", "万年"),
+        ("一百十岁", "一百十岁"),
+        ("一万十岁", "一万十岁"),
+        ("一万岁", "10000岁"),
+        ("三万元", "30000元"),
+        ("十万块钱", "100000块钱"),
+        ("一百岁", "100岁"),
+        ("十岁", "10岁"),
+        ("十二岁", "12岁"),
+        ("两千五百元", "2500元"),
+    ],
+)
+def test_only_valid_chinese_quantities_change_in_all_subtitle_writers(tmp_path, text, expected):
+    result, hits = normalize.numerals(text)
+    assert result == expected and bool(hits) == (text != expected)
+
+    bcut = [{"id": 1, "start_s": 0.0, "end_s": 2.0, "text": text}]
+    doubts = [{"id": "d1", "cue_id": 1, "state": "KEEP", "final_text": text}]
+    cues, _ = si._final_cues(bcut, doubts)
+    assert [cue["text"] for cue in cues] == [expected]
+
+    ctx = make_ctx(tmp_path, remote=None, cpa=None)
+    st.write_track(ctx.clip_dir, [{"start_s": 0.0, "end_s": 2.0, "text": "原句"}], speakers=False)
+    (ctx.clip_dir / "subs/doubts.json").write_text("[]", encoding="utf-8")
+    applied = sp.apply_fixes(ctx, {"fixes": {"subtitles": [{"cue_id": 1, "text": text}]}})
+    assert applied["subtitles"] == 1
+    assert _texts(ctx) == [expected]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
         ("周六周一纸鸢在窗边", "周六周一纸鸢在窗边"),
         ("星期五星期日一起看云", "星期五星期日一起看云"),
         ("礼拜四周二都有雨", "礼拜四周二都有雨"),

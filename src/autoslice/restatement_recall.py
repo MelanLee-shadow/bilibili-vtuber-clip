@@ -22,7 +22,9 @@ what went wrong.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
+from src.autoslice.channel_profile import LABEL_RE
 
 try:  # pragma: no cover - exercised via the pinyin-present path in tests
     from pypinyin import lazy_pinyin as _lazy_pinyin
@@ -37,6 +39,14 @@ _NON_LEXICAL_RE = re.compile(r"[^0-9A-Za-z一-鿿]+")
 # this local semantic operation must not strip referential 那个 or 了 in 了不起.
 
 
+@dataclass(frozen=True)
+class RestatementCue:
+    index: int
+    start_seconds: float
+    label: str | None
+    text: str
+
+
 def pinyin_tokens(text: str) -> list[str] | None:
     """Toneless pinyin tokens of the lexical content; None when backend absent."""
     if _lazy_pinyin is None:
@@ -49,3 +59,15 @@ def pinyin_tokens(text: str) -> list[str] | None:
     ]
 
 
+def _split_label_prefix(text: str) -> tuple[str, str | None, str]:
+    """Split a leading ``[label] `` marker off a cue's SRT text.
+
+    Returns ``(verbatim_prefix, label, rest)`` — the prefix excludes its
+    trailing whitespace so callers can rejoin it with a single space. Absent
+    a bracket (uniform-host period), label is ``None`` and the text is
+    returned unchanged.
+    """
+    match = LABEL_RE.match(text)
+    if match is None:
+        return "", None, text
+    return text[:match.start(2)].rstrip(), text[1:text.index("]")], match.group(2)

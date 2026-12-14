@@ -102,7 +102,7 @@ def vision(job, name, question, images, out_dir, *, calls):
     (model-isolated cache).  The order is pfc.ask_with_fallback / pfc.agy_first, the same as every other client's.
     Returns (answer text, reused)."""
     primary_model = job["judge_model"]
-    fb_model = str(job.get("fallback_model", "gemini-4-neon") or "").strip()
+    fb_model = str((job["fallback_model"] if "fallback_model" in job else pfc.configured_fallback_model(primary_model)) or "").strip()
     fb_effort = str(job.get("fallback_effort") or "low")
     raw_path = os.path.join(out_dir, f"{name}.response.json")
     key_path = raw_path + ".key.json"

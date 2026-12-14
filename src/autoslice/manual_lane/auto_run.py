@@ -369,7 +369,7 @@ def reclaim_recordings(task: Path, ledger: dict[str, Any], remote: Remote, *, dr
     checks on the host without the `rm` (what it would delete is what it says `DELETED`), marks and writes nothing."""
     from .discover import load_ledger as discover_ledger
     from .discover import mark_recordings_reclaimed
-    from .discover_media import COPY_SUFFIX, RECEIPT_SUFFIX, REPLAY_SUFFIX, archive_dir, direct_room
+    from .discover_media import COPY_SUFFIX, RECEIPT_SUFFIX, RECORDING_SUFFIXES, REPLAY_SUFFIX, archive_dir, direct_room, file_size
 
     room = direct_room()
     if room is None:
@@ -390,16 +390,17 @@ def reclaim_recordings(task: Path, ledger: dict[str, Any], remote: Remote, *, dr
             done.append({"date": date, "what": "recordings", "status": "DEFERRED", "detail": str(exc)})
             continue
         own = [PurePosixPath(str(s["path"])) for s in days[date].get("segments", [])
-               if str(s.get("path", "")).startswith(room + "/") and str(s["path"]).endswith(".flv")]
+               if str(s.get("path", "")).startswith(room + "/") and str(s["path"]).endswith(RECORDING_SUFFIXES)]
         remove = "" if dry_run else 'rm -f "$f" && '
         # a rescued recording (a provenance file beside it) has no spool copy whose going says the mover is done with it: the mover's receipt does
-        released = (f'{{ [ ! -e "${{f%.flv}}{REPLAY_SUFFIX}" ] && [ ! -e "${{f%.flv}}{COPY_SUFFIX}" ] || [ -e "${{f%.flv}}{RECEIPT_SUFFIX}" ]; }}')
+        released = (f'{{ [ ! -e "${{f%.*}}{REPLAY_SUFFIX}" ] && [ ! -e "${{f%.*}}{COPY_SUFFIX}" ] || [ -e "${{f%.*}}{RECEIPT_SUFFIX}" ]; }}')
+        local_size, archive_size = file_size('"$f"'), file_size('"$a"', timeout=120)
         checks = "".join(
             f"f={shlex.quote(str(path))}; a={shlex.quote(archive_dir(path.parent.name) + '/' + path.name)}; "
             f"h={shlex.quote(f'{spool}/{path.parent.name}/{path.name}')}; "
-            "if [ -f \"$f\" ]; then n=$(basename \"$f\"); s=$(stat -c %s \"$f\"); "
-            "as=$(timeout 120 stat -c %s \"$a\" 2>/dev/null || echo MISSING); "
-            f"if [ ! -e \"$h\" ] && [ \"$as\" = \"$s\" ] && ! fuser -s \"$f\" 2>/dev/null && {released}; then {remove}echo DELETED $n $s $f; "
+            f'if [ -f "$f" ]; then n=$(basename "$f"); s=$({local_size}); '
+            f'as=$({archive_size} 2>/dev/null || echo MISSING); '
+            f'if [ ! -e "$h" ] && [ "$as" = "$s" ] && [ -z "$(fuser -f "$f" 2>/dev/null)" ] && {released}; then {remove}echo DELETED $n $s $f; '
             f"else echo KEPT $n $s $as; [ \"$s\" -ge {least} ] && left=1; fi; fi; " for path in own)
         command = f"left=0; {checks}[ $left = 0 ] && echo RECLAIM_DONE; echo RECLAIM_OK"
         result = remote.run_script(name=f"{RECLAIM_SCRIPT}recordings-{date}", timeout=1800,
@@ -433,7 +434,7 @@ def reclaim_discover(task: Path, ledger: dict[str, Any], remote: Remote, *, dry_
     lists the files instead of deleting them and writes nothing."""
     from .discover import FINISHED
     from .discover import load_ledger as discover_ledger
-    from .discover_media import archive_dir
+    from .discover_media import archive_dir, file_size
 
     least = int(rules("auto")["media_min_bytes"])
     now = time.time() if now is None else now
@@ -453,7 +454,7 @@ def reclaim_discover(task: Path, ledger: dict[str, Any], remote: Remote, *, dry_
         if open_clips:         # clips given up for the day are rebuilt from the recording, so 115 must have all of it
             archive = [str(PurePosixPath(archive_dir(PurePosixPath(str(s["path"])).parent.name)) / PurePosixPath(str(s["path"])).name)
                        for s in [*day.get("segments", []), *day.get("reclaimed_segments", [])] if not s.get("stub")]
-            on_115 = "".join(f"[ \"$(timeout 120 stat -c %s {shlex.quote(path)} 2>/dev/null || echo 0)\" -gt 0 ] || {{ echo DISCOVER_NOT_ON_115; exit 0; }}\n"
+            on_115 = "".join(f"[ \"$({file_size(shlex.quote(path), timeout=120)} 2>/dev/null || echo 0)\" -gt 0 ] || {{ echo DISCOVER_NOT_ON_115; exit 0; }}\n"
                              for path in archive)
         body = (f"d={directory}\n[ -d \"$d\" ] || {{ echo DISCOVER_NONE; exit 0; }}\n"
                 "[ -z \"$(find \"$d\" -mmin -1440 | head -n 1)\" ] || { echo DISCOVER_RECENT; exit 0; }\n" + on_115

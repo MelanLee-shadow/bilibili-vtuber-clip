@@ -26,16 +26,12 @@ ROOT = Path(__file__).resolve().parents[1]
 HYDROGEN_WIRE = 'gemini-4-hydrogen'
 SOL, NEON = 'gpt-6.2-sol', 'gemini-4-neon'
 
-# (primary, fallback) -> why it may point at a dearer model, and where the owner allowed it
+# (primary, fallback) -> why it may point at a model dearer by list price (Hydrogen -> Sol is cheaper by real cash price)
 ALLOWED_DEARER = {
-    (SOL, NEON): ('Sol and Neon are the same tier: the judging models the owner set as interchangeable (REQUIREMENTS §3 '
-                  '"换模型按角色对等"; lane_rules cpa._doc; brief L1 "高智力判断/审核同档换 Sol→Neon").  Neon is also asked '
-                  'on its own channels first (Antigravity, then CPA).'),
     (HYDROGEN_WIRE, SOL): ('Hydrogen use that is NOT listening only (NON_LISTENING_HYDROGEN_USES): owner ruling '
                            '2026-12-05 (docs/pipeline/44-models.md, fallback table).  Listening never takes it: it is '
                            'marked 待听 and the clip is suspended (provider_failure_class / manual_lane.suspend).'),
 }
-ALLOWED_DEARER[('gpt-6.1-sol', NEON)] = ALLOWED_DEARER[(SOL, NEON)]      # the previous Sol, same list price, same tier
 # every purpose the lane asks on Hydrogen as its primary model; each is a use that does not listen to audio
 NON_LISTENING_HYDROGEN_USES = {'cover-spoiler-read', 'title-blind-read', 'cover-text'}      # only under title_pipeline.pure_gemini (U764)
 
@@ -123,16 +119,16 @@ def test_the_pure_gemini_vision_fallback_is_no_dearer_either():
 
 
 def test_the_guard_fails_every_other_upward_fallback():
-    cheaper = {SOL: NEON, NEON: HYDROGEN_WIRE}
-    assert _dearer_fallbacks({**cheaper, HYDROGEN_WIRE: SOL}, NEON, [SOL, NEON, HYDROGEN_WIRE]) == []
-    assert _dearer_fallbacks({**cheaper, HYDROGEN_WIRE: NEON}, NEON, [HYDROGEN_WIRE]) == [(HYDROGEN_WIRE, NEON)]
+    assert _dearer_fallbacks({SOL: NEON}, '', [SOL]) == [(SOL, NEON)]                      # Sol -> Neon is forbidden
+    assert _dearer_fallbacks({NEON: HYDROGEN_WIRE, HYDROGEN_WIRE: SOL}, '', [SOL, NEON, HYDROGEN_WIRE]) == []
+    assert _dearer_fallbacks({HYDROGEN_WIRE: NEON}, '', [HYDROGEN_WIRE]) == [(HYDROGEN_WIRE, NEON)]
     assert _dearer_fallbacks({NEON: SOL}, NEON, [HYDROGEN_WIRE]) == [(HYDROGEN_WIRE, NEON)]      # via the default
     assert _dearer_fallbacks({NEON: HYDROGEN_WIRE}, SOL, [HYDROGEN_WIRE, NEON]) == []      # Hydrogen -> Sol is allowed
 
 
-def test_the_chain_a_call_may_walk_climbs_nowhere_but_the_two_allowed_moves():
+def test_the_chain_a_call_may_walk_climbs_nowhere_and_sol_never_moves_to_neon():
     """One call may move on through several models when the account refuses (step_io.next_fallback_model, the one definition
-    _ask_cpa walks): every move is a table fallback allowed above, and from the second move on none costs more than the first."""
+    _ask_cpa walks): Sol has no fallback (suspends on exhaustion), and optional Gemini routes never climb above their first model."""
     from src.autoslice.manual_lane.step_io import fallback_chain
     for first in (SOL, 'gpt-6.1-sol', NEON, HYDROGEN_WIRE):
         chain = fallback_chain(first)
@@ -141,7 +137,41 @@ def test_the_chain_a_call_may_walk_climbs_nowhere_but_the_two_allowed_moves():
         assert all(_no_dearer(later, first) for later in chain[1:]), f'{first}: {chain} climbs above the first model'
         assert len(set(chain)) == len(chain) and first not in chain
     assert fallback_chain(NEON) == [HYDROGEN_WIRE, SOL] and fallback_chain(HYDROGEN_WIRE) == [SOL]
-    assert fallback_chain(SOL) == [NEON], 'Sol -> Neon is the one move; Hydrogen after it would be dearer than Sol by cash'
+    assert fallback_chain(SOL) == [] and fallback_chain('gpt-6.1-sol') == []
+
+
+def test_single_fallback_source_of_truth_drives_every_caller(tmp_path, monkeypatch):
+    """step_io, cpa_model_ladder, pick_frame, and cover_vision share provider_failure_class.configured_fallback_model
+    reading lane_rules.json, with zero hardcoded fallback model literals in those callers."""
+    from src.autoslice import cpa_model_ladder as ladder, provider_failure_class as pfc
+
+    for rel in ('src/autoslice/cpa_model_ladder.py', 'src/autoslice/manual_lane/step_io.py',
+                'assets/manual_lane/remote/pick_frame.py', 'assets/manual_lane/remote/cover_vision.py'):
+        src = (ROOT / rel).read_text(encoding='utf-8')
+        assert '"gemini-4-neon"' not in src and "'gemini-4-neon'" not in src, f'{rel} still hardcodes gemini-4-neon'
+
+    spec = importlib.util.spec_from_file_location('pf_ssot_check', ROOT / 'assets/manual_lane/remote/pick_frame.py')
+    pf = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pf)
+    monkeypatch.delenv('MANUAL_LANE_VISION_MODEL', raising=False)
+    monkeypatch.delenv('MANUAL_LANE_FALLBACK_MODEL', raising=False)
+
+    # Default production rules: Sol has "" across every reader
+    assert fallback_model_of(SOL) == ''
+    assert ladder.quota_fallback_model(SOL) == ''
+    assert pf._models()[:2] == (SOL, '')
+    assert pfc.configured_fallback_model(SOL) == ''
+
+    # Overriding the single JSON truth updates every reader in lockstep
+    custom = json.loads((ROOT / 'assets/manual_lane/lane_rules.json').read_text(encoding='utf-8'))
+    custom['cpa']['fallback_model'] = HYDROGEN_WIRE
+    custom_path = tmp_path / 'custom_lane_rules.json'
+    custom_path.write_text(json.dumps(custom, ensure_ascii=False), encoding='utf-8')
+    monkeypatch.setenv('MANUAL_LANE_RULES', str(custom_path))
+    assert fallback_model_of(SOL) == HYDROGEN_WIRE
+    assert ladder.quota_fallback_model(SOL) == HYDROGEN_WIRE
+    assert pf._models()[:2] == (SOL, HYDROGEN_WIRE)
+    assert pfc.configured_fallback_model(SOL) == HYDROGEN_WIRE
 
 
 def test_hydrogen_goes_to_sol_in_every_reader():

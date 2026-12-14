@@ -50,6 +50,12 @@ def _functions(path: Path) -> set[str]:
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
 
 
+@pytest.mark.parametrize("case", REPLAYS)
+def test_every_replay_of_an_owner_edited_clip_still_exists(case):
+    for filename, name in REPLAYS[case]:
+        path = TESTS / filename
+        assert path.is_file(), f"{case}: {filename} is gone"
+        assert name in _functions(path), f"{case}: {filename}::{name} was renamed or deleted"
 
 
 def test_a_case_without_a_replay_says_what_is_missing():

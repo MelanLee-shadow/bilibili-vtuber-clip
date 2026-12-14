@@ -32,7 +32,7 @@ sys.stdout.write("200")
 """
 
 
-def _bridge(tmp_path: Path, agy: Path | None, state: Path, *, agy_first: str = "1") -> tuple[subprocess.CompletedProcess[str], Path, Path]:
+def _bridge(tmp_path: Path, agy: Path | None, state: Path, *, agy_first: str = "1", enable_neon_fallback: bool = True) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
     tools = tmp_path / "bin"
     tools.mkdir(exist_ok=True)
     curl = tools / "curl"
@@ -47,6 +47,14 @@ def _bridge(tmp_path: Path, agy: Path | None, state: Path, *, agy_first: str = "
     env.update(PATH=f"{tools}{os.pathsep}{env['PATH']}", CPA_BASE_URL="https://cpa.invalid/v1", CPA_API_KEY="test-only",
                CURL_MODELS=str(asked), CPA_BACKOFF_BASE_SECONDS="0", MANUAL_LANE_AGY_FIRST=agy_first,
                MANUAL_LANE_AGY_STATE_DIR=str(state))
+    if enable_neon_fallback:
+        rules_doc = json.loads((SCRIPT.parents[1] / "assets/manual_lane/lane_rules.json").read_text(encoding="utf-8"))
+        rules_doc["cpa"]["fallback_model"] = "gemini-4-neon"
+        rf = tmp_path / "fallback_rules.json"
+        rf.write_text(json.dumps(rules_doc, ensure_ascii=False), encoding="utf-8")
+        env["MANUAL_LANE_RULES"] = str(rf)
+    else:
+        env.pop("MANUAL_LANE_RULES", None)
     if agy is not None:
         env["MANUAL_LANE_AGY_BIN"] = str(agy)
     done = subprocess.run(["bash", str(SCRIPT), str(prompt), str(completion), "gpt-6.2-sol", "medium", "1"],
@@ -107,3 +115,12 @@ def test_sol_itself_never_goes_to_antigravity(tmp_path: Path, agy_first: str):
                           env=env, capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
     assert (tmp_path / "c.txt").read_text() == "CPA_NEON" and _runs(count) == 0
+
+
+def test_default_production_rules_never_fall_back_from_sol_to_neon(tmp_path: Path):
+    agy, count = _fake_agy(tmp_path, stdout=AGY_SUCCESS, rc=0)
+    done, completion, asked = _bridge(tmp_path, agy, tmp_path / "state", enable_neon_fallback=False)
+    assert done.returncode == 1
+    assert not completion.exists()
+    assert _models(asked) == ["gpt-6.2-sol"]
+    assert _runs(count) == 0

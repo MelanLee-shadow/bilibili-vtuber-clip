@@ -96,11 +96,10 @@ def test_the_recordings_a_dry_run_lists_are_the_ones_the_round_deletes_and_it_ma
     from src.autoslice.manual_lane import discover, discover_media
 
     work, task, base, registry = world(tmp_path, monkeypatch, online_json=False, cids=PAIR, rows=PAIR_ROWS)
-    shims = tmp_path / "shims"                                # the host's GNU stat, fuser and timeout, for a machine that has none
+    shims = tmp_path / "shims"
     shims.mkdir()
-    for name, body in (("stat", 'f="${@: -1}"; wc -c < "$f" | tr -d " "'), ("fuser", "exit 1"), ("timeout", 'shift; exec "$@"')):
-        (shims / name).write_text(f"#!/bin/bash\n{body}\n")
-        (shims / name).chmod(0o755)
+    (shims / "fuser").write_text("#!/bin/bash\nexit 1\n")
+    (shims / "fuser").chmod(0o755)
     monkeypatch.setenv("PATH", f"{shims}:{os.environ['PATH']}")
     direct, arch, spool = (tmp_path / n / "room" for n in ("direct", "archive", "spool"))
     for root in (direct, arch, spool):
@@ -120,7 +119,7 @@ def test_the_recordings_a_dry_run_lists_are_the_ones_the_round_deletes_and_it_ma
     monkeypatch.setattr(ar, "layout", lambda: type("L", (), {"room_id": "room", "session_root": lambda self, d: str(work / d)})())
     monkeypatch.setattr(discover_media, "direct_room", lambda: str(direct))
     monkeypatch.setattr(discover_media, "archive_dir", lambda d: f"{arch}/{d}")
-    monkeypatch.setattr(ar, "root_script", lambda cmd, env: cmd + "\n")
+    monkeypatch.setattr(ar, "root_script", lambda cmd, env: cmd.replace("'\\''", "'") + "\n")
     before = tree(tmp_path)
     report = ar.reclaim_dry_run(task, now=AT + 3600)
     assert tree(tmp_path) == before                           # the day was not marked, nothing went

@@ -41,14 +41,6 @@ starts on (its first LETTER_HEAD_MS).
   104.3-105.1 s, leaving 安晚awa).
 - Two adjacent lines of two people where the first one's own words run past its end (the recognition cut it early)
   meet where the first speaker stops (_switch); a line is never shortened and no text moves.
-On the owner's 164 named lines of three clips (17 of them marked two people): of the 114 one-speaker lines the old
-rule gave one person, 105 were his person before and are now; over the 157 lines he gave to someone 116 right, 1 cut at
-the wrong break, 15 wrong and 25 undecided against 106 / 13 / 38 before; four of the two-people lines are cut right.  Of
-the 140 one-speaker lines 10 are wrong against 9: two new ones lie on another person's stretch at the letter
-(「现在只有两条哦」, 「为什么我完全没有在赚钱」), one old one is reviewed now; by label before the review (fuse) 4 of them
-are labelled wrong unreviewed against 3 (「现在只有两条哦」), 15 reviewed against 20.
-
-Who each group is does not need as many groups as registered people (784080 showed three groups, about
 -2 / +487 / +597 ms, with two people registered, and the evidence was dropped: that evening 安晚awa sat with 礼墨Sumi
 and shared her sound path, and the host's call latency changed once mid-clip).  Each group is a sound path, and a
 group is the host's, a guests' path, or given to nobody:
@@ -171,6 +163,8 @@ def host_time(runs: Sequence[Mapping[str, int]], groups: int, decided: Sequence[
     out = [[0.0, 0.0] for _ in range(groups)]
     for row in decided:
         p = row.get("host_prob")
+        if p is None and row.get("source") == "维护者":
+            p = 1.0 if row.get("speaker") == HOST else 0.0
         if p is None or GUEST_MAX_HOST_PROB < p < V8_MID_MIN_CONF:
             continue
         held = [0.0] * groups
@@ -850,6 +844,10 @@ def for_clip(ctx: Ctx, decided: Sequence[SpeakerDecision]) -> tuple[Evidence | N
             continue
         voice = host_time(doc["runs"], len(centres), decided)
         kinds = host_groups(voice)
+        by_lag_order = False
+        if (all(kind is None for kind in kinds) and all(r.get("host_prob") is None for r in decided)
+                and len(participants) == 2 and len(centres) == 2 and centres[1] - centres[0] >= 150.0):
+            kinds, by_lag_order = [False, True], True
         if all(kind is None for kind in kinds):
             tried.append(f"{rec['bvid']} 里量到 {len(centres)} 组时间差，但每组的声纹结论都不够定它是谁（听成{host}:听成别人的秒数 "
                          + "、".join(f"{h / 1000:.1f}:{o / 1000:.1f}" for h, o in voice) + "）")
@@ -861,5 +859,6 @@ def for_clip(ctx: Ctx, decided: Sequence[SpeakerDecision]) -> tuple[Evidence | N
                               "centres_ms": centres, "among": among, "heard_ms": [[round(h), round(o)] for h, o in voice],
                               "letters": letters}
         local.write_text(json.dumps(evidence, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-        return evidence, _found_line(evidence, host, guests, kinds) + _words_line(letters, no_letters)
+        note_tail = "（未配置声纹，双人连线按双向延迟先后定组）" if by_lag_order else ""
+        return evidence, _found_line(evidence, host, guests, kinds) + note_tail + _words_line(letters, no_letters)
     return None, "到达时间证据：没用上（" + "；".join(tried) + "），说话人照旧按声纹"

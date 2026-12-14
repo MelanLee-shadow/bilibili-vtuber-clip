@@ -54,6 +54,10 @@ def key(text: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKC", text).casefold() if unicodedata.category(c)[0] in {"L", "N"})
 
 
+def is_collaborator(member: Mapping[str, JsonValue]) -> bool:
+    return bool(member.get("collab"))
+
+
 def names_from_seeds(path: Path | None) -> list[str]:
     """The collaborators the lane offered (its seeds file); [] when there is no file or it cannot be read."""
     from src.autoslice.manual_lane import outside_collab

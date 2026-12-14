@@ -173,6 +173,13 @@ def test_a_refused_medal_read_stops_the_upload_account_reads_for_the_run(tmp_pat
         assert "audience" not in record and record["latest"]["view"] == 500        # the numbers are still recorded
 
 
+def test_the_channel_config_is_checked(tmp_path):
+    assert cp.load_config()["owner_mid"] == OWNER                                  # the lidousha asset
+    bad = tmp_path / "clip_performance.json"
+    bad.write_text(json.dumps({"schema": cp.CONFIG_SCHEMA, "owner_mid": "x"}), encoding="utf-8")
+    with pytest.raises(ValueError):
+        cp.load_config(bad)
+    assert cp.load_config(tmp_path / "absent.json") is None
 
 
 def test_the_record_says_when_the_line_the_title_ends_on_is_said():

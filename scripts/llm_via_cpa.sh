@@ -7,8 +7,8 @@
 # Optional argv 3/4 (维护者): pin a per-stage model chain + reasoning
 # effort at the call site (callers shlex-split the template, so a quoted chain
 # stays one argument).  Precedence: explicit arg > CPA_CHAT_MODELS env > default.
-# Current model policy: GPT-6.2 Sol is the quality default (with Gemini 4 Neon as
-# definite-quota fallback); probes use GPT-6 Luna.
+# Current model policy: GPT-6.2 Sol is the quality default (quota fallback reads
+# lane_rules.json `cpa` via cpa_model_ladder.py; disabled by default for Sol); probes use GPT-6 Luna.
 # Explicit stage effort remains separate and must be tested before lowering it.
 # Older dated incident comments below are historical evidence, not current routing.
 #
@@ -140,7 +140,7 @@ deadline_reached() {
 
 # 实测（free 上直打 https://cpa.example.com/v1/responses）：CPA 的上游
 # sudocode 把凭据分成两组——一组带 gpt-image 能力，一组带 gpt-5.6-sol 能力
-# （公开规则裁定 #8）。请求轮询一旦落到没有该模型能力的分组，就直接
+# （频道主裁定 #8）。请求轮询一旦落到没有该模型能力的分组，就直接
 # 400 group_capability_unavailable。这**与 payload 大小无关、与模型无关**：
 # · 同一个极小请求重复打：sol 5/6 成功（一次 408）、gpt-5.5 5/6（一次 400）、
 # gpt-5.4 6/6；
@@ -151,7 +151,7 @@ deadline_reached() {
 # 上下文/分块；body_bytes 不相关 = 就是瞬时抖动，退避正确」），这类 400 正落在
 # "瞬时抖动"一侧，必须当服务类退避重试，而不是一枪把整条候选判死。
 #
-# 根治是 公开规则#8 的 oracle 侧分组修复（让一个分组同时具备两种能力，或按模型
+# 根治是频道主 #8 的 oracle 侧分组修复（让一个分组同时具备两种能力，或按模型
 # 定向路由）；本函数只是**客户端缓解**，把抽签失败当瞬时故障吸收掉。
 #
 # 线上响应体（8/10 实测原文）同时带三种可识别字样：
@@ -400,7 +400,7 @@ PY
   echo "[cpa] model=${MODEL} attempt=${attempt} http=${HTTP_CODE} curl_exit=${CURL_EXIT} empty_completion=${EMPTY_COMPLETION} body_bytes=$(body_bytes) result=failed${UPSTREAM_NOTE}" >&2
   if [[ -n "$QUOTA_CODE" ]]; then
     if [[ "${AUTOSLICE_CPA_DEFER_QUOTA_FALLBACK:-0}" != "1" && "$EXACT_MODEL_PIN" == "0" && "$QUOTA_FALLBACK_TRIED" == "0" ]]; then
-      FB_MODEL="$(python3 "$POLICY" quota-fallback)"
+      FB_MODEL="$(python3 "$POLICY" quota-fallback "$MODEL")"
       if [[ -n "$FB_MODEL" && "$FB_MODEL" != "$MODEL" ]]; then
         QUOTA_FALLBACK_TRIED=1
         PRIMARY_QUOTA_NOTE="${MODEL} http=${HTTP_CODE} ${QUOTA_CODE}"

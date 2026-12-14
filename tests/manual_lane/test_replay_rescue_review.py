@@ -6,10 +6,9 @@ its own work directory, only material proven continuous enters a recording, a ha
 (replay_world.py), no network, no real recording.
 """
 
-import fnmatch
 import json
 import os
-import re
+import shlex
 import shutil
 import subprocess
 from dataclasses import replace
@@ -18,6 +17,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import replay_world as w
+from fakes import root_commands
 from test_replay_rescue import S, config, copying, landed_files, named, torn_gap_job, true_start, world  # noqa: F401 - `world` is the fixture
 
 from src.autoslice.manual_lane import discover_coverage as dc
@@ -149,22 +149,18 @@ def _pieces(tmp_path, world, count=1):          # noqa: F811
 
 
 class ListingRemote:
-    """The media host's `find` of a day directory, answered from a local directory by the patterns the inventory script asks for."""
-
-    def __init__(self, directory: Path):
-        self.directory = directory
+    """Run the host's inventory command against the temporary recording directory."""
 
     def run_script(self, *, name, body, timeout):
-        patterns = re.findall(r"\*[\w.\-]+", body)
-        rows = "".join(f"F\t{p}\t{p.stat().st_size}\t{p.stat().st_mtime}\n" for p in sorted(self.directory.glob("*"))
-                       if p.is_file() and any(fnmatch.fnmatch(p.name, pat) for pat in patterns))
-        return RemoteResult(0, f"NOW 2000000000.0\nDIR\t{w.DATE}\n{rows}", "")
+        [command] = root_commands(body)
+        result = subprocess.run(shlex.split(command), capture_output=True, text=True, timeout=timeout)
+        return RemoteResult(result.returncode, result.stdout, result.stderr)
 
 
 def inventory_of(monkeypatch, landing: Path):
     monkeypatch.setattr(dm, "direct_room", lambda: str(landing.parent))
-    monkeypatch.setattr(dm, "archive_dir", lambda day: str(landing.parent / "no-archive" / day))
-    return dm.inventory(ListingRemote(landing), w.DATE)
+    monkeypatch.setattr(dm, "archive_room", lambda: str(landing.parent / "no-archive"))
+    return dm.inventory(ListingRemote(), w.DATE)
 
 
 def _complete(landing: Path, stem: str) -> bool:

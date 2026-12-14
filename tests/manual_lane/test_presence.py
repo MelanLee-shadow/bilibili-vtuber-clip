@@ -1,4 +1,4 @@
-"""Is anyone but the host there? (公开规则, witness semantictalk_426670: a lone 0.68 s 「嗯」 came out in the guest's
+"""Is anyone but the host there? (the channel owner, witness semantictalk_426670: a lone 0.68 s 「嗯」 came out in the guest's
 colour in a clip where she barks, shouts and sings alone.) presence.py is the one definition; step 4 settles its rows
 with it, and checks for lines with no content once every line has its speaker. No ssh, no network, no model: fakes."""
 

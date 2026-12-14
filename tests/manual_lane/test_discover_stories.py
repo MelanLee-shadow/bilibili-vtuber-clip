@@ -255,7 +255,7 @@ def test_an_unusable_grouping_leaves_the_day_ungrouped_and_an_unanswered_call_ho
     assert dv._topics("2026-11-24", _pool(), tmp_path, lambda p: '{"groups": []}') == {"status": "OK", "groups": []}
 
 
-def test_a_seated_group_is_joined_into_one_clip_from_its_members_own_cues(tmp_path, monkeypatch):
+def _assert_seated_group_joined(tmp_path, monkeypatch, second_suffix: str) -> None:
     """The pieces are the members' own first and last cue, in broadcast order: nothing is asked.  The joined clip's entry
     carries their key moments on the joined clock; the built record names every member so none is seated again."""
     monkeypatch.setattr(type(dv.layout()), "session_root", lambda self, date: ROOT)      # the (fake) media host's work directory
@@ -270,7 +270,8 @@ def test_a_seated_group_is_joined_into_one_clip_from_its_members_own_cues(tmp_pa
         start = (first - 1) * 3000
         members.append({"cid": cid, "candidate_id": cid[:-9], "kind": "talk", "hook": f"hook {first}", "start_ms": start,
                         "end_ms": (last - 1) * 3000 + 2000, "cue_ids": [str(n) for n in range(first, last + 1)],
-                        "source": {"name": name, "path": f"/arc/2026-11-24/{name}.flv", "directory": str(directory)},
+                        "source": {"name": name, "path": f"/arc/2026-11-24/{name}{second_suffix if cid == lead else '.flv'}",
+                                   "directory": str(directory)},
                         "peaks": [{"quote": "那你晕吧", "who": "李豆沙", "at_ms": start + 3000, "why": "反转"}]})
     entry = dict(members[1], topic=late, topic_theme="谁是谁的宠物", topic_why="后一条接着前一条的结论", topic_members=members)
     session_file = tmp_path / "session.json"
@@ -280,7 +281,7 @@ def test_a_seated_group_is_joined_into_one_clip_from_its_members_own_cues(tmp_pa
     assert made["cid"] == f"{lead}_m" and [c["cid"] for c in made["covers"]] == [late, lead] and cpa.calls == []
     manifest = comp.load_manifest(tmp_path / "task/clips" / made["cid"])
     assert [(p["recording"], p["start_cue"], p["end_cue"], p["why"]) for p in manifest["pieces"]] == [
-        ("22966160_20261124-22-30-04.flv", 5, 8, "hook 5"), ("22966160_20261124-23-00-08.flv", 12, 14, "hook 12")]
+        ("22966160_20261124-22-30-04.flv", 5, 8, "hook 5"), (f"22966160_20261124-23-00-08{second_suffix}", 12, 14, "hook 12")]
     assert manifest["theme"] == manifest["hook"] == "谁是谁的宠物" and made["duration_ms"] == manifest["duration_ms"]
     assert "/arc/2026-11-24/22966160_20261124-22-30-04.flv" in dict(remote.scripts)["compile-cut"]
     kept = json.loads((tmp_path / "task/clips" / made["cid"] / "compilation/selection.json").read_text(encoding="utf-8"))
@@ -297,6 +298,14 @@ def test_a_seated_group_is_joined_into_one_clip_from_its_members_own_cues(tmp_pa
     again = ds.seat_day("2026-11-24", [dict(_drawn(m["cid"], m["source"]["name"], m["start_ms"], m["end_ms"], ["relation"]))
                                        for m in members], built=[made])
     assert again.seated == [] and again.rejected == []
+
+
+def test_a_seated_group_is_joined_into_one_clip_from_its_members_own_cues(tmp_path, monkeypatch):
+    _assert_seated_group_joined(tmp_path, monkeypatch, ".flv")
+
+
+def test_a_seated_group_is_joined_into_one_clip_from_mp4_members_own_cues(tmp_path, monkeypatch):
+    _assert_seated_group_joined(tmp_path, monkeypatch, ".mp4")
 
 
 @pytest.mark.parametrize(("ats", "whys"), [((7, 13), ["邀约", "邀约"]), ((9, 9), ["邀约；反问"])])

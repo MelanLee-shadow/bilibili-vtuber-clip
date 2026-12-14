@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Mapping
+from typing import Any, Mapping
 
 from .common import (
     AUTO_CHECKS_NAME,
@@ -188,3 +188,8 @@ def _record_problems(record, cid, member, auto, paths, root) -> list[dict[str, s
     return out
 
 
+def audit_if_finished_media(root: Path, manifest: Mapping[str, Any]) -> list[dict[str, str]] | None:
+    """``None`` for every non-FMR manifest; otherwise the lane's blocking issues."""
+    if manifest.get("schema_version") != PACKAGE_SCHEMA:
+        return None
+    return package_problems(Path(root))

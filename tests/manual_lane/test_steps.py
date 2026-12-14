@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pytest
 import json
+from pathlib import Path
 
 from fakes import UNDERSTANDING_CALLS, FakeCpa, FakeRemote, IdCpa, fake_cover, make_ctx, srt
 
@@ -714,7 +715,12 @@ def test_boundary_invalid_verdict_is_asked_in_full_every_round_and_after_the_stu
     assert len({lid for _cid, lid in remote.logical_ids}) == tries
 
 
-def test_boundary_fallback_model_non_object_root_is_asked_again_then_the_failed_call(tmp_path):
+def test_boundary_fallback_model_non_object_root_is_asked_again_then_the_failed_call(tmp_path, monkeypatch):
+    rules_doc = json.loads((Path(__file__).resolve().parents[2] / "assets/manual_lane/lane_rules.json").read_text(encoding="utf-8"))
+    rules_doc["cpa"]["fallback_model"] = "gemini-4-neon"
+    rules_file = tmp_path / "fallback_rules.json"
+    rules_file.write_text(json.dumps(rules_doc, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("MANUAL_LANE_RULES", str(rules_file))
     class _QuotaFallbackCpa:
         def __init__(self, accept_first=False):
             self.calls = []

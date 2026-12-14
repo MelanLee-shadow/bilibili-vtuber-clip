@@ -53,6 +53,7 @@ class AcousticRow(TypedDict):
     v8_mid: NotRequired[str]
     speaker_confidence: NotRequired[str]
     speaker_why: NotRequired[str]
+    voiceprint_missing: NotRequired[bool]
 
 
 class SpeakerDecision(MillisecondSpan, AcousticRow, total=False):
@@ -177,6 +178,7 @@ class SpeakerPart(MillisecondSpan):
 HOST = CHANNEL_PROFILE.host_speaker_label
 GUEST_LABEL = CHANNEL_PROFILE.guest_speaker_label
 V8_MID_MIN_CONF = 0.6        # classifier.json: tiers.mid.min_conf
+NO_WORKSPACE = "未配置声纹工作区"
 
 
 def decide_units(preds: Mapping[str, RawPrediction], host_min: float = V8_MID_MIN_CONF
@@ -373,6 +375,18 @@ def cue_clusters(cues: Sequence[MillisecondSpan], segments: Sequence[EngineSegme
     return out
 
 
+def anonymous_cues(cues: Sequence[MillisecondSpan], engines: Mapping[str, Sequence[EngineSegment]]) -> list[str]:
+    """Show anonymous groups and their overlap per cue as context for CPA."""
+    notes = [""] * len(cues)
+    for engine, segments in engines.items():
+        groups: dict[str, ClusterName] = {seg["speaker"]: {"speaker": seg["speaker"]} for seg in segments}
+        for i, cue in enumerate(cue_clusters(cues, segments, groups)):
+            if cue is not None:
+                spans = "、".join(f"{group} {ms} 毫秒" for group, ms in cue["ms"].items())
+                notes[i] += f"（{engine.upper()} 匿名簇 {spans}）"
+    return notes
+
+
 def name_by_voiceprint(centroids: Mapping[str, Centroid], same_voice_gap: float = 0.0) -> dict[str, ClusterName] | None:
     """8c1 (TASK-14, test pre-registration TEST-PREREG / RESULT sections 12-13): each MOSS cluster's centroid of CAM++
     segment embeddings against the host's enrolled voiceprint (enroll_lds_1, v8's own embedder); only the cluster with
@@ -427,12 +441,16 @@ def fuse(decided: Sequence[SpeakerDecision], engines: Mapping[str, Sequence[Clus
         here = {name: cast(ClusterCue, rows[i]) for name, rows in engines.items() if rows[i] is not None}
         lead = here.get(primary)
         label = lead["speaker"] if lead else row["speaker"]
-        outvoted = not decisive and lead is not None and outvoted_by_two_routes(
+        no_v8 = row.get("voiceprint_missing", False)
+        outvoted = not no_v8 and not decisive and lead is not None and outvoted_by_two_routes(
             label, row["speaker"], str(row.get("v8_mid") or ""), (here.get("mai") or {}).get("speaker"))
         label = row["speaker"] if outvoted else label
         others = not decisive or lead is None      # whether the other routes are heard on this cue
         why = []
-        if lead is None and primary in engines:
+        if no_v8:
+            if lead is None and row.get("source") != "维护者":
+                why.append(NO_WORKSPACE)
+        elif lead is None and primary in engines:
             why.append(f"{primary} 簇没有覆盖本句，按 v8")
         elif outvoted:
             pass                                    # settled: the two routes' side is the label
@@ -469,6 +487,8 @@ def acoustic_ballots(row: AcousticRow) -> list[tuple[str, str]]:
     its two-person mid band is a coin toss by its own account, so beside a cluster label it casts no vote."""
     label_from = str(row.get("label_from", "v8"))
     votes = [(label_from, str(row["speaker"]))]
+    if row.get("voiceprint_missing"):
+        return [] if label_from == "v8" else votes
     if label_from in DECISIVE:     # v8 is heard beside it only as host_voice_against
         return [*votes, ("v8", HOST)] if host_voice_against(votes[0][1], str(row.get("v8_speaker") or ""), str(row.get("v8_mid") or "")) else votes
     if label_from != "v8" and not row.get("v8_mid"):
@@ -483,6 +503,8 @@ def acoustic_votes(row: AcousticRow) -> list[str]:
 def vote_note(row: AcousticRow) -> str:
     """What the acoustic routes said on one fused cue, as the CPA reading is told: who each route judged, with the
     count -- never one side's lean (the label's route is one vote, not the verdict)."""
+    if unresolved_without_voiceprint(row):
+        return "没有已定的声音归属，按对话语境选一方"
     if mid_tie(row):     # the v8-only review shows no label (a coin toss would anchor the reading)
         return "声音证据打平，可以按语境选一方"
     ballots = acoustic_ballots(row)
@@ -505,6 +527,11 @@ def mid_tie(row: AcousticRow) -> bool:
     and the clip's lines show it as [?] (TASK-29 ruling 5).  Only rows of that review: with MOSS/MAI clusters (the
     production default, 8c1) the routes vote as before (TASK-29 ruling 1)."""
     return (row.get("review_route") == MID_REVIEW and row.get("v8_mid") == "tie"
+            and row.get("speaker_confidence") == "低")
+
+
+def unresolved_without_voiceprint(row: AcousticRow) -> bool:
+    return (bool(row.get("voiceprint_missing")) and row.get("label_from", "v8") == "v8"
             and row.get("speaker_confidence") == "低")
 
 
@@ -538,6 +565,10 @@ def adopt_review(row: AcousticRow, answer: SpeakerReview | None, text: str) -> A
     on a cue the acoustics decide."""
     said = str((answer or {}).get("speaker") or "").strip()
     current = str(row["speaker"])
+    if unresolved_without_voiceprint(row):
+        if said in (HOST, GUEST_LABEL):
+            return {"speaker": said, "how": "无声纹，按语境"}
+        return {"speaker": GUEST_LABEL, "how": "无声纹，拿不准按嘉宾色"}
     if acoustic_tie(row):
         if said in (HOST, GUEST_LABEL):
             return {"speaker": said, "how": "打平，按语境"}

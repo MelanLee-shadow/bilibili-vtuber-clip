@@ -2,7 +2,7 @@
 
 ## 本步要求
 
-执行者先读本节：一条一行，括号里是编号，公开规则原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。
+执行者先读本节：一条一行，括号里是编号，频道主原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。
 
 1. 不加转场；封面与编码并行（U25、U26）。
 2. 算力溢出只在无请求时 ssh 到算力主机的 /data，用完即清（U17、U657）。
@@ -74,7 +74,7 @@ hash 绑定，并逐字节重放正常 SRT→ASS 投影。原歌词及大小写�
 
 正常显示归一化之后，同一句可以再次接受合法 CPA typed 修复。最终 owner 检查须重放完整 SRT 哈希链，并逐笔核对该句不变的时间窗、完整 before/after、CPA mutation authority 及终稿/说话人字幕。旧修复仍保留为历史，不再要求旧拼写出现在终稿；缺链、时间漂移或未授权变化继续拒绝。全视觉去重后复用的 cue 编号不能当作原句身份。
 
-## 机械制作验收优先（公开规则）
+## 机械制作验收优先（频道主）
 
 已验证的烧录实现、字体/布局与本次 source/SRT/ASS/片头/音轨参数一致，且现有机械检查通过时，
 不把“没有逐条读完/没有全片播放/没有原色概览”单独列成交付阻塞。内容正确性仍由已经生效的
@@ -241,15 +241,15 @@ CPA 文字裁决及本页规定的最终机械验收/具体异常局部复核。
  模型 proposal 只能附着在 `OPERATOR_UNCHANGED_FREEZE`（候选未改变发布文本）或
  `OPERATOR_EXACT_TEXT` 的 `rejected_machine_proposal`（候选被明确否决）上，绝不能独占一个
  cue、凑作人工 coverage 或改上传真值。自由格式的
- `authority` 字符串、例如“像 X、让 Gemini 听”，不构成 公开规则精确文本授权。缺 decision、漏 cue、
+ `authority` 字符串、例如“像 X、让 Gemini 听”，不构成频道主精确文本授权。缺 decision、漏 cue、
  区外变化、候选被冒充为人工结论或诊断/发布 hash 漂移均 fail-closed。
 - 旧 `operator-reviewed-text-full-ownership-pin.v1` 仍可作为普通 hash-bound reviewed
  baseline 依现有 contract 重放，但不可再触发 operator full-ownership 快路径。重新物化或需要
  快路径的资产必须使用带独立 pipeline/diff/decision artifacts 的 v2 pin；不得把旧自由文本 pin
  原地补标为人工裁定。
-- provider 盲听的原始回包只能作为诊断证据，不能变成 公开规则真值。若同一封存音频与无诱导
+- provider 盲听的原始回包只能作为诊断证据，不能变成频道主真值。若同一封存音频与无诱导
  prompt 的结果不收敛，必须写 `DELEGATED_PROVIDER_REVIEW_UNRESOLVED` blocking evidence，
- 禁止物化 baseline、快路径或烧录，直到 公开规则给出新的精确文本授权。
+ 禁止物化 baseline、快路径或烧录，直到频道主给出新的精确文本授权。
 - governed late source truth 是唯一允许在 expected-value choke point 之后覆盖词面的 lane，
  并且只接受
  `decision_authority=REVIEWER_OPERATOR_TRUTH` 的 `VERIFIED_ACTIVE` 行；除可重算的
@@ -297,7 +297,7 @@ CPA 文字裁决及本页规定的最终机械验收/具体异常局部复核。
  Sapphire72保守24字显示宽度、28字审计上限及WrapStyle=2不变。生产/独立审计
  使用同一源cue→显示event投影；不在既有公开成品上静默重烧。
 - 视觉排版另由 `review_manifest.json.subtitle_visual_contract` 约束：历史/人工默认 18 字；
- autoslice Sapphire72 显式绑定 2 行/28 字上限。严格 SRT 结构门和视觉行宽门不可互相替代。
+ autoslice Sapphire72 显式绑定 2 行/28 字上限（注：现行 `manual_lane` 第 5 步烧录已升级为 `Resource Han Rounded CN Heavy` 84pt 及嘉宾分色/名牌，本页涉及的 `Sapphire72` / `uniform_host` 仅针对第一代历史 `StoryContract` 包重放审计，详见 [../history/gen1-legacy-contracts.md](../history/gen1-legacy-contracts.md)）。严格 SRT 结构门和视觉行宽门不可互相替代。
 - 2026-07-22 起的新包按日期自动进入 StoryContract 严格审计（仍应显式声明 `story_contract_required=true`）、并必须声明 `run_mode` 与 `upload_allowed=false`；producer 的可选布尔值不能关闭新政策。审计器会用 record 中同一 StoryContract 重验最终 SRT、标题、封面文本及实际渲染行、南町专名/关系主张、字幕 hash 与 selection scorecard；封面内嵌的 contract 摘要也必须与 record 一致。任何旧字幕/旧标题/旧封面/旧 policy 字节混入都会把包判为不合规，而不是继续显示为当前成品。
 - talk 包必须携带并重算 `.clip-context.json`；record、StoryContract 与 sidecar 的绑定及整片
  语境规则见 [40](40-subtitle-text.md)。

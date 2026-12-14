@@ -2,7 +2,7 @@
 
 ## 本步要求
 
-执行者先读本节：一条一行，括号里是编号，公开规则原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。
+执行者先读本节：一条一行，括号里是编号，频道主原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。
 
 1. 剪须连着画面，不许出现有声无字幕的片段（U258、U278）。
 - 另见 20 步本步要求第 10 条（离题与答谢宜剪；U347、U352）
@@ -80,6 +80,8 @@ selector 的相关语义证人只证明候选在进入边界步骤前已有自�
 里的「喜剧/情绪落点」窄化成所有题材都必须有笑点。`self_contained>=3` 仍是硬门；
 `comedic_payoff` 继续进入选片排序与回执诊断，但不参与边界 hard gate。边界 reviewer 自己的
 四命题不能挽救一个 selector 已判断不自足的候选。
+
+> **历史 gen1 兼容契约归档**：以下 `source-full-window` / `talk-boundary-endpoint-selection-contract.v3`（及后文 `talk-boundary-*` 双层边界回执）属第一代兼容契约；现行生产手推线第 1 步走 `src/autoslice/manual_lane/step_cut.py` 与 `trim.py`，背景总览见 [../history/gen1-legacy-contracts.md](../history/gen1-legacy-contracts.md)。
 
 source-full-window 的 endpoint 选择使用
 `talk-boundary-endpoint-selection-contract.v3`。reviewer 必须比较完整的
@@ -326,7 +328,7 @@ SHA、source review/request/grid SHA 全部一致，delivery 仍推荐唯一最�
 变化会使 source 回执及其下游 witness 失效；materialize 后 SRT 的任何字节/cue 变化会使
 final-delivery 回执与 exact-final 放行回执失效，均须从相应层重新评审，不能只重绑 hash。
 
-唯一窄例外是 公开规则优化①边界重放 + wsl 重产 BLOCK 实证所批准的
+唯一窄例外是频道主优化①边界重放 + wsl 重产 BLOCK 实证所批准的
 `talk-boundary-frozen-receipt-ref.v1`。该引用只能随
 `subtitle_redelivery_baseline` 出现在 redelivery spec；loader 必须先核对 pristine
 `record.json` 原始字节 SHA、candidate、冻结 source/final 两份 PASS 及其 source witness
@@ -419,7 +421,7 @@ owner window 在成片内，后者证明最终媒体 end 没有落在人工/结�
 VAD 只描述物理连续性：通过 source/语义闭环后，“切点后仍有人声”只记非语义告警，
 不得触发一直延到下一静音/下一 cue 的盲扩展；句法硬尾（如“因为”“跟第……”）仍阻断。
 
-选择 scorecard 与边界 reviewer 当前都来自 CPA gpt-5.6 模型族，必须共享同一
+选择 scorecard 与边界 reviewer 当前都来自同一 CPA 默认模型族（gpt-6.2-sol），必须共享同一
 `independence_group`，只算一个相关语义证人；“分开调用”不等于两票。
 
 ## Prepared recut 的源边界原点（2026-10-17）

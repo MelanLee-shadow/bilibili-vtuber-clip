@@ -3,7 +3,7 @@
   "candidate_id": "auto_203735_555_680",
   "threshold": 0.13210677927927927,
   "ambiguity_band": 0.1,
-  "note": "Extract of the machine speaker-final manifest's analysis.decisions (margin/threshold/decision_source per cue) used to replay the new host-evidence decision layer against 公开规则's 2026-08-07 truth diff without re-running CAM++/CPA. Historical whole_clip_context votes did not persist per-vote confidence (require_confidence was not set for the main ambiguous flow at collection time); the replay test treats a historical HOST vote as confidence=1.0 for corroboration-eligibility purposes, which is a documented approximation, not a live confidence gate.",
+  "note": "Extract of the machine speaker-final manifest's analysis.decisions (margin/threshold/decision_source per cue) used to replay the new host-evidence decision layer against the channel owner's 2026-08-07 truth diff without re-running CAM++/CPA. Historical whole_clip_context votes did not persist per-vote confidence (require_confidence was not set for the main ambiguous flow at collection time); the replay test treats a historical HOST vote as confidence=1.0 for corroboration-eligibility purposes, which is a documented approximation, not a live confidence gate.",
   "decisions": [
     {
       "source_index": 1,

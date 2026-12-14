@@ -1,6 +1,6 @@
 """Every call that settles a doubtful word carries the one answered-line rule (h1212-panda-self, h1212-answer-context-impl).
 
-Witness (公开规则, one clip's cue 31): she read an SC that ended 「不要吃<word>」 and answered 「就要吃，就要吃<word>」;
+Witness (the channel owner, one clip's cue 31): she read an SC that ended 「不要吃<word>」 and answered 「就要吃，就要吃<word>」;
 the recognisers wrote a near-sound for the word, the step-3 passes split, and step 9 kept the near-sound. Shown the SC without a
 rule, the focused review still kept it (sandbox 12-13: 0 of 3). the channel's request (EST) So every call that settles a doubtful word carries one rule,
 prompts/writing_answered_line.md, through `{answered_line_rule}` (channel.SHARED_FRAGMENTS). What the calls are shown of the

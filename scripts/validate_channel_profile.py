@@ -25,6 +25,8 @@ from src.autoslice.channel_census import (
     parse_census_config,
 )
 from src.autoslice.profile_manifest_history import validate_manifest_history
+from src.autoslice.profile.streamer_registry_crawler import load_source_config as load_registry_sources
+from src.autoslice.psplive_roster_crawler import load_source_config as load_roster_sources
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -51,6 +53,11 @@ def main(argv: list[str] | None = None) -> int:
         # executing an older binding still requires its authenticated archive.
         if args.check_history or profile.manifest_path.is_relative_to(ROOT / "profiles"):
             validate_manifest_history(ROOT, profile.manifest_path)
+        for key, load in (("streamer_registry_sources", load_registry_sources),
+                          ("psplive_roster_sources", load_roster_sources)):
+            path = profile.asset_file(key)
+            if path.exists():
+                load(path)
     except (ChannelProfileError, OSError, ValueError) as exc:
         print(json.dumps({"status": "INVALID", "error": str(exc)}, ensure_ascii=False))
         return 2
@@ -107,9 +114,11 @@ def main(argv: list[str] | None = None) -> int:
         if lane_file.is_file():
             try:
                 doc = json.loads(lane_file.read_text(encoding="utf-8"))
-            except ValueError as exc:
-                unfilled.append(f"{name}: unreadable ({exc})")
-                continue
+                if not isinstance(doc, dict):
+                    raise ValueError("expected a JSON object")
+            except (OSError, ValueError) as exc:
+                print(json.dumps({"status": "INVALID", "error": f"{name}: {exc}"}, ensure_ascii=False))
+                return 2
             unfilled += [f"{name}: {key}" for key, value in doc.items()
                          if not key.startswith("_") and isinstance(value, str) and "replace_me" in value.lower()]
     if unfilled:

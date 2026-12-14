@@ -2,7 +2,7 @@
 
 ## 本步要求
 
-执行者先读本节：一条一行，括号里是编号，公开规则原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。
+执行者先读本节：一条一行，括号里是编号，频道主原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。
 
 1. 上传前的自审须能查出事后复看能查出的错；过检后仍被查出，就是自审缺陷，要抽象修复（U328）。
 2. 上传前自审先读全片的异常面、再对清单；过检后仍被查出的错，抽出的特征须再抓到往期别的真错（U711）。
@@ -16,7 +16,7 @@
 - 2026-10-30 担心：审查车道不该一次次增加规则、变成逐步复杂的另一条流水线的复刻品。
 - PUB-02 / V1556（2026-09-27）：频道授权：审查通过的切片直接上传；未通过流水线审查的改到通过再上传。
  本车道口径：手动成品的回执 `verdict=PASS` 视同审查通过，可进入 make-manifest；
- 上传授权仍只来自 `--quote` 的 公开规则原话与出版登记门，回执本身不是授权。
+ 上传授权仍只来自 `--quote` 的频道主原话与出版登记门，回执本身不是授权。
 
 ## 这条车道不该再加审查类机器门
 
@@ -93,7 +93,7 @@ record 为 `finished-media-review-record.v1`，无 story_contract / boundary_aud
 
 ## description_extra
 
-成员输入可选字段 `description_extra`（公开规则10-30 要求长合集简介逐字附话）。取值二选一：一个字符串（一行），或字符串列表
+成员输入可选字段 `description_extra`（频道主要求长合集简介逐字附话）。取值二选一：一个字符串（一行），或字符串列表
 （每项独占一行，按顺序）。渲染在频道固定行与「相关主播」行之后。同一定义 `description_for_title(title, submission=…, extra=…)`
 渲染；`check` 的 A9 用它按成员字段渲染简介，渲染失败记 `FMR_A9_DESCRIPTION_ENVELOPE_INVALID`。
 文字校验 `channel_envelope.description_extra_problems`，对每一行：非空、无首尾空白、无控制字符与换行、过
@@ -131,7 +131,7 @@ record 为 `finished-media-review-record.v1`，无 story_contract / boundary_aud
 5. 把包整体复制到发稿主机，核对哈希，运行 `scripts/lane_publish.py audit $NEW --json`，把审计 JSON 拷进 `$NEW/package_audit.json`
  （`make-manifest` 要求审计的 root 就是这个包）。
 6. `scripts/lane_publish.py make-manifest --video … --cover … --package-audit $NEW/package_audit.json --title "$(cat $NEW/<cid>.title.txt)"
- --final-human-review $NEW/<cid>.finished-media-review.json --authorized-by 公开规则--quote <原话> --out replace-manifest.json`，再 `verify`。
+ --final-human-review $NEW/<cid>.finished-media-review.json --authorized-by 频道主 --quote <原话> --out replace-manifest.json`，再 `verify`。
  同 BV 的 manifest 不得运行 `upload`。
 7. `scripts/lane_publish.py repair-plan --manifest replace-manifest.json --bvid <BV> --out plan.json --journal <ledger> --preserve-existing-tags --dry-run`；
  核对 plan 的 video/cover 哈希、`target_metadata`，去掉 `--dry-run` 落 plan，再 `repair-status`、`repair-run --dry-run`；

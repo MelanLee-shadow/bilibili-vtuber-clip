@@ -21,6 +21,8 @@ from typing import Any
 from src.autoslice.danmaku_evidence import DanmakuBurst, DanmakuItem, burst_hint_lines
 
 from . import text_overlap
+import math
+from ..text.chat_read_aloud_match import in_chat_time_window, is_screen_clock
 from .recorder_events import evidence_texts
 
 LINES_FILE = "danmaku/lines.json"
@@ -132,11 +134,12 @@ def read_aloud_records(
     heard = read_aloud_copy.heard_over(clip_dir, plain) if clip_dir.is_dir() else []
     pure: dict[int, Mapping[str, Any]] = {}
     for n, p_cue in enumerate(plain, 1):
-        start_s = float(str(p_cue["start_s"]))
+        start_s, end_s = float(str(p_cue["start_s"])), float(str(p_cue["end_s"]))
         prior_rows: list[Mapping[str, Any]] = []
         orig_by_id: dict[int, Mapping[str, Any]] = {}
         for r in filtered_rows:
-            if float(str(r.get("t_s") or 0.0)) > start_s:
+            if not (in_chat_time_window(r, start_s, end_s, lookback_s=math.inf) if is_screen_clock(r)
+                    else float(str(r.get("t_s") or 0.0)) <= start_s):
                 continue
             nr = {**r, "type": None} if r.get("type") in ("comment", "danmaku") else r
             orig_by_id[id(nr)] = r
@@ -161,7 +164,10 @@ def read_aloud_records(
         start_s = float(str(plain[idx - 1]["start_s"]))
         for nb in (idx - 1, idx + 1):
             rec = pure.get(nb)
-            if rec is not None and rec.get("type") == "sc" and float(str(rec.get("t_s") or 0.0)) <= start_s and c_norm in text_overlap.key(str(rec["text"])):
+            if (rec is not None and rec.get("type") == "sc"
+                    and (in_chat_time_window(rec, start_s, float(str(plain[idx - 1]["end_s"])), lookback_s=math.inf) if is_screen_clock(rec)
+                         else float(str(rec.get("t_s") or 0.0)) <= start_s)
+                    and c_norm in text_overlap.key(str(rec["text"]))):
                 pure[idx] = rec
                 break
     return pure

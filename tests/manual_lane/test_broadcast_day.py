@@ -1,8 +1,10 @@
-"""U429 (公开规则): a broadcast day runs from 04:00 to 04:00 Beijing time; a recording belongs to the day its stream
+"""U429 (the channel owner): a broadcast day runs from 04:00 to 04:00 Beijing time; a recording belongs to the day its stream
 started. One definition (discover_media.broadcast_days) for the days discover lists, what a day holds, and when it is over."""
 from __future__ import annotations
 
-from fakes import FakeRemote
+import shlex
+
+from fakes import FakeRemote, root_commands
 
 from src.autoslice.manual_lane import discover_media as dm
 from src.autoslice.manual_lane.adapters import RemoteResult
@@ -63,8 +65,9 @@ class Listing:
             return RemoteResult(0, f"NOW {self.now}\n{rows}", "")
         assert name.startswith("disc-inv-"), name
         out = [f"NOW {self.now}"]
+        days = shlex.split(root_commands(body)[0])[-3:]
         for d, rows in self.files.items():
-            if dm.archive_dir(d) in body:
+            if d in days:
                 out.append(f"DIR\t{d}")
                 for stem, size, written in rows:
                     out += [f"F\t{dm.archive_dir(d)}/{stem}.flv\t{size}\t{written}", f"F\t{dm.archive_dir(d)}/{stem}.xml\t10\t{written}"]
@@ -121,9 +124,10 @@ def test_a_late_write_in_the_cloud_archive_does_not_join_the_next_days_stream():
             return RemoteResult(result.rc, result.stdout.replace(f"{stem}.xml\t10\t{first[stem][1]}", f"{stem}.xml\t10\t{late}"), "")
 
     host = Rewritten(_t("20261117-12-00-00"), {"2026-11-15": _rows(first), "2026-11-16": _rows(second)})
-    assert str(late) in host("disc-inv-2026-11-15", dm.archive_dir("2026-11-15"), None).stdout
     remote = FakeRemote(on_script=host)
-    assert [s.name for s in dm.inventory(remote, "2026-11-15").segments] == list(first)
+    inventory = dm.inventory(remote, "2026-11-15")
+    assert [s.name for s in inventory.segments] == list(first)
+    assert inventory.segments[0].xml_mtime == str(late)
     assert [s.name for s in dm.inventory(remote, "2026-11-16").segments] == list(second)
 
 
@@ -161,4 +165,4 @@ def test_list_dates_reads_each_directory_root_in_one_pass():
 
     stream = _stream("20261118-21-00-00")
     assert dm.list_dates(FakeRemote(on_script=Capture(_t("20261119-12-00-00"), {"2026-11-18": _rows(stream)})))[0] == ["2026-11-18"]
-    assert len(seen) == 1 and "ls -1" not in seen[0] and seen[0].count("ds=$(find ") >= 1
+    assert len(seen) == 1 and seen[0].count("os.scandir(room)") == 1

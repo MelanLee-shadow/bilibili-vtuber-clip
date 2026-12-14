@@ -8,6 +8,8 @@ provenance, not something inferred from its filename or its transcript.
 from __future__ import annotations
 
 import hashlib
+import json
+from pathlib import Path
 import re
 
 
@@ -25,8 +27,32 @@ def require(condition: bool, reason: str) -> None:
         raise ContractError(reason)
 
 
+def canonical(value: object) -> bytes:
+    return json.dumps(
+        value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+
+
 def sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
+
+
+def strict_json(raw: bytes | str) -> dict:
+    def unique(pairs):
+        result = dict(pairs)
+        require(len(result) == len(pairs), "DUPLICATE_JSON_KEY")
+        return result
+
+    try:
+        result = json.loads(
+            raw,
+            object_pairs_hook=unique,
+            parse_constant=lambda _: (_ for _ in ()).throw(ValueError()),
+        )
+    except (ValueError, UnicodeError):
+        raise ContractError("INVALID_JSON") from None
+    require(isinstance(result, dict), "JSON_OBJECT_REQUIRED")
+    return result
 
 
 def valid_sha(value: object) -> bool:
@@ -39,3 +65,12 @@ def stat_identity(info) -> tuple:
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
+def file_sha(path: Path) -> str:
+    from .evidence_identity import regular_file_sha256
+
+    require(path.is_file() and not path.is_symlink(), "SOURCE_FILE_UNSAFE")
+    before = path.stat()
+    value = regular_file_sha256(path)
+    require(value is not None, "SOURCE_CHANGED_DURING_READ")
+    require(stat_identity(before) == stat_identity(path.stat()), "SOURCE_CHANGED_DURING_READ")
+    return value

@@ -4,7 +4,6 @@ side (the archive row, the copies to 115 and 123) is tested in tests/test_record
 """
 
 import json
-import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -67,17 +66,6 @@ def test_an_old_day_with_a_rescued_piece_is_removed_only_when_the_archive_holds_
     assert done is not None and done["status"] == "OK" and not (direct / "2026-11-01").exists()
 
 
-def _gnu_shims(directory: Path) -> Path:
-    """`stat -c %s`, `timeout` and `fuser` as the media host (GNU) has them, for the machine the tests run on."""
-    shim = directory / "gnu"
-    shim.mkdir()
-    for name, body in (("stat", '#!/bin/bash\n[ "$1" = "-c" ] && [ "$2" = "%s" ] && { wc -c < "$3" | tr -d " "; exit 0; }\nexec /usr/bin/stat "$@"\n'),
-                       ("timeout", '#!/bin/bash\nshift\nexec "$@"\n'), ("fuser", "#!/bin/bash\nexit 1\n")):
-        (shim / name).write_text(body)
-        (shim / name).chmod(0o755)
-    return shim
-
-
 def test_a_rescued_piece_is_reclaimed_by_the_lane_like_a_recorded_one(tmp_path, monkeypatch):
     """auto_run.reclaim_recordings deletes the lane's copy of a released day's video once 115 has the same name and size and the spool has
     let go: a rescued piece is such a video (a ledger segment), so it goes by the same rule - and not before the archive has it."""
@@ -106,12 +94,10 @@ def test_a_rescued_piece_is_reclaimed_by_the_lane_like_a_recorded_one(tmp_path, 
     monkeypatch.setattr(ar, "layout", lambda: type("L", (), {"room_id": "room"})())
     monkeypatch.setattr(dm, "direct_room", lambda: str(direct))
     monkeypatch.setattr(dm, "archive_dir", lambda d: f"{arch}/{d}")
-    monkeypatch.setattr(ar, "root_script", lambda cmd, env: cmd + "\n")
-
-    shim = _gnu_shims(tmp_path)
+    monkeypatch.setattr(ar, "root_script", lambda cmd, env: cmd.replace("'\\''", "'") + "\n")
 
     def run(name, body, remote):
-        done = subprocess.run(["bash", "-c", body], capture_output=True, text=True, env={**os.environ, "PATH": f"{shim}:{os.environ['PATH']}"})
+        done = subprocess.run(["bash", "-c", body], capture_output=True, text=True)
         return RemoteResult(done.returncode, done.stdout, done.stderr)
     first = ar.reclaim_recordings(tmp_path, {"clips": {}}, FakeRemote(on_script=run))
     assert not first or first[0]["deleted"] == [] and (direct / date / "rescued.flv").exists()            # the archive does not have it: it stays

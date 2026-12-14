@@ -2,7 +2,7 @@
 
 The entry is a candidate as the selection step writes it (`input_pool` of a selection result): its recording is named by
 `source.path` (or, in the older hand-made shape, `segment_path`), its cues by `selection_scorecard.start_cue/end_cue`
-(or, failing those, the first and last of `cue_ids`).  The clip's recording is `<stem of that path>.flv`; its BCUT is the
+(or, failing those, the first and last of `cue_ids`). The clip's recording keeps its media suffix. Its BCUT is the
 whole-recording subtitle file (`bcut_srt`, the state key is still called `mac_bcut_srt`), with `bcut_source_zero_ms` the
 recording time of the file's zero.
 """
@@ -130,11 +130,12 @@ def selection_notes(clip: ClipInfo) -> SelectionNotes:
 
 
 def entry_source_name(entry: SelectionEntry) -> str:
-    """The recording file a candidate was selected from: `<stem>.flv` of its source path."""
+    """The selected recording, including its container. Legacy inputs default to FLV."""
     path = entry.get("segment_path") or entry.get("source", {}).get("path")
     if not path:
         raise StateError(f"candidate {entry['cid']} names no recording (source.path or segment_path)")
-    return Path(path).stem + ".flv"
+    source = Path(path)
+    return source.name if source.suffix.lower() == ".mp4" else source.stem + ".flv"
 
 
 def entry_cues(entry: SelectionEntry) -> tuple[int, int]:

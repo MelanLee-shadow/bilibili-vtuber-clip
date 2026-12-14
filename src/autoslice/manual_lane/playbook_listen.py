@@ -54,8 +54,8 @@ def heard(agent, window, model, slug, records):
         return result, ''
     problem = '' if agent.usage_known(receipt.get('usage')) else 'CPA_AGENT_USAGE_UNKNOWN'     # charged where it is recorded
     result = {'window': window, 'record': record, 'usage': receipt.get('usage'), 'receipt': str(local)}
-    if receipt.get('status') == pfc.AUDIO_NOT_CONSUMED and record.get('status') != 'OK':
-        # answered without the audio: the spend is charged, the text is no evidence (no raw answer is kept for it)
+    if record.get('status') != 'OK' and receipt.get('status') == pfc.AUDIO_NOT_CONSUMED:
+        # The spend is charged. There is no raw answer for this unheard audio.
         return {**result, 'other_recognisers': agent.other_recognisers(window)}, problem
     earlier = record.get('attempts')
     if type(earlier) is int and earlier > 1:    # the receipt is the last try's; earlier failed tries have none
@@ -66,6 +66,9 @@ def heard(agent, window, model, slug, records):
         if mai_rows:
             result['other_recognisers'] = mai_rows
     else:
+        if record.get('status') in ('PENDING', 'STALL') and receipt.get('status') == 'RESPONDED':
+            # The receipt can land before the timed-out worker writes raw text. Keep the usage and retry the window.
+            return {**result, 'other_recognisers': agent.other_recognisers(window)}, problem
         raw_remote = f"{agent.ctx.remote_dir}/listen/out/{window['win']}.{slug}.raw.txt"
         raw_local = _local(agent.ctx, f"listen/raw/{window['win']}.{slug}.txt")
         try:

@@ -727,6 +727,6 @@ def step2_cut(ctx: Ctx) -> StepOutcome:
             cast("MutableMapping[str, Any]", ctx.state.data).pop(RECUT_PENDING, None)
             ctx.state.save()
     return StepOutcome(True, products={"cut_probe": str(local_probe)},
-                       note=f"cut {summary['duration']:.3f}s {summary['width']}x{summary['height']} on OCI3 {cut}",
+                       note=f"cut {summary['duration']:.3f}s {summary['width']}x{summary['height']} at {cut}",
                        process=snap_process + [f"剪出 {summary['duration']:.3f}s，{summary['width']}x{summary['height']}"
-                                               f"（OCI3 {cut}）"])
+                                               f"（媒体工作目录 {cut}）"])

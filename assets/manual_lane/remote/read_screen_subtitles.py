@@ -26,14 +26,21 @@ import screen_ocr
 import spatial_reading
 
 WORKERS = 4
-QUESTION = ("这是直播切片的一帧。video_playing 表示是否正在播放别人做的视频、动画或影片，排除主播形象、摄像头、游戏和直播间界面。"
-            "video_subtitle 只逐字抄被看视频自带的对白字幕，多行用空格连接；没有或看不清填空串。跳过弹幕、礼物、名牌和界面文字。"
-            "subtitle_language 写中文、日文、其他或无。video_box 是被看视频的完整画面边界 [左,上,右,下]，坐标按全帧宽高归一化到 0..1，"
-            "未播放或边界不明写 null。ocr_language 用 zh、en、ja、mixed 或 unknown 标记识字语言。has_burned_subtitles 表示这段被看视频是否自带对白字幕；当前看不到文字但无法确定整段无字幕时写 null。"
-            "subtitle_layout 只有确认本画面对白是底部横向居中的单列连续字幕、没有旁置对白或紧邻的节目字时才填 single_centered。"
+QUESTION = ("这是直播切片的一帧。正在播放别人做的视频、动画或影片，或画面固定区域正在显示当前播放歌曲/录音的同步歌词时，"
+            "video_playing 填 true。直播间播放器的屏幕角落滚动歌词、点歌歌词条也算，无需外部视频窗口。"
+            "只有实际显示当前同步歌词的画面 synced_lyrics 才填 true，同时 has_burned_subtitles 填 true。"
+            "排除主播形象、摄像头、游戏、观众弹幕聊天栏、SC／礼物区、主播名牌、时钟、房间公告等非字幕文字。"
+            "video_subtitle 只逐字抄当前可见的对白字幕或同步歌词，多行用空格连接；没有或看不清填空串。"
+            "subtitle_language 写中文、日文、其他或无。video_box 标出外部视频的完整画面，或直播间播放器的同步歌词字幕区域。"
+            "边界按 [左,上,右,下] 写全帧归一化坐标 0..1，未播放或边界不明写 null。"
+            "ocr_language 用 zh、en、ja、mixed 或 unknown。has_burned_subtitles 表示片中播放内容自带字幕或同步歌词；"
+            "当前看不到文字但无法确定整段无字幕时写 null。"
+            "subtitle_layout 只有确认是所在画面下方横向居中的单列连续字幕、没有旁置对白或紧邻的节目字时才填 single_centered。"
             "并排、人物各自出字、混合、字幕有遮挡或无法判断时填 null。"
-            "subtitle_regions 只圈当前真实对白文字，逐行/逐列返回 {text, box}，box 是全帧归一化坐标；左右两列分开，遮住或不确定的部分不猜。"
-            '只输出 JSON 对象，字段为 video_playing（布尔值）、video_subtitle、subtitle_language、video_box、ocr_language、has_burned_subtitles、subtitle_layout、subtitle_regions。')
+            "subtitle_regions 只圈当前可见的对白字幕或同步歌词，逐行/逐列返回 {text, box}，box 是全帧归一化坐标；"
+            "逐字抄出该行（含行内空格），左右两列分开，遮住或不确定的部分不猜。"
+            '只输出 JSON 对象，字段为 video_playing（布尔值）、video_subtitle、subtitle_language、video_box、ocr_language、'
+            'has_burned_subtitles、subtitle_layout、subtitle_regions、synced_lyrics（布尔值）。')
 # A dispatch that left no answer (the run stopped mid-request) may have been paid for; it is asked again at most this
 # many times in all, counted in the frame's journal across runs and directories, then the frame is reported failed.
 UNCONFIRMED_RESENDS = 2
@@ -69,6 +76,8 @@ def read_answer(text):
                 parsed.append({"text": part["text"], "box": box})
         if parsed:
             answer["subtitle_regions"] = parsed
+            if raw.get("synced_lyrics") is True and answer["video_box"] and answer.get("has_burned_subtitles") is True:
+                answer["synced_lyrics"] = True
     return answer
 
 
@@ -155,8 +164,15 @@ def _cue_pass(cut, frame_dir, doc, out_json):
     screen_dir = Path(frame_dir).with_name("screen-frames")
     pictures = {r["id"]: str(path) for r in refs if (path := screen_dir / (r["id"] + ".jpg")).is_file()}
     lines = doc.get("danmaku", [])
-    plan = frame_batch.prepare_ocr(doc, cut, frame_dir, lambda frames:
-                                   spatial_reading.plan(frames, refs, lines, doc.get("cue_texts", {}), pictures))
+    def analyze(frames):
+        plan = spatial_reading.plan(frames, refs, lines, doc.get("cue_texts", {}), pictures)
+        if any(ref.get("synced_lyrics") for ref in refs):
+            for window in plan["windows"]:
+                window["lyric_anchors"] = [region["box"] for ref in refs if ref.get("synced_lyrics")
+                                           for region in ref["subtitle_regions"] if region["box"] in window["seed"]]
+        return plan
+
+    plan = frame_batch.prepare_ocr(doc, cut, frame_dir, analyze)
     journal = Path(frame_dir) / ".representatives"
     journal.mkdir(exist_ok=True)
     lookup, locks, scenes = {}, [], {}
@@ -182,8 +198,14 @@ def _cue_pass(cut, frame_dir, doc, out_json):
             if index not in scenes:
                 window = plan["windows"][index]
                 initial = {row["id"]: plan["local"][row["id"]] for row in window["rows"] if row["id"] in plan["local"]}
-                scenes[index] = spatial_reading.scene(window, initial, lines, confirm, jpeg_dir=Path(frame_dir),
-                                                      model=plan["model"])
+                rows = spatial_reading.scene(window, initial, lines, confirm, jpeg_dir=Path(frame_dir), model=plan["model"])
+                anchors = window.get("lyric_anchors", []) + [region["box"] for row in rows.values() if row.get("synced_lyrics")
+                                                            for region in row["subtitle_regions"]]
+                for row in rows.values():
+                    if row.get("source") == "local_ocr" and (regions := row.get("subtitle_regions")) and all(
+                            any(spatial_reading._in_lane(region, anchor) for anchor in anchors) for region in regions):
+                        row["synced_lyrics"] = True
+                scenes[index] = rows
         return spatial_reading.settle({fid: scenes[index][fid]}, confirm)[fid]
 
     frame_batch.run(doc, out_json, read, WORKERS, {"question": QUESTION, "ocr_model": plan["model"],
@@ -216,7 +238,7 @@ def _screen_pass(cut, frame_dir, doc, out_json):
             local = screen_ocr.survey_subtitle(plan["rows"][fid], ref, doc["screen_cues"].get(fid, []),
                                                doc.get("danmaku", []))
             if local:
-                return local
+                return dict(local, synced_lyrics=True) if ref.get("synced_lyrics") else local
         return reference(fid)
 
     frame_batch.run(doc, out_json, read, WORKERS, {"question": QUESTION, "ocr_model": "tiny" if plan["rows"] else None})

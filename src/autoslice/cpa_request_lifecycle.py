@@ -46,6 +46,7 @@ class ProviderBinding(TypedDict, total=False):
     provider_transport: JsonValue
     provider_endpoint_host: JsonValue
     provider_endpoint_path: JsonValue
+    provider_endpoint_sha256: JsonValue
     provider_runtime_host: JsonValue
 
 
@@ -391,12 +392,8 @@ def binding_for(
     # Preserve the old filter-before-serialization order: unrelated runtime
     # diagnostics need not be JSON, because they never participate in identity.
     provider_binding = cast(ProviderBinding, json_object({
-        key: value
-        for key, value in provider_value.items()
-        if key in {
-            "provider_transport", "provider_endpoint_host",
-            "provider_endpoint_path", "provider_runtime_host",
-        }
+        key: value for key, value in provider_value.items()
+        if key in ProviderBinding.__annotations__
     }, "CPA_TEXT_PROVIDER_BINDING_INVALID"))
     return {
         "policy": RECOVERY_POLICY,
@@ -478,7 +475,8 @@ class TextRequest:
         self.dispatch_key: str | None = None
         self.grant: RetryGrant | None = None
         self.folder = Path(root) / ".dispatch-claims" / ("text-" + self.key)
-        self.folder.mkdir(parents=True, exist_ok=True)
+        from .transcription_stage_cache import mkdir_private
+        mkdir_private(self.folder)
         self.path = self.folder / "state"
         self.legacy = [legacy_unknown(record) for record in legacy]
         self.state: RequestState = self._new_state()

@@ -943,13 +943,13 @@
       "recorded_at": "2026-11-10T16:26:20Z"
     },
     {
-      "fact_id": "pf-de44880f2888054b7101cb2407d6000f6ea3883b6f63e003314ce3d73977b2a0",
+      "fact_id": "pf-5d27d4e4895bb7e0a7ef59d71c4c1c6126239a3c9ed91fc4ebd65d1205dc71c6",
       "revision": "r1",
       "status": "ACCEPTED",
       "claim": {
         "kind": "IDENTITY_BACKGROUND",
         "predicate": "IS",
-        "object_text": "圈内背景（查证后经 公开规则认可）：“矮人联盟”由 VR 的花礼Harei 发起，身高一米六以下入盟，最初成员是花礼、莉蔻（VR）和南町（PSP）。",
+        "object_text": "圈内背景（查证后经频道主认可）：“矮人联盟”由 VR 的花礼Harei 发起，身高一米六以下入盟，最初成员是花礼、莉蔻（VR）和南町（PSP）。",
         "object_entity": null,
         "polarity": "AFFIRM",
         "temporal": {
@@ -958,8 +958,8 @@
           "as_of_end": null
         }
       },
-      "claim_fingerprint": "de44880f2888054b7101cb2407d6000f6ea3883b6f63e003314ce3d73977b2a0",
-      "statement_zh": "圈内背景（查证后经 公开规则认可）：“矮人联盟”由 VR 的花礼Harei 发起，身高一米六以下入盟，最初成员是花礼、莉蔻（VR）和南町（PSP）。",
+      "claim_fingerprint": "5d27d4e4895bb7e0a7ef59d71c4c1c6126239a3c9ed91fc4ebd65d1205dc71c6",
+      "statement_zh": "圈内背景（查证后经频道主认可）：“矮人联盟”由 VR 的花礼Harei 发起，身高一米六以下入盟，最初成员是花礼、莉蔻（VR）和南町（PSP）。",
       "render": {
         "section_zh": "切片中积累的已审定特质",
         "order": 26
@@ -988,13 +988,13 @@
       "recorded_at": "2026-11-10T16:28:45Z"
     },
     {
-      "fact_id": "pf-8d82f5ff94fd984a56a23028846b559b026f5c934f26dec590aa9573690f9f77",
+      "fact_id": "pf-967e9ecdd283acfa8f6a56915da5ecc7c2c62a48706f01f8507c5805e9fecb36",
       "revision": "r1",
       "status": "ACCEPTED",
       "claim": {
         "kind": "IDENTITY_BACKGROUND",
         "predicate": "IS",
-        "object_text": "圈内背景（查证后经 公开规则认可）：“女大夜谈”是 PSP“女大”三人李豆沙、安晚、礼墨的夜谈企划，办过不止一次。",
+        "object_text": "圈内背景（查证后经频道主认可）：“女大夜谈”是 PSP“女大”三人李豆沙、安晚、礼墨的夜谈企划，办过不止一次。",
         "object_entity": null,
         "polarity": "AFFIRM",
         "temporal": {
@@ -1003,8 +1003,8 @@
           "as_of_end": null
         }
       },
-      "claim_fingerprint": "8d82f5ff94fd984a56a23028846b559b026f5c934f26dec590aa9573690f9f77",
-      "statement_zh": "圈内背景（查证后经 公开规则认可）：“女大夜谈”是 PSP“女大”三人李豆沙、安晚、礼墨的夜谈企划，办过不止一次。",
+      "claim_fingerprint": "967e9ecdd283acfa8f6a56915da5ecc7c2c62a48706f01f8507c5805e9fecb36",
+      "statement_zh": "圈内背景（查证后经频道主认可）：“女大夜谈”是 PSP“女大”三人李豆沙、安晚、礼墨的夜谈企划，办过不止一次。",
       "render": {
         "section_zh": "切片中积累的已审定特质",
         "order": 27

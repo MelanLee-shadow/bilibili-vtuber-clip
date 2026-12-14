@@ -11,14 +11,13 @@ cp -r assets/_template "assets/<your-profile-id>"
   fail-closed 原则告诉你缺什么内容。
 - 逐文件语义见 `profiles/README.md` 的对照表；参考实例见 `assets/lidousha/`
   （另一个频道的实战沉淀，只作 schema/风格参考，不要继承其专名）。
-- `fonts/` 需要你自备可再分发的 CJK 字体（默认 profile 用 ZCOOL 快乐体 +
-  得意黑，见其 fonts 目录与许可）。
+- `fonts/` 随仓提供 SIL OFL 1.1 字体，封面默认在资源圆体 Heavy 和思源黑体 Heavy 中选。
 - `voiceprint_profile.v1.json` 是 UNCONFIGURED 占位：声纹属于生物特征，须
   自己 enroll 后用 `scripts/install_voiceprints.py` 安装。
 
 ## 分层：谁在什么时候填什么
 
-- **层 0 · 默认给全（自动化或手工均可使用）**：`fonts/` 两个开源字体
+- **层 0 · 默认给全（自动化或手工均可使用）**：`fonts/` 开源字体
   （直接用）、`title_policy.json`、`upload_tag_policy.json`、
   `subtitle_correction_principles.md`（示例频道完整口径，可改）、
   `bilibili_gift_names.v1.json`（B站平台礼物专名，直接用）、`intro/`（默认关）、
@@ -36,9 +35,9 @@ cp -r assets/_template "assets/<your-profile-id>"
   **封面外貌事实三处必须同步改**：`profile.json` 的 `identity.cover_identity`
   九键、`persona.md`、`cover_identity_prompt.txt`——只改其一，封面身份
   终检会按不一致的那份把成品拦下（先抽帧、后写、三处一起写）。
-- **层 2 · 提供种子，crawler 可选**：`timely_term_seeds/sources` →
-  `timely_terms`、`psplive_roster_sources` → `psplive_roster`、
-  `topic_entity_graph`（参考部署默认装 cron；不走 deploy 就手动跑或自配）。
+- **层 2 · 公开爬虫**：`streamer_registry_sources`、`psplive_roster_sources`、
+  `timely_term_sources` 和 `community_name_sources` 已配置公开来源。定时任务见
+  `config/scheduled_crawlers.v1.json`。
 - **层 3 · 运行时记录**：`subtitle_truth_ledger`、
   `session_relation_ledger`、`published_songs`、`speech_memory_ledger`、
   `selection_score_calibration`（随运营积累标定锚点）、各 manual/cover

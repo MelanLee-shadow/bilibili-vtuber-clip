@@ -334,6 +334,7 @@ def test_root_output_is_handed_back_even_when_the_root_timeout_killed_the_comman
     # being under the root deadline, so it takes graces that leave seconds.
     monkeypatch.setattr(adapters, '_timeout_limits', lambda timeout: (8.0, 2.0, float(timeout)))
     remote = adapters.LocalRemote(scripts_dir=str(tmp_path / 'scripts'))
+    monkeypatch.setattr(remote, 'uses_sudo', lambda: True)
     body = adapters.root_script('sleep 30', env=(), owned=str(tmp_path / 'out'), recursive=True)
     with pytest.raises(subprocess.TimeoutExpired):          # the root deadline passed long before the script's own end
         remote.run_script(name='handback', body=body, timeout=3)
@@ -714,6 +715,7 @@ def test_ssh_cpa_judge_preserves_model_names_with_spaces_under_root_script(tmp_p
     _relaying_sudo(tmp_path, monkeypatch)
     cpa_env = tmp_path / "cpa.env"
     cpa_env.write_text("CPA_BASE_URL=http://127.0.0.1:0/v1\nCPA_API_KEY=test\n", encoding="utf-8")
+    cpa_env.chmod(0o600)
     stub = tmp_path / "stub_cpa.py"
     stub.write_text(
         "import argparse, hashlib, json, pathlib\n"

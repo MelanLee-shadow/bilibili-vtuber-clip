@@ -210,5 +210,5 @@
     }
   ],
   "not_draws": "作品/游戏话题、日常/童年经历、和 kmx 的一般弹幕互动在数据里没有加播放，也没有显著减少，所以不是看点、不加不扣。她磕作品里或别人之间的 CP 不是看点（频道的要求），她本人的 CP 归 relation。",
-  "other_fans_caveat": "公开规则：同事熟人关系的高播放可能来自他台粉丝被引来看。collab、relation 的倍数里含这部分；按 clip_performance 记录的评论者粉丝牌拆开本人观众后再重拟合（src/autoslice/clip_performance.py）。"
+  "other_fans_caveat": "频道主：同事熟人关系的高播放可能来自他台粉丝被引来看。collab、relation 的倍数里含这部分；按 clip_performance 记录的评论者粉丝牌拆开本人观众后再重拟合（src/autoslice/clip_performance.py）。"
 }

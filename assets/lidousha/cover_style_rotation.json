@@ -224,11 +224,6 @@
     }
   ],
   "font_pool": {
-    "zhenyan": {
-      "file": "RuiZiZhenYan.ttf",
-      "sha256": "ec8523db8f8373eb49e0fa87da5fd12c4d0d0896f2072a220c578c0e778d10da",
-      "role": "硬朗切角综艺巨字"
-    },
     "rounded_heavy": {
       "file": "ResourceHanRoundedCN-Heavy.ttf",
       "sha256": "dfc757d9c5ae597cac15b12a51a1cee07af500cc8cf7439b243e1bb94b2b1f83",
@@ -246,17 +241,16 @@
     "enabled": true,
     "dense_char_threshold": 16,
     "giant": [
-      "zhenyan",
-      "rounded_heavy"
+      "rounded_heavy",
+      "sans_heavy"
     ],
     "giant_soft": [
       "rounded_heavy",
-      "zhenyan"
+      "sans_heavy"
     ],
     "blocks_short": [
       "rounded_heavy",
-      "sans_heavy",
-      "zhenyan"
+      "sans_heavy"
     ],
     "blocks_dense": [
       "sans_heavy",

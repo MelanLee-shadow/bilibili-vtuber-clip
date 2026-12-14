@@ -37,7 +37,10 @@ from src.autoslice.channel_profile import ChannelProfileError, load_channel_prof
 
 
 ROOT = Path(__file__).resolve().parents[2]
+CHANNEL_PROFILE = load_channel_profile(ROOT)
 
+EMOTE_MEDIA_ROOT_ENV = "AUTOSLICE_EMOTE_DIR"
+_EMOTE_MEDIA_REPO_DEFAULT = Path("assets") / CHANNEL_PROFILE.profile_id / "emote"
 _EMOTE_SCHEMA_PREFIX = "lidousha-emote-library"
 # Keyword split for manifest ``use_when`` phrases; the skill copy (choose_cover.py) uses the same pattern.
 _EMOTE_KEYWORD_SPLIT = re.compile(r"[/、，,；;：:（）()“”\"'\s]+")

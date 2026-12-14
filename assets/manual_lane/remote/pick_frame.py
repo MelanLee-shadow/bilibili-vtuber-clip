@@ -69,15 +69,14 @@ def _models():
             if pg_on and tp.get("cover_vision_fallback_model") and primary == tp.get("cover_vision_model"):
                 fallback = str(tp["cover_vision_fallback_model"])
             else:
-                per = sec.get("fallback_models")      # a primary listed with "" has none (step_io.fallback_model_of)
-                fallback = str((per[primary] if isinstance(per, dict) and primary in per else sec.get("fallback_model")) or "")
+                fallback = pfc.configured_fallback_model(primary, sec)
         efforts = sec.get("fallback_efforts")
         if isinstance(efforts, dict):
             effort = str(efforts.get("low") or "low")
         min_tokens = int(sec.get("fallback_min_output_tokens") or min_tokens)
     except (ImportError, KeyError, ValueError, OSError):
-        if fallback is None:     # rules unreadable: as lane_rules says (Sol -> Neon, Hydrogen -> Sol), never a dearer one
-            fallback = "gpt-6.2-sol" if primary.startswith("gemini-4-hydrogen") else "gemini-4-neon"
+        if fallback is None:     # single source of truth via provider_failure_class reading lane_rules.json
+            fallback = pfc.configured_fallback_model(primary)
     return primary, (fallback if fallback != primary else ""), effort, min_tokens
 
 

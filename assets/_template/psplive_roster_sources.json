@@ -1,5 +1,15 @@
 {
-  "schema_version": "REPLACE_ME-psplive-roster-sources.v1",
-  "sources": [],
+  "schema_version": "lidousha-psplive-roster-sources.v1",
+  "sources": [
+    {
+      "api_url": "https://api.bilibili.com/x/web-interface/view?bvid=BV1GTFseLESN",
+      "public_url": "https://www.bilibili.com/video/BV1GTFseLESN/",
+      "owner_mid": 454673997,
+      "owner_name": "psplive",
+      "title_contains": "虚拟艺人团体psplive",
+      "participant_marker": "参与人员",
+      "minimum_participants": 20
+    }
+  ],
   "member_overrides": {}
 }

@@ -13,9 +13,10 @@ import hashlib
 import json
 import re
 import unicodedata
+from pathlib import Path
 from typing import Any, Mapping
 
-from .profile.streamer_registry_crawler import StreamerRegistryError as StreamerRegistryError, _safe_atom as _safe_atom
+from .profile.streamer_registry_crawler import StreamerRegistryError as StreamerRegistryError, _safe_atom as _safe_atom, load_source_config as load_source_config, reviewed_account_records as reviewed_account_records
 
 
 SNAPSHOT_SCHEMA = "vtuber-slice.streamer-registry.v1"
@@ -26,6 +27,21 @@ _SPACE_URL_RX = re.compile(
 )
 _HTML_RX = re.compile(r"<[^>]{1,256}>")
 _ASCII_SUFFIX_RX = re.compile(r"^(.+?)([A-Za-z][A-Za-z0-9_. -]{0,31})$")
+
+
+def reviewed_accounts_context(path: Path, *, as_of: dt.datetime | None = None) -> str:
+    """Render reviewed source records for the existing glossary consumer."""
+    records = reviewed_account_records(load_source_config(path), as_of=as_of)
+    if not records:
+        return ""
+    lines = [
+        "已核实主播资料与历史观看事件（人工核实的来源补充，非完整名单爬虫刷新；",
+        "账号与事件按源录播日期提供；所属仅为核实日期观察到的账号简介，",
+        "不回溯断言录播时所属或出道日期；历史观看/评论录播切片不代表实时联动。",
+        "只供实体及话题候选，不证明当前句出现，也不授权改字或声称在场）:",
+    ]
+    lines.extend("- " + json.dumps(row, ensure_ascii=False, sort_keys=True) for row in records)
+    return "\n".join(lines) + "\n"
 
 
 def _surface_parts(surface: str) -> tuple[str, ...]:

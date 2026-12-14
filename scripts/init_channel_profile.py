@@ -5,7 +5,7 @@
 profile.json 的占位——全是确定性机械动作。本脚本只做机械部分：
 
   python3 scripts/init_channel_profile.py <profile-id> \\
-      [--display-name 主播名] [--prompt-name "English Name"] [--room 房间号]
+      [--display-name 主播名] [--short-name 中文简称] [--prompt-name "English Name"] [--room 房间号]
 
 做的事：`assets/_template` → `assets/<id>`；`profiles/_template/profile.json`
 → `profiles/<id>/profile.json`（REPLACE_ME/replace_me/assets 路径全替换 +
@@ -25,6 +25,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,14 +35,18 @@ if str(ROOT) not in sys.path:
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _SCOPED = re.compile(r'("(?:schema_version|profile_id)":\s*")(?:REPLACE_ME|lidousha)(?:（[^"]*）)?')   # names scoped to the channel
 _TODO = re.compile(r"REPLACE_ME[-（]?")                # every other placeholder is a field the owner still has to fill
-OPEN_COVER_FONT = "ZCOOLKuaiLe-Regular.ttf"
+_BILINGUAL_NAME = re.compile(
+    r"([\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U000323af]{2,})[ _-]*[A-Za-z]+(?:[ .'-][A-Za-z]+)*"
+)
+_OPEN_COVER_FONTS = ("ResourceHanRoundedCN-Heavy.ttf", "ZCOOLKuaiLe-Regular.ttf")
+_FIXED_SCHEMA_FILES = {"psplive_roster_sources.json"}
 _EXAMPLE_ROWS = {"timely_term_seeds.json": "terms", "timely_term_sources.json": "entity_watches"}    # rows read as real terms
 
 
 def _fill_template(path: Path, profile_id: str) -> bool:
     """One copied template file: channel-scoped names become the id, example rows go, the rest is marked as unfilled."""
     text = path.read_text(encoding="utf-8")
-    new = _SCOPED.sub(lambda m: m.group(1) + profile_id, text)
+    new = text if path.name in _FIXED_SCHEMA_FILES else _SCOPED.sub(lambda m: m.group(1) + profile_id, text)
     key = _EXAMPLE_ROWS.get(path.name)
     if key:
         doc = json.loads(new)
@@ -60,6 +65,7 @@ def init_profile(
     profile_id: str,
     *,
     display_name: str | None = None,
+    short_name: str | None = None,
     prompt_name: str | None = None,
     room: str | None = None,
     repo_root: Path = ROOT,
@@ -77,7 +83,17 @@ def init_profile(
             f"目标已存在（{assets_dst} 或 {manifest_dst}）——不覆盖既有频道"
         )
 
-    shutil.copytree(assets_src, assets_dst)
+    if (repo_root / "scripts/export_oss_snapshot.py").is_file() or (
+        not (assets_src / "title_method").is_dir() and (ROOT / "scripts/export_oss_snapshot.py").is_file()
+    ):
+        from scripts.export_oss_snapshot import build_template_assets
+
+        with tempfile.TemporaryDirectory() as scratch:
+            template_root = Path(scratch)
+            build_template_assets(template_root)
+            shutil.copytree(template_root / "assets/_template", assets_dst)
+    else:
+        shutil.copytree(assets_src, assets_dst)
     replaced_files = 0
     for path in assets_dst.rglob("*"):
         if path.is_file() and path.suffix in {".json", ".md", ".txt"}:
@@ -117,14 +133,20 @@ def init_profile(
     identity = doc.get("identity")
     if isinstance(identity, dict):
         if display_name:
-            for key in ("display_name",):
-                identity[key] = display_name
-            identity["self_reference_aliases"] = [          # 模板里的「主播」是占位，不是她的自称
-                alias for alias in identity.get("self_reference_aliases", []) if alias != "主播"
-            ] or [display_name]
-            for key in ("short_name", "host_speaker_label"):
-                if identity.get(key) == "主播":
-                    identity[key] = display_name
+            identity["display_name"] = display_name
+            if identity.get("host_speaker_label") == "主播":
+                identity["host_speaker_label"] = display_name
+        if display_name or short_name:
+            host = identity["display_name"]
+            bilingual = _BILINGUAL_NAME.fullmatch(host)
+            template_short = identity.get("short_name")
+            inferred_short = bilingual[1] if bilingual else host
+            if template_short and template_short != "主播":
+                inferred_short = template_short
+            identity["short_name"] = short_name or inferred_short
+            for key in ("self_reference_aliases", "speaker_identity_aliases"):
+                existing = [alias for alias in identity.get(key, []) if alias != "主播"]
+                identity[key] = list(dict.fromkeys([host, identity["short_name"], *existing]))
         if prompt_name:
             identity["prompt_name"] = prompt_name
         if room:
@@ -135,10 +157,11 @@ def init_profile(
     )
     for name in ("manual_lane.json", "manual_lane_channel.json"):      # the clip pipeline's two files beside the manifest
         shutil.copyfile(repo_root / "profiles/_template" / name, manifest_dst.parent / name)
-    if (assets_dst / "fonts" / OPEN_COVER_FONT).is_file():     # the shipped open font, not the unshipped default (goldfish 5)
+    cover_font = next((name for name in _OPEN_COVER_FONTS if (assets_dst / "fonts" / name).is_file()), None)
+    if cover_font:
         lane = manifest_dst.parent / "manual_lane.json"
         lane_doc = json.loads(lane.read_text(encoding="utf-8"))
-        lane_doc["cover_font"] = f"assets/{profile_id}/fonts/{OPEN_COVER_FONT}"
+        lane_doc["cover_font"] = f"assets/{profile_id}/fonts/{cover_font}"
         lane.write_text(json.dumps(lane_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     from src.autoslice.profile_manifest_history import archive_manifest
     archive_manifest(repo_root, manifest_dst)
@@ -175,7 +198,7 @@ def init_profile(
         "validator": validator_output,
         "next_steps": [
             "按 profiles/SETUP.md 第 3 节逐项填：profiles/<id>/ 下的 profile.json、manual_lane.json、manual_lane_channel.json，和 assets/<id>/",
-            "profile.json 里还要手改的键：identity.prompt_name（没给 --prompt-name 时）、speaker_identity_aliases（说话人记录里代表主播的名字）、cover_identity 九键、titles 里的歌切前缀",
+            "profile.json 里还要手改的键：identity.prompt_name（没给 --prompt-name 时）、cover_identity 九键、titles 里的歌切前缀",
             "层 1 身份文件按模板内问题清单问频道主人后填写：glossary.txt / persona.md / cover_identity_prompt.txt（title_style.md 可先保持模板）",
             "profile.json 的 identity（display_name/room_id/cover_identity 九键）按真实频道改——封面外貌事实务必先抽真实直播帧取证；每次改完运行 scripts/archive_channel_profile.py",
             "外貌事实三处必须同步：profile.json cover_identity + persona.md + cover_identity_prompt.txt",
@@ -186,20 +209,25 @@ def init_profile(
 
 
 def _seed_name_tables(repo_root: Path, profile_id: str, doc: dict) -> list[str]:
-    """The channel's own name table (one row: the host, from identity) and the mishearing table generated from it.
-    Step 3 reads both and stops without them (a goldfish's first clip did, half an hour into step 3); the template
-    cannot carry them because their first row is the host.  An existing table is left as it is."""
+    """Seed separate spoken forms of the host's name and generate the step 3 mishearing table."""
     identity = doc.get("identity") or {}
     host = str(identity.get("display_name") or "").strip()
     names = repo_root / "assets" / profile_id / "proper_nouns.json"
     written = []
     if host and not names.exists():
-        aliases = [a for a in identity.get("self_reference_aliases") or [] if a != host]
-        names.write_text(json.dumps([{
-            "name": host, "aliases": aliases, "role": "主播", "canonical": host, "variants": [host],
-            "condition": "说的是主播的名字；aliases 是同一个人的称呼，不是拼写等价关系",
-            "source": "init_channel_profile（profile.json identity）；同圈主播、作品等专名照这一行的格式往下加"}],
-            ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        short = str(identity.get("short_name") or host).strip()
+        forms = [(host, "说的是主播的名字；aliases 是同一个人的称呼，不是拼写等价关系")]
+        if short and short != host:
+            forms = [
+                (host, "简称与全名平等：仅当实际说出带英文/完整音节全名时写全名，绝不把简称扩写成全名"),
+                (short, "简称与全名平等：口播或念弹幕只说简称音节时按简称写，绝不扩写成全名"),
+            ]
+        aliases = [a for a in identity.get("self_reference_aliases", []) if a not in {host, short}]
+        rows = [{"name": form, "aliases": aliases if form == host else [], "role": "主播",
+                 "canonical": form, "variants": [form], "condition": condition,
+                 "source": "init_channel_profile（profile.json identity）"}
+                for form, condition in forms]
+        names.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         written.append(str(names))
     pairs = names.with_name("mishearing_pairs.json")
     if names.exists() and not pairs.exists() and (repo_root / "src/autoslice").is_dir():   # generated by the repo's own code
@@ -213,12 +241,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("profile_id")
     parser.add_argument("--display-name")
+    parser.add_argument("--short-name")
     parser.add_argument("--prompt-name")
     parser.add_argument("--room")
     args = parser.parse_args()
     result = init_profile(
         args.profile_id,
         display_name=args.display_name,
+        short_name=args.short_name,
         prompt_name=args.prompt_name,
         room=args.room,
     )

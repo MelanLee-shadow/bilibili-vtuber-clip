@@ -1,0 +1,160 @@
+"""Tests for upfront screen-zone OCR danmaku extraction, screen-clock matching, and direct OCR frame queries."""
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+from fakes import FakeRemote, make_ctx
+from src.autoslice.manual_lane import answer_context, evidence_attach, name_consistency, playbook_evidence, read_aloud_copy, step3_evidence, title_pair
+from src.autoslice.manual_lane.adapters import RemoteResult
+from src.autoslice.text.chat_read_aloud_match import in_chat_time_window, is_screen_clock
+
+
+def _load_remote(name: str, monkeypatch: pytest.MonkeyPatch):
+    remote_dir = Path(__file__).resolve().parents[2] / "assets/manual_lane/remote"
+    monkeypatch.syspath_prepend(str(remote_dir))
+    spec = importlib.util.spec_from_file_location(f"test_remote_{name}", remote_dir / f"{name}.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_survey_screen_ocr_detects_zones_and_deduplicates_scrolling_chat_and_sc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    survey = _load_remote("survey_screen_ocr", monkeypatch)
+    monkeypatch.setattr(survey.ocr_frames, "ocr_available", lambda: True)
+    monkeypatch.setattr(survey.pick_frame, "extract", lambda _cut, _t, path: Path(path).write_bytes(b"jpg"))
+
+    def fake_read_batch(tier, frames, roi=None):
+        out = []
+        for f in frames:
+            t = float(f["t"])
+            boxes = [
+                {"box": [0.72, 0.25, 0.96, 0.30], "text": "路人甲：忘投了！还来得及吗", "score": 0.95},
+                {"box": [0.72, 0.33, 0.97, 0.38], "text": "观众乙：那么枝堇今天有什么目标呢", "score": 0.96},
+                {"box": [0.72, 0.41, 0.96, 0.46], "text": "观众丙：全是能能的照相机", "score": 0.93},
+                {"box": [0.72, 0.49, 0.96, 0.54], "text": f"弹幕丁：第{int(t)//5}轮打卡", "score": 0.91},
+                {"box": [0.04, 0.08, 0.22, 0.13], "text": "CN¥30 雪中月w", "score": 0.94},
+                {"box": [0.04, 0.14, 0.32, 0.20], "text": "我只推荐雪狐桑", "score": 0.95},
+                {"box": [0.08, 0.86, 0.36, 0.91], "text": "还是会寂寞" if t < 15 else "陪你去看星星", "score": 0.92},
+            ]
+            if roi is not None:
+                boxes = [b for b in boxes if (b["box"][0] + b["box"][2]) / 2 <= roi[2] + 0.05]
+            out.append({"id": f["id"], "t": t, "boxes": boxes})
+        return {"engine": {"model": tier}, "frames": out}
+
+    monkeypatch.setattr(survey.ocr_frames, "read_batch", fake_read_batch)
+    layout_out, lines_out = tmp_path / "layout.json", tmp_path / "lines.json"
+    assert survey.main(["survey_screen_ocr.py", "cut.mp4", str(tmp_path / "fr"), str(layout_out), str(lines_out), "30.0"]) == 0
+
+    layout = json.loads(layout_out.read_text(encoding="utf-8"))
+    assert layout["available"] is True
+    assert layout["zones"]["chat_roi"] is not None and layout["zones"]["chat_roi"][0] > 0.65
+    assert layout["zones"]["sc_roi"] is not None and layout["zones"]["lyrics_roi"] is not None
+
+    rows = json.loads(lines_out.read_text(encoding="utf-8"))
+    assert any(r["text"] == "那么枝堇今天有什么目标呢" and r.get("sender") == "观众乙" and r["clock"] == "screen" for r in rows)
+    assert any(r.get("type") == "sc" and r["text"] == "我只推荐雪狐桑" and r.get("sender") == "雪中月w" for r in rows)
+    target = [r for r in rows if r["text"] == "那么枝堇今天有什么目标呢"]
+    assert len(target) == 1 and target[0]["end_t_s"] > target[0]["t_s"]
+
+
+def test_danmaku_timeline_falls_back_to_screen_ocr_when_xml_missing(tmp_path: Path):
+    expected_rows = [
+        {"t_s": 41.0, "end_t_s": 46.5, "text": "那么枝堇今天有什么目标呢 要送多少车进维修站", "sender": "小粉螈", "clock": "screen", "source": "screen_ocr"}
+    ]
+
+    def on_script(name, _body, rem):
+        if name == "s3-screen-danmaku":
+            rd = ctx.remote_dir
+            rem.files[f"{rd}/screen_ocr/layout.json"] = json.dumps({"available": True, "zones": {"chat_roi": [0.7, 0.1, 0.99, 0.9]}}).encode()
+            rem.files[f"{rd}/screen_ocr/lines.json"] = json.dumps(expected_rows, ensure_ascii=False).encode()
+            return RemoteResult(0, "", "")
+        return RemoteResult(0, "", "")
+
+    class MissingXmlChat:
+        def fetch(self, _path: str) -> bytes:
+            raise FileNotFoundError("no native xml for public replay")
+
+    ctx = make_ctx(tmp_path, remote=FakeRemote(on_script=on_script), cpa=None)
+    ctx.adapters.danmaku = MissingXmlChat()
+    rows, unknown = step3_evidence.danmaku_timeline(ctx, 60.0)
+    assert unknown == [] and rows == expected_rows
+    assert json.loads((ctx.clip_dir / "danmaku/lines.json").read_text(encoding="utf-8")) == expected_rows
+    assert (ctx.clip_dir / "subs/screen_layout.json").is_file()
+
+
+def test_screen_clock_window_matches_simultaneous_readout_and_protects_from_name_consistency(tmp_path: Path):
+    sender_row = {"t_s": 41.5, "text": "那么枝堇今天有什么目标呢"}
+    screen_row = {"t_s": 41.5, "end_t_s": 47.0, "text": "那么枝堇今天有什么目标呢", "clock": "screen", "source": "screen_ocr"}
+    cue = {"id": 1, "start_s": 40.0, "end_s": 42.5, "text": "那么枝瑾今天有什么目标呢"}
+
+    assert not is_screen_clock(sender_row) and is_screen_clock(screen_row)
+    assert not in_chat_time_window(sender_row, 40.0, 42.5, min_delay_s=2.0)
+    assert in_chat_time_window(screen_row, 40.0, 42.5, min_delay_s=2.0)
+    assert evidence_attach.read_aloud_hit(cue, [sender_row]) is None
+    hit = evidence_attach.read_aloud_hit(cue, [screen_row])
+    assert hit is not None and hit["text"] == "那么枝堇今天有什么目标呢"
+    ranked = evidence_attach.danmaku_for_cue(cue, [screen_row], [cue["text"]])
+    assert "画面可见" in evidence_attach.danmaku_view(ranked)[0]
+
+    matches = playbook_evidence.readout_matches({"start_s": 40.0, "end_s": 41.2}, [cue["text"]], [screen_row])
+    assert matches and matches[0]["relation"] == "readout_candidate"
+
+    late_screen_row = {"t_s": 43.0, "end_t_s": 48.0, "text": "那么枝堇今天有什么目标呢", "clock": "screen"}
+    assert read_aloud_copy._in_window(late_screen_row, 40.0, 42.5)
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=None)
+    ctx.state.data["clip"]["start_ms"] = 0
+    (ctx.clip_dir / "danmaku").mkdir(parents=True, exist_ok=True)
+    (ctx.clip_dir / "danmaku/lines.json").write_text(json.dumps([late_screen_row], ensure_ascii=False), encoding="utf-8")
+    doubts = [{"id": "d001", "cue_id": 1, "abs_start_ms": 40000, "abs_end_ms": 42500, "state": "KEEP",
+               "current": "那么枝堇今天有什么目标呢", "final_text": "那么枝堇今天有什么目标呢", "readings": {"bcut": "那么枝堇今天有什么目标呢"}}]
+    assert name_consistency._protected_spans(ctx, doubts).get(1) == [(0, len("那么枝堇今天有什么目标呢"))]
+
+    ac_ctx = answer_context.Context([{"id": 1, "start_s": 40.0, "end_s": 42.5, "text": "那么枝堇今天有什么目标呢"},
+                                     {"id": 2, "start_s": 43.0, "end_s": 45.0, "text": "今天不送进维修站"}], [late_screen_row])
+    assert 1 in ac_ctx.answered and ac_ctx.answered[1]["text"] == "那么枝堇今天有什么目标呢"
+    assert title_pair.cover_chat_quote_problem(
+        ["弹幕：那么枝堇今天有什么目标呢", "今天不送维修站"],
+        [late_screen_row],
+        cues=[{"start_s": 40.0, "end_s": 42.5, "text": "那么枝堇今天有什么目标呢"},
+              {"start_s": 43.0, "end_s": 45.0, "text": "今天不送维修站"}],
+        clip_dir=ctx.clip_dir,
+    ) == ""
+
+
+def test_look_at_frames_answers_multi_box_chat_sc_and_ui_queries_via_local_ocr_zero_llm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    laf = _load_remote("look_at_frames", monkeypatch)
+    monkeypatch.setattr(laf.ocr_frames, "ocr_available", lambda: True)
+    monkeypatch.setattr(laf.pick_frame, "extract", lambda _cut, _t, path: Path(path).write_bytes(b"jpg"))
+    monkeypatch.setattr(laf.pick_frame, "ask", lambda *a, **k: pytest.fail("Vision LLM should not be called for OCR panel queries!"))
+
+    real_queries = [
+        "请逐帧抄录左侧聊天区全部清晰可见的消息内容与发送者昵称（按从上到下顺序），保留原标点、数字、字母和文字。",
+        "画面是否显示购物搜索框、商品页或包装？若能看清，请抄出搜索词、相关品牌商品名和包装数量，说明文字所在位置。",
+        "只核对标有 CN¥2、正文以「又在尬黑了」起头的卡片。抄录发送者昵称整行，指出「维多维奇」是否是完整昵称。",
+        "画面有可辨认的天选福袋状态或与「芝麻酱万岁」「我说一个数」「200个舰长」相关的文字吗？只抄读得清的文字。",
+    ]
+    for q in real_queries:
+        assert laf.ocr_panel_question(q), q
+    assert not laf.ocr_panel_question("这里是否正在展示主播所指的一张图片、贴图或表情？如果有，请读出配字并描述角色特征。")
+    assert not laf.ocr_panel_question("她头上戴着什么？")
+
+    monkeypatch.setattr(
+        laf.ocr_frames, "read_batch",
+        lambda tier, frames, roi=None: {
+            "frames": [{"id": f["id"], "t": f["t"], "boxes": [
+                {"box": [0.05, 0.22, 0.35, 0.27], "text": "雪中月：芝麻酱万岁！", "score": 0.92},
+                {"box": [0.05, 0.30, 0.38, 0.35], "text": "路人：200个舰长抽大脚板", "score": 0.64},
+            ]} for f in frames]
+        },
+    )
+    req_path, out_path = tmp_path / "req.json", tmp_path / "out.json"
+    req_path.write_text(json.dumps({"question": real_queries[0], "frames": [{"id": "f0", "t": 12.0}], "danmaku": [{"t_s": 12.0, "text": "雪中月：芝麻酱万岁！"}]}, ensure_ascii=False), encoding="utf-8")
+    assert laf.main(["look_at_frames.py", "cut.mp4", str(tmp_path / "fr"), str(req_path), str(out_path)]) == 0
+    doc = json.loads(out_path.read_text(encoding="utf-8"))
+    assert doc["ocr_frames"] == 1 and doc["vision_frames"] == 0
+    assert "芝麻酱万岁" in doc["frames"][0]["answer"] and "200个舰长" in doc["frames"][0]["answer"]

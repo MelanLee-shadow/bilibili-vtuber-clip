@@ -57,6 +57,7 @@ class _FirstModelLeavesValuesOut(ScriptedCpa):
 
 
 def _run(tmp_path, monkeypatch, reviews):
+    monkeypatch.setenv("MANUAL_LANE_TITLE_PURE_GEMINI", "1")
     monkeypatch.setattr(sp, "_fmr", _fake_fmr)
     monkeypatch.setattr(sp, "description_text", lambda t, p=None: "简介")
     cpa = _FirstModelLeavesValuesOut({"boundary": json.dumps({"verdict": "ACCEPT", "start_cue": 6, "end_cue": 40,
@@ -154,7 +155,7 @@ def test_a_question_moves_on_when_its_last_refusal_was_not_whole_as_the_first_ru
     assert cpa_ledger.spent(cpa, "c", "Q") == (11, 11, False)
 
 
-def test_a_rerun_of_a_question_that_moved_on_reuses_the_fallback_answer_without_asking_the_first_model_again(tmp_path):
+def test_a_rerun_of_a_question_that_moved_on_reuses_the_fallback_answer_without_asking_the_first_model_again(tmp_path, monkeypatch):
     """D6 (12-12 replay 1587650): the first pass kept nine refusals that were not whole for ten requests (one request was
     tried twice inside the provider), moved on, and the fallback answered; the rerun asked the first model once more (183 s
     of an empty answer) before reusing that answer.  A question that moved on, whose fallback answer is cached, asks the
@@ -172,11 +173,12 @@ def test_a_rerun_of_a_question_that_moved_on_reuses_the_fallback_answer_without_
                     "attempts": 2 if len(self.models) == 1 else 1,
                     "response_text": '{"main_line": "x", "landings":' if first else '{"main_line": "fallback"}', "stderr_tail": ""}
 
+    monkeypatch.setenv("MANUAL_LANE_TITLE_PURE_GEMINI", "1")
     cpa = _CutOnFirst()
     ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
-    rec = step_io._ask_cpa(ctx, "title-read-1", "Q")
+    rec = step_io._ask_cpa(ctx, "title-read-1", "Q", purpose="title-read")
     first, fallback = cpa.models[0], step_io.fallback_chain(cpa.models[0])[0]
     assert cpa.models == [first] * 9 + [fallback] and rec["model"] == fallback      # ten requests, nine refusals, moved on
-    again = step_io._ask_cpa(ctx, "title-read-1", "Q")
+    again = step_io._ask_cpa(ctx, "title-read-1", "Q", purpose="title-read")
     assert cpa.models == [first] * 9 + [fallback], "the rerun asked a model again"
     assert again["response_text"] == '{"main_line": "fallback"}' and again.get("cached") is True

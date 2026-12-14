@@ -1,9 +1,4 @@
-"""Step 4: speaker (uniform host; a linked clip separates the speakers with the frozen v8 classifier and
-the whole-clip clusters).
-
-Split out of stage_impl.py (TASK-13); stage_impl re-exports every name, so callers and tests keep
-`stage_impl.<name>`.
-"""
+"""Step 4 speaker labels and screen subtitle review, re-exported by stage_impl."""
 
 from __future__ import annotations
 
@@ -68,8 +63,7 @@ if TYPE_CHECKING:
 
 
 def _label_host_lines(final_srt: Path) -> str:
-    """uniform_host: every cue is the host; the speaker SRT carries the canonical label on the first line of each cue
-    (`[host] text`, as the pilot clips do; the burn renderer drops it from the picture).  Timing and text untouched."""
+    """Apply the canonical host label to every cue in uniform-host mode."""
     return _label_speakers(final_srt, [HOST_LABEL] * len(re.split(r"\n[ \t]*\n", final_srt.read_text(encoding="utf-8").strip())))
 
 
@@ -108,18 +102,16 @@ def _label_speakers(final_srt: Path, labels: Sequence[str]) -> str:
 
 
 def _speaker_chunks(ctx: Ctx, bcut: Sequence[SrtCue]) -> tuple[dict[int, list[speaker_v8.ChunkPrediction]], str]:
-    """Before the subtitles are decided (U129): the frozen v8 classifier on ~1.2 s chunks of every BCUT cue of a linked
-    clip, on OCI3 in the clip's own chunk workspace (compute only, no paid model).  Returns ({cue id: [{s, e,
-    host_prob}]}, error text).  A clip with one participant, or a failed run, returns no chunks: recorded, never a stop.
-    The run is reused when the chunk list is unchanged."""
+    """Optional pre-subtitle v8 chunks for a linked clip (U129), reused while the chunk list is unchanged."""
     if not linked_session(ctx.session):
         return {}, "单人场次，不分说话人"
     return voice_chunks(ctx, bcut)
 
 
 def voice_chunks(ctx: Ctx, bcut: Sequence[SrtCue]) -> tuple[dict[int, list[speaker_v8.ChunkPrediction]], str]:
-    """The voiceprint's reading of ~1.2 s chunks of the given cues, whoever the clip belongs to: ({cue id: [{s, e,
-    host_prob}]}, error text).  `_speaker_chunks` is this for a linked clip; `voices.others_heard` asks it of every clip."""
+    """The voiceprint's reading of ~1.2 s chunks of the given cues, whoever the clip belongs to: ({cue id: [{s, e,"""
+    if not _v8_configured():
+        return {}, speaker_v8.NO_WORKSPACE
     cid = ctx.state.data["clip"]["cid"]
     units = [u for c in bcut for u in speaker_v8.cue_chunks(int(c["id"]), round(c["start_s"] * 1000),
                                                              round(c["end_s"] * 1000), cid)]
@@ -160,8 +152,7 @@ def voice_chunks(ctx: Ctx, bcut: Sequence[SrtCue]) -> tuple[dict[int, list[speak
 
 
 def chunks_env(ctx: Ctx) -> str:
-    """The SPEAKER_V8_* settings the clip's chunk run was made with; a run from before they were recorded was the
-    frozen v8's (no other classifier existed then)."""
+    """The SPEAKER_V8_* settings the clip's chunk run was made with; a run from before they were recorded was the"""
     path = _local(ctx, CHUNKS_ENV)
     return path.read_text(encoding="utf-8") if path.is_file() else SPEAKER_V8_ENV
 
@@ -170,11 +161,14 @@ def _mixed_by_cue(chunks: Mapping[int, Sequence[speaker_v8.ChunkPrediction]]) ->
     return {cid: m for cid, ch in chunks.items() if (m := speaker_v8.mixed_speakers(ch)) is not None}
 
 
+def _v8_configured() -> bool:
+    paths = layout().speaker_v8
+    return bool(paths) and all(paths.values())
+
+
 def _speaker_v8(ctx: Ctx) -> StepOutcome:
-    """A linked clip (two or more participants, U110): host or guest per cue from the frozen v8 classifier, run on OCI3
-    in this clip's own workspace.  Uncertain means guest colour (U114); a failed run stops the step (no guessing)."""
-    layout().need_speaker_v8()
-    got = _v8_predictions(ctx)
+    """Separate a linked clip's host and guests using the available evidence (U110)."""
+    got = _v8_predictions(ctx) if _v8_configured() else ([], {}, speaker_v8.NO_WORKSPACE)
     if isinstance(got, StepOutcome):
         return got
     units, preds, unit_kind = got
@@ -182,8 +176,9 @@ def _speaker_v8(ctx: Ctx) -> StepOutcome:
 
 
 def _v8_predictions(ctx: Ctx) -> tuple[Sequence[speaker_v8.SpeakerChunk], Mapping[str, speaker_v8.RawPrediction], str] | StepOutcome:
-    """The frozen v8 classifier's predictions for this clip: (units, predictions by unit id, what a unit is), or the
-    failed outcome when the OCI3 run did not finish.  Step 3's ~1.2 s chunk run is used when it exists."""
+    """Read v8 predictions, reusing step 3's chunk run when available."""
+    if not _v8_configured():
+        return [], {}, speaker_v8.NO_WORKSPACE
     rd = ctx.remote_dir
     cid = ctx.state.data["clip"]["cid"]
     bcut = parse_srt(_local(ctx, "asr/bcut.srt").read_text(encoding="utf-8"))
@@ -197,12 +192,9 @@ def _v8_predictions(ctx: Ctx) -> tuple[Sequence[speaker_v8.SpeakerChunk], Mappin
         if err:
             return _fail("SPEAKER_V8_FAILED", err)
     if chunk_units.exists() and chunk_preds.exists():
-        # step 3 already scored ~1.2 s chunks of every cue (U129): a line takes the chunks it overlaps, so an
-        # interjection line split off a sentence gets its own speaker (training: 107 -> 110 of 125, cue units vs chunks)
-        units: list[speaker_v8.SpeakerChunk] = cast("list[speaker_v8.SpeakerChunk]",
-                                                    json.loads(chunk_units.read_text(encoding="utf-8"))["units"])
-        pred_rows = cast("list[speaker_v8.PredictionWithId]",
-                         json.loads(chunk_preds.read_text(encoding="utf-8"))["predictions"])
+        # Reuse the overlapping ~1.2 s chunks so a separated interjection gets its own speaker (U129).
+        units = cast("list[speaker_v8.SpeakerChunk]", json.loads(chunk_units.read_text(encoding="utf-8"))["units"])
+        pred_rows = cast("list[speaker_v8.PredictionWithId]", json.loads(chunk_preds.read_text(encoding="utf-8"))["predictions"])
         return units, {str(r["id"]): r for r in pred_rows}, "约 1.2 秒分段（第 3 步已算）"
     units = [
         {"id": f"{cid}-{round(c['start_s'] * 1000)}", "seg": cid, "s": round(c["start_s"] * 1000),
@@ -360,9 +352,9 @@ def _speaker_from_preds(ctx: Ctx, units: Sequence[speaker_v8.SpeakerChunk],
                         preds: Mapping[str, speaker_v8.RawPrediction], *,
                         unit_kind: str, video: ov.VideoEvidence | None = None,
                         heard: Mapping[str, object] | None = None) -> StepOutcome:
-    """The labels of a clip from its v8 predictions.  `video` is the picture evidence of a single-participant clip with
-    other voices (step4_other_voices): the host and everyone else are two people, and the review also reads the screen
-    subtitles; without it this is the linked-clip path, unchanged."""
+    """Label the clip using acoustic predictions and any available screen evidence."""
+    screen_only = unit_kind == "no_v8_screen_subtitles"
+    no_v8 = screen_only or unit_kind == speaker_v8.NO_WORKSPACE
     final_path = ctx.clip_dir / "subs/final.srt"
     final_cues = parse_srt(final_path.read_text(encoding="utf-8"))
     cues: list[speaker_v8.MillisecondSpan] = [
@@ -374,7 +366,8 @@ def _speaker_from_preds(ctx: Ctx, units: Sequence[speaker_v8.SpeakerChunk],
     known = video is None and heard is None and speaker_v8.known_participants(ctx.session, classes)
     host_min = speaker_v8.host_threshold(n_people, cfg, known=known)
     decided = [cast(speaker_v8.SpeakerDecision,
-                    dict(d, v8_mid=speaker_v8.mid_band(d, n_people, cfg, host_min=host_min)))
+                    dict(d, v8_mid=speaker_v8.mid_band(d, n_people, cfg, host_min=host_min),
+                         **({"voiceprint_missing": True} if no_v8 else {})))
                for d in speaker_v8.cue_speakers(cues, spans, preds, host_min=host_min)]
     clip_start = int(ctx.state.data["clip"]["start_ms"])
     decided = speaker_v8.apply_reviewer_labels(
@@ -409,15 +402,13 @@ def _speaker_from_preds(ctx: Ctx, units: Sequence[speaker_v8.SpeakerChunk],
     labels = [d["speaker"] for d in decided]
     speaker = _local(ctx, "speaker/speaker.srt")
     speaker.write_text(_label_speakers(final_path, labels), encoding="utf-8")
-    # step 3 could not join a lone character in a linked clip (no speakers yet): now every line has its speaker, the same
-    # release shape runs on the one track (normalize.join_lone_chars) and both files follow
+    # Rebuild the track when arrival moves a boundary, the review splits a cue or drops an interjection,
+    # or speaker labels now let step 3's lone-character rule join a line.
     from . import subtitle_track as st
 
     track = st.read_track(ctx.clip_dir)
     cuts = {i: d["split"] for i, d in enumerate(decided) if d.get("split")}
-    # a line the arrival met with its neighbour where its speaker stops (arrival._switch)
     moved = {i for i, (d, c) in enumerate(zip(decided, cues, strict=True)) if (d["start_ms"], d["end_ms"]) != (c["start_ms"], c["end_ms"])}
-    # what someone said into another person's sentence that the review let go unsubtitled (_adopt_interjections)
     drops = {i: [r for r in d.get("interjections") or [] if r["action"] == "dropped"] for i, d in enumerate(decided)}
     drops = {i: rows for i, rows in drops.items() if rows}
     if drops and len(track) != len(decided):
@@ -460,22 +451,25 @@ def _speaker_from_preds(ctx: Ctx, units: Sequence[speaker_v8.SpeakerChunk],
     elif heard is not None:
         mode = GUESTS_HEARD_MODE
     decision.write_text(json.dumps({"mode": mode, **({"heard": dict(heard)} if heard is not None else {}),
-                                    "rule": OTHER_VOICES_RULE if video is not None else f"v8: host iff top={channel.HOST} and p>={host_min} ({n_people} people, lane_rules speaker); uncertain or no unit = guest; mid band -> CPA review; "
+                                    "rule": "Screen subtitles and content review, with host as the default without v8."
+                                            if screen_only else "Available speaker evidence and CPA review of unresolved cues."
+                                            if no_v8 else OTHER_VOICES_RULE if video is not None else f"v8: host iff top={channel.HOST} and p>={host_min} ({n_people} people, lane_rules speaker); uncertain or no unit = guest; mid band -> CPA review; "
                                             "8c1: MOSS clusters named by the host voiceprint give the label (v8 without them, or when v8 outside its mid band and MAI both oppose it); flagged cues read by CPA, which changes a label only on an acoustic tie or with explicit content evidence (speaker_v8.adopt_review); a cut only at the label engine switch, parts labelled by it",
                                     "cues": decided, "lone_chars": lone,
                                     **({"inclip": inclip} if inclip is not None else {}),
                                     "video_subtitled": any(d.get("video_subtitled") for d in decided)},
                                    ensure_ascii=False, indent=2), encoding="utf-8")
     kind = "other_voices" if video is not None else GUESTS_HEARD_MODE if heard is not None else "linked_v8"
-    lead = ("有他人声音（看视频）v8 二分" if video is not None else
+    lead = ("画面自带字幕，按画面字幕和内容复核" if screen_only else "按可用证据和语境区分主播与嘉宾" if no_v8 else
+            "有他人声音（看视频）v8 二分" if video is not None else
             f"场次没登记嘉宾，但声纹听到别人（{(heard or {}).get('basis')}）：按主播与其他人 v8 二分" if heard is not None else
             "联动 v8 二分")
     return StepOutcome(True, products={"speaker_srt": str(speaker), "decision": str(decision)},
                        note=f"{kind} host={host_n} guest={len(decided) - host_n} no_unit={no_unit}", cpa=cluster_cpa,
-                       process=[f"{lead}：{channel.HOST} {host_n} 句，嘉宾 {len(decided) - host_n} 句（其中无可用证人 {no_unit} 句，"
-                                f"按嘉宾色）；{session_voices.note(ctx)}，{channel.HOST}阈值 {host_min}（{n_people} 人，lane_rules speaker，e05 §10）；"
-                                f"声纹单元：{unit_kind}",
-                                *cluster_process, lone_char_line(lone)])
+                       process=[f"{lead}：{channel.HOST} {host_n} 句，嘉宾 {len(decided) - host_n} 句" + (
+                                   "（未配置 v8 声纹）" if no_v8 else f"（其中无可用证人 {no_unit} 句，按嘉宾色）；{session_voices.note(ctx)}，"
+                                   f"{channel.HOST}阈值 {host_min}（{n_people} 人，lane_rules speaker，e05 §10）")
+                                + f"；声纹单元：{unit_kind}", *cluster_process, lone_char_line(lone)])
 
 
 def _without(text: str, rows: Sequence[Mapping[str, object]]) -> str:
@@ -492,9 +486,7 @@ INTERJECTIONS = "speaker/interjections.json"
 
 def _record_interjections(ctx: Ctx, decided: Sequence[speaker_v8.SpeakerDecision], cues: Sequence[speaker_v8.MillisecondSpan],
                           left_out: list[dict[str, object]]) -> None:
-    """speaker/interjections.json: every candidate the review read, with the line, the phrase, whose sentence it was said
-    into and by whom, the review's kind and reason and what was done (dropped / split / kept); a whole line not
-    subtitled is recorded as a decided gap for step 8's check of speech without subtitles (package_guards)."""
+    """speaker/interjections.json: every candidate the review read, with the line, the phrase, whose sentence it was said"""
     from . import package_guards
 
     rows = [{"line": i + 1, "start_s": cues[i]["start_ms"] / 1000, "end_s": cues[i]["end_ms"] / 1000, **r}
@@ -505,15 +497,14 @@ def _record_interjections(ctx: Ctx, decided: Sequence[speaker_v8.SpeakerDecision
     else:
         path.unlink(missing_ok=True)
     if left_out:
-        package_guards.record_left_out(ctx.clip_dir, left_out, '第 4 步：主要说话人以外的插话不出字幕（公开规则）')
+        package_guards.record_left_out(ctx.clip_dir, left_out, '第 4 步：主要说话人以外的插话不出字幕（频道主）')
 
 
 PERSONA = channel.asset("persona.md")
 
 
 def speaker_context_lines(ctx: Ctx) -> tuple[str, str]:
-    """(names, fans) for the speaker review: the on-stage people with their aliases from 维护者's proper-noun table
-    (U117), and the fan-culture line of the persona asset.  Nothing here comes from a clip or its truth."""
+    """(names, fans) for the speaker review: the on-stage people with their aliases from 维护者's proper-noun table"""
     on_stage = set(participant_names(ctx.session))
     nouns = json.loads(PROPER_NOUNS.read_text(encoding="utf-8"))
     names = "、".join(f"{n['name']}（{n.get('role', '')}；也叫 {'、'.join(n.get('aliases') or [])}）"
@@ -528,14 +519,11 @@ SPEAKER_CLUSTER_SCRIPT = REMOTE_TOOLS / "speaker_cluster_cos.sh"
 
 
 def _moss_voiceprint_names(ctx: Ctx, segs: Sequence[speaker_v8.EngineSegment]) -> dict[str, speaker_v8.ClusterName] | None:
-    """MOSS clusters named by the host's enrolled voiceprint on OCI3 (speaker_cluster_cos.sh, v8's CAM++ copy):
-    speaker_v8.name_by_voiceprint.  Reused while the segments are unchanged.  None when it cannot name them (one cluster,
-    or the embedding failed: recorded by the caller as v8 labels), and when the session has more than two people.  8c1
-    was validated on two-person collabs only; with three people a cluster can hold two of them and naming the whole
-    cluster by its closest centroid labels a guest as the host (11-23, a three-person voice collab: MOSS found two
-    clusters in 583860, 897000 and 625460, the host's cluster also held 礼墨Sumi, and every published line of that
-    cluster was burned as 李豆沙 although v8 heard a guest; the channel's request).  v8 there is the
-    host voiceprint judged cue by cue, the speaker prefill 维护者 corrected on 10-31 (101/115 right; the channel's request)."""
+    """Name MOSS clusters with the host's CAM++ enrollment on OCI3 (8c1), reusing matching segments.
+
+    With more than two people a cluster can hold both host and guest (e.g. 583860, 897000 and 625460),
+    so keep the per-cue route. One cluster or a failed embedding also yields no MOSS names.
+    """
     rd, cid = ctx.remote_dir, ctx.state.data["clip"]["cid"]
     units = [{"id": f"m{i}", "seg": cid, "s": int(sg["start_ms"]), "e": int(sg["end_ms"]), "lw": int(sg["end_ms"])}
              for i, sg in enumerate(segs)]
@@ -584,20 +572,7 @@ class WitnessDocument(TypedDict, total=False):
 
 def _witness_clusters(ctx: Ctx, final_cues: Sequence[SrtCue], cues: Sequence[speaker_v8.MillisecondSpan],
                       decided: Sequence[speaker_v8.SpeakerDecision]) -> _Clusters:
-    """MOSS clusters named by the host's voiceprint (v8 overlap when it cannot), MAI's named by v8 overlap; MOSS
-    without a voiceprint naming is dropped (v8 labels, MAI flags).
-
-    A cluster votes only where it can be one person.  With more than two people neither engine's clusters take part
-    (8c1 and the MAI naming were validated on two-person collabs; three people in two or three clusters mix): the
-    review counts the routes, and with v8 and MAI alone one MAI vote against v8 is a tie that an unsure reading turns
-    into the guest.  MAI names a cluster by the v8 label of most of its time, and the host is the minority of every
-    mixed cluster, so every MAI cluster was the guest in all three of 维护者's 11-23 trio clips and in 850930: replayed
-    on his 173 labelled lines (53 the host's), v8 alone is wrong on 18, v8 with MAI's vote and an unsure review on 52
-    -- 1493180, 1627860, 397290 and 850930 came out with no line of the host's at all .  The same holds
-    for MAI hearing a single cluster on any line v8 labels (no MOSS, or a line MOSS does not cover): one name for
-    everyone can only tie the other person's lines.  Beside a MOSS label MAI stays the third route as before (three
-    routes never tie).  "More than two" is speaker_v8.people, the count the thresholds and the review use: an unnamed
-    guest (连线) or a recorded speaker_count is a person too."""
+    """Collect arrival, MOSS and MAI. With v8, MOSS names use enrollment and MAI names use overlap."""
     cl = _Clusters()
     evidence, cl.arrival_line = arrival.for_clip(ctx, decided)
     if evidence is not None:    # the arrival groups given to the host or to a guests' sound path: the label engine, whatever the people count
@@ -608,17 +583,20 @@ def _witness_clusters(ctx: Ctx, final_cues: Sequence[SrtCue], cues: Sequence[spe
                                                           evidence.get("letters") or {})
         cl.interjections = arrival.interjections(lines, evidence["segments"], evidence["persons"], evidence.get("letters") or {})
         cl.labels = {p: evidence["named"][g]["speaker"] for g, p in evidence["persons"].items()}
-    if speaker_v8.people(ctx.session) > 2:     # the count the thresholds use: an unnamed guest (连线) is a person too
+    configured = _v8_configured()
+    if configured and speaker_v8.people(ctx.session) > 2:     # the count the thresholds use: an unnamed guest (连线) is a person too
         cl.many_people = speaker_v8.people(ctx.session)
     for name in ("moss", "mai"):
         doc = cast(WitnessDocument, optional_json(_local(ctx, f"witness/{name}.json"), f"分人证据 witness/{name}.json") or {})
         segs = [s for s in doc.get("segments") or [] if s.get("speaker")] if doc.get("status") == "OK" else []
         if not segs:
             continue
+        cl.segments[name] = segs
+        if not configured:
+            continue  # keep anonymous groups for the prompt without casting speaker votes
         cl.named[name] = (_moss_voiceprint_names(ctx, segs) if name == "moss" else None) or \
             speaker_v8.name_clusters(segs, decided)
         cl.engines[name] = speaker_v8.cue_clusters(cues, segs, cl.named[name])
-        cl.segments[name] = segs
     if "moss" in cl.named and not any("cos" in v for v in cl.named["moss"].values()):
         cl.engines.pop("moss")   # MOSS without a voiceprint naming (one cluster, embedding failed): v8 labels, MAI flags
         found, people = len({str(sg["speaker"]) for sg in cl.segments["moss"]}), speaker_v8.people(ctx.session)
@@ -660,10 +638,7 @@ def _cluster_line(cl: _Clusters, fused: Sequence[speaker_v8.SpeakerDecision], lo
 
 def _by_words(fused: list[speaker_v8.SpeakerDecision], rows: Sequence[speaker_v8.ClusterCue | None],
               decided: Sequence[speaker_v8.SpeakerDecision]) -> None:
-    """What the arrival reads from the words (arrival.cue_clusters) beyond a label: a line whose words are two people's,
-    one after the other, is cut at their words (`split`, each part labelled by its own person); two lines of two people
-    whose boundary the recognition put before the first one stopped meet where they stop (start_ms / end_ms).  Not on a
-    line the owner labelled, nor a boundary beside one."""
+    """What the arrival reads from the words (arrival.cue_clusters) beyond a label: a line whose words are two people's,"""
     维护者 = [d.get("source") == "维护者" for d in decided]
     for i, row in enumerate(rows):
         if row is None or 维护者[i]:
@@ -704,20 +679,17 @@ def _switch_note(row: speaker_v8.SpeakerDecision, cue: speaker_v8.MillisecondSpa
 def _review_prompt(ctx: Ctx, fused: list[speaker_v8.SpeakerDecision], low: Sequence[int], final_cues: Sequence[SrtCue],
                    cues: Sequence[speaker_v8.MillisecondSpan], cl: _Clusters,
                    asked: Sequence[arrival.Interjection] = ()) -> str:
-    """The CPA reading of the pending cues with the whole clip's lines.  Marks on each pending row where the label
-    engine hears the speaker change inside the cue (the only places a cue may be cut; MAI only flags, so its switches
-    do not cut, TASK-18)."""
+    """Show pending cues in context and mark switches from the label engine for possible splits."""
     for i in low:
         name = fused[i]["label_from"]
         if name in cl.segments:
             switches = speaker_v8.switch_times(cues[i], cl.segments[name], cl.named[name])
             if switches:
                 fused[i]["switches_ms"], fused[i]["switch_engine"] = switches, name
-    # a mid-band tie shows no label: v8's coin toss would anchor the reading (TASK-29 ruling 5); a line the arrival cut
-    # by its words is shown as its parts, each with its own label (_by_words)
+    anonymous = speaker_v8.anonymous_cues(cues, {k: v for k, v in cl.segments.items() if k not in cl.named})
     lines = "\n".join(f"{i + 1} " + (" ".join(f"[{p['speaker']}] {p['text']}" for p in r["split"]) if r.get("split") else
-                                     f"[{'?' if speaker_v8.mid_tie(r) else r['speaker']}] {final_cues[i]['text']}")
-                      for i, r in enumerate(fused))
+                                     f"[{'?' if speaker_v8.mid_tie(r) or speaker_v8.unresolved_without_voiceprint(r) else r['speaker']}] "
+                                     f"{final_cues[i]['text']}") + anonymous[i] for i, r in enumerate(fused))
     pending = "\n".join(f"{i + 1}「{final_cues[i]['text']}」：{fused[i]['speaker_why']}。{speaker_v8.vote_note(fused[i])}"
                         + _switch_note(fused[i], cues[i], cl) for i in low)
     names, fans = speaker_context_lines(ctx)
@@ -734,8 +706,7 @@ INTERJECTION_KEEP = ("主说话人的话", "异口同声", "拿不准")
 
 
 def _interjection_row(k: int, c: arrival.Interjection, final_cues: Sequence[SrtCue]) -> str:
-    """One candidate as the review reads it: where it is, who says the sentence around it, who is heard in it, and
-    whether it was said while the main speaker talks (only then may it go unsubtitled)."""
+    """One candidate as the review reads it: where it is, who says the sentence around it, who is heard in it, and"""
     i = c["line"]
     by = f"同时听到{c['by']}"
     where = "整句" if c["whole"] else f"第 {i + 1} 句「{plain_text_of(final_cues[i]['text'])}」里的「{c['text']}」"
@@ -747,9 +718,7 @@ def _interjection_row(k: int, c: arrival.Interjection, final_cues: Sequence[SrtC
 
 
 def _question(c: arrival.Interjection, final_cues: Sequence[SrtCue]) -> bool:
-    """The candidate is a question (its words end on a question mark in its line): kept, never left out -- the main
-    speaker goes on right after it, and a question the next words take up has a meaning of its own (1064220 「是吗？」,
-    answered 「哦哦，还真是」)."""
+    """The candidate is a question (its words end on a question mark in its line): kept, never left out -- the main"""
     taken = plain_text_of(final_cues[c["line"]]["text"])[slice(*c["span"])]
     return any(m in taken for m in "？?")
 
@@ -770,11 +739,7 @@ def _interjection_answers(record: CpaEvent) -> dict[int, Mapping[str, object]]:
 
 def _adopt_interjections(fused: list[speaker_v8.SpeakerDecision], asked: Sequence[arrival.Interjection],
                          answers: Mapping[int, Mapping[str, object]], final_cues: Sequence[SrtCue], cl: _Clusters) -> str:
-    """The review's reading of each candidate (owner): 附和、感叹、无实义 or 半句 said into another person's
-    sentence while that person talks (`together`; one said after the other stops is a turn of its own) is not subtitled (`interjection` on the line's row, applied to the track by _speaker_from_preds);
-    another person's own line at an edge of the line is cut off (`split`, as the arrival's cut by words); anything
-    else, or no answer, keeps the words.  Not dropped from inside a line whose label is no longer the main speaker's
-    (the review of the pending rows moved it), nor from a line cut meanwhile.  Returns the PROCESS line."""
+    """The review's reading of each candidate (owner): 附和、感叹、无实义 or 半句 said into another person's"""
     done: dict[str, int] = {}
     for k, c in enumerate(asked):
         i, answer = c["line"], answers.get(k) or {}
@@ -799,21 +764,23 @@ def _adopt_interjections(fused: list[speaker_v8.SpeakerDecision], asked: Sequenc
         done[action] = done.get(action, 0) + 1
         fused[i].setdefault("interjections", []).append(row)
     together = sum(1 for c in asked if c["together"])
-    return (f"插话（公开规则：主要说话人说话期间别人插的附和、感叹、无实义的话和说了半句的话可以不出字幕）：候选 {len(asked)} 处"
+    return (f"插话（频道主：主要说话人说话期间别人插的附和、感叹、无实义的话和说了半句的话可以不出字幕）：候选 {len(asked)} 处"
  f"（和主要说话人同时说的 {together} 处，其余是一个说完另一个接、只可能拆句），"
  f"CPA 判为附和、感叹、无实义或半句而不出字幕 {done.get('dropped', 0)} 处，"
  f"判为另一个人自己的话、在句首或句尾拆开 {done.get('split', 0)} 处，保留 {done.get('kept', 0)} 处（有实义、问句、异口同声、拿不准或没答都保留）")
 
 
 def _review_setting(ctx: Ctx, fused: Sequence[speaker_v8.SpeakerDecision]) -> tuple[str, str]:
-    """How many people speak and where the current labels come from, as the review prompt states them.  The prompt
-    used to say 「说话的有两位」 and describe MOSS naming for every collab; in the 11-23 three-person collab the
-    labels were v8's and three people spoke, so the reader was told the wrong setting."""
+    """Describe the actual participant count and label evidence to the reviewer."""
     host, guest = speaker_v8.HOST, speaker_v8.GUEST_LABEL
     n = speaker_v8.people(ctx.session)
     who = (f"说话的有 {n} 位：主播「{host}」和 {n - 1} 位连线嘉宾；这一步的标签只分两种，主播标「{host}」，"
            f"其他每一位都标「{guest}」（是哪一位嘉宾另有一步定）。" if n >= 3 else f"说话的有两位：主播「{host}」和连线嘉宾（标签写「{guest}」）。")
-    if any(r.get("label_from") == arrival.ENGINE for r in fused):
+    if any(r.get("voiceprint_missing") for r in fused):
+        evidence = (f"{speaker_v8.NO_WORKSPACE}。已有的到达时间、分簇或频道主标注可以给出标签。"
+                    "标为 [?] 的句子没有已定的声音归属，按待定证据和对话轮次判断。"
+                    "匿名簇只提供同组与换人线索，结合上下文判断归属。")
+    elif any(r.get("label_from") == arrival.ENGINE for r in fused):
         evidence = (f"每一句按到达时间定：同一句话在说话人自己的直播里先出现，对照嘉宾的公开录播，时间差分成几组，"
                     f"每组是一路声音，主播声纹认出的组是{host}，认出是别人的组是{guest}。一句话归它的字落在谁说话的时间里的那个人"
                     f"（字的时间来自识别稿，句子起止常偏早偏晚，字比句子的起止准）；字分成先后两段、各属一人的句子已经在字的分界处"
@@ -831,7 +798,7 @@ def _review_setting(ctx: Ctx, fused: Sequence[speaker_v8.SpeakerDecision]) -> tu
 
 
 def _review_answers(record: CpaEvent) -> dict[int, speaker_v8.SpeakerReview]:
-    """CPA's rows by cue index (an unreadable answer is no answer: the acoustic labels stand)."""
+    """Index CPA answers by cue, returning no answers for unreadable JSON."""
     answers: dict[int, speaker_v8.SpeakerReview] = {}
     try:
         for row in _json_from_text(record["response_text"]):
@@ -845,15 +812,14 @@ def _review_answers(record: CpaEvent) -> dict[int, speaker_v8.SpeakerReview]:
 def _adopt_answers(fused: list[speaker_v8.SpeakerDecision], low: Sequence[int],
                    answers: Mapping[int, speaker_v8.SpeakerReview], final_cues: Sequence[SrtCue],
                    cues: Sequence[speaker_v8.MillisecondSpan], cl: _Clusters) -> str:
-    """Apply the reading to the pending rows (the acoustic label is the default: speaker_v8.adopt_review decides what
-    the reading may change; a cut only at the label engine's switch).  Returns the PROCESS line."""
+    """Adopt review answers and split cues at valid engine switches. Return the PROCESS line."""
     changed = unsure = refused = 0
     for i in low:
         answer = answers.get(i) or cast(speaker_v8.SpeakerReview, {})
         text = plain_text_of(final_cues[i]["text"])
         said = str(answer.get("speaker") or "").strip()
         took = speaker_v8.adopt_review(fused[i], answer, text)
-        unsure += int(took["how"] == "打平，拿不准按嘉宾色")
+        unsure += int(took["how"] in ("打平，拿不准按嘉宾色", "无声纹，拿不准按嘉宾色"))
         changed += int(took["speaker"] != fused[i]["speaker"])
         refused += int("refused" in took)
         fused[i]["speaker_acoustic"] = fused[i]["speaker"]
@@ -874,22 +840,21 @@ def _adopt_answers(fused: list[speaker_v8.SpeakerDecision], low: Sequence[int],
                                          else "标签引擎在本句里没有换人时刻")
     cut = sum(1 for i in low if fused[i].get("split"))
     asked = sum(1 for i in low if (answers.get(i) or {}).get("split"))
-    return (f"CPA 复核待定 {len(low)} 句：改动 {changed} 句（声音证据打平时按语境，否则只认明确的内容证据；"
-            f"没有内容证据、未采纳 {refused} 句），打平且拿不准按嘉宾色 {unsure} 句；CPA 给出切分 {asked} 句，"
+    no_v8 = any(fused[i].get("voiceprint_missing") for i in low)
+    tie = "声音证据打平或无声纹且归属未定" if no_v8 else "声音证据打平"
+    return (f"CPA 复核待定 {len(low)} 句：改动 {changed} 句（{tie}时按语境，否则只认明确的内容证据；"
+            f"没有内容证据、未采纳 {refused} 句），{'归属未定' if no_v8 else '打平'}且拿不准按嘉宾色 {unsure} 句；CPA 给出切分 {asked} 句，"
             f"在标签引擎换人时刻切开、两段说话人按声音证据 {cut} 句（speaker_v8.split_at_switch）")
 
 
 def _speaker_clusters(ctx: Ctx, final_cues: Sequence[SrtCue], cues: Sequence[speaker_v8.MillisecondSpan],
                       decided: Sequence[speaker_v8.SpeakerDecision]
                       ) -> tuple[list[speaker_v8.SpeakerDecision] | None, list[CpaEvent], list[str]]:
-    """TASK-11 item 6 (U144, coordinator 8c1 rule): the whole-clip MOSS clusters named by the host's enrolled voiceprint
-    (8c1) give the label, v8 where MOSS gives none and where v8 and MAI both oppose it (speaker_v8.fuse).  The cues where
-    the label, v8 or MAI disagree, or an engine hears two people, are read once by CPA with the whole clip's lines.
-    The acoustic label is the default (TASK-18): the reading decides only where the acoustic routes tie (uncertain
-    = guest, U114), elsewhere only explicit content evidence changes it (speaker_v8.adopt_review); a cut is made
-    only at the label engine's switch and each part takes that engine's label.  A cue 维护者 labelled keeps his label.
-    Without clusters (a witness missing or without speakers) v8 stands.  Returns (rows, CPA records, PROCESS lines);
-    rows is None when the CPA call failed (the step stops: a tool failure, never a silent default)."""
+    """Fuse arrival or MOSS/MAI with v8 (8c1), then review pending cues once with the whole clip's lines.
+
+    维护者's labels win. CPA resolves ties and can override an acoustic majority with explicit content
+    evidence (TASK-18). Cuts use the label engine's switch. A failed CPA call returns no rows.
+    """
     cl = _witness_clusters(ctx, final_cues, cues, decided)
     if not cl.engines:
         fused = _v8_mid_rows(decided)
@@ -897,8 +862,10 @@ def _speaker_clusters(ctx: Ctx, final_cues: Sequence[SrtCue], cues: Sequence[spe
         aside = [line for line in (cl.arrival_line, _no_cluster_line(cl)) if line]
         if not low:
             return [cast(speaker_v8.SpeakerDecision, dict(d)) for d in decided], [], aside
-        process = [*aside, f"v8 中间带（e05 §10 第3款，lane_rules speaker）：{len(low)} 句交 CPA 复核"
-                           f"（两人场按语境与轮次，拿不准按嘉宾色；三人以上只认明确的内容证据）"]
+        process = [*aside, (f"{speaker_v8.NO_WORKSPACE}，{len(low)} 句交 CPA 按语境与轮次复核"
+                           if fused[low[0]].get("voiceprint_missing") else
+                           f"v8 中间带（e05 §10 第3款，lane_rules speaker）：{len(low)} 句交 CPA 复核"
+                           f"（两人场按语境与轮次，拿不准按嘉宾色；三人以上只认明确的内容证据）")]
     else:
         by_arrival = arrival.ENGINE in cl.engines
         fused = speaker_v8.fuse(decided, cl.engines, primary=arrival.ENGINE if by_arrival else "moss")
@@ -938,16 +905,17 @@ def _speaker_clusters(ctx: Ctx, final_cues: Sequence[SrtCue], cues: Sequence[spe
 
 
 def _v8_mid_rows(decided: Sequence[speaker_v8.SpeakerDecision]) -> list[speaker_v8.SpeakerDecision]:
-    """v8 alone (no engine clusters): the cues in the v8 mid band (speaker_v8.mid_band) are "低" for the CPA review; a
-    cue 维护者 labelled keeps his label."""
+    """Flag v8 mid-band cues and cues without a workspace for review, preserving 维护者's labels."""
     out: list[speaker_v8.SpeakerDecision] = []
     for d in decided:
-        mid = "" if d.get("source") == "维护者" else str(d.get("v8_mid") or "")
-        why = (f"v8 {channel.HOST}概率 {d.get('host_prob')}，在两人场中间带" if mid == "tie"
-               else f"v8 {channel.HOST}概率 {d.get('host_prob')}，三人以上场未到{channel.HOST}阈值" if mid else "")
+        维护者 = d.get("source") == "维护者"
+        mid = "" if 维护者 else str(d.get("v8_mid") or "")
+        why = (speaker_v8.NO_WORKSPACE if d.get("voiceprint_missing") and not 维护者 else
+               f"v8 {channel.HOST}概率 {d.get('host_prob')}，在两人场中间带" if mid == "tie" else
+               f"v8 {channel.HOST}概率 {d.get('host_prob')}，三人以上场未到{channel.HOST}阈值" if mid else "")
         out.append(cast(speaker_v8.SpeakerDecision,
                         dict(d, v8_speaker=d["speaker"], clusters={}, label_from="v8", review_route=speaker_v8.MID_REVIEW,
-                             speaker_confidence="低" if mid else "高", speaker_why=why)))
+                             speaker_confidence="低" if why else "高", speaker_why=why)))
     return out
 
 
@@ -970,12 +938,12 @@ def _flat(text: str) -> str:
 
 
 def _video_rows(decided: Sequence[speaker_v8.SpeakerDecision]) -> list[speaker_v8.SpeakerDecision]:
-    """The rows the review reads: every cue the voiceprint labelled, each with v8's label as the default; a cue 维护者
-    labelled keeps his label and is not asked."""
+    """Prepare the cue rows for review, preserving 维护者's labels."""
     out: list[speaker_v8.SpeakerDecision] = []
     for d in decided:
         维护者 = d.get("source") == "维护者"
-        why = "维护者 标注" if 维护者 else f"v8 {channel.HOST}概率 {d.get('host_prob')}"
+        why = ("维护者 标注" if 维护者 else speaker_v8.NO_WORKSPACE if d.get("voiceprint_missing") else
+               f"v8 {channel.HOST}概率 {d.get('host_prob')}")
         out.append(cast(speaker_v8.SpeakerDecision,
                         dict(d, v8_speaker=d["speaker"], clusters={}, label_from="v8", review_route=OTHER_VOICES_ROUTE,
                              speaker_confidence="高" if 维护者 else "低", speaker_why=why)))
@@ -998,9 +966,7 @@ def _video_prompt(ctx: Ctx, fused: Sequence[speaker_v8.SpeakerDecision], asked: 
 def _speaker_video_review(ctx: Ctx, final_cues: Sequence[SrtCue], decided: Sequence[speaker_v8.SpeakerDecision],
                           video: ov.VideoEvidence
                           ) -> tuple[list[speaker_v8.SpeakerDecision] | None, list[CpaEvent], list[str]]:
-    """One CPA review of the whole clip (a clip with other voices): every cue not labelled by 维护者 is read with the
-    voiceprint and the watched video's screen subtitle at that moment.  Rows are None when the CPA call failed (the
-    step stops: a tool failure, never a silent default).  Returns (rows, cpa records incl. the vision calls, PROCESS)."""
+    """One CPA review of the whole clip (a clip with other voices): every cue not labelled by 维护者 is read with the"""
     fused = _video_rows(decided)
     frames = ov.by_cue(video.cue.frames)
     asked = [i for i, r in enumerate(fused) if r.get("source") != "维护者"]
@@ -1013,6 +979,31 @@ def _speaker_video_review(ctx: Ctx, final_cues: Sequence[SrtCue], decided: Seque
     if not asked:
         return fused, calls, process
     _unshown(fused, final_cues, video.cue.frames)
+    showing = [f for f in video.screen.frames if f["ok"] and f.get("video_playing")]
+    solo = (session := getattr(ctx, "session", None)) is None or confirmed_solo(session)
+    if (solo and showing and all(f.get("synced_lyrics") for f in showing)
+            and ov.own_subtitles(video.cue.frames) and not any(ov.is_unresolved(f) for f in video.cue.frames)):
+        before_lines = [" ".join(plain_text_of(c["text"]).split()) for c in final_cues]
+        clean_lyrics = True
+        for i in asked:
+            txt, prior = before_lines[i], (before_lines[i - 1] if i > 0 else "")
+            rest = ov.without_shown(txt, float(final_cues[i]["start_s"]), float(final_cues[i]["end_s"]), video.cue.frames, prior)
+            pure_lyric = not any(ch.isalnum() for ch in rest)
+            pure_host = (ov.text_overlap.letters(rest) == ov.text_overlap.letters(txt)
+                         and (video.screen_only or fused[i]["speaker"] == speaker_v8.HOST))
+            if not (pure_lyric or pure_host):
+                clean_lyrics = False
+                break
+        if clean_lyrics:
+            for i in asked:
+                fused[i].update(speaker=speaker_v8.HOST, speaker_how="同步歌词机械去重，其余归主播", speaker_cpa=None)
+            process.append("同步歌词栏：逐句画面歌词与台词无混合句，直接按画面字幕去重（未调 speaker-video）")
+            process.extend(_already_on_screen(fused, final_cues, video.cue.frames, {}, ctx.clip_dir / "asr" if ctx else None))
+            apply_watch_display(fused, final_cues, video.cue.frames, {})
+            for row in fused:
+                if row["speaker"] == speaker_v8.HOST and row.get("watch_display") == "default":
+                    row.update(watch_display="host", watch_speech_source="host")
+            return fused, calls, process
     record = _ask_cpa(ctx, "speaker-video", _video_prompt(ctx, fused, asked, final_cues, frames),
                       purpose="speaker-video")
     calls.append(record)
@@ -1022,13 +1013,19 @@ def _speaker_video_review(ctx: Ctx, final_cues: Sequence[SrtCue], decided: Seque
     changed = unsure = refused = by_screen = 0
     for i in asked:
         answer = answers.get(i)
-        took = _adopt_video(fused[i], answer, plain_text_of(final_cues[i]["text"]), frames.get(i, []))
+        local_frames = frames.get(i, [])
+        took = _adopt_video(fused[i], answer, plain_text_of(final_cues[i]["text"]), local_frames)
         said = str((answer or {}).get("speaker") or "").strip()
+        if video.screen_only and (said not in (speaker_v8.HOST, speaker_v8.GUEST_LABEL) or
+                (said == speaker_v8.GUEST_LABEL and (answer or {}).get("evidence") == "画面字幕"
+                 and not ov.quote_in_readings(str((answer or {}).get("quote") or ""), local_frames))):
+            took = {"speaker": speaker_v8.HOST, "how": "没有声纹，归属未定时默认主播"}
         changed += int(took["speaker"] != fused[i]["speaker"])
         unsure += int(took["how"].startswith("拿不准"))
         refused += int("refused" in took)
         by_screen += int(took["how"] == "画面字幕")
-        fused[i]["speaker_acoustic"] = fused[i]["speaker"]
+        if not video.screen_only:
+            fused[i]["speaker_acoustic"] = fused[i]["speaker"]
         fused[i]["speaker"] = took["speaker"]
         fused[i]["speaker_how"] = took["how"]
         fused[i]["speaker_cpa"] = said or None
@@ -1046,13 +1043,19 @@ def _speaker_video_review(ctx: Ctx, final_cues: Sequence[SrtCue], decided: Seque
     process.extend(_already_on_screen(fused, final_cues, video.cue.frames, answers, ctx.clip_dir / "asr" if ctx else None))
     if (session := getattr(ctx, "session", None)) is None or confirmed_solo(session):
         apply_watch_display(fused, final_cues, video.cue.frames, answers)
+        if video.screen_only:
+            for row in fused:
+                if row["speaker"] == speaker_v8.HOST and row.get("watch_display") == "default":
+                    row.update(watch_display="host", watch_speech_source="host")
     return fused, calls, process
 
 
 def _speaker_other_voices(ctx: Ctx, screen: ov.Readings) -> StepOutcome:
-    """The route of a single-participant clip whose screen shows a video playing: v8 on every cue (OCI3, compute only),
-    the screen subtitle at each cue, one CPA review.  Any failed tool stops the step with its reason."""
-    got = _v8_predictions(ctx)
+    """Review playback using cue frames and optional voiceprint evidence."""
+    configured = _v8_configured()
+    screen_only = not configured and ov.own_subtitles(screen.frames)
+    got = (_v8_predictions(ctx) if configured else
+           ([], {}, "no_v8_screen_subtitles" if screen_only else speaker_v8.NO_WORKSPACE))
     if isinstance(got, StepOutcome):
         return got
     units, preds, unit_kind = got
@@ -1060,11 +1063,11 @@ def _speaker_other_voices(ctx: Ctx, screen: ov.Readings) -> StepOutcome:
     cue = ov.read_frames(ctx, "cue", ov.cue_requests(final_cues), screen_frames=screen.frames)
     if cue.error:
         return _fail("SPEAKER_SCREEN_FAILED", cue.error, cpa=[*screen.calls, *cue.calls], process=[screen.line, cue.line])
-    return _speaker_from_preds(ctx, units, preds, unit_kind=unit_kind, video=ov.VideoEvidence(screen, cue))
+    return _speaker_from_preds(ctx, units, preds, unit_kind=unit_kind, video=ov.VideoEvidence(screen, cue, screen_only))
 
 
 def _speaker_import(ctx: Ctx, rec: ImportRecord) -> StepOutcome | None:
-    """The imported push's speakers, one per final cue (written by step 3's import), or None when the push has none."""
+    """Use the push's step-3 speaker sidecar when present."""
     sidecar = ctx.clip_dir / "subs/import_speakers.json"
     if not sidecar.exists():
         return None
@@ -1091,10 +1094,7 @@ GUESTS_HEARD_MODE = "guests_heard_v8"
 
 
 def guests_heard(ctx: Ctx) -> dict[str, object] | None:
-    """Step 3's voiceprint measure (subs/voices.json) when it passes lane_rules other_voices guests_min_share or guests_min_run
-    in a clip of a session that names no guest, else None (no file, an import: None; unreadable stops).  U453 :
-    such a clip was labelled all host.  This only sends the clip to be examined: voice that does not sound like the host
-    is a suspicion, not the presence of anyone (presence.py decides, on the session's evidence)."""
+    """Step 3's voiceprint measure (subs/voices.json) when it passes lane_rules other_voices guests_min_share or guests_min_run"""
     heard = optional_json(ctx.clip_dir / "subs/voices.json", "第 3 步的声纹结论 subs/voices.json")
     if not isinstance(heard, dict) or not heard.get("others"):
         return None
@@ -1118,12 +1118,7 @@ PERSONS = "speaker/persons.json"     # who says each line, by name: the burn's c
 
 
 def _name_persons(ctx: Ctx) -> tuple[list[CpaEvent], str] | StepOutcome:
-    """speaker/persons.json, [{start_s, end_s, text, speaker, person}] per line of the labelled track: the host's lines
-    are the host's; a guest line is the guest guest_identity names (two or more named guests: the owner's labels, the
-    arrival, the voiceprint, the review of the recognisers' groups; step 6 reads the same record), or the one named
-    guest when the session has one and nobody unnamed; null otherwise.  Written again by every run of this step (a
-    stale file is removed); a failed naming call stops the step, so the burn and the title never name from two
-    different answers.  Returns (CPA records, PROCESS line)."""
+    """speaker/persons.json, [{start_s, end_s, text, speaker, person}] per line of the labelled track: the host's lines"""
     from . import guest_identity
     from . import subtitle_track as st
 
@@ -1189,8 +1184,6 @@ def _step4_labels(ctx: Ctx) -> StepOutcome:
                         encoding="utf-8")
     if not verdict.ok:
         return _fail(verdict.reason_code, verdict.detail)
-    # a single participant is not always a single voice: the streamer may be watching a video or an animation.  The
-    # picture says so (a few frames, CPA vision); a clip that shows none keeps uniform host below, byte for byte.
     screen_frames = ov.screen_requests(parse_srt((ctx.clip_dir / "subs/final.srt").read_text(encoding="utf-8")))
     screen = ov.read_frames(ctx, "screen", screen_frames) if screen_frames else ov.Readings()
     if screen.error:
@@ -1220,5 +1213,6 @@ def _step4_labels(ctx: Ctx) -> StepOutcome:
     speaker.write_text(_label_host_lines(ctx.clip_dir / "subs/final.srt"), encoding="utf-8")
     return StepOutcome(True, products={"speaker_srt": str(speaker), "decision": str(decision)},
                        note=f"speaker_mode={verdict.evidence['speaker_mode']}", cpa=screen.calls,
-                       process=["uniform host：每句都是主播，不加说话人标签（无分色开启记录）",
+                       process=[*([f"{speaker_v8.NO_WORKSPACE}（speaker_v8），跳过声纹打分，其余流程照常运行"] if not _v8_configured() else []),
+                                "uniform host：每句都是主播，不加说话人标签（无分色开启记录）",
                                 *([screen.line, "画面上没有在播放的被看视频，声纹也没听到够多的别人声音，保持 uniform host"] if screen.frames else [])])

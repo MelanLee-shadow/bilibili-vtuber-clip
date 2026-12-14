@@ -57,6 +57,17 @@ def canonical_pair_sources() -> list[tuple[str, str]]:
     return pairs
 
 
+def respell_pairs() -> frozenset[tuple[str, str]]:
+    """忠实性守卫的白名单改写对（表本身即证据）。"""
+
+    return frozenset(
+        (surface, canonical)
+        for surface, canonical in [*canonical_pair_sources(),
+                                   *((rule.surface, rule.canonical) for rule in spelling_equivalence_rules())]
+        if surface and canonical and surface != canonical
+    )
+
+
 def expected_value_surface_rules() -> tuple[CanonicalSurfaceRule, ...]:
     """Profile rules plus unambiguous, explicitly listed glossary variants.
 
@@ -95,6 +106,12 @@ def expected_value_surface_rules() -> tuple[CanonicalSurfaceRule, ...]:
     for rule in rules:
         unique.setdefault((rule.surface, rule.canonical), rule)
     return tuple(unique.values())
+
+
+def expected_value_respell_pairs() -> frozenset[tuple[str, str]]:
+    """Known wrong surfaces allowed to bypass CPA on expected-value grounds."""
+
+    return frozenset((rule.surface, rule.canonical) for rule in expected_value_surface_rules())
 
 
 def registered_terms() -> frozenset[str]:

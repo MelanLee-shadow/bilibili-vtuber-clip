@@ -28,6 +28,7 @@ from src.autoslice import provider_failure_class as pfc
 from . import channel, host_watchdog
 from .cost_receipts import receipt_attribution
 from .layout import bound_task_dir, layout
+from .local_runtime import credential_loaded, credential_probe, local_directory_probe, root_owned
 from .state import sha256_file
 from .task_root import confine
 
@@ -180,7 +181,7 @@ def remote_python(args: str, *, python: str = REMOTE_PY) -> str:
     MANUAL_LANE_REMOTE_REPO (the tools name no host path); the interpreter runs without writing bytecode.  The tool
     works for the channel this process works for (PROFILE_ENV): without it a tool on the media host reads the default
     profile, and another channel's clip got the example channel's tags ."""
-    return f"{PROFILE_ENV} MANUAL_LANE_REMOTE_REPO={REMOTE_REPO} {python} -B {args}"
+    return f"{PROFILE_ENV} MANUAL_LANE_REMOTE_REPO={shlex.quote(REMOTE_REPO)} {shlex.quote(python)} -B {args}"
 
 
 STOP_WAIT_MARGIN_S = 1.0    # a controller that stops a script waits the grace period plus this for the watchdog to finish
@@ -226,20 +227,38 @@ def _root_env_exports() -> str:
     return exports.replace("'", "'\\''")
 
 
+def _credential_loads(env: Sequence[str], *, optional: bool, local: bool) -> str:
+    loads = []
+    for name in env:
+        path = _LAYOUT.env_file(name)
+        probe = credential_probe(path, python=REMOTE_SYSTEM_PY, local=local)
+        missing = ":" if optional else f"echo {shlex.quote('missing credential: ' + path)} >&2; exit 1"
+        if local:
+            missing = f"if {credential_loaded(name)}; then :; else {missing}; fi"
+        loads.append(f"if {probe}; then . {shlex.quote(path)} >/dev/null 2>&1 || "
+                     f"{{ echo {shlex.quote('cannot load credential: ' + path)} >&2; exit 1; }}; "
+                     f"else rc=$?; [ \"$rc\" = 1 ] || exit \"$rc\"; {missing}; fi; ")
+    return "".join(loads).replace("'", "'\\''")
+
+
 def root_script(cmd: str, *, env: Sequence[str], optional: bool = False, owned: str | None = None,
-                recursive: bool = False) -> str:
-    """The one way a lane body runs a command as root with provider credentials (TASK-13: the wrapper was spelled
-    out at seven call sites).  The named credential files of the media host (`<base>/<name>.env`) are sourced inside
-    the root subshell only, never read or printed here; `optional` sources a file only when it exists.  The run switches in
-    `ROOT_ENV_PASSTHROUGH` are exported into the subshell.  The command's exit code is kept, and whatever root wrote under the
-    work root during the run (found by its time: newer than a stamp made before the command) is handed back to the lane's
-    user, so the user's own cleanup can remove it; entries the run did not write keep their owner.  With `owned`, that path
-    is handed back too (`recursive` for a directory), written or not."""
-    loads = "".join(f"[ -f {f} ] && . {f}; " if optional else f". {f}; " for f in map(_LAYOUT.env_file, env))
-    # The root watchdog is started by sudo and puts the command in a process group of its own: a user-owned watchdog cannot
-    # signal root children.  A deadline (not a fixed duration) leaves time for commands earlier in the same script and for KILL.
-    body = (f"{root_watchdog_prefix()} bash -c 'set -a; {loads}set +a; {_root_env_exports()}"
-            f"export PYTHONDONTWRITEBYTECODE=1; {cmd}'\n")
+                recursive: bool = False, local_dirs: Sequence[str] = ()) -> str:
+    """Run in a media-host subshell with checked provider credentials. LocalRemote can select its own UID.
+
+    The elevated path runs under the root watchdog and hands new outputs back to the lane user. `owned` names an
+    additional path to hand back. `optional` allows missing credential files and rejects unsafe ones.
+    """
+    exports = _root_env_exports() + "export PYTHONDONTWRITEBYTECODE=1; "
+    local_checks = "".join(local_directory_probe(path, python=REMOTE_SYSTEM_PY, missing_ok=True) + " || exit $?\n"
+                           for path in local_dirs)
+    local_loads = _credential_loads(env, optional=optional, local=True)
+    local_body = (f'if [ "${{_lane_local_user:-0}}" = 1 ]; then\n{local_checks}'
+                  f"bash -c 'set -a; {local_loads}set +a; {exports}"
+                  "export MANUAL_LANE_LOCAL_USER=1; '\"$_lane_command\"\nexit $?\nfi\n")
+    # The root watchdog puts the elevated command in a group its unprivileged caller cannot signal.
+    root_loads = _credential_loads(env, optional=optional, local=False)
+    body = (f"{root_watchdog_prefix()} bash -c 'set -a; {root_loads}set +a; {exports}"
+            "unset MANUAL_LANE_LOCAL_USER; '\"$_lane_command\"\n")
     user, work_root = _LAYOUT.remote_user, shlex.quote(layout().work_root)
     # The hand-back is a plain `sudo -n`, not bounded by the root deadline: after the root watchdog has ended the command the
     # deadline is spent, and a chown under it would be killed before it ran (root-owned results).  The files are found by
@@ -249,7 +268,7 @@ def root_script(cmd: str, *, env: Sequence[str], optional: bool = False, owned: 
     found = (f'[ -z "$_root_stamp" ] || sudo -n find {work_root} -xdev -user root -newer "$_root_stamp" '
              f"-exec chown -h {user}:{user} {{}} + 2>/dev/null || true\n")
     own = f"sudo -n chown {'-R ' if recursive else ''}{user}:{user} {owned} 2>/dev/null || true\n" if owned is not None else ""
-    return stamp + body + "rc=$?\n" + own + found + 'rm -f "$_root_stamp"\nexit $rc\n'
+    return f"_lane_command='{cmd}'\n" + local_body + stamp + body + "rc=$?\n" + own + found + 'rm -f "$_root_stamp"\nexit $rc\n'
 
 
 # ----- real implementations ----------------------------------------------------------------
@@ -404,7 +423,7 @@ class SshRemote:
 
     def run_script(self, *, name: str, body: str, timeout: int | None) -> RemoteResult:
         path = f"{self.scripts_dir}/{name}.sh"
-        script, watchdog = _script(body, timeout)
+        script, watchdog = _script("_lane_local_user=0\n" + body, timeout)
         put = _ssh(self.host, f"mkdir -p {shlex.quote(self.scripts_dir)} && cat > {shlex.quote(path)}",
                    timeout=60, input_bytes=script.encode("utf-8"))
         if put.rc != 0:
@@ -451,11 +470,20 @@ class LocalRemote:
     def __init__(self, *, scripts_dir: str):
         self.scripts_dir = confine(scripts_dir, "the script directory")
 
+    def uses_sudo(self) -> bool:
+        lay = layout()
+        room = getattr(lay, "archive_room_dir", None)
+        return (os.geteuid() == 0 or root_owned(_LAYOUT.env_file("cpa")) or root_owned(lay.work_root)
+                or bool(room and any(root_owned(path) for path in (room, str(Path(room).parent)))))
+
     def run_script(self, *, name: str, body: str, timeout: int | None) -> RemoteResult:
         directory = Path(self.scripts_dir)
         directory.mkdir(parents=True, exist_ok=True)
+        local = not self.uses_sudo()
+        if local and directory.stat().st_uid != os.geteuid():
+            return RemoteResult(1, "", f"script directory is not owned by the effective user: {directory}")
         path = directory / f"{name}.sh"
-        script, watchdog = _script(body, timeout)
+        script, watchdog = _script(f"_lane_local_user={int(local)}\n" + body, timeout)
         path.write_text(script, encoding="utf-8")
         started = time.monotonic()
         proc = _run_in_own_group([*watchdog, _local_ctype_state(), "bash", str(path)], timeout, name)

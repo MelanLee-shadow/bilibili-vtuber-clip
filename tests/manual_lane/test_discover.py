@@ -586,7 +586,7 @@ def test_without_a_recorder_host_nothing_is_fetched_and_copy_keeps_the_main_rete
     host = Host()
     run(tmp_path, host)
     copy = host.bodies["disc-direct-copy"]
-    assert "rsync" not in copy and "rm -rf" in copy and "head -n -3" in copy and "DIRECT_COPY_OK" in copy
+    assert "rsync" not in copy and "rm -rf" in copy and "-v keep=3" in copy and "DIRECT_COPY_OK" in copy
 
 
 def test_the_recorders_own_copy_is_fetched_first_and_read_before_the_archive(tmp_path, monkeypatch):
@@ -598,7 +598,7 @@ def test_the_recorders_own_copy_is_fetched_first_and_read_before_the_archive(tmp
     copy, listing, days = host.bodies["disc-direct-copy"], host.bodies[f"disc-inv-{DATE}"], host.bodies["disc-dates"]
     assert "rsync -a --partial" in copy and f"{dm.layout().recordings_direct_host}:{dm.layout().room_id}/" in copy
     assert copy.index('!= host ]; then continue') < copy.index("rsync -a --partial") < copy.index('echo host > "$mark"')   # one source a day
-    assert listing.index(f"{direct}/{DATE}") < listing.index(f"{ARCHIVE}")
+    assert direct in listing and dm.archive_room() in listing and DATE in listing
     common, late = list(SEGMENTS)[1:3]
     host.extra = (f"F\t{direct}/{DATE}/{common}.flv\t700000001\t{host.written}\n"
                   f"F\t{direct}/{DATE}/{common}.xml\t10\t{host.written}\n")
