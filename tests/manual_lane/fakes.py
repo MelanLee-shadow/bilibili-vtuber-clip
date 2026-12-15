@@ -600,6 +600,15 @@ class FakeCpa:
                     text = self.merges.pop(0) if len(self.merges) > 1 else self.merges[0]
             elif call_id.startswith("cover-layout-mend") and (not self.responses or '"candidates"' in str(self.responses[0])):
                 text = fake_layout_mend(prompt_text)
+            elif call_id.startswith("cover-column-rows-") and (not self.responses or '"cover_lines"' not in str(self.responses[0])):
+                raw = prompt_text.split("现行封面文字：", 1)[1].split("\n", 1)[0]
+                lines = [p.strip() for p in raw.split(" / ") if p.strip()]
+                rows = [{"text": s[k:k + 4], "punch": i == len(lines) - 1}
+                        for i, line in enumerate(lines) for s in [line.replace(" ", "")] for k in range(0, len(s), 4)]
+                if len(rows) == 1 and len(rows[0]["text"]) > 1:
+                    t = rows[0]["text"]
+                    rows = [{"text": t[:1], "punch": True}, {"text": t[1:], "punch": True}]
+                text = json.dumps({"cover_lines": lines, "column_rows": rows}, ensure_ascii=False)
             elif call_id.startswith("name-consistency") and not self.responses:
                 text = json.dumps([{"group": g, "is_name": False, "spelling": "", "places": [], "reason": "fake"}
                                    for g in re.findall(r'"group":\s*"(g\d+)"', prompt_text)], ensure_ascii=False)

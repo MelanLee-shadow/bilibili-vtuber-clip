@@ -56,10 +56,10 @@ def dynamic_mai_hotwords(ctx: Ctx, *, include_settled_subtitles: bool = False) -
        where this clip's own chat has it; one with none is not),
     4) established channel/work proper nouns & 《...》 titles mentioned in this clip's danmaku/SCs,
     5) (when `include_settled_subtitles=True`, e.g. wide_held) established proper nouns & 《...》 titles in high-confidence Step 3 rows."""
+    from . import channel_facts
+
     repo_root = Path(__file__).resolve().parents[3]
     base, never = _channel_hotword_sets(repo_root)
-    if not base:
-        return []
     phrases_dict = phrase_words()
 
     def clean_parts(term: str) -> list[str]:
@@ -80,6 +80,8 @@ def dynamic_mai_hotwords(ctx: Ctx, *, include_settled_subtitles: bool = False) -
                 seen.add(low)
                 ordered.append(part)
 
+    for sr in channel_facts.self_references():
+        add(str(sr))
     for group in ctx.session.get("participants") or ():
         for p in (group if isinstance(group, (list, tuple)) else [group]):
             add(str(p))

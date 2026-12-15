@@ -292,7 +292,7 @@ class LlmConfig:
 def runtime_cpa_command_environment(
     runtime_root: Path,
     *,
-    _owner_uid: int = 0,
+    _owner_uid: int | None = None,
 ) -> dict[str, str]:
     """Load only root-private ``cpa.env`` values for one command child.
 
@@ -302,38 +302,32 @@ def runtime_cpa_command_environment(
     irrelevant to the command bridge and are ignored before parsing.
     """
 
-    root = Path(runtime_root).absolute()
-    cursor = Path(root.anchor)
+    owners = {0, os.geteuid()} if _owner_uid is None else {_owner_uid}
+    dir_owners = {0, os.geteuid()} | owners
     try:
-        for part in root.parts[1:]:
-            cursor /= part
-            observed = os.lstat(cursor)
-            if stat.S_ISLNK(observed.st_mode) or not stat.S_ISDIR(observed.st_mode):
-                raise OSError("unsafe runtime path")
-    except OSError as exc:
-        raise LlmRuntimeEnvironmentError("LLM_RUNTIME_CPA_ENV_UNSAFE") from exc
-    env_path = root / "cpa.env"
-    try:
+        raw_root = Path(runtime_root).expanduser().absolute()
+        if os.lstat(raw_root).st_uid not in dir_owners:
+            raise OSError("untrusted runtime root")
+        resolved_root = raw_root.resolve(strict=True)
+        env_path = resolved_root / "cpa.env"
         initial = os.lstat(env_path)
         if stat.S_ISLNK(initial.st_mode):
-            if initial.st_uid != _owner_uid:
+            if initial.st_uid not in owners:
                 raise OSError("untrusted cpa symlink")
             target = env_path.resolve(strict=True)
         else:
             target = env_path
-        cursor = Path(target.parent.anchor)
-        for part in target.parent.parts[1:]:
-            cursor /= part
-            observed = os.lstat(cursor)
-            if stat.S_ISLNK(observed.st_mode) or not stat.S_ISDIR(observed.st_mode):
-                raise OSError("unsafe cpa target parent")
+        for parent in {resolved_root, target.parent}:
+            p_info = os.stat(parent)
+            if not stat.S_ISDIR(p_info.st_mode) or p_info.st_uid not in dir_owners or (stat.S_IMODE(p_info.st_mode) & 0o022):
+                raise OSError("unsafe cpa parent directory")
         before = os.lstat(target)
-    except OSError as exc:
+    except (OSError, RuntimeError) as exc:
         raise LlmRuntimeEnvironmentError("LLM_RUNTIME_CPA_ENV_UNSAFE") from exc
     if (
         not stat.S_ISREG(before.st_mode)
         or stat.S_ISLNK(before.st_mode)
-        or before.st_uid != _owner_uid
+        or before.st_uid not in owners
         or stat.S_IMODE(before.st_mode) & 0o077
         or not 0 < before.st_size <= _RUNTIME_CPA_ENV_MAX_BYTES
     ):

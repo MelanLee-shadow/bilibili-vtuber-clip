@@ -65,12 +65,12 @@ def unusable(cap):
 
 def prepare(ctx, names):
     """Freeze the history and initial text-independent template order under the cover lock."""
-    from . import cover_guests
+    from . import cover_guests, cover_scope
     from .step6_cover import _lane_covers, cover_layout_table
 
     table = cover_layout_rotation.load_table(cover_layout_table())
     covers = _lane_covers(ctx)
-    history = [cover.get("template_id") for cover in covers]
+    history = [cover.get("template_id") for cover in cover_scope.visual_covers(ctx, covers)]
     session = [cover.get("template_id") for cover in covers if cover.get("recording_date") == ctx.session.get("recording_date")]
     digest = hashlib.sha256((ctx.clip_dir / "subs/final.srt").read_bytes()).hexdigest()
     roster = cover_guests.roster(ctx, names, None, [])
@@ -284,7 +284,7 @@ def forced_guard(ctx):
 
 
 def mend(ctx, call_id, *, title, base, context, reasons, template, table, cpa_calls, spec=None, cap=None, previous=None,
-         cache_only=False, rejected_out=None):
+         cache_only=False, rejected_out=None, keep_words=False):
     """One answer, with the same prompt and format gate for step 6 and review.  `cap`: the capacity the renderer
     measured on this frame (its real text area), which overrides the template's nominal limits."""
     from .review_cover import _ask_mend
@@ -313,8 +313,9 @@ def mend(ctx, call_id, *, title, base, context, reasons, template, table, cpa_ca
         if not isinstance(value, dict) or not isinstance(value.get("cover_lines"), list):
             return why
         lines = [cover_line(line) for line in value["cover_lines"]]
-        return "；".join(filter(None, (rewrite_problem(cap, lines, previous if previous is not None else base,
-                                                      value.get("column_rows")), why)))
+        check = (column_split_problem(lines, base, value.get("column_rows")) if keep_words
+                 else rewrite_problem(cap, lines, previous if previous is not None else base, value.get("column_rows")))
+        return "；".join(filter(None, (check, why)))
 
     rejected = rejected_out if rejected_out is not None else []
     answer, invalid, unavailable = _ask_mend(ctx, call_id, prompt.replace("{cover_text_rules}", text_rules), problem,
@@ -369,12 +370,21 @@ def rewrite_diff(before, after):
     return f"{' / '.join(before)} → {' / '.join(after)}（{rewrite_lengths(before, after)}）"
 
 
+def column_split_problem(lines, base, column_rows):
+    from .cover_column import rows_of
+
+    if list(lines) != list(base):
+        return "只拆竖列短行，不得改动封面文字"
+    return "" if rows_of(lines, column_rows, rules("cover")) else "竖列短行必须逐字对应封面文字并符合短行容量"
+
+
 def column_rows_for(ctx, call_id, *, title, lines, context, template, table, cpa_calls, cap=None):
     """The display rows a column composition stacks the cover words in, the words themselves unchanged: (column_rows,
     why-not).  Splitting the lines into short rows is layout; a reply that changes a character is refused."""
+    extra = ["单行封面拆出的所有短行都是笑点行（punch 全填 true）"] if len(lines) == 1 else []
     answer, invalid, unavailable = mend(ctx, call_id, title=title, base=lines, context=context, template=template, table=table,
-                                        reasons=["只把现有封面字拆成竖列的短行：每一行的字一个不改、不增不删、不换顺序"],
-                                        cpa_calls=cpa_calls, cap=cap, previous=lines)
+                                        reasons=["只把现有封面字拆成竖列的短行：每一行的字一个不改、不增不删、不换顺序", *extra],
+                                        cpa_calls=cpa_calls, cap=cap, previous=lines, keep_words=True)
     if unavailable or invalid:
         return None, "；".join(invalid) or "写手不可用"
     from .step6_cover import cover_line
@@ -459,7 +469,7 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title):
             process.append(f"构图 {template['template_id']} 量脸后仍未通过：{reason}")
         if cover.reason == "COVER_RENDER_FAILED_RC23":
             measured = cover.capacity or capacity(template, intent["table"])
-            if template.get("text") == "column" and not intent.get("column_rows") and not unusable(measured):
+            if template.get("rows") == "column" and not intent.get("column_rows") and not unusable(measured):
                 # line breaks only, on the same frame: no frame-retry budget (admin 12-12); once per column template of the pass
                 attempt = intent["column_splits"] = intent.get("column_splits", 0) + 1
                 rows, why = column_rows_for(ctx, f"cover-column-rows-{attempt}", title=title, lines=lines, context=numbered,
@@ -480,7 +490,8 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title):
                 else:
                     process.append(f"构图 {template['template_id']} 拆竖列短行没成：{why}")
                 intent["column_rows"] = None
-            if cover.reason == "COVER_RENDER_FAILED_RC23" and not unusable(measured):
+            if (cover.reason == "COVER_RENDER_FAILED_RC23" and not unusable(measured)
+                    and "没有拆成竖列的短行" not in (cover.note or "")):
                 too_long.append(measured)
         intent["index"] += 1
         if next_template := current(intent):

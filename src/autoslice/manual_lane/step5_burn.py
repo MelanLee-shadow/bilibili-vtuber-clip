@@ -15,7 +15,6 @@ from typing import Any
 
 from src.autoslice.base.contract_rejection import ContractRejection
 from src.autoslice.burned_subtitles import burn_rule, burned_selection, uses_burned_cues
-from src.autoslice.subtitle_visual_ass import short_pill_name
 from src.autoslice.text.audience_text import assert_subtitle_cues
 
 from . import (
@@ -159,6 +158,12 @@ def _burned_lines(ctx: Ctx, *, rule: dict[str, Any] | None = None) -> Path:
     out = _local(ctx, "burn/speaker.burned.srt")
     out.write_text(format_srt(normalize._sequence(kept)), encoding="utf-8")
     return out
+
+
+def short_pill_name(full_name: str) -> str:
+    cleaned = full_name.strip()
+    stripped = re.sub(r"[A-Za-z0-9_.\-\s]+$", "", cleaned).strip()
+    return stripped or cleaned
 
 
 def _person_styles(ctx: Ctx, burned: Path) -> tuple[Path | None, str]:

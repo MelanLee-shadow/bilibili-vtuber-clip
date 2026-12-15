@@ -182,3 +182,16 @@ def test_key_file_must_be_owner_only_regular_and_nonsymlink(monkeypatch, tmp_pat
 
     assert exc_info.value.reason_code == "MOSS_API_KEY_FILE_PERMISSIONS"
     assert "test-secret-key" not in str(exc_info.value)
+
+    secret_dir = tmp_path / "shared-env"
+    secret_dir.mkdir(mode=0o700)
+    secret_dir.chmod(0o700)
+    target = secret_dir / "moss.key"
+    target.write_text("symlink-moss-key\n", encoding="utf-8")
+    target.chmod(0o600)
+    link_dir = tmp_path / "base"
+    link_dir.mkdir(mode=0o700)
+    link_dir.chmod(0o700)
+    link = link_dir / "moss.key"
+    link.symlink_to(target)
+    assert moss._read_api_key({"AUTOSLICE_MOSS_API_KEY_FILE": str(link)}) == "symlink-moss-key"

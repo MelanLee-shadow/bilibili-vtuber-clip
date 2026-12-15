@@ -20,7 +20,8 @@ import time
 from pathlib import Path
 
 import pytest
-from fakes import (COVER_BRIEF, COVER_EMOTE, JUDGE_PASS, judge_pass, UNDERSTANDING_CALLS, FakeCpa, FakeRemote, fake_cover, is_judge, make_ctx,
+from fakes import (COVER_BRIEF, COVER_EMOTE, JUDGE_PASS, SPOILER_NONE, UNDERSTANDING_CALLS, FakeCpa, FakeRemote, cover_verdict,
+                   default_cover_blind_read_answer, fake_cover, is_cover_blind_read, is_judge, judge_pass, make_ctx,
                    rules_with, srt, understanding_answer)
 
 from src.autoslice.manual_lane import stage_impl as si
@@ -295,6 +296,10 @@ class JitterCpa:
             text = COVER_BRIEF
         elif call_id == "cover-emote":
             text = COVER_EMOTE
+        elif is_cover_blind_read(call_id):
+            text = default_cover_blind_read_answer(prompt_text)
+        elif call_id.startswith("cover-spoiler-read"):
+            text = SPOILER_NONE
         elif is_judge(call_id):
             text = judge_pass(call_id)
         else:
@@ -312,7 +317,7 @@ TITLE = json.dumps({"candidates": [{"title": "【李豆沙】半分钟后她破�
 def _title_ctx(tmp_path, cpa):
     def script(name, body, remote):
         if name.startswith("s6-cover-job"):
-            fake_cover(remote, RD)
+            fake_cover(remote, RD, rows=[("screenshot", cover_verdict())])
         return RemoteResult(0, "", "")
     ctx = make_ctx(tmp_path, remote=FakeRemote(on_script=script), cpa=cpa)
     (ctx.clip_dir / "subs").mkdir(parents=True, exist_ok=True)

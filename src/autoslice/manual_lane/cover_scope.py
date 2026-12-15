@@ -1,15 +1,21 @@
 """The on-host manual-lane cover lock and a compact cross-task selection history."""
 
+from __future__ import annotations
+
 import json
 import os
 import re
 import time
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, cast
 
 from . import channel
 from .layout import LANE_DIR, layout
 from .step6_cover_types import ROTATION_KEYS
+
+if TYPE_CHECKING:
+    from .step6_cover_types import CoverRoute, RecentCover
 
 
 def shared_root(clip_dir: Path, remote: object = None) -> Path | None:
@@ -53,6 +59,63 @@ def recent(ctx: object) -> list[dict[str, Any]]:
             raise ValueError(f"invalid shared cover history: {path}")
         latest[(row["task"], row["cid"])] = row
     return [row for key, row in latest.items() if key != own]
+
+
+def visual_covers(ctx: object, own: Sequence[RecentCover]) -> list[RecentCover]:
+    """Merge `own` channel covers with other channels' on-host covers for shared visual rotation (layout, style, font)."""
+    root = for_context(ctx)
+    if root is None:
+        return list(own)
+    from . import layout as layout_mod
+    from .step6_cover import actual_template, legacy_template, superseded
+
+    clip = Path(getattr(ctx, "clip_dir"))
+    own_task = clip.parent.parent
+    extra: dict[tuple[str, str, str, str], tuple[str, int, RecentCover]] = {}
+    raw_rows: list[tuple[str, str, CoverRoute, int]] = []
+    for hpath in sorted(root.glob(".cover-history-*.jsonl")):
+        if not hpath.is_file() or hpath == _history(root):
+            continue
+        for line in hpath.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if (isinstance(row, dict) and isinstance(row.get("task"), str) and isinstance(row.get("cid"), str)
+                    and isinstance(row.get("route"), dict) and isinstance(row.get("written_ns"), int)):
+                tpath = Path(row["task"])
+                if not superseded(tpath, row["cid"]) and layout_mod.task_work_root(tpath) is None:
+                    raw_rows.append((row["task"], row["cid"], cast("CoverRoute", row["route"]), row["written_ns"]))
+    for cpath in root.glob("*/clips/*/title/candidates.json"):
+        peer_task, other_clip = cpath.parents[3], cpath.parents[1]
+        if peer_task == own_task or superseded(peer_task, other_clip.name) or layout_mod.task_work_root(peer_task) is not None:
+            continue
+        try:
+            doc = json.loads(cpath.read_text(encoding="utf-8"))
+            mtime = cpath.stat().st_mtime_ns
+        except (OSError, ValueError):
+            continue
+        if isinstance(doc, dict) and isinstance(doc.get("cover_route"), dict):
+            raw_rows.append((str(peer_task.resolve()), other_clip.name, cast("CoverRoute", doc["cover_route"]), mtime))
+    for task_name, cid, route, stamp in raw_rows:
+        if route.get("method") != "skill.candidates" or not route.get("chosen") or not route.get("at"):
+            continue
+        names = (route.get("peers") or {}).get("names") or []
+        if not names or names[0] == channel.HOST:
+            continue
+        chosen = route["chosen"]
+        tid = actual_template(chosen) or chosen.get("template_id") or legacy_template(chosen)
+        cover: RecentCover = {
+            "cid": cid, "at": route["at"], "route": chosen.get("route") or "", "main_emote": chosen.get("main_emote"),
+            "recording_date": route.get("recording_date"), "style_id": chosen.get("style_id"),
+            "host_side": chosen.get("host_side"), "layout": chosen.get("layout"),
+            "composition_key": chosen.get("composition_key"), "background_id": chosen.get("background_id"),
+            "font_id": chosen.get("font_id"), "template_id": tid, "base_frame": route.get("base_frame"), "guest_assets": {},
+        }
+        extra[(task_name, cid, str(route["at"]), str(tid))] = (str(route["at"]), stamp, cover)
+    if not extra:
+        return list(own)
+    merged = [(str(c.get("at") or ""), i, c) for i, c in enumerate(own)] + list(extra.values())
+    return [c for _, _, c in sorted(merged, key=lambda item: item[:2])]
 
 
 def note(ctx: object, route: Mapping[str, Any]) -> None:

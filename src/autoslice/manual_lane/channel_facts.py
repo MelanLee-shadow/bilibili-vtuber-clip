@@ -107,9 +107,127 @@ def observed(task: Path | None) -> str:
 def for_subtitles(task: Path | None = None, seen: str | None = None) -> str:
     """The block the subtitle agent reads (step 3).  `seen`: the `observed` block a run that started earlier read."""
     names = "频道登记的主播称呼（供核对，不互相替换）：" + "、".join(self_references())
-    note = SELF_REFERENCE_NOTE + "若已有涉及主播自称的 noun_questions，在该项的 why 开头注明「主播自称」。"
     if seen and task is not None:
         from . import persona_observe
 
         seen = persona_observe.filter_snapshot(task, seen)
-    return "\n".join(filter(None, [SUBTITLE_NOTE, spoken(), names, note, observed(task) if seen is None else seen]))
+    return "\n".join(filter(None, [SUBTITLE_NOTE, spoken(), names, SELF_REFERENCE_NOTE, observed(task) if seen is None else seen]))
+
+
+def _related_self_name(w_key: str, n_key: str, *, strict_len: bool) -> bool:
+    from . import name_match
+    from .syllable_confusion import split_syllable
+
+    kw, kn = name_match.sound_key(w_key), name_match.sound_key(n_key)
+    if kw and kn and kw == kn:
+        return True
+    pw, pn = name_match.raw_pinyin(w_key), name_match.raw_pinyin(n_key)
+    if pw and pn and kw and kn and len(kw) == len(kn):
+        diffs = [i for i in range(len(kw)) if kw[i] != kn[i]]
+        if len(diffs) == 1:
+            sa, sb = split_syllable(pw[diffs[0]]), split_syllable(pn[diffs[0]])
+            if sa and sb and ((sa.initial and sa.initial == sb.initial) or (sa.medial, sa.rime) == (sb.medial, sb.rime)):
+                return True
+    return (not strict_len) and bool(set(w_key) & set(n_key))
+
+
+def mark_self_references(ctx, final_doubts, *, bcut=()) -> list[tuple[str, str, str]]:
+    """Route unverified host self-name coinages/flips onto `vote_conflicts` (homophones -> text review; near-sound -> wide audio)."""
+    import math
+    from difflib import SequenceMatcher
+    from ..text.acoustic_pinyin import phrase_words
+    from . import doubt_policy, knowledge_observe, noun_common, playbook_vote, sentence_history, speaker_v8, spelling_doubts, step3_evidence, text_overlap
+
+    phrases = phrase_words()
+    names = {text_overlap.key(n): n for n in self_references() if len(text_overlap.key(n)) >= 2 and n not in phrases}
+    if not names:
+        return []
+    known = {text_overlap.key(k) for k in playbook_vote._known_names()} | set(names)
+    clip_dir = ctx.clip_dir
+    dm_path = clip_dir / "danmaku/lines.json"
+    raw_chat = (sentence_history._json(dm_path) or []) if dm_path.is_file() else []
+    chat_rows = [(float(r.get("t_s", 0.0)), text_overlap.key(str(r.get("text") or "")))
+                 for r in raw_chat if isinstance(r, dict) and r.get("type") not in {"gift", "guard"} and r.get("text")]
+    vote_path = clip_dir / "subs/agent-vote.json"
+    if vote_path.is_file():
+        ballot = sentence_history._json(vote_path)
+        tags = [str(r.get("tag") or "") for r in (ballot.get("runs") or ())
+                if isinstance(r, dict) and r.get("status") == "COMPLETE"] if isinstance(ballot, dict) else []
+    else:
+        tags = [""] if (clip_dir / "subs/agent-trace.json").is_file() else []
+    prior_tables = []
+    for tag in tags:
+        trace = sentence_history._json(sentence_history.trace_path(clip_dir, tag))
+        if isinstance(trace, dict):
+            _, draft = sentence_history._plan_and_draft(trace)
+            if draft:
+                prior_tables.append(draft)
+            finals = {str(r["id"]): r for r in (trace.get("final_rows") or ()) if isinstance(r, dict) and "id" in r}
+            if finals:
+                prior_tables.append(finals)
+    cue_ends = {int(c["id"]): float(c["end_s"]) for c in bcut if isinstance(c, dict) and "id" in c and "end_s" in c}
+    clip_start_ms = int(((getattr(ctx, "state", None) and getattr(ctx.state, "data", {}) or {}).get("clip") or {}).get("start_ms") or 0)
+    hits: list[tuple[str, str, str]] = []
+    for d in final_doubts:
+        if (d.get("source") == step3_evidence.REVIEWER_SOURCE or doubt_policy.is_dropped(d)
+                or d.get("read_aloud") or d.get("reply_to") or d.get("speaker") not in (None, "", speaker_v8.HOST)):
+            continue
+        final_text = str(d.get("final_text") or "")
+        unquoted = [text_overlap.key(p) for p in outside_quotes(re.sub(r"《[^》]*》|〈[^〉]*〉", " ", final_text)) if text_overlap.key(p)]
+        if not unquoted:
+            continue
+        end_s = (float(d["end_s"]) if d.get("end_s") is not None else cue_ends.get(int(d["cue_id"]))
+                 if d.get("cue_id") in cue_ends else (float(d["abs_end_ms"]) - clip_start_ms) / 1000.0
+                 if d.get("abs_end_ms") is not None else math.inf)
+        selected, idx_map = playbook_vote.letters(final_text)
+        thanked = [text_overlap.key(s) for s in knowledge_observe.thanked_senders(final_text)]
+        questions = [q for q in (d.get("noun_questions") or ()) if isinstance(q, dict)]
+
+        def excluded(written: str, w_key: str) -> bool:
+            return (len(w_key) < 2 or w_key in known or written in phrases or w_key in phrases or noun_common.is_common(written)
+                    or not any(w_key in u for u in unquoted) or any(w_key in s for s in thanked)
+                    or any(t_s <= end_s and w_key in ck for t_s, ck in chat_rows)
+                    or any(text_overlap.key(str(q.get("text") or "")) == w_key
+                           and re.search(r"不是.{0,4}自称", str(q.get("why") or "")) for q in questions))
+
+        found: list[tuple[str, str]] = []
+        did = str(d.get("id") or "")
+        for table in prior_tables:
+            row = table.get(did) or {}
+            before = "" if row.get("drop") or row.get("reply_to") else playbook_vote.letters(str(row.get("final_text") or ""))[0]
+            if not before or before == selected:
+                continue
+            for op, i1, i2, j1, j2 in SequenceMatcher(None, before, selected, autojunk=False).get_opcodes():
+                if op != "replace":
+                    continue
+                for n_key, canon in names.items():
+                    for pos in range(max(0, i1 - len(n_key) + 1), min(len(before) - len(n_key) + 1, i2)):
+                        if before[pos:pos + len(n_key)] != n_key:
+                            continue
+                        w0, w1 = j1 - (i1 - pos), j2 + (pos + len(n_key) - i2)
+                        if (0 <= w0 < w1 <= len(selected) and 2 <= w1 - w0 <= max(5, len(n_key) + 1)
+                                and before[:pos] == selected[:w0] and before[pos + len(n_key):] == selected[w1:]):
+                            w_key = selected[w0:w1]
+                            written = final_text[idx_map[w0]:idx_map[w1 - 1] + 1]
+                            if not excluded(written, w_key) and _related_self_name(w_key, n_key, strict_len=False):
+                                if (written, canon) not in found:
+                                    found.append((written, canon))
+        for q in questions:
+            if q.get("kind") != "person" or re.search(r"不是.{0,4}自称|观众|同学|朋友|同事|家人", str(q.get("why") or "")):
+                continue
+            written = str(q.get("text") or "").strip("「」“”『』\"' ")
+            w_key = text_overlap.key(written)
+            if excluded(written, w_key):
+                continue
+            for n_key, canon in names.items():
+                if len(w_key) == len(n_key) and _related_self_name(w_key, n_key, strict_len=True):
+                    if (written, canon) not in found:
+                        found.append((written, canon))
+        for written, canon in found:
+            d.setdefault("candidates", [])
+            phon = "same" if spelling_doubts.same_pronunciation([written, canon]) else "near"
+            why = (f"主播自称位置写成未登记同音词「{written}」（登记称呼「{canon}」），交复审核对规范写法" if phon == "same"
+                   else f"主播自称位置写成未证实近音词「{written}」（登记称呼「{canon}」），须结合宽窗复听裁决（不直接改字）")
+            playbook_vote.mark_doubt(d, {"vote_conflicts": [{"candidates": [written, canon], "high_prior": canon, "phonetic": phon}]}, why=why)
+            hits.append((did, written, canon))
+    return hits

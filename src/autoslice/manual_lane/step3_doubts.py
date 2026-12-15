@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, TypedDict, cast
 
 from src.autoslice.text.audience_text import assert_subtitle_cues
 
-from . import doubt_policy, gates, gift_names, listen_mark_entry, near_sound_terms, normalize, overlap_join, sibling_misheard
+from . import channel_facts, doubt_policy, gates, gift_names, listen_mark_entry, near_sound_terms, normalize, overlap_join, sibling_misheard
 from .runner import Ctx, StepOutcome
 from .srt_text import SrtCue, TimedText, format_srt
 from .step3_adjudicate import CorrectedCue, _final_cues, hold_line, lone_char_line, record_lone
@@ -269,6 +269,7 @@ def write_subtitles(ctx: Ctx, bcut: Sequence[SrtCue], final_doubts: Sequence[dou
     only a line over the visual limit is cut, inside its own time (normalize.shape_decided_cues).  Returns (doubts
     path, final path, log)."""
     near_sound_terms.mark(final_doubts)       # a near-sound spelling of the clip's own term is a doubt (held, never rewritten)
+    channel_facts.mark_self_references(ctx, final_doubts, bcut=bcut)
     gift_names.mark(ctx, final_doubts)        # a gift place near two names of the closed gift list is a doubt (held; one near name was already written by name_consistency)
     sibling_misheard.mark(final_doubts)       # a sound settled in one sentence and adopted as heard in the next is a doubt there
     listened = listen_mark_entry.settle_doubts(final_doubts)      # the listening step's marks never become subtitle text; a word under （?） is held

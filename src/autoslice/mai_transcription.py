@@ -12,7 +12,6 @@ import json
 import os
 from pathlib import Path
 import re
-import stat
 import time
 import urllib.error
 import urllib.parse
@@ -96,27 +95,14 @@ def _runtime_environment(
 def _read_api_key(environ: Mapping[str, str]) -> str:
     key_file = str(environ.get("AUTOSLICE_MAI_API_KEY_FILE", "")).strip()
     if key_file:
-        path = Path(key_file).expanduser()
+        from src.autoslice.native_audio_runtime import NativeAudioRuntimeError, read_private_key_file
+
         try:
-            info = path.lstat()
-        except OSError:
-            raise _error(
-                "MAI_API_KEY_FILE_INVALID", "MAI API key file cannot be read"
-            ) from None
-        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
-            raise _error(
-                "MAI_API_KEY_FILE_INVALID", "MAI API key file must be regular"
-            )
-        if stat.S_IMODE(info.st_mode) & 0o077:
-            raise _error(
-                "MAI_API_KEY_FILE_PERMISSIONS", "MAI API key file is not owner-only"
-            )
-        try:
-            value = path.read_text(encoding="utf-8").strip()
-        except (OSError, UnicodeDecodeError):
-            raise _error(
-                "MAI_API_KEY_FILE_INVALID", "MAI API key file cannot be decoded"
-            ) from None
+            value = read_private_key_file(Path(key_file).expanduser())
+        except NativeAudioRuntimeError as exc:
+            if exc.reason_code == "NATIVE_AUDIO_KEY_FILE_PERMISSIONS":
+                raise _error("MAI_API_KEY_FILE_PERMISSIONS", "MAI API key file is not owner-only") from None
+            raise _error("MAI_API_KEY_FILE_INVALID", "MAI API key file cannot be read") from None
     else:
         value = str(environ.get("AZURE_API_KEY", "")).strip()
 

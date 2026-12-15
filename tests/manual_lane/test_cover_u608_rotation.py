@@ -63,3 +63,109 @@ def test_frame_window_keeps_small_complete_face_instead_of_rejecting_its_size():
     template = next(row for row in TABLE["templates"] if row["template_id"] == "side-left")
     made, why = rotation.window([900, 400, 1000, 500], 0, [], template["framing"])
     assert why is None and made["face_px"] < 270 and made["limited_by"] == "FACE_BELOW_PREFERRED"
+
+
+def test_cold_start_does_not_funnel_every_side_refusal_into_top_two():
+    """Different content hashes let each eligible fallback win after side layouts are refused."""
+    import hashlib
+
+    winners, firsts = set(), set()
+    facts = {"people": "solo", "lines": ["想停闹钟却停不了", "等铃响又忘了"], "column_rows": True,
+             "route": "screenshot", "fans_emote": False, "watching": False}
+
+    def side_refused(template):
+        if template["text"] in ("left", "right"):
+            raise rotation.TemplateRefused("RENDER_REFUSED: 脸周围放不下文字")
+        return {"punch": 200}
+
+    for i in range(48):
+        digest = hashlib.sha256(f"cold-start-{i}".encode()).hexdigest()
+        fresh, _, _ = rotation.order(TABLE, facts, content_sha256=digest)
+        firsts.add(fresh[0]["template_id"])
+        _, sel = rotation.select(TABLE, facts, attempt=side_refused, content_sha256=digest)
+        winners.add(sel["template_id"])
+    assert firsts == {"column-left", "side-left", "column-right", "side-right", "top-two", "diagonal", "bottom"}
+    assert winners == {"top-two", "diagonal", "bottom"}
+
+
+def test_settle_splits_column_rows_end_to_end_without_unchanged_text_deadlock(tmp_path, monkeypatch):
+    """Reflow the same cover text into short rows for a column layout."""
+    import json
+    from fakes import FakeCpa, FakeRemote, make_ctx
+    from src.autoslice.manual_lane import cover_layout_feedback as feedback
+    from src.autoslice.manual_lane.step6_cover_types import CoverRenderResult
+
+    col_left = next(t for t in TABLE["templates"] if t["template_id"] == "column-left")
+    top_two = next(t for t in TABLE["templates"] if t["template_id"] == "top-two")
+    reply = json.dumps({"cover_lines": ["跑 跑得快"],
+                        "column_rows": [{"text": "跑", "punch": True}, {"text": "跑得快", "punch": True}]}, ensure_ascii=False)
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=FakeCpa([reply]))
+    (ctx.clip_dir / "subs").mkdir(parents=True, exist_ok=True)
+    (ctx.clip_dir / "subs/final.srt").write_text("1\n00:00:00,000 --> 00:00:02,000\n跑跑得快\n", encoding="utf-8")
+    intent = {"table": TABLE, "templates": [col_left, top_two], "fresh_count": 2,
+              "tiers": {"column-left": 1, "top-two": 1}, "index": 0}
+    ctx._cover_layout_intent = intent
+    usable_cap = {"template_id": "column-left", "rows": "column", "fits": True, "first_max": 8, "punch_max": 8,
+                  "zone_limits": {"punch_chars": 6, "rows": 4}, "zones": [[308, 900, 70, 1060]]}
+    monkeypatch.setattr(feedback, "capacity", lambda *_a, **_k: usable_cap)
+    monkeypatch.setattr(feedback._capacity_tool(), "describe", lambda _c: "构图 column-left")
+
+    refused = CoverRenderResult(False, reason="COVER_RENDER_FAILED_RC23",
+                                note="LAYOUT_TEXT_REFUSED: column-left: 封面字没有拆成竖列的短行", capacity=usable_cap)
+
+    def render(lines):
+        if intent.get("column_rows") == [{"text": "跑", "punch": True}, {"text": "跑得快", "punch": True}]:
+            return CoverRenderResult(True, note="rendered column-left")
+        return refused
+
+    budget = type("B", (), {"left": lambda self: 1, "spend": lambda self: 1})()
+    done, out_lines = feedback.settle(ctx, refused, ["跑 跑得快"], render, [], [], budget, title="【岑屿】跑得快")
+    assert done.ok and out_lines == ["跑 跑得快"]
+
+
+def test_multi_channel_shared_work_root_rotates_visuals_without_leaking_emotes(tmp_path, monkeypatch):
+    """Two channels sharing one host work_root rotate layout/style/font across channels while keeping emotes per channel."""
+    import json
+    from types import SimpleNamespace
+    from src.autoslice.manual_lane import cover_scope, step6_cover
+
+    lane = tmp_path / "lane"
+    lane.mkdir()
+    monkeypatch.setattr(cover_scope, "for_context", lambda _ctx: lane)
+    monkeypatch.setattr(cover_scope.channel, "PROFILE_ID", "mip")
+    monkeypatch.setattr(cover_scope.channel, "HOST", "星桥")
+    monkeypatch.setattr(step6_cover.layout_mod, "task_work_root", lambda _p: None)
+
+    other_row = {
+        "task": str(tmp_path / "qepi-task"),
+        "cid": "c-qepi",
+        "written_ns": 100,
+        "route": {
+            "method": "skill.candidates",
+            "at": "2000-02-02T01:00:00Z",
+            "recording_date": "2000-02-01",
+            "peers": {"names": ["雾栈Qepi"]},
+            "chosen": {
+                "route": "emote",
+                "main_emote": "qepi_01",
+                "style_id": "s5-pink-blue-t3-r85-white",
+                "host_side": "right",
+                "layout": "top",
+                "composition_key": ["emote", "top", "picture"],
+                "background_id": None,
+                "template_id": "top-two",
+                "font_id": "rounded_heavy",
+            },
+        },
+    }
+    (lane / ".cover-history-qepi.jsonl").write_text(json.dumps(other_row, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    clip = tmp_path / "mip-task" / "clips" / "c-mip"
+    clip.mkdir(parents=True)
+    ctx = SimpleNamespace(clip_dir=clip, session={"recording_date": "2000-02-01"})
+
+    own_only = step6_cover._lane_covers(ctx)
+    shared = cover_scope.visual_covers(ctx, own_only)
+    assert own_only == []
+    assert len(shared) == 1 and shared[0]["template_id"] == "top-two"
+    assert shared[0]["style_id"] == "s5-pink-blue-t3-r85-white" and shared[0]["font_id"] == "rounded_heavy"

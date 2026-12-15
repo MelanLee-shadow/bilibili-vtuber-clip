@@ -29,10 +29,10 @@ def planned_style(ctx, recent_style_ids: Sequence[str]) -> str | None:
 
 
 def recent_styles(ctx) -> list[str]:
-    """The styles the last covers took (step6_cover.cover_plan's rotation reads the same)."""
+    """The styles the last covers took across shared on-host tasks (step6_cover.cover_plan's rotation reads the same)."""
     from .step6_cover import COVER_RECENT_STYLES, _lane_covers
 
-    return [str(c["style_id"]) for c in _lane_covers(ctx) if c.get("style_id")][-COVER_RECENT_STYLES:]
+    return [str(c["style_id"]) for c in cover_scope.visual_covers(ctx, _lane_covers(ctx)) if c.get("style_id")][-COVER_RECENT_STYLES:]
 
 
 def claim(ctx, template_id: str, style_id: str | None) -> None:

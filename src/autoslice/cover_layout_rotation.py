@@ -209,8 +209,9 @@ def order(table: Mapping, facts: Mapping, history: Sequence[str | None] = (), se
         window.setdefault(family[h], "session_used")
     adjacent = adjacent_text_layouts(table, history, session_history)
     last = {family[h]: i for i, h in enumerate(hist)}
-    base = int(content_sha256[:16], 16) % len(templates) if len(content_sha256) >= 16 else 0
-    rank = {t["template_id"]: (i - base) % len(templates) for i, t in enumerate(templates)}
+    seeded = len(content_sha256) >= 16 and any(c != "0" for c in content_sha256)
+    rank = {t["template_id"]: (hashlib.sha256(f"{content_sha256}:{t['template_id']}".encode()).hexdigest() if seeded else f"{i:04d}")
+            for i, t in enumerate(templates)}
     fresh, recent, skipped = [], [], []
     excluded = {}
     for t in templates:

@@ -30,35 +30,61 @@ def test_the_subtitle_agent_reads_the_same_file_as_the_title():
         assert line in block and line.split(" <!--")[0] in title_understanding.persona_basics()
 
 
-def test_review_sees_a_disputed_self_name_change_without_rewriting_it(tmp_path, monkeypatch):
-    monkeypatch.setattr(channel_facts, "self_references", lambda: ("青禾", "阿禾"))
-    ctx = SimpleNamespace(clip_dir=tmp_path)
-    draft = {"action": "draft", "rows": [{"id": "d005", "final_text": "青禾又忘带书啦", "reason": "同场自述"}]}
-    trace = {"events": [{"event": "cpa_result", "response": json.dumps(draft)}]}
+def test_disputed_self_names_route_homophones_to_spelling_review_and_near_sounds_to_wide_audio(tmp_path, monkeypatch):
+    from src.autoslice.manual_lane import context_hotwords, doubt_policy, step3_text_classes
+
+    monkeypatch.setattr(channel_facts, "self_references", lambda: ("星鸦铃", "星鸦", "青禾", "阿禾"))
+    monkeypatch.setattr(step3_text_classes, "spelling_rows", lambda: [{"canonical": "青禾", "variants": ["青禾"], "condition": "", "source": "test"}])
+    monkeypatch.setattr(context_hotwords, "_channel_hotword_sets", lambda _root: (set(), frozenset()))
+    ctx = SimpleNamespace(clip_dir=tmp_path, session={"participants": [["星鸦铃"]]}, state=SimpleNamespace(data={"clip": {"start_ms": 0}}))
     (tmp_path / "subs").mkdir()
-    (tmp_path / "subs/agent-trace.json").write_text(json.dumps(trace))
+    hw = context_hotwords.dynamic_mai_hotwords(ctx)
+    assert "星鸦铃" in hw and "星鸦" in hw
 
-    def review(word="轻禾", why="主播自称，听写只有一字相同", speaker=speaker_v8.HOST, **extra):
-        row = {"id": "d005", "final_text": f"{word}又忘带书啦", "confidence": "低", "affects_meaning": False,
-               "noun_questions": [{"kind": "person", "text": word.strip("「」"), "why": why}], **extra}
-        original = json.dumps(row)
+    draft = {"action": "draft", "rows": [{"id": "d005", "final_text": "青禾又忘带书啦", "reason": "同场自述"}]}
+    (tmp_path / "subs/agent-trace.json").write_text(json.dumps({"events": [{"event": "cpa_result", "response": json.dumps(draft)}]}))
+
+    def check_mark(word="轻禾", why="听写只有一字相同", speaker=speaker_v8.HOST, questions=True, **extra):
+        nq = [{"kind": "person", "text": word.strip("「」"), "why": why}] if questions else []
+        row = {"id": "d005", "cue_id": 1, "final_text": f"{word}又忘带书啦", "confidence": "低", "affects_meaning": False,
+               "end_s": 4.0, "speaker": speaker, "noun_questions": nq, **extra}
+        before_text = row["final_text"]
+        hits = channel_facts.mark_self_references(ctx, [row])
+        assert row["final_text"] == before_text
         cue = {"speaker": speaker, "text": row["final_text"], "start_s": 2.0, "end_s": 4.0}
-        block = spelling_evidence.for_review(ctx, [row], {"d005": [1]}, [cue])
-        assert json.dumps(row) == original
-        return block
+        return row, hits, spelling_evidence.for_review(ctx, [row], {"d005": [1]}, [cue])
 
-    block = review()
-    assert '"初稿": "青禾"' in block and '"当前": "轻禾"' in block and "同场自述" in block
-    assert review("阿禾") == review("「轻禾」") == review(why="这是同学的姓名，不是主播自称") == ""
-    assert review(speaker=speaker_v8.GUEST_LABEL) == review(read_aloud=True) == review("青禾") == ""
+    hom_row, hom_hits, block = check_mark("轻禾", questions=False)
+    assert hom_hits == [("d005", "轻禾", "青禾")]
+    assert not doubt_policy.is_hold(hom_row) and "青禾" in block and '"d005"' in block
+
+    (tmp_path / "subs/agent-trace.json").write_text(json.dumps({"events": []}))
+    near_row, near_hits, near_block = check_mark("香鸦", why="第一音节的韵母有分歧，写法表未登记")
+    assert near_hits == [("d005", "香鸦", "星鸦")]
+    assert near_row.get("vote_pending") is True and doubt_policy.is_hold(near_row) and doubt_policy.needs_listening(near_row)
+    assert near_block == ""
+
+    (tmp_path / "subs/agent-trace.json").write_text(json.dumps({"events": [{"event": "cpa_result", "response": json.dumps(draft)}]}))
+    for neg in (
+        check_mark("阿禾"),
+        check_mark("「轻禾」"),
+        check_mark("轻禾", why="这是同学的姓名，不是主播自称"),
+        check_mark("轻禾", speaker=speaker_v8.GUEST_LABEL),
+        check_mark("轻禾", read_aloud="轻禾"),
+        check_mark("学会", questions=False),
+        check_mark("笑话", questions=False),
+        check_mark("喜欢", questions=False),
+        check_mark("理解", questions=False),
+    ):
+        assert neg[1] == []
     (tmp_path / "danmaku").mkdir()
     chat = tmp_path / "danmaku/lines.json"
     chat.write_text(json.dumps([{"t_s": 1, "type": "comment", "text": "轻禾又忘带书啦"}]))
-    assert review() == ""
+    assert check_mark("轻禾", questions=False)[1] == []
     chat.write_text(json.dumps([{"t_s": 5, "type": "comment", "text": "轻禾又忘带书啦"}]))
-    assert review() == block
+    assert check_mark("轻禾", questions=False)[1] == [("d005", "轻禾", "青禾")]
     (tmp_path / "subs/agent-vote.json").write_text(json.dumps({"runs": [{"status": "REFUSED", "tag": ""}]}))
-    assert review() == ""
+    assert check_mark("轻禾", questions=False)[1] == []
 
 
 def test_the_core_attractions_are_the_metric_tier_section_up_to_the_next_heading():

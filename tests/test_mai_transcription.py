@@ -362,6 +362,19 @@ def test_owner_only_key_file_and_input_extensions(monkeypatch, tmp_path: Path):
     assert "test-secret-key" not in str(exc_info.value)
     assert not calls
 
+    secret_dir = tmp_path / "shared-env"
+    secret_dir.mkdir(mode=0o700)
+    secret_dir.chmod(0o700)
+    target = secret_dir / "mai.key"
+    target.write_text("symlink-mai-key\n", encoding="utf-8")
+    target.chmod(0o600)
+    link_dir = tmp_path / "base"
+    link_dir.mkdir(mode=0o700)
+    link_dir.chmod(0o700)
+    link = link_dir / "mai.key"
+    link.symlink_to(target)
+    assert mai._read_api_key({"AUTOSLICE_MAI_API_KEY_FILE": str(link)}) == "symlink-mai-key"
+
     monkeypatch.delenv("AUTOSLICE_MAI_API_KEY_FILE", raising=False)
     monkeypatch.setenv("AZURE_API_KEY", "test-secret-key")
     with pytest.raises(mai.MaiTranscriptionError) as unsupported:

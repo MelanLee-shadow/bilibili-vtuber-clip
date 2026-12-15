@@ -160,6 +160,21 @@ def _read_private_env(path: Path) -> str:
         raise NativeAudioRuntimeError("NATIVE_AUDIO_RUNTIME_CONFIG_INVALID") from None
 
 
+def read_private_key_file(path: Path) -> str:
+    """Read an owner/root-private API key file, allowing a private symlink to a 0600 regular file in a protected dir."""
+    try:
+        entry = os.lstat(path)
+        target = path.resolve(strict=True) if stat.S_ISLNK(entry.st_mode) else path
+        info = os.lstat(target)
+    except (OSError, RuntimeError):
+        raise NativeAudioRuntimeError("NATIVE_AUDIO_RUNTIME_CONFIG_UNSAFE") from None
+    if stat.S_ISREG(info.st_mode) and _accepted_owner(entry) and _accepted_owner(info) and (stat.S_IMODE(info.st_mode) & 0o077):
+        raise NativeAudioRuntimeError("NATIVE_AUDIO_KEY_FILE_PERMISSIONS")
+    if stat.S_ISREG(info.st_mode) and info.st_size == 0 and not stat.S_ISLNK(entry.st_mode):
+        return ""
+    return _read_private_env(path).strip()
+
+
 def _parse_env(text: str) -> dict[str, str]:
     values: dict[str, str] = {}
     for raw_line in text.splitlines():

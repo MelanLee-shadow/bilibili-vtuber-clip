@@ -615,8 +615,8 @@ def cover_plan(ctx: Ctx, cover_lines: Sequence[str], brief: CoverBrief, names: S
     cover lines and the hook quotes; no model call; a repeat is excluded; no match only records the reason)."""
     from src.autoslice.cover_emote import load_emote_library, pick_emote_for_text
 
-    covers = _lane_covers(ctx)
-    date = ctx.session.get("recording_date")
+    covers, date = _lane_covers(ctx), ctx.session.get("recording_date")
+    visual = cover_scope.visual_covers(ctx, covers)
     recent: RecentCovers = {"previous_route": covers[-1]["route"] if covers else None,
               "last_five_main_emotes": [c["main_emote"] for c in covers[-5:] if c["main_emote"]],
               "source_session_main_emotes": [c["main_emote"] for c in covers
@@ -633,9 +633,9 @@ def cover_plan(ctx: Ctx, cover_lines: Sequence[str], brief: CoverBrief, names: S
     fans = library.get(fans_id) if brief.get("on_fans") and fans_id else None
     fans_emote: CoverEmote | None = {"id": fans_id, "hd": f"{root}/{fans.hd_file}", "mask": f"{root}/{fans.file}"} if fans else None
     ai = "ai_sticker"
-    rotation: CoverRotation = {"recent_style_ids": [cast(str, c["style_id"]) for c in covers if c.get("style_id")][-COVER_RECENT_STYLES:],
+    rotation: CoverRotation = {"recent_style_ids": [cast(str, c["style_id"]) for c in visual if c.get("style_id")][-COVER_RECENT_STYLES:],
                 "previous_host_side": covers[-1].get("host_side") if covers else None,
-                "template_history": [c.get("template_id") for c in covers],
+                "template_history": [c.get("template_id") for c in visual],
                 "template_session_history": [c.get("template_id") for c in covers if c.get("recording_date") == date],
                 "session_compositions": [cast("list[str]", c["composition_key"]) for c in covers
                                          if c.get("composition_key") and c.get("recording_date") == date]}
@@ -865,7 +865,7 @@ def _cover_job(ctx: Ctx, cover_lines: Sequence[str], plan: CoverPlan,
             "fans_emote": plan.get("fans_emote"), "judge_model": vision_models()[0],
             "fallback_model": vision_models()[1], "fallback_effort": vision_models()[2],
             "content_sha256": hashlib.sha256((ctx.clip_dir / "subs/final.srt").read_bytes()).hexdigest(),
-            "recent_style_ids": list((plan.get("rotation") or {}).get("recent_style_ids") or []), "font_routing": cover_fonts.routing_enabled(), "recent_font_ids": cover_fonts.recent_font_ids(_lane_covers(ctx)),
+            "recent_style_ids": list((plan.get("rotation") or {}).get("recent_style_ids") or []), "font_routing": cover_fonts.routing_enabled(), "recent_font_ids": cover_fonts.recent_font_ids(cover_scope.visual_covers(ctx, _lane_covers(ctx))),
             "session_compositions": list((plan.get("rotation") or {}).get("session_compositions") or []),
             "peers": bool((plan.get("peers") or {}).get("peers")),
             "peer_names": list((plan.get("peers") or {}).get("names") or []), "host_side": host_side, "identity": identity,

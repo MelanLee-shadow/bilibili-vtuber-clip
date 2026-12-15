@@ -44,15 +44,23 @@ def _clear_table_caches() -> None:
             clear_fn()
 
 
+def _proper_noun(name, aliases, role, *, note=None):
+    """One runtime row serves both name grouping and spelling review."""
+    row = {"name": name, "aliases": aliases, "role": role,
+           "canonical": name, "variants": [name], "condition": "", "source": "test"}
+    if note is not None:
+        row["note"] = note
+    return row
+
+
 @pytest.fixture
 def table(tmp_path, monkeypatch):
     """A proper-noun table of the test's own (the shipped one is 维护者's private channel table, and its names must not
     decide what these tests carry): one name with a note, one with aliases."""
     path = tmp_path / "proper_nouns.test.json"
     path.write_text(json.dumps([
-        {"name": "沙豆李", "aliases": [], "role": "测试用倒读称呼",
-         "note": "中文语境里念时写「沙豆李」，不写成近音词"},
-        {"name": "李豆沙", "aliases": ["小李", "豆沙"], "role": "测试用主播"},
+        _proper_noun("沙豆李", [], "测试用倒读称呼", note="中文语境里念时写「沙豆李」，不写成近音词"),
+        _proper_noun("李豆沙", ["小李", "豆沙"], "测试用主播"),
     ], ensure_ascii=False), encoding="utf-8")
     monkeypatch.setattr("src.autoslice.manual_lane.name_match.PROPER_NOUNS", path)
     _clear_table_caches()
@@ -318,10 +326,8 @@ def test_a_table_alias_in_another_script_is_written_the_tables_chinese_way(tmp_p
     """e05 §5.1: an alias in another script, spoken in a Chinese sentence, is written the table's Chinese way.  The two
     spellings never sound alike, so the grouping joins them through the table's own row, not through pinyin."""
     table.write_text(json.dumps([
-        {"name": "李豆沙", "aliases": ["小李", "lds", "Shadow Lee"], "role": "测试用主播",
-         "canonical": "李豆沙", "variants": [], "condition": "", "source": "test"},      # the keys the shipped table's rows all have
-        {"name": "雾深Girimi", "aliases": ["雾深", "Girimi"], "role": "测试用嘉宾",
-         "canonical": "雾深Girimi", "variants": [], "condition": "", "source": "test"},
+        _proper_noun("李豆沙", ["小李", "lds", "Shadow Lee"], "测试用主播"),
+        _proper_noun("雾深Girimi", ["雾深", "Girimi"], "测试用嘉宾"),
     ], ensure_ascii=False), encoding="utf-8")
     _clear_table_caches()
     record, texts, _ctx, _cpa = _pass(tmp_path, ["Shadow Lee，你还有何话说", "李豆沙在藏尸体"],
