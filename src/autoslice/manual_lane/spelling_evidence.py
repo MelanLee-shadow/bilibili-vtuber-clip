@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from ..knowledge.knowledge_graph import Graph, Node, Source
-from . import graph_context, name_match, spelling_doubts, step3_text_classes, text_overlap
+from . import channel_facts, graph_context, name_match, spelling_doubts, step3_text_classes, text_overlap
 from .evidence_attach import DANMAKU_BEFORE_S
 from .recorder_events import event_lookback_s
 from .runner import Ctx
@@ -47,11 +48,75 @@ def _sound_alike_nodes(graph: Graph, texts: Sequence[str]) -> list[Node]:
     return found
 
 
+def _self_reference_review(ctx: Ctx, doubts: Sequence[Mapping[str, Any]], numbers: Mapping[str, list[int]],
+                           track: Sequence[Mapping[str, Any]]) -> str:
+    """Show the existing reviewer a disputed change of an identified self-reference, never a proposed edit."""
+    from . import chat_window, sentence_history, speaker_v8
+
+    names = {text_overlap.key(n): n for n in channel_facts.self_references() if text_overlap.key(n)}
+    changed = []
+    for d in doubts:
+        owned = numbers.get(str(d.get("id")), [])
+        if not owned or d.get("read_aloud") or d.get("reply_to") or any(
+            not 1 <= n <= len(track) or track[n - 1].get("speaker") not in (None, "", speaker_v8.HOST) for n in owned
+        ):
+            continue
+        for q in d.get("noun_questions") or ():
+            if not isinstance(q, dict) or q.get("kind") != "person":
+                continue
+            # The prompt now asks for the role up front. Older traces spell it out in the explanation.
+            if not re.search(r"(?:^|(?<!不)是)主播自称", str(q.get("why")).strip()):
+                continue
+            word = str(q.get("text") or "")
+            text = d.get("final_text") or ""
+            key = text_overlap.key(word)
+            if not key or key in names or not any(key in text_overlap.key(part) for part in channel_facts.outside_quotes(text)):
+                continue
+            changed.append((d["id"], word, text_overlap.key(text)))
+    if not changed:
+        return ""
+    readouts = chat_window.read_aloud_records(ctx.clip_dir, track)
+    changed = [(did, word, text) for did, word, text in changed if not any(n in readouts for n in numbers[did])]
+    if not changed:
+        return ""
+
+    # Read only the drafts of completed runs, never the rejected or archived traces.
+    vote = ctx.clip_dir / "subs/agent-vote.json"
+    ballot = sentence_history._json(vote) if vote.is_file() else {"runs": [{"tag": "", "status": "COMPLETE"}]}
+    if not isinstance(ballot, dict) or not isinstance(ballot.get("runs"), list):
+        return ""
+    conflicts = []
+    for run in ballot["runs"]:
+        if not isinstance(run, dict) or run.get("status") != "COMPLETE":
+            continue
+        path = sentence_history.trace_path(ctx.clip_dir, run.get("tag") or "")
+        trace = sentence_history._json(path)
+        if not isinstance(trace, dict):
+            continue
+        _, draft = sentence_history._plan_and_draft(trace)
+        for did, word, selected in changed:
+            row = draft.get(did) or {}
+            before = text_overlap.key(row.get("final_text") or "")
+            if not before or row.get("drop") or row.get("reply_to"):
+                continue
+            for key, name in names.items():
+                if before != selected and selected.replace(text_overlap.key(word), key, 1) == before:
+                    conflicts.append({"id": did, "final_cues": numbers[did], "初稿": name, "当前": word,
+                                      "初稿理由": row.get("reason")})
+                    break
+    if not conflicts:
+        return ""
+    return ("\n\n## 主播自称的改稿疑点\n" + channel_facts.SELF_REFERENCE_NOTE
+            + "请按现有复审规则核对改稿依据，不要只看指代是否改变。初稿本身不算独立听音，未提供音频时不能声称复听。\n"
+            + json.dumps(conflicts, ensure_ascii=False))
+
+
 def for_review(ctx: Ctx, doubts: Sequence[Mapping[str, Any]], numbers: Mapping[str, list[int]],
                track: Sequence[Mapping[str, Any]]) -> str:
+    self_reference = _self_reference_review(ctx, doubts, numbers, track)
     selected = [d for d in doubts if spelling_doubts.is_explicit_homophone(d)]
     if not selected:
-        return ""
+        return self_reference
     terms = list(dict.fromkeys(t for d in selected for t in [
         *spelling_doubts.candidate_texts(d), *(t for c in d.get("vote_conflicts") or [] for t in c.get("candidates") or [])] if t))
     graph = graph_context.load(ctx).graph
@@ -88,5 +153,5 @@ def for_review(ctx: Ctx, doubts: Sequence[Mapping[str, Any]], numbers: Mapping[s
                          "summary": n.summary, "sources": _sources(n.sources)} for n in nodes],
             "知识图别名关系": [{"from": e.from_id, "to": e.to_id, "status": e.status, "note": e.note,
                             "sources": _sources(e.sources)} for e in edges], "附近弹幕和SC原文": records}
-    return ("\n\n## 同音写法疑点的文字证据\n这些候选同音，音频无法区分；按规范写法、念读原文和全片上下文定。"
+    return (self_reference + "\n\n## 同音写法疑点的文字证据\n这些候选同音，音频无法区分；按规范写法、念读原文和全片上下文定。"
             "候选图谱和附近记录只是线索，不自行认定指代或正在念读。\n" + json.dumps(body, ensure_ascii=False, indent=1))

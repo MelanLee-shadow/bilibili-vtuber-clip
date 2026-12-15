@@ -49,15 +49,83 @@ def load(task: Path) -> list[dict[str, Any]]:
     return rows if isinstance(rows, list) else []
 
 
+def _session_count(row: dict[str, Any]) -> int:
+    self_name = row.get("kind") == "自称"
+    names = _names(row["statement"]) if self_name else []
+    return len({w["recording_date"] for w in row.get("witnesses", []) if w.get("recording_date")
+                and (not self_name or (w.get("checked_self_quote") is True
+                                       and any(_names_in_quote(names, q) for q in w.get("quotes", ()))))})
+
+
 def lines(task: Path) -> list[str]:
     """The observed traits several sessions bear out, one line each, for a prompt."""
     least = int(rules("persona")["observed_min_sessions"])
     out = []
     for row in load(task):
-        sessions = {w.get("recording_date") for w in row.get("witnesses", [])}
-        if len(sessions) >= least:
-            out.append(f"- {row['statement']}（{len(sessions)} 场直播的切片里出现过，尚未审定）")
+        sessions = _session_count(row)
+        if sessions >= least:
+            out.append(f"- {row['statement']}（{sessions} 场直播的切片里出现过，尚未审定）")
     return out
+
+
+def filter_snapshot(task: Path, seen: str) -> str:
+    """Drop unchecked self-names from a resumed run without adding later observations to its snapshot."""
+    least = int(rules("persona")["observed_min_sessions"])
+    unchecked = tuple(f"- {row['statement']}（" for row in load(task)
+                      if row.get("kind") == "自称" and _session_count(row) < least)
+    if not unchecked:
+        return seen
+    return "\n".join(line for line in seen.splitlines() if not line.startswith(unchecked))
+
+
+def _self_quotes(ctx: Ctx) -> list[str]:
+    """A self-name needs a single host utterance, without a disputed reading or somebody else's quote."""
+    from . import chat_window, sentence_history, stage_package, subtitle_track
+
+    clip_dir = ctx.clip_dir
+    speaker = clip_dir / "speaker/speaker.srt"
+    track = subtitle_track.parse_blocks((speaker if speaker.is_file() else clip_dir / "subs/final.srt").read_text(encoding="utf-8"))
+    path = clip_dir / "subs/doubts.json"
+    doubts = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+    numbers = stage_package.doubt_numbers(ctx, doubts) if doubts and (clip_dir / "subs/final.srt").is_file() else {}
+    by_number = {n: d for d in doubts for n in numbers.get(d.get("id"), ())}
+    readouts = chat_window.read_aloud_records(clip_dir, track)
+    own = []
+    for n, cue in enumerate(track, 1):
+        if n in readouts or cue.get("speaker") not in (None, speaker_v8.HOST):
+            continue
+        d = by_number.get(n) or sentence_history.doubt_of(cue["text"], doubts)
+        if d.get("confidence") == "低" or d.get("state") == "UNRESOLVED" or d.get("read_aloud"):
+            continue
+        if any(isinstance(q, dict) and q.get("kind") == "person" and q.get("text") and q["text"] in subtitle_track.plain_text(cue["text"])
+               for q in d.get("noun_questions") or []):
+            continue
+        for part in channel_facts.outside_quotes(cue["text"]):
+            if text := text_overlap.letters(part):
+                own.append(text)
+    return own
+
+
+def _names(statement: str) -> list[str]:
+    # Older observations also used an explicit unquoted "她把自己叫作…" sentence.
+    legacy = re.fullmatch(r"她把自己叫[作做]([^\W_]+)[。.]?", statement)
+    if legacy:
+        return [legacy[1]]
+    return [name for name in re.findall(r"「([^」]+)」", statement) if text_overlap.letters(name)]
+
+
+def _names_in_quote(names: list[str], quote: str) -> bool:
+    return bool(names) and all(name in quote for name in names)
+
+
+def _matches(row: dict[str, Any], trait: dict[str, Any]) -> bool:
+    if (row.get("kind") == "自称") != (trait["kind"] == "自称"):
+        return False
+    if trait["kind"] == "自称":
+        # Similar wording alone must not turn two different names into witnesses for one another.
+        if _names(row["statement"]) != _names(trait["statement"]) or not _session_count(row):
+            return False
+    return _same(row["statement"], trait["statement"])
 
 
 def host_text(ctx: Ctx) -> tuple[str, str]:
@@ -79,7 +147,7 @@ def _kept(answer: object, own: str, known: str) -> list[dict[str, Any]]:
         quotes = [str(q).strip() for q in item["quotes"] if text_overlap.letters(q) and text_overlap.letters(q) in own]
         statement = item["statement"].strip()
         if statement and quotes and not any(_same(statement, line) for line in known.splitlines()):
-            rows.append({"statement": statement, "kind": str(item.get("kind") or ""), "quotes": quotes})
+            rows.append({"statement": statement, "kind": str(item.get("kind") or "").strip(), "quotes": quotes})
     return rows[:int(rules("persona")["observe_max"])]
 
 
@@ -90,11 +158,20 @@ def after_run(ctx: Ctx) -> str:
         return ""
     try:
         text, own = host_text(ctx)
-        known = "\n".join([channel_facts.spoken(), *(row["statement"] for row in load(task_of(ctx)))])
+        # A pending self-name must not prompt the next observer to corroborate its own earlier guess.
+        known = "\n".join([channel_facts.spoken(), *(row["statement"] for row in load(task_of(ctx)) if row.get("kind") != "自称")])
         record = _ask_cpa(ctx, CALL, _render("persona_observe.md", persona=known, lines=text,
                                              most=str(rules("persona")["observe_max"])), purpose=CALL,
                              json_object=True)
         found = _kept(_json_from_text(record["response_text"]), own, channel_facts.spoken()) if _cpa_ok(record) else None
+        if found and any(t["kind"] == "自称" for t in found):
+            sources = _self_quotes(ctx)
+            for trait in found:
+                if trait["kind"] == "自称":
+                    names = _names(trait["statement"])
+                    trait["quotes"] = [q for q in trait["quotes"] if _names_in_quote(names, q)
+                                       and any(text_overlap.letters(q) in s for s in sources)]
+            found = [t for t in found if t["quotes"]]
     except Exception as exc:  # noqa: BLE001 - an observation is never a reason to fail a clip that is done
         return f"人设观察：未完成（{type(exc).__name__}: {str(exc)[:120]}），下次运行再读"
     if found is None:
@@ -103,12 +180,13 @@ def after_run(ctx: Ctx) -> str:
     rows = load(task)
     witness = {"cid": ctx.state.data["clip"]["cid"], "recording_date": ctx.session.get("recording_date")}
     for trait in found:
-        row = next((r for r in rows if _same(r["statement"], trait["statement"])), None)
+        self_name = trait["kind"] == "自称"
+        row = next((r for r in rows if _matches(r, trait)), None)
         if row is None:
             row = {"statement": trait["statement"], "kind": trait["kind"], "witnesses": []}
             rows.append(row)
         if all(w.get("cid") != witness["cid"] for w in row["witnesses"]):
-            row["witnesses"].append({**witness, "quotes": trait["quotes"]})
+            row["witnesses"].append({**witness, "quotes": trait["quotes"], **({"checked_self_quote": True} if self_name else {})})
     for path, doc in ((task / FILE, rows), (mark, {"found": found, "model": record.get("model"), "effort": record.get("effort")})):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")

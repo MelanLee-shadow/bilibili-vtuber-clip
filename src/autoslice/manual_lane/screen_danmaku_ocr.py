@@ -1,19 +1,15 @@
-"""Upfront 1-call Vision + Local-OCR screen layout survey & danmaku extraction.
-
-Runs for ALL clips (both with native `.xml` danmaku and without):
-- Clips WITH native `.xml`: `ensure_screen_layout` runs `survey_screen_ocr.py --layout-only --known-chat ...`
-  once per clip to produce `subs/screen_layout.json`, never touching native `.xml` `danmaku/lines.json`.
-- Clips WITHOUT native events (including a header-only replay XML): `fallback_timeline` surveys the layout AND runs dense per-zone local RapidOCR
-  to populate `danmaku/lines.json` with `clock="screen", source="screen_ocr"` rows.
-"""
+"""Reuse the layout survey. OCR the chat on missing feeds, or supplement SC on imported replays."""
 from __future__ import annotations
 
 import json
 import shlex
 from collections.abc import Sequence
-from typing import Any
+from pathlib import Path
+from typing import Any, cast
 
+from ..text.chat_read_aloud_match import chat_end_s, normalize_chat_text
 from .adapters import LocalRemote, SshRemote, remote_python, root_script
+from .recorder_events import Danmaku
 from .runner import Ctx
 from .step_io import REMOTE_TOOLS, _local, _run_remote, put_pick_frame
 
@@ -27,7 +23,8 @@ def _run_survey(
     cut_len: float,
     *,
     layout_only: bool,
-    known_chat: Sequence[dict[str, Any]] | None = None,
+    known_chat: Sequence[Danmaku] | None = None,
+    known_layout: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]] | None]:
     rd = ctx.remote_dir
     remote_dir = f"{rd}/screen_ocr"
@@ -37,7 +34,7 @@ def _run_survey(
         for name in ("ocr_frames.py", REMOTE_SCRIPT):
             ctx.adapters.remote.put(REMOTE_TOOLS / name, f"{remote_dir}/{name}")
         extra_flags = " --layout-only" if layout_only else ""
-        if known_chat:
+        if known_chat and not known_layout:
             known_local = _local(ctx, "subs/_known_chat_for_layout.json")
             known_local.write_text(
                 json.dumps([{"t_s": r.get("t_s", 0), "text": r.get("text", "")} for r in known_chat[:250]], ensure_ascii=False),
@@ -46,6 +43,12 @@ def _run_survey(
             ctx.adapters.remote.put(known_local, f"{remote_dir}/known_chat.json")
             known_local.unlink(missing_ok=True)
             extra_flags += f" --known-chat {shlex.quote(remote_dir + '/known_chat.json')}"
+        if known_layout:
+            kl_local = _local(ctx, "subs/_known_layout_for_ocr.json")
+            kl_local.write_text(json.dumps({"zones": known_layout["zones"]}, ensure_ascii=False), encoding="utf-8")
+            ctx.adapters.remote.put(kl_local, f"{remote_dir}/known_layout.json")
+            kl_local.unlink(missing_ok=True)
+            extra_flags += f" --known-layout {shlex.quote(remote_dir + '/known_layout.json')}"
 
         cmd = remote_python(
             f"{shlex.quote(remote_dir + '/' + REMOTE_SCRIPT)} "
@@ -57,16 +60,25 @@ def _run_survey(
         )
         if isinstance(ctx.adapters.remote, (SshRemote, LocalRemote)):
             from .step3_materials import hybrid_vision_command
-            exec_block = root_script(hybrid_vision_command(cmd, rd), env=["cpa"], optional=True, owned=remote_dir, recursive=True)
+            exec_block = root_script(
+                cmd if known_layout else hybrid_vision_command(cmd, rd),
+                env=[] if known_layout else ["cpa"], optional=True, owned=remote_dir, recursive=True,
+            )
         else:
             exec_block = f"{cmd}\n"
         body = f"mkdir -p {shlex.quote(remote_dir + '/frames')}\n{exec_block}"
         res = _run_remote(ctx, script_name, body, timeout=600)
         if res.rc != 0:
             return None, None
-        layout_local = _local(ctx, LAYOUT_FILE)
+        layout_local = _local(ctx, "subs/_ocr_run.json" if known_layout else LAYOUT_FILE)
         ctx.adapters.remote.get(f"{remote_dir}/layout.json", layout_local)
         layout_doc = json.loads(layout_local.read_text(encoding="utf-8"))
+        if known_layout:
+            layout_local.unlink(missing_ok=True)
+        if not isinstance(layout_doc, dict) or layout_doc.get("available") is not True:
+            return None, None
+        if not layout_only and layout_doc.get("dense_available") is False:
+            return layout_doc, []
         rows: list[dict[str, Any]] = []
         if not layout_only:
             lines_local = _local(ctx, "subs/_screen_lines_raw.json")
@@ -76,67 +88,114 @@ def _run_survey(
     except (OSError, RuntimeError, ValueError, KeyError):
         return None, None
 
-    if not isinstance(layout_doc, dict) or layout_doc.get("available") is not True:
-        return None, None
-    return layout_doc, rows
+    return known_layout or layout_doc, rows
 
 
 def _can_survey(ctx: Ctx) -> bool:
     return isinstance(ctx.adapters.remote, (SshRemote, LocalRemote)) or (ctx.clip_dir / "cut/cut.mp4").is_file()
 
 
-def surveyed_rows(ctx, cut_len, rows, *, empty_session):
-    """A replay XML can contain just a room identifier. Survey once, retaining real native records."""
-    if empty_session and _can_survey(ctx):
-        return fallback_timeline(ctx, cut_len) or []
-    ensure_screen_layout(ctx, cut_len, known_chat=rows)
-    return rows
+def surveyed_rows(ctx: Ctx, cut_len: float, rows: list[Danmaku], *, empty_session: bool) -> list[Danmaku]:
+    """Survey layout and on-screen paid messages; retain native ordinary chat when XML events exist."""
+    if not _can_survey(ctx):
+        return rows
+    if empty_session:
+        return cast("list[Danmaku]", fallback_timeline(ctx, cut_len) or [])
+    # The importer only serialises ordinary replay comments. A recorder XML has its own event stream.
+    xml_path = ctx.clip_dir / "danmaku/recording.xml"
+    replay = False
+    if xml_path.is_file():
+        with xml_path.open("rb") as xml:
+            replay = b"<source>official-replay:" in xml.read(4096)
+    if not replay:
+        ensure_screen_layout(ctx, cut_len, known_chat=rows)
+        return rows
+    screen_rows = fallback_timeline(ctx, cut_len, known_chat=rows)
+    if not screen_rows:
+        return rows
+    paid = [row for row in rows if row.get("type") == "sc"]
+    merged = list(rows)
+    for row in screen_rows:
+        if row.get("type") != "sc" or not (key := normalize_chat_text(row.get("text", ""))):
+            continue
+        if any(
+            row["t_s"] - 15 <= native["t_s"] <= chat_end_s(row) + 2
+            and normalize_chat_text(native["text"]) == key
+            and (not native.get("sender") or not row.get("sender") or native["sender"] == row["sender"])
+            for native in paid
+        ):
+            continue
+        merged.append(cast(Danmaku, row))
+    return merged
+
+
+def _read_existing_layout(clip_dir: Path) -> dict[str, Any] | None:
+    layout_path = clip_dir / LAYOUT_FILE
+    if not layout_path.is_file():
+        return None
+    try:
+        doc = json.loads(layout_path.read_text(encoding="utf-8"))
+        if isinstance(doc, dict) and doc.get("available") is True:
+            return doc
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def ensure_screen_layout(
     ctx: Ctx,
     cut_len: float,
     *,
-    known_chat: Sequence[dict[str, Any]] | None = None,
+    known_chat: Sequence[Danmaku] | None = None,
 ) -> dict[str, Any] | None:
-    layout_path = ctx.clip_dir / LAYOUT_FILE
-    if layout_path.is_file():
-        try:
-            doc = json.loads(layout_path.read_text(encoding="utf-8"))
-            if isinstance(doc, dict) and doc.get("available") is True:
-                return doc
-        except (OSError, ValueError):
-            pass
+    existing = _read_existing_layout(ctx.clip_dir)
+    if existing is not None:
+        return existing
     if not _can_survey(ctx):
         return None
     doc, _ = _run_survey(ctx, cut_len, layout_only=True, known_chat=known_chat)
     return doc
 
 
-def load_zones(clip_dir) -> dict[str, Any] | None:
-    path = clip_dir / LAYOUT_FILE
-    if not path.is_file():
-        return None
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    zones = doc.get("zones") if isinstance(doc, dict) and doc.get("available") is True else None
+def load_zones(clip_dir: Path) -> dict[str, Any] | None:
+    doc = _read_existing_layout(clip_dir)
+    zones = doc.get("zones") if isinstance(doc, dict) else None
     return zones if isinstance(zones, dict) else None
 
 
-def fallback_timeline(ctx: Ctx, cut_len: float) -> list[dict[str, Any]] | None:
+def fallback_timeline(
+    ctx: Ctx,
+    cut_len: float,
+    *,
+    known_chat: Sequence[Danmaku] | None = None,
+) -> list[dict[str, Any]] | None:
     cache_path = ctx.clip_dir / CACHE_FILE
     if cache_path.is_file():
         try:
             cached = json.loads(cache_path.read_text(encoding="utf-8"))
             if isinstance(cached, dict) and cached.get("available") is True and isinstance(cached.get("rows"), list):
+                if not (ctx.clip_dir / LAYOUT_FILE).is_file() and isinstance(cached.get("layout"), dict):
+                    _local(ctx, LAYOUT_FILE).write_text(
+                        json.dumps(cached["layout"], ensure_ascii=False, indent=1) + "\n",
+                        encoding="utf-8",
+                    )
                 return cached["rows"]
         except (OSError, ValueError):
             pass
-    layout_doc, rows = _run_survey(ctx, cut_len, layout_only=False)
+    existing_layout = _read_existing_layout(ctx.clip_dir)
+    if existing_layout and not isinstance(existing_layout.get("zones"), dict):
+        existing_layout = None
+    layout_doc, rows = _run_survey(
+        ctx,
+        cut_len,
+        layout_only=False,
+        known_chat=known_chat,
+        known_layout=existing_layout,
+    )
     if layout_doc is None or not isinstance(rows, list):
         return None
+    if layout_doc.get("dense_available") is False:
+        return rows  # Keep the layout, but retry unavailable OCR rather than caching a false negative.
     _local(ctx, CACHE_FILE).write_text(
         json.dumps({"available": True, "layout": layout_doc, "rows": rows}, ensure_ascii=False, indent=1) + "\n",
         encoding="utf-8",

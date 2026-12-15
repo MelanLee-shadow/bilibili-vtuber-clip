@@ -16,4 +16,4 @@ AUTOSLICE_PROFILE=<id> .venv/bin/python -m src.autoslice.manual_lane.mishearing
 AUTOSLICE_PROFILE=<id> .venv/bin/python scripts/build_knowledge_graph.py project
 ```
 
-- **近音门禁（`name_consistency.py`、`name_sound.py`）**：把识别稿中的词统一替换为词表专名时，代码会核对免费识别器在该处是否确实听到了声学相近的读音（或片内弹幕/画面已出现该词面），防止把主播原本说的普通日常词误改成专名。未确认的生词保持原字面，绝不打码遮蔽。
+- **近音门禁（`name_consistency.py`、`name_sound.py`）**：把识别稿中的词统一替换为词表专名时，代码会核对公开语音识别底稿在该处是否确实有声学相近的读音（或片内弹幕/画面已出现该词面），防止把主播原本说的普通日常词误改成专名。未确认的生词保持原字面，绝不打码遮蔽。

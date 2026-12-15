@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import shutil
+from copy import deepcopy
 from dataclasses import replace
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -15,15 +18,15 @@ from test_title_approved import _answer, _asset, _cand, _record, _run as _run_ti
 from src.autoslice import title_editorial_method
 from src.autoslice.manual_lane import cli, stage_package, step6_title, title_acceptance, title_authority, title_history
 from src.autoslice.manual_lane import stage_impl as si
-from src.autoslice.manual_lane.adapters import RemoteResult
+from src.autoslice.manual_lane.adapters import Adapters, RemoteResult
 from src.autoslice.manual_lane.input_guard import InputUnreadable
 from src.autoslice.manual_lane.runner import StepOutcome, run_clip
 from src.autoslice.manual_lane.stages import STEPS
 from src.autoslice.manual_lane.state import ClipState, clip_run_lock
 
 
-def test_r5_retitle_refuses_when_superseded_during_judgment(tmp_path, monkeypatch):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_r5_retitle_refuses_when_superseded_during_judgment(tmp_path, monkeypatch, ready):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     title = ctx.clip_dir / "title/title.txt"
     receipt = ctx.clip_dir / title_acceptance.RECEIPT
     old_title, old_receipt = title.read_bytes(), receipt.read_bytes()
@@ -46,8 +49,8 @@ def test_r5_retitle_refuses_when_superseded_during_judgment(tmp_path, monkeypatc
     assert (title.read_bytes(), receipt.read_bytes()) == (old_title, old_receipt)
 
 
-def test_r5_retitle_checks_fresh_state_after_the_judges_pass(tmp_path, monkeypatch):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_r5_retitle_checks_fresh_state_after_the_judges_pass(tmp_path, monkeypatch, ready):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     title = ctx.clip_dir / "title/title.txt"
     receipt = ctx.clip_dir / title_acceptance.RECEIPT
     before = title.read_bytes(), receipt.read_bytes()
@@ -70,8 +73,8 @@ def test_r5_retitle_checks_fresh_state_after_the_judges_pass(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize("by", ["step6", "review", "reviewer", "online", "online_kept"])
-def test_r5_owner_verdict_overrides_receipt_provenance_for_frame(tmp_path, monkeypatch, by):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_r5_owner_verdict_overrides_receipt_provenance_for_frame(tmp_path, monkeypatch, ready, by):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     body = "李豆沙说“今天不下播了”"
     _asset(tmp_path, monkeypatch, approved_title_body=body)
     title = "【李豆沙】" + body
@@ -82,16 +85,16 @@ def test_r5_owner_verdict_overrides_receipt_provenance_for_frame(tmp_path, monke
     assert title_acceptance.accepted(ctx.clip_dir)["by"] == by
 
 
-def test_r5_a_different_owner_verdict_does_not_exempt_the_frame(tmp_path, monkeypatch):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_r5_a_different_owner_verdict_does_not_exempt_the_frame(tmp_path, monkeypatch, ready):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     _asset(tmp_path, monkeypatch, approved_title_body="她半分钟后真的破防了")
     _put_title_receipt(ctx, "【李豆沙】李豆沙“今天不下播了”", "step6")
     result = step6_title.title_current(ctx, [], frame_only=True)
     assert isinstance(result, StepOutcome) and result.reason == title_acceptance.NOT_ACCEPTED
 
 
-def test_r5_owner_frame_does_not_bypass_a_stale_receipts_cover_check(tmp_path, monkeypatch):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_r5_owner_frame_does_not_bypass_a_stale_receipts_cover_check(tmp_path, monkeypatch, ready):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     body = "李豆沙“今天不下播了”"
     _asset(tmp_path, monkeypatch, approved_title_body=body)
     _put_title_receipt(ctx, "【李豆沙】" + body, "online")
@@ -106,21 +109,21 @@ def test_r5_owner_frame_does_not_bypass_a_stale_receipts_cover_check(tmp_path, m
 
 @pytest.mark.parametrize("by", ["step6", "owner", "online"])
 @pytest.mark.parametrize("error", [title_editorial_method.AuthorityError, OSError])
-def test_r5_unreadable_owner_verdict_stops_the_frame_recheck(tmp_path, monkeypatch, by, error):
+def test_r5_unreadable_owner_verdict_stops_the_frame_recheck(tmp_path, monkeypatch, ready, by, error):
     """the frame recheck went on by the receipt's `by` alone when the owner's verdicts could not be read."""
     from src.autoslice.manual_lane import title_verdicts
 
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     _put_title_receipt(ctx, "【李豆沙】李豆沙“今天不下播了”", by)
     monkeypatch.setattr(title_verdicts, "load_verdicts", lambda: (_ for _ in ()).throw(error("verdict unreadable")))
     with pytest.raises(InputUnreadable, match="频道主裁定.*verdict unreadable"):
         step6_title.title_current(ctx, [], frame_only=True)
 
 
-def test_r5_invalid_encoding_in_owner_verdict_stops_the_frame_recheck(tmp_path, monkeypatch):
+def test_r5_invalid_encoding_in_owner_verdict_stops_the_frame_recheck(tmp_path, monkeypatch, ready):
     from src.autoslice.manual_lane import title_verdicts
 
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     _put_title_receipt(ctx, "【李豆沙】李豆沙“今天不下播了”", "step6")
     bad = tmp_path / "invalid-verdict.json"
     bad.write_bytes(b"\xff")
@@ -129,10 +132,10 @@ def test_r5_invalid_encoding_in_owner_verdict_stops_the_frame_recheck(tmp_path, 
         step6_title.title_current(ctx, [], frame_only=True)
 
 
-def test_r5_lock_busy_revision_run_still_checks_frame_on_resume(tmp_path, monkeypatch):
+def test_r5_lock_busy_revision_run_still_checks_frame_on_resume(tmp_path, monkeypatch, ready):
     from src.autoslice.manual_lane import step10_check, step10_run
 
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     _put_title_receipt(ctx, "【李豆沙】李豆沙“今天不下播了”", "step6")
     upload = step10_run._Run(ctx, ctx.clip_dir / "pkg")
     upload.state.update(done=["plan"], commands=[{"command": "run#1", "rc": 4}])
@@ -143,13 +146,13 @@ def test_r5_lock_busy_revision_run_still_checks_frame_on_resume(tmp_path, monkey
 
 
 @pytest.mark.parametrize("mismatch", ["both", "package"])      # what goes out is the sealed package's title
-def test_r5_upload_rejects_receipt_for_a_different_sealed_title(tmp_path, monkeypatch, mismatch):
+def test_r5_upload_rejects_receipt_for_a_different_sealed_title(tmp_path, monkeypatch, ready, mismatch):
     from dataclasses import asdict
     from types import SimpleNamespace
 
     from src.autoslice.manual_lane import step10_check, step10_route, step10_run
 
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     old = "【李豆沙】李豆沙“今天不下播了”"
     current = "【李豆沙】她半分钟后真的破防了"
     _put_title_receipt(ctx, current, "step6")
@@ -204,11 +207,11 @@ def test_r5_name_collision_stays_a_frame_and_noun_suffixes_do_not():
 
 
 @pytest.mark.parametrize("error", [title_editorial_method.AuthorityError, OSError])
-def test_r5_review_stops_on_an_unreadable_verdict_instead_of_replacing_the_title(tmp_path, monkeypatch, error):
+def test_r5_review_stops_on_an_unreadable_verdict_instead_of_replacing_the_title(tmp_path, monkeypatch, ready, error):
     """the review's title replaced one the owner may have picked when his verdicts could not be read."""
     from src.autoslice.manual_lane import title_verdicts
 
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     before = (ctx.clip_dir / "title/title.txt").read_bytes()
     monkeypatch.setattr(title_verdicts, "load_verdicts", lambda: (_ for _ in ()).throw(error("verdict unreadable")))
     with pytest.raises(InputUnreadable, match="verdict unreadable"):
@@ -365,6 +368,48 @@ def _ready(tmp_path, monkeypatch, *, cpa=None):
                            "review": [_review(verdict="PASS"), _review(verdict="PASS")]})
     ctx, remote, report = _run(tmp_path, monkeypatch, cpa)
     assert report.stopped_at is None
+    return _bind_ready(ctx, remote, cpa, monkeypatch)
+
+
+@pytest.fixture(scope="module")
+def ready(tmp_path_factory):
+    """Build the default clip once, lazily under the lane's per-test offline fixtures.
+    Custom judges and other test modules still use the independent _ready run."""
+    root = tmp_path_factory.mktemp("retitle")
+
+    @cache
+    def template():
+        with pytest.MonkeyPatch.context() as patch:
+            ctx, remote, cpa = _ready(root, patch)
+            return ctx, remote, cpa, stage_package._fmr, stage_package.description_text
+
+    def restore(tmp_path, monkeypatch):
+        original, host, judge, fmr, description = template()
+        pin_fake_host(monkeypatch)
+        monkeypatch.setattr(stage_package, "_fmr", fmr)
+        monkeypatch.setattr(stage_package, "description_text", description)
+
+        # The state, cover route and package manifest contain absolute product paths.
+        shutil.copytree(root, tmp_path, dirs_exist_ok=True)
+        for rel in ("state/clip.json", "clips/clip/title/candidates.json", "clips/clip/pkg/clip.member.json"):
+            path = tmp_path / rel
+            path.write_bytes(path.read_bytes().replace(bytes(root), bytes(tmp_path)))
+        state = ClipState.load(tmp_path / "state/clip.json")
+
+        # Fresh locks, thread-local storage, logs and answer queues for each test.
+        remote = FakeRemote(on_script=host.on_script)
+        remote.files = host.files.copy()
+        remote.scripts = host.scripts.copy()
+        cpa = ScriptedCpa(deepcopy(judge.answers))
+        cpa._rows = judge._rows.copy()
+        adapters = Adapters(remote=remote, cpa=cpa, danmaku=deepcopy(original.adapters.danmaku))
+        ctx = replace(original, clip_dir=tmp_path / "clips/clip", state=state, session=state.data["session"], adapters=adapters)
+        return _bind_ready(ctx, remote, cpa, monkeypatch)
+
+    return restore
+
+
+def _bind_ready(ctx, remote, cpa, monkeypatch):
     monkeypatch.setattr(cli, "_ctx", lambda task, cid, **kwargs: replace(
         ctx, state=ClipState.load(task / "state" / f"{cid}.json")))
     monkeypatch.setattr(title_history, "published_status", lambda ctx, cid: False)
@@ -405,8 +450,8 @@ def _assert_refusal_unchanged(task, before, *, outcome="拒绝"):
     assert extra <= allowed
 
 
-def test_reviewer_title_passes_both_judges_then_rebuilds_and_reviews_again(tmp_path, monkeypatch):
-    ctx, remote, cpa = _ready(tmp_path, monkeypatch)
+def test_reviewer_title_passes_both_judges_then_rebuilds_and_reviews_again(tmp_path, monkeypatch, ready):
+    ctx, remote, cpa = ready(tmp_path, monkeypatch)
     previous = title_acceptance.accepted(ctx.clip_dir)
     title_acceptance.write(ctx.clip_dir, previous["title"], "step6", previous["judge"],
                            cover_lines=previous.get("cover_lines"), retitle_evidence="换个新标题", pair=pair_pass(previous["title"], previous.get("cover_lines") or ()))
@@ -437,8 +482,8 @@ def test_reviewer_title_passes_both_judges_then_rebuilds_and_reviews_again(tmp_p
     assert refreshed["by"] == "reviewer" and refreshed["reviewer"] == "审核甲" and refreshed["review_reason"] == "更清楚"
 
 
-def test_reviewer_title_supplies_the_imported_covers_actual_lines(tmp_path, monkeypatch):
-    ctx, _remote, cpa = _ready(tmp_path, monkeypatch)
+def test_reviewer_title_supplies_the_imported_covers_actual_lines(tmp_path, monkeypatch, ready):
+    ctx, _remote, cpa = ready(tmp_path, monkeypatch)
     state = ClipState.load(ctx.state.path)
     state.data["imported_cover"] = {"lines": ["导入的第一行", "导入的第二行"]}
     state.save()
@@ -454,8 +499,8 @@ def test_reviewer_title_supplies_the_imported_covers_actual_lines(tmp_path, monk
 
 
 @pytest.mark.parametrize("passes", [True, False])
-def test_reviewer_judge_keeps_call_records_in_the_clips_ordinary_directory(tmp_path, monkeypatch, passes):
-    ctx, remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_reviewer_judge_keeps_call_records_in_the_clips_ordinary_directory(tmp_path, monkeypatch, ready, passes):
+    ctx, remote, _cpa = ready(tmp_path, monkeypatch)
 
     class RemoteWritingCpa(FakeCpa):
         def ask(self, **kwargs):
@@ -474,8 +519,8 @@ def test_reviewer_judge_keeps_call_records_in_the_clips_ordinary_directory(tmp_p
     assert not any(name.startswith("retitle-clean-") for name, _ in remote.scripts)
 
 
-def test_retitle_same_local_and_remote_directory_never_cleans_it(tmp_path, monkeypatch):
-    ctx, remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_retitle_same_local_and_remote_directory_never_cleans_it(tmp_path, monkeypatch, ready):
+    ctx, remote, _cpa = ready(tmp_path, monkeypatch)
     original_script = remote.on_script
     remote.on_script = lambda name, body, adapter: (RemoteResult(1, "", "cleanup refused")
         if name.startswith("retitle-clean-") else original_script(name, body, adapter))
@@ -490,8 +535,8 @@ def test_retitle_same_local_and_remote_directory_never_cleans_it(tmp_path, monke
 
 
 @pytest.mark.parametrize("reason_kind", ["frame", "banned", "publish", "fact", "writing", "cover"])
-def test_reviewer_refusal_leaves_original_files_unchanged(tmp_path, monkeypatch, capsys, reason_kind):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_reviewer_refusal_leaves_original_files_unchanged(tmp_path, monkeypatch, ready, capsys, reason_kind):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     if reason_kind in {"fact", "writing", "cover"}:
         from fakes import cover_fail
         cpa = FakeCpa([], judge=[judge_fail("事实不符")] if reason_kind == "fact" else
@@ -510,9 +555,9 @@ def test_reviewer_refusal_leaves_original_files_unchanged(tmp_path, monkeypatch,
     _assert_refusal_unchanged(tmp_path, before)
 
 
-def test_refused_retitle_can_refresh_the_history_readers_working_files(tmp_path, monkeypatch):
+def test_refused_retitle_can_refresh_the_history_readers_working_files(tmp_path, monkeypatch, ready):
     published_status = title_history.published_status
-    ctx, remote, _cpa = _ready(tmp_path, monkeypatch)
+    ctx, remote, _cpa = ready(tmp_path, monkeypatch)
     monkeypatch.setattr(title_history, "published_status", published_status)
     monkeypatch.setattr(title_history, "serve", lambda _request: (_ for _ in ()).throw(PermissionError("test")))
     original_script = remote.on_script
@@ -533,8 +578,8 @@ def test_refused_retitle_can_refresh_the_history_readers_working_files(tmp_path,
 
 
 @pytest.mark.parametrize("title,by,reason", [("", "审核甲", "理由"), ("标题", "", "理由"), ("标题", "审核甲", "")])
-def test_retitle_argument_errors_are_not_attempts(tmp_path, monkeypatch, title, by, reason):
-    _ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_retitle_argument_errors_are_not_attempts(tmp_path, monkeypatch, ready, title, by, reason):
+    _ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     before = _snapshot(tmp_path)
     assert _retitle(tmp_path, title, by, reason) == 2
     assert _snapshot(tmp_path) == before
@@ -542,8 +587,8 @@ def test_retitle_argument_errors_are_not_attempts(tmp_path, monkeypatch, title, 
 
 @pytest.mark.parametrize("protection", ["verdict", "owner_receipt", "published_registry", "published_state",
                                         "published_upload", "published_file", "superseded", "lock"])
-def test_reviewer_refuses_owner_published_or_busy_clip(tmp_path, monkeypatch, capsys, protection):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_reviewer_refuses_owner_published_or_busy_clip(tmp_path, monkeypatch, ready, capsys, protection):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     if protection == "verdict":
         _asset(tmp_path, monkeypatch)
     elif protection == "owner_receipt":
@@ -737,8 +782,8 @@ def test_old_automatic_receipt_with_frame_stops_at_title_current(tmp_path, monke
     assert result.reason == title_acceptance.NOT_ACCEPTED and step6_title.NAME_QUOTE_REASON in result.note
 
 
-def test_retitle_receipt_write_failure_does_not_change_existing_products(tmp_path, monkeypatch):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_retitle_receipt_write_failure_does_not_change_existing_products(tmp_path, monkeypatch, ready):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     before_title = (ctx.clip_dir / "title/title.txt").read_bytes()
     before_receipt = (ctx.clip_dir / title_acceptance.RECEIPT).read_bytes()
     before_state = json.loads(ctx.state.path.read_text(encoding="utf-8"))
@@ -757,10 +802,10 @@ def test_retitle_receipt_write_failure_does_not_change_existing_products(tmp_pat
     assert after["steps"] == before_state["steps"] and after.get("review") == before_state.get("review")
 
 
-def test_retitle_refuses_failed_imported_cover_judge(tmp_path, monkeypatch, capsys):
+def test_retitle_refuses_failed_imported_cover_judge(tmp_path, monkeypatch, ready, capsys):
     from fakes import cover_fail
 
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     state = ClipState.load(ctx.state.path)
     state.data["imported_cover"] = {"lines": ["导入的第一行", "导入的第二行"]}
     state.save()
@@ -773,8 +818,8 @@ def test_retitle_refuses_failed_imported_cover_judge(tmp_path, monkeypatch, caps
     assert (ctx.clip_dir / "title/title.txt").read_bytes() == old
 
 
-def test_review_proposal_cannot_replace_reviewer_title_and_is_an_objection(tmp_path, monkeypatch):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_review_proposal_cannot_replace_reviewer_title_and_is_an_objection(tmp_path, monkeypatch, ready):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     assert _retitle(tmp_path) == 0
     state = ClipState.load(ctx.state.path)
     ctx = replace(ctx, state=state)
@@ -805,8 +850,8 @@ def test_frame_requires_a_speech_verb_for_nonadjacent_quotes():
 
 
 @pytest.mark.parametrize("missing", ["stopped", "cover_file", "blank_lines"])
-def test_retitle_requires_finished_step6_and_nonblank_cover(tmp_path, monkeypatch, capsys, missing):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_retitle_requires_finished_step6_and_nonblank_cover(tmp_path, monkeypatch, ready, capsys, missing):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     if missing == "stopped":
         state = ClipState.load(ctx.state.path)
         state.data["steps"]["title_cover"]["status"] = "STOPPED"
@@ -825,8 +870,8 @@ def test_retitle_requires_finished_step6_and_nonblank_cover(tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("passed", [True, False])
-def test_retitle_records_judge_calls_and_process_for_success_and_refusal(tmp_path, monkeypatch, passed):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_retitle_records_judge_calls_and_process_for_success_and_refusal(tmp_path, monkeypatch, ready, passed):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     if not passed:
         cpa = FakeCpa([], quality=[quality_fail("写法不符")])
         monkeypatch.setattr(cli, "_ctx", lambda task, cid, **kwargs: replace(
@@ -841,10 +886,10 @@ def test_retitle_records_judge_calls_and_process_for_success_and_refusal(tmp_pat
 
 
 @pytest.mark.parametrize("phase", ["receipt_rename", "title_rename", "forget_review", "audit"])
-def test_retitle_commit_failures_report_the_actual_partial_state(tmp_path, monkeypatch, phase):
+def test_retitle_commit_failures_report_the_actual_partial_state(tmp_path, monkeypatch, ready, phase):
     import os
 
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     wide = ctx.clip_dir / "listen/wide-held"
     wide.mkdir(parents=True, exist_ok=True)
     (wide / "old.json").write_text("old listening", encoding="utf-8")
@@ -904,8 +949,8 @@ def test_retitle_commit_failures_report_the_actual_partial_state(tmp_path, monke
 
 @pytest.mark.parametrize("restart", ["run", "retitle"])
 @pytest.mark.parametrize("has_metadata", [False, True])
-def test_ordinary_entries_leave_old_retitle_directories_untouched(tmp_path, monkeypatch, restart, has_metadata):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_ordinary_entries_leave_old_retitle_directories_untouched(tmp_path, monkeypatch, ready, restart, has_metadata):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     legacy = ctx.clip_dir / (".retitle-" + "a" * 32)
     legacy.mkdir()
     (legacy / "keep.txt").write_text("do not touch", encoding="utf-8")
@@ -936,10 +981,10 @@ def test_reviewer_title_that_fails_on_step6_rerun_uses_the_next_candidate(tmp_pa
     assert title_acceptance.accepted(ctx.clip_dir)["by"] == "step6"
 
 
-def test_current_skill_receipt_still_fails_frame_before_package_and_upload(tmp_path, monkeypatch):
+def test_current_skill_receipt_still_fails_frame_before_package_and_upload(tmp_path, monkeypatch, ready):
     from src.autoslice.manual_lane import step10_check, step10_run
 
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     title = "【李豆沙】李豆沙“句子1真的结束了”"
     (ctx.clip_dir / "title/title.txt").write_text(title + "\n", encoding="utf-8")
     title_acceptance.write(ctx.clip_dir, title, "step6", ACCEPTED_JUDGE)
@@ -955,12 +1000,12 @@ def test_current_skill_receipt_still_fails_frame_before_package_and_upload(tmp_p
 
 
 @pytest.mark.parametrize("by", ["step6", "review", "reviewer", "owner", "online", "online_kept"])
-def test_resumed_plan_checks_frame_before_upload_without_rejudging(tmp_path, monkeypatch, by):
+def test_resumed_plan_checks_frame_before_upload_without_rejudging(tmp_path, monkeypatch, ready, by):
     from dataclasses import asdict
 
     from src.autoslice.manual_lane import step10_check, step10_route, step10_run
 
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     title = "【李豆沙】李豆沙“句子1真的结束了”"
     (ctx.clip_dir / "title/title.txt").write_text(title + "\n", encoding="utf-8")
     title_acceptance.write(ctx.clip_dir, title, by, None if by == "owner" else ACCEPTED_JUDGE,
@@ -1008,10 +1053,10 @@ def test_resumed_plan_checks_frame_before_upload_without_rejudging(tmp_path, mon
 
 
 @pytest.mark.parametrize("started", ["first_upload", "revision_poll", "revision_done"])
-def test_started_upload_is_not_interrupted_by_frame_recheck(tmp_path, monkeypatch, started):
+def test_started_upload_is_not_interrupted_by_frame_recheck(tmp_path, monkeypatch, ready, started):
     from src.autoslice.manual_lane import step10_run
 
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     upload = step10_run._Run(ctx, ctx.clip_dir / "pkg")
     upload.state["done"] = ["plan"]
     if started == "first_upload":
@@ -1039,8 +1084,8 @@ def test_review_rerun_records_reviewer_title_objection_in_review_md(tmp_path, mo
     assert "审稿人定题" in text and "半分钟后她破防了" in text and "保留审稿人写法" in text
 
 
-def test_successful_retitle_leaves_old_cleanup_directories_untouched(tmp_path, monkeypatch):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_successful_retitle_leaves_old_cleanup_directories_untouched(tmp_path, monkeypatch, ready):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     legacy = ctx.clip_dir / (".retitle-done-" + "b" * 32)
     legacy.mkdir()
     (legacy / "keep.txt").write_text("do not touch", encoding="utf-8")
@@ -1091,8 +1136,8 @@ def test_fresh_title_explicitly_releases_reviewer_decision(tmp_path, monkeypatch
     assert receipt["title"] != old and receipt["by"] == "step6"
 
 
-def test_interrupted_rewind_keeps_concurrent_lock_refusal_in_process(tmp_path, monkeypatch):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_interrupted_rewind_keeps_concurrent_lock_refusal_in_process(tmp_path, monkeypatch, ready):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     original = stage_package.forget_review
 
     def refuse_while_committing(*args):
@@ -1109,10 +1154,10 @@ def test_interrupted_rewind_keeps_concurrent_lock_refusal_in_process(tmp_path, m
 
 
 @pytest.mark.parametrize("passed", [True, False])
-def test_retitle_uses_the_clips_original_judge_and_remote(tmp_path, monkeypatch, passed):
+def test_retitle_uses_the_clips_original_judge_and_remote(tmp_path, monkeypatch, ready, passed):
     from src.autoslice.manual_lane.adapters import LocalRemote, SshCpaJudge
 
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     remote = LocalRemote(scripts_dir=ctx.remote_dir + "/steps")
     fake = FakeCpa([], quality=[] if passed else [quality_fail("写法不符")])
     observed = []
@@ -1146,10 +1191,10 @@ def test_remote_judge_uses_the_ordinary_journal_without_a_retitle_lease(tmp_path
     assert ".retitle-" not in scripts[0] and "flock -s 9" not in scripts[0]
 
 
-def test_retitle_usage_and_fallback_are_visible_in_status_and_process(tmp_path, monkeypatch, capsys):
+def test_retitle_usage_and_fallback_are_visible_in_status_and_process(tmp_path, monkeypatch, ready, capsys):
     from src.autoslice.manual_lane import step_io
 
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
 
     class FallbackCpa(FakeCpa):
         def ask(self, **kwargs):
@@ -1178,8 +1223,8 @@ def test_retitle_usage_and_fallback_are_visible_in_status_and_process(tmp_path, 
 
 
 @pytest.mark.parametrize("passes", [True, False])
-def test_retitle_preserves_supersede_saved_after_initial_load(tmp_path, monkeypatch, passes):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_retitle_preserves_supersede_saved_after_initial_load(tmp_path, monkeypatch, ready, passes):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
 
     def supersede_during_judgment(_ctx, _cid):
         current = ClipState.load(ctx.state.path)
@@ -1198,13 +1243,13 @@ def test_retitle_preserves_supersede_saved_after_initial_load(tmp_path, monkeypa
     assert current.data["retitle_attempts"][-1]["outcome"].startswith("拒绝")
 
 
-def test_retitle_interrupted_after_receipt_stops_step8_and_can_be_retried(tmp_path, monkeypatch):
+def test_retitle_interrupted_after_receipt_stops_step8_and_can_be_retried(tmp_path, monkeypatch, ready):
     import os
 
     class Interrupted(BaseException):
         pass
 
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     old_title = (ctx.clip_dir / "title/title.txt").read_text(encoding="utf-8")
     receipt = ctx.clip_dir / title_acceptance.RECEIPT
     original = os.replace
@@ -1229,13 +1274,13 @@ def test_retitle_interrupted_after_receipt_stops_step8_and_can_be_retried(tmp_pa
     assert (ctx.clip_dir / "title/title.txt").read_text(encoding="utf-8").strip() == "【李豆沙】她半分钟后真的破防了"
 
 
-def test_retitle_interrupted_after_title_can_retry_and_finish_the_rewind(tmp_path, monkeypatch):
+def test_retitle_interrupted_after_title_can_retry_and_finish_the_rewind(tmp_path, monkeypatch, ready):
     import os
 
     class Interrupted(BaseException):
         pass
 
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     title_path = ctx.clip_dir / "title/title.txt"
     original = os.replace
 
@@ -1256,8 +1301,8 @@ def test_retitle_interrupted_after_title_can_retry_and_finish_the_rewind(tmp_pat
 
 
 @pytest.mark.parametrize("by,reason", [("审核乙", "更清楚"), ("审核甲", "另一个理由")])
-def test_identical_title_does_not_transfer_reviewer_authority(tmp_path, monkeypatch, by, reason):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_identical_title_does_not_transfer_reviewer_authority(tmp_path, monkeypatch, ready, by, reason):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     assert _retitle(tmp_path) == 0
     receipt = (ctx.clip_dir / title_acceptance.RECEIPT).read_bytes()
     assert _retitle(tmp_path, by=by, reason=reason) == 2
@@ -1275,8 +1320,8 @@ def test_speech_suffix_does_not_mistake_book_titles_for_attribution():
 
 
 @pytest.mark.parametrize("proposal", ["她半分钟后真的破防了", "【李豆沙】她半分钟后真的破防了"])
-def test_review_repeating_reviewer_title_does_not_record_an_objection(tmp_path, monkeypatch, proposal):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_review_repeating_reviewer_title_does_not_record_an_objection(tmp_path, monkeypatch, ready, proposal):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     assert _retitle(tmp_path) == 0
     state = ClipState.load(ctx.state.path)
     applied = stage_package.apply_fixes(replace(ctx, state=state), json.loads(_review({"title": proposal})))
@@ -1285,8 +1330,8 @@ def test_review_repeating_reviewer_title_does_not_record_an_objection(tmp_path, 
     assert not any("named reviewer" in line for line in applied["skipped"])
 
 
-def test_review_with_a_different_prefix_remains_an_objection(tmp_path, monkeypatch):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_review_with_a_different_prefix_remains_an_objection(tmp_path, monkeypatch, ready):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     assert _retitle(tmp_path) == 0
     state = ClipState.load(ctx.state.path)
     proposal = "【李豆沙×礼墨Sumi】她半分钟后真的破防了"
@@ -1294,8 +1339,8 @@ def test_review_with_a_different_prefix_remains_an_objection(tmp_path, monkeypat
     assert any(d["kind"] == "title" and d["proposed"] == proposal for d in state.data["dissent"])
 
 
-def test_retitle_first_judge_failure_records_all_calls_in_state_and_process(tmp_path, monkeypatch):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_retitle_first_judge_failure_records_all_calls_in_state_and_process(tmp_path, monkeypatch, ready):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
 
     class FirstCallFails(FakeCpa):
         def ask(self, **kwargs):
@@ -1328,8 +1373,8 @@ def test_r6_frame_names_come_from_the_subtitles_speakers_too_and_lead_ins_are_sp
     assert step6_title._name_quote_frame("李豆沙大喊“今天真的不下播了”", names, "", [])
 
 
-def test_r6_the_owners_title_is_recognised_in_its_canonical_spelling(tmp_path, monkeypatch):
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch)
+def test_r6_the_owners_title_is_recognised_in_its_canonical_spelling(tmp_path, monkeypatch, ready):
+    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     monkeypatch.setattr(step6_title.normalize, "canon_text", lambda text: (text.replace("李豆莎", "李豆沙"), []))
     _asset(tmp_path, monkeypatch, approved_title_body="李豆莎说“今天晚上真的不下播了”")
     _put_title_receipt(ctx, "【李豆沙】李豆沙说“今天晚上真的不下播了”", "step6")

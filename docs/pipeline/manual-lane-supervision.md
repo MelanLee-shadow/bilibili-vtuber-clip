@@ -19,7 +19,7 @@
 | `1` 边界 | 确定完整故事起止切点（必切短片段可归入同场主题合集） | [剪辑边界](30-boundary.md) |
 | `0` 外部查重 | 检索公开同场外部切片，拦截完全重复片段 | `dedup/result.json`（[选片](20-selection.md)） |
 | `2` 剪辑 | 在媒体主机切出源音视频片段并校验时长 | `cut/` |
-| `3` 字幕 | 双源免费识别 + 三遍代理取证投票 + 30 秒块复听 + 代词/专名定案 | `subs/final.srt`、`subs/doubts.json`（[字幕](40-subtitle-text.md)、[专名](45-entity-settle.md)） |
+| `3` 字幕 | 双源公开语音识别 + 三遍代理取证投票 + 30 秒块复听 + 代词/专名定案 | `subs/final.srt`、`subs/doubts.json`（[字幕](40-subtitle-text.md)、[专名](45-entity-settle.md)） |
 | `4` 说话人 | 到达时间差 / 画面自带字幕去重 / 可选声纹与分簇定人 | `speaker/speaker.srt`、`speaker/persons.json` |
 | `5` 烧录 | `1920x1080` 横屏舞台化、说话人分色名牌、回应弹幕卡与片头合成 | `burn/final.ass`、成品 MP4 |
 | `6` 标题与封面 | 成对生成标题与封面文案、双判官审核、构图渲染与 `180px` 盲读自检 | `title/title.txt`、`cover/choose.json`（[标题](60-title.md)、[封面](70-cover.md)） |

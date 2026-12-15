@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from pathlib import Path
 
-from src.autoslice.text.chat_read_aloud_match import in_chat_time_window, is_screen_clock
+from src.autoslice.text.chat_read_aloud_match import chat_end_s, in_chat_time_window, is_screen_clock
 
 from . import channel, chat_window, read_aloud_copy, speaker_v8, text_overlap
 from .evidence_attach import DANMAKU_BEFORE_S
@@ -114,6 +115,24 @@ def _explicit(links, cue):
     }
 
 
+def _repeated_reading(spoken, key):
+    """A whole repeated message, read at least three times, optionally ending in a short echo."""
+    # The first shifted copy starts at the shortest period, even for nested repeats.
+    period = (key + key).find(key, 1)
+    phrase = key[:period]
+    if period < 4 or len(set(phrase)) < 4 or len(key) < 3 * period or not spoken.startswith(phrase * 3):
+        return None
+    if phrase.isdigit() or re.fullmatch(r"(?:是的|没错|确实|好的|好吧|就是|对|好|[嗯啊呃哦呀哈])+", phrase):
+        return None
+    tail = spoken
+    while tail.startswith(phrase):
+        tail = tail[period:]
+    echo = tail.lstrip("嗯啊呃哦呀")
+    if not echo or (2 <= len(echo) < period and phrase.endswith(echo)):
+        return phrase
+    return None
+
+
 def _one(cue, following, rows, refs, delay):
     """No arbitrary tie break between two possible quotes; join a reading split by line wrapping."""
     first = text_overlap.key(cue["text"])
@@ -121,6 +140,7 @@ def _one(cue, following, rows, refs, delay):
         return None
     second = text_overlap.key(following["text"]) if following else ""
     found = []
+    recent = []
     for row, key in rows:
         if not _available(row, cue, delay):
             continue
@@ -128,10 +148,19 @@ def _one(cue, following, rows, refs, delay):
         if refs:
             if (row["t_s"], text) in refs:
                 found.append((row, False))
-        elif len(key) >= read_aloud_copy.MIN_SPAN and len(set(key)) >= 3:
-            if key == first or (second and key == first + second):
+        else:
+            if len(key) >= read_aloud_copy.MIN_SPAN and len(set(key)) >= 3 and (key == first or (second and key == first + second)):
                 found.append((row, key != first))
-    return found[0] if len(found) == 1 else None
+            if cue["start_s"] - chat_end_s(row) <= (5 if is_screen_clock(row) else 15):
+                recent.append((row, key))
+    if found or refs:
+        return found[0] if len(found) == 1 else None
+    for row, key in recent:
+        if row.get("type") == "sc" and (phrase := _repeated_reading(first, key)):
+            # Even a recent single copy of the phrase could be what the host read.
+            if sum(phrase in other for _, other in recent) == 1:
+                return row, False
+    return None
 
 
 def write_links(clip_dir, links):

@@ -64,14 +64,15 @@ class InProcessHost:
 
 
 @pytest.fixture(scope="module")
-def world(tmp_path_factory):
+def world(tmp_path_factory, request):
     root = tmp_path_factory.mktemp("state-world")
+    write = w.world_writer(request, tmp_path_factory)
     sig = w.live(700)
     cut = lambda a, b: sig[int(a * w.SR): int(b * w.SR)]
-    files = {"torn": w.write_media(root / f"{w.stem_for(0)}.flv", np.concatenate([cut(0, 40), cut(250, 262)])),
-             "after": w.write_media(root / f"{w.stem_for(300)}.flv", cut(300, 600))}
+    files = {"torn": write(root / f"{w.stem_for(0)}.flv", np.concatenate([cut(0, 40), cut(250, 262)])),
+             "after": write(root / f"{w.stem_for(300)}.flv", cut(300, 600))}
     w.write_xml(files["torn"].with_suffix(".xml"), S, [(5.0, "a"), (100.5, "b")])
-    files["replay"] = w.write_media(root / "replay.mp4", w.replay_of(sig, 2.0, ((150, 0.2),)), fmt="mp4")
+    files["replay"] = write(root / "replay.mp4", w.replay_of(sig, 2.0, ((150, 0.2),)), fmt="mp4")
     return {"sig": sig, **files}
 
 

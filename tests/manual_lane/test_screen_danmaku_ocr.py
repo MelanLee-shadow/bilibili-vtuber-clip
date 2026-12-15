@@ -89,23 +89,135 @@ def test_danmaku_timeline_falls_back_to_screen_ocr_when_xml_missing(tmp_path: Pa
 
 
 def test_header_only_replay_xml_reads_screen_but_never_replaces_native_chat(tmp_path):
-    screen = [{"t_s": 3.5, "clock": "screen", "text": "再来一次"}]
+    paid_sc = {"t_s": 5.0, "end_t_s": 9.5, "type": "sc", "clock": "screen", "source": "screen_ocr", "sender": "观众甲", "text": "早安早安" * 10}
+    dup_sc = {"t_s": 2.0, "end_t_s": 6.0, "type": "sc", "clock": "screen", "source": "screen_ocr", "sender": "观众乙", "text": "已有原生醒目留言"}
+    screen = [{"t_s": 3.5, "clock": "screen", "text": "再来一次"}, paid_sc, dup_sc]
 
     def on_script(name, _body, rem):
         rem.files["/r/clip/screen_ocr/layout.json"] = b'{"available": true,"zones": {}}'
-        rem.files["/r/clip/screen_ocr/lines.json"] = json.dumps(screen).encode()
+        rem.files["/r/clip/screen_ocr/lines.json"] = json.dumps(screen, ensure_ascii=False).encode()
         return RemoteResult(0, "", "")
 
-    for body, script in [(b"", "s3-screen-danmaku"), (b'<d p="11,1,25,0,0,0,0,0">ok</d>', "s3-screen-layout")]:
-        xml = b"<i><chatid>12345</chatid>" + body + b"</i>"
+    for tag, body in [
+        ("empty", b""),
+        ("recorder", b'<d p="11,1,25,0,0,0,0,0">ok</d>'),
+        ("ordinary_only", b'<d p="11,1,25,0,0,0,0,0">ok</d>'),
+        ("with_native_sc", '<d p="11,1,25,0,0,0,0,0">ok</d><sc ts="12.0" user="观众乙">已有原生醒目留言！</sc>'.encode()),
+    ]:
+        source = b"" if tag == "recorder" else b"<source>official-replay:EXAMPLE</source>"
+        xml = b"<i><chatid>12345</chatid>" + source + body + b"</i>"
         remote = FakeRemote(on_script=on_script)
-        ctx = make_ctx(tmp_path / script, remote=remote, cpa=None, danmaku_xml=xml)
+        ctx = make_ctx(tmp_path / tag, remote=remote, cpa=None, danmaku_xml=xml)
         (ctx.clip_dir / "cut").mkdir(parents=True)
         (ctx.clip_dir / "cut/cut.mp4").touch()
         rows, _ = step3_evidence.danmaku_timeline(ctx, 60.)
-        assert rows == ([{"t_s": 1., "text": "ok"}] if body else screen)
-        assert [name for name, _ in remote.scripts] == [script]
+        if tag == "recorder":
+            assert rows == [{"t_s": 1., "text": "ok"}]
+            assert [name for name, _ in remote.scripts] == ["s3-screen-layout"]
+            continue
+        if tag == "empty":
+            assert rows == screen
+        elif tag == "ordinary_only":
+            assert rows == [{"t_s": 1., "text": "ok"}, paid_sc, dup_sc]
+        else:
+            assert [r["text"] for r in rows] == ["ok", "已有原生醒目留言！", paid_sc["text"]]
+            assert sum(r.get("clock") == "screen" for r in rows) == 1
+        assert [name for name, _ in remote.scripts] == ["s3-screen-danmaku"]
         assert (ctx.clip_dir / "danmaku/recording.xml").read_bytes() == xml
+        assert step3_evidence.danmaku_timeline(ctx, 60.)[0] == rows
+        assert len(remote.scripts) == 1
+
+
+def test_replay_reuses_layout_and_retries_failed_local_ocr_without_losing_native_rows(tmp_path):
+    xml = b'<i><source>official-replay:EXAMPLE</source><d p="11,1,25,0,0,0,0,0">ok</d></i>'
+    layout = {"available": True, "zones": {"chat_roi": [.1, .1, .3, .7]}, "calls": [{"kind": "layout_survey"}]}
+
+    def on_script(_name, body, rem):
+        assert "--known-layout" in body and "--known-chat" not in body
+        assert json.loads(rem.files["/r/clip/screen_ocr/known_layout.json"]) == {"zones": layout["zones"]}
+        rem.files["/r/clip/screen_ocr/layout.json"] = json.dumps({
+            "available": True, "dense_available": len(rem.scripts) > 1, "zones": layout["zones"],
+        }).encode()
+        rem.files["/r/clip/screen_ocr/lines.json"] = b"[]"
+        return RemoteResult(0, "", "")
+
+    remote = FakeRemote(on_script=on_script)
+    ctx = make_ctx(tmp_path, remote=remote, cpa=None, danmaku_xml=xml)
+    (ctx.clip_dir / "cut").mkdir(parents=True)
+    (ctx.clip_dir / "cut/cut.mp4").touch()
+    path = ctx.clip_dir / "subs/screen_layout.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(layout))
+    for _ in range(3):
+        assert step3_evidence.danmaku_timeline(ctx, 60.)[0] == [{"t_s": 1., "text": "ok"}]
+    assert len(remote.scripts) == 2 and json.loads(path.read_text()) == layout
+
+
+def test_inline_scrolling_multiline_sc_without_sc_roi_aggregates_and_upgrades_across_scroll(monkeypatch):
+    survey = _load_remote("survey_screen_ocr", monkeypatch)
+    zones = {"chat_roi": [0.099, 0.148, 0.304, 0.692], "sc_roi": None, "chat_style": "stacked_bubble"}
+    expected_40 = "就要团子" * 10
+    frames = [
+        {
+            "t": 53.0,
+            "boxes": [
+                {"box": [0.117, 0.271, 0.185, 0.300], "score": 1.00, "text": "柠檬茶铺"},
+                {"box": [0.120, 0.298, 0.169, 0.327], "score": 1.00, "text": "果冻可爱"},
+                {"box": [0.121, 0.366, 0.177, 0.392], "score": 1.00, "text": "松果邮差"},
+                {"box": [0.121, 0.390, 0.176, 0.415], "score": 0.99, "text": "CN¥30.00"},
+                {"box": [0.118, 0.439, 0.269, 0.457], "score": 0.94, "text": "就要团子就要团子就要团子就要团子就要团"},
+                {"box": [0.118, 0.456, 0.271, 0.478], "score": 0.84, "text": "子就要团干就要团子就要团子就要团子就要"},
+                {"box": [0.118, 0.475, 0.139, 0.496], "score": 0.92, "text": "团子"},
+                {"box": [0.120, 0.534, 0.206, 0.560], "score": 1.00, "text": "星轨时钟"},
+                {"box": [0.120, 0.562, 0.179, 0.587], "score": 1.00, "text": "那就果冻吧"},
+            ],
+        },
+        {
+            "t": 57.5,
+            "boxes": [
+                # Header scrolled above chat_roi; cleaner OCR frame upgrades the SC body without emitting a second untyped row.
+                {"box": [0.119, 0.169, 0.269, 0.188], "score": 0.99, "text": "就要团子就要团子就要团子就要团子就要团"},
+                {"box": [0.118, 0.188, 0.270, 0.206], "score": 0.95, "text": "子就要团子就要团子就要团子就要团子就要"},
+                {"box": [0.118, 0.205, 0.139, 0.227], "score": 0.99, "text": "团子"},
+                {"box": [0.119, 0.263, 0.206, 0.294], "score": 1.00, "text": "星轨时钟"},
+                {"box": [0.119, 0.291, 0.180, 0.319], "score": 1.00, "text": "那就果冻吧"},
+            ],
+        },
+    ]
+    rows = survey.extract_lines_from_frames(frames, zones)
+    scs = [r for r in rows if r.get("type") == "sc"]
+    assert len(scs) == 1
+    assert scs[0]["text"] == expected_40 and len(scs[0]["text"]) == 40
+    assert scs[0]["sender"] == "松果邮差"
+    assert scs[0]["t_s"] == 53.0 and scs[0]["end_t_s"] == 57.5
+    assert not any(r.get("type") != "sc" and ("就要团子" in r["text"] or "松果邮差" in r["text"]) for r in rows)
+    assert any(r.get("sender") == "星轨时钟" and r["text"] == "那就果冻吧" for r in rows)
+    frames[1]["boxes"][-1]["text"] = "就要团子"
+    rows = survey.extract_lines_from_frames(frames, zones)
+    assert any(r.get("sender") == "星轨时钟" and r["text"] == "就要团子" and not r.get("type") for r in rows)
+
+
+def test_sc_body_keeps_spaces_and_respects_next_chat_and_currency_in_comments(monkeypatch):
+    survey = _load_remote("survey_screen_ocr", monkeypatch)
+    zones = {"chat_roi": [.1, .10, .4, .8], "chat_style": "inline_colon"}
+    boxes = [{"text": text, "score": .98, "box": [.11, y, .36, y + .02]} for y, text in [
+        (.18, "小窗"), (.20, "CN¥30"), (.244, "愿新歌 Live 一切顺利 "),
+        (.264, "大家都在等你的下一首新歌"), (.320, "乙：门票只花了￥30"), (.348, "丙：下次见"),
+    ]]
+    rows = survey.extract_lines_from_frames([{"t": 2, "boxes": boxes}], zones)
+    assert [(r.get("type"), r["text"]) for r in rows] == [
+        ("sc", "愿新歌 Live 一切顺利 大家都在等你的下一首新歌"), (None, "门票只花了￥30"), (None, "下次见")]
+
+
+def test_look_up_screen_interval_without_retiming_native_chat():
+    from types import SimpleNamespace
+    from src.autoslice.manual_lane.playbook_step3 import _Agent
+
+    paid = dict(t_s=4, end_t_s=12, clock="screen", type="sc", text="放学路上")
+    native = dict(t_s=4, text="放学路上")
+    agent = SimpleNamespace(cut_len=60, chat=lambda: ([native, paid], []))
+    assert _Agent.lookup(agent, {"tool": "danmaku", "start": 10, "end": 13}) == [paid]
+    assert _Agent.lookup(agent, {"tool": "danmaku", "start": 13, "end": 14}) == []
 
 
 def test_screen_clock_window_matches_simultaneous_readout_and_protects_from_name_consistency(tmp_path: Path):

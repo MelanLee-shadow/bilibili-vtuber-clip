@@ -37,28 +37,29 @@ def config(*, copies=(), argv=("fake-downloader",), series=SERIES):
 
 
 @pytest.fixture(scope="module")
-def world(tmp_path_factory):
+def world(tmp_path_factory, request):
     """One synthetic stream: 700 s of live audio; the recorder kept 0-200 and 400-600 whole, and the rest as fragments of a squeezed file."""
     root = tmp_path_factory.mktemp("world")
+    write = w.world_writer(request, tmp_path_factory)
     sig = w.live(700)
     files = {}
     cut = lambda a, b: sig[int(a * w.SR): int(b * w.SR)]
 
     torn = np.concatenate([cut(0, 40), cut(250, 262)])
-    files["torn"] = w.write_media(root / f"{w.stem_for(0)}.flv", torn)
-    files["after"] = w.write_media(root / f"{w.stem_for(300)}.flv", cut(300, 600))
-    files["before"] = w.write_media(root / f"{w.stem_for(0)}-whole.flv", cut(0, 200))
-    files["late"] = w.write_media(root / f"{w.stem_for(400)}.flv", cut(400, 600))
+    files["torn"] = write(root / f"{w.stem_for(0)}.flv", torn)
+    files["after"] = write(root / f"{w.stem_for(300)}.flv", cut(300, 600))
+    files["before"] = write(root / f"{w.stem_for(0)}-whole.flv", cut(0, 200))
+    files["late"] = write(root / f"{w.stem_for(400)}.flv", cut(400, 600))
     # a continuous copy of 150-450 and a copy of only 200-310, each with its xml
-    files["copy_full"] = w.write_media(root / f"{w.stem_for(150)}.flv", cut(150, 450))
-    files["copy_half"] = w.write_media(root / f"{w.stem_for(200)}.flv", cut(200, 310))
+    files["copy_full"] = write(root / f"{w.stem_for(150)}.flv", cut(150, 450))
+    files["copy_half"] = write(root / f"{w.stem_for(200)}.flv", cut(200, 310))
     for key, start in (("copy_full", 150), ("copy_half", 200)):
         w.write_xml(files[key].with_suffix(".xml"), S + start, [(10.0, f"{key}-a"), (60.0, f"{key}-b")])
     w.write_xml(files["torn"].with_suffix(".xml"), S, [(5.0, "t-a"), (100.5, "t-b"), (200.0, "t-c")])
     w.write_xml(files["after"].with_suffix(".xml"), S + 300, [(2.0, "r-a"), (50.0, "r-b")])
-    files["replay"] = w.write_media(root / "replay.mp4", w.replay_of(sig, 2.0, ((150, 0.2),)), fmt="mp4")
-    files["replay_jump"] = w.write_media(root / "replay-jump.mp4", w.replay_of(sig, 2.0, ((150, 4.3),)), fmt="mp4")
-    files["replay_broken"] = w.write_media(root / "replay-broken.mp4", w.replay_of(sig, 2.0, ((150, 0.2),)), fmt="mp4", broken=True)
+    files["replay"] = write(root / "replay.mp4", w.replay_of(sig, 2.0, ((150, 0.2),)), fmt="mp4")
+    files["replay_jump"] = write(root / "replay-jump.mp4", w.replay_of(sig, 2.0, ((150, 4.3),)), fmt="mp4")
+    files["replay_broken"] = write(root / "replay-broken.mp4", w.replay_of(sig, 2.0, ((150, 0.2),)), fmt="mp4", broken=True)
     short = root / "replay-short.mp4"
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(files["replay"]), "-t", "200", "-c", "copy", "-y", str(short)], check=True)
     files["replay_short"] = short

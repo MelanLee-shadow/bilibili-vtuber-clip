@@ -1,11 +1,11 @@
 """Step 3 of single-speaker and (lane_rules subtitle_agent.linked_sessions) linked clips: CPA selects evidence and reviews its own decisions."""
 from __future__ import annotations
-
 import hashlib
 import json
 import re
 import time
 
+from ..text.chat_read_aloud_match import chat_end_s
 from . import (agent_frame, doubt_policy, evidence_attach, listen_obs, mishearing, name_consistency, name_match, normalize, parallel,
                answer_context, playbook_evidence as pe, playbook_listen, playbook_turns, playbook_vote, prelisten_dispatch, references, step3_materials,
                reply_cards, step3_read_time, step3_refused, step3_text_classes, work_context, work_lookup)
@@ -291,7 +291,7 @@ class _Agent:
         if tool == 'danmaku':
             a, b = _range(req, self.cut_len, before=True)
             rows, unknown = self.chat()
-            rows = [r for r in rows if a <= r['t_s'] <= b]
+            rows = [r for r in rows if r['t_s'] <= b and chat_end_s(r) >= a]
             return rows if not unknown else {'rows': rows, 'unknown_segments': unknown, 'note': SEGMENTS_NOTE}
         if tool == 'words':
             a, b = _range(req, self.cut_len)

@@ -8,7 +8,7 @@
    - 录播落盘与分段健康检查见 `ops/recording/`（[录像与弹幕](10-source-recording.md)）；
    - 圈内动态、新闻企划、团体名册与新番热词爬虫（`scripts/crawl_news_events.py`、`scripts/crawl_timely_terms.py`、`scripts/crawl_streamer_registry.py`、`scripts/crawl_community_names.py`、`scripts/crawl_topic_entity_graph.py`、`scripts/crawl_streamer_dynamics.py`）由 `config/scheduled_crawlers.v1.json` 与 `src.autoslice.scheduled_crawlers` 生成定时任务，持续沉淀候选知识图谱。
 2. **整场发现与选片层（`discover.py`）**
-   - `scripts/manual_lane.py discover` 扫描新直播日录像，完成整场免费语音识别、话题分段、看点评分与候选排座，记录在 `<任务目录>/discover/ledger.json`（[选片与频道普查](20-selection.md)）。
+   - `scripts/manual_lane.py discover` 扫描新直播日录像，完成整场公开语音识别、话题分段、看点评分与候选排座，记录在 `<任务目录>/discover/ledger.json`（[选片与频道普查](20-selection.md)）。
 3. **单片十步生产层（`stages.py`、`runner.py`）**
    - 按 `1（边界）→ 0（外部同场查重）→ 2（剪辑）→ 3（三遍代理定字幕与代词定案）→ 4（四段式说话人归属）→ 5（横屏分色烧录与放大弹幕卡）→ 6（成对题封与 180px 缩略图自检）→ 7（标签生成）→ 8（成片包组装与机械检查）→ 9（隔离复审与宽窗补听封存）→ 10（受控发布或同 BV 修复）` 顺序推进。
 

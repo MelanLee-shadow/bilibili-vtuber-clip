@@ -7,6 +7,7 @@ from the fact ledger (persona_facts), so a fact accepted later reaches every rea
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from . import channel
 
@@ -74,6 +75,23 @@ SUBTITLE_NOTE = ("频道基本事实（主播是谁、怎么称呼自己和观�
                  "一句话像不像她会说的。它不是语音证据：不能据此补她没说的字，也不能推翻来源一致的音）：")
 
 
+def self_references() -> tuple[str, ...]:
+    profile = channel.profile()
+    return tuple(dict.fromkeys((profile.display_name, profile.short_name, *profile.self_reference_aliases)))
+
+
+def outside_quotes(text: str) -> list[str]:
+    return re.split(r'「[^」]*」|“[^”]*”|『[^』]*』|"[^"]*"', text)
+
+
+SELF_REFERENCE_NOTE = (
+    "只在主播本人自述中核对自称。多路听写只有部分音节相同、其余分歧或漏听时，不能当成整个名字读音一致，"
+    "也不要拼出没有独立依据的新称呼。对照同场清楚的自述、本人用法和已有听音；待审观察和同一听写的多次采纳都不能互证。"
+    "初稿采用惯用自称而改稿依据不足时保留有据的初稿。"
+    "确实说出的别称照写；念读、引用、他人姓名和观众对主播的称呼各依原文，不套用自称。"
+)
+
+
 OBSERVED_HEAD = "## 切片里多次观察到（尚未经频道主审定，只作线索）"
 
 
@@ -88,4 +106,10 @@ def observed(task: Path | None) -> str:
 
 def for_subtitles(task: Path | None = None, seen: str | None = None) -> str:
     """The block the subtitle agent reads (step 3).  `seen`: the `observed` block a run that started earlier read."""
-    return "\n".join(filter(None, [SUBTITLE_NOTE, spoken(), observed(task) if seen is None else seen]))
+    names = "频道登记的主播称呼（供核对，不互相替换）：" + "、".join(self_references())
+    note = SELF_REFERENCE_NOTE + "若已有涉及主播自称的 noun_questions，在该项的 why 开头注明「主播自称」。"
+    if seen and task is not None:
+        from . import persona_observe
+
+        seen = persona_observe.filter_snapshot(task, seen)
+    return "\n".join(filter(None, [SUBTITLE_NOTE, spoken(), names, note, observed(task) if seen is None else seen]))

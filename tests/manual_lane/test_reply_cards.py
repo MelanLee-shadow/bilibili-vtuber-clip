@@ -226,3 +226,82 @@ def test_three_column_and_stacked_sidebar_layouts_carve_person_clock_and_sc_obst
     assert planned[0]["start_ms"] == 54960 and planned[0]["end_ms"] == 58180
     assert "观众甲" not in str(planned)
     assert reply_cards.plan(clip, [cues[0]]) == []
+
+
+def test_short_native_danmaku_and_long_screen_sc_both_render_without_dedup_collision(tmp_path):
+    from src.autoslice.reply_popup_ass import append_popups
+    from tests.test_reply_popup_ass import FONT, _subtitle
+
+    short_plain = {"t_s": 14.31, "text": "就要团子"}
+    long_sc_text = "就要团子" * 10
+    long_sc = {
+        "t_s": 53.0,
+        "end_t_s": 59.0,
+        "type": "sc",
+        "clock": "screen",
+        "source": "screen_ocr",
+        "sender": "松果邮差",
+        "text": long_sc_text,
+    }
+    cues = [
+        {"id": 8, "start_s": 22.12, "end_s": 23.38, "text": "团子，团子"},
+        {"id": 20, "start_s": 59.09, "end_s": 63.53, "text": "就要团子，就要团子！就要团子，就要团子，嗯，团子"},
+    ]
+    answers = [
+        dict(id="d008", final_text=cues[0]["text"], confidence="高", reply_to={"t_s": 14.31, "text": "就要团子"}, state="KEEP"),
+    ]
+    events = [dict(event="tool_result", request={"tool": "danmaku"}, result={"rows": [short_plain, long_sc]})]
+    links = reply_cards.agent_links(answers, cues, events)
+    assert len(links) == 1 and links[0]["t_s"] == short_plain["t_s"]
+
+    zones = {
+        "chat_roi": [0.099, 0.148, 0.304, 0.692],
+        "person_rois": [[0.443, 0.075, 0.802, 0.944]],
+        "popup_rois": [[0.095, 0.146, 0.432, 0.516]],
+        "sc_roi": None,
+        "ignore_rois": [[0.017, 0.028, 0.205, 0.092]],
+    }
+    clip = _clip(tmp_path, [short_plain, long_sc], links)
+    (clip / "subs/screen_layout.json").write_text(json.dumps({"available": True, "zones": zones}))
+    cards = reply_cards.plan(clip, cues)
+    assert [c["type"] for c in cards] == ["danmaku", "sc"]
+    assert [c["text"] for c in cards] == ["就要团子", long_sc_text]
+    assert "松果邮差" not in json.dumps(cards, ensure_ascii=False)
+
+    visual_ass = append_popups(_subtitle(), cards, FONT)
+    popup_lines = [ln for ln in visual_ass.splitlines() if ",ReplyPopup," in ln]
+    assert any("}弹幕" in ln for ln in popup_lines) and any("}醒目留言" in ln for ln in popup_lines)
+    assert "就要团子" in visual_ass and "松果邮差" not in visual_ass
+    sc_body = "".join(
+        ln.split("}", 1)[-1]
+        for ln in popup_lines
+        if "0:00:59.09" in ln and r"\p1" not in ln and not ln.endswith("}醒目留言")
+    )
+    assert sc_body == long_sc_text
+
+
+@pytest.mark.parametrize("phrase", ["好", "再来", "再来点", "哈哈哈哈", "是的没错", "嗯啊哦呀", "1234"])
+def test_partial_repeats_ignore_short_words_and_assent(tmp_path, phrase):
+    row = dict(ROW, text=phrase * 8)
+    assert not reply_cards.plan(_clip(tmp_path, [row]), [dict(CUE, text=phrase * 3)])
+
+
+def test_partial_repeats_require_unique_recent_sc_and_continuous_whole_phrases(tmp_path):
+    phrase = "再唱一首"
+    cue = dict(CUE, start_s=30, end_s=33, text=phrase * 3)
+    sc = dict(ROW, t_s=26, text=(phrase + "！") * 8)
+    screen = dict(sc, clock="screen", t_s=5, end_t_s=29)
+    assert reply_cards.plan(_clip(tmp_path, [sc]), [cue])[0]["text"] == sc["text"]
+    assert reply_cards.plan(_clip(tmp_path, [screen]), [cue])[0]["text"] == screen["text"]
+    for rows in (
+        [dict(sc, type="danmaku")], [dict(sc, t_s=1)], [dict(sc, t_s=29.9)],
+        [dict(screen, end_t_s=24)], [dict(screen, t_s=31, end_t_s=34)],
+        [dict(screen, text=phrase * 8 + "吧")], [screen, dict(sc, text=phrase * 7)],
+        [screen, {"t_s": 23, "text": phrase}], [screen, dict(sc, sender="另一人")],
+    ):
+        assert not reply_cards.plan(_clip(tmp_path, rows), [cue])
+    for spoken in (phrase * 2, phrase * 2 + "然后" + phrase, phrase * 3 + "别发了"):
+        assert not reply_cards.plan(_clip(tmp_path, [screen]), [dict(cue, text=spoken)])
+    explicit = dict(t_s=23, text="换个话题吧", spoken=cue["text"], start_s=30, end_s=33)
+    plain = {"t_s": 23, "text": explicit["text"]}
+    assert reply_cards.plan(_clip(tmp_path, [screen, plain], [explicit]), [cue])[0]["text"] == plain["text"]

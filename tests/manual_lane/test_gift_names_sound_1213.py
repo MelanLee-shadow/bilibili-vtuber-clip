@@ -92,25 +92,16 @@ def test_the_generated_counter_examples_are_a_real_set():
 
 
 @pytest.mark.parametrize("source", ["record", "table"])
-def test_lock1_part_one_a_swap_that_differs_after_the_blur_table_is_never_rewritten_back_or_held(source):
-    """Every pure-Han name of 3+ characters x every position x the fixed 20 characters, where the new syllable differs from the old in initial and shares no vowel of
-    the final AFTER the lane's blur table: 0 rewrites back to the swapped name, 0 holds (a hold counts wherever the swapped name is among the names)."""
+def test_lock1_disjoint_swaps_never_match_the_original_and_match_only_known_other_names(source):
+    """A different initial and no shared vowel after blurring rule out the original name, even in a hold.
+    Check the exact set of matches to other names from the same scans."""
+    found = set()
     for name, swapped, _k, old, new in _swaps():
         if not _disjoint(old, new):
             continue
         for written, to in _outcomes(swapped, source):
             assert name not in to.split("|"), (name, swapped, written, to)
-
-
-@pytest.mark.parametrize("source", ["record", "table"])
-def test_lock1_part_two_what_is_rewritten_to_or_held_for_another_name_is_this_exact_list(source):
-    """Of the same swaps, the strings rewritten to or held for ANOTHER name: the 3 of OTHER_NAME (rewrites; no hold), each the whole window near that name syllable by
-    syllable.  One more or one fewer fails."""
-    found = set()
-    for name, swapped, _k, old, new in _swaps():
-        if not _disjoint(old, new):
-            continue
-        found |= {(name, written, to) for written, to in _outcomes(swapped, source)}
+            found.add((name, written, to))
     assert found == OTHER_NAME
     for _name, written, to in found:
         assert "|" not in to and name_sound._chinese_near(written, to) and name_sound.window_near(written, to), (written, to)
@@ -313,10 +304,10 @@ def test_lock3_a_name_with_a_letter_or_symbol_with_any_position_swapped_rewrites
 
 
 @pytest.mark.parametrize("text", ["谢谢小明送的两个花式夸夸闪光应援", "谢谢小明的一个处女座烁", "谢谢小明的处女座说烁", "谢谢小明的一个摩羯座烁", "谢谢小明的两个金牛座说烁"])
-@pytest.mark.parametrize("source", ["record", "table"])
-def test_lock3_the_witness_sentences_of_the_symbol_names_are_untouched_from_table_and_from_records(text, source):
-    found = gift_names.scan(text, _evidence(source))
-    assert not found.fixes and not found.holds
+def test_lock3_the_witness_sentences_of_the_symbol_names_are_untouched_from_table_and_from_records(text):
+    for source in ("record", "table"):
+        found = gift_names.scan(text, _evidence(source))
+        assert not found.fixes and not found.holds, source
     recs = tuple(gift_names.Record(10.0, "小明", n) for n in LETTER_OR_SYMBOL)           # and by the window rule, from the sender in time
     found = gift_names.scan(text, _evidence("record"), start_s=30.0, recs=recs)
     assert not found.fixes and not found.holds

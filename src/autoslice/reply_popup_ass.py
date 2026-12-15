@@ -19,8 +19,16 @@ _THEMES = {
 }
 _STAR = "m 20 0 b 24 14 29 18 39 21 b 27 24 24 27 20 42 b 15 27 12 24 0 21 b 12 18 15 14 20 0"
 # Font size, first line y, line height, bottom padding. Try prototype size first.
-_TIERS = ((85, 98, 100, 44), (74, 96, 86, 38), (64, 94, 74, 34), (54, 92, 61, 28))
+_TIERS = (
+    (85, 98, 100, 44),
+    (74, 96, 86, 38),
+    (64, 94, 74, 34),
+    (54, 92, 61, 28),
+    (44, 86, 49, 22),
+    (40, 84, 45, 20),
+)
 _PAD, _TAIL, _SLIDE = 44, 30, 18
+_MAX_LINES, _BOX_V_MARGIN = 5, 40
 
 
 def _wrap(text, size, width, font):
@@ -38,7 +46,7 @@ def _wrap(text, size, width, font):
             if re.fullmatch("[a-zA-Z0-9]{2}", text[i - 1 : i + 1]):
                 continue
             cuts.append(i)
-        if not cuts or len(lines) >= 4:
+        if not cuts or len(lines) >= _MAX_LINES - 1:
             return []
         stop = next((i for i in reversed(cuts) if text[i - 1] in "。！？…；;!?，、,:： "), cuts[-1])
         lines.append(text[:stop])
@@ -78,7 +86,7 @@ def _events(card, font, ceiling):
     for size, top, step, pad in _TIERS:
         lines = _wrap(text, size, width - 2 * _PAD, font)
         h = top + (len(lines) - 1) * step + size + pad
-        if lines and h + 44 <= y1 - y0:
+        if lines and h + _BOX_V_MARGIN <= y1 - y0:
             fitting.append((size, top, step, pad, lines, h))
     if not fitting:
         return []

@@ -8,11 +8,14 @@ fillers inserted at known places (the replay's drift and its swallowed or extra 
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from src.autoslice.manual_lane.discover_media import BEIJING
 from src.autoslice.manual_lane.replay_job import Job, Rec
@@ -69,6 +72,24 @@ def write_media(path: Path, audio: np.ndarray, *, fmt: str = "flv", broken: bool
         data[middle: middle + 4000] = bytes(range(256)) * 15 + bytes(160)
         path.write_bytes(bytes(data))
     return path
+
+
+_WORLD_MEDIA = pytest.StashKey[dict[tuple[bytes, str, bool, int], Path]]()
+
+
+def world_writer(request, tmp_path_factory):
+    """Imported world fixtures run once per test module. Share only their private encodings within this pytest session."""
+    encoded = request.session.stash.setdefault(_WORLD_MEDIA, {})
+
+    def write(path: Path, audio: np.ndarray, *, fmt="flv", broken=False, gop=10) -> Path:
+        key = (hashlib.sha256(audio.tobytes()).digest(), fmt, broken, gop)
+        if key not in encoded:
+            source = tmp_path_factory.mktemp("encoded") / path.name
+            encoded[key] = write_media(source, audio, fmt=fmt, broken=broken, gop=gop)
+        # Each module owns its files and writes its own XML, even for identical audio.
+        return shutil.copyfile(encoded[key], path)
+
+    return write
 
 
 def stem_for(seconds: float) -> str:

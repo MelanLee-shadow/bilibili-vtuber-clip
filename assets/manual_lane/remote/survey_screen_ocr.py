@@ -11,7 +11,7 @@ Upfront screen layout survey & per-zone local RapidOCR extraction:
      and `ignore_rois` (clocks, dates, static room announcements, host nameplate, corner counters).
    - Also runs local RapidOCR (`tiny`) on survey frames: cross-verifies `chat_roi` & `ignore_rois` against
      `--known-chat` (`.xml` danmaku) when available, and provides a zero-LLM geometric fallback when offline.
-2. Per-Zone Local RapidOCR Extraction (when `--layout-only` is NOT passed, i.e. no native `.xml`):
+2. Per-Zone Local RapidOCR Extraction (missing chat or replay with no native SC feed):
    - Crops `CUT.mp4` at ~1.5 s intervals strictly to `chat_roi` / `sc_roi` with RapidOCR (`small`),
      excluding `ignore_rois`, stripping `HH:MM` timestamps, pairing `stacked_bubble` / `header_time_body`
      sender headers with message bodies, dropping cross-frame static overlays, and writing deduplicated
@@ -396,6 +396,69 @@ def _parse_inline_chat_line(raw: str) -> tuple[str, str]:
     return "", text
 
 
+def _join_wrapped_lines(parts: list[str]) -> str:
+    # A wrap is not a word boundary. Keep spaces recognised within or between boxes verbatim.
+    return "".join(parts).strip()
+
+
+def _weighted_score(boxes: list[dict]) -> float:
+    return sum(len(b["text"]) * b["score"] for b in boxes) / sum(len(b["text"]) for b in boxes)
+
+
+def _is_chat_header_line(txt: str, known_senders: set[str]) -> bool:
+    clean = " ".join(txt.strip().split())
+    if not clean:
+        return False
+    if SC_HEADER_RE.search(clean) or HEADER_TIME_RE.match(clean) or PLUS_HANDLE_RE.match(clean):
+        return True
+    if (m := COLON_RE.match(clean)) and not m.group(2).strip()[:2].isdigit() and not STATIC_BANNER_PREFIX_RE.match(clean):
+        return True
+    return len(clean) <= 16 and ocr_frames.normalized(clean) in known_senders
+
+
+def _collect_wrapped_body(
+    boxes: list[dict],
+    start: int,
+    roi: list[float],
+    known_senders: set[str],
+    *,
+    chat_style: str = "inline_colon",
+) -> tuple[list[dict], int]:
+    first = boxes[start]
+    body = [first]
+    j = start + 1
+    roi_w = roi[2] - roi[0]
+    first_w = first["box"][2] - first["box"][0]
+    while j < len(boxes):
+        prev = body[-1]
+        prev_txt = prev["text"].strip()
+        prev_w = prev["box"][2] - prev["box"][0]
+        min_wrap_w = max(0.08, min(0.50 * roi_w, 0.14)) if len(body) == 1 else 0.65 * first_w
+        if len(ocr_frames.normalized(prev_txt)) < 9 or prev_w < min_wrap_w:
+            break
+        cand = boxes[j]
+        ctxt = cand["text"].strip()
+        if not (roi and _inside(cand["box"], roi, tol=0.008)):
+            break
+        if _is_noise_token(ctxt) or _is_chat_header_line(ctxt, known_senders):
+            break
+        dy = cand["box"][1] - prev["box"][3]
+        if not (-0.012 <= dy <= 0.016):
+            break
+        if abs(cand["box"][0] - first["box"][0]) > 0.035:
+            break
+        if (
+            chat_style in {"stacked_bubble", "header_time_body"}
+            and j + 1 < len(boxes)
+            and (cand["box"][2] - cand["box"][0]) < 0.60 * first_w
+            and _looks_like_stacked_header(cand, boxes[j + 1], max(dy, 0.025))
+        ):
+            break
+        body.append(cand)
+        j += 1
+    return body, j
+
+
 def deduplicate_observations(observations: list[dict], *, window_s: float = 45.0) -> list[dict]:
     merged: list[dict] = []
     for obs in observations:
@@ -406,14 +469,28 @@ def deduplicate_observations(observations: list[dict], *, window_s: float = 45.0
         kind = obs.get("type")
         matched = None
         for prev in reversed(merged):
-            if t - float(prev["end_t_s"]) > window_s:
-                break
-            if prev.get("type") != kind:
+            gap = t - float(prev["end_t_s"])
+            if gap > window_s:
+                continue
+            p_kind = prev.get("type")
+            if obs.get("sender") and prev.get("sender") and obs["sender"] != prev["sender"]:
+                continue
+            # Only a clipped, unlabelled continuation at the top may extend an earlier paid card.
+            if p_kind != kind and not (p_kind == "sc" and obs.get("scroll_tail")):
+                continue
+            if p_kind == "sc" and (gap <= 0 or gap > 5):
                 continue
             p_norm = prev["_norm"]
+            short, long_ = min(len(norm), len(p_norm)), max(len(norm), len(p_norm))
+            # Repeated phrases can shift a whole period in SequenceMatcher after one OCR error.
+            aligned = p_kind == "sc" and short == long_ and sum(a == b for a, b in zip(norm, p_norm)) >= 0.86 * short
             if norm == p_norm or (
-                min(len(norm), len(p_norm)) >= 5
-                and (norm in p_norm or p_norm in norm or SequenceMatcher(None, norm, p_norm).ratio() >= 0.86)
+                short >= 5
+                and (
+                    aligned
+                    or (short >= 0.45 * long_ and (norm in p_norm or p_norm in norm))
+                    or SequenceMatcher(None, norm, p_norm).ratio() >= 0.86
+                )
             ):
                 matched = prev
                 break
@@ -426,8 +503,8 @@ def deduplicate_observations(observations: list[dict], *, window_s: float = 45.0
         else:
             entry = {"t_s": t, "end_t_s": t, "text": obs["text"], "clock": "screen", "source": "screen_ocr",
                      "_norm": norm, "_score": obs.get("score", 0.0)}
-            if obs.get("sender"):
-                entry["sender"] = obs["sender"]
+            if kind == "sc" or obs.get("sender"):
+                entry["sender"] = obs.get("sender", "")
             if kind:
                 entry["type"] = kind
             merged.append(entry)
@@ -472,41 +549,93 @@ def extract_lines_from_frames(frames_out: list[dict], zones: dict) -> list[dict]
 
         i = 0
         prev_bottom = -1.0
+        pending_sc_sender = ""
         while i < len(boxes):
             b = boxes[i]
             txt = b["text"].strip()
             gap_above = (b["box"][1] - prev_bottom) if prev_bottom >= 0 else 1.0
+            in_sc = bool(sc_roi and _inside(b["box"], sc_roi))
+            in_chat = bool(chat_roi and _inside(b["box"], chat_roi))
 
-            if sc_roi and _inside(b["box"], sc_roi) and SC_HEADER_RE.search(txt):
-                header_clean = TRAILING_TIME_RE.sub("", SC_HEADER_RE.sub("", txt)).strip(" :：-·|")
-                body_parts, j = [], i + 1
-                sc_above_chat = bool(chat_roi and sc_roi[3] <= chat_roi[1] + 0.02)
-                while (j < len(boxes) and _inside(boxes[j]["box"], sc_roi, tol=0.005)
-                       and not (sc_above_chat and boxes[j]["box"][1] >= chat_roi[1] - 0.006)
-                       and not SC_HEADER_RE.search(boxes[j]["text"])):
-                    if boxes[j]["box"][1] - boxes[j - 1]["box"][3] > 0.08:
-                        break
-                    body_parts.append(boxes[j]["text"].strip())
-                    j += 1
-                if body_parts:
-                    observations.append({"t_s": t, "type": "sc", "sender": header_clean[:24], "text": " ".join(body_parts), "score": b["score"]})
-                    if chat_roi and _inside(boxes[j - 1]["box"], chat_roi):
-                        prev_bottom = boxes[j - 1]["box"][3]
-                    i = j
+            if (
+                (in_sc or in_chat)
+                and not SC_HEADER_RE.search(txt)
+                and i + 1 < len(boxes)
+                and SC_HEADER_RE.fullmatch(boxes[i + 1]["text"].strip())
+                and _inside(boxes[i + 1]["box"], chat_roi if in_chat else sc_roi)
+                and -0.012 <= boxes[i + 1]["box"][1] - b["box"][3] <= 0.035
+                and abs(boxes[i + 1]["box"][0] - b["box"][0]) <= 0.09
+                and ":" not in txt
+                and "：" not in txt
+                and len(txt) <= 24
+            ):
+                pending_sc_sender = TRAILING_TIME_RE.sub("", txt).strip(" :：-·|+•✦★☆")
+                prev_bottom = b["box"][3]
+                i += 1
+                continue
+
+            if (in_sc and SC_HEADER_RE.search(txt)) or (in_chat and SC_HEADER_RE.fullmatch(txt)):
+                header_clean = TRAILING_TIME_RE.sub("", SC_HEADER_RE.sub("", txt)).strip(" :：-·|+•✦★☆")
+                sender = header_clean or pending_sc_sender
+                pending_sc_sender = ""
+                j = i + 1
+                header_bottom = b["box"][3]
+                if sender:
+                    known_senders.add(ocr_frames.normalized(sender))
+                body_boxes: list[dict] = []
+                if in_sc and not in_chat:
+                    sc_above_chat = bool(chat_roi and sc_roi and sc_roi[3] <= chat_roi[1] + 0.02)
+                    while (
+                        j < len(boxes)
+                        and _inside(boxes[j]["box"], sc_roi, tol=0.005)
+                        and not (sc_above_chat and chat_roi and boxes[j]["box"][1] >= chat_roi[1] - 0.006)
+                        and not SC_HEADER_RE.search(boxes[j]["text"])
+                    ):
+                        prev_y1 = body_boxes[-1]["box"][3] if body_boxes else header_bottom
+                        if boxes[j]["box"][1] - prev_y1 > 0.08:
+                            break
+                        body_boxes.append(boxes[j])
+                        j += 1
+                if in_chat and chat_roi and j < len(boxes) and _inside(boxes[j]["box"], chat_roi):
+                    if (
+                        -0.012 <= boxes[j]["box"][1] - header_bottom <= 0.035
+                        and not _is_chat_header_line(boxes[j]["text"], known_senders)
+                    ):
+                        body_boxes, j = _collect_wrapped_body(boxes, j, chat_roi, known_senders, chat_style=chat_style)
+                if body_boxes:
+                    body_text = _join_wrapped_lines([bx["text"] for bx in body_boxes])
+                    if not _is_noise_token(body_text):
+                        observations.append({"t_s": t, "type": "sc", "sender": sender[:24],
+                                             "text": body_text, "score": _weighted_score(body_boxes)})
+                prev_bottom = boxes[j - 1]["box"][3]
+                i = j
+                continue
+            pending_sc_sender = ""
+
+            if not in_chat:
+                i += 1
+                continue
+
+            # The amount may already have scrolled past the top while the wrapped body remains.
+            if b["box"][1] <= chat_roi[1] + 0.04 and not _is_chat_header_line(txt, known_senders):
+                parts, next_i = _collect_wrapped_body(boxes, i, chat_roi, known_senders, chat_style=chat_style)
+                if len(parts) > 1:
+                    observations.append({"t_s": t, "text": _join_wrapped_lines([part["text"] for part in parts]),
+                                         "score": _weighted_score(parts), "scroll_tail": True})
+                    prev_bottom = parts[-1]["box"][3]
+                    i = next_i
                     continue
-
-            if not ((chat_roi and _inside(b["box"], chat_roi)) or (sc_roi and _inside(b["box"], sc_roi))):
-                i += 1
-                continue
-            if not (chat_roi and _inside(b["box"], chat_roi)):
-                i += 1
-                continue
 
             ht = HEADER_TIME_RE.match(" ".join(txt.split()))
             if ht:
                 sender = (ht.group(1) or ht.group(2) or "").strip(" :：+·")
                 known_senders.add(ocr_frames.normalized(sender))
-                if i + 1 < len(boxes) and 0 <= boxes[i + 1]["box"][1] - b["box"][3] <= 0.055 and not HEADER_TIME_RE.match(boxes[i + 1]["text"].strip()):
+                if (
+                    i + 1 < len(boxes)
+                    and 0 <= boxes[i + 1]["box"][1] - b["box"][3] <= 0.055
+                    and not HEADER_TIME_RE.match(boxes[i + 1]["text"].strip())
+                    and not SC_HEADER_RE.fullmatch(boxes[i + 1]["text"].strip())
+                ):
                     body = boxes[i + 1]["text"].strip()
                     if not _is_noise_token(body):
                         observations.append({"t_s": t, "sender": sender, "text": body, "score": boxes[i + 1]["score"]})
@@ -575,6 +704,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("duration_s", type=float)
     ap.add_argument("--layout-only", action="store_true")
     ap.add_argument("--known-chat", default="")
+    ap.add_argument("--known-layout", default="")
     args = ap.parse_args(argv[1:])
 
     cut, frame_dir = args.cut, Path(args.frame_dir)
@@ -583,9 +713,11 @@ def main(argv: list[str]) -> int:
     out_layout.parent.mkdir(parents=True, exist_ok=True)
     out_lines.parent.mkdir(parents=True, exist_ok=True)
 
+    known_zones = json.loads(Path(args.known_layout).read_text(encoding="utf-8"))["zones"] if args.known_layout else None
+
     ocr_ok = ocr_frames.ocr_available()
-    base, key, vision_ok = _vision_configured()
-    if not ocr_ok and not vision_ok:
+    base, key, vision_ok = _vision_configured() if known_zones is None else ("", "", False)
+    if not ocr_ok and not vision_ok and known_zones is None:
         out_layout.write_text(json.dumps({"available": False, "zones": {}, "calls": []}, ensure_ascii=False, indent=1), encoding="utf-8")
         out_lines.write_text("[]\n", encoding="utf-8")
         return 0
@@ -612,24 +744,29 @@ def main(argv: list[str]) -> int:
             reqs.append({"id": f"{prefix}_{idx}", "t": t, "path": extracted[t]})
         return reqs
 
-    grid_reqs = ensure_frames(_sample_times(dur_raw, 4), "g")
-    vision_zones = None
-    if vision_ok:
-        try:
-            sheet_b64 = build_contact_sheet([r["path"] for r in grid_reqs], frame_dir / "layout_sheet_2x2.jpg")
-            raw_ans = pick_frame.ask(base, key, sheet_b64, LAYOUT_SURVEY_PROMPT, max_tokens=700, kind="layout_survey", t=grid_reqs[0]["t"])
-            vision_zones = parse_vision_layout(raw_ans)
-        except Exception:
-            vision_zones = None
+    if known_zones is not None:
+        zones = known_zones
+        survey_reqs: list[dict] = []
+    else:
+        grid_reqs = ensure_frames(_sample_times(dur_raw, 4), "g")
+        vision_zones = None
+        if vision_ok:
+            try:
+                sheet_b64 = build_contact_sheet([r["path"] for r in grid_reqs], frame_dir / "layout_sheet_2x2.jpg")
+                raw_ans = pick_frame.ask(base, key, sheet_b64, LAYOUT_SURVEY_PROMPT, max_tokens=700, kind="layout_survey", t=grid_reqs[0]["t"])
+                vision_zones = parse_vision_layout(raw_ans)
+            except Exception:
+                vision_zones = None
 
-    survey_n = 4 if vision_zones is not None else min(10, max(4, round(dur_raw / 15.0)))
-    survey_reqs = grid_reqs if survey_n == 4 else ensure_frames(_sample_times(dur_raw, survey_n), "s")
-    survey_doc = ocr_frames.read_batch("tiny", survey_reqs) if ocr_ok else {"frames": []}
-    zones = survey_zones((survey_doc or {"frames": []})["frames"], known_chat=known_chat, vision_zones=vision_zones)
+        survey_n = 4 if vision_zones is not None else min(10, max(4, round(dur_raw / 15.0)))
+        survey_reqs = grid_reqs if survey_n == 4 else ensure_frames(_sample_times(dur_raw, survey_n), "s")
+        survey_doc = ocr_frames.read_batch("tiny", survey_reqs) if ocr_ok else {"frames": []}
+        zones = survey_zones((survey_doc or {"frames": []})["frames"], known_chat=known_chat, vision_zones=vision_zones)
 
     lines: list[dict] = []
     step_s = max(1.5, round(dur_raw / 160.0, 2))
     active_rois = [r for r in (zones.get("chat_roi"), zones.get("sc_roi")) if r is not None]
+    dense_doc = None
     if not args.layout_only and ocr_ok and active_rois:
         roi = _union_roi(active_rois)
         dense_times, t = [], 0.2
@@ -643,6 +780,7 @@ def main(argv: list[str]) -> int:
     layout_payload = {
         "available": True,
         "layout_only": bool(args.layout_only),
+        "dense_available": dense_doc is not None,
         "survey_frames": len(survey_reqs),
         "sample_step_s": (step_s if active_rois and not args.layout_only else None),
         "extracted_lines": len(lines),

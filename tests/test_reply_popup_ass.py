@@ -97,3 +97,33 @@ def test_narrow_sidebar_fits_within_bounds_without_single_char_orphan_line():
         assert max(mx0, mx1) + max(coords[::2]) <= x1_px
         assert y0_px <= my0 == my1
         assert my0 + max(coords[1::2]) <= y1_px
+
+
+@pytest.mark.parametrize(
+    "box,text",
+    [
+        ([0.095, 0.146, 0.432, 0.516], "就要团子" * 10),
+        ([0.095, 0.146, 0.432, 0.516], "清晨窗台上的风铃响了整整一上午，大家都在等今天的新曲预告和茶话会开场呢！"),
+        ([0.033, 0.215, 0.264, 0.61], "就要团子" * 10),
+        ([0.05, 0.10, 0.38, 0.355], "就要团子" * 8),
+    ],
+)
+def test_forty_plus_char_sc_fits_completely_inside_safe_zone_without_covering_face_or_captions(box, text):
+    base = _subtitle()
+    card = dict(start_ms=59090, end_ms=65590, text=text, type="sc", side="left", box=box)
+    out = append_popups(base, [card], FONT)
+    assert out != base
+    layers = [line.split(",", 9)[-1] for line in out.splitlines() if ",ReplyPopup," in line]
+    texts = [re.sub(r"\{[^}]*\}", "", line) for line in layers if r"\p1" not in line]
+    assert texts[0] == "醒目留言"
+    assert "".join(texts[1:]) == text
+    x0_px, y0_px, x1_px, y1_px = round(box[0] * 1920), round(box[1] * 1080), round(box[2] * 1920), min(round(box[3] * 1080), round(0.61 * 1080))
+    person_x0_px = round(0.443 * 1920)
+    for shape in layers[:3]:
+        coords = list(map(int, re.findall(r"\d+", shape.split("}", 1)[-1])))
+        motion = re.search(r"\\move\((\d+),(\d+),(\d+),(\d+),", shape)
+        mx0, my0, mx1, my1 = map(int, motion.groups())
+        assert x0_px <= min(mx0, mx1)
+        assert max(mx0, mx1) + max(coords[::2]) <= x1_px < person_x0_px
+        assert y0_px <= my0 == my1
+        assert my0 + max(coords[1::2]) <= y1_px <= round(0.61 * 1080)
