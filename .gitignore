@@ -62,3 +62,6 @@ __pycache__/
 # 本地模型名覆盖配置（不含密钥，按网关自行生成，保留模板）
 config/models.json
 !config/models.example.json
+
+# Linux/WSL fontconfig per-directory cache file
+.uuid

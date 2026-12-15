@@ -522,6 +522,16 @@ class ClipState:
             }
             self.save()
 
+    def self_reference_notices(self) -> list[str]:
+        if self.step("review").get("status") != "DONE" or self.data["clip"].get("status") == "SUPERSEDED":
+            return []
+        return self.data.get("review", {}).get("self_reference_notices", [])
+
+    def run_summary_fields(self, extra: dict[str, object]) -> dict[str, object]:
+        if notices := self.self_reference_notices():
+            extra["self_reference_notices"] = notices
+        return {"cpa_calls": self.cpa_call_count(), **extra}
+
     def released_reasons(self) -> set[str]:
         return {item["reason"] for item in self.data.get("released", []) if item.get("reason")}
 

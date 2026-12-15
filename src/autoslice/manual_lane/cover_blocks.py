@@ -140,7 +140,7 @@ def block_spec(row: Mapping[str, Any]) -> dict[str, Any] | str:
         return found
     host, guests, keep = found
     person, head = host_body_boxes(row, host)
-    spec = {k: v for k, v in row["spec"].items() if k not in ("lines", "layout", "column_rows", "rows", "at")}
+    spec = {k: v for k, v in row["spec"].items() if k not in ("lines", "layout", "column_rows", "rows", "at", "blur", "blur_src")}
     body = {**({"host_person": person} if person is not None else {}), **({"host_head": head} if head is not None else {})}
     return {**spec, **body, "face": host, "main_face": host, "keep": keep, "block_guests": [{"name": None, "face": g} for g in guests]}
 

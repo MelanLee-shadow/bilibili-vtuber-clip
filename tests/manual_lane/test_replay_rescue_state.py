@@ -103,6 +103,52 @@ def advance(tmp_path, day, host, *, windows=((S, S + 700),), config=None, now=NO
                       work_dir=str(tmp_path / "work"), now=now)
 
 
+_LAUNCHED_DAY = pytest.StashKey[tuple[Path, Path, str, tuple[str, ...]]]()
+
+
+@pytest.fixture
+def launched_day(tmp_path, tmp_path_factory, request, world, stub_host_tool):
+    """Clone one real initial launch of `ledger_day(world, ...)` into `tmp_path` so controller follow-up tests keep
+    isolated files and paths without re-decoding and re-cutting the same 702 s replay."""
+    cached = request.session.stash.get(_LAUNCHED_DAY, None)
+    if cached is None:
+        base = tmp_path_factory.mktemp("launched-day")
+        template_host, template_day = InProcessHost(), ledger_day(world, base)
+        assert advance(base, template_day, template_host) is True
+        cached = (base, world["torn"].parent, json.dumps(template_day, ensure_ascii=False), tuple(template_host.calls))
+        request.session.stash[_LAUNCHED_DAY] = cached
+    base, base_world, raw_day, calls = cached
+    world_root = world["torn"].parent
+
+    def relocate(text: str) -> str:
+        for old, new in ((base, tmp_path), (base_world, world_root)):
+            if old != new:
+                esc_old, esc_new = json.dumps(str(old))[1:-1], json.dumps(str(new))[1:-1]
+                text = text.replace(esc_old, esc_new)
+                if esc_old != str(old):
+                    text = text.replace(str(old), str(new))
+        return text
+
+    for folder in ("day", "work", "landing"):
+        src_dir = base / folder
+        if not src_dir.is_dir():
+            continue
+        dst_dir = tmp_path / folder
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        for src in sorted(src_dir.rglob("*")):
+            dst = dst_dir / src.relative_to(src_dir)
+            if src.is_dir():
+                dst.mkdir(parents=True, exist_ok=True)
+            elif src.suffix == ".json":
+                dst.write_text(relocate(src.read_text(encoding="utf-8")), encoding="utf-8")
+                dst.chmod(src.stat().st_mode & 0o777)
+            else:
+                shutil.copy2(src, dst)
+    host = InProcessHost()
+    host.calls = list(calls)
+    return host, json.loads(relocate(raw_day))
+
+
 # ===== controls: nothing is done when nothing should be =======================================================================
 
 @pytest.mark.parametrize("case", ["no open gap", "waived gap", "room live", "rescue not enabled", "stream ended a moment ago"])
@@ -170,9 +216,8 @@ def test_a_running_job_is_not_started_again_and_one_that_vanished_is_retried(tmp
     assert day["replay_rescue"]["gaps"][rs.key_of(GAP)]["state"] == FAILED and host.calls == []
 
 
-def test_a_landed_rescue_fills_the_gap_by_discovers_own_rule_and_the_clip_that_waited_for_it_is_run(tmp_path, world, stub_host_tool):
-    host, day = InProcessHost(), ledger_day(world, tmp_path)
-    advance(tmp_path, day, host)
+def test_a_landed_rescue_fills_the_gap_by_discovers_own_rule_and_the_clip_that_waited_for_it_is_run(tmp_path, world, launched_day):
+    host, day = launched_day
     advance(tmp_path, day, host, now=NOW + 30)
     entry = day["replay_rescue"]["gaps"][rs.key_of(GAP)]
     assert entry["state"] == LANDED and len(entry["landed"]) == 2 and "已落地" in rs.describe(entry)

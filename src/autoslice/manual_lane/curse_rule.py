@@ -322,8 +322,57 @@ class Item:
                 "drafts": list(self.drafts), "dedicated": list(self.dedicated), "objections": list(self.verdict.objections)}
 
 
+_SAFE_COMPOUNDS = re.compile(
+    r"(?:体操|早操|做操|课间操|广播操|健身操|操场|操作|操心|操控|操练|操纵|操盘|操办|操持|操劳|操守|曹操|节操|情操|贞操|同室操戈)"
+)
+
+
 def _flat(text: str) -> str:
     return re.sub(r"\s+", "", text)
+
+
+def _edge_word(line: str) -> tuple[str, str]:
+    """Return `(word, 'head'|'tail')` when an isolated interjection sits at either end of a multi-clause line."""
+    from . import channel
+
+    parts = re.findall(r"[^\W_]+", line)
+    if len(parts) < 2:
+        return "", ""
+    isolated = set(channel.heavy_curse()["isolated"])
+    if parts[0] in isolated:
+        return parts[0], "head"
+    if parts[-1] in isolated:
+        return parts[-1], "tail"
+    return "", ""
+
+
+def _single_source(line: str, cue: subtitle_track.TrackCue, ev: ClipEvidence, evidence: Evidence) -> Verdict | None:
+    word, side = _edge_word(line)
+    if not word:
+        return None
+
+    def confirms(text: str) -> bool:
+        cleaned = _SAFE_COMPOUNDS.sub("", text)
+        key = text_overlap.key(cleaned)
+        if not key:
+            return False
+        if key == word or _edge_word(cleaned)[0] == word:
+            return True
+        return key.startswith(word) if side == "head" else key.endswith(word)
+
+    if any(map(confirms, (*evidence.read_aloud, *evidence.dedicated))):
+        return None
+    sources = dict(evidence.readings)
+    c_start, c_end = float(cue["start_s"]), float(cue["end_s"])
+    for b in ev.bcut:
+        if float(b["start_s"]) < c_end and float(b["end_s"]) > c_start:
+            for src, txt in ev.cue_readings(int(b["id"])).items():
+                if confirms(txt):
+                    sources[src] = txt
+    heard = {s for s, t in sources.items() if confirms(t)}
+    if heard in ({"bcut"}, {"jianying"}):
+        return Verdict("hold", word, f"合句边缘的「{word}」仅有 {next(iter(heard))} 识别，须复听确认")
+    return None
 
 
 def _heavy_lines(clip_dir: Path, host: str, exempt: Set[int] | None) -> list[tuple[int, subtitle_track.TrackCue]]:
@@ -333,7 +382,8 @@ def _heavy_lines(clip_dir: Path, host: str, exempt: Set[int] | None) -> list[tup
     if exempt is None:
         return []
     return [(n, c) for n, c in enumerate(subtitle_track.read_track(clip_dir), 1) if n not in exempt
-            and c.get("speaker") in (None, "", host) and find(subtitle_track.plain_text(str(c["text"])))]
+            and c.get("speaker") in (None, "", host)
+            and (find(line := subtitle_track.plain_text(str(c["text"]))) or _edge_word(line)[0])]
 
 
 def plan(clip_dir: Path, *, start_ms: int, host: str, exempt: Set[int] | None = frozenset(),
@@ -372,6 +422,8 @@ def plan(clip_dir: Path, *, start_ms: int, host: str, exempt: Set[int] | None = 
                                     tuple(str(x) for x in (row.get("danmaku") or ())) + tuple(str(x) for x in ([row["read_aloud"]] if row.get("read_aloud") else ())),
                                     soft)
         verdict = judge(line, evidence_of_line, seat=seat, answers=answers, soft_lines=soft_lines, drafts=drafts)
+        if verdict.kind is None:
+            verdict = _single_source(line, cue, ev, evidence_of_line) or verdict
         if verdict.kind is None:
             continue
         item = Item(n, float(cue["start_s"]), line, verdict, did, readings, evidence_of_line.drafts, evidence_of_line.dedicated)

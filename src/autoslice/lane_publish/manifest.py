@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from src.autoslice.base.audio_receipt import audio_correspondence_publish_verdict
 from src.autoslice.manual_lane import intro_attestation
 from src.autoslice.unresolved_findings_gate import lane_unresolved_findings_problem
 from src.autoslice.upload_tag_policy import apply_tag_policy
@@ -64,8 +65,22 @@ def _intro(package: Path, name: str, seal: dict[str, Any]) -> dict[str, Any]:
         raise Refused(REFUSED, f"{exc}：不写半截的上传清单") from exc
 
 
+def _record_audio_problem(record: object, *, allow_unverified_audio: bool) -> str | None:
+    if not isinstance(record, dict):
+        return "record.json 不是 JSON 对象"
+    corr = record.get("subtitle_audio_correspondence")
+    if corr is None and record.get("record_kind") != "FINISHED_MEDIA_REVIEW":
+        return None
+    verdict, reason = audio_correspondence_publish_verdict(corr)
+    if verdict == "BLOCK":
+        return reason
+    if verdict == "UNVERIFIED" and not allow_unverified_audio:
+        return f"{reason}（人工确认音画同步后须显式传 --allow-unverified-audio 放行）"
+    return None
+
+
 def make(*, video: Path, cover: Path, package_audit: Path, title: str, tags: str | None, final_human_review: Path | None,
-         authorized_by: str, quote: str, out: Path) -> dict[str, Any]:
+         authorized_by: str, quote: str, out: Path, allow_unverified_audio: bool = False) -> dict[str, Any]:
     package = video.absolute().parent
     name = package.name
     for path, suffix in ((video, ".mp4"), (cover, ".cover.png")):
@@ -81,6 +96,8 @@ def make(*, video: Path, cover: Path, package_audit: Path, title: str, tags: str
     record = read_json(record_path, "record.json")
     if doubt := lane_unresolved_findings_problem(record):
         raise Refused(GATE, doubt)
+    if audio_problem := _record_audio_problem(record, allow_unverified_audio=allow_unverified_audio):
+        raise Refused(GATE, audio_problem)
     sealed_title = (package / f"{name}.title.txt").read_text(encoding="utf-8").rstrip("\n")
     if title != sealed_title:
         raise Refused(GATE, f"要上的标题「{title}」不是包里封存的标题「{sealed_title}」")
@@ -94,6 +111,8 @@ def make(*, video: Path, cover: Path, package_audit: Path, title: str, tags: str
         "description": (package / f"{name}.description.txt").read_text(encoding="utf-8").strip(),
         "season": _season(), "package_attestation": attestation,
         "authorization": {"by": authorized_by, "quote": quote, "at": now()}, "created_at": now()}
+    if allow_unverified_audio:
+        doc["allow_unverified_audio"] = True
     if final_human_review is None and (selection := cover_rotation.freeze(out.absolute(), doc)):
         doc["cover_rotation"] = selection
     if doc["candidate_id"] != name:
@@ -142,8 +161,12 @@ def problems(doc: dict[str, Any]) -> list[str]:
 
 
     record = (attestation.get("record") or {}).get("path")
-    if record and not found and (doubt := lane_unresolved_findings_problem(read_json(Path(record), "record.json"))):
-        found.append(doubt)
+    if record and not found:
+        loaded_record = read_json(Path(record), "record.json")
+        if doubt := lane_unresolved_findings_problem(loaded_record):
+            found.append(doubt)
+        if audio_problem := _record_audio_problem(loaded_record, allow_unverified_audio=doc.get("allow_unverified_audio") is True):
+            found.append(audio_problem)
     return found
 
 

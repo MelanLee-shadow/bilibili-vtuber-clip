@@ -740,8 +740,10 @@ def auto_round(task: Path, *, discover_days: Callable[[], dict[str, Any]],
             if (seen and seen["reason"] == RECHECK_INCOMPLETE and seen["times"] >= _stuck_after(seen["reason"])
                     and not any(row["cid"] == cid for row in stuck)):
                 stuck.append({"cid": cid, **seen})
-        done = [cid for cid in ran if finished(ClipState.load(task / "state" / f"{cid}.json"), task / "clips" / cid, upload=upload or cid in released)]
-        stale = [cid for cid, state in _states(task).items() if state.data["clip"].get("status") != "SUPERSEDED"
+        states = _states(task)
+        done = [cid for cid in ran if finished(states[cid], task / "clips" / cid, upload=upload or cid in released)]
+        notices = {cid: lines for cid in ran if (lines := states[cid].self_reference_notices())}
+        stale = [cid for cid, state in states.items() if state.data["clip"].get("status") != "SUPERSEDED"
                  and stopped_at(state) == ("upload", RELEASE_STALE)]
         added_stale = False
         for cid in stale:
@@ -774,6 +776,7 @@ def auto_round(task: Path, *, discover_days: Callable[[], dict[str, Any]],
             reclaim_skipped = str(exc)
         return {"status": "ROUND_DONE", "discover": found, "ran": ran,
                 **({"reseated": reseated} if reseated else {}),
+                **({"self_reference_notices": notices} if notices else {}),
                 "waiting_gap": {cid: {"reason": GAP_WAIT, "gap": label} for cid, label in waiting_gap.items()},
                 "undecidable": {cid: [d["id"] for d in held] for cid, state in _states(task).items()
                                 if (held := undecidable_module.undecidable(state, task / "clips" / cid))},

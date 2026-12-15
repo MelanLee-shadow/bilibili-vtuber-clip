@@ -209,3 +209,36 @@ def test_ordinary_step3_ladder_windows_and_cache_keys_equal_base():
             keys = [key_for(w["audio"], w["tempo"], model["name"], model["slug"], prompt_for(w, prompt))
                     for w in (a, b)]
             assert hashlib.sha256(keys[0].encode()).digest() == hashlib.sha256(keys[1].encode()).digest()
+
+
+@pytest.mark.parametrize("corrected", [True, False])
+def test_final_self_reference_notice_survives_high_confidence_without_holding(tmp_path, monkeypatch, capsys, corrected):
+    from argparse import Namespace
+    from src.autoslice.manual_lane import channel_facts, cli
+
+    _providers(monkeypatch)
+    monkeypatch.setattr(channel_facts, "self_references", lambda: ("青禾", "小秋禾"))
+    decision = {"id": "d493", "confidence": "高", "affects_meaning": False, "reason": "合成裁决"}
+    ctx, steps, cpa, _, fmr = _runner(tmp_path, monkeypatch, _answer([decision]), text="秋禾又忘带书啦")
+    path = ctx.clip_dir / "subs/doubts.json"
+    rows = json.loads(path.read_text())
+    rows[0]["noun_questions"] = [{"kind": "person", "text": "秋禾", "why": "可能是自称"}]
+    assert channel_facts.mark_self_references(ctx, rows) == [("d493", "秋禾", "青禾")]
+    path.write_text(json.dumps(rows))
+    fix = {"subtitles": [{"cue_id": 1, "text": "青禾又忘带书啦"}]} if corrected else {}
+    cpa.responses.append(_answer([decision], fixes=fix))
+    report = run_clip(ctx, steps)
+    assert report.stopped_at is None and "seal" in fmr
+    assert not _row(ctx)["vote_pending"] and _row(ctx)["confidence"] == "高"
+    assert ("青禾又忘带书啦" in (ctx.clip_dir / "subs/final.srt").read_text()) == corrected
+    notices = ctx.state.self_reference_notices()
+    assert len(notices) == (0 if corrected else 1)
+    if notices:
+        assert "终稿「秋禾」" in notices[0] and "登记「青禾」" in notices[0]
+        assert notices[0] in (ctx.clip_dir / "PROCESS.md").read_text()
+    assert cli._finish_run("clip", ctx, report) == 0
+    result = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert result.get("self_reference_notices", []) == notices
+    for cid in ("clip", None):
+        assert cli.cmd_status(Namespace(task_dir=tmp_path, cid=cid)) == 0
+        assert ("自称提醒" in capsys.readouterr().out) != corrected

@@ -38,6 +38,8 @@ class VoteConflict(TypedDict, total=False):
     repeated: str
     occurrences: int
     phonetic: str
+    self_reference: str
+    high_prior: str
 
 
 class DecisionView(TypedDict, total=False):
@@ -52,6 +54,7 @@ class DecisionView(TypedDict, total=False):
     high_prior: str
     vote_pending: bool           # a post-vote clip-name conflict still requires audio adjudication
     vote_conflicts: list[VoteConflict]
+    self_reference_drafts: list[str]
 
 
 class Decision(DecisionView, total=False):
@@ -430,7 +433,7 @@ def decide(row: CpaAnswer | None, current: str, *, maintained: bool) -> Decision
 
 
 SETTLE_RULE = ("定字与改判是同一条规则（第 3 步、复审、宽窗仲裁都按它）：按全片上下文取最可能的读法，"
-               "有听音证据且通顺即定，不因是现稿就留，也不因多几家识别器写法一致就换。第 3 步已按语境定下的字，"
+               "有听音证据且通顺即定，不因是现稿就留，也不因多几家识别器写法一致就换；与本片明确场景或弹幕实词证据矛盾的高频泛化同音字，按语境定形。第 3 步已按语境定下的字，"
                "复审和仲裁要改它，必须指出它在语境里错在哪（讲不通，或与前后文、听音证据矛盾）；别的读法也讲得通、"
                "或有几家识别器写成那样，都不是错处，识别器常共有同一个高频词偏置，一致不等于对。"
                "没有指出错处就保持原字，并按原字的语境依据判高把握；指出了错处、而听音证据支持的读法通顺，就按它改定，"

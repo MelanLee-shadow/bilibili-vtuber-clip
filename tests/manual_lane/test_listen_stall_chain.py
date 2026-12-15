@@ -194,7 +194,7 @@ def test_a_normal_answer_is_unchanged(tmp_path):
 
 
 def test_the_first_level_has_no_fallback_model():
-    assert step3_evidence.M38 == {'name': HYDROGEN, 'slug': '38m'}
+    assert step3_evidence.M38 == {'name': 'gpt-6.3-astra', 'slug': '38m'}
 
 
 def test_old_code_waited_four_times_ten_minutes_then_quota_new_code_suspends_and_resumes_on_the_same_model(tmp_path,

@@ -85,12 +85,13 @@ class NameAnswer(TypedDict, total=False):
     reason: JsonValue
 
 
-class NameRecord(TypedDict):
+class NameRecord(TypedDict, total=False):
     enabled: bool
     groups: list[Group]
     changes: list[NameChange]
     undecided: list[str]
     refused: list[dict[str, object]]       # table-name rewrites the line's ordinary recognisers gave no near sound for (name_sound)
+    lookup: list[object]
     cpa_call: CpaEvent | None
     cpa_error: str
 
@@ -376,10 +377,6 @@ def _table_spellings(group: Group, rows: Sequence[name_match.NameRow]) -> list[s
     return out
 
 
-def _written_sources(pool: str, title: str) -> str:
-    return f"{pool}\n{title}"
-
-
 def _allowed(group: Group, sources: str) -> set[str]:
     """The spellings this group may be written with (e05 §5.4): the table's, its own (including cross-run candidates),
     and any spelling of the same sound the danmaku or the title carries.  Nothing invented from the sound is in this set."""
@@ -469,7 +466,8 @@ def _place_view(place: Place, texts: Mapping[CueId, str], doubts_by_cue: Mapping
 
 
 def build_prompt(groups: Sequence[Group], texts: Mapping[CueId, str], doubts_by_cue: Mapping[CueId, FinalDoubt],
-                 cue_order: Sequence[CueId], sources: str, title: str, table: Sequence[name_match.NameRow]) -> str:
+                 cue_order: Sequence[CueId], sources: str, title: str, table: Sequence[name_match.NameRow],
+                 *, visible_sources: str | None = None) -> str:
     from .step_io import _render
 
     order = [c for c in cue_order if c in texts] or list(texts)
@@ -490,7 +488,7 @@ def build_prompt(groups: Sequence[Group], texts: Mapping[CueId, str], doubts_by_
     return _render("name_consistency.md", groups=json.dumps(rows, ensure_ascii=False, indent=1),
                    table=json.dumps([{"name": r["name"], "aliases": list(r["aliases"]), "role": r["role"],
                                       "note": r["note"]} for r in table], ensure_ascii=False, indent=1),
-                   title=title or "（无）", written_sources="\n".join(sources.splitlines()[:400]) or "（无）")
+                   title=title or "（无）", written_sources=(sources if visible_sources is None else visible_sources) or "（无）")
 
 
 # ----- CPA's answer -------------------------------------------------------------------------------------------------
@@ -581,20 +579,20 @@ def apply_answers(groups: Sequence[Group], answers: Mapping[str, NameAnswer], so
 
 # ----- the pass -----------------------------------------------------------------------------------------------------
 def danmaku_pool(clip_dir: Path) -> list[str]:
-    """The clip's chat text, senders and gift names (`danmaku/lines.json`), one of the two written sources a
-    spelling may come from (e05 §5.4).  Empty when the step wrote none.  (chat_window reads the file.)"""
+    """All chat spellings remain eligible in `_allowed` even when prompt context is filtered."""
     return chat_window.texts(clip_dir)
 
 
 def resolve(ctx: Ctx, doubts: Sequence[FinalDoubt], cue_order: Sequence[CueId], *,
             ask: Callable[..., CpaEvent] | None = None,
-            extra_candidates: Mapping[CueId, Sequence[str]] | None = None) -> NameRecord:
+            extra_candidates: Mapping[CueId, Sequence[str]] | None = None,
+            lookup: Sequence[str] = (), lookup_entries: Sequence[object] = ()) -> NameRecord:
     """Settle the decided names with one CPA call and update the caller's doubt rows in place."""
     from .step_io import _ask_cpa, _cpa_ok
 
     cfg = rules("name_consistency")
     record: NameRecord = {"enabled": bool(cfg.get("enabled", True)), "groups": [], "changes": [],
-                              "undecided": [], "refused": [], "cpa_call": None, "cpa_error": ""}
+                          "undecided": [], "refused": [], "lookup": list(lookup_entries), "cpa_call": None, "cpa_error": ""}
     protected_spans = _protected_spans(ctx, doubts)
 
     def mask_reading(text: str, cue_id: CueId) -> str:
@@ -616,15 +614,19 @@ def resolve(ctx: Ctx, doubts: Sequence[FinalDoubt], cue_order: Sequence[CueId], 
     groups = scan(scannable, min_syllables=int(cfg.get("min_syllables") or 2),
                   max_syllables=int(cfg.get("max_syllables") or 5), extra_candidates=candidates)
     if not groups:
-        if protected_spans and (ctx.clip_dir / RECORD).is_file():
+        if lookup_entries or (protected_spans and (ctx.clip_dir / RECORD).is_file()):
             write_record(ctx.clip_dir, record)
         return record
     record["groups"] = groups
-    pool = danmaku_pool(ctx.clip_dir)
+    from . import spelling_evidence
     title = str((ctx.state.data.get("clip") or {}).get("hook") or "")
-    sources = _written_sources("\n".join(pool), title)
+    sources = "\n".join([*danmaku_pool(ctx.clip_dir), title, *lookup])
+    focus = {p.cue_id for g in groups for ps in g.spellings.values() for p in ps}
+    chat = spelling_evidence.clip_chat_section(ctx, [d for d in doubts if d.get("cue_id") in focus],
+                                               terms=[w for g in groups for w in (*g.spellings, *g.alt_candidates)])
     doubts_by_cue: dict[CueId, FinalDoubt] = {d.get("cue_id"): d for d in doubts}
-    prompt = build_prompt(groups, texts, doubts_by_cue, cue_order, sources, title, name_match.table_rows())
+    prompt = build_prompt(groups, texts, doubts_by_cue, cue_order, sources, title, name_match.table_rows(),
+                          visible_sources="\n".join(s for s in (chat, *lookup) if s))
     reply = (ask or _ask_cpa)(ctx, CALL_ID, prompt)
     record["cpa_call"] = cast("CpaEvent", {k: v for k, v in reply.items() if k not in {"response_text", "http_log"}})
     answers: dict[str, NameAnswer] = {}
@@ -671,7 +673,7 @@ def write_record(clip_dir: Path, record: NameRecord) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     doc = {"groups": [g.as_record() for g in groups_of(record)], "changes": record.get("changes") or [],
            "undecided": record.get("undecided") or [], "refused": record.get("refused") or [], "cpa_call": record.get("cpa_call"),
-           "cpa_error": record.get("cpa_error") or ""}
+           "cpa_error": record.get("cpa_error") or "", **({"lookup": record["lookup"]} if record.get("lookup") else {})}
     path.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
     return path
 
@@ -735,28 +737,24 @@ def _replace_in_parts(txt_before: str, parts: list[dict[str, object]], st: int, 
     return False
 
 
-def settle_playbook_rows(agent: object, answers: list[dict[str, object]]) -> tuple[list[dict[str, object]], str]:
+def settle_playbook_rows(agent: object, answers: list[dict[str, object]], *,
+                         drafts: Sequence[tuple[object, Sequence[object]]] = ()) -> tuple[list[dict[str, object]], str]:
     """Run unmasked whole-clip name consistency on a copy of playbook rows with partition/layout/read-rate rollback."""
     import copy, functools
-    from .step_io import _ask_cpa
+    from . import answer_context, spelling_evidence, step_io, work_lookup
 
     rows = copy.deepcopy(answers)
     ctx, bcut = getattr(agent, "ctx"), getattr(agent, "bcut")
     _rows_map, final = getattr(agent, "decisions")(rows)
-    from . import answer_context
     chat = answer_context.Context(list(bcut), chat_window.rows(ctx.clip_dir))
     for d in final:
         if (k := chat.index_of(d.get("cue_id"))) is not None:
             d["danmaku"] = chat.chat_lines(k)
     ans_by_did = {str(r.get("id")): r for r in rows}
     final = [d for d in final if not (ans_by_did.get(str(d.get("id"))) or {}).get("drop")]
-    extra = {d.get("cue_id"): list(dict.fromkeys(cands)) for d in final
-             if (arow := ans_by_did.get(str(d.get("id"))) or {})
-             and (cands := [str(c) for key in ("noun_questions", "vote_conflicts")
-                            for item in (arow.get(key) or ()) if isinstance(item, Mapping) and not item.get("split_vote")  # type: ignore[union-attr]
-                            for c in (item.get("candidates") or ()) if c])}
-    rec = resolve(ctx, final, [c["id"] for c in bcut],
-                  ask=functools.partial(_ask_cpa, purpose="name-consistency"), extra_candidates=extra)
+    titles = work_lookup.draft_titles([ag for ag, _ in drafts] or [agent])
+    extra, lookup, entries = spelling_evidence.name_candidates(final, ans_by_did, titles, [r for _, r in drafts])  # type: ignore[arg-type]
+    rec = resolve(ctx, final, [c["id"] for c in bcut], ask=functools.partial(step_io._ask_cpa, purpose="name-consistency"), extra_candidates=extra, lookup=lookup, lookup_entries=entries)
     if rec.get("cpa_call"):
         getattr(agent, "calls").append(rec["cpa_call"])
     changes_by_cid: dict[CueId, list[NameChange]] = {}
@@ -777,6 +775,7 @@ def settle_playbook_rows(agent: object, answers: list[dict[str, object]]) -> tup
                                            and not _replace_in_parts(txt, arow["parts"], st, en, old_s, new_s)):  # type: ignore[arg-type]
                     ok = False; break
                 txt = txt[:st] + new_s + txt[en:]
+                spelling_evidence.rename_question(arow, old_s, new_s)
             if not ok:
                 arow.clear(); arow.update(snap); reverted.add(cid); continue
             backups[did] = (cid, snap)

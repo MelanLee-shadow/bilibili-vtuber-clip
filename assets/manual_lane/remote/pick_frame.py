@@ -4,7 +4,7 @@
 Cover frame choice (skill 7, and the 692 review).  For each candidate time, extract one full-resolution frame (the cut
 is 1920x1080, so boxes read from it are in that space) and ask the CPA vision route whether the picture shows an
 unrelated page or UI.  The first suitable CLEAN frame is read once more for boxes:
-every block of viewers' text wherever it sits (to blur), the host's face (the only thing the blur keeps off), the host's body (to keep clear of the blur, and the reference of the cover's
+every block of viewers' text or room overlay wherever it sits (for camera-window framing avoidance, never local blurring), the host's face, the host's body (the reference of the cover's
 generated layers) and the guest's body (the guest's layer of a composed cover).  The host is identified from the
 frame and nameplate, allowing the headwear actually shown instead of assuming her ears are visible.
 When its measured host face is below the cover size preference, the remaining near times are also checked.

@@ -4,7 +4,7 @@
 
 ## 1. 成片包结构与离线审计
 
-第 8 步运行 `package_guards.py` 与 `scripts/finished_media_review.py`，核对最终 MP4 的横屏分辨率、音视频流完整性、有声区间字幕覆盖、禁止内部占位词外泄、封面与标题字面一致性以及成员文件 SHA-256。你也可以对任意导出的审片包单独运行审计命令：
+第 8 步运行 `package_guards.py`、`src/autoslice/manual_lane/fmr_witness_reuse.py` 与 `scripts/finished_media_review.py`，在本地完成最终 MP4 的横屏分辨率、音视频流解码完整性、16kHz PCM 波形与片头/分段偏移对齐、已绑定上游识别底稿与成片字幕时间轴对应、有声区间字幕覆盖、禁止内部占位词外泄、封面与标题字面一致性以及成员文件 SHA-256 核验（正常生产与重打包无需重复发起整片联网语音识别）。你也可以对任意导出的审片包单独运行审计命令：
 
 ```bash
 .venv/bin/python scripts/audit_review_package.py --help

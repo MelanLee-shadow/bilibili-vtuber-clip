@@ -295,6 +295,7 @@ class Cover:
         from .step6_title import _cover_regions
         blur, keep = _cover_regions(boxes_doc)
         spec.pop("blur", None)
+        spec.pop("blur_src", None)
         spec.pop("room_layout", None)
         spec.update(frame_ui_spec(boxes_doc, blur, frame_size=frame_size or (1920,1080)), keep=keep)
         local_spec.write_text(json.dumps(spec, ensure_ascii=False, indent=2), encoding="utf-8")

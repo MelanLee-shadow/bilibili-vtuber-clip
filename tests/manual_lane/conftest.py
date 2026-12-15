@@ -135,12 +135,12 @@ def _no_persona_observation_by_default(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _reference_seeds_in_a_temporary_place(tmp_path_factory, monkeypatch):
+def _reference_seeds_in_a_temporary_place(_new_isolated_dir, monkeypatch):
     """The lane leaves what its clips looked up for the news crawler in a file of the media host's shared assets
     (references.seeds_path); no test writes there."""
     from src.autoslice.manual_lane import references
 
-    place = tmp_path_factory.mktemp("reference-seeds") / "reference_seeds.json"
+    place = _new_isolated_dir("reference-seeds") / "reference_seeds.json"
     monkeypatch.setattr(references, "seeds_path", lambda: place)
 
 

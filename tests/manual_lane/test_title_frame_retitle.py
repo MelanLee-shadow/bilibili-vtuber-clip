@@ -1026,7 +1026,12 @@ def test_resumed_plan_checks_frame_before_upload_without_rejudging(tmp_path, mon
     monkeypatch.setattr(step10_run, "cover_material", lambda _ctx: None)
     monkeypatch.setattr(title_acceptance, "stale", lambda *_args: pytest.fail("a made plan must not trigger a rejudge"))
     from types import SimpleNamespace
-    monkeypatch.setattr(step10_run._Run, "_job", lambda _self, _route: SimpleNamespace(title=title))
+
+    def fake_job(_self, _route, *, allow_unverified_audio):
+        assert allow_unverified_audio is False
+        return SimpleNamespace(title=title)
+
+    monkeypatch.setattr(step10_run._Run, "_job", fake_job)
 
     class ReachedPoll(Exception):
         pass

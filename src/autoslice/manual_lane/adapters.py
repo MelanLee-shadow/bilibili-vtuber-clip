@@ -53,6 +53,7 @@ CPA_TEXT_TRIES = 10
 CPA_TEXT_SCRIPT = Path(__file__).resolve().parents[3] / "assets" / "manual_lane" / "remote" / "cpa_text.py"
 # cpa_text.py's shared retry budget and busy window of a model, uploaded into the same directory
 BUSY_WINDOW_SCRIPT = CPA_TEXT_SCRIPT.with_name("cpa_busy_window.py")
+QUALITY_FEEDBACK_SCRIPT = CPA_TEXT_SCRIPT.with_name("cpa_quality_feedback.py")
 AGY_CLI_SCRIPT = Path(__file__).resolve().parents[3] / "assets" / "manual_lane" / "remote" / "agy_cli.py"
 # cpa_text.py and agy_cli.py classify a failed call with this module, uploaded into the same directory (stdlib only)
 FAILURE_CLASS_SCRIPT = Path(__file__).resolve().parents[3] / "src" / "autoslice" / "provider_failure_class.py"
@@ -704,6 +705,7 @@ class SshCpaJudge:
         self.remote.put(CPA_TEXT_SCRIPT, client_path)
         self.remote.put(FAILURE_CLASS_SCRIPT, f"{cdir}/{call_id}/provider_failure_class.py")
         self.remote.put(BUSY_WINDOW_SCRIPT, f"{cdir}/{call_id}/cpa_busy_window.py")
+        self.remote.put(QUALITY_FEEDBACK_SCRIPT, f"{cdir}/{call_id}/cpa_quality_feedback.py")
         cpa_cmd = (f"{REMOTE_SYSTEM_PY} -B {shlex.quote(client_path)} {shlex.quote(prompt_path)} "
                    f"{shlex.quote(out_path)} --model {shlex.quote(model)} --effort {shlex.quote(effort)} "
                    f"--tries {tries}{token_arg}{cache_arg}{format_arg}{images_arg} --stream --route-salt {shlex.quote(PurePosixPath(remote_dir).name)} --journal-dir {shlex.quote(journal_dir)} --logical-id {request_id}{source_arg}")

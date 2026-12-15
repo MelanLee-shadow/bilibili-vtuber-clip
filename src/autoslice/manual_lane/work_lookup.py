@@ -32,7 +32,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, cast
 
 from . import bilibili_lookup, channel, parallel
@@ -389,7 +389,7 @@ def _formal_names(layers: Sequence[LookupLayer]) -> list[str]:
     return names[:4]
 
 
-def lookup(query: str, graph: TopicGraph, *, web: LookupProvider) -> LookupResult:
+def lookup(query: str, graph: TopicGraph, *, web: LookupProvider, host_name: str = "") -> LookupResult:
     """{query, source, results, layers}: `layers` records every layer tried (results or error); `source` names the
     layers that found something; `results` is their union, each row tagged with its layer."""
     layers: list[LookupLayer] = []
@@ -414,7 +414,20 @@ def lookup(query: str, graph: TopicGraph, *, web: LookupProvider) -> LookupResul
                     break
         layers.append(baike)
         if not any(_mentions(query, row) for layer in layers for row in layer["results"]):
-            layers.append(_try("bilibili", query, lambda: web.bilibili(query)))
+            bili = _try("bilibili", query, lambda: web.bilibili(query))
+            h = host_name.strip()
+            if h and h not in query and not any(_mentions(query, row) for row in bili["results"]):
+                paired = f"{query} {h}"
+                extra = _try("bilibili", paired, lambda: web.bilibili(paired))
+                attempt: LookupAttempt = {"query": paired}
+                if extra.get("error"):
+                    attempt["error"] = str(extra["error"])
+                bili.setdefault("also_tried", []).append(attempt)
+                if extra["results"]:
+                    bili["results"] = [*bili["results"], *extra["results"]]
+                elif not bili.get("error") and extra.get("error"):
+                    bili["error"] = extra["error"]
+            layers.append(bili)
         if not any(_mentions(query, row) for layer in layers for row in layer["results"]):
             if getattr(web, "web_configured", False):
                 layers.append(_try("search_router", query, lambda: web.web(query)))
@@ -448,3 +461,33 @@ def _try(name: str, query: str, call: Callable[[], list[LookupRow]]) -> LookupLa
         return {"layer": name, "query": query, "results": list(call() or [])}
     except Exception as exc:  # noqa: BLE001 - recorded as evidence; the next layer runs, the doubt is never blocked
         return {"layer": name, "query": query, "results": [], "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+
+
+def draft_titles(agents: Sequence[object]) -> list[tuple[str, str]]:
+    """Collect (title, url) provenance from every completed `work` call across all step-3 runs, including losing drafts."""
+    titles: dict[tuple[str, str], None] = {}
+    for agent in agents:
+        trace = getattr(agent, "trace", None)
+        events = trace.get("events", ()) if isinstance(trace, Mapping) else ()
+        if not isinstance(events, Sequence):
+            continue
+        for event in events:
+            if not isinstance(event, Mapping) or event.get("event") != "tool_result":
+                continue
+            req = event.get("request")
+            if not isinstance(req, Mapping) or req.get("tool") != "work":
+                continue
+            result = event.get("result")
+            if not isinstance(result, Mapping) or result.get("status") != FOUND:
+                continue
+            hits = result.get("results")
+            if not isinstance(hits, Sequence):
+                continue
+            for hit in hits:
+                if not isinstance(hit, Mapping):
+                    continue
+                raw_t = hit.get("title") or hit.get("name_cn") or hit.get("name")
+                if isinstance(raw_t, str) and raw_t.strip():
+                    raw_u = hit.get("url")
+                    titles[(raw_t.strip(), raw_u.strip() if isinstance(raw_u, str) else "")] = None
+    return list(titles)

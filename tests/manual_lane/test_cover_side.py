@@ -247,7 +247,7 @@ def test_missing_bar_uses_channel_layout_only_when_the_frame_matches(tmp_path):
     measured_banner = [52, 24, 588, 66]
     frames = frame_ui_spec({"danmaku": [measured_banner, measured_chat]}, [measured_banner, measured_chat])
     assert frames["room_bars_src"][0] == measured_banner
-    assert frames["room_bars_src"][1] in frames["blur_src"]
+    assert frames["room_bars_src"][1] in frames["avoid_src"] and frames["blur_src"] == []
     missing = frame_ui_spec({}, [])
     room = missing["room_layout"]
     path = tmp_path / "spec.json"
@@ -261,4 +261,4 @@ def test_missing_bar_uses_channel_layout_only_when_the_frame_matches(tmp_path):
         image.putpixel((x, y), 255)
     image.save(frame)
     spec = side.read_frame_spec(job)
-    assert spec["blur_src"] == spec["avoid_src"] == spec["room_bars_src"] == room["bars"]
+    assert spec["avoid_src"] == spec["room_bars_src"] == room["bars"] and spec["blur_src"] == []

@@ -3,7 +3,7 @@
 Step 6 cover candidates on OCI3 (70-cover, lidousha-title-cover skill section 6): the same cover lines on 2-4
 feasible pictures, each rendered by the skill's render_cover.py and read once by CPA vision; the caller scores them
 with the repo's title_cover_candidates rules and keeps the best.
-- screenshot: the picked live frame (danmaku blurred), as before.
+- screenshot: the picked live frame (framed away from room UI, without local blurring).
 - emote: an official emote of the host (the repo's keyword pick, chosen by the caller) over the live frame, the
   guest as a crop of the same frame (skill: stream_frame, cutout none), the audience's sticker when the story is about the audience.
 - cutout: the frame with its background removed by CPA images/edits (skill redraw_background "cutout" prompt); the
@@ -717,7 +717,7 @@ class Run:
         if hf is None:                          # a cover of her without her face is not made
             return self.fail("screenshot", "HOST_FACE_NOT_FOUND")
         if self.pack:
-            return pack.screenshot(self, hf, [*spec.get("blur", []), *spec.get("blur_src", [])], head_top=head_top, spec=spec)
+            return pack.screenshot(self, hf, [], head_top=head_top, spec=spec)
         gf = self.guest_in_frame()
         if not self.guest_boxes:            # a solo frame: framed as the template says (cover_side)
             side_shot.solo(self, spec, hf, head_top, clock)
@@ -777,8 +777,8 @@ class Run:
             keep = [*keep, [fans["x"], fans["y"], min(1920, fans["x"] + layer_size(fans["src"], fans["cutout"], None, fans["h"], renderer)),
                             fans["y"] + round(fans["h"] * 0.65)]]
         self.specs.append(("emote", {"id": "emote", "frame": self.frame, "stickers": stickers,
-                                     **layout_text, "free_text_zones": True, "crop": crop, "blur_src": source.get("blur_src", []),
-                                     "blur": source.get("blur", []), "face": face, "keep": keep},
+                                     **layout_text, "free_text_zones": True, "crop": crop, "blur_src": [],
+                                     "blur": [], "face": face, "keep": keep},
                            f"官方表情包 {emote['id']}（{emote['label']}）" + ("点缀直播主播" if source_face else "；源帧确认无主播，表情包例外" if source.get("host_presence") == "absent" else "；源帧主播未能确认，不以贴纸量主体")
                            + ("，嘉宾保留在原截图中" if guest_box else "")
                            + (f"，粉丝贴纸用 {job['fans_emote']['id']} 号" if job.get("fans_emote") else ""),
@@ -1000,8 +1000,8 @@ class Run:
         """Render one candidate (no judge yet).  Returns its row."""
         job = self.job
         if route in ("cutout", "ai_sticker") and spec.get("frame") == self.frame and job.get("screenshot_spec"):
-            source = side_shot.read_frame_spec(job)
-            spec["blur_src"] = [*source.get("blur_src", []), *source.get("blur", [])]
+            spec.pop("blur", None)
+            spec["blur_src"] = []
             if "crop" not in spec and (window := side_shot.background_window(job, self.frame)):
                 spec["crop"] = window
         guest_measured = side_shot.prepare_background(self, route, spec, guest_measured, vision=vision)

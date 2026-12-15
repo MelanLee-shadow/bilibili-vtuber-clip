@@ -63,8 +63,44 @@ def test_disputed_self_names_route_homophones_to_spelling_review_and_near_sounds
     assert near_hits == [("d005", "香鸦", "星鸦")]
     assert near_row.get("vote_pending") is True and doubt_policy.is_hold(near_row) and doubt_policy.needs_listening(near_row)
     assert near_block == ""
+    assert near_row["self_reference_drafts"] == []
 
     (tmp_path / "subs/agent-trace.json").write_text(json.dumps({"events": [{"event": "cpa_result", "response": json.dumps(draft)}]}))
+    near, hits, _ = check_mark("秋禾", questions=False)
+    assert hits == [("d005", "秋禾", "青禾")]
+    assert "青禾又忘带书啦" in near["self_reference_drafts"][0] and "同场自述" in near["self_reference_drafts"][0]
+    assert "自查后未记录" in near["self_reference_drafts"][0]
+
+    # A second mention is context only. Neither the target nor a draft constitutes new listening.
+    from src.autoslice.manual_lane import wide_held
+
+    ctx.state.data["clip"]["end_ms"] = 9000
+    (tmp_path / "subs/final.srt").write_text("1\n00:00:02,000 --> 00:00:04,000\n秋禾又忘带书啦\n")
+    (tmp_path / "asr").mkdir()
+    (tmp_path / "asr/bcut.srt").write_text(
+        "1\n00:00:02,000 --> 00:00:04,000\n秋禾当前句\n\n2\n00:00:06,000 --> 00:00:08,000\n青禾这就去拿书\n"
+    )
+    progress = wide_held.prepare(ctx, [near], {"d005": [1]})
+    for file in ("asr-1.json", "listen-1.json"):
+        (tmp_path / wide_held.ROOT / file).write_text('{"records":[],"stats":{}}')
+    text, _, heard = wide_held.collect(ctx, progress, ["d005"], 1)
+    assert not heard and "青禾这就去拿书" in text and "秋禾当前句" not in text
+    assert "青禾又忘带书啦" in text and "自称核对" in text and "同场自述" in text
+    assert "须说明拼成" not in text and channel_facts.SELF_REFERENCE_NOTE not in text
+    ordinary = {k: v for k, v in near.items() if k != "self_reference_drafts"}
+    progress = wide_held.prepare(ctx, [ordinary], {"d005": [1]})
+    assert "自称核对" not in wide_held.collect(ctx, progress, ["d005"], 1)[0]
+
+    (tmp_path / "subs/agent-vote.json").write_text(json.dumps({"runs": [{"status": "COMPLETE", "tag": t} for t in ("", "b")]}))
+    for tag, why, word, after in [("", "同场自述", "秋禾", "听清声母"), (".b", "称呼表", "青禾", "听音不清")]:
+        draft["rows"][0]["reason"] = why
+        trace = {"events": [{"event": "cpa_result", "response": json.dumps(draft)}],
+                 "final_rows": [{"id": "d005", "final_text": word + "又忘带书啦", "reason": after}]}
+        (tmp_path / f"subs/agent-trace{tag}.json").write_text(json.dumps(trace))
+    first, second = check_mark("秋禾", questions=False)[0]["self_reference_drafts"]
+    assert "同场自述" in first and "秋禾又忘带书啦" in first and "听清声母" in first
+    assert "称呼表" in second and "秋禾" not in second and "听音不清" in second
+
     for neg in (
         check_mark("阿禾"),
         check_mark("「轻禾」"),
@@ -77,6 +113,7 @@ def test_disputed_self_names_route_homophones_to_spelling_review_and_near_sounds
         check_mark("理解", questions=False),
     ):
         assert neg[1] == []
+        assert "self_reference_drafts" not in neg[0]
     (tmp_path / "danmaku").mkdir()
     chat = tmp_path / "danmaku/lines.json"
     chat.write_text(json.dumps([{"t_s": 1, "type": "comment", "text": "轻禾又忘带书啦"}]))
@@ -93,3 +130,27 @@ def test_the_core_attractions_are_the_metric_tier_section_up_to_the_next_heading
     assert channel_facts.core_attractions("## 优先级分层\n- 只有这层\n") == "## 优先级分层\n- 只有这层"
     real = channel_facts.core_attractions()
     assert "第一层" in real and "撒娇" in real and "百合" in real and "标题落点" in real and "## 七维量化表" not in real
+
+
+def test_notice_checks_only_the_disputed_occurrence_in_current_host_subtitles(tmp_path, monkeypatch):
+    from src.autoslice.manual_lane import stage_package, subtitle_track
+
+    monkeypatch.setattr(channel_facts, "self_references", lambda: ("青禾", "小秋禾"))
+    ctx = SimpleNamespace(clip_dir=tmp_path, state=SimpleNamespace(data={"clip": {"start_ms": 0}}))
+    (tmp_path / "subs").mkdir()
+    row = {"id": "d1", "final_text": "秋禾", "start_s": 1, "end_s": 3,
+           "vote_conflicts": [{"self_reference": "秋禾", "high_prior": "青禾"}]}
+    (tmp_path / "subs/doubts.json").write_text(json.dumps([row]))
+
+    def notices(words, speaker=speaker_v8.HOST):
+        track = [{"start_s": i, "end_s": i + 1, "text": word, "speaker": speaker}
+                 for i, word in enumerate(words, 1)]
+        track.append({"start_s": 4, "end_s": 5, "text": "秋禾", "speaker": speaker})
+        subtitle_track.write_track(tmp_path, track, speakers=True)
+        return channel_facts.self_reference_notices(tmp_path, *stage_package.current_doubts(ctx))
+
+    assert len(notices(["青禾说秋", "禾来了"])) == 1
+    assert not notices(["小秋禾来了"])
+    assert not notices(["青禾说「秋禾」"])
+    assert not notices(["秋禾来了"], speaker=speaker_v8.GUEST_LABEL)
+    assert not notices([])

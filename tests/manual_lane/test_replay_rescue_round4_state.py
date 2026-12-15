@@ -6,7 +6,7 @@ import json
 
 import pytest
 import replay_world as w
-from test_replay_rescue_state import GAP, NOW, InProcessHost, advance, enabled, ledger_day, stub_host_tool, world  # noqa: F401 - fixtures
+from test_replay_rescue_state import GAP, NOW, InProcessHost, advance, enabled, launched_day, ledger_day, stub_host_tool, world  # noqa: F401 - fixtures
 
 from src.autoslice.manual_lane import discover as dv
 from src.autoslice.manual_lane import discover_coverage as dc
@@ -22,9 +22,8 @@ def entry_of(tmp_path):
 
 # ===== item 1: a finished job is read even when the round finds no OPEN gap =======================================================
 
-def test_1_a_job_that_landed_is_read_by_the_next_round_although_discover_has_filled_the_gap_by_then(tmp_path, world, stub_host_tool):  # noqa: F811
-    host, day = InProcessHost(), ledger_day(world, tmp_path)
-    advance(tmp_path, day, host)                                           # launched, and (in this process) the pieces landed
+def test_1_a_job_that_landed_is_read_by_the_next_round_although_discover_has_filled_the_gap_by_then(tmp_path, launched_day):  # noqa: F811
+    host, day = launched_day                                               # launched, and (in this process) the pieces landed
     assert day["replay_rescue"]["gaps"][rs.key_of(GAP)]["state"] == rs.RUNNING
     day["recording_coverage"]["gaps"][0]["status"] = "FILLED"              # discover's next look at the day: the gap is FILLED, none is OPEN
     assert rs.open_gaps(day) == []
@@ -38,11 +37,10 @@ def test_1_a_job_that_landed_is_read_by_the_next_round_although_discover_has_fil
     assert advance(tmp_path, day, host, now=NOW + 60) is False and len(host.calls) == calls        # now there is nothing to read: nothing is asked
 
 
-def test_1_same_class_a_day_whose_gap_the_landing_changed_beyond_recognition_is_still_visited_for_its_job(tmp_path, world, stub_host_tool):  # noqa: F811
+def test_1_same_class_a_day_whose_gap_the_landing_changed_beyond_recognition_is_still_visited_for_its_job(tmp_path, launched_day):  # noqa: F811
     """Another way to the same hole: the pieces landed, the day's gap is now a different (shorter) one and the ledger holds no summary
     of the old one: nothing says OPEN, nothing says rescue - but the day's state file says a job was launched."""
-    host, day = InProcessHost(), ledger_day(world, tmp_path)
-    advance(tmp_path, day, host)
+    host, day = launched_day
     day["recording_coverage"]["gaps"] = [dict(GAP, start="2026-12-05T20:10:00.000+08:00", end="2026-12-05T20:11:00.000+08:00", status="FILLED")]
     day.pop("replay_rescue")
     changed, failures = rs.advance_days({w.DATE: day}, day_dir=lambda date: tmp_path / "day", windows=[dc.StreamWindow(w.STREAM_START, w.STREAM_START + 700)],

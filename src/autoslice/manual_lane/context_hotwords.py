@@ -99,6 +99,9 @@ def dynamic_mai_hotwords(ctx: Ctx, *, include_settled_subtitles: bool = False) -
     for ref in references.load(ctx).values():
         if ref.get("status") == circle_context.FOUND:       # `term` is the draft's own (maybe misheard) spelling: never sent
             add(str(ref.get("wording") or "").strip().strip("《》"))   # 《年轮》: the title marks are not spoken
+    from . import spelling_evidence
+    for att in spelling_evidence.saved_lookup_entries(ctx.clip_dir):
+        add(att["spelling"])
 
     task_dir = ctx.clip_dir.parent.parent
     for pair in knowledge_observe.observed_mishearing_pairs(task_dir):

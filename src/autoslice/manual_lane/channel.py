@@ -75,7 +75,7 @@ def heavy_curse() -> dict[str, Any]:
     """The channel's heavy-curse data (curse_rule.py): {"words": [{"word", "pattern"}], "softened": [{"curse", "forms"}]}.  A
     channel that lists none has nothing for the rule to match (the key is optional)."""
     doc = text().get("heavy_curse") or {}
-    return {"words": list(doc.get("words") or []), "softened": list(doc.get("softened") or [])}
+    return {"isolated": list(doc.get("isolated") or []), "words": list(doc.get("words") or []), "softened": list(doc.get("softened") or [])}
 
 
 PROFILE_ID = profile().profile_id             # the active channel; tools on the media host are started with it

@@ -31,6 +31,7 @@ class Job:
     quote: str
     upload_tool: tuple[str, ...]    # lane_rules upload.tools (step10_rules): the script and its leading arguments
     audit_tool: tuple[str, ...]
+    allow_unverified_audio: bool = False
 
     @property
     def fm(self) -> str:
@@ -119,6 +120,8 @@ def make_manifest(job: Job) -> str:
         args += ["--tags", job.tags]
     else:
         args += ["--final-human-review", job.package_file(".finished-media-review.json")]
+    if job.allow_unverified_audio:
+        args.append("--allow-unverified-audio")
     return _tool(job, job.upload_tool, [*args, "--authorized-by", job.authorized_by, "--quote", job.quote, "--out", job.manifest],
                  _log(job, "make-manifest.log"))
 

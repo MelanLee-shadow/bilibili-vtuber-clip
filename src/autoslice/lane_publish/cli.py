@@ -23,6 +23,8 @@ def _parser() -> argparse.ArgumentParser:
     m.add_argument("--title", required=True)
     m.add_argument("--authorized-by", required=True)
     m.add_argument("--quote", required=True)
+    m.add_argument("--allow-unverified-audio", action="store_true",
+                   help="explicit human override when both online fallback ASR providers were unavailable")
     kind = m.add_mutually_exclusive_group(required=True)
     kind.add_argument("--tags")
     kind.add_argument("--final-human-review", type=Path)
@@ -100,7 +102,8 @@ def main(argv: list[str] | None = None) -> int:
         if command == "make-manifest":
             doc = manifest.make(video=args.video, cover=args.cover, package_audit=args.package_audit, title=args.title,
                                 tags=args.tags, final_human_review=args.final_human_review,
-                                authorized_by=args.authorized_by, quote=args.quote, out=args.out)
+                                authorized_by=args.authorized_by, quote=args.quote, out=args.out,
+                                allow_unverified_audio=args.allow_unverified_audio)
             print(f"manifest {args.out}: {doc['candidate_id']} -> {doc['season']['season_title']}")
         elif command == "verify":
             manifest.load_checked(args.manifest, expect_sha256=args.expect_sha256)

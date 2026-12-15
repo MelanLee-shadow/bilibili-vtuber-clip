@@ -23,9 +23,11 @@ def plan(face, head_top, keep, rules, template, src_w=FRAME_W, src_h=FRAME_H):
 
 
 def read_frame_spec(job):
-    """Read same-frame measurements; identify registered room graphics directly when localization missed them."""
+    """Read same-frame measurements; identify registered room graphics for framing avoidance (never local blurring)."""
     with open(job["screenshot_spec"], encoding="utf-8") as fh:
         spec = json.load(fh)
+    spec.pop("blur", None)
+    spec["blur_src"] = []
     cached = cached_guest_faces(job)
     if cached is not None:
         spec["face_src"] = list(dict.fromkeys(tuple(box) for box in [*(spec.get("face_src") or []), *cached]))
@@ -41,8 +43,7 @@ def read_frame_spec(job):
             matches = sum(gray.getpixel((x,y))-gray.getpixel((a,b)) > 50 for x,y,a,b in marks)
         if matches >= .8*len(marks):
             spec["room_bars_src"] = room["bars"]
-            for key in ("avoid_src", "blur_src"):
-                spec[key] = [*spec.get(key, []), *room["bars"]]
+            spec["avoid_src"] = [*spec.get("avoid_src", []), *room["bars"]]
     return spec
 
 
@@ -385,8 +386,8 @@ def prepare_background(run, route, spec, guests, *, vision=None):
                         else:
                             for original, moved in zip(guests, boxes, strict=True):
                                 original[:] = moved
-                    if "blur" in spec:
-                        spec["blur"] = crop_mod.apply_crop({"blur": source.get("blur") or []}, crop)["blur"]
+                    spec.pop("blur", None)
+                    spec["blur_src"] = []
                 spec["crop"] = crop
                 run.plans.setdefault(route, {})["background_recrop"] = crop
     source_guests = []

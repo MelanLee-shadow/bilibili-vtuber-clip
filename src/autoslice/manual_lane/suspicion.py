@@ -24,8 +24,8 @@ if TYPE_CHECKING:
 # Escalation: a doubt is heard by the cheapest witness first; each level adds the next witnesses, and a level is only
 # run while the doubt is still unsettled (CPA chose with high confidence: is_settled).  A level is (name, kind,
 # witnesses): kind "none" adds no witness (CPA decides from the text evidence already attached); kind "asr" re-recognises only the doubt's window with the ASR engines named (MAI, MOSS: fast, billed by
-# audio seconds); kind "listen" is the Gemini blind listening (slugs as in stage_impl.LISTEN_MODELS; Gemini 4 Hydrogen
-# Low, level key 38m).  A doubt still unsettled after the last level goes to CPA's choice, marked low.
+# audio seconds); kind "listen" is the blind audio listening (slugs as in stage_impl.LISTEN_MODELS; gpt-6.3-astra
+# low, level key 38m).  A doubt still unsettled after the last level goes to CPA's choice, marked low.
 LADDERS: dict[str, tuple[tuple[str, str, tuple[str, ...]], ...]] = {
     "asr_first": (("L1", "asr", ("mai", "moss")), ("L2", "listen", ("38m",))),
     "gemini": (("L1", "listen", ("38m",)),),

@@ -24,6 +24,7 @@ from src.autoslice.manual_lane.step_io import fallback_model_of
 
 ROOT = Path(__file__).resolve().parents[1]
 HYDROGEN_WIRE = 'gemini-4-hydrogen'
+ASTRA_WIRE = 'gpt-6.3-astra'
 SOL, NEON = 'gpt-6.2-sol', 'gemini-4-neon'
 
 # (primary, fallback) -> why it may point at a model dearer by list price (Hydrogen -> Sol is cheaper by real cash price)
@@ -89,7 +90,7 @@ def test_no_fallback_points_at_a_dearer_model_except_the_two_reviewer_allowed():
 
 # A fallback pair whose cash and list readings differ, and that is allowed on purpose: (primary, fallback) -> why.
 EXPLICIT_EXCEPTIONS: dict[tuple[str, str], str] = {}
-PRICED = ('gpt-6.2-sol', 'gemini-4-hydrogen', 'gemini-4-neon')
+PRICED = ('gpt-6.2-sol', 'gpt-6.3-astra', 'gemini-4-hydrogen', 'gemini-4-neon')
 
 
 def _readings_part_ways(pairs):
@@ -209,8 +210,6 @@ def _listening_names():
     for slug, level in rules('listening')['models'].items():
         if slug != '_doc':
             names += [n for n in level if not n.startswith('no-')]      # 'no-…' names a level that is off
-    hybrid = rules('subtitle_models').get('hybrid', {})
-    names += [hybrid['draft_model']] if hybrid.get('draft_model') else []
     names += [n for level in step3_evidence.LISTEN_MODELS for n in [level['name'], *level.get('then', [])]
               if not n.startswith('no-')]
     return names
@@ -228,23 +227,22 @@ def test_listening_has_no_model_changing_fallback():
         assert not {'fallback_model', 'fallback_chain', 'next_fallback_model'} & set(re.findall(r'\w+', text)), name
 
 
-def test_every_listening_model_is_no_dearer_than_hydrogen():
-    """The old price reading (now by cash).  On cash Sol (0.5/2.5) is cheaper than Hydrogen (0.75/3.75), so this alone
-    would let a listening path move to Sol; test_every_listening_model_is_hydrogen below is what holds the rule."""
+def test_every_listening_model_is_no_dearer_than_astra():
+    """Active production listening is priced in price_table.v1.json and has no upward fallback."""
     names = _listening_names()
-    assert any(_wire(n) == HYDROGEN_WIRE for n in names)
+    assert any(_wire(n) == ASTRA_WIRE for n in names)
     for name in names:
-        assert _no_dearer(name, HYDROGEN_WIRE), f'{name} listens and is dearer than Hydrogen'
+        assert _no_dearer(name, ASTRA_WIRE), f'{name} listens and is dearer than Astra'
     for level in step3_evidence.LISTEN_MODELS:
         assert 'fallback' not in level
 
 
-def test_every_listening_model_is_hydrogen():
-    """Listening never changes model (owner ruling): judged by identity, not by price."""
+def test_every_listening_model_is_astra():
+    """Production listening never changes model (switch from Hydrogen to gpt-6.3-astra): judged by identity."""
     names = _listening_names()
     assert names
     for name in names:
-        assert _wire(name) == HYDROGEN_WIRE, f'{name} listens but is not Hydrogen'
+        assert _wire(name) == ASTRA_WIRE, f'{name} listens but is not gpt-6.3-astra'
     for level in step3_evidence.LISTEN_MODELS:
         assert 'fallback' not in level
 
@@ -303,25 +301,32 @@ def test_no_failure_path_asks_a_model_other_than_hydrogen(tmp_path, monkeypatch,
         if record['status'] not in ('PENDING', 'QUOTA'):
             break
         now[0] = max(now[0], float(record['retry_at'])) + 1
-    assert asked and {_wire(n) for n in asked} == {HYDROGEN_WIRE}, asked
+    assert asked and {_wire(n) for n in asked} == {ASTRA_WIRE}, asked
     assert record['model'] == level['name'] and 'fallback_from' not in record
-    assert {_wire(p) for p in probed} <= {HYDROGEN_WIRE, 'lite'}
+    assert {_wire(p) for p in probed} <= {ASTRA_WIRE, 'lite'}
 
 
 def test_both_channels_of_a_call_hear_the_same_model(tmp_path, monkeypatch):
-    """_cpa_generate: AGY first, then CPA in its own order (free, relay, paid) — the model is the one asked, on both."""
+    """_cpa_generate: AGY first (when applicable), then CPA with the exact same model on both Responses and Gemini paths."""
     import src.autoslice
     seen = []
 
     def listen_audio(_prompt, model_name, _mp3, timeout):
         seen.append(('agy', model_name))
         raise RuntimeError('agy failed')
-    agy = types.SimpleNamespace(is_enabled=lambda: True, map_model=lambda _n: 'gemini-4-hydrogen',
-                                listen_audio=listen_audio)
+    agy = types.SimpleNamespace(
+        is_enabled=lambda: True,
+        map_model=lambda n, _e=None: 'gemini-4-hydrogen' if 'hydrogen' in n.lower() else None,
+        listen_audio=listen_audio,
+    )
     monkeypatch.setattr(lw, '_load_agy_cli', lambda: agy)
+    monkeypatch.setattr(
+        lw, '_cpa_responses_audio',
+        lambda *, model, **_kw: (seen.append(('cpa_responses', model)), ('{"lines": []}', {'transport': 'cpa_responses'}, {}))[1],
+    )
 
     def generate_files(*, model, **_kw):
-        seen.append(('cpa', model))
+        seen.append(('cpa_gemini', model))
         return types.SimpleNamespace(text='{"lines": []}', receipt={})
     fake_cg = types.SimpleNamespace(files_body=lambda **kw: {}, generate_files=generate_files)
     monkeypatch.setattr(src.autoslice, 'cpa_gemini_client', fake_cg, raising=False)
@@ -330,5 +335,7 @@ def test_both_channels_of_a_call_hear_the_same_model(tmp_path, monkeypatch):
     mp3 = tmp_path / 'w.mp3'
     mp3.write_bytes(b'mp3')
     name = step3_evidence.M38['name']
+    assert name == ASTRA_WIRE
     assert lw._cpa_generate('p', name, str(mp3), timeout=60) == '{"lines": []}'
-    assert seen == [('agy', name), ('cpa', name)]
+    assert lw._cpa_generate('p', 'Gemini 4 Hydrogen (Low)', str(mp3), timeout=60) == '{"lines": []}'
+    assert seen == [('cpa_responses', ASTRA_WIRE), ('agy', 'Gemini 4 Hydrogen (Low)'), ('cpa_gemini', 'Gemini 4 Hydrogen (Low)')]

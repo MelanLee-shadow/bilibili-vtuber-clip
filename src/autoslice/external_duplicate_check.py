@@ -85,8 +85,8 @@ RECOGNISER_SECONDS = 120.0
 class PublicAudioASR:
     """Bounded audio-only download; retain receipts/transcript, never media bytes."""
 
-    def __init__(self, *, work_dir: Path | None = None, evidence_dir: Path | None = None, cache_dir: Path | None = None) -> None:
-        self.work_dir, self.evidence_dir, self.asr_cache = work_dir, evidence_dir, ExternalAsrCache(cache_dir)
+    def __init__(self, *, work_dir: Path | None = None, evidence_dir: Path | None = None, cache_dir: Path | None = None, provider: str = 'auto') -> None:
+        self.work_dir, self.evidence_dir, self.asr_cache, self.provider = work_dir, evidence_dir, ExternalAsrCache(cache_dir), provider
         self.cache: dict[tuple[str, int], tuple[list[Cue], JsonMap]] = {}
 
     def transcribe(self, api: PublicBilibili, bvid: str, cid: int) -> tuple[list[Cue], JsonMap]:
@@ -126,7 +126,7 @@ class PublicAudioASR:
                                                 'libmp3lame', '-b:a', '64k', '-f', 'mp3', 'pipe:1'],
                                                capture_output=True, check=True, timeout=120).stdout
                     receipt['asr_input_sha256'] = hashlib.sha256(converted).hexdigest()
-                    result = obj(cast(Json, free_asr.transcribe(converted, 'auto', poll_timeout=180, budget_s=RECOGNISER_SECONDS,
+                    result = obj(cast(Json, free_asr.transcribe(converted, self.provider, poll_timeout=180, budget_s=RECOGNISER_SECONDS,
                                                               wait_budget_s=free_asr.COOLDOWN_MAX_S, log=lambda _message: None)), 'ASR result')
                 if not isinstance(utterances := result.get('utterances'), list):
                     raise ValueError('ASR utterances unavailable')

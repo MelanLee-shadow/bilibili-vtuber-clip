@@ -47,14 +47,16 @@ rsync -a --exclude=.venv --exclude=.git ./ <主机>:<autoslice_base>/current/rep
 配好 `<autoslice_base>/cpa.env` 后，**配置 Agent 必须先自己运行探测脚本试一下网关，再拿着实测结果询问用户怎么配**：
 
 ```bash
-# 1. Agent 先探测用户网关实际暴露的模型列表，并实测当前文字(/responses)、看图、音频复听(/v1beta)三路连通性
+# 1. 列出网关模型并实测当前文字、看图、音频复听三项能力（可能计费）
 .venv/bin/python scripts/probe_models.py --env-file <autoslice_base>/cpa.env --probe
 
-# 2. 向用户展示网关可用模型与三路探测结果，询问用户希望为三个槽位选定哪些模型后写入 config/models.json并复测
+# 2. 向用户展示结果并确认选择。复测三项通过后才写入 config/models.json
 .venv/bin/python scripts/probe_models.py --env-file <autoslice_base>/cpa.env \
-  --text-model <文字主推理模型> --vision-model <看图模型> --listening-model <音频复听Gemini模型> \
+  --text-model <文字主推理模型> --vision-model <看图模型> --listening-model <音频复听模型> \
   --listening-probe-model <轻量探针模型或空串""> --write --probe
 ```
+
+默认复听模型 `gpt-6.3-astra` 走 `/v1/responses` 的 `input_audio`。模型名以 `gemini-`、`gemma-` 或 `gemini `（末尾为空格）开头时，脚本改走 `/v1beta/models/<model>:generateContent`，匹配时忽略大小写。检查 `probes.listening`，确认一秒合成音的消耗检查和响应格式都通过。轻量探针只用于运行时排查故障。
 
 写好并确认 `ok: true` 后，照上文 `rsync` 命令把包含 `config/models.json` 的仓库同步到媒体主机 `<autoslice_base>/current/repo/`，控制端与媒体主机全部步骤即自动共用同一套模型名。
 

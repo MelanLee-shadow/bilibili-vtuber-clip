@@ -138,7 +138,7 @@ def _cpa_settings_of(purpose: str | None) -> tuple[str, str, int | None, str]:
 
 def fallback_model_of(primary_model: str) -> str:
     """The model a call `primary_model` did not answer moves to (`provider_failure_class.configured_fallback_model`
-    over `lane_rules` `cpa`), or "" when none is configured.  Listening never asks this (it keeps Hydrogen and goes 待听)."""
+    over `lane_rules` `cpa`), or "" when none is configured.  Listening never asks this (it keeps its configured 38m model and goes 待听)."""
     try:
         cpa_sec = rules("cpa")
     except KeyError:

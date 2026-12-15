@@ -46,13 +46,21 @@ an OK record whose kept receipt says so is not reused.
 
 Run on OCI3 as root with cpa.env loaded by the caller; the repo is read-only.
 """
+import base64
+from datetime import datetime, timezone
 import hashlib
 import json
+import mimetypes
 import os
+import re
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -102,11 +110,285 @@ class WindowOpen(RuntimeError):
         self.window = window
 
 
+RESPONSES_MAX_OUTPUT_TOKENS = 16000
+RESPONSES_AUDIO_INSTRUCTIONS = (
+    "You are an audio transcription assistant. Answer strictly from what you hear in the attached audio; "
+    "never run tools or inspect workspaces."
+)
+_NO_AUDIO_POOL_HINTS = ("暂不支持音频", "不支持音频", "上游拒绝了本次请求")
+
+
+class CpaResponsesAudioError(RuntimeError):
+    def __init__(self, code, reason_code, retry_after_seconds=None, said="", receipt=None):
+        super().__init__(reason_code + (f" ({said})" if said else ""))
+        self.code = code
+        self.reason_code = reason_code
+        self.retry_after_seconds = retry_after_seconds
+        self.said = said
+        self.receipt = receipt
+
+
+def _is_gemini_model(model_name: str) -> bool:
+    low = model_name.strip().lower()
+    return low.startswith(("gemini-", "gemma-", "gemini "))
+
+
+def _responses_wire_and_effort(model_name: str) -> tuple[str, str]:
+    """Translate a GPT/Responses listening model name into (wire_model, reasoning_effort); defaults to low."""
+    raw = model_name.strip()
+    disp = re.fullmatch(r"GPT[\s-]+([0-9.]+)[\s-]+([A-Za-z0-9.-]+?)(?:\s*\((Low|Medium|High|XHigh)\))?", raw, re.IGNORECASE)
+    if disp:
+        return f"gpt-{disp[1]}-{disp[2].lower()}", (disp[3] or "low").lower()
+    paren = re.fullmatch(r"([A-Za-z0-9_.:/-]+?)\s*\((Low|Medium|High|XHigh)\)", raw, re.IGNORECASE)
+    if paren:
+        return paren[1], paren[2].lower()
+    suff = re.fullmatch(r"(gpt-[0-9.]+-astra)-(low|medium|high|xhigh)", raw, re.IGNORECASE)
+    if suff:
+        return suff[1].lower(), suff[2].lower()
+    return raw, "low"
+
+
+def _responses_endpoint_and_key(environment=None) -> tuple[str, str, dict[str, str]]:
+    env = os.environ if environment is None else environment
+    base = env.get("CPA_BASE_URL", "").rstrip("/")
+    parsed = urllib.parse.urlsplit(base)
+    if (parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username
+            or parsed.password or parsed.query or parsed.fragment):
+        raise ValueError("CPA_RESPONSES_BASE_URL_INVALID")
+    key = env.get("CPA_API_KEY", "").strip()
+    if not key:
+        raise ValueError("CPA_RESPONSES_KEY_MISSING")
+    raw_tiers = env.get("AUTOSLICE_CPA_GPT_AUTH_TIERS") or env.get("AUTOSLICE_CPA_GEMINI_AUTH_TIERS") or "{}"
+    tiers = json.loads(raw_tiers)
+    if not isinstance(tiers, dict):
+        raise ValueError("CPA_AUTH_TIERS_INVALID")
+    endpoint = f"{base}/responses" if base.endswith("/v1") else f"{base}/v1/responses"
+    return endpoint, key, tiers
+
+
+def _responses_open(request: urllib.request.Request, *, timeout: float):
+    from src.autoslice import cpa_gemini_client as cg
+    return cg._open(request, timeout=timeout)
+
+
+def _extract_responses_text(payload: dict) -> str:
+    text = payload.get("output_text")
+    if isinstance(text, str) and text.strip():
+        return text
+    chunks = []
+    for item in payload.get("output") or []:
+        if isinstance(item, dict) and item.get("type") == "message":
+            for part in item.get("content") or []:
+                if isinstance(part, dict) and isinstance(part.get("text"), str):
+                    chunks.append(part["text"])
+    return "".join(chunks)
+
+
+def _normalize_responses_usage(raw_usage: object) -> dict:
+    if not isinstance(raw_usage, dict):
+        return {}
+    out = {}
+    for k in ("input_tokens", "output_tokens", "total_tokens"):
+        v = raw_usage.get(k)
+        if type(v) is int and v >= 0:
+            out[k] = v
+    if "total_tokens" not in out and "input_tokens" in out and "output_tokens" in out:
+        out["total_tokens"] = out["input_tokens"] + out["output_tokens"]
+    for dk in ("input_tokens_details", "output_tokens_details"):
+        sub = raw_usage.get(dk)
+        if isinstance(sub, dict):
+            clean = {sk: sv for sk, sv in sub.items() if type(sv) is int and sv >= 0}
+            if clean:
+                out[dk] = clean
+    return out
+
+
+def _load_quality_feedback():
+    import importlib.util
+    try:
+        import cpa_quality_feedback
+        return cpa_quality_feedback
+    except ImportError:
+        pass
+    for cand in (
+        Path(__file__).with_name("cpa_quality_feedback.py"),
+        Path(os.environ.get("MANUAL_LANE_REMOTE_REPO") or Path(__file__).resolve().parents[3]) / "assets/manual_lane/remote/cpa_quality_feedback.py",
+    ):
+        if cand.is_file():
+            try:
+                spec = importlib.util.spec_from_file_location("cpa_quality_feedback", cand)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                return mod
+            except Exception:
+                return None
+    return None
+
+
+def _cpa_responses_audio(*, prompt: str, model: str, audio_path: Path, purpose: str, timeout_seconds: float,
+                         audio_seconds: float | None = None, route_salt: str | None = None,
+                         environment=None, opener=None) -> tuple[str, dict, dict]:
+    """Send one blind audio dictation request over CPA `/v1/responses` (`input_audio` data URL, e.g. gpt-6.3-astra)."""
+    from src.autoslice import cpa_gemini_client as cg
+    qf = _load_quality_feedback()
+    endpoint, key, tiers = _responses_endpoint_and_key(environment)
+    wire, effort = _responses_wire_and_effort(model)
+    data, mime = cg.file_part(audio_path, "audio/mpeg" if audio_path.suffix.lower() == ".mp3" else mimetypes.guess_type(audio_path.name)[0])
+    b64 = base64.b64encode(data).decode("ascii")
+    wire_body = {
+        "model": wire,
+        "instructions": RESPONSES_AUDIO_INSTRUCTIONS,
+        "reasoning": {"effort": effort},
+        "max_output_tokens": RESPONSES_MAX_OUTPUT_TOKENS,
+        "store": False,
+        "input": [{
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": prompt},
+                {"type": "input_audio", "audio_url": f"data:{mime};base64,{b64}"},
+            ],
+        }],
+    }
+    request_record = {
+        "model": wire,
+        "reasoning": {"effort": effort},
+        "max_output_tokens": RESPONSES_MAX_OUTPUT_TOKENS,
+        "input": [{
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": prompt},
+                {"type": "input_audio", "mime_type": mime, "bytes": len(data)},
+            ],
+        }],
+    }
+    request_bytes = json.dumps(wire_body, ensure_ascii=False).encode("utf-8")
+    req_sha = hashlib.sha256(request_bytes).hexdigest()
+    deadline = time.monotonic() + timeout_seconds
+    open_fn = opener or _responses_open
+    for pool_try in range(1, 5):
+        started = time.monotonic()
+        rem = max(5.0, deadline - started)
+        req = urllib.request.Request(
+            endpoint,
+            data=request_bytes,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + key,
+                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) autoslice-cpa-listen",
+            },
+        )
+        row = {
+            "schema_version": "cpa-responses-listen.v1",
+            "request_id": uuid.uuid4().hex,
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+            "purpose": purpose,
+            "identity_model": model,
+            "wire_model": wire,
+            "effort": effort,
+            "transport": "cpa_responses",
+            "request_sha256": req_sha,
+            "request_bytes": len(request_bytes),
+            "key_tier": "UNKNOWN",
+            "status": "DISPATCH_RESERVED",
+        }
+        try:
+            with open_fn(req, timeout=rem) as resp:
+                row["http_status"] = getattr(resp, "status", 200)
+                tier = pfc.route_tier(resp.headers, tiers)
+                if tier is not None:
+                    row["key_tier"] = tier
+                if route_salt is not None:
+                    row["route_tag"] = pfc.route_tag(route_salt, resp.headers)
+                raw = resp.read(cg.MAX_RESPONSE_BYTES + 1)
+                if len(raw) > cg.MAX_RESPONSE_BYTES:
+                    raise ValueError("CPA_RESPONSES_TOO_LARGE")
+                payload = json.loads(raw)
+                if not isinstance(payload, dict):
+                    raise ValueError("CPA_RESPONSES_INVALID")
+                row["response_sha256"] = hashlib.sha256(raw).hexdigest()
+                row["response_model"] = payload.get("model") if isinstance(payload.get("model"), str) else "UNKNOWN"
+                usage = _normalize_responses_usage(payload.get("usage"))
+                row["usage"] = usage
+                row["elapsed_seconds"] = round(time.monotonic() - started, 3)
+                def _emit_qf(st, err=None, audio_ok=None, mode=None, inflated=False):
+                    if qf is not None:
+                        qf.emit_listen_event(
+                            headers=resp.headers, model=wire, effort=effort, purpose=purpose,
+                            http_status=row.get("http_status"), status=st, error_code=err,
+                            latency_ms=round(row.get("elapsed_seconds", 0.0) * 1000),
+                            audio_duration_s=audio_seconds, prompt_text=prompt,
+                            instructions_text=RESPONSES_AUDIO_INSTRUCTIONS, usage=usage,
+                            audio_ok=audio_ok, audio_check_mode=mode, inflated_input=inflated,
+                            attempt_index=pool_try, work_ref=route_salt,
+                        )
+                if payload.get("error"):
+                    said = cg._said(json.dumps(payload["error"], ensure_ascii=False).encode("utf-8"), key)
+                    row["status"] = "PROVIDER_ERROR"
+                    _emit_qf("failed", "provider_error")
+                    raise CpaResponsesAudioError(503, "CPA_RESPONSES_PROVIDER_ERROR", said=said, receipt=row)
+                if payload.get("status") == "incomplete":
+                    said = cg._said(json.dumps(payload.get("incomplete_details") or {}, ensure_ascii=False).encode("utf-8"), key)
+                    row["status"] = "INCOMPLETE"
+                    _emit_qf("failed", "truncated")
+                    raise CpaResponsesAudioError(200, "CPA_RESPONSES_INCOMPLETE", said=said, receipt=row)
+                text = _extract_responses_text(payload)
+                if not text.strip():
+                    row["status"] = "EMPTY_RESPONSE"
+                    _emit_qf("failed", "empty_response")
+                    raise CpaResponsesAudioError(200, "CPA_RESPONSES_EMPTY_RESPONSE", receipt=row)
+                row["text_sha256"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+                row["status"] = "RESPONDED"
+                check = pfc.responses_audio_check(usage, seconds=audio_seconds, prompt_text=prompt)
+                row["audio_check"] = check
+                if check["verdict"] == pfc.NOT_CONSUMED or (audio_seconds is None and check["verdict"] != pfc.CONSUMED):
+                    row["status"] = pfc.AUDIO_NOT_CONSUMED
+                    _emit_qf("failed", "audio_not_delivered", audio_ok=False, mode=str(check.get("basis") or "unverified"))
+                    said = (f"{check.get('basis')} audio count {check.get('heard')} for {check.get('seconds')} s sent, "
+                            f"at least {check.get('need')} needed")
+                    raise CpaResponsesAudioError(200, pfc.AUDIO_NOT_CONSUMED, said="answered without the audio: " + said, receipt=row)
+                in_tok = usage.get("input_tokens")
+                if audio_seconds is not None and type(in_tok) is int and prompt:
+                    max_expected = len(prompt) + 1024 + 100.0 * max(1.0, float(audio_seconds))
+                    if in_tok > max_expected:
+                        row["status"] = "TOKEN_INFLATED"
+                        _emit_qf("failed", "inflated_input", audio_ok=True, mode=str(check.get("basis") or "surplus"), inflated=True)
+                        said = f"input_tokens {in_tok} > max_expected {int(max_expected)} for {audio_seconds}s"
+                        if pool_try < 4 and deadline - time.monotonic() > MIN_CALL_S + 2.0:
+                            time.sleep(min(4.0 * pool_try, deadline - time.monotonic() - MIN_CALL_S))
+                            continue
+                        raise CpaResponsesAudioError(502, "CPA_RESPONSES_TOKEN_INFLATED", said=said, receipt=row)
+                _emit_qf("completed", audio_ok=True, mode=str(check.get("basis") or "surplus"))
+                return text, row, request_record
+        except urllib.error.HTTPError as exc:
+            if qf is not None:
+                qf.emit_listen_event(
+                    headers=exc.headers or {}, model=wire, effort=effort, purpose=purpose,
+                    http_status=exc.code, status="failed", error_code=f"http_{exc.code}",
+                    latency_ms=round((time.monotonic() - started) * 1000),
+                    audio_duration_s=audio_seconds, prompt_text=prompt,
+                    instructions_text=RESPONSES_AUDIO_INSTRUCTIONS, usage=None,
+                    audio_ok=None, audio_check_mode=None, inflated_input=False,
+                    attempt_index=pool_try, work_ref=route_salt,
+                )
+            retry_hdr = exc.headers.get("Retry-After", "") if exc.headers else ""
+            delay = int(retry_hdr) if retry_hdr.isdigit() else None
+            try:
+                said = cg._said(exc.read(4096), key)
+            except Exception:  # noqa: BLE001
+                said = ""
+            if exc.code == 400 and any(h in said for h in _NO_AUDIO_POOL_HINTS) and pool_try < 4:
+                left = deadline - time.monotonic()
+                if left > MIN_CALL_S + 2.0:
+                    time.sleep(min(6.0 * pool_try, left - MIN_CALL_S))
+                    continue
+            raise CpaResponsesAudioError(exc.code, "CPA_RESPONSES_HTTP_ERROR", delay, said) from None
+
+
 def _cpa_generate(prompt, model_name, mp3, timeout=CALL_MAX_S, audio_seconds=None, route_salt=None):
     """Official `agy` CLI first (when enabled and model supported) -> production CPA fallback (which tries its own
-    credentials in priority order: free keys, relays, paid).  `timeout` bounds both channels together; `audio_seconds` is
-    how long the excerpt is (the CPA answer counts only when its receipt shows that much audio taken in, see AUDIO); `route_salt` is
-    the clip's (--route-salt): the receipt records the answering account as that salted pfc.route_tag, never the raw segment."""
+    credentials in priority order).   Gemini models use `/v1beta/...:generateContent`; GPT/Astra models use `/v1/responses`
+    with `input_audio`.  `audio_seconds` gates receipts via AUDIO_NOT_CONSUMED; `route_salt` records salted `route_tag`."""
     deadline = time.monotonic() + timeout
     prefix = Path(mp3).with_suffix('')
     suffix = hashlib.sha256(model_name.encode()).hexdigest()[:12]
@@ -124,8 +406,22 @@ def _cpa_generate(prompt, model_name, mp3, timeout=CALL_MAX_S, audio_seconds=Non
         window = pfc.window_until(pfc.channel_key("cpa", model_name))
         if window:      # this model's CPA channel refused for a window (BALANCE): not asked again until it ends
             raise WindowOpen(window)
-        from src.autoslice import cpa_gemini_client as cg      # the repo went on the path once, at import (_failure_class)
         request_path = prefix.with_name(prefix.name + f'.{suffix}.request.json')
+        if not _is_gemini_model(model_name):
+            try:
+                text, receipt, req_rec = _cpa_responses_audio(
+                    prompt=prompt, model=model_name, audio_path=Path(mp3), purpose="manual_lane_subtitle_listen",
+                    timeout_seconds=max(MIN_CALL_S, deadline - time.monotonic()),
+                    audio_seconds=audio_seconds, route_salt=route_salt,
+                )
+            except Exception as exc:
+                if getattr(exc, "receipt", None) is not None:
+                    receipt_path.write_text(json.dumps(dict(exc.receipt), ensure_ascii=False), encoding='utf-8')
+                raise
+            request_path.write_text(json.dumps(req_rec, ensure_ascii=False), encoding='utf-8')
+            receipt_path.write_text(json.dumps(dict(receipt), ensure_ascii=False), encoding='utf-8')
+            return text
+        from src.autoslice import cpa_gemini_client as cg      # the repo went on the path once, at import (_failure_class)
         body = cg.files_body(prompt=prompt, model=model_name, files=[Path(mp3)],
                              generation_config={'maxOutputTokens': 65536, 'responseMimeType': 'application/json'})
         request_path.write_text(json.dumps(body, ensure_ascii=False), encoding='utf-8')
@@ -146,8 +442,29 @@ def _cpa_generate(prompt, model_name, mp3, timeout=CALL_MAX_S, audio_seconds=Non
 def _probe_generate(model_name):
     """One one-line text request (the probe, see PROBE)."""
     from src.autoslice import cpa_gemini_client as cg      # the repo went on the path once, at import (_failure_class)
-    return cg.generate(prompt=PROBE_PROMPT, model=model_name, purpose="manual_lane_listen_probe",
-                       generation_config={"maxOutputTokens": 16}, timeout_seconds=PROBE_TIMEOUT_S).text
+    if _is_gemini_model(model_name):
+        return cg.generate(prompt=PROBE_PROMPT, model=model_name, purpose="manual_lane_listen_probe",
+                           generation_config={"maxOutputTokens": 16}, timeout_seconds=PROBE_TIMEOUT_S).text
+    endpoint, key, _tiers = _responses_endpoint_and_key()
+    wire, _effort = _responses_wire_and_effort(model_name)
+    body = json.dumps({"model": wire, "input": PROBE_PROMPT, "reasoning": {"effort": "low"},
+                       "max_output_tokens": 32, "store": False}).encode("utf-8")
+    req = urllib.request.Request(endpoint, data=body, method="POST", headers={
+        "Content-Type": "application/json", "Authorization": "Bearer " + key,
+        "User-Agent": "Mozilla/5.0 autoslice-cpa-listen-probe"})
+    try:
+        with _responses_open(req, timeout=PROBE_TIMEOUT_S) as resp:
+            payload = json.loads(resp.read(cg.MAX_RESPONSE_BYTES))
+        text = _extract_responses_text(payload) if isinstance(payload, dict) else ""
+        if not text.strip():
+            raise CpaResponsesAudioError(200, "CPA_RESPONSES_EMPTY_RESPONSE")
+        return text
+    except urllib.error.HTTPError as exc:
+        try:
+            said = cg._said(exc.read(4096), key)
+        except Exception:  # noqa: BLE001
+            said = ""
+        raise CpaResponsesAudioError(exc.code, "CPA_RESPONSES_HTTP_ERROR", said=said) from None
 
 
 def probe_model_name():
@@ -325,6 +642,21 @@ def reusable(dest, win, model, prompt):
     return legacy == want and heard(dest, prev)
 
 
+def _request_prompt_text(request: dict) -> str:
+    texts = [part["text"] for content in request.get("contents") or [] if isinstance(content, dict)
+             for part in content.get("parts") or [] if isinstance(part, dict) and isinstance(part.get("text"), str)]
+    if texts:
+        return "".join(texts)
+    inp = request.get("input")
+    if isinstance(inp, str):
+        return inp
+    if isinstance(inp, list):
+        return "".join(part["text"] for item in inp if isinstance(item, dict)
+                       for part in item.get("content") or []
+                       if isinstance(part, dict) and part.get("type") in ("input_text", "text") and isinstance(part.get("text"), str))
+    return ""
+
+
 def heard(dest, rec):
     """Whether the kept receipt of a record's call leaves it heard: not when it shows the audio not consumed (a record
     without a receipt, or with an agy one that has no audio count, stays as it was)."""
@@ -333,8 +665,7 @@ def heard(dest, rec):
     if receipt is None:
         return True
     request = _read(stem.with_name(stem.name + ".request.json")) or {}
-    text = "".join(part["text"] for content in request.get("contents") or [] for part in content.get("parts") or []
-                   if isinstance(part, dict) and isinstance(part.get("text"), str))
+    text = _request_prompt_text(request) if isinstance(request, dict) else ""
     return pfc.receipt_audio_check(receipt, seconds=excerpt_seconds(rec), prompt_text=text)["verdict"] != pfc.NOT_CONSUMED
 
 

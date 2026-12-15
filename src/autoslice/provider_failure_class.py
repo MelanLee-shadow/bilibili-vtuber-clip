@@ -250,20 +250,12 @@ def classify_text(text: str, *, seconds: float | None = None, has_text: bool = F
     return classify_failure(_telling_status(statuses), seconds, has_text, (), text, stall_after_s=stall_after_s)
 
 
-# ----- whether a call consumed the audio it was sent  ----------------------------------------------------------------
-# 12-12 15:26-17:28Z the relay pool behind CPA's Gemini route dropped the inline audio: 19 Gemini 4 Hydrogen Low calls answered
-# 200 with invented text from a prompt counted at 355-358 tokens whatever the window, once 「抱歉，未检测到附件音频文件」, and
-# listen_windows recorded every one as OK (so did 11-18..11-25 Flash 3.8 Low calls on two other credentials).  The provider's own
-# receipt says how much audio it took in: Gemini's usageMetadata.promptTokensDetails AUDIO count (30 tokens a second on Gemini 4
-# Hydrogen, 18 of 18 probes 12-12; the relay pool's answers carried no promptTokensDetails at all), MAI's durationMilliseconds,
-# MOSS's usage.input_audio_seconds.  A call whose receipt shows less than MIN_HEARD_FRACTION of the seconds it was sent did not
-# hear them: AUDIO_NOT_CONSUMED, which classify_failure reads as a STALL (asked again on the same channel, or the next model),
-# never an answer.  An Antigravity (agy) receipt counts the agent's whole conversation without a per-modality figure: no check.
+# ----- whether a call consumed the audio it was sent (Gemini /v1beta & OpenAI /responses) -----------------------------------------
+# Relays can drop inline audio and still return 200. Check intake via Gemini AUDIO (~30 tok/s), /responses input_tokens (~20.2 tok/s), or ASR duration.
 AUDIO_NOT_CONSUMED = "AUDIO_NOT_CONSUMED"
 CONSUMED, NOT_CONSUMED, UNDETERMINED = "consumed", "not_consumed", "undetermined"
-GEMINI_AUDIO_TOKENS_PER_S = 32.0     # Google's rate; 30.0 exact on Gemini 4 Hydrogen, 25-35 by model in the production receipts
-MIN_HEARD_FRACTION = 0.25            # 8 tokens a second: below every model's production rate, far above a call that took none
-TOTAL_MIN_SECONDS = 3.0              # shorter, the totals cannot tell: the prompt estimate errs by up to 36 tokens, 3 s is ~90
+GEMINI_AUDIO_TOKENS_PER_S, RESPONSES_AUDIO_TOKENS_PER_S = 32.0, 20.0
+MIN_HEARD_FRACTION, TOTAL_MIN_SECONDS = 0.25, 3.0
 
 
 def prompt_modalities(usage: object) -> dict[str, int] | None:
@@ -295,16 +287,25 @@ def _audio_verdict(heard: float | None, need: float | None, basis: str, seconds:
 
 def gemini_audio_check(usage: object, *, seconds: float | None = None, prompt_text: str = "",
                        modalities: dict[str, int] | None = None) -> dict[str, object]:
-    """Whether a Gemini call consumed its audio, in tokens: {verdict, basis, heard, need, seconds}.  With the per-modality count
-    (basis "modality"): the AUDIO tokens against MIN_HEARD_FRACTION of the seconds sent, or above 0 when the caller did not say
-    how long.  Without it (basis "total": a receipt that keeps only the totals): promptTokenCount less text_tokens_upper of the
-    prompt, which never passes a call that took no audio; for a window under TOTAL_MIN_SECONDS, or without the seconds sent,
-    that is UNDETERMINED unless it shows the audio plainly."""
+    """Whether a Gemini call consumed its audio, via promptTokensDetails AUDIO or promptTokenCount - prompt upper bound."""
     by = modalities if modalities is not None else prompt_modalities(usage)
     need = None if seconds is None else MIN_HEARD_FRACTION * GEMINI_AUDIO_TOKENS_PER_S * float(seconds)
     if by is not None:
         return _audio_verdict(float(by.get("AUDIO", 0)), need, "modality", seconds)
     total = usage.get("promptTokenCount") if isinstance(usage, dict) else None
+    check = _audio_verdict(None if type(total) is not int else total - text_tokens_upper(prompt_text), need, "total", seconds)
+    if check["verdict"] == NOT_CONSUMED and float(seconds or 0) < TOTAL_MIN_SECONDS:
+        check["verdict"] = UNDETERMINED
+    return check
+
+
+def responses_audio_check(usage: object, *, seconds: float | None = None, prompt_text: str = "") -> dict[str, object]:
+    """Whether an OpenAI /responses input_audio call consumed its audio, via audio_tokens or input_tokens - prompt upper bound."""
+    need = None if seconds is None else MIN_HEARD_FRACTION * RESPONSES_AUDIO_TOKENS_PER_S * float(seconds)
+    details = usage.get("input_tokens_details") if isinstance(usage, dict) else None
+    if isinstance(details, dict) and type(details.get("audio_tokens")) is int:
+        return _audio_verdict(float(details["audio_tokens"]), need, "modality", seconds)
+    total = usage.get("input_tokens") if isinstance(usage, dict) else None
     check = _audio_verdict(None if type(total) is not int else total - text_tokens_upper(prompt_text), need, "total", seconds)
     if check["verdict"] == NOT_CONSUMED and float(seconds or 0) < TOTAL_MIN_SECONDS:
         check["verdict"] = UNDETERMINED
@@ -328,12 +329,13 @@ def asr_audio_check(provider: str, raw: object, *, seconds: float | None) -> dic
 
 
 def receipt_audio_check(receipt: object, *, seconds: float | None, prompt_text: str = "") -> dict[str, object]:
-    """The audio check of a stored call receipt (listen_windows keeps the CPA ledger row of each window's call): the one the
-    call recorded, else worked out from its usage; a receipt of another transport (agy) is UNDETERMINED."""
-    if not isinstance(receipt, dict) or receipt.get("transport") != "cpa_gemini_native":
+    """The audio check of a stored call receipt (cpa_gemini_native or cpa_responses); agy/legacy receipts are UNDETERMINED."""
+    if not isinstance(receipt, dict) or receipt.get("transport") not in ("cpa_gemini_native", "cpa_responses"):
         return {"verdict": UNDETERMINED, "basis": "none", "seconds": seconds}
     if isinstance(receipt.get("audio_check"), dict):
         return receipt["audio_check"]
+    if receipt.get("transport") == "cpa_responses":
+        return responses_audio_check(receipt.get("usage") or {}, seconds=seconds, prompt_text=prompt_text)
     by = receipt.get("prompt_tokens_by_modality")
     return gemini_audio_check(receipt.get("usage") or {}, seconds=seconds, prompt_text=prompt_text,
                               modalities=by if isinstance(by, dict) else None)

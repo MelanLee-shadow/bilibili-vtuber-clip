@@ -235,6 +235,11 @@ def test_both_review_prompts_share_compilation_context_and_ordinary_bytes(tmp_pa
                        "review_held.md": "（多遍写法不一、没有多数的地方，底稿的字只是占位，不适用这一条：复听定不出就按语境定并写明依据）"}[name]
         assert original.count(placeholder) == 1
         baseline = baseline.replace(placeholder, "")
+        # Only the ordinary review's subtitle checklist adds the contextual homophone rule.
+        homophone_rule = "；与本片明确场景或弹幕实词证据矛盾的高频泛化同音字，按语境定形"
+        assert original.count(homophone_rule) == (name == "review.md")
+        assert original.count(f"与前后句矛盾{homophone_rule}。依据实际提供的材料写原话") == (name == "review.md")
+        baseline = baseline.replace(homophone_rule, "")
         assert hashlib.sha256(baseline.encode()).hexdigest() == expected
     manifest = _manifest()
     manifest.update(theme="主题甲{materials}", hook="合集钩子乙{title_rules}")

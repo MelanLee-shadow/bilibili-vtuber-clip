@@ -67,13 +67,10 @@ def test_live_host_pixels_are_sharp_while_ui_stays_blurred(tmp_path, renderer, r
         run._frame_head = face, host[1]
     crop = [120, 70, 1600]
     spec = {**side.read_frame_spec(run.job), "crop": crop}
-    assert spec["blur_src"] == [bar]
+    assert spec["avoid_src"] == [bar] and spec["blur_src"] == []
     if route != "screenshot":
         spec["stickers"] = [_sticker(tmp_path)]
         spec["face"] = [45, 950, 91, 990]
-    if route == "cutout":
-        # A prepared canvas-space mask also encroaches on the host before refitting.
-        spec["blur"] = [[120, 350, 760, 640]]
 
     side.prepare_background(run, route, spec, None)
     assert side.background_face_error(frame, spec) == ""
@@ -81,9 +78,9 @@ def test_live_host_pixels_are_sharp_while_ui_stays_blurred(tmp_path, renderer, r
     reference = renderer.background({"frame": frame, "crop": crop})
     output = renderer.background(spec)
     changed = ImageChops.difference(reference.convert("RGB"), output.convert("RGB"))
-    assert changed.crop(visible_host).getbbox() is None
     ui = [1240, 575, 1280, 640] if host_on_right else [735, 575, 775, 640]
-    assert changed.crop(side.crop_mod.frame_face(ui, crop)).getbbox()
+    assert changed.crop(visible_host).getbbox() is None
+    assert changed.crop(side.crop_mod.frame_face(ui, crop)).getbbox() is None
     assert spec["live_host_blur"]["region"] == visible_host
     assert side.crop_mod.frame_face(guest_face, crop) in spec["keep"]
 

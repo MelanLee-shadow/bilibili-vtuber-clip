@@ -26,10 +26,10 @@ set +a
 首次配置时，请让配置 Agent 按 [`profiles/SETUP.md`](../profiles/SETUP.md) 第 2.5 节先自动探测网关再向你确认模型分配：
 
 ```bash
-# 列出网关可用模型并实测文字(/responses)、看图、音频复听(/v1beta)三个槽位
+# 列出网关模型并实测文字、看图和局部复听（会联网，可能计费）
 .venv/bin/python scripts/probe_models.py --env-file <autoslice_base>/cpa.env --probe
 
-# 按用户选定的模型写入 config/models.json 并复测验证
+# 复测用户选定的模型，三项通过才写入 config/models.json
 .venv/bin/python scripts/probe_models.py --env-file <autoslice_base>/cpa.env \
   --text-model <文字模型> --vision-model <看图模型> --listening-model <音频复听模型> \
   --listening-probe-model <轻量探针模型或""> --write --probe
@@ -39,9 +39,11 @@ set +a
 |---|---|
 | `text_model` | 选片边界、三路字幕代理、代词定案、标题封面文案与片末复审共用（需支持 `/v1/responses` 流式与 JSON 输出） |
 | `vision_model` | 画面布局初筛、字幕代理看帧与封面选帧/缩略图判读共用（需在 `/v1/responses` 支持 `input_image`） |
-| `listening_model` | 局部疑点与宽窗音频复听模型（需在 `/v1beta/models/<model>:generateContent` 支持内联音频输入，或本机已配 `agy` CLI） |
-| `listening_probe_model` | 复听首次报错时用于区分网关故障与单模型故障的轻量文本探针模型；填 `""` 可关闭探针 |
+| `listening_model` | 默认 `gpt-6.3-astra` 通过 `/v1/responses` 的 `input_audio` 盲听原声，只提供听写证据。默认由 `gpt-6.2-sol` 结合上下文定字。Gemini/Gemma 兼容模型走 `/v1beta/models/<model>:generateContent` 内联音频 |
+| `listening_probe_model` | 运行时若网关拒绝复听模型的短文本探测，再用此模型交叉检查。默认 `gpt-6.1-terra`，填 `""` 关闭交叉检查 |
 | `fallback_model` / `fallback_models` | 主模型额度耗尽或拒绝时的可选回退模型映射；默认留空 `""`（不自动换更贵模型，改为原地挂起待恢复续跑） |
+
+`--list` 只查询模型列表。`--probe` 直接测试网关，向复听模型发送一秒合成音，核对返回的 JSON 及用量记录中的音频消耗（`probes.listening.audio_check`）。它不测试 `agy` 或故障探针，也不评估听写准确率。
 
 保留必要的请求状态与模型标识，日志中不要包含 API key。服务不支持某个模型时应通过 `config/models.json` 修正并重新跑
 `scripts/probe_models.py --probe` 验证，不能把错误响应当成有效模型回答。
@@ -59,11 +61,15 @@ CPA_API_KEY=your-key
 
 | 可选组件 | 配置位置 | 验证边界 |
 |---|---|---|
-| `agy` CLI（可选） | 媒体主机安装并登录 `agy`，或设置 `MANUAL_LANE_AGY_BIN` | 登录、客户端可执行与音频能力须分别验证；不可用时自动走 `cpa.env` 网关 |
+| `agy` CLI（可选） | 媒体主机安装并登录 `agy`，或设置 `MANUAL_LANE_AGY_BIN` | 仅在启用且支持所选模型时优先尝试，不可用时回到 `cpa.env` 网关 |
 | `MAI` / `MOSS`（可选） | `<autoslice_base>/mai.env`、`<autoslice_base>/moss.env` | 用于外人声初筛后的整片旁证与局部同窗识别；未配置时自动跳过，不阻塞做片 |
 | 歌词对轴（歌切可选） | `.agent/skills/song-lyrics-timeline-aligner/scripts/align_timed_lyrics.py` | 以脚本 `--help` 和歌切步骤说明为准，不沿用普通谈话的配置推断 |
 
 缺少局部听音能力时相应质量门会按规则挂起或暂扣，不能为了出片跳过证据要求。
+
+## 可选的网关质量反馈
+
+主机未配置反馈时默认关闭。只设置 `CPA_QUALITY_SPOOL` 会把模型名、耗时、用量、音频检查结果和脱敏的请求标识等写到指定的本地文件。反馈不含原始音频、转写、提示词或密钥。只有同时配置 `CPA_QUALITY_FEEDBACK_URL` 和 `CPA_QUALITY_FEEDBACK_TOKEN` 才会向指定服务发送反馈。请把反馈文件和凭据留在仓库外。实际复听仍需向所选模型服务发送音频。
 
 ## 录制登录
 

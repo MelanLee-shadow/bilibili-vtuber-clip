@@ -173,7 +173,7 @@ def _finish_run(cid: str, ctx: Ctx, report: RunReport, **extra: object) -> int:
     say(json.dumps({"cid": cid, "passed": report.passed, "reused": report.reused,
                     "stopped_at": report.stopped_at, "reason": report.reason,
                     "halted_before_upload": report.halted_before_upload,
-                    "cpa_calls": ctx.state.cpa_call_count(), **extra}, ensure_ascii=False))
+                    **ctx.state.run_summary_fields(extra)}, ensure_ascii=False))
     return 1 if report.stopped_at is not None else 0
 
 
@@ -423,12 +423,12 @@ def cmd_status(args: argparse.Namespace) -> int:
                 fallback_clips.append(f"{path.stem}（{'、'.join(fb)}）")
             suffix = f"  [由回退模型判定：{'、'.join(fb)}，待抽查]" if fb else ""
             objection = f"；沿用的线上标题有 {len(against)} 条异议，交频道主（status --cid 看）" if against else ""
-            print(f"片 {path.stem}  {where}{objection}{suffix}" + "".join(f"；{line}" for line in status_lines(state)))
+            print(f"片 {path.stem}  {where}{objection}{suffix}" + "".join(f"；{line}" for line in [*status_lines(state), *state.self_reference_notices()]))
         if fallback_clips:
             print("由回退模型判定的片（待人工抽查）：" + "、".join(fallback_clips))
         return 0
     state = ClipState.load(Path(args.task_dir) / "state" / f"{args.cid}.json")
-    for line in [*status_lines(state), *terminal.notes(state, Path(args.task_dir) / "clips" / args.cid)]:
+    for line in [*status_lines(state), *state.self_reference_notices(), *terminal.notes(state, Path(args.task_dir) / "clips" / args.cid)]:
         print(line)
     for step in STEPS:
         rec = state.step(step.key)

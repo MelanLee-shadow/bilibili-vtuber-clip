@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 from collections.abc import Mapping, MutableMapping, Sequence
 from typing import TYPE_CHECKING, Any, TypedDict, cast
@@ -610,12 +611,16 @@ def step0_dedupe(ctx: Ctx) -> StepOutcome:
     ctx.adapters.remote.put(local_srt, f"{rd}/dedup/window.srt")
     # As root, like step 10's recheck: the checker reads this host's upload login to know our own uploads, and that
     # file is root's (11-20: run as the lane's user it could not open it and every clip of the night stopped here).
-    cmd = (f"cd {REMOTE_REPO} && env {PROFILE_ENV} {REMOTE_PY} -B scripts/check_external_duplicate_clips.py "
+    no_asr = (os.environ.get("AUTOSLICE_DEDUPE_NO_AUDIO_ASR") == "1" or session.get("dedupe_audio_asr") is False)
+    pace_dir = layout().free_asr_state_dir
+    asr_flag = "--no-audio-asr " if no_asr else ""
+    cmd = (f"cd {REMOTE_REPO} && env {PROFILE_ENV} FREE_ASR_COOLDOWN_DIR={pace_dir} FREE_ASR_SERIAL_LOCK_DIR={pace_dir} "
+           f"{REMOTE_PY} -B scripts/check_external_duplicate_clips.py "
            f"--package {rd}/dedup/package.json --output {rd}/dedup/result.json "
            f"--evidence-dir {rd}/dedup/evidence --audio-work-dir {rd}/dedup/audio --upload-account if-configured "
-           f"--asr-cache-dir {layout().external_asr_cache_dir} "
+           f"--asr-cache-dir {layout().external_asr_cache_dir} {asr_flag}"
            f"> {rd}/dedup/run.log 2>&1")
-    body = (f"mkdir -p {rd}/dedup/evidence {rd}/dedup/audio\n"
+    body = (f"mkdir -p {rd}/dedup/evidence {rd}/dedup/audio {pace_dir}\n"
             + root_script(cmd.replace("'", "'\\''"), env=(), owned=f"{rd}/dedup", recursive=True))
     res = _run_remote(ctx, "s0-dedupe", body)
     # Exit 3 is the checker's own "block" signal; the decision in result.json is what counts.  Any other exit is the

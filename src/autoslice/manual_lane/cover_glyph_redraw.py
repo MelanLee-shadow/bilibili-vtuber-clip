@@ -60,7 +60,7 @@ def redraw(ctx: Any, job: Mapping[str, Any], row: dict[str, Any], verdict: Mappi
     if verdict.get("status") != "FAIL" or not switch or not isinstance(spec, dict) or spec.get("glyph_fonts") or spec.get("blocks"):
         return verdict
     cid = str(row["id"])
-    pinned = {**spec, "glyph_fonts": switch, "style_id": (row.get("render") or {}).get("style_id") or spec.get("style_id")}
+    pinned = {**{k: v for k, v in spec.items() if k not in ("blur", "blur_src")}, "glyph_fonts": switch, "style_id": (row.get("render") or {}).get("style_id") or spec.get("style_id")}
     result = _remote_run(ctx, f"{cid}-glyph", {
         "op": "redraw", "renderer": job["renderer"], "styles": job["styles"], "font": job["font"], "out": f"{ctx.remote_dir}/cover/cand",
         "id": cid, "spec": pinned, "font_routing": job.get("font_routing", False), "recent_font_ids": job.get("recent_font_ids") or [],
@@ -90,7 +90,7 @@ def legibility_redraw(ctx: Any, job: Mapping[str, Any], row: dict[str, Any], ver
     cid = str(row["id"])
     multi_line = len(spec.get("lines") or []) >= 2
     excluded_styles = _excluded_styles_for_legibility(job.get("styles"), multi_line=multi_line)
-    clean_spec = {k: v for k, v in spec.items() if k != "style_id"} | {"font_id": "sans_heavy", "_legibility_redraw": True}
+    clean_spec = {k: v for k, v in spec.items() if k not in ("style_id", "blur", "blur_src")} | {"font_id": "sans_heavy", "_legibility_redraw": True}
     recent_styles = list(dict.fromkeys([*(str(x) for x in (job.get("recent_style_ids") or ()) if x), *excluded_styles]))
     result = _remote_run(ctx, f"{cid}-legible", {
         "op": "redraw", "renderer": job["renderer"], "styles": job["styles"], "font": job["font"],

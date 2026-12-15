@@ -204,7 +204,7 @@ def base_frame(ctx: Ctx, made_t: float) -> BaseFrame:
 COVER_FRAME_W, COVER_FRAME_H = 1920, 1080
 # This session's layout in the 1920x1080 cut frame, used only when the CPA vision read gives no boxes: the danmaku box
 # and gift bar sit on the right; Lidousha stands on the right side (body about x 1200-1700).
-COVER_DANMAKU_FALLBACK = [[1650, 700, 1830, 1060]]
+COVER_DANMAKU_FALLBACK: list[list[int]] = []
 COVER_PERSON_FALLBACK = [[1200, 0, 1700, 1080]]
 # A danmaku box CPA reads from the frame is widened by one chat line above and below (and a little at the sides) before
 # the people are cut out: a box one line short left a readable line on 907000's cover (U452 ledger,).
@@ -240,30 +240,9 @@ def subtract_rect(rect: Sequence[int], hole: Sequence[int]) -> list[list[int]]:
 
 def blur_boxes(danmaku: Sequence[Sequence[int]] | None, person: Sequence[Sequence[int]] | None,
                face: Sequence[int], faces: Sequence[Sequence[int]] | None = None) -> list[list[int]]:
-    """Boxes to blur, clamped to the frame.  The relation: every block of viewers' text on the frame is blurred, and no
-    face is (U453 #12,).
-
-    With the blocks CPA read from this frame, each one a chat line larger, only the faces are cut out: the faces CPA read
-    (`faces`), else the head of each person box (its top HEAD_SHARE).  The body under a chat column is blurred with the
-    column: the fixed layout's body and face boxes cut the readable middle out of a column that stood where the host
-    stood in an older layout (1162860, 1611980, 1627860: blur boxes 1 px to 200 px wide, the chat readable).
-    Without a reading the fixed layout is used, with its fixed body and face cut out."""
-    if danmaku:
-        bases = [[x0 - COVER_DANMAKU_PAD_X, y0 - COVER_DANMAKU_PAD_Y, x1 + COVER_DANMAKU_PAD_X, y1 + COVER_DANMAKU_PAD_Y]
-                 for x0, y0, x1, y1 in danmaku]
-        holes = ([list(f) for f in faces] if faces else
-                 [[x0, y0, x1, y0 + round((y1 - y0) * HEAD_SHARE)] for x0, y0, x1, y1 in person or []] or [list(face)])
-    else:
-        bases = [list(b) for b in COVER_DANMAKU_FALLBACK]
-        holes = [list(h) for h in list(person or []) + COVER_PERSON_FALLBACK] + [list(face)]
-    out: list[list[int]] = []
-    for base in bases:
-        pieces = [base]
-        for hole in holes:
-            pieces = [q for p in pieces for q in subtract_rect(p, hole)]
-        out.extend(pieces)
-    clamped = [[max(0, x0), max(0, y0), min(COVER_FRAME_W, x1), min(COVER_FRAME_H, y1)] for x0, y0, x1, y1 in out]
-    return [b for b in clamped if b[2] > b[0] and b[3] > b[1]]
+    """Public live-stream screenshot covers never apply automatic local blurring (维护者); UI boxes are used only for `avoid_ui` framing."""
+    del danmaku, person, face, faces
+    return []
 
 
 def _doc_frame_size(doc: Mapping[str, object]) -> tuple[int, int]:
@@ -873,12 +852,12 @@ def _cover_job(ctx: Ctx, cover_lines: Sequence[str], plan: CoverPlan,
                                       participants=json.dumps(list(names), ensure_ascii=False), identity=identity)}
 
 
-def frame_ui_spec(boxes, blur, *, frame_size=(1920, 1080)):
-    """Crop away measured source UI. Fill a missing room bar only for the matching chat layout."""
+def frame_ui_spec(boxes, blur=(), *, frame_size=(1920, 1080)):
+    """Crop away measured source UI via `avoid_src` / `room_bars_src` without automatic local `blur_src` masks."""
+    del blur
     measured = [list(b) for b in (boxes or {}).get("danmaku") or []]
     bars = []
     avoid = list(measured)
-    masks = [list(b) for b in blur]
     room = channel.text().get("cover_room_ui")
     if room and list(frame_size) == room["size"]:
         x0, y0, x1, y1 = room["chat_origin"]
@@ -889,11 +868,7 @@ def frame_ui_spec(boxes, blur, *, frame_size=(1920, 1080)):
                 bars.extend(matched or [bar])
                 if not matched:
                     avoid.append(bar)
-                    pieces = [bar]
-                    for face in [*((boxes or {}).get("face") or []), *((boxes or {}).get("guest_faces") or [])]:
-                        pieces = [part for piece in pieces for part in subtract_rect(piece, face)]
-                    masks.extend(pieces)
-    result = {"avoid_src": avoid, "room_bars_src": bars, "blur_src": masks, "face_src": [*((boxes or {}).get("face") or []), *((boxes or {}).get("guest_faces") or [])], "host_faces_src": (boxes or {}).get("face"), "host_presence": "absent" if boxes is not None and "host_absent" in boxes and boxes.get("face") == [] and boxes.get("person") == [] else "unknown", "guest_face_coverage": (boxes or {}).get("guest_faces") is not None}
+    result = {"avoid_src": avoid, "room_bars_src": bars, "blur_src": [], "face_src": [*((boxes or {}).get("face") or []), *((boxes or {}).get("guest_faces") or [])], "host_faces_src": (boxes or {}).get("face"), "host_presence": "absent" if boxes is not None and "host_absent" in boxes and boxes.get("face") == [] and boxes.get("person") == [] else "unknown", "guest_face_coverage": (boxes or {}).get("guest_faces") is not None}
     if room and not bars:
         result["room_layout"] = room
     return result

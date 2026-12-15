@@ -285,8 +285,8 @@ def body_cover(run, route, host, note, main_emote):
     template = run.column.template
     figures = []
     source = dict(host.get("spec") or {}, frame=run.frame)
-    if "blur" in source:
-        source["blur_src"] = [*source.get("blur_src", []), *source.pop("blur")]
+    source.pop("blur", None)
+    source["blur_src"] = []
     if host["kind"] == "frame":
         face = host["face"]
         top = host.get("head_top")
@@ -391,8 +391,8 @@ def screenshot(run, hf, blur, *, head_top=None, spec=None):
             return run.fail("screenshot", "PACK_FRAME_CONTAINS_OTHER_PERSON")
         run.pack_frame_excluded = True
         return cover(run, "screenshot", dict(host, clean_rects=rects),
-                     "直播截图，弹幕框模糊", blur=blur)
-    return cover(run, "screenshot", host, "直播截图，弹幕框模糊", blur=blur)
+                     "直播截图", blur=[])
+    return cover(run, "screenshot", host, "直播截图", blur=[])
 
 
 def game_host(run, spec):
@@ -411,8 +411,9 @@ def game_host(run, spec):
     if not measured:
         run.pack_dropped.extend([*dropped, *unread])
         return run.fail("screenshot", "HOST_FACE_NOT_FOUND")
+    del spec
     return cover(run, "screenshot", dict(measured[0], kind="layer", cutout="alpha", cut_bottom=True), "游戏截图与官方头像",
-                 None, [*spec.get("blur", []), *spec.get("blur_src", [])])
+                 None, [])
 
 
 def cutout_ref(run):

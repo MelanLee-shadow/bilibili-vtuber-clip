@@ -45,6 +45,8 @@ def _recorded_adapters(args) -> checks.Adapters:
     from scripts import free_asr_client
 
     adapters = checks.Adapters(use_jianying=not args.no_jianying)
+    if getattr(args, "local_audio_witness", None):
+        adapters.local_witness = json.loads(Path(args.local_audio_witness).read_text(encoding="utf-8"))
     if args.bcut_recorded:
         raw = json.loads(Path(args.bcut_recorded).read_text(encoding="utf-8"))
         adapters.gate = FinalSubtitleAudioGateAdapters(
@@ -185,6 +187,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("check"); p.add_argument("--package", required=True)
     p.add_argument("--tags-from"); p.add_argument("--no-jianying", action="store_true")
     p.add_argument("--bcut-recorded"); p.add_argument("--jianying-recorded")
+    p.add_argument("--local-audio-witness", help="local PCM + bound upstream ASR witness JSON")
     p.add_argument("--repair-authority", help="same-BV repair authority JSON (replacing an already published BV)")
     p.add_argument("--title-receipt", help="verified FMR title-repair receipt JSON")
     p.add_argument("--authority-shape-only", action="store_true",

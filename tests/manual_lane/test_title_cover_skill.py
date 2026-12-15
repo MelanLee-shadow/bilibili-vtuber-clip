@@ -153,12 +153,12 @@ def test_the_first_candidate_that_fails_a_check_is_skipped_and_the_reasons_are_r
     assert cands["candidates"][0]["checks"]["ok"] is False and cands["candidates"][1]["checks"]["ok"] is True
 
 
-def test_cover_spec_blurs_the_danmaku_strip(tmp_path):
+def test_cover_spec_does_not_auto_blur_fallback_danmaku_strip(tmp_path):
     ctx, _, remote = _title_ctx(tmp_path, [_cand("【李豆沙×雾深Girimi】她和雾深Girimi抢着看切片",
                                                     ["李豆沙", "雾深Girimi"])], frames={"chosen": 12.0, "checked": []})
     assert si.step6_title_cover(ctx).ok
     spec = json.loads(remote.files[f"{RD}/cover/spec.json"].decode("utf-8"))
-    assert spec["blur_src"] == [[1700, 700, 1830, 1060]]      # the fixed strip, minus the host body (not the old wide box)
+    assert spec["blur_src"] == [] and "blur" not in spec
 
 
 def test_the_cover_frame_chosen_by_cpa_vision_is_the_one_rendered(tmp_path):

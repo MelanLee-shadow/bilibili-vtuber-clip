@@ -6,6 +6,7 @@ STEP_EXCEPTION when a whole-pack review edit reached normalize.split_cue."""
 from __future__ import annotations
 
 import ast
+from functools import lru_cache
 import itertools
 from pathlib import Path
 
@@ -40,7 +41,11 @@ FITTING = [ZH, "我觉得" + "。" * 3 + "对", "《" + "我" * 16 + "》", "a" 
 
 
 @pytest.mark.parametrize("text", FAILING[:: max(1, len(FAILING) // 40)])   # about 40 spread over the generated set
-def test_a_text_with_no_layout_raises_only_the_typed_error_from_every_shaper(text):
+def test_a_text_with_no_layout_raises_only_the_typed_error_from_every_shaper(text, monkeypatch):
+    # All six entry points exhaust the same split positions. Compute each set
+    # once for this text and relaxation level, keeping every layout attempt.
+    breaks = lru_cache(maxsize=512)(normalize.legal_breaks)
+    monkeypatch.setattr(normalize, "legal_breaks", lambda text, level=0: breaks(text, level).copy())
     audit = normalize._audit()
     for shaper in (lambda: normalize.split_cue(text, 0.0, 4.0, audit),
                    lambda: normalize.shape_decided_cues([{"start_s": 0.0, "end_s": 4.0, "text": text}]),
@@ -173,8 +178,9 @@ def _calls_outside_try():
 
 
 def test_every_caller_of_a_raising_shaper_handles_it_or_is_listed_with_its_reason():
-    unlisted = [(f, fn, call) for f, fn, call in _calls_outside_try() if (f, fn) not in ALLOWED]
+    calls = _calls_outside_try()
+    unlisted = [(f, fn, call) for f, fn, call in calls if (f, fn) not in ALLOWED]
     assert not unlisted, (f"{unlisted}: a shaper raises UnshapeableText for a text with no layout; catch it where the text "
                           "is produced and refuse it with normalize.unshapeable_why, or list it in ALLOWED with the reason")
-    stale = sorted(set(ALLOWED) - {(f, fn) for f, fn, _c in _calls_outside_try()})
+    stale = sorted(set(ALLOWED) - {(f, fn) for f, fn, _c in calls})
     assert not stale, f"ALLOWED entries no longer call a raising shaper: {stale}"

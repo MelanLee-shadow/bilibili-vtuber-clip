@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypeVar, TypedDict, cast
 
-from . import compilation, spelling_doubts, step3_evidence, subtitle_track
+from . import channel_facts, compilation, spelling_doubts, step3_evidence, subtitle_track
 from .runner import Ctx
 from .step_io import _write_atomic
 
@@ -21,6 +21,7 @@ class WideTarget(TypedDict):
     id: str
     target_s: list[float]
     win: str
+    self_reference: NotRequired[dict[str, list[str]]]
 
 
 class WideRound(TypedDict, total=False):
@@ -126,7 +127,19 @@ def prepare(ctx: Ctx, held: Sequence[ReviewDoubt], numbers: dict[str, list[int]]
         existing = windows.setdefault(window["win"], window)
         if existing["audio"] != window["audio"]:
             raise ValueError("wide window identity collision")
-        targets.append({"id": did, "target_s": [start, end], "win": window["win"]})
+        target: WideTarget = {"id": did, "target_s": [start, end], "win": window["win"]}
+        if "self_reference_drafts" in doubt:
+            names = channel_facts.self_references()
+            terms = {term for c in doubt.get("vote_conflicts", []) for term in c.get("candidates", [])}
+            target["self_reference"] = {
+                "登记称呼": list(names),
+                "各遍初稿和自查记录（不是独立听写）": doubt["self_reference_drafts"],
+                "本片其他位置的必剪底稿（按语境辨别是谁在称呼谁）": [
+                    f'{c["start_s"]:.2f}s {c["text"]}' for c in bcut.values()
+                    if (c["end_s"] <= start or c["start_s"] >= end) and any(t in c["text"] for t in terms)
+                ][:8],
+            }
+        targets.append(target)
     snapshot_before(ctx)
     return {"targets": targets, "windows": list(windows.values()), "rounds": [], "before_holds": len(targets)}
 
@@ -176,7 +189,7 @@ def collect(ctx: Ctx, wide: WideProgress, held_ids: list[str], number: int) -> t
     first_asr = _load_or_run(root / "asr-1.json", asr)
     first_listen = _load_or_run(root / "listen-1.json", lambda: listen("38m", "wide-held-1"))
     by_win = {w["win"]: w for w in windows}
-    blocks = []
+    blocks: list[dict[str, object]] = []
     audio_ids: set[str] = set()
     for target in targets:
         win = by_win[target["win"]]
@@ -189,6 +202,8 @@ def collect(ctx: Ctx, wide: WideProgress, held_ids: list[str], number: int) -> t
                          "end_s": round(lo + float(s["end_ms"]) / 1000, 3),
                          "text": s.get("text", ""), "speaker": s.get("speaker")}
                         for s in rec.get("segments", [])]
+            if rec.get("status") == "OK" and any(str(s.get("text") or "").strip() for s in segments):
+                audio_ids.add(target["id"])
             readings.append({"channel": rec.get("provider"), "status": rec.get("status"),
                              "segments": segments, "error": rec.get("message", "")})
         for listen_rec in first_listen["records"]:
@@ -202,13 +217,14 @@ def collect(ctx: Ctx, wide: WideProgress, held_ids: list[str], number: int) -> t
                                   "text": line.get("text", "")})
                 else:
                     lines.append({"start_s": None, "text": str(line)})
+            if listen_rec.get("status") == "OK" and any(str(line_row.get("text") or "").strip() for line_row in lines):
+                audio_ids.add(target["id"])
             readings.append({"channel": listen_rec.get("slug"), "status": listen_rec.get("status"),
                              "lines": lines, "error": listen_rec.get("error", "")})
-        if any(r.get("status") == "OK" and any(str(s.get("text") or "").strip()
-               for s in [*r.get("segments", []), *r.get("lines", [])]) for r in readings):
-            audio_ids.add(target["id"])
         blocks.append({"id": target["id"], "window_s": win["audio"], "target_s": target["target_s"],
                        "readings": readings})
+        if "self_reference" in target:
+            blocks[-1]["自称核对"] = target["self_reference"]
     counts = {p: sum(1 for r in first_asr["records"] if r.get("provider") == p
                      and not r.get("reused") and r.get("status") != "MISSING") for p in ("mai", "moss")}
     counts["38m"] = int(first_listen["stats"].get("new", 0))

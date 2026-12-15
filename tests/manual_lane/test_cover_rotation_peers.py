@@ -12,6 +12,7 @@ the next clip.  It needs the private cover font and the skill script, as the rep
 
 from __future__ import annotations
 
+from copy import deepcopy
 import hashlib
 import importlib.util
 import json
@@ -87,6 +88,37 @@ class LocalRemote(FakeRemote):
     def __init__(self):
         super().__init__()
         self.vision_names: list[str] = []
+        self.screenshots = {}
+
+    def _reuse_screenshot_draws(self, cc, tool):
+        # The free and fallback passes can ask for the exact same screenshot. Keep
+        # template choice, layout attempts, judging, and ranking live on every pass.
+        # Only reuse a successful draw (including its real pixel audit) in this fake.
+        draw = cc.Run.draw
+
+        def draw_once(run, route, spec, *args):
+            if route != "screenshot" or spec.get("stickers"):
+                return draw(run, route, spec, *args)
+            job = run.job
+            inputs = [tool, *(job[k] for k in ("frame", "screenshot_spec", "font", "styles", "layouts", "renderer"))]
+            key = (json.dumps([job, spec, args], sort_keys=True), tuple(cc.sha(path) for path in inputs))
+            if key not in self.screenshots:
+                row = draw(run, route, spec, *args)
+                if row.get("status") == "RENDERED":
+                    image = Path(row["image"])
+                    files = [image.with_suffix(ext) for ext in (".png", ".jpg", ".pre-overlay.png", ".title-mask.png")]
+                    self.screenshots[key] = deepcopy(row), {path: path.read_bytes() for path in files}
+                return row
+            saved, files = self.screenshots[key]
+            for path, data in files.items():
+                path.write_bytes(data)
+            row = deepcopy(saved)
+            spec.clear()
+            spec.update(row["spec"])
+            row["spec"] = spec
+            return row
+
+        cc.Run.draw = draw_once
 
     def put(self, local, remote_path):
         Path(remote_path).parent.mkdir(parents=True, exist_ok=True)
@@ -113,6 +145,7 @@ class LocalRemote(FakeRemote):
             spec = importlib.util.spec_from_file_location(f"cc_{len(self.scripts)}", tool)
             cc = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(cc)
+            self._reuse_screenshot_draws(cc, tool)
             cc.vision, cc.real_generate = self._vision, cc.generate
             cc.generate = lambda job, kind, prompt, ref, out_path, canvas=None: self._generate(cc, kind, prompt, ref, out_path)
             rc = cc.main(["cover_candidates.py", job_file])

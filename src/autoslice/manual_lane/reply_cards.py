@@ -106,12 +106,22 @@ def _available(row, cue, delay):
     return in_chat_time_window(row, start, end, lookback_s=lookback)
 
 
+def _same_spoken(spoken: str, cue_text: str) -> bool:
+    ck = text_overlap.key(cue_text)
+    if not ck:
+        return False
+    lk = text_overlap.key(spoken)
+    if lk == ck or (len(ck) >= 4 and any(text_overlap.key(part) == ck for part in str(spoken).splitlines())):
+        return True
+    return len(lk) == len(ck) >= 6 and sum(a != b for a, b in zip(lk, ck)) <= 1
+
+
 def _explicit(links, cue):
     return {
         (link["t_s"], link["text"])
         for link in links
         if min(link["end_s"], cue["end_s"]) > max(link["start_s"], cue["start_s"])
-        and text_overlap.key(link["spoken"]) == text_overlap.key(cue["text"])
+        and _same_spoken(link["spoken"], cue["text"])
     }
 
 
@@ -146,7 +156,7 @@ def _one(cue, following, rows, refs, delay):
             continue
         text = row["text"]
         if refs:
-            if (row["t_s"], text) in refs:
+            if any(r_text == text and abs(float(row["t_s"]) - float(r_ts)) <= 0.025 for r_ts, r_text in refs):
                 found.append((row, False))
         else:
             if len(key) >= read_aloud_copy.MIN_SPAN and len(set(key)) >= 3 and (key == first or (second and key == first + second)):
@@ -154,7 +164,7 @@ def _one(cue, following, rows, refs, delay):
             if cue["start_s"] - chat_end_s(row) <= (5 if is_screen_clock(row) else 15):
                 recent.append((row, key))
     if found or refs:
-        return found[0] if len(found) == 1 else None
+        return found[0] if len({(r["text"], r.get("type") == "sc", sp) for r, sp in found}) == 1 else None
     for row, key in recent:
         if row.get("type") == "sc" and (phrase := _repeated_reading(first, key)):
             # Even a recent single copy of the phrase could be what the host read.

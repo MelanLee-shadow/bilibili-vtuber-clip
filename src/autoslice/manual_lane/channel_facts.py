@@ -9,7 +9,11 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 from . import channel
+
+if TYPE_CHECKING:
+    from .stage_package import ReviewDoubt
 
 PERSONA = channel.asset("persona.md")
 COVER_SECTION = "## 封面表情/角色映射"
@@ -131,6 +135,46 @@ def _related_self_name(w_key: str, n_key: str, *, strict_len: bool) -> bool:
     return (not strict_len) and bool(set(w_key) & set(n_key))
 
 
+def _self_name_parts(text: str) -> list[str]:
+    from . import text_overlap
+
+    parts = outside_quotes(re.sub(r"《[^》]*》|〈[^〉]*〉", " ", text))
+    return [key for part in parts if (key := text_overlap.key(part))]
+
+
+def self_reference_notices(clip_dir: Path, doubts: list[ReviewDoubt], numbers: dict[str, list[int]]) -> list[str]:
+    """Report only a flagged spelling still in its own final cues, even if review cleared the hold."""
+    from . import speaker_v8, step3_evidence, subtitle_track, text_overlap
+
+    flagged = [(d, c) for d in doubts for c in d.get("vote_conflicts") or () if c.get("self_reference")]
+    if not flagged:
+        return []
+    track = subtitle_track.read_track(clip_dir)
+    names = sorted(filter(None, map(text_overlap.key, self_references())), key=len, reverse=True)
+    notices = []
+    for d, conflict in flagged:
+        owned = [track[n - 1] for n in numbers.get(str(d["id"]), []) if 1 <= n <= len(track)]
+        if (not owned or d.get("dropped") or d.get("read_aloud") or d.get("source") == step3_evidence.REVIEWER_SOURCE
+                or any(c.get("speaker") not in (None, "", speaker_v8.HOST) for c in owned)):
+            continue
+        written = conflict["self_reference"]
+        # A registered alias may contain the disputed spelling. Mask only that occurrence.
+        remaining = " ".join(_self_name_parts(d["final_text"] or ""))
+        for name in names:
+            remaining = remaining.replace(name, " ")
+        if text_overlap.key(written) in remaining:
+            at = subtitle_track.fmt_ts(float(owned[0]["start_s"]))
+            notices.append(f"自称提醒（交付时请转告频道负责人，不阻塞）{at} 终稿「{written}」，登记「{conflict['high_prior']}」")
+    return list(dict.fromkeys(notices))
+
+
+def _revision(label: str, row: dict[str, Any] | None) -> str:
+    if not row:
+        return f"{label}未记录"
+    wording = "删句" if row.get("drop") else f"「{row.get('final_text') or ''}」"
+    return f"{label}{wording}（{row.get('confidence') or '置信度未记录'}），理由：{row.get('reason') or '未记录'}"
+
+
 def mark_self_references(ctx, final_doubts, *, bcut=()) -> list[tuple[str, str, str]]:
     """Route unverified host self-name coinages/flips onto `vote_conflicts` (homophones -> text review; near-sound -> wide audio)."""
     import math
@@ -155,16 +199,14 @@ def mark_self_references(ctx, final_doubts, *, bcut=()) -> list[tuple[str, str, 
                 if isinstance(r, dict) and r.get("status") == "COMPLETE"] if isinstance(ballot, dict) else []
     else:
         tags = [""] if (clip_dir / "subs/agent-trace.json").is_file() else []
-    prior_tables = []
+    runs = []
     for tag in tags:
         trace = sentence_history._json(sentence_history.trace_path(clip_dir, tag))
         if isinstance(trace, dict):
             _, draft = sentence_history._plan_and_draft(trace)
-            if draft:
-                prior_tables.append(draft)
             finals = {str(r["id"]): r for r in (trace.get("final_rows") or ()) if isinstance(r, dict) and "id" in r}
-            if finals:
-                prior_tables.append(finals)
+            runs.append((draft, finals))
+    prior_tables = [table for pair in runs for table in pair if table]
     cue_ends = {int(c["id"]): float(c["end_s"]) for c in bcut if isinstance(c, dict) and "id" in c and "end_s" in c}
     clip_start_ms = int(((getattr(ctx, "state", None) and getattr(ctx.state, "data", {}) or {}).get("clip") or {}).get("start_ms") or 0)
     hits: list[tuple[str, str, str]] = []
@@ -173,7 +215,7 @@ def mark_self_references(ctx, final_doubts, *, bcut=()) -> list[tuple[str, str, 
                 or d.get("read_aloud") or d.get("reply_to") or d.get("speaker") not in (None, "", speaker_v8.HOST)):
             continue
         final_text = str(d.get("final_text") or "")
-        unquoted = [text_overlap.key(p) for p in outside_quotes(re.sub(r"《[^》]*》|〈[^〉]*〉", " ", final_text)) if text_overlap.key(p)]
+        unquoted = _self_name_parts(final_text)
         if not unquoted:
             continue
         end_s = (float(d["end_s"]) if d.get("end_s") is not None else cue_ends.get(int(d["cue_id"]))
@@ -228,6 +270,13 @@ def mark_self_references(ctx, final_doubts, *, bcut=()) -> list[tuple[str, str, 
             phon = "same" if spelling_doubts.same_pronunciation([written, canon]) else "near"
             why = (f"主播自称位置写成未登记同音词「{written}」（登记称呼「{canon}」），交复审核对规范写法" if phon == "same"
                    else f"主播自称位置写成未证实近音词「{written}」（登记称呼「{canon}」），须结合宽窗复听裁决（不直接改字）")
-            playbook_vote.mark_doubt(d, {"vote_conflicts": [{"candidates": [written, canon], "high_prior": canon, "phonetic": phon}]}, why=why)
+            conflict = {"candidates": [written, canon], "high_prior": canon, "phonetic": phon, "self_reference": written}
+            playbook_vote.mark_doubt(d, {"vote_conflicts": [conflict]}, why=why)
+            if phon == "near":
+                # Identical wording can have different reasons. Keep each run's two judgments together.
+                d["self_reference_drafts"] = [
+                    f"第{i}遍 {_revision('初稿', first.get(did))}；{_revision('自查后', last.get(did))}"
+                    for i, (first, last) in enumerate(runs, 1) if did in first or did in last
+                ]
             hits.append((did, written, canon))
     return hits

@@ -85,6 +85,30 @@ def _busy_window_module():
 busy_window = _busy_window_module()
 
 
+def _quality_feedback_module():
+    try:
+        import cpa_quality_feedback
+        return cpa_quality_feedback
+    except ImportError:
+        pass
+    for cand in (
+        Path(__file__).with_name("cpa_quality_feedback.py"),
+        Path(os.environ.get("MANUAL_LANE_REMOTE_REPO") or Path(__file__).resolve().parents[3]) / "assets/manual_lane/remote/cpa_quality_feedback.py",
+    ):
+        if cand.is_file():
+            try:
+                spec = importlib.util.spec_from_file_location("cpa_quality_feedback", cand)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                return module
+            except Exception:
+                return None
+    return None
+
+
+quality_feedback = _quality_feedback_module()
+
+
 def build_body(prompt, model="gpt-6.2-sol", effort="medium", max_tokens=16000, stream=True, cache_key=None,
                response_format=None, images=()):
     """`response_format` is the Responses `text.format` object; `images` is an optional sequence of `(label, b64_jpeg)`."""
@@ -461,7 +485,8 @@ def dispatch(a, prompt, body, request_key, base, key):
         wait = None
         try:
             with urllib.request.urlopen(req, timeout=IDLE_TIMEOUT_SECONDS) as resp:
-                log[-1].update(route_fields(a, getattr(resp, 'headers', {})))
+                resp_headers = getattr(resp, 'headers', {})
+                log[-1].update(route_fields(a, resp_headers))
                 if a.stream:
                     text, usage, completion = collect_stream_text(resp, include_model=record_route)
                 else:
@@ -471,8 +496,17 @@ def dispatch(a, prompt, body, request_key, base, key):
                         completion['reported_model'] = reported_model(payload)
             if record_route:
                 log[-1]['reported_model'] = completion.get('reported_model', 'UNKNOWN')
+            elapsed_s = round(time.time() - began, 1)
             log[-1].update(status="FINISHED", http=200, chars=len(text), complete=completion["complete"],
-                           reason=completion["reason"], seconds=round(time.time() - began, 1))
+                           reason=completion["reason"], seconds=elapsed_s)
+            if quality_feedback is not None:
+                quality_feedback.emit_text_event(
+                    headers=resp_headers, model=a.model, effort=a.effort, http_status=200,
+                    complete=bool(completion["complete"]), error_code=None if completion["complete"] else str(completion.get("reason") or "incomplete")[:48],
+                    latency_ms=round(elapsed_s * 1000), sent_chars=len(prompt), has_images=bool(a.images_json),
+                    usage=usage, attempt_index=attempt, stage=str((source.get("source") or {}).get("task") or "cpa_text"),
+                    work_ref=a.route_salt,
+                )
             if isinstance(completion.get("error"), dict):
                 log[-1]["provider_error"] = {k: completion["error"].get(k) for k in ("code", "type")}
             if completion["complete"]:
@@ -487,7 +521,15 @@ def dispatch(a, prompt, body, request_key, base, key):
             log[-1].update(route_fields(a, exc.headers or {}))
             body_text = exc.read().decode("utf-8", "replace")
             msg = body_text[:300]
-            log[-1].update(status="FINISHED", http=exc.code, body=msg, seconds=round(time.time() - began, 1))
+            elapsed_s = round(time.time() - began, 1)
+            log[-1].update(status="FINISHED", http=exc.code, body=msg, seconds=elapsed_s)
+            if quality_feedback is not None:
+                quality_feedback.emit_text_event(
+                    headers=exc.headers or {}, model=a.model, effort=a.effort, http_status=exc.code,
+                    complete=False, error_code=f"http_{exc.code}", latency_ms=round(elapsed_s * 1000),
+                    sent_chars=len(prompt), has_images=bool(a.images_json), usage=None, attempt_index=attempt,
+                    stage=str((source.get("source") or {}).get("task") or "cpa_text"), work_ref=a.route_salt,
+                )
             try:
                 error = json.loads(body_text)
                 error = error.get("error", error) if isinstance(error, dict) else None

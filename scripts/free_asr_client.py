@@ -28,6 +28,7 @@ from collections.abc import Callable
 import contextvars
 import datetime
 import email.utils
+import fcntl
 import gzip
 import hashlib
 import hmac
@@ -60,7 +61,9 @@ RATE_LIMIT_BUDGET_S = float(os.environ.get("FREE_ASR_RATE_LIMIT_BUDGET_S", "1500
 COOLDOWN_FIRST_S = 15.0
 COOLDOWN_MAX_S = 300.0
 BCUT_TASK_TRIES = 4             # a task that bcut itself reports failed (state 3) is submitted again
-COOLDOWN_FILE = Path(os.environ.get("FREE_ASR_COOLDOWN_DIR") or tempfile.gettempdir()) / "free-asr-bcut-cooldown.json"
+_DEFAULT_COOLDOWN_FILE = Path(os.environ.get("FREE_ASR_COOLDOWN_DIR") or tempfile.gettempdir()) / "free-asr-bcut-cooldown.json"
+COOLDOWN_FILE = _DEFAULT_COOLDOWN_FILE
+_HELD_LOCKS: set[str] = set()
 RETRY_AFTER_MAX_S = 900.0       # a provider's own Retry-After is believed up to this long (the profile's rate_limit_cooldown_s)
 ROUNDS_MAX = 3                  # a time-limited call goes through the chain at most this often (see `transcribe`)
 
@@ -104,7 +107,34 @@ def _pause(seconds: float) -> None:
 
 def _cooldown_file(provider: str = "bcut") -> Path:
     """The host's shared cooldown record of one provider (bcut's is COOLDOWN_FILE; the others sit beside it)."""
-    return COOLDOWN_FILE if provider == "bcut" else COOLDOWN_FILE.with_name(f"free-asr-{provider}-cooldown.json")
+    env_dir = os.environ.get("FREE_ASR_COOLDOWN_DIR")
+    base = Path(env_dir) / "free-asr-bcut-cooldown.json" if COOLDOWN_FILE == _DEFAULT_COOLDOWN_FILE and env_dir else COOLDOWN_FILE
+    return base if provider == "bcut" else base.with_name(f"free-asr-{provider}-cooldown.json")
+
+
+def _serial_paced_call(provider: str, fn: Callable[[], dict]) -> dict:
+    """Serialize direct callers (FMR A4, step0 dedupe) with free_asr_paced when FREE_ASR_SERIAL_LOCK_DIR is set."""
+    lock_root = os.environ.get("FREE_ASR_SERIAL_LOCK_DIR")
+    if not lock_root or (lock_key := f"{Path(lock_root).resolve()}:{provider}") in _HELD_LOCKS:
+        return fn()
+    (root := Path(lock_root)).mkdir(parents=True, exist_ok=True)
+    state_path = root / f"{provider}.json"
+    with open(root / f"{provider}.lock", "a", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        _HELD_LOCKS.add(lock_key)
+        try:
+            doc = json.loads(state_path.read_text(encoding="utf-8")) if state_path.is_file() else {}
+        except (OSError, ValueError):
+            doc = {}
+        try:
+            if (wait := float(doc.get("not_before") or 0.0) - _now()) > 0:
+                _pause(wait)
+            res = fn()
+            state_path.write_text(json.dumps({**doc, "not_before": _now() + 10.0, "last": "OK"}), encoding="utf-8")
+            return res
+        finally:
+            _HELD_LOCKS.discard(lock_key)
+            fcntl.flock(fh, fcntl.LOCK_UN)
 
 
 def _retry_after(headers: dict | object) -> float | None:
@@ -280,7 +310,7 @@ def transcribe_bcut(sound: bytes, *, poll_interval: float = 3.0,
     BCUT_TASK_TRIES failed tasks or when throttling outlasts the waiting budget."""
     for attempt in range(1, BCUT_TASK_TRIES + 1):
         try:
-            return _bcut_job(sound, poll_interval=poll_interval, poll_timeout=poll_timeout, log=log)
+            return _serial_paced_call("bcut", lambda: _bcut_job(sound, poll_interval=poll_interval, poll_timeout=poll_timeout, log=log))
         except _TaskFailed as e:
             if attempt == BCUT_TASK_TRIES:
                 raise
@@ -683,7 +713,7 @@ def transcribe(sound: bytes, provider: str = "auto", *, poll_interval: float = 3
     answered and every failure was a throttle, the call waits for the earliest cooldown to end (up to `wait_budget_s` seconds
     of waiting in all, at most ROUNDS_MAX passes through the chain) and asks the providers that were throttled again; only
     when that does not fit is the error raised: `AsrBudgetExhausted` if any provider was throttled or ran out of time."""
-    chain = AUTO_CHAIN if provider == "auto" else [provider]
+    chain = AUTO_CHAIN if provider == "auto" else [p.strip() for p in provider.split(",") if p.strip()]
     errors: list[str] = []
     out_of_time, waited = False, 0.0
     for round_ in range(ROUNDS_MAX):

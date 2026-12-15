@@ -98,25 +98,44 @@ def burned_selection(cues: Sequence[Cue], rule: Mapping[str, Any], *, host: str,
     if not uses_burned_cues(rule):
         return [dict(c) for c in cues]
     partly = {f"[{host}] {k}": f"[{host}] {v}" for k, v in (rule.get("shortened") or {}).items()}
-    partly_at = {d["cue_index"]: d for d in rule.get("shortened_cues") or ()}
+    short_rows = list(rule.get("shortened_cues") or ())
+    partly_at = {d["cue_index"]: d for d in short_rows}
     keep = rule.get("uncertain_intervals_ms") or ()
-    watch = {r["cue_index"]: r for r in rule.get("watch_projection") or ()}
+    watch_rows = list(rule.get("watch_projection") or ())
+    watch = {r["cue_index"]: r for r in watch_rows}
+    last_short, last_watch = -1, -1
     out = []
     for index, cue in enumerate(cues):
         text = " ".join(str(cue["text"]).split())
         guest_line = str(cue["text"]).startswith(f"[{guest}]")
         if guest_line and not keep and not watch:
             continue
-        bound = partly_at.get(index)
         replacement = partly.get(text, cue["text"])
-        if guest_line or bound or watch:
+        if (guest_line or short_rows or watch) and "start_s" in cue and "end_s" in cue:
             a, b = round(float(cue["start_s"]) * 1000), round(float(cue["end_s"]) * 1000)
             if not watch and guest_line and not any(start < b and a < end for start, end in keep):
                 continue
-            if bound and _matches(bound, (a, b), text, "burned_from"):
+            bound = partly_at.get(index)
+            if not (bound and bound["cue_index"] > last_short and _matches(bound, (a, b), text, "burned_from")):
+                bound = next((d for d in short_rows if d["cue_index"] > max(index, last_short)
+                              and _matches(d, (a, b), text, "burned_from")), None)
+            if bound is not None:
+                last_short = bound["cue_index"]
                 replacement = f"[{bound['speaker']}] {bound['burned_text']}"
             if watch:
-                replacement = _watched_text(watch.get(index), text, replacement, (a, b), host=host, guest=guest)
+                w_row = watch.get(index)
+                if not (w_row and w_row["cue_index"] > last_watch
+                        and (_matches(w_row, (a, b), text, "original_text")
+                             or (guest_line and _matches_watch_slot(w_row, (a, b), text)))):
+                    w_row = next(
+                        (r for r in watch_rows if r["cue_index"] > max(index, last_watch)
+                         and (_matches(r, (a, b), text, "original_text")
+                              or (guest_line and _matches_watch_slot(r, (a, b), text)))),
+                        None,
+                    )
+                if w_row is not None:
+                    last_watch = w_row["cue_index"]
+                replacement = _watched_text(w_row, text, replacement, (a, b), host=host, guest=guest)
                 if replacement is None:
                     continue
         out.append(dict(cue, text=replacement))

@@ -102,9 +102,19 @@ def test_probe_models_write_list_and_secret_masking(tmp_path, monkeypatch, capsy
         if url.endswith("/v1/responses"):
             body = json.loads(req.data)
             if isinstance(body["input"], list):
-                question, picture = body["input"][0]["content"]
+                question, media = body["input"][0]["content"]
+                if media.get("type") == "input_audio":
+                    assert media["audio_url"].startswith("data:audio/wav;base64,")
+                    wav_bytes = base64.b64decode(media["audio_url"].split(",", 1)[1], validate=True)
+                    assert wav_bytes[:4] == b"RIFF"
+                    return FakeResp({
+                        "status": "completed",
+                        "model": body["model"],
+                        "output_text": '{"lines": []}',
+                        "usage": {"input_tokens": 42, "output_tokens": 12, "total_tokens": 54},
+                    })
                 assert "red" not in question["text"].lower()
-                data = base64.b64decode(picture["image_url"].split(",", 1)[1], validate=True)
+                data = base64.b64decode(media["image_url"].split(",", 1)[1], validate=True)
                 with Image.open(io.BytesIO(data)) as image:
                     assert image.size == (64, 64) and image.getpixel((0, 0)) == (255, 0, 0)
                 return FakeResp({"status": "completed", "output": [{"type": "message", "content": [

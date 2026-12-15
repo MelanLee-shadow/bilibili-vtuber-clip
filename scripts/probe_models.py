@@ -3,13 +3,15 @@
 
 Never prints API keys or raw credentials. Intended for the configuring AI agent during `profiles/SETUP.md` §2.5:
 1) discover which models the user's gateway exposes (`--list` / `--probe`),
-2) test real `/responses` (text + vision) and `/v1beta/...:generateContent` (audio) connectivity,
+2) test text and vision via `/v1/responses` and check audio consumption on the selected listening model
+   (`/v1/responses` with `input_audio` by default, `/v1beta/...:generateContent` for Gemini/Gemma),
 3) show the user the verified candidates, ask how they want to assign the 3 slots, and write `config/models.json` (`--write`).
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import io
 import json
 import os
@@ -114,7 +116,7 @@ def list_gateway_models(base_url: str, api_key: str, *, timeout: float = 20.0) -
         except Exception as exc:
             errors[kind] = _mask(f"{type(exc).__name__}: {exc}", api_key)
     text_candidates = [m for m in found if any(p in m.lower() for p in ("gpt-", "claude-", "gemini-", "o3", "o4", "deepseek", "qwen"))]
-    audio_candidates = [m for m in found if "gemini" in m.lower() and "image" not in m.lower() and "embedding" not in m.lower()]
+    audio_candidates = [m for m in found if (("astra" in m.lower() or "audio" in m.lower() or "gemini" in m.lower()) and "image" not in m.lower() and "embedding" not in m.lower() and "tts" not in m.lower())]
     return {
         "models": found,
         "count": len(found),
@@ -179,16 +181,59 @@ def probe_responses_slot(base_url: str, api_key: str, model: str, *, with_image:
 
 
 def probe_listening_slot(base_url: str, api_key: str, model: str, *, timeout: float = 60.0) -> dict[str, object]:
-    """Verify Gemini native `/v1beta/models/<wire>:generateContent` inline audio consumption on `model`."""
+    """Verify inline audio consumption on `model` (`/v1/responses` for GPT/Astra; `/v1beta/...:generateContent` for Gemini)."""
     import tempfile
 
+    prompt = 'Reply with ONLY {"lines": []}.'
     wav = _one_second_wav_bytes()
+    low = model.strip().lower()
+    if not low.startswith(("gemini-", "gemma-", "gemini ")):
+        endpoint = f"{base_url}/responses" if base_url.endswith("/v1") else f"{base_url}/v1/responses"
+        b64 = base64.b64encode(wav).decode("ascii")
+        body = json.dumps({
+            "model": model.strip(),
+            "instructions": "Follow the user's audio task and reply strictly in JSON.",
+            "reasoning": {"effort": "low"},
+            "max_output_tokens": 256,
+            "store": False,
+            "input": [{
+                "role": "user",
+                "content": [
+                    {"type": "input_text", "text": prompt},
+                    {"type": "input_audio", "audio_url": "data:audio/wav;base64," + b64},
+                ],
+            }],
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            endpoint, data=body, method="POST",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 autoslice-model-probe"},
+        )
+        try:
+            with cg._open(req, timeout=timeout) as resp:
+                if resp.status != 200:
+                    return {"ok": False, "model": model, "http_status": resp.status}
+                payload = json.loads(resp.read(1_000_000).decode("utf-8", "replace"))
+            text = str(payload.get("output_text") or "")
+            if not text:
+                for item in payload.get("output") or []:
+                    if isinstance(item, dict) and item.get("type") == "message":
+                        text += "".join(str(c.get("text") or "") for c in (item.get("content") or []) if isinstance(c, dict))
+            usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+            check = pfc.responses_audio_check(usage, seconds=1.0, prompt_text=prompt)
+            ok = (payload.get("status") in (None, "completed") and not payload.get("error")
+                  and check.get("verdict") == pfc.CONSUMED and json.loads(text) == {"lines": []})
+            return {"ok": ok, "model": model, "wire_model": model.strip(), "response_model": payload.get("model"), "audio_check": check}
+        except urllib.error.HTTPError as exc:
+            return {"ok": False, "model": model, "http_status": exc.code, "error": _mask(exc.read(512).decode("utf-8", "replace"), api_key)}
+        except Exception as exc:
+            return {"ok": False, "model": model, "error": _mask(f"{type(exc).__name__}: {exc}", api_key)}
+
     with tempfile.TemporaryDirectory(prefix="probe-listen-") as tmpd:
         ledger = Path(tmpd) / "ledger.jsonl"
         env = {"CPA_BASE_URL": base_url, "CPA_API_KEY": api_key, "AUTOSLICE_CPA_GEMINI_LEDGER": str(ledger)}
         try:
             comp = cg.generate(
-                prompt='Reply with ONLY {"lines": []}.',
+                prompt=prompt,
                 model=model,
                 purpose="model_setup_probe",
                 inline_parts=[(wav, "audio/wav")],

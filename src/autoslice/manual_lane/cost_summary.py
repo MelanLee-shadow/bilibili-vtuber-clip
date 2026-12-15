@@ -31,6 +31,7 @@ RELAY = {"paid_relay", "relay", "moeai", "moeai_plus", "moeai_enterprise", "sudo
 SUDOCODE_FROM = "2026-12-08"  # U738: CPA switched Sol fallback from moeai back to sudocode codex (Codex-Plus)
 PAID_KEY = {"paid", "paid_backup", "paid_key"}
 SOL = ("gpt-6.2-sol", "gpt-6.1-sol")
+ASTRA = ("gpt-6.3-astra", "gpt-6.2-astra")
 TABLE_FILE = Path(__file__).resolve().parents[3] / "assets/manual_lane/price_table.v1.json"
 TABLE_SCHEMA = "manual-lane-price-table.v1"
 MICRO = Decimal("0.000001")
@@ -189,6 +190,8 @@ def price_table() -> PriceTable:
 def _family(model: str) -> str:
     if model.startswith(SOL):
         return "sol"
+    if model.startswith(ASTRA):
+        return "astra"
     return next((f for f in ("hydrogen", "neon") if model.startswith("gemini-4-" + f)), "")
 
 

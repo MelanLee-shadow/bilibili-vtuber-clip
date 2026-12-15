@@ -6,7 +6,7 @@ import re
 import time
 
 from ..text.chat_read_aloud_match import chat_end_s
-from . import (agent_frame, doubt_policy, evidence_attach, listen_obs, mishearing, name_consistency, name_match, normalize, parallel,
+from . import (agent_frame, channel, doubt_policy, evidence_attach, listen_obs, mishearing, name_consistency, name_match, normalize, parallel,
                answer_context, playbook_evidence as pe, playbook_listen, playbook_turns, playbook_vote, prelisten_dispatch, references, step3_materials,
                reply_cards, step3_read_time, step3_refused, step3_text_classes, work_context, work_lookup)
 from .lane_rules import rules
@@ -320,7 +320,7 @@ class _Agent:
             if not isinstance(query, str) or not query.strip():
                 raise ValueError('work lookup needs a query')
             graph = json.loads(work_lookup.GRAPH_PATH.read_text(encoding='utf-8'))
-            return work_context.with_characters(work_lookup.lookup(query, graph, web=self.ctx.adapters.lookup),
+            return work_context.with_characters(work_lookup.lookup(query, graph, web=self.ctx.adapters.lookup, host_name=channel.HOST),
                                                 self.ctx.adapters.lookup)
         raise ValueError('unknown tool')
 
@@ -721,7 +721,7 @@ class _Agent:
 
     def finish(self, answers, *, drafts=()):
         from .package_guards import record_decided
-        answers, nc_note = name_consistency.settle_playbook_rows(self, answers)
+        answers, nc_note = name_consistency.settle_playbook_rows(self, answers, drafts=drafts)
         record_decided(self.ctx.clip_dir, self.unsubtitled(answers), self.trace.get('not_subtitled') or [])
         (_rows, final, _partitioned), (lines, lone, retained_unsplit) = self.partition(answers), self.layout(answers)
         dp, fp, norm = write_subtitles(self.ctx, self.bcut, final, decided=lines)

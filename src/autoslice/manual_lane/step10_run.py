@@ -40,6 +40,7 @@ from .state import ClipState
 from .step10_check import (
     PLAN_MISMATCH,
     Stop,
+    audio_verified,
     cover_material,
     guests_current,
     held,
@@ -213,7 +214,7 @@ class _Run:
             self.state["authorization"] = auth.record()
         return auth
 
-    def _job(self, route: Route) -> commands.Job:
+    def _job(self, route: Route, *, allow_unverified_audio: bool = False) -> commands.Job:
         auth = self._authorization(route)
         name = self.package.name
         try:
@@ -223,7 +224,8 @@ class _Run:
             stop(PACKAGE_UNREADABLE, f"读不到包里的标题或标签：{type(exc).__name__}: {exc!s:.300}")
         return commands.Job(route=route.kind, bvid=route.bvid, package=self.package, out=self.out, title=title, tags=tags,
                             predecessor=route.predecessor, authorized_by=auth.by, quote=auth.quote,
-                            upload_tool=self.rules.upload_tool, audit_tool=self.rules.audit_tool)
+                            upload_tool=self.rules.upload_tool, audit_tool=self.rules.audit_tool,
+                            allow_unverified_audio=allow_unverified_audio)
 
     # ----- the phases --------------------------------------------------------------------------------------------------
     def _audit(self) -> None:
@@ -541,7 +543,9 @@ class _Run:
         except UploadRulesUnset as exc:
             stop(RULES_UNSET, str(exc))
         held(self.ctx)
-        route = self._prepare(sealed(self.ctx, self.package))
+        seal_digest = sealed(self.ctx, self.package)
+        audio_ok = audio_verified(self.ctx, self.package)
+        route = self._prepare(seal_digest)
         if self.ctx.continue_released and route.kind != FIRST:
             _stale_release()
         if route.kind == NONE:
@@ -550,7 +554,7 @@ class _Run:
             return StepOutcome(True, products={"online": str(path)}, note=f"无需上线：{route.why}", process=self.process())
         guests_current(self.ctx)
         cover_material(self.ctx)
-        self.job = self._job(route)
+        self.job = self._job(route, allow_unverified_audio=(not audio_ok and not self.ctx.unattended))
         if self.ctx.continue_released:
             self._check_release()
         if route.kind == FIRST and self.ctx.unattended:

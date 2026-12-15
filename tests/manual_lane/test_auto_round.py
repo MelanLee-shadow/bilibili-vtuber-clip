@@ -723,3 +723,13 @@ def test_unexpected_discovery_error_is_not_hidden_as_an_outage(tmp_path):
     with pytest.raises(RuntimeError, match="programming defect"):
         ar.auto_round(tmp_path, discover_days=discover,
                       run_clips=lambda cids: pytest.fail("must not hide an unexpected failure"), upload=False)
+
+
+def test_round_reports_only_current_self_reference_notices(tmp_path):
+    state = clip(tmp_path, "fresh")
+    state.put("review", {"self_reference_notices": ["自称提醒"]})
+    assert state.self_reference_notices() == []
+    result, _ = round_(tmp_path, lambda cid: finish(tmp_path, cid))
+    assert result["self_reference_notices"] == {"fresh": ["自称提醒"]}
+    assert result["finished"] == ["fresh"]
+    assert "self_reference_notices" not in round_(tmp_path, lambda cid: None)[0]

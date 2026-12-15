@@ -131,12 +131,27 @@ def _never_real_cpa_gemini(monkeypatch):
     monkeypatch.setattr(cpa_gemini_client, "_open", forbidden)
 
 
+@pytest.fixture(scope="session")
+def _new_isolated_dir(tmp_path_factory):
+    """Keep per-test host data outside tmp_path without numbering thousands of siblings there.
+
+    pytest scans its base directory for every numbered mktemp. Only register the
+    parent once per worker. Each call still atomically creates a fresh directory.
+    """
+    parent = tmp_path_factory.mktemp("isolation")
+
+    def create(prefix):
+        return Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
+
+    return create
+
+
 @pytest.fixture(autouse=True)
-def _channel_windows_in_tmp(monkeypatch, tmp_path_factory):
+def _channel_windows_in_tmp(monkeypatch, _new_isolated_dir):
     """A refusal window (provider_failure_class.open_window) is read by every later call on the host: a test's window must
     neither land in the host's shared directory nor leak into the next test."""
     from src.autoslice.provider_failure_class import WINDOW_DIR_ENV
-    monkeypatch.setenv(WINDOW_DIR_ENV, str(tmp_path_factory.mktemp("channel-windows")))
+    monkeypatch.setenv(WINDOW_DIR_ENV, str(_new_isolated_dir("channel-windows")))
 
 
 @pytest.fixture(autouse=True)
@@ -352,14 +367,14 @@ def real_production_root(_lane_host_in_the_test_tmp_root, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _lane_host_in_the_test_tmp_root(tmp_path_factory, monkeypatch):
+def _lane_host_in_the_test_tmp_root(_new_isolated_dir, monkeypatch):
     """Every test: the lane's layout() work_root is a directory of its own and every host path of the layout a fixture
     value (see the block comment above); no production root on this host (a run on a task directory outside it would
     re-root the work root on the media host, and the suite must not depend on which host it runs on); the binding of a
     task is dropped after the test (test_work_root_isolation puts a production root back)."""
     from src.autoslice.manual_lane import adapters, layout as layout_mod
 
-    host = tmp_path_factory.mktemp("lane-host")
+    host = _new_isolated_dir("lane-host")
     for name, value in _lane_host_env(host / "manual-work", _LANE_FROZEN).items():
         monkeypatch.delenv(name, raising=False) if value is None else monkeypatch.setenv(name, value)
     _LANE_REAL.setdefault("production_root", layout_mod._production_root)

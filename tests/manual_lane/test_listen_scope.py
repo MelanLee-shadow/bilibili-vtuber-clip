@@ -82,17 +82,19 @@ def test_mode_a_reads_3_8_as_its_witness(tmp_path, monkeypatch):
 
 
 def test_configured_listening_models_translate_wire_id_and_low_thinking_tier():
+    from assets.manual_lane.remote import listen_windows as lw
     from src.autoslice import cpa_gemini_client as cpa
     from src.autoslice.manual_lane.lane_rules import rules
 
     listening = rules("listening")
     models = listening["models"]
-    assert models["38m"] == ["Gemini 4 Hydrogen (Low)"]
+    assert models["38m"] == ["gpt-6.3-astra"]
+    assert listening["probe_model"] == "gpt-6.1-terra"
+    assert lw._responses_wire_and_effort("gpt-6.3-astra") == ("gpt-6.3-astra", "low")
     assert cpa.wire_model("Gemini 4 Hydrogen (Low)") == "gemini-4-hydrogen"
     for slug in ("38m",):
         assert models[slug], slug
         for name in models[slug]:
-            assert cpa.wire_model(name)
-            if "(low)" in name.lower() or name.lower().endswith("-low"):
-                assert cpa.model_thinking(name) == {"thinkingLevel": "LOW"}, name
-    assert cpa.wire_model(listening["probe_model"])
+            assert not lw._is_gemini_model(name)
+            assert lw._responses_wire_and_effort(name) == ("gpt-6.3-astra", "low")
+    assert not lw._is_gemini_model(listening["probe_model"])

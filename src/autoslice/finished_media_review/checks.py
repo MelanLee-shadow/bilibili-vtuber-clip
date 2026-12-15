@@ -16,22 +16,32 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-import tempfile
+import tempfile as tempfile  # Keep the extraction temporary-directory patch target.
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from .audio_witness import (
+    A4_PROVIDER_FAILED as A4_PROVIDER_FAILED,
+    Provider as _Provider,
+    audio_witness as _audio_witness,
+    jianying_witness as _jianying_witness,
+)
 from .common import (
     AUTO_CHECKS_NAME,
     AUTO_CHECKS_SCHEMA,
     EVIDENCE_DIR,
     NOMINATIONS_NAME,
+    FAIL as FAIL,
+    FLAG as FLAG,
+    PASS as PASS,
     FmrError,
     canonical_sha,
     evidence_ref,
     file_sha,
     is_sha,
     load_json,
+    row as row,
     srt_cues,
     strip_speaker_label,
     write_json,
@@ -39,7 +49,6 @@ from .common import (
 from .member import package_files, member_copy_path
 from src.autoslice.subtitle_display_limits import DEFAULT_MAX_VISUAL_LINE_CHARS, DEFAULT_MAX_VISUAL_LINES, LONG_STATIC_CUE_SECONDS
 
-PASS, FAIL, FLAG = "PASS", "FAIL", "FLAG"
 SKIPPED = ("SKIPPED_DISABLED", "SKIPPED_UNAVAILABLE")
 # Pilot/production convention recorded in evidence (docs/pipeline/85): the
 # silence probe parameters are not a verdict threshold, only a locator.
@@ -54,6 +63,7 @@ class Adapters:
     """Provider and subprocess seams.  ``None`` means the production default."""
 
     gate: Any = None  # FinalSubtitleAudioGateAdapters (BCUT)
+    local_witness: Any = None  # LocalWitnessBundle from manual_lane local PCM + bound upstream ASR
     jianying: Callable[[bytes], dict] | None = None
     use_jianying: bool = True
     tags: Callable[..., dict] | None = None
@@ -86,10 +96,6 @@ class Context:
 
     def text(self, key: str) -> str:
         return self.files[key].read_text(encoding="utf-8")
-
-
-def row(check_id: str, status: str, reasons: list[str] | None = None, **detail: Any) -> dict[str, Any]:
-    return {"id": check_id, "status": status, "reason_codes": sorted(set(reasons or [])), "detail": detail}
 
 
 # --------------------------------------------------------------------- A1
@@ -252,93 +258,59 @@ def _latin_names() -> list[str]:
     return sorted({run for row in rows for run in re.findall(r"[A-Za-z][A-Za-z0-9]+", str(row.get("canonical") or ""))})
 
 
-A4_PROVIDER_FAILED = "FINAL_SUBTITLE_AUDIO_BCUT_FAILED"     # the recogniser gave no witness (final_subtitle_audio_gate)
-
-
 def a4_failure_code(error: str) -> str:
     """A4 fails either way (no witness, no attest); a witness the recogniser did not give is told apart from one that
     contradicts the subtitles, so a lane can wait for the recogniser (11-18: bcut failed with no reason on a revision)."""
     return "FMR_A4_AUDIO_WITNESS_UNAVAILABLE" if A4_PROVIDER_FAILED in error else "FMR_A4_AUDIO_WITNESS_REJECTED"
 
 
-def a4_audio_witness(ctx: Context) -> dict[str, Any]:
-    """BCUT witness via the existing library; disagreement cues go to nominations.json for the reviewer."""
-    from src.autoslice.final_subtitle_audio_gate import (
-        FinalSubtitleAudioGateError,
-        capture_final_subtitle_audio_check,
-        validate_final_subtitle_audio_check,
-    )
-    from src.autoslice.witness_disagreement import find_witness_disagreements
+ONLINE_FALLBACK_BUDGET_S = 90.0
 
-    try:
-        offset = _intro_offset_ms(ctx)
-    except FmrError as exc:
-        return row("A4", FAIL, [str(exc).split(":")[0]])
-    video_sha = file_sha(ctx.files["video"])
-    record = {
-        "burned_preview": {
-            "status": "BURNED", "path": str(ctx.files["video"]), "burned_sha256": video_sha,
-            "branding_intro": {"intro_offset_ms": offset},
-        },
-        "artifact_hashes": {"burned_video_sha256": video_sha},
-    }
-    try:
-        capture_final_subtitle_audio_check(
-            record, ctx.files["srt"], ctx.root, ctx.cid, adapters=ctx.adapters.gate, masked_writings=_latin_names())
-        validate_final_subtitle_audio_check(
-            record, ctx.files["srt"], ctx.files["video"], ctx.root, candidate_id=ctx.cid)
-    except (FinalSubtitleAudioGateError, ValueError, OSError) as exc:
-        return row("A4", FAIL, [a4_failure_code(str(exc))], error=str(exc)[:400])
-    evidence = record["subtitle_audio_correspondence"]
-    ctx.record["subtitle_audio_correspondence"] = evidence
-    ctx.record.setdefault("artifact_hashes", {}).update(record["artifact_hashes"])
-    ctx.record["_burned_preview"] = record["burned_preview"]
-    witness = Path(evidence["witness_srt_path"])
-    noms = find_witness_disagreements(
-        ctx.text("srt"), witness.read_text(encoding="utf-8"), intro_offset_ms=offset)
-    for nom in noms:
-        ctx.nominations["j1"].append({
-            "ref": f"bcut:{nom['nomination_id']}", "source": "BCUT_WITNESS",
-            "cue_index": nom["cue_index"], "final_span": nom["final_span"],
-            "witness_span": nom["witness_span"],
-        })
-    # Anchors not covering start/middle/end without a contradiction do not fail A4 (anchor_timing_verdict); the
-    # reviewer hears the uncovered stretch.
-    thin = evidence.get("status") == "INSUFFICIENT"
-    return row("A4", FLAG if thin else PASS, ["FMR_A4_ANCHORS_INSUFFICIENT"] if thin else [],
-               witness_status=evidence.get("status"), nomination_count=len(noms), intro_offset_ms=offset)
+
+def _online_fallback_order(ctx: Context) -> list[_Provider]:
+    """Build ordered `(provider, route, transcribe_fn, to_srt_fn)` list for external handmade fallback.
+
+    Checks local cooldown files on disk (zero network probing) so a currently throttled provider
+    is placed behind an unthrottled one.
+    """
+    from scripts import free_asr_client as fac
+
+    gate_adapter = getattr(ctx.adapters, "gate", None)
+    jy_adapter = getattr(ctx.adapters, "jianying", None)
+    use_jy = bool(getattr(ctx.adapters, "use_jianying", True))
+    if gate_adapter is not None:
+        entries = [("bcut", "scripts.free_asr_client.transcribe_bcut", gate_adapter.transcribe_bcut, gate_adapter.to_srt)]
+        if jy_adapter is not None and use_jy:
+            entries.append(("jianying", "scripts.free_asr_client.transcribe_jianying", jy_adapter, fac.to_srt))
+        return entries
+
+    def _bounded(name: str) -> Callable[[bytes], Any]:
+        if name == "jianying" and jy_adapter is not None:
+            return jy_adapter
+        return lambda sound: fac.transcribe(sound, name, budget_s=ONLINE_FALLBACK_BUDGET_S)
+
+    order = ["bcut", "jianying"] if use_jy else ["bcut"]
+    if len(order) == 2 and fac._cooldown_left("bcut") > 0 >= fac._cooldown_left("jianying"):
+        order = ["jianying", "bcut"]
+    return [
+        (name, f"scripts.free_asr_client.transcribe_{name}", _bounded(name), fac.to_srt)
+        for name in order
+    ]
+
+
+def a4_audio_witness(ctx: Context) -> dict[str, Any]:
+    """Verify subtitle-audio timing locally from bound upstream evidence, or fall back to single-provider ASR."""
+    return _audio_witness(
+        ctx,
+        intro_offset_ms=_intro_offset_ms,
+        latin_names=_latin_names,
+        fallback_order=_online_fallback_order,
+        failure_code=a4_failure_code,
+    )
 
 
 def a4b_jianying(ctx: Context) -> dict[str, Any]:
-    if not ctx.adapters.use_jianying:
-        return row("A4b", "SKIPPED_DISABLED", ["FMR_A4B_DISABLED"])
-    from scripts import free_asr_client
-    from src.autoslice.final_subtitle_audio_gate import _default_extract_audio
-    from src.autoslice.witness_disagreement import find_witness_disagreements
-
-    try:
-        offset = _intro_offset_ms(ctx)
-        fn = ctx.adapters.jianying or free_asr_client.transcribe_jianying
-        extract = (ctx.adapters.gate.extract_audio if ctx.adapters.gate is not None
-                   else _default_extract_audio)
-        with tempfile.TemporaryDirectory(prefix=".fmr-jy-", dir=ctx.evidence) as tmp:
-            audio = Path(tmp) / "input.mp3"
-            extract(ctx.files["video"], audio)
-            raw = fn(audio.read_bytes())
-        witness_text = free_asr_client.to_srt(raw)
-        noms = find_witness_disagreements(ctx.text("srt"), witness_text, intro_offset_ms=offset)
-    except Exception as exc:  # provider/unavailable is a documented, non-fatal skip
-        return row("A4b", "SKIPPED_UNAVAILABLE", ["FMR_A4B_UNAVAILABLE"], error=str(exc)[:300])
-    write_json(ctx.evidence / "jianying.raw.json", raw)
-    (ctx.evidence / "jianying.witness.srt").write_text(witness_text, encoding="utf-8")
-    for nom in noms:
-        ctx.nominations["j1"].append({
-            "ref": f"jianying:{nom['nomination_id']}", "source": "JIANYING_WITNESS",
-            "cue_index": nom["cue_index"], "final_span": nom["final_span"],
-            "witness_span": nom["witness_span"],
-        })
-    return row("A4b", PASS, [], nomination_count=len(noms),
-               evidence=[evidence_ref(ctx.root, ctx.evidence / "jianying.witness.srt")])
+    return _jianying_witness(ctx, intro_offset_ms=_intro_offset_ms)
 
 
 # --------------------------------------------------------------------- A5

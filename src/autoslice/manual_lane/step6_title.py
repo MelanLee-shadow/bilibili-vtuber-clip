@@ -1817,7 +1817,7 @@ def step6_title_cover(ctx: Ctx) -> StepOutcome:
     cpa_calls.extend(vision)
     process.append(vision_line)
     blur, keep = _cover_regions(boxes)
-    process.append(f"模糊区域（已避开人物与人脸）：{blur}")
+    process.append(f"界面取景避让区域（不局部打码）：{(boxes or {}).get('danmaku') or []}")
     return _cover_held(ctx, cues, cover_lines, brief, names, title, title_path, cands_path,
                        frame_t, frame_s, blur, keep, boxes, cpa_calls, process, wordy=wordy)
 

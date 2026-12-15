@@ -13,6 +13,8 @@ import statistics
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from .base.audio_receipt import blocks_delivery as blocks_delivery
+
 # A 1.5 s common shift or a 3 s spread / 1 s MAD among the anchors is a timing fault.
 GLOBAL_SHIFT_THRESHOLD_MS = 1_500
 INCONSISTENT_SPREAD_THRESHOLD_MS = 3_000
@@ -25,12 +27,6 @@ INSUFFICIENT_RESOLUTION = "consistent-anchors-not-block.v1"
 # Replay-only identity of receipts written before the key existed (any insufficiency blocked).
 LEGACY_INSUFFICIENT_RESOLUTION = "legacy-insufficient-blocks"
 _RESOLUTIONS = frozenset({INSUFFICIENT_RESOLUTION, LEGACY_INSUFFICIENT_RESOLUTION})
-_DELIVERABLE = frozenset({("PASS", "PASS"), ("INSUFFICIENT", "INSUFFICIENT")})
-
-
-def blocks_delivery(status: object, timing_status: object) -> bool:
-    """True unless the receipt is a full PASS or an INSUFFICIENT without contradiction."""
-    return (status, timing_status) not in _DELIVERABLE
 
 
 def insufficiency_resolution_of(receipt: Mapping[str, Any]) -> str:

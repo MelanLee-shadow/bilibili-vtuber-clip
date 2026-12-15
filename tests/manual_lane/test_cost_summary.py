@@ -402,7 +402,7 @@ def test_the_price_table_json_is_the_only_definition_of_a_models_price():
     assert not hasattr(cost, "LIST_RATES")
     table = cost.price_table()
     for family, rate in table.routes[table.list_route].items():
-        model = {"sol": "gpt-6.2-sol"}.get(family, f"gemini-4-{family}")
+        model = {"sol": "gpt-6.2-sol", "astra": "gpt-6.3-astra"}.get(family, f"gemini-4-{family}")
         assert cost.list_rate(model) == (rate.input, rate.output)
     assert cost.list_rate("gemini-4-neon") == (Decimal(3), Decimal(15))
     assert cost.list_rate("some-unknown-model") is None
@@ -414,6 +414,7 @@ def test_every_route_of_the_price_table_names_its_source_and_cash_rate_follows_t
     assert "source" in doc["fx"] and "planning rate" in doc["fx"]["source"]
     # the route a model's paid calls take when the pool is not recorded, in CNY (no price number of its own)
     assert cost.cash_rate("gpt-6.2-sol") == (Decimal("0.4"), Decimal("2"))
+    assert cost.cash_rate("gpt-6.3-astra") == (Decimal("1.6"), Decimal("8"))
     assert cost.cash_rate("gemini-4-hydrogen") == (Decimal("0.75"), Decimal("3.75"))
     assert cost.cash_rate("gemini-4-neon") == (Decimal("1.5"), Decimal("7.5"))
     assert cost.cash_rate("some-unknown-model") is None

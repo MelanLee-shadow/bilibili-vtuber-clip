@@ -18,10 +18,12 @@ import re
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
 from . import channel, parallel, speaker_v8, step4_other_voices as ov, text_overlap
+from .lane_rules import rules
 
 CACHE_REL = "speaker/bgm_lyrics.json"
 LRCLIB_SEARCH = "https://lrclib.net/api/search"
@@ -65,6 +67,44 @@ def _verified_match(title_hint: str, observed_lines: Sequence[str], cand_title: 
                 continue
             if obs_k in line_k or (len(line_k) >= 4 and line_k in obs_k) or ov.coverage(obs, line) >= 0.80:
                 return True
+    return False
+
+
+def has_partial_lyric_overlap(
+    cue_text: str,
+    start_s: float,
+    end_s: float,
+    cue_frames: Sequence[Mapping[str, Any]],
+    canonical_lines: Sequence[str] = (),
+) -> bool:
+    """True when a cue shares a >=4-char run anywhere or a >=3-char edge run with active synced/canonical lyrics."""
+    tk = text_overlap.letters(cue_text).casefold()
+    if len(tk) < 3:
+        return False
+    win_s = float(rules("other_voices")["screen_window_s"])
+    pool: list[str] = list(canonical_lines)
+    for f in cue_frames:
+        if not (f.get("ok") and f.get("synced_lyrics")):
+            continue
+        ft = float(f.get("t") or 0.0)
+        if not (start_s - win_s <= ft <= end_s + win_s):
+            continue
+        raw = str(f.get("video_subtitle") or "").strip()
+        if raw:
+            pool.append(raw)
+            pool.extend(p for p in raw.split() if p != raw)
+        for reg in f.get("subtitle_regions") or ():
+            if isinstance(reg, Mapping) and reg.get("text"):
+                pool.append(str(reg["text"]))
+    seen: set[str] = set()
+    for line in pool:
+        lk = text_overlap.letters(line).casefold()
+        if len(lk) < 4 or lk in seen:
+            continue
+        seen.add(lk)
+        m = SequenceMatcher(None, tk, lk, autojunk=False).find_longest_match(0, len(tk), 0, len(lk))
+        if m.size >= 4 or (m.size >= 3 and (m.a == 0 or m.a + m.size == len(tk))):
+            return True
     return False
 
 
@@ -143,9 +183,14 @@ def resolve_for_clip(
     queries: list[str] = []
     if title_hint:
         queries.append(f"{title_hint} {artist_hint}".strip())
-    for obs in sorted(observed, key=lambda s: -len(text_overlap.letters(s)))[:2]:
-        if 4 <= len(text_overlap.letters(obs)) <= 28 and obs not in queries:
-            queries.append(obs)
+    clean_parts: list[str] = []
+    for obs in observed:
+        for seg in [s.strip() for s in re.split(r"\s+", obs) if s.strip()] + [obs]:
+            if 4 <= len(text_overlap.letters(seg)) <= 24 and seg not in clean_parts:
+                clean_parts.append(seg)
+    for seg in sorted(clean_parts, key=lambda s: (" " in s, -min(len(text_overlap.letters(s)), 14)))[:4]:
+        if seg not in queries:
+            queries.append(seg)
 
     if not result["matched"] and fetch is not None:
         for q in queries:
@@ -224,10 +269,12 @@ def try_fast_omit_synced_lyrics(
     for i in asked:
         txt, prior = before_lines[i], (before_lines[i - 1] if i > 0 else "")
         rest = ov.without_shown(txt, float(final_cues[i]["start_s"]), float(final_cues[i]["end_s"]), video.cue.frames, prior)
+        c_start, c_end = float(final_cues[i]["start_s"]), float(final_cues[i]["end_s"])
         by_screen = not any(ch.isalnum() for ch in rest)
         by_canon = not by_screen and bool(canonical_lines) and matches_canonical_lyric(txt, canonical_lines)
         pure_lyric = by_screen or by_canon
-        no_lyric_overlap = (text_overlap.letters(rest) == text_overlap.letters(txt)) and not by_canon
+        partial = not pure_lyric and has_partial_lyric_overlap(txt, c_start, c_end, video.cue.frames, canonical_lines)
+        no_lyric_overlap = (text_overlap.letters(rest) == text_overlap.letters(txt)) and not by_canon and not partial
         hp = fused[i].get("host_prob")
         pure_host = no_lyric_overlap and (video.screen_only or fused[i]["speaker"] == speaker_v8.HOST or hp is None or float(hp) >= 0.30)
         if not (pure_lyric or pure_host):

@@ -29,6 +29,12 @@ AUTO_CHECKS_NAME = "auto-checks.json"
 NOMINATIONS_NAME = "nominations.json"
 REVIEW_NAME = "REVIEW.md"
 
+PASS, FAIL, FLAG = "PASS", "FAIL", "FLAG"
+
+
+def row(check_id: str, status: str, reasons: list[str] | None = None, **detail: Any) -> dict[str, Any]:
+    return {"id": check_id, "status": status, "reason_codes": sorted(set(reasons or [])), "detail": detail}
+
 
 class FmrError(ValueError):
     """A finished-media review input or evidence problem."""

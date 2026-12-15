@@ -26,6 +26,8 @@ COVER_UNCHECKED = "UPLOAD_COVER_RECORD_MISSING"
 PLAN_MISMATCH = "UPLOAD_PLAN_MISMATCH"
 GUESTS_BEHIND = "UPLOAD_GUESTS_BEHIND"
 DOUBTS_HELD = "UPLOAD_DOUBTS_HELD"
+AUDIO_UNVERIFIED = "UPLOAD_AUDIO_UNVERIFIED"
+AUDIO_TIMING_BLOCKED = "UPLOAD_AUDIO_TIMING_BLOCKED"
 
 
 class Stop(Exception):
@@ -73,6 +75,29 @@ def sealed(ctx: Ctx, package: Path) -> str:
         stop(NOT_SEALED, f"第 9 步没有封存这个包（review 步骤未完成或没有 {seal}）：不发")
     doubts_clear(ctx)
     return sha(seal)
+
+
+def audio_verified(ctx: Ctx, package: Path) -> bool:
+    """Apply the same verdict as manifest creation, including unattended resumes."""
+    from src.autoslice.base.audio_receipt import audio_correspondence_publish_verdict
+
+    rec_path = package / f"{package.name}.record.json"
+    if not rec_path.is_file():
+        # Pre-FMR packages are checked by their own package audit.
+        return True
+    try:
+        record = read_json(rec_path)
+    except (OSError, ValueError) as exc:
+        stop(AUDIO_UNVERIFIED, f"无法读取声文对应回执：{exc}")
+    corr = record.get("subtitle_audio_correspondence")
+    if corr is None and record.get("record_kind") != "FINISHED_MEDIA_REVIEW":
+        return True
+    verdict, reason = audio_correspondence_publish_verdict(corr)
+    if verdict == "BLOCK":
+        stop(AUDIO_TIMING_BLOCKED, reason)
+    if verdict == "UNVERIFIED" and (ctx.unattended or ctx.continue_released):
+        stop(AUDIO_UNVERIFIED, reason)
+    return verdict == "OK"
 
 
 def doubts_clear(ctx: Ctx) -> None:

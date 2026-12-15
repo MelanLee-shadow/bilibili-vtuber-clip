@@ -6,6 +6,7 @@ go through doubt_policy; a held package is finished but not sealed. Step 10 stay
 """
 from __future__ import annotations
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,7 @@ from .adapters import recover_cpa_terminal
 from .written_cover_review import optional_json_object, written_cover_review
 from .compilation import MemberPiece
 from .config import participant_description, participant_names, placeholder_as_person
+from .layout import layout
 from .runner import Ctx, StepOutcome
 from .review_owner import cue_number as _cue_number
 from .review_owner import subtitle_edits as _subtitle_edits
@@ -242,8 +244,8 @@ def package_dir(ctx: Ctx) -> Path:
 
 def _fmr(*args: str) -> subprocess.CompletedProcess[str]:
     """One call to the lane's CLI from the repo root; the lane itself decides what its output means."""
-    return subprocess.run([sys.executable, str(FMR_SCRIPT), *args], cwd=str(REPO_ROOT), capture_output=True,
-                          text=True, timeout=3600, check=False)   # the callers read the rc and the lane's own FAIL lines
+    env = {**os.environ, "FREE_ASR_COOLDOWN_DIR": (pace := layout().free_asr_state_dir), "FREE_ASR_SERIAL_LOCK_DIR": pace}
+    return subprocess.run([sys.executable, str(FMR_SCRIPT), *args], cwd=str(REPO_ROOT), env=env, capture_output=True, text=True, timeout=3600, check=False)
 
 
 def _fmr_flags(text: str) -> list[str]:
@@ -412,14 +414,12 @@ def step8_package(ctx: Ctx) -> StepOutcome:
     member_path = pkg / f"{ctx.state.data['clip']['cid']}.member.json"
     member_path.write_text(json.dumps(member, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    if package.exists():          # a rewound round rebuilds the package (a sealed, published one was refused above)
-        shutil.rmtree(package)
-    init = _fmr("init", "--member", str(member_path), "--out-root", str(ctx.clip_dir / "fmr"))
+    from . import fmr_witness_reuse as fwr
+    init, check = fwr.init_and_check(_fmr, ctx, package=package, member_path=member_path, cut_local=cut_local, final_video=pkg / "final.mp4", intro_path=needed["intro"], rev_args=revision_authority.fmr_args(ctx))
     if init.returncode != 0:
         return _fail("FMR_INIT_REFUSED", (init.stdout + init.stderr)[-400:])
-    if not package.is_dir():
+    if check is None:
         return _fail("FMR_PACKAGE_MISSING", f"init did not create {package}")
-    check = _fmr("check", "--package", str(package), "--tags-from", str(ctx.clip_dir / "tags/tags.json"), *revision_authority.fmr_args(ctx))
     check_log = pkg / "fmr_check.log"
     check_log.write_text(check.stdout + check.stderr, encoding="utf-8")
     # 1 = findings (recorded below), else refused; a crashed check exits 1 without results; a FAIL with no record (1084420, 11-15: A4) can't be attested
@@ -442,7 +442,6 @@ def step8_package(ctx: Ctx) -> StepOutcome:
 
 
 # ----- review: one reading, fixes adopted in place, then attest/seal -----------------------------------------------
-
 
 def _review_doubts(doubts: Sequence[ReviewDoubt], numbers: dict[str, list[int]]) -> list[ReviewPromptDoubt]:
     """What the reviewer sees of the doubt table: the rows a producer decided (not the unsuspicious BCUT cues), named by
@@ -528,7 +527,7 @@ def _review_materials(ctx: Ctx, *, focused: bool) -> tuple[str, str, str]:
         "## 封面字（title/candidates.json）\n" + cover_text,
         "## 选中封面既有 CPA 图像判读（cover/cand/choose.json；本次文字复审未独立看图）\n" + image_review,
         "## 简介\n" + (pkg / "description.txt").read_text(encoding="utf-8"), "## 标签\n" + review_tags(json.loads((pkg / "tags.json").read_text(encoding="utf-8"))),
-        *filter(None, [graph_context.review_section(ctx, track), answer_context.review_section(ctx, doubts, numbers, track, linked=bool(linked), focused=focused)]),  # background; what a reply answers (U756)
+        *filter(None, [graph_context.review_section(ctx, track), spelling_evidence.clip_chat_section(ctx, doubts, numbers, track), answer_context.review_section(ctx, doubts, numbers, track, linked=bool(linked), focused=focused)]),  # background; what a reply answers (U756)
         "## 字幕疑点（final_cues 是最终字幕里的序号）\n" + json.dumps(_review_doubts(doubts, numbers), ensure_ascii=False, indent=1)
         + spelling_evidence.for_review(ctx, doubts, numbers, track) + prelisten_dispatch.review_note(ctx),
         "## 最终字幕（序号 时间 " + ("[说话人] " if labels is not None else "") + "文字）\n" + _track_lines(track, labels),
@@ -1433,7 +1432,7 @@ def _finish(ctx: Ctx, *, cpa: list[CpaEvent], process: list[str]) -> StepOutcome
     products = {"review": str(review_md)}
     dissent_register.write_section(ctx.state, review_md)
     process = process + dissent_register.process_lines(ctx.state) + curse_rule.process_lines(curse_rule.settle_ctx(ctx, rewrite=False))
-    held = doubt_policy.holds(current_doubts(ctx)[0])
+    held = review_reach.record_notices_and_get_holds(ctx, process, *current_doubts(ctx))
     if held:     # #55: the note (what `status` shows) names the held lines, not only PROCESS.md
         lines = "，".join(f"{d['id']}「{d.get('final_text')}」" for d in held)
         process = process + [f"{doubt_policy.hold_label(held)} {len(held)} 句：成片包已完成，不 attest、不封存，保留待处理：{lines}"]

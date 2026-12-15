@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 if TYPE_CHECKING:
     from .review_owner import Dissent
-    from .stage_package import ReviewNote
+    from .runner import Ctx
+    from .stage_package import ReviewDoubt, ReviewNote
     from .state import CpaEvent
     from .wide_held import WideProgress
 
@@ -47,9 +48,24 @@ class ReviewRecord(TypedDict):
     held_ids: NotRequired[list[str]]
     fresh_rebuild: NotRequired[bool]
     wide_held: NotRequired[WideProgress]
+    self_reference_notices: NotRequired[list[str]]
     dissent: NotRequired[list[Dissent]]
     reach: NotRequired[dict[str, Any]]
     pending_rewind: NotRequired[list[str]]
+
+
+def record_notices_and_get_holds(ctx: Ctx, process: list[str], doubts: list[ReviewDoubt],
+                                 numbers: dict[str, list[int]]) -> list[ReviewDoubt]:
+    from . import channel_facts, doubt_policy
+
+    notices = channel_facts.self_reference_notices(ctx.clip_dir, doubts, numbers)
+    review = ctx.state.data["review"]
+    if notices:
+        review["self_reference_notices"] = notices
+        process += notices
+    else:
+        review.pop("self_reference_notices", None)
+    return doubt_policy.holds(doubts)
 
 
 def _sha(path):

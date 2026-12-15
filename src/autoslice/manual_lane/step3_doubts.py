@@ -94,7 +94,7 @@ def doubt_entry(cue: SrtCue, clip: ClipInfo, ev: CueEvidence, *, differing: Sequ
 
 
 def _enforce_low_conf_noun_meaning(questions: object, text: str, confidence: str) -> tuple[object, bool]:
-    """A low-confidence proper-noun question that is not a gift-thanks viewer sender affects meaning by definition."""
+    """Only an unclear referent (including an unspecified `affects_meaning`) forces a meaning hold; single-referent orthography keeps its verdict."""
     normed = _norm_noun_questions(questions, text)
     if confidence != "低" or not isinstance(normed, list) or not normed:
         return normed, False
@@ -103,7 +103,7 @@ def _enforce_low_conf_noun_meaning(questions: object, text: str, confidence: str
     def is_sender(q: Mapping[str, object]) -> bool:
         asked = text_overlap.key(str(q.get("text") or "")).casefold()
         return bool(asked) and any(asked in slot for slot in slots)
-    forced = any(isinstance(q, Mapping) and not is_sender(q) for q in normed)
+    forced = any(isinstance(q, Mapping) and q.get("affects_meaning") is not False and not is_sender(q) for q in normed)
     return normed, forced
 
 

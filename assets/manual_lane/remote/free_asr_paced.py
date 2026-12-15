@@ -131,6 +131,8 @@ def run_provider(provider: str, fn, pacer: Pacer, *, attempts: int, rate_limit_a
 
 def main(argv: list[str]) -> int:
     cut, asr_dir, state_dir = Path(argv[1]), Path(argv[2]), Path(argv[3])
+    os.environ.setdefault("FREE_ASR_COOLDOWN_DIR", str(state_dir))
+    os.environ.pop("FREE_ASR_SERIAL_LOCK_DIR", None)
     min_interval_s, cooldown_s, attempts, rl_attempts = float(argv[4]), float(argv[5]), int(argv[6]), int(argv[7])
     providers = argv[8:]
     if os.environ["MANUAL_LANE_REMOTE_REPO"] not in sys.path:     # once per process, not once per call

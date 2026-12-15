@@ -157,7 +157,8 @@ def apply_watch_display(rows: Sequence[speaker_v8.SpeakerDecision], cues: Sequen
             row.update(watch_speech_source="source_media" if covered or media else "unknown",
                        watch_display="omit", watch_original_text=text)
             continue
-        if (answer.get("speaker") == speaker_v8.HOST and answer.get("evidence") in ("语境", "自称", "只能出自一方")
+        allowed_ev = ("语境", "自称", "只能出自一方", "画面字幕", "声音") if any(f.get("synced_lyrics") for f in local_frames) else ("语境", "自称", "只能出自一方")
+        if (answer.get("speaker") == speaker_v8.HOST and answer.get("evidence") in allowed_ev
                 and str(answer.get("reason") or "").strip() and isinstance(quote := answer.get("host_part"), str)):
             part = _quoted_unresolved_words(text, quote, start, end, confirmed.get(i, ()))
             if part:

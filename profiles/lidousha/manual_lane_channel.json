@@ -123,6 +123,9 @@
     ]
   },
   "heavy_curse": {
+    "isolated": [
+      "操"
+    ],
     "_doc": "Words with a very low prior for this host (she almost never curses: the channel owner), written into a subtitle only under the heavy-curse rule (lane_rules.json curse_rule; curse_rule.py). words: the word and the regular expression that finds it as a word (not inside 妈妈, 爸爸妈妈的, 你妈妈, 曹操, 我操作, ...). softened: for a curse, the forms the host says in its place (compared with line breaks and spaces removed); the first one is written. Not heavy: 我靠, 我去, 滚, SB, 变态.",
     "words": [
       {
