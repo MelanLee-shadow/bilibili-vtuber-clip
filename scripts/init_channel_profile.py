@@ -13,7 +13,7 @@ profile.json 的占位——全是确定性机械动作。本脚本只做机械�
 `validate_channel_profile --config-only` 给出下一步指引。
 
 Agent 建档前先用 scripts/research_channel.py 查公开资料，见 profiles/SETUP.md 第 3 节。
-本命令只建模板，可离线执行。
+已确认主播和房间时也可加 --research 同时查资料。默认只建模板，可离线执行。
 """
 
 from __future__ import annotations
@@ -188,7 +188,7 @@ def init_profile(
         "next_steps": [
             "按 profiles/SETUP.md 第 3 节逐项填：profiles/<id>/ 下的 profile.json、manual_lane.json、manual_lane_channel.json，和 assets/<id>/",
             "profile.json 里还要手改的键：identity.prompt_name（没给 --prompt-name 时）、cover_identity 九键、titles 里的歌切前缀",
-            "未查资料时先运行 scripts/research_channel.py --room <直播间号>，按 profiles/SETUP.md 第 3 节核对粉丝名、喜好和常见梗，未知留空",
+            "首次录制前按 profiles/SETUP.md 第 3 节核对 pre_recording_review，未查时运行 scripts/research_channel.py --room <直播间号>。Agent 补查缺项，未知留空，不耽误录制",
             "profile.json 的 identity（display_name/room_id/cover_identity 九键）按真实频道改——封面外貌事实务必先抽真实直播帧取证；每次改完运行 scripts/archive_channel_profile.py",
             "外貌事实三处必须同步：profile.json cover_identity + persona.md + cover_identity_prompt.txt",
             "标题方法在 assets/<id>/title_method/（通用写法）；改了就运行 scripts/build_title_editorial_method.py 重新生成 title_editorial_method.json",
@@ -233,7 +233,10 @@ def main() -> int:
     parser.add_argument("--short-name")
     parser.add_argument("--prompt-name")
     parser.add_argument("--room")
+    parser.add_argument("--research", action="store_true", help="按已确认的 --room 查公开资料，仅返回核对清单")
     args = parser.parse_args()
+    if args.research and not args.room:
+        parser.error("--research 需要 --room")
     result = init_profile(
         args.profile_id,
         display_name=args.display_name,
@@ -241,6 +244,15 @@ def main() -> int:
         prompt_name=args.prompt_name,
         room=args.room,
     )
+    if args.research:
+        from scripts.research_channel import CrawlError, lookup
+
+        try:
+            result["research"] = lookup(room=args.room)
+        except (CrawlError, OSError, ValueError) as exc:
+            result["research"] = {"warnings": [
+                f"公开资料读取失败（{type(exc).__name__}），Agent 按 profiles/SETUP.md 第 3 节从官方空间补查。"
+            ]}
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 

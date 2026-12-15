@@ -155,3 +155,74 @@ def test_independent_drafts_cannot_borrow_another_writers_lookup(tmp_path):
     assert not cards(draft(other, ROW), draft(ROW, other))
     assert not cards(draft(other, other), draft(ROW, ROW))
     assert cards(draft(other, None), draft(ROW, ROW), draft(ROW, ROW))[0]["text"] == TEXT
+
+
+def test_three_column_and_stacked_sidebar_layouts_carve_person_clock_and_sc_obstacles(tmp_path):
+    three_col_zones = {
+        "chat_roi": [0.034, 0.203, 0.258, 0.863],
+        "person_rois": [[0.274, 0.0, 0.758, 1.0]],
+        "popup_rois": [[0.033, 0.207, 0.28, 0.856], [0.745, 0.026, 0.998, 0.856]],
+        "sc_roi": [0.747, 0.026, 0.998, 0.612],
+        "ignore_rois": [
+            [0.0, 0.048, 0.09, 0.205],
+            [0.007, 0.859, 0.299, 0.93],
+            [0.752, 0.734, 0.998, 0.995],
+        ],
+    }
+    placed = reply_layout.position(three_col_zones)
+    assert placed is not None and placed["side"] == "left"
+    box = placed["box"]
+    assert box[0] >= 0.02 and box[1] >= 0.215 and box[2] <= 0.264 and box[3] <= 0.61
+    for obstacle in [*three_col_zones["person_rois"], *three_col_zones["ignore_rois"], three_col_zones["sc_roi"]]:
+        assert not reply_layout._overlap(box, obstacle)
+
+    # Mirrored three-column layout (left pinned SC, center person, right scrolling chat + top-right clock)
+    mirrored = {
+        "chat_roi": [0.742, 0.19, 0.966, 0.86],
+        "person_rois": [[0.242, 0.0, 0.726, 1.0]],
+        "popup_rois": [[0.01, 0.03, 0.255, 0.85], [0.72, 0.14, 0.97, 0.86]],
+        "sc_roi": [0.01, 0.03, 0.253, 0.61],
+        "ignore_rois": [[0.88, 0.02, 0.99, 0.16]],
+    }
+    right_placed = reply_layout.position(mirrored)
+    assert right_placed is not None and right_placed["side"] == "right"
+    rbox = right_placed["box"]
+    for obstacle in [*mirrored["person_rois"], *mirrored["ignore_rois"], mirrored["sc_roi"]]:
+        assert not reply_layout._overlap(rbox, obstacle)
+
+    # Stacked top-SC above scrolling chat in the same right column
+    stacked_sc = {
+        "chat_roi": [0.69, 0.16, 0.94, 0.85],
+        "person_rois": [[0.04, 0.03, 0.62, 0.97]],
+        "popup_rois": [[0.68, 0.08, 0.95, 0.85]],
+        "sc_roi": [0.69, 0.09, 0.92, 0.155],
+        "ignore_rois": [[0.70, 0.0, 0.95, 0.07]],
+    }
+    below_sc = reply_layout.position(stacked_sc)
+    assert below_sc is not None and below_sc["side"] == "right"
+    assert not reply_layout._overlap(below_sc["box"], stacked_sc["sc_roi"])
+
+    # When only pinned SC and person occupy the stage, never place a card over SC or person
+    only_sc_left = dict(three_col_zones, popup_rois=[[0.745, 0.026, 0.998, 0.856]])
+    assert reply_layout.position(only_sc_left) is None
+
+    # End-to-end card plan on the three-column layout (matched vs unmatched cues)
+    quote = "今天窗台上多了一盆绿萝"
+    rows = [{"t_s": 52.7, "end_t_s": 58.7, "text": quote, "clock": "screen", "source": "screen_ocr", "sender": "观众甲"}]
+    links = [
+        {"t_s": 52.7, "text": quote, "spoken": quote, "start_s": 54.96, "end_s": 57.18},
+        {"t_s": 52.7, "text": quote, "spoken": "真好看呀", "start_s": 57.18, "end_s": 58.36},
+    ]
+    clip = _clip(tmp_path, rows, links)
+    (clip / "subs/screen_layout.json").write_text(json.dumps({"available": True, "zones": three_col_zones}))
+    cues = [
+        {"start_s": 51.71, "end_s": 54.29, "text": "先看看这边吧"},
+        {"start_s": 54.96, "end_s": 57.18, "text": quote},
+        {"start_s": 57.18, "end_s": 58.36, "text": "真好看呀"},
+    ]
+    planned = reply_cards.plan(clip, cues)
+    assert len(planned) == 1
+    assert planned[0]["text"] == quote and planned[0]["type"] == "danmaku"
+    assert planned[0]["start_ms"] == 54960 and planned[0]["end_ms"] == 58180
+    assert "观众甲" not in str(planned)
+    assert reply_cards.plan(clip, [cues[0]]) == []

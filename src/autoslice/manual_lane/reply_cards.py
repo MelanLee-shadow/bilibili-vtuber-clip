@@ -174,7 +174,8 @@ def plan(clip_dir: Path, cues):
     from .reply_layout import position
     from .screen_danmaku_ocr import load_zones
 
-    place = position(load_zones(clip_dir))
+    multi = any(c.get("speaker") not in (None, "", speaker_v8.HOST) for c in cues)
+    place = position(load_zones(clip_dir), ceiling=0.54 if multi else 0.61)
     if not place:
         return []
     rows = [(r, text_overlap.key(r["text"])) for r in chat_window.rows(clip_dir) if _source(r)]

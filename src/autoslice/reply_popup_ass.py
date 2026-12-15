@@ -72,16 +72,21 @@ def _events(card, font, ceiling):
     y1 = min(y1, ceiling)
     width = x1 - x0 - _TAIL - _SLIDE - 34
     header = 103 + _measure_line_px(label, 50, font) + _PAD
-    if width < max(330, header):
+    if width < max(290, header):
         return []
+    fitting = []
     for size, top, step, pad in _TIERS:
         lines = _wrap(text, size, width - 2 * _PAD, font)
         h = top + (len(lines) - 1) * step + size + pad
         if lines and h + 44 <= y1 - y0:
-            break
-    else:
+            fitting.append((size, top, step, pad, lines, h))
+    if not fitting:
         return []
-    w = math.ceil(max(330, header, max(_measure_line_px(s, size, font) for s in lines) + 2 * _PAD))
+    size, top, step, pad, lines, h = next(
+        (t for t in fitting if len(t[4]) == 1 or sum(ch.isalnum() for ch in t[4][-1]) > 1),
+        fitting[0],
+    )
+    w = math.ceil(max(min(330, width), header, max(_measure_line_px(s, size, font) for s in lines) + 2 * _PAD))
     x = x0 + 17 + _SLIDE if left else x1 - 17 - _SLIDE - w
     y = (y0 + y1 - h - 10) // 2
     shape_x = x if left else x - _TAIL

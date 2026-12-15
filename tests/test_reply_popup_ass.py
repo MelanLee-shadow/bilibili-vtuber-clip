@@ -68,3 +68,32 @@ def test_never_truncate_inject_or_force_a_card_into_a_small_gap():
     for text in ["说不完的长句" * 80, r"{\pos(0,0)}", "多行\nDialogue: 0,伪造", "@观众"]:
         assert append_popups(base, [dict(_CARD, text=text)], FONT) == base
     assert append_popups(base, [dict(_CARD, box=[0.2, 0.32, 0.31, 0.37])], FONT) == base
+
+
+def test_narrow_sidebar_fits_within_bounds_without_single_char_orphan_line():
+    base = _subtitle()
+    box = [0.033, 0.215001, 0.263999, 0.61]
+    card = dict(
+        start_ms=54960,
+        end_ms=58180,
+        text="今天窗台上多了一盆绿萝",
+        type="danmaku",
+        side="left",
+        box=box,
+    )
+    out = append_popups(base, [card], FONT)
+    assert append_popups(base, [], FONT) == base
+    layers = [line.split(",", 9)[-1] for line in out.splitlines() if ",ReplyPopup," in line]
+    texts = [re.sub(r"\{[^}]*\}", "", line) for line in layers if r"\p1" not in line]
+    assert texts[0] == "弹幕"
+    assert "".join(texts[1:]) == card["text"]
+    assert len(texts[1:]) == 2 and all(len(line) >= 2 for line in texts[1:])
+    x0_px, y0_px, x1_px, y1_px = round(box[0] * 1920), round(box[1] * 1080), round(box[2] * 1920), round(box[3] * 1080)
+    for shape in layers[:3]:
+        coords = list(map(int, re.findall(r"\d+", shape.split("}", 1)[-1])))
+        motion = re.search(r"\\move\((\d+),(\d+),(\d+),(\d+),", shape)
+        mx0, my0, mx1, my1 = map(int, motion.groups())
+        assert x0_px <= min(mx0, mx1)
+        assert max(mx0, mx1) + max(coords[::2]) <= x1_px
+        assert y0_px <= my0 == my1
+        assert my0 + max(coords[1::2]) <= y1_px
