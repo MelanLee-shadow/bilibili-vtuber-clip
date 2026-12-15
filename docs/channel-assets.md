@@ -13,7 +13,7 @@
 |---|---|
 | 8 月：南町的“南天/大白老师”误听、白色奶龙梗一族、狍哥与马有利等别名 | `glossary.txt`、`entity_confusables.json`、`psplive_roster.v1.md`；误听面只提高候选优先级，逐处仍需证据 |
 | 8 月：歌名和内容 IP 标签规则 | `upload_tag_policy.json`，以及 [歌切](pipeline/50-song-lane.md)、[标题](pipeline/60-title.md) 中的语义校验 |
-| 8 月：梗字可承接标题之外的解释与补充 | 示例与模板的 `title_style.md` 对齐现有生成 prompt 和 `cover_punch_semantics.py`；具体指涉仍需事实支持，不要求连续子串 |
+| 8 月：梗字可承接标题之外的解释与补充 | 示例与模板的 `title_style.md` 对齐现有生成 prompt 与封面文案核验规则；具体指涉仍需事实支持，不要求连续子串 |
 | 8 月：社区实体与关系发现、说话人影子研究 | `community_name_sources.v1.json`、`community_names.v1.json`、`streamer_registry.v1.json`、`speaker_scmc_v0_spec.json`；存在性、研究配置不等于本句出现或发布身份 |
 | 9 月：当场外观优先、保留源图实际头戴物 | `profiles/lidousha/profile.json` 的 `identity.cover_identity`、`cover_identity_prompt.txt`、`persona.md` 和模板真例保持一致 |
 | 9 月：标题审定范围、已审原稿的定点修复、明确时间域 | `title_style.md`、`subtitle_correction_principles.md`，完整绑定与复核在 [字幕步骤](pipeline/40-subtitle-text.md) 和 [打包步骤](pipeline/80-package-delivery.md) |

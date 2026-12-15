@@ -288,12 +288,23 @@ if TYPE_CHECKING:
                               | TrimThanksWordsRules | ScreenWorkRules | SubtitleAgentRules | SubtitleModelsRules | GraphContextRules | CoverRules | AudioUnderSubtitleRules | DiscoverRules | AutoRules | dict[str, JsonValue])
 
 
-@lru_cache(maxsize=4)
-def _load(path: str) -> dict[str, JsonValue]:
-    doc = cast("dict[str, JsonValue]", json.loads(Path(path).read_text(encoding="utf-8")))
-    if doc.get("schema") != SCHEMA:
+@lru_cache(maxsize=8)
+def _load_cached(path: str, ov_path: str, ov_mtime_ns: int) -> dict[str, JsonValue]:
+    from src.autoslice import provider_failure_class as pfc
+
+    raw = cast("dict[str, JsonValue]", json.loads(Path(path).read_text(encoding="utf-8")))
+    if raw.get("schema") != SCHEMA:
         raise ValueError(f"{path}: schema must be {SCHEMA!r}")
-    return doc
+    env = {pfc.MODELS_ENV: ov_path} if ov_path else {}
+    return cast("dict[str, JsonValue]", pfc.apply_models_override(cast("dict[str, object]", raw), Path(path), env))
+
+
+def _load(path: str) -> dict[str, JsonValue]:
+    from src.autoslice import provider_failure_class as pfc
+
+    ov = pfc.models_override_path(Path(path))
+    mtime_ns = ov.stat().st_mtime_ns if ov is not None and ov.is_file() else -1
+    return _load_cached(path, str(ov) if ov is not None else "", mtime_ns)
 
 
 @overload

@@ -72,6 +72,14 @@ def _level(slug: str) -> ListeningModel:
     return {"name": first, "slug": slug, "then": then} if then else {"name": first, "slug": slug}
 
 
+def m38_model() -> ListeningModel:
+    return _level("38m")
+
+
+def listening_models() -> tuple[ListeningModel, ...]:
+    return (m38_model(),)
+
+
 M38 = _level("38m")
 LISTEN_MODELS: tuple[ListeningModel, ...] = (M38,)
 LISTEN_MARGIN_S = 1.5   # at most this much audio before/after a cue; never past the neighbour's gap midpoint (U111)

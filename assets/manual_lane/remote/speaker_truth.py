@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """OCI3 only.  The speaker truth store and the retraining loop of the voiceprint speaker classifier (the channel's request).
 
-His labels live in one place, the repo's speaker truth store (assets/<channel>/speaker_truth/, written by
-scripts/speaker_label_page.py truth).  On the host each clip of a truth set becomes one feature set: the clip's audio,
+The channel owner's labels live in assets/<channel>/speaker_truth/ as speaker-truth.v1 JSON files.
+On the host each clip of a truth set becomes one feature set: the clip's audio,
 one unit per labelled line, the labels, and the v8 features of those units (CAM++ embedding, microphone features, voice
 statistics, computed by the frozen v8 code through speaker_v8_run.sh, so training and production read the same
 features).  The frozen v8 workspace (the 10-30 trio session, 1013 lines) is the base set.
@@ -23,7 +23,7 @@ features).  The frozen v8 workspace (the 10-30 trio session, 1013 lines) is the 
             docs/pipeline/manual-lane-supervision.md, 说话人真值与本场样本).
 
 Nothing else here switches production: the profile's speaker_v8 paths are changed by a commit, after the report shows
-the new version is better on the held-out lines (scripts/speaker_label_page.py, docs/pipeline/manual-lane-supervision.md).
+the new version is better on the held-out lines (see docs/pipeline/manual-lane-supervision.md).
 """
 from __future__ import annotations
 
@@ -103,7 +103,7 @@ def labelled_lines(a):
     doc = json.loads(Path(a.labels).read_text(encoding="utf-8"))
     labels = doc.get("labels", doc)
     rows = []
-    if a.srt:                     # speaker_label_page.py export: {"cid:n": speaker}; times from the clip's final.srt
+    if a.srt:                     # Labels keyed by "clip:cue_number" use the cue times in final.srt.
         cues = srt_cues(a.srt)
         for k, v in labels.items():
             cid, _, n = str(k).rpartition(":")
@@ -599,10 +599,10 @@ def main():
     s.add_argument("--media", required=True)
     src = s.add_mutually_exclusive_group(required=True)
     src.add_argument("--truth", default="", help="a set of the truth store (speaker-truth.v1); with --clip")
-    src.add_argument("--labels", default="", help="an older page export")
+    src.add_argument("--labels", default="", help="legacy JSON labels keyed by clip:cue_number or rows with absolute times")
     s.add_argument("--offset-ms", type=int, default=0, help="media time = label time + offset")
     s.add_argument("--key-prefix", default="")
-    s.add_argument("--srt", default="", help="speaker_label_page.py export: the clip's final.srt (cue times)")
+    s.add_argument("--srt", default="", help="use final.srt for cue times with --labels keyed by clip:cue_number and --clip")
     s.add_argument("--clip", default="")
     s.add_argument("--note", default="")
     s.add_argument("--replace", action="store_true")

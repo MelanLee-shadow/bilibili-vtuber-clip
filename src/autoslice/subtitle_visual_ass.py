@@ -236,18 +236,23 @@ def parse_ass_styles_and_dialogues(ass_text: str) -> tuple[dict[str, AssStyleSpe
 
 
 def is_multi_speaker_ass(dialogues: Sequence[ParsedDialogue]) -> bool:
-    """True only when >= 2 distinct speaker styles appear or any line belongs to a guest style."""
+    """True only when >= 2 attributed speaker styles appear or any line belongs to a guest style.
+
+    `Default` is emitted for unattributed lines (e.g. background media/lyrics stripped of `[嘉宾]`),
+    so `LDS` + `Default` in a solo stream must never trigger multi-speaker host pill badges.
+    """
     if not dialogues:
         return False
-    seen = {d.style for d in dialogues}
-    if len(seen) >= 2:
+    attributed = {d.style for d in dialogues if d.style != "Default"}
+    if len(attributed) >= 2:
         return True
-    only = next(iter(seen))
-    return only == "GUEST" or only.startswith("GUEST-")
+    return any(s == "GUEST" or s.startswith("GUEST-") for s in attributed)
 
 
 def _default_speaker_name(style_name: str, host_name: str) -> str:
-    if style_name in ("LDS", "Default"):
+    if style_name == "Default":
+        return ""
+    if style_name == "LDS":
         return short_pill_name(host_name) or "主播"
     if style_name == "GUEST":
         return "嘉宾"
@@ -278,11 +283,12 @@ def _emit_unit_events(
     text_w = max(_measure_line_px(ln, sub_fs, font_path) for ln in lines)
     text_block_h = em_sub + max(0, len(lines) - 1) * (em_sub * _SUB_LINE_HEIGHT_RATIO)
 
-    pill_text_w = _measure_line_px(pill_label, float(pill_fs), font_path)
-    pad_x = max(14.0, round(sub_fs * 0.24))
-    pill_w = round(pill_text_w + pad_x * 2)
-    pill_h = max(36.0, round(sub_fs * 0.70))
-    gap = max(12.0, round(sub_fs * 0.22))
+    has_pill = bool(pill_label)
+    pill_text_w = _measure_line_px(pill_label, float(pill_fs), font_path) if has_pill else 0.0
+    pad_x = max(14.0, round(sub_fs * 0.24)) if has_pill else 0.0
+    pill_w = round(pill_text_w + pad_x * 2) if has_pill else 0
+    pill_h = max(36.0, round(sub_fs * 0.70)) if has_pill else 0.0
+    gap = max(12.0, round(sub_fs * 0.22)) if has_pill else 0.0
 
     max_content_w = PLAY_RES_X - MARGIN_X * 2
     avail_text_w = max_content_w - pill_w - gap - outline_w * 2
@@ -327,20 +333,21 @@ def _emit_unit_events(
         body_alpha = ""
 
     scale_tag = f"\\fscx{fscx:.1f}" if fscx < 99.9 else ""
-    out.append(
-        f"Dialogue: 1,{t_start},{t_end},PillShape,,0,0,0,,"
-        f"{{\\an7\\pos(0,0)\\bord0\\shad0\\blur3.5\\1c&H000000&{sh_alpha}{fad_tag}\\p4}}{shadow_draw}{{\\p0}}"
-    )
-    out.append(
-        f"Dialogue: 2,{t_start},{t_end},PillShape,,0,0,0,,"
-        f"{{\\an7\\pos(0,0)\\bord2.5\\shad0\\1c{palette.fill_bgr}\\3c{palette.border_bgr}{pill_alpha}{fad_tag}\\p4}}"
-        f"{pill_draw}{{\\p0}}"
-    )
-    out.append(
-        f"Dialogue: 3,{t_start},{t_end},PillText,,0,0,0,,"
-        f"{{\\an5\\pos({pill_cx:.1f},{pill_text_cy:.1f})\\fs{pill_fs}\\bord0\\shad0"
-        f"\\1c{palette.text_bgr}{ptxt_alpha}{fad_tag}}}{pill_label}"
-    )
+    if has_pill:
+        out.append(
+            f"Dialogue: 1,{t_start},{t_end},PillShape,,0,0,0,,"
+            f"{{\\an7\\pos(0,0)\\bord0\\shad0\\blur3.5\\1c&H000000&{sh_alpha}{fad_tag}\\p4}}{shadow_draw}{{\\p0}}"
+        )
+        out.append(
+            f"Dialogue: 2,{t_start},{t_end},PillShape,,0,0,0,,"
+            f"{{\\an7\\pos(0,0)\\bord2.5\\shad0\\1c{palette.fill_bgr}\\3c{palette.border_bgr}{pill_alpha}{fad_tag}\\p4}}"
+            f"{pill_draw}{{\\p0}}"
+        )
+        out.append(
+            f"Dialogue: 3,{t_start},{t_end},PillText,,0,0,0,,"
+            f"{{\\an5\\pos({pill_cx:.1f},{pill_text_cy:.1f})\\fs{pill_fs}\\bord0\\shad0"
+            f"\\1c{palette.text_bgr}{ptxt_alpha}{fad_tag}}}{pill_label}"
+        )
     out.append(
         f"Dialogue: 4,{t_start},{t_end},SubBody,,0,0,0,,"
         f"{{\\an4\\pos({text_x0:.1f},{center_y:.1f})\\fs{sub_fs:g}\\bord{outline_w:g}\\shad{shadow_w:g}"

@@ -89,14 +89,22 @@ OBJECT_UNCLEAR = frozenset({KEPT_AMBIGUOUS, KEPT_GROUP})
 RECORD_VERSION = 2
 
 
-def affects_meaning(kept: str, declared: bool | None = None) -> bool:
+def affects_meaning(kept: str, declared: bool | None = None, *, plural: bool = False) -> bool:
     """Whether an open item changes which object is meant: the code's own reading of why it was kept (`kept` is one of the
     KEPT_* reasons) or the asking agent's declaration (`declared`, a noun question's `affects_meaning`, made by the same
-    definition; None: nobody asked about the place).  A noun nothing could name (`unknown`) affects the meaning as its asker
-    declared; unasked (a word the review wrote that sounds like a graph name), it does.  The one place the definition lives."""
+    definition; None: nobody asked about the place).  A plural pronoun (`plural=True`: `他们`/`她们`/`它们`/`TA们`) refers to a
+    group rather than a specific single person and does not block packaging when left open (维护者).  A noun
+    nothing could name (`unknown`) affects the meaning as its asker declared; unasked, it does.  The one definition."""
+    if plural and not declared:
+        return False
     if kept == KEPT_UNKNOWN:
         return True if declared is None else declared
     return bool(declared) or kept in OBJECT_UNCLEAR
+
+
+def _binding_blocks(b: Mapping[str, Any]) -> bool:
+    token = str(b.get("before") or b.get("token") or "")
+    return bool(b.get("state") == OPEN and b.get("affects_meaning") and not ep.is_plural(token))
 
 
 _KEPT_WORDS = {KEPT_AMBIGUOUS: "模型认为可能指两个以上的对象", KEPT_GENERIC: "泛指的词，不是具体的某个人",
@@ -558,7 +566,7 @@ def _settle(ctx: Ctx, texts: Sequence[str], table: Sequence[Obj], defaults: dict
                          "changed": token != occ.token, "why": why,
                          **({"also": answer["also"]} if answer["also"] else {}),
                          **({"kept": kept} if kept else {}), **({"source": source} if source else {}),
-                         "affects_meaning": state == OPEN and affects_meaning(kept)})
+                         "affects_meaning": state == OPEN and affects_meaning(kept, plural=occ.plural)})
     new_texts = ep.rewrite(texts, occs, glyphs)
     for b in bindings:
         b["sentence"] = new_texts[b["cue"] - 1]
@@ -622,7 +630,7 @@ def process_lines(record: dict[str, Any]) -> list[str]:
     name_of = {o["id"]: "、".join(o["names"]) or o["class"] for o in objects}
     looked = {o["id"]: {"not_found": "，已查：没有查到性别", "failed": "，已查：查询失败"}.get(o.get("looked_up", ""), "") for o in objects}
     opens = [f"实体定案待定（open）：句{b['cue']}「{b['before']}」指 {name_of.get(b['object'], '?')}，{_KEPT_WORDS[b['kept']]}"
-             f"{looked.get(b['object'], '')}，保留原字形" + ("；影响意思，拦发布（ENTITY_UNSETTLED）" if b.get("affects_meaning") else "")
+             f"{looked.get(b['object'], '')}，保留原字形" + ("；影响意思，拦发布（ENTITY_UNSETTLED）" if _binding_blocks(b) else "")
              for b in bindings if b["state"] == OPEN]
     unfound = [f"实体定案待定（open）：「{'、'.join(q['names']) or q['about']}」{'查询失败' if q['lookup'] == 'failed' else '没有查到性别'}，"
                f"按类默认写（句{'、'.join(str(c) for c in q['cues'])}）"
@@ -716,7 +724,7 @@ def unsettled(ctx: Ctx) -> str:
         return f"第 9 步复核后的实体定案没有跑成：{'；'.join(failed)}"[:600]
     if record.get("version", 1) >= RECORD_VERSION:
         for b in [*record["bindings"], *(b for r in record.get("review") or [] for b in r["bindings"])]:
-            if b["state"] == OPEN and b.get("affects_meaning"):
+            if _binding_blocks(b):
                 return f"句{b['cue']}「{b['before']}」指哪个对象没有定下（{_KEPT_WORDS[b['kept']]}），影响意思"[:600]
     return ""
 

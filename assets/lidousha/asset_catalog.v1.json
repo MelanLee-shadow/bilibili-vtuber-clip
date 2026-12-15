@@ -263,8 +263,7 @@
       "current_source": {
         "registration": "profiles/lidousha/profile.json assets.files.game_glossary",
         "live_authority": [
-          "docs/pipeline/20-selection.md",
-          "src/autoslice/game_context.py"
+          "docs/pipeline/20-selection.md"
         ],
         "asset": "assets/lidousha/game_glossary.v1.json"
       },

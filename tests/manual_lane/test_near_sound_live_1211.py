@@ -219,12 +219,16 @@ def _named_in_docs(modules: set[str]) -> set[str]:
 
 
 def test_every_module_the_step_docs_name_is_reached_from_step_3_or_listed_dormant():
-    seen, modules = _reachable(ENTRY)
+    step3_seen, modules = _reachable(ENTRY)
+    seen = set(step3_seen)
+    for extra_entry in ("step4_speaker", "step5_burn"):
+        if extra_entry in modules:
+            seen |= _reachable(extra_entry)[0]
     named = _named_in_docs(modules)
-    assert not (named - seen - DORMANT.keys()), f"named in docs 40-45, never reached from {ENTRY}: {sorted(named - seen - DORMANT.keys())}"
+    assert not (named - seen - DORMANT.keys()), f"named in docs 40-45, never reached from steps 3-5: {sorted(named - seen - DORMANT.keys())}"
     assert not (DORMANT.keys() & seen), f"listed dormant but now reached: {sorted(DORMANT.keys() & seen)} (take them off DORMANT)"
     assert DORMANT.keys() <= named, f"listed dormant but no doc names them or the module is gone: {sorted(DORMANT.keys() - named)}"
-    assert "name_sound" in seen          # the near-sound gate, by name: it was the module that went dormant
+    assert "name_sound" in step3_seen    # the near-sound gate, by name: it was the module that went dormant
 
 
 def test_the_gate_is_called_from_the_name_pass_not_only_from_the_retired_noun_settle():

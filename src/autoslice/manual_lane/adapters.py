@@ -208,6 +208,7 @@ def root_watchdog_prefix() -> str:
 #   VISION_MODEL, FALLBACK_MODEL, SUBTITLE_HYBRID, TITLE_PURE_GEMINI   the model and route choices pick_frame makes when reading
 #                      images (a caller that needs a model of its own exports it in its command, after this, and wins)
 #   RULES              the rules file lane_rules reads in any process that imports it
+#   MODELS_FILE        same file in the synced media checkout, never the controller's absolute path
 #   CHANNEL_WINDOW_DIR where the call layers record and read channel windows (provider_failure_class, imported by all of them)
 # Not crossing: REMOTE_REPO, INTRO_DIR, PIN_INTRO (set by the generator of each command), ROOT_DEADLINE, ROOT_GRACE, WATCHDOG,
 # PROMPT_EOF (this module's own protocol), and every switch only the lane process reads (ADJUDICATE_MODE, LADDER, REUSE_ONLY,
@@ -216,14 +217,25 @@ def root_watchdog_prefix() -> str:
 # inside the subshell, and no name of one is listed.
 ROOT_ENV_PASSTHROUGH = tuple(f"MANUAL_LANE_{name}" for name in (
     "AGY_FIRST", "AGY_BIN", "AGY_STATE_DIR", "AGY_BRAIN_DIR", "AGY_CONCURRENCY", "VISION_MODEL", "FALLBACK_MODEL", "SUBTITLE_HYBRID",
-    "TITLE_PURE_GEMINI", "RULES", "CHANNEL_WINDOW_DIR"))
+    "TITLE_PURE_GEMINI", "RULES", "MODELS_FILE", "CHANNEL_WINDOW_DIR"))
 
 
 def _root_env_exports() -> str:
     """`export NAME=value; ...` for the listed switches the calling process has set (an empty value stays empty), quoted for the
     shell and once more for the single quotes of the `bash -c` they go into.  The value is read here, when the script is made,
     so it reaches the host whether the script is run there by ssh or by the lane itself."""
-    exports = "".join(f"export {name}={shlex.quote(os.environ[name])}; " for name in ROOT_ENV_PASSTHROUGH if name in os.environ)
+    values = {name: os.environ[name] for name in ROOT_ENV_PASSTHROUGH if name in os.environ}
+    check = ""
+    if explicit := values.get(pfc.MODELS_ENV, "").strip():
+        local = Path(explicit).resolve()
+        if not local.is_relative_to(channel.REPO_ROOT):
+            raise ValueError(f"{pfc.MODELS_ENV} must be inside the repository synced to the media host")
+        pfc.load_models_override(local)
+        values[pfc.MODELS_ENV] = str(PurePosixPath(REMOTE_REPO) / local.relative_to(channel.REPO_ROOT))
+        # Missing or stale model choices must fail before the tool can spend on a different route.
+        check = (f'headsum=$(sha256sum < "${pfc.MODELS_ENV}") && [ "${{headsum%% *}}" = {sha256_file(local)} ] || '
+                 '{ echo "model configuration missing or out of sync on media host" >&2; exit 1; }; ')
+    exports = "".join(f"export {name}={shlex.quote(value)}; " for name, value in values.items()) + check
     return exports.replace("'", "'\\''")
 
 

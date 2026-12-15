@@ -16,7 +16,7 @@
 |---|---|
 | `<autoslice_base>/current/repo` | **和控制端内容相同的一份仓库**（主机端工具从这里读）。你的 profile 和资产是未提交的文件，所以用 `rsync -a --exclude=.venv --exclude=.git ./ <主机>:<autoslice_base>/current/repo/` 同步；每次改 profile、资产或代码后、拉了新版本后都重新同步（主机上这份没有 `.git`，不在主机上 `git pull`）。不要加 `--delete-excluded`：macOS 自带的 rsync 会报 `recv_rules` 错误断开 |
 | `<autoslice_base>/venv-main` | 装好 `requirements.txt` 的虚拟环境，主机端工具用它的 `bin/python` |
-| `<autoslice_base>/cpa.env` | 模型网关的地址和密钥：`CPA_BASE_URL`、`CPA_API_KEY`。文字、看图、复听用的音频模型都走这个网关（用哪些模型见 `assets/manual_lane/lane_rules.json`）；流水线只读 `<autoslice_base>/` 下的这几个 `*.env`，不读别处的 `.env`。整片识别用的 `mai.env`、`moss.env` 可选。[凭据说明](../docs/credentials.md) 写于早先版本，其中的 `preflight.py`、发布工具、别的 `.env` 路径和模型名以本文为准 |
+| `<autoslice_base>/cpa.env` | 模型网关的地址和密钥：`CPA_BASE_URL`、`CPA_API_KEY`。文字、看图、复听用的音频模型都走这个网关（默认模型定义在 `assets/manual_lane/lane_rules.json`，按网关自定义模型名只需写 `config/models.json`，见下节 2.5）；流水线只读 `<autoslice_base>/` 下的这几个 `*.env`（支持指向当前用户私有 `0600` 凭据文件的软链），不读别处的 `.env`。整片识别用的 `mai.env`、`moss.env` 可选；详细说明见 [凭据说明](../docs/credentials.md) |
 | `<autoslice_base>/PUBLISH_PAUSED` | 无人值守自动投稿的暂停开关：新搭频道默认先建好它，成片未人工抽检稳定前不自动首发 |
 | `<work_root>` | 工作根：每个录像日一个目录，共用资产在 `<work_root>/assets` |
 | `assets/<id>/fonts/`、`<work_root>/assets/intro` | 封面字体和片头。初始化会为 `cover_font` 选随仓的资源圆体 Heavy，也可填写媒体主机上的绝对路径。没有片头时保留 `assets/<id>/intro/branding_intro.v1.json` 的 `enabled: false` |
@@ -38,6 +38,25 @@ rsync -a --exclude=.venv --exclude=.git ./ <主机>:<autoslice_base>/current/rep
 - **`remote_user` 必须能免密 `sudo -n`。** 需要密钥的命令在 root 子 shell 里读 `*.env` 再运行，控制端从不读取或打印密钥；
   没有免密 sudo 时第一次主机调用就会失败。先在主机上试 `sudo -n true`。
 - 声纹工作区（`manual_lane.json` 的 `speaker_v8`）按频道登记。**还没有就四项都留空**：默认不使用声纹证据，单人、看视频与联动切片照常按画面字幕、到达时间差与上下文继续制作；配好后自动启用声纹。
+
+
+### 2.5 探测网关可用模型并配置 `config/models.json`（Agent 先试再问用户）
+
+仓库内置的一处真值规则表 `assets/manual_lane/lane_rules.json` 默认填写的是作者自用网关上的模型代号；接自己的网关或中转服务时，**不要直接手改 `lane_rules.json`**，而是通过随仓忽略密钥的 `config/models.json`（模板在 `config/models.example.json`）统一覆盖各步模型。
+
+配好 `<autoslice_base>/cpa.env` 后，**配置 Agent 必须先自己运行探测脚本试一下网关，再拿着实测结果询问用户怎么配**：
+
+```bash
+# 1. Agent 先探测用户网关实际暴露的模型列表，并实测当前文字(/responses)、看图、音频复听(/v1beta)三路连通性
+.venv/bin/python scripts/probe_models.py --env-file <autoslice_base>/cpa.env --probe
+
+# 2. 向用户展示网关可用模型与三路探测结果，询问用户希望为三个槽位选定哪些模型后写入 config/models.json并复测
+.venv/bin/python scripts/probe_models.py --env-file <autoslice_base>/cpa.env \
+  --text-model <文字主推理模型> --vision-model <看图模型> --listening-model <音频复听Gemini模型> \
+  --listening-probe-model <轻量探针模型或空串""> --write --probe
+```
+
+写好并确认 `ok: true` 后，照上文 `rsync` 命令把包含 `config/models.json` 的仓库同步到媒体主机 `<autoslice_base>/current/repo/`，控制端与媒体主机全部步骤即自动共用同一套模型名。
 
 ## 3. 建频道
 

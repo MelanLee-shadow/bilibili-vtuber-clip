@@ -59,7 +59,6 @@ from .step3_doubts import (
 )
 from .step3_evidence import (
     LAST_LISTEN_STATS,
-    M38,
     _asr_witnesses,
     _audio_attach_line,
     _audio_lines,
@@ -351,7 +350,8 @@ def _full_listening(ctx: Ctx, bcut: Sequence[SrtCue], jianying: Sequence[SrtCue]
     listen_stats: dict[str, dict[str, int]] = {}
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix="lane-listen") as pool:
         witness_job = pool.submit(contextvars.copy_context().run, _asr_witnesses, ctx)
-        records = _listen_pass(ctx, "L2", base, [M38], stats=listen_stats.setdefault("L2", {}), prepared=True)
+        from .step3_evidence import m38_model
+        records = _listen_pass(ctx, "L2", base, [m38_model()], stats=listen_stats.setdefault("L2", {}), prepared=True)
         asr_lines, asr_status = witness_job.result()
     if records is None:
         return _fail("LISTEN_TOOL_FAILED", "level 2 listening pass: remote tool failed")

@@ -4,12 +4,12 @@
 真实制作、录制、救援和发布各有不同依赖，不必为了生成审阅包先准备上传账号。
 所有 cookie、key、授权文档和声纹都应保存在仓库外，不能提交或打印到诊断报告。
 
-**手推线（`scripts/manual_lane.py`）**：控制端不读 `.env`，也不需要任何密钥；各步在媒体主机上运行，凭据只从主机的
+**流水线入口（`scripts/manual_lane.py`）**：控制端不读 `.env`，也不需要任何密钥；各步在媒体主机上运行，凭据只从主机的
 `<autoslice_base>/cpa.env`、`mai.env`、`moss.env` 读取（`autoslice_base` 写在 `profiles/<id>/manual_lane.json`）。
-各步用哪个模型写在 `assets/manual_lane/lane_rules.json`，以它为准，本文下面的模型名属于旧的参考 runner。
-开跑前运行 `.venv/bin/python scripts/manual_lane.py preflight`，它在两边逐项检查各步要读的文件和凭据是否在位。
+这三个 `*.env` 支持使用指向当前用户（或 root）私有 `0600` 常规文件且父目录非全局可写的软链。
+开跑前运行 `.venv/bin/python scripts/manual_lane.py preflight`，它在控制端与媒体主机逐项检查各步要读的文件、模型配置和凭据是否在位。
 
-下面是旧的整场参考 runner 的配置说明，只用手推线可以跳过。`.env` 只是模板，不会自动加载：
+若在本地单独运行独立探测脚本或爬虫工具，`.env` 只是模板，不会自动加载，需在当前 shell 显式导出：
 
 ```bash
 set -a
@@ -17,94 +17,97 @@ source .env
 set +a
 ```
 
-参考 runner 另外读取 `$AUTOSLICE_BASE/cpa.env` 的 CPA 配置以及
-`/opt/bilive/.env` 的 Gemini 配置。使用其他布局时，核对实际入口加载了什么，
-不要把“文件已写好”当成“进程已生效”。
+## 模型一处真值与 `config/models.json` 网关适配
 
-## CPA：真实文字与视觉流程
+流水线所有步骤的模型名统一由 `src/autoslice/manual_lane/lane_rules.py` 与 `provider_failure_class.py` 一处读取：
+默认基准在 `assets/manual_lane/lane_rules.json`，本地按网关自定义模型名只需创建 **`config/models.json`**
+（从 `config/models.example.json` 复制，已加入 `.gitignore`，不含任何密钥；`rsync` 同步仓库到媒体主机时会自动一并同步）。
 
-`CPA_BASE_URL` 和 `CPA_API_KEY` 指向自己的网关。包装器和内容质量阶段默认
-`gpt-6.2-sol`（主路由明确额度不足时回退 `gemini-4-neon`），健康探针使用 `gpt-6-luna`；`gpt-6-astra` 不作默认或自动回退（手推线具体配置见 `assets/manual_lane/lane_rules.json` 的 `cpa` 一节）。
-部分调用点显式指定模型和 effort，不全部服从包装器环境覆盖。
-文字校对和图像裁判需要相应能力，单次文字请求成功不证明图像请求也可用。
-
-下面是**会调用真实服务、可能计费**的文字探测，不是离线自检。
-脚本接收提示词文件和回答文件，不接收内联提示词：
+首次配置时，请让配置 Agent 按 [`profiles/SETUP.md`](../profiles/SETUP.md) 第 2.5 节先自动探测网关再向你确认模型分配：
 
 ```bash
-probe_dir="$(mktemp -d)"
-printf '回复OK两个字' > "$probe_dir/prompt.txt"
-bash scripts/llm_via_cpa.sh "$probe_dir/prompt.txt" "$probe_dir/reply.txt"
-cat "$probe_dir/reply.txt"
+# 列出网关可用模型并实测文字(/responses)、看图、音频复听(/v1beta)三个槽位
+.venv/bin/python scripts/probe_models.py --env-file <autoslice_base>/cpa.env --probe
+
+# 按用户选定的模型写入 config/models.json 并复测验证
+.venv/bin/python scripts/probe_models.py --env-file <autoslice_base>/cpa.env \
+  --text-model <文字模型> --vision-model <看图模型> --listening-model <音频复听模型> \
+  --listening-probe-model <轻量探针模型或""> --write --probe
 ```
 
-保留必要的请求状态与模型标识，日志中不要包含 API key。服务不支持某个模型时应修正
-兼容配置并重新验证，不能把错误响应当成有效模型回答。
+| `config/models.json` 字段 | 作用与协议要求 |
+|---|---|
+| `text_model` | 选片边界、三路字幕代理、代词定案、标题封面文案与片末复审共用（需支持 `/v1/responses` 流式与 JSON 输出） |
+| `vision_model` | 画面布局初筛、字幕代理看帧与封面选帧/缩略图判读共用（需在 `/v1/responses` 支持 `input_image`） |
+| `listening_model` | 局部疑点与宽窗音频复听模型（需在 `/v1beta/models/<model>:generateContent` 支持内联音频输入，或本机已配 `agy` CLI） |
+| `listening_probe_model` | 复听首次报错时用于区分网关故障与单模型故障的轻量文本探针模型；填 `""` 可关闭探针 |
+| `fallback_model` / `fallback_models` | 主模型额度耗尽或拒绝时的可选回退模型映射；默认留空 `""`（不自动换更贵模型，改为原地挂起待恢复续跑） |
 
-## 局部音频证据与歌切
+保留必要的请求状态与模型标识，日志中不要包含 API key。服务不支持某个模型时应通过 `config/models.json` 修正并重新跑
+`scripts/probe_models.py --probe` 验证，不能把错误响应当成有效模型回答。
 
-普通谈话以 BCUT → CPA 整片文字为主线，具体疑点需要时才补局部音频。
-AGY CLI 和 Gemini API 是不同接入方式；不能只因名称接近就假定模型、功能或配额相同。
+## CPA 网关与可选音频凭据
 
-| 入口 | 配置 | 验证边界 |
+`cpa.env` 只需填写指向你自己统一网关（如 CLIProxyAPI 或兼容网关）的两项变量：
+
+```bash
+CPA_BASE_URL=https://your-gateway-host/v1
+CPA_API_KEY=your-key
+```
+
+普通谈话切片以两家公开语音识别服务（必剪、剪映）出底稿、再由文字主模型对照语境校对为主线，只有拿不准的局部疑点才切音频复听：
+
+| 可选组件 | 配置位置 | 验证边界 |
 |---|---|---|
-| AGY CLI | `AGY_BIN`；实体听音默认 `ENTITY_AUDIO_AGY_MODEL="Gemini 3.6 Flash (High)"` | 登录、客户端可执行与音频能力分别验证；`--version` 只证明客户端能报告版本 |
-| Gemini API | `GEMINI_API_KEY`，可选 `GEMINI_KEY_BACKUP` | 实体 API 模型由 `ENTITY_AUDIO_GEMINI_API_MODEL` 指定，默认 `gemini-3.6-flash` |
-| 歌词对轴 | 对应脚本的 provider、模型及歌词输入 | 以入口 `--help` 和歌切步骤为准，不沿用普通谈话的配置推断 |
+| `agy` CLI（可选） | 媒体主机安装并登录 `agy`，或设置 `MANUAL_LANE_AGY_BIN` | 登录、客户端可执行与音频能力须分别验证；不可用时自动走 `cpa.env` 网关 |
+| `MAI` / `MOSS`（可选） | `<autoslice_base>/mai.env`、`<autoslice_base>/moss.env` | 用于外人声初筛后的整片旁证与局部同窗识别；未配置时自动跳过，不阻塞做片 |
+| 歌词对轴（歌切可选） | `.agent/skills/song-lyrics-timeline-aligner/scripts/align_timed_lyrics.py` | 以脚本 `--help` 和歌切步骤说明为准，不沿用普通谈话的配置推断 |
 
-后备是否可用还受调用路径与配额门约束，设置 key 不保证每条路径自动切换。
-示例 `.env.example` 显式设置 `GEMINI_PAID_BACKUP_DAILY_CAP=0`，但这不免除主服务费用。
-缺少局部听音能力时相应门可以拒绝，不能为了出片跳过证据要求。
-`scripts/preflight.py` 是参考 runner 的部署体检（手推线用 `manual_lane.py preflight`）；真实声音是否正确仍须通过有界的音频实例检验。
+缺少局部听音能力时相应质量门会按规则挂起或暂扣，不能为了出片跳过证据要求。
 
 ## 录制登录
 
 BililiveRecorder 的 B 站登录在录播姬自己的部署中管理，见
 [录制说明](../ops/recording/README.md)。不要把录制登录态、创作中心 cookie 和
-上传工具 cookie 当成同一种文件。请求的画质也不保证等于实际录到的画质。
+上传工具 cookie 混用或写进仓库。请求的画质也不保证等于实际录到的画质。
 
-## 创作中心 cookie：只在稿件维护 / 发布时需要
+## biliup 与创作中心登录态：只在发布或同 BV 修订时需要
 
-`bili_archive_tool.py` 等工具消费创作中心登录态。参考路径为
-`/opt/bilive/app/cookie.json`，也可使用入口提供的 `--cookie-json`。
-`bilibili_member_api.py` 解析的结构之一如下；省略号不是可用凭据：
+使用 `biliup login` 生成登录态 JSON，保存在仓库外。该文件里的 `cookie_info.cookies`
+同时携带上传与创作中心维护所需的 `SESSDATA`、`bili_jct` 等字段（以下省略号仅为结构示意，不是可用凭据）：
 
 ```json
-{"data":{"cookie_info":{"cookies":[
+{"cookie_info":{"cookies":[
   {"name":"SESSDATA","value":"…"},
   {"name":"bili_jct","value":"…"}
-]}}}
+]}}
 ```
 
-有真实授权后，可通过只读查询验证自己的稿件信息：
-
-```bash
-python3 scripts/bili_archive_tool.py view \
-  --bvid <your-bvid> --cookie-json <absolute-cookie-path>
-```
-
-发布还需要频道 profile 里自己的合集资产（`season_routes`）和授权原话；
-公共示例的合集 ID 不可使用。出版登记由上传工具自己在运行目录里建，不用手填。
-
-## biliup：只在上传时需要
-
-使用 `biliup login` 生成 cookie，保存在仓库外。第 10 步的上传工具
-[`scripts/lane_publish.py`](../scripts/lane_publish.py) 从运行目录（`AUTOSLICE_BASE`）的
-`lane_publish.json` 读 biliup 和这份 cookie 的位置：
+第 10 步发布入口 [`scripts/lane_publish.py`](../scripts/lane_publish.py) 从运行目录（`AUTOSLICE_BASE`）的
+`lane_publish.json` 读取 `biliup` 可执行文件与这份 cookie 的位置：
 
 ```json
 {"biliup_bin": "/absolute/path/to/biliup", "biliup_cookies": "/absolute/path/outside/the/repo/cookies.json"}
 ```
 
-投稿、换视频、换封面和加入合集都只用这一份 cookie（它同时带创作中心的登录态）。
-登录、续期会涉及网络和登录态变化，不属于本项目的离线测试。
-**不要直接调 biliup 投稿，实际发布通过 `lane_publish.py`**：它先审计封存包、记账，再投稿，
-中断后重跑同一条命令从已投出的 BV 接着核对，不会再投一次。
+首发投递、同 BV 换源修复、更换封面、更新线上标题/标签以及加入合集都统一通过 `scripts/lane_publish.py` 使用这一份配置。
+准备好成片包清单后，可先运行只读配额与门禁预检核对状态，不触发实际上传：
 
-## 官方回放救援：可选依赖
+```bash
+.venv/bin/python scripts/lane_publish.py --help
+.venv/bin/python scripts/lane_publish.py quota --manifest /path/to/authorized-upload-manifest.json
+```
 
-BBDown 是单独安装和配置的工具，使用时先读
-[official-replay-rescue skill](../.agent/skills/official-replay-rescue/SKILL.md)。
+发布还需要将频道 `profile.json` 里的合集路由（`season_routes`）替换为自己账号的真实合集 ID；
+公共示例频道的合集 ID 不可用于其他账号。出版登记与投递账本由 `lane_publish.py` 在运行目录自动维护，无需手填。
+登录与续期涉及网络和账号状态变化，不属于离线单元测试。
+**不要直接裸调 `biliup` 投稿，实际发布统一通过 `scripts/lane_publish.py`**：它先审计封存包并记账再投递，
+中断后重跑同一条命令会从已记录的账本状态接着核对，不会重复投出第二条稿件。
+
+## 官方回放获取：可选方式
+
+公开历史回放可优先使用随仓的 `scripts/fetch_replay.py` 按分 P 匿名校验并截取源区间（见 [`docs/replay-quality.md`](replay-quality.md)）；
+若另行使用 BBDown，先读 [official-replay-rescue skill](../.agent/skills/official-replay-rescue/SKILL.md)。
 不同工具的 JSON、Netscape cookie 文件和单行 Cookie 字符串不能直接互换。
 避免把完整 cookie 放进命令行参数，以免被进程列表记录。
-真实下载还需相应源权限、磁盘空间和救援计划，不能用登录成功替代这些前提。
+真实下载还需相应源权限、磁盘空间和核验计划，不能用登录成功替代这些前提。

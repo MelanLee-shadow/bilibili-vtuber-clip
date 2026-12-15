@@ -62,7 +62,7 @@ python3 -m venv .venv
           → 只读定稿字幕起标题与封面 → 缩略图自检 → 成片包 → 复审 → 投稿
 ```
 
-模型档位、阈值与通道配置集中在 [`assets/manual_lane/lane_rules.json`](assets/manual_lane/lane_rules.json)；具体操作见 [操作说明](docs/pipeline/manual-lane-supervision.md) 与 [`lane_publish.py`](scripts/lane_publish.py)。
+模型档位与阈值集中在一处真值 [`assets/manual_lane/lane_rules.json`](assets/manual_lane/lane_rules.json)，接自己的网关时只需复制 [`config/models.example.json`](config/models.example.json) 为 `config/models.json`（让 Agent 运行 `scripts/probe_models.py --probe` 自动探测并向你确认即可）；具体操作见 [操作说明](docs/pipeline/manual-lane-supervision.md) 与 [`lane_publish.py`](scripts/lane_publish.py)。
 
 ## 内置扩展能力：圈内新闻爬虫与活字乱刷
 
@@ -81,13 +81,15 @@ python3 -m venv .venv
 感谢本项目实际依赖的开源项目与社区研究：
 
 - 录制与投稿：[BililiveRecorder](https://github.com/BililiveRecorder/BililiveRecorder)、[biliup](https://github.com/biliup/biliup)
-- 免费语音识别协议研究：[bcut-asr](https://github.com/SocialSisterYi/bcut-asr)、[CapCap](https://github.com/notepower2k1/CapCap)
+- 公开语音识别服务协议研究：[bcut-asr](https://github.com/SocialSisterYi/bcut-asr)、[CapCap](https://github.com/notepower2k1/CapCap)
 - 语音检测、声纹、识字与音视频处理：[Silero VAD](https://github.com/snakers4/silero-vad)、[3D-Speaker（CAM++）](https://github.com/modelscope/3D-Speaker)、[RapidOCR](https://github.com/RapidAI/RapidOCR)（PP-OCRv6）、[FFmpeg](https://ffmpeg.org/)
 - 随仓开源字体（SIL OFL 1.1）：[资源圆体](https://github.com/CyanoHao/Resource-Han-Rounded)、[得意黑](https://github.com/atelier-anchor/smiley-sans)、站酷快乐体（ZCOOL KuaiLe）、[Noto Emoji](https://github.com/googlefonts/noto-emoji)（及可选封面字体 [思源黑体](https://github.com/adobe-fonts/source-han-sans)）
 
-本项目采用 [Apache-2.0](LICENSE) 许可，再分发请保留 `LICENSE` 与 [NOTICE](NOTICE)。
-商业使用时注明本项目并附仓库链接是礼节性请求，不是额外许可条件。
-素材和发布内容由使用者自己负责。
+本项目**软件源码**采用 [Apache-2.0](LICENSE) 许可，再分发请保留 `LICENSE` 与 [NOTICE](NOTICE)（商业使用时注明本项目并附仓库链接是礼节性请求，不是额外许可条件）。
+
+**示例素材版权与二创合规声明：**
+- `assets/lidousha/` 下的主播表情包图像（`emote/`）、角色形象描述及示例频道素材归主播本人及相关权利人所有，仅作配置结构演示，**不在 Apache-2.0 开源授权范围内**；用于其他频道或再分发时请替换为你自己获权使用的素材。
+- 为任何主播配置录播截取、自动切片与投稿前，请务必确认并遵守该主播及所属社团公开的二创/切片规约与平台规则（禁止切片或禁止上传录播的频道请勿抓源或开启投稿）；使用本项目生成的素材与发布内容由使用者自行负责。
 
 ## 友情链接
 

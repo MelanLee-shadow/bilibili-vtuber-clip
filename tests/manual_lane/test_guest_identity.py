@@ -74,7 +74,7 @@ def test_one_guest_or_a_failed_call_names_nothing(tmp_path):
 
 
 def _owner(ctx, names, *, decided_by="owner"):
-    """The channel owner's own labels came with his import (speaker_label_page apply -> import/speakers.json)."""
+    """Simulate an import with the channel owner's per-line labels in import/speakers.json."""
     rows = [{"start_s": 2.0 * i, "end_s": 2.0 * i + 1.8, "text": t, "speaker": names.get(i + 1, s)}
             for i, (s, t) in enumerate(LINES)]
     path = ctx.clip_dir / 'import/speakers.json'

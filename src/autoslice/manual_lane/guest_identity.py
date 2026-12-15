@@ -13,7 +13,7 @@ title/guest_identity.json, and title_inputs labels those lines with the guest's 
 said as hers and the quote checker holds it to that.
 
 Before any of that, the channel owner's own labels: a clip whose subtitles he decided (`import-subtitles --decided-by
-owner`) and whose push brought speakers.json (scripts/speaker_label_page.py apply: his label of every line, by name), or
+owner`) and whose import includes per-line speaker names in import/speakers.json, or
 whose lines stand in the owner tier of the channel's speaker truth store, has its guest lines named by him
 (`owner_lines`; `state_owner_rows`, the same reading as the session samples).  His names stand over every citation and group; they also name the groups
 they fall in, which names his unlabelled lines; the model is asked only when some guest line is left without his name

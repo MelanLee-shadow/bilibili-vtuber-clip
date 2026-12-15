@@ -62,31 +62,56 @@ def _accepted_owner(info: os.stat_result) -> bool:
     return info.st_uid in {0, os.geteuid()}
 
 
+def _protected_dir(info: os.stat_result) -> bool:
+    return stat.S_ISDIR(info.st_mode) and _accepted_owner(info) and (stat.S_IMODE(info.st_mode) & 0o022 == 0)
+
+
 def _assert_runtime_root(root: Path) -> Path:
-    root = root.absolute()
-    cursor = Path(root.anchor)
+    raw = root.absolute()
     try:
-        for part in root.parts[1:]:
-            cursor /= part
-            info = os.lstat(cursor)
-            if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
-                raise NativeAudioRuntimeError("NATIVE_AUDIO_RUNTIME_UNSAFE")
-    except NativeAudioRuntimeError:
-        raise
+        entry = os.lstat(raw)
     except FileNotFoundError:
         raise NativeAudioRuntimeError("NATIVE_AUDIO_RUNTIME_MISSING") from None
     except OSError:
         raise NativeAudioRuntimeError("NATIVE_AUDIO_RUNTIME_UNSAFE") from None
-    return root
+    if not _accepted_owner(entry):
+        raise NativeAudioRuntimeError("NATIVE_AUDIO_RUNTIME_UNSAFE")
+    try:
+        resolved = raw.resolve(strict=True)
+        info = os.lstat(resolved)
+    except FileNotFoundError:
+        raise NativeAudioRuntimeError(
+            "NATIVE_AUDIO_RUNTIME_UNSAFE" if stat.S_ISLNK(entry.st_mode) else "NATIVE_AUDIO_RUNTIME_MISSING"
+        ) from None
+    except (OSError, RuntimeError):
+        raise NativeAudioRuntimeError("NATIVE_AUDIO_RUNTIME_UNSAFE") from None
+    if not _protected_dir(info):
+        raise NativeAudioRuntimeError("NATIVE_AUDIO_RUNTIME_UNSAFE")
+    return resolved
 
 
 def _read_private_env(path: Path) -> str:
     try:
-        initial = os.lstat(path)
+        entry = os.lstat(path)
     except FileNotFoundError:
         raise NativeAudioRuntimeError("NATIVE_AUDIO_RUNTIME_CONFIG_MISSING") from None
     except OSError:
         raise NativeAudioRuntimeError("NATIVE_AUDIO_RUNTIME_CONFIG_UNSAFE") from None
+    if not _accepted_owner(entry):
+        raise NativeAudioRuntimeError("NATIVE_AUDIO_RUNTIME_CONFIG_UNSAFE")
+    is_link = stat.S_ISLNK(entry.st_mode)
+    if is_link:
+        try:
+            target = path.resolve(strict=True)
+            initial = os.lstat(target)
+            parents = [os.stat(p) for p in {path.parent, target.parent}]
+        except (OSError, RuntimeError):
+            raise NativeAudioRuntimeError("NATIVE_AUDIO_RUNTIME_CONFIG_UNSAFE") from None
+        if any(not _protected_dir(p) for p in parents):
+            raise NativeAudioRuntimeError("NATIVE_AUDIO_RUNTIME_CONFIG_UNSAFE")
+    else:
+        target = path
+        initial = entry
     if (
         stat.S_ISLNK(initial.st_mode)
         or not stat.S_ISREG(initial.st_mode)
@@ -99,7 +124,7 @@ def _read_private_env(path: Path) -> str:
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     expected = _identity(initial)
     try:
-        descriptor = os.open(path, flags)
+        descriptor = os.open(target, flags)
         try:
             opened = os.fstat(descriptor)
             if _identity(opened) != expected or not stat.S_ISREG(opened.st_mode):
@@ -113,18 +138,20 @@ def _read_private_env(path: Path) -> str:
             after_descriptor = os.fstat(descriptor)
         finally:
             os.close(descriptor)
-        after_path = os.lstat(path)
+        after_target = os.lstat(target)
+        if is_link and (not _accepted_owner(os.lstat(path)) or path.resolve(strict=True) != target):
+            raise NativeAudioRuntimeError("NATIVE_AUDIO_RUNTIME_CONFIG_UNSAFE")
     except NativeAudioRuntimeError:
         raise
     except FileNotFoundError:
         raise NativeAudioRuntimeError("NATIVE_AUDIO_RUNTIME_CONFIG_MISSING") from None
-    except OSError:
+    except (OSError, RuntimeError):
         raise NativeAudioRuntimeError("NATIVE_AUDIO_RUNTIME_CONFIG_UNSAFE") from None
     if (
         len(payload) != initial.st_size
         or len(payload) > _ENV_MAX_BYTES
         or _identity(after_descriptor) != expected
-        or _identity(after_path) != expected
+        or _identity(after_target) != expected
     ):
         raise NativeAudioRuntimeError("NATIVE_AUDIO_RUNTIME_CONFIG_UNSAFE")
     try:

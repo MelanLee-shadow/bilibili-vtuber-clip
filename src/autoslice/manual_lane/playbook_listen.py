@@ -20,7 +20,7 @@ from src.autoslice import provider_failure_class as pfc
 
 from . import listen_obs
 from .lane_rules import rules
-from .step3_evidence import M38
+from .step3_evidence import m38_model
 from .step_io import _local, linked_session
 
 PENDING_SETTLED = ('你此前请求的听音里有「待听」的窗，终审前已用同一模型补听（结果见上面最新的 listen_result）。'
@@ -124,7 +124,7 @@ def listen(agent, req, slug, blocks, audits):
     .second_sample_reason gives a reason, a second.  The tool result lists the blocks in time order: the block's cues
     and which of them were asked, its window and its hearing (with the second sample and where they differ).  Nothing is
     recorded until everything is heard, so a pass suspended for a rate limit leaves only the dispatches behind."""
-    model = M38
+    model = m38_model()
     rule = rules('listen_obs')
     clip, prompt = listen_obs.clip_audio_sha256(agent.ctx), listen_obs.prompt_sha256(linked=linked_session(agent.ctx.session))
     ignored = [k for k in ('start', 'end', 'core') if k in req]       # what the ask hears follows from the cues alone
@@ -200,7 +200,7 @@ def settle_pending(agent):
     if not windows:
         return False, ''
     for window, slug, key, sample in windows:
-        model = M38
+        model = m38_model()
         agent.event('listen_pending_settle', window=window['win'], model=slug)
         result, problem = fetch(agent, key, window, model, slug, wait=True)     # a run before this one may have settled it
         _, owed = record(agent, key, sample, window, slug, result)

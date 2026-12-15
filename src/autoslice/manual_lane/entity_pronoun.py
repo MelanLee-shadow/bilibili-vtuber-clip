@@ -45,6 +45,11 @@ PRONOUN_RE = re.compile(
 _MASK_RE = re.compile(r"〔p\d{3,}〕")
 
 
+def is_plural(token: str) -> bool:
+    """Whether a pronoun token is plural (`他们` / `她们` / `它们` / `TA们`)."""
+    return token.endswith("们")
+
+
 @dataclass(frozen=True)
 class Occurrence:
     """One pronoun in one cue: `cue` is the index in the list given, `start`/`end` are code points in that cue."""
@@ -56,7 +61,7 @@ class Occurrence:
 
     @property
     def plural(self) -> bool:
-        return self.token.endswith("们")
+        return is_plural(self.token)
 
 
 def enumerate_pronouns(texts: Sequence[str]) -> list[Occurrence]:

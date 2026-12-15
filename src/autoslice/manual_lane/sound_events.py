@@ -409,7 +409,7 @@ def _write(clip: Path, report: Mapping[str, object]) -> None:
 
 def settle(ctx: Ctx, process: list[str], *, prefix: str = PREFIX) -> None:
     """Step 3's sound events (REPORT) beside its decided subtitles; a PROCESS line.  Changes no subtitle."""
-    from .step3_evidence import LISTEN_MODELS, _listen_once, upload_listen_tools
+    from .step3_evidence import listening_models, _listen_once, upload_listen_tools
 
     clip = ctx.clip_dir
     duration = float(ctx.state.data["clip"]["end_ms"] - ctx.state.data["clip"]["start_ms"]) / 1000
@@ -433,7 +433,7 @@ def settle(ctx: Ctx, process: list[str], *, prefix: str = PREFIX) -> None:
     order = ranked(found)
     asked, later = order[:MAX_HEARD], order[MAX_HEARD:]
     wins = windows(asked, duration, levels, prefix)
-    models = list(LISTEN_MODELS[:1])
+    models = list(listening_models()[:1])
     upload_listen_tools(ctx, PROMPT)
     # a side note to the decided subtitles: a rate limit is not waited out (_listen_pass would, up to 2 hours)
     records = _listen_once(ctx, f"{LABEL}-{prefix.lower()}", wins, models, prompt=PROMPT, prepared=True) or []

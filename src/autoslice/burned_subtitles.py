@@ -69,10 +69,15 @@ def _matches(row: Mapping[str, Any], span: tuple[int, int], text: str, original:
             and (not row.get(original) or text.removeprefix(label) == row[original]))
 
 
+def _matches_watch_slot(row: Mapping[str, Any], span: tuple[int, int], text: str) -> bool:
+    """Match a step-4 watch_projection row by timestamp and speaker label even after step-9 text edits."""
+    return span == (row["start_ms"], row["end_ms"]) and text.startswith(f"[{row['speaker']}] ")
+
+
 def _watched_text(row: Mapping[str, Any] | None, text: str, replacement: str,
                   span: tuple[int, int], *, host: str, guest: str) -> str | None:
     is_guest = text.startswith(f"[{guest}] ")
-    if not row or not _matches(row, span, text, "original_text"):
+    if not row or not (_matches(row, span, text, "original_text") or (is_guest and _matches_watch_slot(row, span, text))):
         return replacement.removeprefix(f"[{guest}] ") if is_guest else replacement
     action = row["action"]
     label = f"[{row['speaker']}] "

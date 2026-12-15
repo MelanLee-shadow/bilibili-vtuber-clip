@@ -191,7 +191,6 @@
         "source": "U168（其余逐句裁定 -> medium 保持不变）"
       },
       "subtitle-agent": {
-        "model": "gpt-6.2-sol",
         "effort": "high",
         "max_output_tokens": 32768,
         "reason": "字幕代理跨证据取证、逐句裁定并自查修订，包含 U168 的整片复核。",
@@ -319,7 +318,6 @@
         "source": "公开规则"
       },
       "entity-settle": {
-        "model": "gpt-6.2-sol",
         "effort": "medium",
         "reason": "实体定案：每片一次，把字幕里遮蔽后的每一处第三人称代词绑到一个指代对象（已知对象、新对象或不是代词），并只在字幕明文说了性别时给出逐字引文。不判对错也不写代词字：写哪个字由代码按知识图、检索、片内引文和频道 §六 的类默认决定。是逐处指代裁定，不是自查复审也不是单纯确认，按「其余逐句裁定」保持 medium，与 name-consistency 同档；模型固定 Sol（频道主要求的裁定类用途）。若实跑里出现绑错（同一个人被拆成两个对象、群体被当成个人）再按证据升档，不先行抬高。",
         "source": "U168（其余逐句裁定 -> medium）；行政 2026-12-05：登记 entity-settle，模型 Sol；prompts/entity_settle.md"

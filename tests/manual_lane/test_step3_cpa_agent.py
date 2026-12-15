@@ -77,9 +77,10 @@ def test_each_agent_turn_records_its_registered_purpose_model_and_tier(tmp_path,
     trace = json.loads((ctx.clip_dir / 'subs/agent-trace.json').read_text())
     calls = [event for event in trace['events'] if event['event'] == 'cpa_result']
     settings = rules('effort')['purposes']['subtitle-agent']
+    model = settings.get('model') or rules('cpa')['model']
     assert len(calls) == 3
     assert all((event['purpose'], event['model'], event['effort'], event['max_output_tokens']) ==
-               ('subtitle-agent', settings['model'], settings['effort'], settings['max_output_tokens'])
+               ('subtitle-agent', model, settings['effort'], settings['max_output_tokens'])
                for event in calls)
 
 

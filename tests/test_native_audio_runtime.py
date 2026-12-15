@@ -206,3 +206,48 @@ def test_moss_fetch_uses_bound_runtime_and_not_mai_or_cpa(monkeypatch, tmp_path)
     assert payload == {"segments": []}
     assert metadata["provider"] == "moss"
     assert calls[0][0].get_header("Authorization") == "Bearer runtime-moss"
+
+
+def test_owner_symlink_to_private_0600_env_succeeds_and_unsafe_symlinks_fail(tmp_path):
+    secrets_dir = tmp_path / "secrets"
+    secrets_dir.mkdir(mode=0o700)
+    secrets_dir.chmod(0o700)
+    target_mai = secrets_dir / "shared-mai.env"
+    target_mai.write_text(
+        "AZURE_ENDPOINT=https://resource.services.ai.azure.com\nAZURE_API_KEY=symlink-mai\n",
+        encoding="utf-8",
+    )
+    target_mai.chmod(0o600)
+
+    runtime = tmp_path / "runtime"
+    runtime.mkdir(mode=0o700)
+    runtime.chmod(0o700)
+    (runtime / "mai.env").symlink_to(target_mai)
+
+    got = resolve_native_audio_environment("mai", environ={"AUTOSLICE_FINAL_REVIEW_RUNTIME_ROOT": str(runtime)})
+    assert got == {
+        "AZURE_ENDPOINT": "https://resource.services.ai.azure.com",
+        "AZURE_API_KEY": "symlink-mai",
+    }
+
+    # Symlink to a group/world-readable 0644 file must still be rejected.
+    target_mai.chmod(0o644)
+    with pytest.raises(NativeAudioRuntimeError) as exc_mode:
+        resolve_native_audio_environment("mai", environ={"AUTOSLICE_FINAL_REVIEW_RUNTIME_ROOT": str(runtime)})
+    assert exc_mode.value.reason_code == "NATIVE_AUDIO_RUNTIME_CONFIG_UNSAFE"
+    target_mai.chmod(0o600)
+
+    # Symlink whose target lives in a world-writable directory must be rejected.
+    secrets_dir.chmod(0o777)
+    try:
+        with pytest.raises(NativeAudioRuntimeError) as exc_dir:
+            resolve_native_audio_environment("mai", environ={"AUTOSLICE_FINAL_REVIEW_RUNTIME_ROOT": str(runtime)})
+        assert exc_dir.value.reason_code == "NATIVE_AUDIO_RUNTIME_CONFIG_UNSAFE"
+    finally:
+        secrets_dir.chmod(0o700)
+
+    # Broken symlink must be rejected cleanly as unsafe rather than silently falling back.
+    (runtime / "moss.env").symlink_to(secrets_dir / "nonexistent-moss.env")
+    with pytest.raises(NativeAudioRuntimeError) as exc_broken:
+        resolve_native_audio_environment("moss", environ={"AUTOSLICE_FINAL_REVIEW_RUNTIME_ROOT": str(runtime)})
+    assert exc_broken.value.reason_code == "NATIVE_AUDIO_RUNTIME_CONFIG_UNSAFE"

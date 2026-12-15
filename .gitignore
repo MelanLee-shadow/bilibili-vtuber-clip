@@ -58,3 +58,7 @@ __pycache__/
 
 # 表情包媒体随仓发布（assets/<profile>/emote/，示例频道官方表情包）；
 # 换频道时用 AUTOSLICE_EMOTE_DIR 指向你自己的媒体目录。
+
+# 本地模型名覆盖配置（不含密钥，按网关自行生成，保留模板）
+config/models.json
+!config/models.example.json

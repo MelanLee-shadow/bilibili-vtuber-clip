@@ -493,6 +493,30 @@ def test_an_open_pronoun_that_leaves_the_object_unclear_blocks_and_an_old_record
     assert es.unsettled(ctx) == ""
 
 
+def test_an_open_plural_pronoun_never_blocks_the_clip_even_when_ambiguous_or_legacy_flagged(tmp_path):
+    ctx, out = step(
+        tmp_path / "plural",
+        ["她们以为我要把抽奖挪到明天", "TA们走了"],
+        ScriptCpa({"bindings": [
+            {"id": "p001", "object": "o1", "also": ["o2"], "why": "观众或工作人员都说得通"},
+            {"id": "p002", "object": "o1", "also": ["o2"], "why": "两组人都可能"},
+        ]}),
+    )
+    assert out.ok
+    rec = es.load(ctx.clip_dir)
+    assert [(b["state"], b["kept"], b["affects_meaning"]) for b in rec["bindings"]] == [
+        ("open", "ambiguous", False),
+        ("open", "ambiguous", False),
+    ]
+    assert es.unsettled(ctx) == ""
+    assert not any("ENTITY_UNSETTLED" in ln for ln in es.process_lines(rec))
+    # A pre-fix v2 record on disk that still stored affects_meaning=True on a plural pronoun is also let through.
+    rec["bindings"][0]["affects_meaning"] = True
+    es.save(ctx.clip_dir, rec)
+    assert es.unsettled(ctx) == ""
+    assert not any("ENTITY_UNSETTLED" in ln for ln in es.process_lines(es.load(ctx.clip_dir)))
+
+
 def test_the_package_check_blocks_only_a_settlement_that_did_not_run(tmp_path):
     # open items that do not change WHICH object is meant (a generic word, a gender nobody found): the settlement ran, the
     # check passes; one that does (bound to two possible people) blocks (admin, es.affects_meaning)
@@ -578,7 +602,7 @@ def test_the_purpose_is_registered_so_no_unregistered_note_is_written():
     from src.autoslice.manual_lane.lane_rules import rules
 
     entry = rules("effort")["purposes"][es.PURPOSE]
-    assert entry["model"] == "gpt-6.2-sol" and entry["effort"] == "medium" and entry["reason"] and entry["source"]
+    assert entry.get("model", rules("cpa")["model"]) == rules("cpa")["model"] and entry["effort"] == "medium" and entry["reason"] and entry["source"]
     assert es.PURPOSE in rules("veto")["purposes"]
     assert step_io._cpa_settings_of(es.PURPOSE)[3] == ""      # the PROCESS line for an unregistered purpose is empty
 

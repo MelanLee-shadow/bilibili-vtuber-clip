@@ -151,9 +151,11 @@ def _probe_generate(model_name):
 
 
 def probe_model_name():
-    """The cheapest model of the gateway (lane_rules listening.probe_model); None when the repo or the key is absent."""
+    """The cheapest model of the gateway (lane_rules listening.probe_model, overlaid with config/models.json)."""
     try:
-        rules = json.loads((Path(os.environ[REPO_ENV]) / "assets/manual_lane/lane_rules.json").read_text(encoding="utf-8"))
+        rp = Path(os.environ[REPO_ENV]) / "assets/manual_lane/lane_rules.json"
+        raw = json.loads(rp.read_text(encoding="utf-8"))
+        rules = pfc.apply_models_override(raw, rp) if isinstance(raw, dict) else raw
         return rules["listening"].get("probe_model") or None
     except (KeyError, OSError, ValueError):
         return None

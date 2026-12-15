@@ -167,7 +167,7 @@ def collect(ctx: Ctx, wide: WideProgress, held_ids: list[str], number: int) -> t
 
     def listen(slug: str, label: str) -> ListenResult:
         stats: dict[str, int] = {}
-        models = [m for m in step3_evidence.LISTEN_MODELS if m["slug"] == slug]
+        models = [m for m in step3_evidence.listening_models() if m["slug"] == slug]
         records = step3_evidence._listen_pass(ctx, label, windows, models, prompt="listen_wide.md", stats=stats)
         if records is None:
             raise WideListeningError("LISTEN_TOOL_FAILED", "wide held listening")

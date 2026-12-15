@@ -79,6 +79,7 @@ def local_checks(report: Report) -> bool:
     report.tried("title_style.md 的「## 标题」「## 封面文案」两节", "第 6 步",
                  lambda: title_authority._style_sections(title_authority.TITLE_STYLE.read_text(encoding="utf-8")))
     report.tried("频道主对标题的评语 title_owner_verdicts.v1.json（可以是空列表）", "第 6 步", title_verdicts.load_verdicts)
+    _models_override_check(report)
     _thinly_measured_numbers(report)
     manifest = REPO_ROOT / branding_intro.BRANDING_INTRO_MANIFEST_RELPATH
     try:
@@ -104,6 +105,24 @@ def _thinly_measured_numbers(report: Report) -> None:
         report.note(f"lane_rules other_voices 有 {len(thin)} 个数量过的片不足 2 条（measured_on）：{listed}；"
                     "遇到新频道或新的看视频片先核对这些")
 
+
+
+def _models_override_check(report: Report) -> None:
+    """Validate optional `config/models.json` through the single-source-of-truth loader."""
+    from src.autoslice import provider_failure_class as pfc
+    from . import lane_rules
+
+    ov_path = pfc.models_override_path(lane_rules.RULES_FILE)
+    if ov_path is None:
+        return
+    try:
+        pfc.load_models_override(ov_path)
+        cpa = lane_rules.rules("cpa")
+        listen = (lane_rules.rules("listening").get("models") or {}).get("38m") or []
+    except Exception as exc:
+        report.problem(f"本地模型配置 {ov_path}（各步模型调用要用）：{str(exc)[:240]}")
+    else:
+        report.ok(f"本地模型配置 {ov_path.name}（文字={cpa.get('model')}、看图={cpa.get('vision_model')}、复听={'/'.join(listen)}）")
 
 # identity keys the template fills with an explanation or a placeholder; its speaker labels (主播/嘉宾) are usable as they are
 _TEMPLATE_PLACEHOLDERS = ("display_name", "prompt_name", "room_id", "output_directory", "cover_identity.")

@@ -1,0 +1,10 @@
+{
+  "schema": "autoslice.models.v1",
+  "_doc": "可选本地模型覆盖配置：复制为 config/models.json 使用（config/models.json 已加入 .gitignore，不含任何密钥，rsync 同步代码时会自动带到媒体主机）。不创建 config/models.json 时，流水线沿用 assets/manual_lane/lane_rules.json 的默认模型。首次配置请让 Agent 先运行 .venv/bin/python scripts/probe_models.py --probe 探测网关实际支持的模型并向你确认。",
+  "text_model": "gpt-5.4",
+  "vision_model": "gpt-5.4",
+  "listening_model": "gemini-2.5-flash",
+  "listening_probe_model": "gemini-2.5-flash-lite",
+  "fallback_model": "",
+  "fallback_models": {}
+}

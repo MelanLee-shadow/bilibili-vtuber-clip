@@ -238,7 +238,7 @@ def settle(ctx: Ctx, process: list[str]) -> tuple[str, str] | None:
     Returns (reason, note) when the step must stop (a candidate no level answered), else None."""
     from . import subtitle_track as st
     from .package_guards import record_left_out
-    from .step3_evidence import LISTEN_MODELS, _listen_pass, upload_listen_tools
+    from .step3_evidence import listening_models, _listen_pass, upload_listen_tools
 
     path = ctx.clip_dir / "subs/final.srt"
     report = ctx.clip_dir / REPORT
@@ -249,7 +249,7 @@ def settle(ctx: Ctx, process: list[str]) -> tuple[str, str] | None:
         process.append("- 游戏/软件声音检查：没有只写外文或数字的分句，未复听")
         return None
     wins = windows(cues, found)
-    models = list(LISTEN_MODELS)
+    models = list(listening_models())
     upload_listen_tools(ctx, PROMPT)
     records = _listen_pass(ctx, LABEL, wins, models, prompt=PROMPT, prepared=True)
     again = None if records is None else _listen_pass(ctx, f"{LABEL}-again", again_windows(wins), models[:1],

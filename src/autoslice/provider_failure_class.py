@@ -656,6 +656,111 @@ def is_terminal_answer(payload: object) -> bool:
             and isinstance(payload.get("text"), str) and bool(payload["text"].strip()))
 
 _DEFAULT_LANE_RULES = Path(__file__).resolve().parents[2] / "assets" / "manual_lane" / "lane_rules.json"
+MODELS_SCHEMA = "autoslice.models.v1"
+MODELS_ENV = "MANUAL_LANE_MODELS_FILE"
+_MODELS_KEYS = frozenset({
+    "schema", "text_model", "vision_model", "listening_model",
+    "listening_probe_model", "fallback_model", "fallback_models",
+})
+
+
+def models_override_path(rules_path: Path | None = None, environ: Mapping[str, str] | None = None) -> Path | None:
+    """Optional `config/models.json` beside the repository whose `assets/manual_lane/lane_rules.json` is active."""
+    env = os.environ if environ is None else environ
+    explicit = str(env.get(MODELS_ENV, "") or "").strip()
+    if explicit:
+        return Path(explicit)
+    rp = Path(rules_path) if rules_path is not None else _DEFAULT_LANE_RULES
+    if rp.name == "lane_rules.json" and rp.parent.name == "manual_lane" and rp.parent.parent.name == "assets":
+        cand = rp.parent.parent.parent / "config" / "models.json"
+        if cand.is_file():
+            return cand
+    return None
+
+
+def load_models_override(path: Path) -> dict[str, object]:
+    """Validate and return a `config/models.json` override mapping."""
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict) or doc.get("schema") != MODELS_SCHEMA:
+        raise ValueError(f"{path}: schema must be {MODELS_SCHEMA!r}")
+    extra = sorted(k for k in doc if not k.startswith("_") and k not in _MODELS_KEYS)
+    if extra:
+        raise ValueError(f"{path}: unknown keys {extra}")
+    for key in ("text_model", "vision_model", "listening_probe_model", "fallback_model"):
+        if key in doc and not isinstance(doc[key], str):
+            raise ValueError(f"{path}: {key} must be a string")
+    if "listening_model" in doc:
+        lm = doc["listening_model"]
+        if not (isinstance(lm, str) or (isinstance(lm, list) and lm and all(isinstance(x, str) and x.strip() for x in lm))):
+            raise ValueError(f"{path}: listening_model must be a string or non-empty list of strings")
+    if "fallback_models" in doc:
+        fm = doc["fallback_models"]
+        if not isinstance(fm, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in fm.items()):
+            raise ValueError(f"{path}: fallback_models must be a {{model: fallback}} string object")
+    return doc
+
+
+def apply_models_override(
+    doc: dict[str, object],
+    rules_path: Path | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, object]:
+    """Overlay `config/models.json` (when present) onto the single `lane_rules.json` truth."""
+    ov_path = models_override_path(rules_path, environ)
+    if ov_path is None:
+        return doc
+    ov = load_models_override(ov_path)
+    out = dict(doc)
+    cpa = dict(out["cpa"]) if isinstance(out.get("cpa"), Mapping) else {}
+    old_text = str(cpa.get("model") or "")
+    text_m = str(ov.get("text_model") or "").strip()
+    vision_m = str(ov.get("vision_model") or "").strip()
+    if text_m:
+        cpa["model"] = text_m
+        if not vision_m and str(cpa.get("vision_model") or "") in ("", old_text):
+            cpa["vision_model"] = text_m
+        if isinstance(out.get("effort"), Mapping):
+            effort = dict(out["effort"])  # type: ignore[arg-type]
+            if isinstance(effort.get("purposes"), Mapping):
+                purposes = {}
+                for k, v in effort["purposes"].items():  # type: ignore[attr-defined]
+                    if isinstance(v, Mapping) and v.get("model") == old_text:
+                        purposes[k] = {**v, "model": text_m}
+                    else:
+                        purposes[k] = v
+                effort["purposes"] = purposes
+            out["effort"] = effort
+        if "fallback_models" not in ov and isinstance(cpa.get("fallback_models"), Mapping):
+            cpa["fallback_models"] = {
+                k: (text_m if v == old_text else v)
+                for k, v in cpa["fallback_models"].items()  # type: ignore[attr-defined]
+            }
+    if vision_m:
+        cpa["vision_model"] = vision_m
+    if "fallback_model" in ov:
+        cpa["fallback_model"] = str(ov["fallback_model"]).strip()
+    if "fallback_models" in ov and isinstance(ov["fallback_models"], Mapping):
+        cpa["fallback_models"] = {str(k).strip(): str(v).strip() for k, v in ov["fallback_models"].items() if str(k).strip()}
+    if cpa:
+        out["cpa"] = cpa
+    listening = dict(out["listening"]) if isinstance(out.get("listening"), Mapping) else {}
+    raw_lm = ov.get("listening_model")
+    lm_list = ([raw_lm.strip()] if isinstance(raw_lm, str) and raw_lm.strip()
+               else [str(x).strip() for x in raw_lm] if isinstance(raw_lm, list) else [])
+    if lm_list:
+        models_map = dict(listening["models"]) if isinstance(listening.get("models"), Mapping) else {}
+        models_map["38m"] = lm_list
+        listening["models"] = models_map
+        if isinstance(out.get("subtitle_models"), Mapping):
+            sm = dict(out["subtitle_models"])  # type: ignore[arg-type]
+            if isinstance(sm.get("hybrid"), Mapping):
+                sm["hybrid"] = {**sm["hybrid"], "relisten_model": lm_list[0]}  # type: ignore[dict-item]
+            out["subtitle_models"] = sm
+    if "listening_probe_model" in ov:
+        listening["probe_model"] = str(ov["listening_probe_model"]).strip()
+    if listening:
+        out["listening"] = listening
+    return out
 
 
 def cpa_fallback_section(cpa_rules: Mapping[str, object] | None = None) -> Mapping[str, object]:
@@ -665,7 +770,8 @@ def cpa_fallback_section(cpa_rules: Mapping[str, object] | None = None) -> Mappi
     raw_path = os.environ.get("MANUAL_LANE_RULES", "").strip()
     path = Path(raw_path) if raw_path else _DEFAULT_LANE_RULES
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        raw_doc = json.loads(path.read_text(encoding="utf-8"))
+        doc = apply_models_override(raw_doc, path) if isinstance(raw_doc, dict) else raw_doc
     except (OSError, ValueError):
         return {}
     sec = doc.get("cpa") if isinstance(doc, Mapping) else None

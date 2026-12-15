@@ -290,3 +290,32 @@ def test_failed_watch_reburn_does_not_mark_its_projection_as_used(tmp_path):
     (source.parent / "decision.json").write_text(json.dumps(decision), encoding="utf-8")
     assert step5_burn.step5_burn(ctx).reason == "BURN_FAILED_RC12"
     assert not (ctx.clip_dir / step5_burn.BURN_RULE_RECEIPT).exists()
+
+
+def test_step9_wording_edit_on_omitted_guest_lyric_keeps_omit_while_host_reattribution_burns():
+    from src.autoslice.burned_subtitles import burn_rule, burned_selection
+
+    rule = burn_rule({
+        "mode": "other_voices_video",
+        "video_subtitled": True,
+        "cues": [
+            {"start_ms": 169000, "end_ms": 172000, "speaker": G, "watch_display": "omit", "watch_original_text": "云朵排队"},
+            {"start_ms": 173000, "end_ms": 175000, "speaker": H, "watch_display": "host", "watch_original_text": "好整齐"},
+        ],
+    })
+    # Step 9 review added punctuation / tweaked a word on the `[嘉宾]` lyric cue -> must still omit!
+    edited_guest = [
+        {"start_s": 169.0, "end_s": 172.0, "text": f"[{G}] 云朵排队。"},
+        {"start_s": 173.0, "end_s": 175.0, "text": f"[{H}] 好整齐"},
+    ]
+    assert [c["text"] for c in burned_selection(edited_guest, rule, host=H, guest=G)] == [f"[{H}] 好整齐"]
+
+    # Conversely, if Step 9 review explicitly changed the speaker from `[嘉宾]` to `[主播]`, it burns as host.
+    reattributed_host = [
+        {"start_s": 169.0, "end_s": 172.0, "text": f"[{H}] 云朵排队。"},
+        {"start_s": 173.0, "end_s": 175.0, "text": f"[{H}] 好整齐"},
+    ]
+    assert [c["text"] for c in burned_selection(reattributed_host, rule, host=H, guest=G)] == [
+        f"[{H}] 云朵排队。",
+        f"[{H}] 好整齐",
+    ]

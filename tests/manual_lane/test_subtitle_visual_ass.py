@@ -195,3 +195,25 @@ def test_step5_guest_pill_name_stays_generic_when_any_guest_line_is_unidentified
     ], ensure_ascii=False), encoding="utf-8")
     assert step5_burn(c2).ok
     assert "/r/clip/burn/speaker.persons.json" not in c2.adapters.remote.files
+
+
+
+def test_unattributed_default_lines_never_trigger_solo_pills_or_receive_host_badge():
+    # Unattributed background audio does not turn a solo clip into a conversation.
+    solo_with_bgm = _HEADER + (
+        "Dialogue: 0,0:00:00.00,0:00:02.00,LDS,,0,0,0,,主播正常说话\n"
+        "Dialogue: 0,0:00:02.50,0:00:05.00,Default,,0,0,0,,窗台上的小纸船正等着雨点排队\n"
+    )
+    assert build_visual_ass(solo_with_bgm, host_name="甲号Sample") is None
+
+    # In a conversation, Default keeps its text without a host badge.
+    multi_with_bgm = _HEADER.replace("Style: GUEST,", "Style: GUEST-demo,") + (
+        "Dialogue: 0,0:00:00.00,0:00:02.00,LDS,,0,0,0,,主播说话\n"
+        "Dialogue: 0,0:00:02.20,0:00:04.00,GUEST-demo,,0,0,0,,嘉宾接话\n"
+        "Dialogue: 0,0:00:05.00,0:00:07.00,Default,,0,0,0,,背景播放声无归属\n"
+    )
+    out = build_visual_ass(multi_with_bgm, speaker_names={"LDS": "甲号Sample", "GUEST-demo": "乙号"}, host_name="甲号Sample")
+    assert out is not None
+    pill_texts = [ln for ln in out.splitlines() if ",PillText," in ln]
+    assert not any("0:00:05.00,0:00:07.00" in ln for ln in pill_texts)
+    assert any("背景播放声无归属" in ln for ln in out.splitlines() if ",SubBody," in ln)

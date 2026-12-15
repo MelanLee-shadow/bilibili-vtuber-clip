@@ -200,6 +200,31 @@ def test_a_command_that_sets_its_own_value_wins_over_the_callers(host, monkeypat
     assert _root_reads(host, ["MANUAL_LANE_AGY_FIRST"], "export MANUAL_LANE_AGY_FIRST=0; ") == {"MANUAL_LANE_AGY_FIRST": "0"}
 
 
+def test_models_override_reaches_the_media_reader_only_from_its_synced_checkout(host, monkeypatch):
+    controller = host.tmp / "controller"
+    media = host.tmp / "media checkout"
+    rel = Path("config/agent's models.json")
+    monkeypatch.setattr(adapters.channel, "REPO_ROOT", controller)
+    monkeypatch.setattr(adapters, "REMOTE_REPO", str(media))
+    monkeypatch.setenv("MANUAL_LANE_MODELS_FILE", str(controller / rel))
+    for root in (controller, media):
+        (root / rel).parent.mkdir(parents=True)
+        (root / rel).write_text(json.dumps({"schema": "autoslice.models.v1", "text_model": "chosen"}))
+    reader = (f'cd {REPO} && {sys.executable} -B -c "from src.autoslice.manual_lane.lane_rules import rules; '
+              '''print(rules('cpa')['model'])"''').replace("'", "'\\''")
+    script = adapters.root_script(reader, env=())
+    assert str(controller) not in script and "chosen" not in script
+    result = _run(host, script)
+    assert result.rc == 0 and result.stdout.strip() == "chosen"
+    (media / rel).write_text(json.dumps({"schema": "autoslice.models.v1", "text_model": "old"}))
+    assert _run(host, script).rc != 0
+    (media / rel).unlink()
+    assert _run(host, script).rc != 0
+    monkeypatch.setenv("MANUAL_LANE_MODELS_FILE", str(host.tmp / "outside.json"))
+    with pytest.raises(ValueError, match="inside the repository"):
+        adapters.root_script(reader, env=())
+
+
 def test_a_name_outside_the_list_does_not_cross(host, monkeypatch):
     for name in ("MANUAL_LANE_SCORER", "MANUAL_LANE_WHOLE_WITNESS", "MANUAL_LANE_REUSE_ONLY", "MANUAL_LANE_NEW_SWITCH", "SOME_OTHER"):
         monkeypatch.setenv(name, "x")
