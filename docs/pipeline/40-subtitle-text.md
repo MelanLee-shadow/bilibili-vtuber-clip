@@ -1,5 +1,8 @@
 # 40 字幕文本链
 
+> **公开版使用提示**　本页也记录维护和历史流程。以下文件未随公开版提供，相关命令仅供参考。
+> `apply_subtitle_text_overrides.py`、`speaker_label_page.py`、`game_context.py`、`operator_correction_policy.py`、`song_name_pin.py`、`subtitle_text_override_schema.py`
+
 本文件是字幕文本步骤的**分步权威**。
 
 礼物正名与有据概括的当前裁决口径见 [41 的当前裁决与编辑呈现](41-semantic-repair.md)。

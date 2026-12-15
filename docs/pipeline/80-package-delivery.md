@@ -1,5 +1,8 @@
 # 80 打包与交付
 
+> **公开版使用提示**　本页也记录维护和历史流程。以下文件未随公开版提供，相关命令仅供参考。
+> `deploy_oci3_shadow_autoslice.sh`、`export_oss_snapshot.py`、`materialize_operator_reviewed_subtitle_baseline.py`
+
 ## 本步要求
 
 执行者先读本节：一条一行，括号里是编号，频道主原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。

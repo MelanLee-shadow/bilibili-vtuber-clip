@@ -1,5 +1,8 @@
 历史内容见 `git log -p -- docs/pipeline/41-semantic-repair.md`。
 
+> **公开版使用提示**　本页也记录维护和历史流程。以下文件未随公开版提供，相关命令仅供参考。
+> `gemini_web_subscription.py`、`media_copy_provenance.py`
+
 # 41 语义修复引擎（[40-subtitle-text.md](40-subtitle-text.md) 的核心子权威）
 
 ## 本步要求

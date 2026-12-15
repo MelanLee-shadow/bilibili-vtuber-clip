@@ -260,7 +260,7 @@ def host_checks(report: Report, remote: Remote, *, intro: bool, repo_root: Path 
     voice = [v for v in lay.speaker_v8.values() if v]
     for key in lay.speaker_v8_off_production():
         report.problem(f"speaker_v8.{key}（{lay.speaker_v8[key]}）不在登记的生产根 {PRODUCTION_HOST_ROOT} 下：生产依赖不放在工作/实验目录里"
-                       "（会被清理），用 scripts/provision_oci3_speaker_env.sh 放到生产路径")
+                       "（会被清理），请将声纹环境放到登记的生产目录，再更新配置")
     rows = [
         ("sudo", "sudo -n true", "免密 sudo（需要密钥的命令在 root 子 shell 里跑）", True),
         ("python3", "test -x /usr/bin/python3", "/usr/bin/python3（脚本与 root 命令的超时看门狗、root 命令的截止时刻靠它）", True),

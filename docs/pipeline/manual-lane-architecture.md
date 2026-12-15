@@ -1,5 +1,8 @@
 # 现行流水线（`manual_lane`）架构说明书
 
+> **公开版使用提示**　本页也记录维护和历史流程。以下文件未随公开版提供，相关命令仅供参考。
+> `deleter_preview.py`、`install_oci3_crawler_timers.py`
+
 本文写给第一次接手本项目的 agent 与开发者。读完后应当能完整回答：一场直播从本地录制落盘、双网盘归档与断流补救，到无人值守选片、剪辑、三遍代理定字幕、四段式分说话人、横屏舞台化烧录、V4.6.11 成对题封、四层标签、成片孤例检查、隔离复审单轮宽窗重听，直到受控发布与运行时回收，每一步由谁做判断、为什么这样设计、边界在哪里。
 
 - **真值依据**：主线仓库 `main`（2026-12-14），核对 `src/autoslice/manual_lane/`、`src/autoslice/lane_publish/`、`assets/manual_lane/remote/`、`ops/recording/`、`assets/manual_lane/lane_rules.json` 与 `config/gen1_legacy_boundary.v1.json`。

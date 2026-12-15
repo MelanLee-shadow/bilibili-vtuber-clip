@@ -1,5 +1,8 @@
 # 10 录制与源健康
 
+> **公开版使用提示**　本页也记录维护和历史流程。以下文件未随公开版提供，相关命令仅供参考。
+> `blrec_live_watchdog.py`、`clouddrive_upload_fatal_sentinel.sh`、`deleter_preview.py`、`deploy_oci3_shadow_adapter.sh`、`deploy_oci3_shadow_autoslice.sh`、`install_oci3_recording_health.sh`、`install_oci3_runtime_gc.sh`、`release_validation_recording.py`、`revive_rejected_candidates.py`、`scan_state_dangling_media_refs.py`
+
 ## 本步要求
 
 执行者先读本节：一条一行，括号里是编号，频道主原话只在台账里；正文是参考。多步共用的要求只在一处写全，别处只引用。
