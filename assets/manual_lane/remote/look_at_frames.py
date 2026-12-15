@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """look_at_frames.py CUT.mp4 FRAME_DIR FRAMES.json OUT.json
 
-1. Unconditionally tries local RapidOCR first whenever available:
-   - Anchored ROI reads, pure text reads, and chat/SC/UI panel reads return directly from local RapidOCR (0 LLM calls).
-2. When local RapidOCR cannot settle the frame (visual appearance / outfit / sticker character / blurry text / no OCR):
-   - In Subtitle-Agent self-vision mode (`MANUAL_LANE_AGENT_SELF_VISION=1` or lane `budget_s` batch), NEVER spawns a
-     separate blind Vision LLM! Instead, stages `{id}.self.jpg` (1280px JPEG) + any auxiliary local-OCR text boxes
-     (`ocr_hint`) so `playbook_step3` attaches the actual frame picture directly into the Subtitle Agent's own
-     multimodal conversation turn!
-   - In standalone script mode (without `budget_s` or `MANUAL_LANE_AGENT_SELF_VISION=0`), keeps standalone `look()`.
+1. Unconditionally runs local RapidOCR first whenever available:
+   - Anchored ROI reads (`read_text`) and pure short literal-copy reads (`text_question`) settle directly from
+     local RapidOCR (0 LLM calls, 0 image tokens) when a confident non-chat reading is found.
+2. For all other `frame` requests (appearance, props, stickers, mixed visual+text, gift/UI panels, or low-confidence OCR):
+   - In Subtitle-Agent self-vision mode (`MANUAL_LANE_AGENT_SELF_VISION=1` or lane `budget_s` batch), NEVER intercepts
+     with a keyword guess and NEVER spawns a separate blind Vision LLM! Instead, stages `{id}.self.jpg` (1280px JPEG)
+     together with all local-OCR pre-scanned text boxes (`ocr_hint`) so `playbook_step3` attaches the actual frame
+     picture directly into the Subtitle Agent's own multimodal conversation turn.
+   - In standalone script mode (without `budget_s` or with `MANUAL_LANE_AGENT_SELF_VISION=0`), keeps standalone `look()`.
 """
 import hashlib
 import json
@@ -48,12 +49,6 @@ def read_answer(text):
 TEXT = r"(?:字幕|文字|字|标题|片名|姓名|名字|名称|配字|用户名|昵称|题干)"
 REGIONS = {"左上角": (0, 0, .5, .5), "右上角": (.5, 0, 1, .5), "左下角": (0, .5, .5, 1), "右下角": (.5, .5, 1, 1),
            "中央": (.25, .25, .75, .75), "下方": (0, .65, 1, 1), "底部": (0, .65, 1, 1)}
-PANEL_REGIONS = {
-    **REGIONS,
-    "左上": (0, 0, .55, .65), "右上": (.45, 0, 1, .65), "左下": (0, .35, .55, 1), "右下": (.45, .35, 1, 1),
-    "左侧": (0, 0, .55, 1), "左栏": (0, 0, .55, 1), "右侧": (.45, 0, 1, 1), "右栏": (.45, 0, 1, 1),
-    "上方": (0, 0, 1, .45), "顶部": (0, 0, 1, .35),
-}
 POSITION = "(?:" + "|".join(REGIONS) + ")"
 WHERE = rf"(?:(?:画面|屏幕){POSITION}?|视频|播放器|牌子|名牌|{POSITION})"
 ZH_TEXT = re.compile(rf"(?:请)?(?:只)?(?:分别)?(?:逐帧|逐字)?(?:读出|读一下|抄写|抄下|抄录|照抄|转录)?(?:这(?:一)?帧|此刻)?"
@@ -64,30 +59,10 @@ EN_WHAT = re.compile(r"what (?:text|words|subtitles?) (?:is|are) (?:visible|show
 EN_TEXT = re.compile(r"(?:please )?(?:(?:read|transcribe|copy) (?:all |the )*(?:(?:on[- ]screen|visible) )?"
                      r"(?:text|subtitles?|title|name)|what (?:does|do) the (?:subtitles?|title|sign) say)[.?!]?", re.I)
 
-_PANEL_ACTION_RE = re.compile(r"抄|读|辨认|核对|核查|查看|检查|扫|显示|写着|写了|有无|有没有|是否有|能否看见|能看清")
-_PANEL_TARGET_RE = re.compile(
-    r"弹幕|聊天|留言|消息|SC|醒目留言|付费|卡片|钢镚|CN¥|昵称|用户名|发送者|礼物|投喂|打卡|通知|提示|"
-    r"搜索框|搜索词|商品|包装|品名|品牌|规格|福袋|按钮|界面|选项|审核|状态|数字|量词|字形|文字|原文|正文",
-    re.I,
-)
-_VISUAL_SCENE_RE = re.compile(
-    r"衣服|穿搭|发色|发型|头饰|戴着|拿着|手里|表情包|贴图|图片|角色特征|角色在做什么|插画|立绘|动作|姿势|"
-    r"画面是否切换|比较两帧|谁在讲话|谁在说话|describe the person",
-    re.I,
-)
-_CHAT_TARGET_RE = re.compile(r"弹幕|聊天|留言|消息|SC|醒目留言|付费|卡片|钢镚|CN¥|昵称|用户名|发送者", re.I)
-
 
 def text_question(question):
     question = re.sub(r"[，。；](?:看不清(?:就|则)(?:说明|留空)|不要猜测?|请逐字抄录)[。！]?$", "", question.strip())
     return any(pattern.fullmatch(question) for pattern in (ZH_TEXT, ZH_WHAT, EN_TEXT, EN_WHAT))
-
-
-def ocr_panel_question(question):
-    q = question.strip()
-    if text_question(q) or _VISUAL_SCENE_RE.search(q):
-        return False
-    return bool(_PANEL_ACTION_RE.search(q) and _PANEL_TARGET_RE.search(q))
 
 
 def _literal(text):
@@ -101,11 +76,12 @@ def _zone_tag(box):
     return "中" if h == "中" and v == "中" else f"{h}{v}"
 
 
-def _panel_area(question):
-    matched = [rect for word, rect in PANEL_REGIONS.items() if word in question]
-    if not matched or "全画面" in question or "其他角落" in question or "其他区域" in question:
-        return (0.0, 0.0, 1.0, 1.0)
-    return (min(r[0] for r in matched), min(r[1] for r in matched), max(r[2] for r in matched), max(r[3] for r in matched))
+def _format_hints(boxes):
+    ordered = sorted(
+        (b for b in boxes if b["score"] >= 0.45 and b["text"].strip() and not ocr_frames.player_chrome(b["text"])),
+        key=lambda b: (round(b["box"][1], 2), round(b["box"][0], 2)),
+    )
+    return " / ".join(f"[{_zone_tag(b['box'])}] {b['text'].strip()}" for b in ordered)
 
 
 def anchored_readings(frames, spec, lines):
@@ -114,9 +90,8 @@ def anchored_readings(frames, spec, lines):
     result = ocr_frames.read_batch("small", frames, roi=area)
     local, hints = {}, {}
     for row in result["frames"] if result else ():
-        boxes = [b for b in row["boxes"] if b["score"] >= 0.45 and b["text"].strip() and not ocr_frames.player_chrome(b["text"])]
-        if boxes:
-            hints[row["id"]] = " / ".join(f"[{_zone_tag(b['box'])}] {b['text'].strip()}" for b in boxes)
+        if hint_str := _format_hints(row["boxes"]):
+            hints[row["id"]] = hint_str
         hits = [b for b in row["boxes"] if any(a in _literal(b["text"]) for a in anchors)]
         if len(hits) != 1:
             continue
@@ -137,9 +112,8 @@ def text_readings(frames, question, lines):
         area = next((rect for word, rect in REGIONS.items() if word in question), (0, 0, 1, 1))
         all_text = bool(re.search(r"(?:全部|所有)(?:文字|字)|(?:all |on[- ]screen |visible )text", question, re.I))
         for row in result["frames"]:
-            hint_b = [b for b in row["boxes"] if b["score"] >= 0.45 and b["text"].strip() and not ocr_frames.player_chrome(b["text"])]
-            if hint_b:
-                hints[row["id"]] = " / ".join(f"[{_zone_tag(b['box'])}] {b['text'].strip()}" for b in hint_b)
+            if hint_str := _format_hints(row["boxes"]):
+                hints[row["id"]] = hint_str
             boxes = [b for b in row["boxes"] if area[0] <= b["box"][0] < b["box"][2] <= area[2]
                      and area[1] <= b["box"][1] < b["box"][3] <= area[3] and b["text"].strip() and
                      not ocr_frames.player_chrome(b["text"]) and not ocr_frames.matches_chat(b["text"], lines, row["t"])]
@@ -149,37 +123,12 @@ def text_readings(frames, question, lines):
     return {"local": local, "hints": hints, "model": "small" if result is not None else None}
 
 
-def panel_readings(frames, question, lines):
-    area = _panel_area(question)
-    roi = list(area) if area != (0.0, 0.0, 1.0, 1.0) else None
-    result = ocr_frames.read_batch("small", frames, roi=roi)
-    local = {}
-    if result is None:
-        return {"local": local, "hints": {}, "model": None}
-    keep_chat = bool(_CHAT_TARGET_RE.search(question))
-    for row in result["frames"]:
-        boxes = [
-            b for b in row["boxes"]
-            if b["score"] >= 0.50 and b["text"].strip() and not ocr_frames.player_chrome(b["text"])
-            and (keep_chat or not ocr_frames.matches_chat(b["text"], lines, row["t"]))
-        ]
-        boxes.sort(key=lambda b: (round(b["box"][1], 2), round(b["box"][0], 2)))
-        formatted = " / ".join(f"[{_zone_tag(b['box'])}] {b['text'].strip()}" for b in boxes)
-        local[row["id"]] = {"id": row["id"], "t": row["t"], "ok": True, "seen": bool(boxes),
-                            "answer": formatted if boxes else "本地OCR未读到可见文字", "source": "local_ocr"}
-    return {"local": local, "hints": {}, "model": "small"}
-
-
 def hint_only_readings(frames):
     result = ocr_frames.read_batch("small", frames)
     hints = {}
     for row in (result or {}).get("frames", ()):
-        boxes = sorted(
-            (b for b in row["boxes"] if b["score"] >= 0.45 and b["text"].strip() and not ocr_frames.player_chrome(b["text"])),
-            key=lambda b: (round(b["box"][1], 2), round(b["box"][0], 2)),
-        )
-        if boxes:
-            hints[row["id"]] = " / ".join(f"[{_zone_tag(b['box'])}] {b['text'].strip()}" for b in boxes)
+        if hint_str := _format_hints(row["boxes"]):
+            hints[row["id"]] = hint_str
     return {"local": {}, "hints": hints, "model": "small" if result is not None else None}
 
 
@@ -255,8 +204,6 @@ def main(argv):
             plan = frame_batch.prepare_ocr(doc, cut, frame_dir, lambda fs: anchored_readings(fs, spec, doc.get("danmaku", [])))
     elif text_question(question) and ocr_frames.ocr_available():
         plan = frame_batch.prepare_ocr(doc, cut, frame_dir, lambda fs: text_readings(fs, question, doc.get("danmaku", [])))
-    elif ocr_panel_question(question) and ocr_frames.ocr_available():
-        plan = frame_batch.prepare_ocr(doc, cut, frame_dir, lambda fs: panel_readings(fs, question, doc.get("danmaku", [])))
     elif self_vision and ocr_frames.ocr_available():
         plan = frame_batch.prepare_ocr(doc, cut, frame_dir, hint_only_readings)
 

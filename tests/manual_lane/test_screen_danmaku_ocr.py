@@ -127,22 +127,11 @@ def test_screen_clock_window_matches_simultaneous_readout_and_protects_from_name
     ) == ""
 
 
-def test_look_at_frames_answers_multi_box_chat_sc_and_ui_queries_via_local_ocr_zero_llm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_look_at_frames_prescans_local_ocr_hints_and_attaches_image_for_complex_panel_or_mixed_queries(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     laf = _load_remote("look_at_frames", monkeypatch)
     monkeypatch.setattr(laf.ocr_frames, "ocr_available", lambda: True)
     monkeypatch.setattr(laf.pick_frame, "extract", lambda _cut, _t, path: Path(path).write_bytes(b"jpg"))
-    monkeypatch.setattr(laf.pick_frame, "ask", lambda *a, **k: pytest.fail("Vision LLM should not be called for OCR panel queries!"))
-
-    real_queries = [
-        "请逐帧抄录左侧聊天区全部清晰可见的消息内容与发送者昵称（按从上到下顺序），保留原标点、数字、字母和文字。",
-        "画面是否显示购物搜索框、商品页或包装？若能看清，请抄出搜索词、相关品牌商品名和包装数量，说明文字所在位置。",
-        "只核对标有 CN¥2、正文以「又在尬黑了」起头的卡片。抄录发送者昵称整行，指出「维多维奇」是否是完整昵称。",
-        "画面有可辨认的天选福袋状态或与「芝麻酱万岁」「我说一个数」「200个舰长」相关的文字吗？只抄读得清的文字。",
-    ]
-    for q in real_queries:
-        assert laf.ocr_panel_question(q), q
-    assert not laf.ocr_panel_question("这里是否正在展示主播所指的一张图片、贴图或表情？如果有，请读出配字并描述角色特征。")
-    assert not laf.ocr_panel_question("她头上戴着什么？")
+    monkeypatch.setattr(laf.pick_frame, "ask", lambda *a, **k: pytest.fail("Separate blind Vision LLM must not be called in self-vision mode!"))
 
     monkeypatch.setattr(
         laf.ocr_frames, "read_batch",
@@ -154,11 +143,13 @@ def test_look_at_frames_answers_multi_box_chat_sc_and_ui_queries_via_local_ocr_z
         },
     )
     req_path, out_path = tmp_path / "req.json", tmp_path / "out.json"
-    req_path.write_text(json.dumps({"question": real_queries[0], "frames": [{"id": "f0", "t": 12.0}], "danmaku": [{"t_s": 12.0, "text": "雪中月：芝麻酱万岁！"}]}, ensure_ascii=False), encoding="utf-8")
+    q = "请分别辨认每帧的趴伏熊猫图案或玩偶。它旁边有没有直接标明名字或状态的配字？如有，请逐字抄出，并标明是在角色旁、弹幕栏还是直播界面。"
+    req_path.write_text(json.dumps({"question": q, "budget_s": 60, "frames": [{"id": "f0", "t": 12.0}]}, ensure_ascii=False), encoding="utf-8")
     assert laf.main(["look_at_frames.py", "cut.mp4", str(tmp_path / "fr"), str(req_path), str(out_path)]) == 0
     doc = json.loads(out_path.read_text(encoding="utf-8"))
-    assert doc["ocr_frames"] == 1 and doc["vision_frames"] == 0
-    assert "芝麻酱万岁" in doc["frames"][0]["answer"] and "200个舰长" in doc["frames"][0]["answer"]
+    fr = doc["frames"][0]
+    assert fr["deferred_to_agent"] is True and fr["source"] == "agent_self_vision"
+    assert "芝麻酱万岁" in fr["ocr_hint"] and "200个舰长" in fr["ocr_hint"] and Path(fr["remote_image"]).is_file()
 
 
 def test_real_obs_chat_styles_stacked_bubble_and_timestamp_headers_and_static_noise(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -261,3 +252,31 @@ def test_mixed_time_headers_do_not_consume_the_next_sender(monkeypatch):
     assert ("久笙Sava", "大大方方虚度") in pairs
     assert ("竹风菌", "风油精兑水喝") in pairs
     assert all("23:40" not in body for _, body in pairs)
+
+
+
+def test_split_same_row_clock_boxes_merge_with_sender_and_drop_sticker_only_headers(monkeypatch):
+    survey = _load_remote("survey_screen_ocr", monkeypatch)
+    zones = {"chat_roi": [0.69, 0.148, 0.895, 0.851], "sc_roi": [0.69, 0.10, 0.80, 0.147], "chat_style": "header_time_body"}
+    # Exact geometry from real sumire_1209 stream: SC box above chat_roi, OCR-garbled top sender, and detached 13:05 boxes!
+    boxes = [
+        {"box": [0.708, 0.109, 0.757, 0.140], "score": 0.95, "text": "CN¥50"},
+        {"box": [0.731, 0.144, 0.833, 0.164], "score": 0.86, "text": "灼眼的奥拉克尔13405"},
+        {"box": [0.728, 0.169, 0.802, 0.196], "score": 1.00, "text": "速度昏睡欧卡"},
+        {"box": [0.730, 0.311, 0.789, 0.336], "score": 1.00, "text": "我会骗你吗"},
+        {"box": [0.797, 0.311, 0.826, 0.335], "score": 1.00, "text": "13:05"},
+        {"box": [0.728, 0.339, 0.769, 0.370], "score": 1.00, "text": "聊会儿"},
+        # Emoji-sticker message: sender + detached 13:05 with NO text bubble below -> must NOT emit sender name as chat text!
+        {"box": [0.730, 0.396, 0.804, 0.420], "score": 0.98, "text": "终究不似少年游"},
+        {"box": [0.805, 0.397, 0.834, 0.419], "score": 1.00, "text": "13:05"},
+        {"box": [0.730, 0.445, 0.834, 0.468], "score": 0.88, "text": "终究个似少年游13805"},
+        {"box": [0.730, 0.509, 0.777, 0.534], "score": 0.98, "text": "久笙Sava"},
+        {"box": [0.780, 0.509, 0.809, 0.532], "score": 1.00, "text": "13:05"},
+        {"box": [0.729, 0.539, 0.803, 0.567], "score": 1.00, "text": "大大方方虚度"},
+    ]
+    rows = survey.extract_lines_from_frames([{"t": 1.7, "boxes": boxes}], zones)
+    pairs = [(r.get("sender"), r["text"]) for r in rows]
+    assert ("灼眼的奥拉克尔", "速度昏睡欧卡") in pairs
+    assert ("我会骗你吗", "聊会儿") in pairs
+    assert ("久笙Sava", "大大方方虚度") in pairs
+    assert not any("终究不似少年游" in body or "奥拉克尔" in body for _, body in pairs), pairs

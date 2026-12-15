@@ -34,7 +34,11 @@ import ocr_frames
 import pick_frame
 
 SC_HEADER_RE = re.compile(r"(?:CN¥|RMB|￥|¥)\s*\d+(?:\.\d+)?", re.I)
-HEADER_TIME_RE = re.compile(r"^(.{1,20}?)\s+(\d{1,2}[:：.]\d{2}(?:[:：.]\d{2})?)$")
+CLOCK_BOX_RE = re.compile(r"^\d{1,2}[:：.]\d{2}(?:[:：.]\d{2})?$")
+HEADER_TIME_RE = re.compile(
+    r"^(.{1,20}?)(?:\s+\d{1,2}[:：.]\d{2}(?:[:：.]\d{2})?|\s*(?<!\d)[0-2]?\d[:：][0-5]\d(?::[0-5]\d)?)$"
+    r"|^(.{2,20}?[^\d\s])\s*(?:[01]\d|2[0-3])[1478][0-5]\d$"
+)
 TRAILING_TIME_RE = re.compile(r"\s+\d{1,2}[:：]\d{2}(?:[:：]\d{2})?$")
 COLON_RE = re.compile(r"^([^:：]{1,16})[:：]\s*(.+)$")
 BADGE_ONLY_RE = re.compile(r"^[\[\]【】()（）0-9Lv.+\-\s]+$", re.I)
@@ -100,6 +104,40 @@ def _is_noise_token(text: str) -> bool:
     if DATE_CLOCK_RE.fullmatch(s) or STATIC_BANNER_PREFIX_RE.match(s):
         return True
     return False
+
+
+def _merge_row_timestamps(raw_boxes: list[dict], *, min_score: float = 0.45) -> list[dict]:
+    """Join a sender box and a detached `HH:MM` clock box sitting on the same horizontal row before noise filtering."""
+    items = [dict(b) for b in raw_boxes if b.get("score", 0.0) >= min_score and (b.get("text") or "").strip()]
+    items.sort(key=lambda b: (round(b["box"][1], 3), round(b["box"][0], 3)))
+    used: set[int] = set()
+    merged: list[dict] = []
+    for i, a in enumerate(items):
+        if i in used:
+            continue
+        atxt = a["text"].strip()
+        if not CLOCK_BOX_RE.fullmatch(atxt):
+            ax0, ay0, ax1, ay1 = a["box"]
+            ah = max(1e-4, ay1 - ay0)
+            for j in range(i + 1, len(items)):
+                if j in used:
+                    continue
+                b = items[j]
+                bx0, by0, bx1, by1 = b["box"]
+                if by0 - ay1 > 0.02:
+                    break
+                btxt = b["text"].strip()
+                if not CLOCK_BOX_RE.fullmatch(btxt):
+                    continue
+                bh = max(1e-4, by1 - by0)
+                v_ov = min(ay1, by1) - max(ay0, by0)
+                if v_ov >= 0.45 * min(ah, bh) and -0.015 <= bx0 - ax1 <= 0.085:
+                    a = {"box": [ax0, min(ay0, by0), bx1, max(ay1, by1)],
+                         "text": f"{atxt} {btxt}", "score": min(a["score"], b["score"])}
+                    used.add(j)
+                    break
+        merged.append(a)
+    return merged
 
 
 def build_contact_sheet(frame_paths: list[str], out_path: Path) -> str:
@@ -240,9 +278,7 @@ def survey_zones(frames_out: list[dict], *, known_chat: list[dict] | None = None
     xml_matched_boxes: list[list[float]] = []
     for row in frames_out:
         t = float(row["t"])
-        for b in row.get("boxes", []):
-            if b.get("score", 0.0) < 0.45 or not b.get("text", "").strip():
-                continue
+        for b in _merge_row_timestamps(row.get("boxes", []), min_score=0.45):
             txt = b["text"].strip()
             if _is_noise_token(txt):
                 static_ignores.append(_clamp_roi(*b["box"], pad_x=0.006, pad_y=0.006))
@@ -417,9 +453,9 @@ def extract_lines_from_frames(frames_out: list[dict], zones: dict) -> list[dict]
     for row in sorted(frames_out, key=lambda r: float(r["t"])):
         t = float(row["t"])
         boxes = []
-        for b in row.get("boxes", []):
+        for b in _merge_row_timestamps(row.get("boxes", []), min_score=0.55):
             txt = (b.get("text") or "").strip()
-            if b.get("score", 0.0) < 0.55 or not txt or _is_noise_token(txt) or _in_any(b["box"], ignore_rois):
+            if not txt or _is_noise_token(txt) or _in_any(b["box"], ignore_rois):
                 continue
             cell = (round(b["box"][0] * 20), round(b["box"][1] * 20), ocr_frames.normalized(txt))
             if cell in frozen_cells:
@@ -437,25 +473,31 @@ def extract_lines_from_frames(frames_out: list[dict], zones: dict) -> list[dict]
             if sc_roi and _inside(b["box"], sc_roi) and SC_HEADER_RE.search(txt):
                 header_clean = TRAILING_TIME_RE.sub("", SC_HEADER_RE.sub("", txt)).strip(" :：-·|")
                 body_parts, j = [], i + 1
-                while j < len(boxes) and _inside(boxes[j]["box"], sc_roi) and not SC_HEADER_RE.search(boxes[j]["text"]):
+                sc_above_chat = bool(chat_roi and sc_roi[3] <= chat_roi[1] + 0.02)
+                while (j < len(boxes) and _inside(boxes[j]["box"], sc_roi, tol=0.005)
+                       and not (sc_above_chat and boxes[j]["box"][1] >= chat_roi[1] - 0.006)
+                       and not SC_HEADER_RE.search(boxes[j]["text"])):
                     if boxes[j]["box"][1] - boxes[j - 1]["box"][3] > 0.08:
                         break
                     body_parts.append(boxes[j]["text"].strip())
                     j += 1
                 if body_parts:
                     observations.append({"t_s": t, "type": "sc", "sender": header_clean[:24], "text": " ".join(body_parts), "score": b["score"]})
-                    prev_bottom = boxes[j - 1]["box"][3]
+                    if chat_roi and _inside(boxes[j - 1]["box"], chat_roi):
+                        prev_bottom = boxes[j - 1]["box"][3]
                     i = j
                     continue
 
             if not ((chat_roi and _inside(b["box"], chat_roi)) or (sc_roi and _inside(b["box"], sc_roi))):
-                prev_bottom = b["box"][3]
+                i += 1
+                continue
+            if not (chat_roi and _inside(b["box"], chat_roi)):
                 i += 1
                 continue
 
             ht = HEADER_TIME_RE.match(" ".join(txt.split()))
             if ht:
-                sender = ht.group(1).strip(" :：+·")
+                sender = (ht.group(1) or ht.group(2) or "").strip(" :：+·")
                 known_senders.add(ocr_frames.normalized(sender))
                 if i + 1 < len(boxes) and 0 <= boxes[i + 1]["box"][1] - b["box"][3] <= 0.055 and not HEADER_TIME_RE.match(boxes[i + 1]["text"].strip()):
                     body = boxes[i + 1]["text"].strip()
