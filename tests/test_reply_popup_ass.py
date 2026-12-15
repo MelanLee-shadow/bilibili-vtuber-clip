@@ -1,0 +1,70 @@
+"""The visual layer fits the surveyed box and leaves the caption track intact."""
+
+import re
+from pathlib import Path
+
+import pytest
+
+from src.autoslice.reply_popup_ass import append_popups
+from src.autoslice.subtitle_visual_ass import build_visual_ass
+
+FONT = Path(__file__).resolve().parents[1] / "assets/manual_lane/fonts/ResourceHanRoundedCN-Heavy.ttf"
+_CARD = dict(
+    start_ms=600,
+    end_ms=4020,
+    text="续约了，这里是考点。",
+    type="sc",
+    side="left",
+    box=[0.02, 0.20, 0.37, 0.61],
+    emphasis="考点",
+)
+
+
+def _subtitle(guest=False):
+    from src.autoslice.subtitle_rendering import AssLaneStyle, BurnedAssCue, render_burned_ass
+
+    style = "Resource Han Rounded CN Heavy,84,&H00FFFFFF,&H000000FF,&H00BA520F,&H70000000,0,0,0,0,100,100,0,0,1,6,2,2,60,60,40,1"
+    cues = [
+        BurnedAssCue(600, 2300, "续约了，这里是考点。", speaker="主播"),
+        BurnedAssCue(2300, 3670, "哦，这是考点。", speaker="嘉宾" if guest else "主播"),
+    ]
+    ass = render_burned_ass(
+        cues, host_speaker="主播", lane=AssLaneStyle(styles=(("Default", style), ("LDS", style), ("GUEST", style)))
+    )
+    return build_visual_ass(ass, host_name="主播", font_path=FONT) if guest else ass
+
+
+@pytest.mark.parametrize("guest", [True, False])
+@pytest.mark.parametrize("left", [0.02, 0.32, 0.63])
+def test_preserves_dialogue_and_places_entire_motion_inside_chosen_area(guest, left):
+    base = _subtitle(guest)
+    card = dict(
+        _CARD,
+        side="right" if left > 0.5 else "left",
+        box=[left, 0.05, left + 0.35, 0.55],
+        type="sc" if guest else "danmaku",
+    )
+    out = append_popups(base, [card], FONT)
+    assert all(line in out for line in base.splitlines() if line.startswith("Dialogue:"))
+    layers = [line.split(",", 9)[-1] for line in out.splitlines() if ",ReplyPopup," in line]
+    assert len(layers) == 6
+    assert all(r"\fad(140,190)" in line for line in layers)
+    texts = [re.sub(r"\{[^}]*\}", "", line) for line in layers if r"\p1" not in line]
+    assert texts[0] == ("醒目留言" if guest else "弹幕")
+    assert "".join(texts[1:]) == card["text"]
+    for shape in layers[:3]:
+        coords = list(map(int, re.findall(r"\d+", shape.split("}", 1)[-1])))
+        motion = re.search(r"\\move\((\d+),(\d+),(\d+),(\d+),", shape)
+        x0, y0, x1, y1 = map(int, motion.groups())
+        assert left * 1920 <= min(x0, x1)
+        assert max(x0, x1) + max(coords[::2]) <= (left + 0.35) * 1920
+        assert 0.05 * 1080 <= y0 == y1
+        assert y0 + max(coords[1::2]) <= 0.55 * 1080
+    assert append_popups(out, [card], FONT) == out
+
+
+def test_never_truncate_inject_or_force_a_card_into_a_small_gap():
+    base = _subtitle()
+    for text in ["说不完的长句" * 80, r"{\pos(0,0)}", "多行\nDialogue: 0,伪造", "@观众"]:
+        assert append_popups(base, [dict(_CARD, text=text)], FONT) == base
+    assert append_popups(base, [dict(_CARD, box=[0.2, 0.32, 0.31, 0.37])], FONT) == base

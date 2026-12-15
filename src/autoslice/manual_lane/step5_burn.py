@@ -23,6 +23,7 @@ from . import (
     gates,
     normalize,
     publication_id,
+    reply_cards,
     speaker_v8,
     spoken_time,
 )
@@ -291,14 +292,20 @@ def step5_burn(ctx: Ctx) -> StepOutcome:
     burned = _burned_lines(ctx, rule=rule)
     from .subtitle_track import parse_blocks
 
+    cues = parse_blocks(burned.read_text(encoding="utf-8"))
     try:        # what is about to be burnt into the picture holds no listening mark or internal note, whichever door the text came in by
-        assert_subtitle_cues(c["text"] for c in parse_blocks(burned.read_text(encoding="utf-8")))
+        assert_subtitle_cues(c["text"] for c in cues)
     except ContractRejection as exc:
         return _fail(exc.reason_code, exc.detail)
     snapshot = ({"version": 1, "inputs": _subtitle_inputs(ctx, burned), "rule": rule}
                 if rule.get("watch_projection") else None)
     ctx.adapters.remote.put(burned, f"{rd}/burn/speaker.srt")
     persons, colour_line = _person_styles(ctx, burned)
+    cards = reply_cards.plan(ctx.clip_dir, cues)
+    if cards:
+        metadata = json.loads(persons.read_text(encoding="utf-8")) if persons else {}
+        persons = _local(ctx, "burn/speaker.persons.json")
+        _write_atomic(persons, json.dumps(dict(metadata, reply_cards=cards), ensure_ascii=False, indent=1))
     if persons is not None:
         ctx.adapters.remote.put(persons, f"{rd}/burn/speaker.persons.json")
     ctx.adapters.remote.put(REMOTE_TOOLS / "render_ass.py", f"{rd}/tools/render_ass.py")
@@ -367,6 +374,9 @@ def step5_burn(ctx: Ctx) -> StepOutcome:
         process.append("字幕局部重烧：ASS 台词与上一轮一致（0 帧重编），直接复用已烧录主片")
     if colour_line:
         process.append(colour_line)
+    if cards:
+        products["visual_plan"] = str(ctx.clip_dir / "burn/speaker.persons.json")
+        process.append(f"匿名弹幕候选 {len(cards)} 条，保留完整口播字幕。")
     return StepOutcome(True, products=products,
                        note=f"intro={verdict.evidence.get('intro_id')} offset={verdict.evidence.get('intro_offset_ms')}ms "
                             f"{rd}/burn/final.mp4",

@@ -5,7 +5,7 @@ burn/speaker.persons.json): {"styles": {style name: ASS style value}, "cues": [p
 null], optional "names": {style name: pill label}, optional "host_name": host pill label}, the guests told apart in
 their own colours (manual_lane.person_colours).  For multi-speaker clips (>=2 speaker styles or any guest line), a sibling
 `<ASS>.burn.ass` is emitted with 1v2 rounded speaker pill badges and a uniform push-up secondary track while keeping
-`<ASS>` canonical and pure.
+`<ASS>` canonical and pure. Anonymous reply cards live only in that same visual copy, including on solo clips.
 
 Then every character the ASS shows must have a glyph in a font the burn can use: a character no font draws is burned
 as an empty box (2026-11-15: 「南町的🔑」 read from a danmaku came out 「南町的□」).  libass falls back to a character's
@@ -108,7 +108,16 @@ if __name__ == "__main__":
     )
     print("ass written", sys.argv[2], f"visual={burn_ass.name}" if burn_ass else "visual=solo")
     shown = (burn_ass or ass_path).read_text(encoding="utf-8")
-    lost = missing(shown, drawable(fontsdir, shown))
+    coverage = drawable(fontsdir, shown)
+    lost = missing(shown, coverage)
     if lost:
         print("GLYPH_MISSING " + " ".join(f"{ch}(U+{ord(ch):04X})" for ch in lost))
         sys.exit(3)
+    if persons.get("reply_cards"):
+        from src.autoslice.reply_popup_ass import append_popups
+
+        cards = [card for card in persons["reply_cards"]
+                 if not missing("Dialogue: 0,,,,,,,,," + card["text"], coverage)]
+        visual = append_popups(shown, cards, font_path=_resolve_measure_font(fontsdir))
+        if visual != shown and not missing(visual, coverage):
+            ass_path.with_suffix(".burn.ass").write_text(visual, encoding="utf-8")

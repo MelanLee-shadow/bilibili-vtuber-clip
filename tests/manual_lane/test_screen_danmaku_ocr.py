@@ -88,6 +88,26 @@ def test_danmaku_timeline_falls_back_to_screen_ocr_when_xml_missing(tmp_path: Pa
     assert (ctx.clip_dir / "subs/screen_layout.json").is_file()
 
 
+def test_header_only_replay_xml_reads_screen_but_never_replaces_native_chat(tmp_path):
+    screen = [{"t_s": 3.5, "clock": "screen", "text": "再来一次"}]
+
+    def on_script(name, _body, rem):
+        rem.files["/r/clip/screen_ocr/layout.json"] = b'{"available": true,"zones": {}}'
+        rem.files["/r/clip/screen_ocr/lines.json"] = json.dumps(screen).encode()
+        return RemoteResult(0, "", "")
+
+    for body, script in [(b"", "s3-screen-danmaku"), (b'<d p="11,1,25,0,0,0,0,0">ok</d>', "s3-screen-layout")]:
+        xml = b"<i><chatid>12345</chatid>" + body + b"</i>"
+        remote = FakeRemote(on_script=on_script)
+        ctx = make_ctx(tmp_path / script, remote=remote, cpa=None, danmaku_xml=xml)
+        (ctx.clip_dir / "cut").mkdir(parents=True)
+        (ctx.clip_dir / "cut/cut.mp4").touch()
+        rows, _ = step3_evidence.danmaku_timeline(ctx, 60.)
+        assert rows == ([{"t_s": 1., "text": "ok"}] if body else screen)
+        assert [name for name, _ in remote.scripts] == [script]
+        assert (ctx.clip_dir / "danmaku/recording.xml").read_bytes() == xml
+
+
 def test_screen_clock_window_matches_simultaneous_readout_and_protects_from_name_consistency(tmp_path: Path):
     sender_row = {"t_s": 41.5, "text": "那么枝堇今天有什么目标呢"}
     screen_row = {"t_s": 41.5, "end_t_s": 47.0, "text": "那么枝堇今天有什么目标呢", "clock": "screen", "source": "screen_ocr"}
@@ -215,10 +235,13 @@ def test_one_call_vision_layout_survey_and_layout_only_mode_with_known_xml(tmp_p
     vision_calls = []
 
     def fake_ask(_base, _key, sheet_b64, _prompt, *, max_tokens, kind, t):
+        assert "person_rois" in _prompt and "popup_rois" in _prompt
         vision_calls.append((kind, len(sheet_b64)))
         survey.pick_frame.CALLS.append({"kind": kind, "t": t, "model": "gpt-6.2-sol", "rc": 0})
         return json.dumps({
             "chat_roi": [0.66, 0.08, 0.99, 0.88],
+            "person_rois": [[0.04, 0.03, 0.62, 0.97]],
+            "popup_rois": [[0.66, 0.12, 0.97, 0.56]],
             "chat_style": "stacked_bubble",
             "chat_has_timestamp": False,
             "sc_roi": None,
@@ -238,6 +261,8 @@ def test_one_call_vision_layout_survey_and_layout_only_mode_with_known_xml(tmp_p
     doc = json.loads(lf.read_text(encoding="utf-8"))
     assert doc["layout_only"] is True and doc["zones"]["layout_source"] == "vision"
     assert doc["zones"]["bgm_widget"]["song_title"] == "还是会寂寞"
+    from src.autoslice.manual_lane.reply_layout import position
+    assert position(doc["zones"])["side"] == "right"
     assert json.loads(lnf.read_text(encoding="utf-8")) == []
 
 

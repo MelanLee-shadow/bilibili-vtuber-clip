@@ -1,0 +1,119 @@
+"""B-style viewer quotes in the same 1920×1080 ASS as the final spoken subtitles."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+import re
+
+from .subtitle_visual_ass import PLAY_RES_X, PLAY_RES_Y, _format_ass_time_ms, _measure_line_px
+
+_STYLE = (
+    "Style: ReplyPopup,Resource Han Rounded CN Heavy,75,&H00FFFFFF,&H000000FF,&H00AF7F9E,"
+    "&H60000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n"
+)
+# Label, background, border, star, heading in ASS BGR.
+_THEMES = {
+    "sc": ("醒目留言", "42223A", "F8DAF6", "8CDEFF", "B4E8FF"),
+    "danmaku": ("弹幕", "462A20", "FAE6D8", "FFD89C", "FFE8C8"),
+}
+_STAR = "m 20 0 b 24 14 29 18 39 21 b 27 24 24 27 20 42 b 15 27 12 24 0 21 b 12 18 15 14 20 0"
+# Font size, first line y, line height, bottom padding. Try prototype size first.
+_TIERS = ((85, 98, 100, 44), (74, 96, 86, 38), (64, 94, 74, 34), (54, 92, 61, 28))
+_PAD, _TAIL, _SLIDE = 44, 30, 18
+
+
+def _wrap(text, size, width, font):
+    """Prefer phrase boundaries. Do not split a Latin name or start a line on punctuation."""
+    lines = []
+    while text:
+        if _measure_line_px(text, size, font) <= width:
+            return [*lines, text]
+        cuts = []
+        for i in range(1, len(text)):
+            if _measure_line_px(text[:i], size, font) > width:
+                break
+            if text[i] in "，。！？、；：,.!?;:…~〜）)]】』」”’》〉" or text[i - 1] in "（([【『「“‘《〈":
+                continue
+            if re.fullmatch("[a-zA-Z0-9]{2}", text[i - 1 : i + 1]):
+                continue
+            cuts.append(i)
+        if not cuts or len(lines) >= 4:
+            return []
+        stop = next((i for i in reversed(cuts) if text[i - 1] in "。！？…；;!?，、,:： "), cuts[-1])
+        lines.append(text[:stop])
+        text = text[stop:]
+    return lines
+
+
+def _bubble(w, h, left):
+    """Rounded outline with the tail pointing into the scene."""
+    x = 0 if left else _TAIL
+    r, c, y = 39, 17, round(h * 0.47)
+    end = x + w
+    right_edge = f"{end} {y} {end + _TAIL} {y + 25} {end} {y + 40} " if left else ""
+    left_edge = "" if left else f"{x} {y + 40} 0 {y + 25} {x} {y} "
+    return (
+        f"m {x + r} 0 l {end - r} 0 b {end - c} 0 {end} {c} {end} {r} "
+        f"l {right_edge}{end} {h - r} b {end} {h - c} {end - c} {h} {end - r} {h} "
+        f"l {x + r} {h} b {x + c} {h} {x} {h - c} {x} {h - r} "
+        f"l {left_edge}{x} {r} b {x} {c} {x + c} 0 {x + r} 0"
+    )
+
+
+def _events(card, font, ceiling):
+    text, box = card["text"], card["box"]
+    if not text.strip() or not text.isprintable() or any(c in text for c in r"{}\@＠"):
+        return []
+    label, fill, border, star, heading = _THEMES[card["type"]]
+    left = card["side"] == "left"
+    # Leave enough space inside the surveyed rectangle for the entire motion, shadow and tail.
+    x0, y0, x1, y1 = [round(v * n) for v, n in zip(box, [PLAY_RES_X, PLAY_RES_Y] * 2, strict=True)]
+    y1 = min(y1, ceiling)
+    width = x1 - x0 - _TAIL - _SLIDE - 34
+    header = 103 + _measure_line_px(label, 50, font) + _PAD
+    if width < max(330, header):
+        return []
+    for size, top, step, pad in _TIERS:
+        lines = _wrap(text, size, width - 2 * _PAD, font)
+        h = top + (len(lines) - 1) * step + size + pad
+        if lines and h + 44 <= y1 - y0:
+            break
+    else:
+        return []
+    w = math.ceil(max(330, header, max(_measure_line_px(s, size, font) for s in lines) + 2 * _PAD))
+    x = x0 + 17 + _SLIDE if left else x1 - 17 - _SLIDE - w
+    y = (y0 + y1 - h - 10) // 2
+    shape_x = x if left else x - _TAIL
+    path = _bubble(w, h, left)
+    start, end = (_format_ass_time_ms(card[k]) for k in ("start_ms", "end_ms"))
+    events = []
+
+    def add(layer, px, py, tags, body):
+        orig = px - _SLIDE if left else px + _SLIDE
+        motion = rf"\move({orig},{py},{px},{py},0,160)\fad(140,190)"
+        events.append(f"Dialogue: {layer},{start},{end},ReplyPopup,,0,0,0,,{{{motion}{tags}}}{body}")
+
+    add(0, shape_x, y + 10, r"\p1\1c&H34182B&\1a&H86&\blur13.5", path)
+    add(1, shape_x, y, rf"\p1\1c&H{fill}&\bord4.5\3c&H{border}&", path)
+    add(2, x + 46, y + 38, rf"\p1\1c&H{star}&", _STAR)
+    add(3, x + 103, y + 30, rf"\fs50\1c&H{heading}&", label)
+    emphasis = card.get("emphasis")
+    for i, line in enumerate(lines):
+        if emphasis and emphasis in line:
+            line = line.replace(emphasis, r"{\1c&H99E2FF&}" + emphasis + r"{\1c&HFFFFFF&}", 1)
+        add(3, x + _PAD, y + top + i * step, rf"\fs{size}", line)
+    return events
+
+
+def append_popups(ass_text: str, cards: list[dict], font_path: Path | None = None) -> str:
+    """Append the lane's non-overlapping, verified quotes, retaining every existing event."""
+    before, marker, after = ass_text.partition("[Events]")
+    if not marker or "Style: ReplyPopup," in before:
+        return ass_text
+    # Reserve two full double-line tracks for rapid guest/host switches.
+    limit = round(PLAY_RES_Y * (0.54 if "Style: SubBody," in before else 0.61))
+    events = [event for card in cards for event in _events(card, font_path, limit)]
+    if not events:
+        return ass_text
+    return before + _STYLE + marker + after.rstrip("\n") + "\n" + "\n".join(events) + "\n"

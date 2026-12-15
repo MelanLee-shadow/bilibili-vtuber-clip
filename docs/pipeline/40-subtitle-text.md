@@ -72,6 +72,10 @@ speaker.srt 只分主播/连线），导入后第 4 步按它认嘉宾（[60](60
 
 现行 `manual_lane` 第 5 步（2026-12-13 起，`step5_burn.py`、`subtitle_visual_ass.py`）全频道统一采用随仓开源圆体 **`Resource Han Rounded CN Heavy` 84pt**（白字彩色描边，`Outline=6`）：纯单人片用主播代表色烧单轨 `burn/final.ass`（单色是呈现策略，不等于声纹已证实每声均为主播，不能据此虚构归属）；多人/有嘉宾片按 `speaker/persons.json` + `person_colours.v1.json` / `person_colour_auto.py` 给已定名嘉宾染各自代表色（未定名用通用嘉宾色），并生成带纯 ASS 矢量圆角名牌与上推副轨的 `burn/final.burn.ass`。旧 `speaker_mode=uniform_host`（`Sapphire72`）仅保留作第一代历史包审计兼容（见 [`../history/gen1-legacy-contracts.md`](../history/gen1-legacy-contracts.md)）。打包按 [80](80-package-delivery.md) 核对真实 ASS 事件与最终视频，不能靠篡改记录字段掩盖多色烧录。
 
+**回应弹幕放大框（版本 B）**　字幕代理只标记来源，口播照常完整写。念读或直接回应时，只有亲自查过弹幕、能确认唯一原文，才在最终裁决行加 `reply_to`（原记录的 `t_s` 和 `text`）。第 5 步复核定稿口播、时钟和原记录，完整照念且唯一匹配的长句也可自动配对。仅显示匿名正文，普通弹幕与醒目留言分开标明。
+
+回放没有 XML 或整场 XML 只有文件头、没有任何原生记录时，从画面识别弹幕并用画面时钟。已有原生记录时只做画面分区，保留原生弹幕。沿用四帧分区给出的人物范围和共同空位，优先靠近聊天区，避开人物、播放器、挂件和底部口播字幕。找不到安全位置、文字放不下或来源有歧义就不加框。放大框短暂淡入淡出，与口播在同一次烧录中合成到画面，只有视觉副本 `burn/final.burn.ass` 带框，SRT 与 `burn/final.ass` 保留原口播。
+
 ## 普通谈话的音频分工
 
 BCUT 始终保留为免费草稿与对照基线；MOSS/MAI/Gemini 是可叠加的音频证据能力，不能把

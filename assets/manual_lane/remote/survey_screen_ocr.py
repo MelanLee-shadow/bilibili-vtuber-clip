@@ -58,6 +58,10 @@ LAYOUT_SURVEY_PROMPT = (
     "不存在的区域填 null。只输出一个 JSON 对象，格式如下：\n"
     "{\n"
     '  "chat_roi": [x0,y0,x1,y1] 或 null（观众实时滚动弹幕聊天栏，不含顶栏日期或静态舰礼公告）,\n'
+    '  "person_rois": [[x0,y0,x1,y1], ...]（主播、嘉宾和立绘在四帧中占据的范围，含移动范围）,\n'
+    '  "popup_rois": [[x0,y0,x1,y1], ...]（四帧均可放大留言的完整空位，可覆盖普通聊天栏或空白背景，'
+    '优先靠近聊天，位置不限；避开所有人物、视频内容、重要文字和底部字幕。每块尽量宽于画面三分之一、高于三分之一，'
+    '坐标与其他分区相同。没有安全空位或布局变化无法判定时给空数组）,\n'
     '  "chat_style": "inline_colon"（同行 昵称：正文）| "stacked_bubble"（上一行小字昵称、下一行气泡正文，无冒号）'
     ' | "header_time_body"（上一行 昵称 HH:MM 时间、下一行正文）| "plain_lines"（纯弹幕无昵称）| "none",\n'
     '  "chat_has_timestamp": true 或 false（弹幕行是否带 HH:MM 时间戳）,\n'
@@ -177,6 +181,8 @@ def parse_vision_layout(raw_text: str) -> dict | None:
     lyrics_roi = _rect(bgm_raw.get("lyrics_roi")) if bgm_raw.get("present") is True else None
     return {
         "chat_roi": _rect(doc.get("chat_roi")),
+        "person_rois": doc.get("person_rois"),
+        "popup_rois": doc.get("popup_rois"),
         "chat_style": style,
         "chat_has_timestamp": bool(doc.get("chat_has_timestamp")),
         "sc_roi": _rect(doc.get("sc_roi")),

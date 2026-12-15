@@ -8,7 +8,7 @@ import time
 
 from . import (agent_frame, doubt_policy, evidence_attach, listen_obs, mishearing, name_consistency, name_match, normalize, parallel,
                answer_context, playbook_evidence as pe, playbook_listen, playbook_turns, playbook_vote, prelisten_dispatch, references, step3_materials,
-               step3_read_time, step3_refused, step3_text_classes, work_context, work_lookup)
+               reply_cards, step3_read_time, step3_refused, step3_text_classes, work_context, work_lookup)
 from .lane_rules import rules
 from .listen_obs import clip_lock as _clip_lock
 from .playbook_notes import READ_TIME_NOTE, SEGMENTS_NOTE, SELF_CHECK_INSTRUCTION, UNFIT_NOTE, UNSUBTITLED_NOTE
@@ -719,7 +719,7 @@ class _Agent:
             if problem:
                 return self.refuse(problem, 'requested evidence failed or the per-clip guard was reached')
 
-    def finish(self, answers):
+    def finish(self, answers, *, drafts=()):
         from .package_guards import record_decided
         answers, nc_note = name_consistency.settle_playbook_rows(self, answers)
         record_decided(self.ctx.clip_dir, self.unsubtitled(answers), self.trace.get('not_subtitled') or [])
@@ -738,7 +738,7 @@ class _Agent:
         lone_and_holds(self.ctx, norm, final, process)
         return gated_outcome(self.ctx, final, self.calls, process,
                              products={'doubts': str(dp), 'final_srt': str(fp), 'agent_trace': str(self.path)},
-                             extra_products={}, note='CPA 自选证据、自查后逐句裁决')
+                             extra_products=reply_cards.save_agreed(self, answers, drafts), note='CPA 自选证据、自查后逐句裁决')
 
 
 def samples() -> int:
@@ -800,7 +800,7 @@ def run(ctx, *, bcut, jianying, clip, cut_len):
     record['lead'] = lead.tag
     _save(ctx, 'subs/agent-vote.json', record)
     lead.calls = [call for agent in agents for call in agent.calls]
-    outcome = lead.finish(rows)
+    outcome = lead.finish(rows, drafts=done)
     if outcome.ok:      # every run's trace is the step's product: `redo` removes them all, so no old run is taken up by new code
         outcome.products.update({f"agent_trace_{agent.tag or 'a'}": str(agent.path) for agent in agents if agent.path.exists()})
     outcome.process.append(f"字幕代理并行 {count} 遍（完成 {len(done)} 遍），逐字取多数：以第 {record['lead'] or 'a'} 遍为底，"

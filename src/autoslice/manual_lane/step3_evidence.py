@@ -415,9 +415,9 @@ def danmaku_timeline(ctx: Ctx, cut_len: float) -> tuple[list[evidence_attach.Dan
         t = event["t_s"] - start
         if "type" in event and t <= cut_len:
             rows.append({**event, "t_s": round(t, 2)})
-    _local(ctx, "danmaku/lines.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
     from . import screen_danmaku_ocr
-    screen_danmaku_ocr.ensure_screen_layout(ctx, cut_len, known_chat=rows)  # type: ignore[arg-type]
+    rows = screen_danmaku_ocr.surveyed_rows(ctx, cut_len, rows, empty_session=not session)
+    _local(ctx, "danmaku/lines.json").write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
     return rows, unknown
 
 

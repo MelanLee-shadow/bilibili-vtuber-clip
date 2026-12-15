@@ -339,6 +339,8 @@ def _build(task: Path, ctx: Ctx, mat: _Material, passed: list[trim.Span], adapte
                                  shift_s=offset)
     push = ctx.clip_dir / "trim" / "push"
     _write_push(push, mat, final, speaker, doubts)
+    from . import reply_cards
+    reply_cards.carry_trim(ctx.clip_dir, push, measured, offset)
     if rows := guest_identity.owner_rows(ctx):      # the owner's labels by name follow the cues Y keeps (guest_identity.owner_lines)
         named = [dict(c, owner=n) for c, n in zip(mat.speaker_cues, guest_identity.names_by_overlap(mat.speaker_cues, rows), strict=True)]
         kept = trim.shifted(trim.moved(named, passed, measured), offset, length)

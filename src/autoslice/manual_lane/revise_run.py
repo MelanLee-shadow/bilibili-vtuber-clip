@@ -145,7 +145,8 @@ def _import_subtitles(task: Path, state_x: ClipState, state: ClipState, cid: str
         (ydir / package_guards.DECIDED_FILE).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(xdir / package_guards.DECIDED_FILE, ydir / package_guards.DECIDED_FILE)
     speakers = () if fresh_speakers else ("speaker/speaker.srt",)
-    for rel in ("subs/final.srt", *speakers, "subs/doubts.json", writing_canon.FILE):
+    from . import reply_cards
+    for rel in ("subs/final.srt", *speakers, "subs/doubts.json", writing_canon.FILE, reply_cards.LINKS):
         if (xdir / rel).is_file():
             (push / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(xdir / rel, push / rel)

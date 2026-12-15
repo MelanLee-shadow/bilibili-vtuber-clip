@@ -3,7 +3,7 @@
 Runs for ALL clips (both with native `.xml` danmaku and without):
 - Clips WITH native `.xml`: `ensure_screen_layout` runs `survey_screen_ocr.py --layout-only --known-chat ...`
   once per clip to produce `subs/screen_layout.json`, never touching native `.xml` `danmaku/lines.json`.
-- Clips WITHOUT native `.xml`: `fallback_timeline` surveys the layout AND runs dense per-zone local RapidOCR
+- Clips WITHOUT native events (including a header-only replay XML): `fallback_timeline` surveys the layout AND runs dense per-zone local RapidOCR
   to populate `danmaku/lines.json` with `clock="screen", source="screen_ocr"` rows.
 """
 from __future__ import annotations
@@ -81,6 +81,18 @@ def _run_survey(
     return layout_doc, rows
 
 
+def _can_survey(ctx: Ctx) -> bool:
+    return isinstance(ctx.adapters.remote, (SshRemote, LocalRemote)) or (ctx.clip_dir / "cut/cut.mp4").is_file()
+
+
+def surveyed_rows(ctx, cut_len, rows, *, empty_session):
+    """A replay XML can contain just a room identifier. Survey once, retaining real native records."""
+    if empty_session and _can_survey(ctx):
+        return fallback_timeline(ctx, cut_len) or []
+    ensure_screen_layout(ctx, cut_len, known_chat=rows)
+    return rows
+
+
 def ensure_screen_layout(
     ctx: Ctx,
     cut_len: float,
@@ -95,7 +107,7 @@ def ensure_screen_layout(
                 return doc
         except (OSError, ValueError):
             pass
-    if not isinstance(ctx.adapters.remote, (SshRemote, LocalRemote)) and not (ctx.clip_dir / "cut/cut.mp4").is_file():
+    if not _can_survey(ctx):
         return None
     doc, _ = _run_survey(ctx, cut_len, layout_only=True, known_chat=known_chat)
     return doc

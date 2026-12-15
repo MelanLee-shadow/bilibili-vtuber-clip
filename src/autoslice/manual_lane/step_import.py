@@ -35,6 +35,7 @@ IMPORT_LISTEN_MARK = "IMPORT_LISTEN_MARK"     # a push carries a listening markï
 
 
 IMPORT_FILES = {"final.srt": "subs/final.srt", "speaker.srt": "speaker/speaker.srt", "review.tsv": "subs/review.tsv",
+                "reply_links.json": "subs/reply_links.json",
                 "doubts.json": "subs/doubts.json", "writing_canon.json": "subs/writing_canon.json",
                 "cut.srt": "subs/cut.srt",      # cut.srt: the sentences the owner marked åˆ  (cut-clock times); trim_run cuts them from the video
                 "baseline.srt": "subs/baseline.srt",    # baseline.srt: the subtitles as the owner saw them before he edited (owner_edits)
@@ -286,6 +287,10 @@ def _step3_import_verbatim(ctx: Ctx, rec: ImportRecord, cues: Sequence[TimedText
     doubts_path = _local(ctx, "subs/doubts.json")
     doubts_path.write_text(json.dumps(doubts, ensure_ascii=False, indent=2), encoding="utf-8")
     products = {"doubts": str(doubts_path), "final_srt": str(final_path)}
+    from . import reply_cards
+    markers = base / "reply_links.json"
+    links = json.loads(markers.read_text(encoding="utf-8")) if markers.is_file() and rec["source"] in ("trim", "revise") else []
+    products.update(reply_cards.write_links(ctx.clip_dir, links))
     sidecar = _local(ctx, "subs/import_speakers.json")
     sidecar.unlink(missing_ok=True)          # an import without speakers leaves none of an earlier import's for step 4
     if spk_file.exists():
@@ -315,6 +320,8 @@ def _step3_import(ctx: Ctx, rec: ImportRecord) -> StepOutcome:
     cues = st.parse_blocks((spk_file if spk_file.exists() else final_file).read_text(encoding="utf-8"))
     if rec.get("verbatim"):
         return _step3_import_verbatim(ctx, rec, cues)
+    from . import reply_cards
+    reply_cards.write_links(ctx.clip_dir, [])
     overlaps = sum(1 for a, b in pairwise(cues) if b["start_s"] < a["end_s"] - 1e-9)
     for c in cues:
         c["text"] = normalize.strip_laughter(st.plain_text(c["text"]))
