@@ -57,7 +57,16 @@ class Pacer:
     def _state(self, provider: str) -> Path:
         return self.state_dir / f"{provider}.json"
 
-    def call(self, provider: str, fn):
+    def rate_limit_wait_left(self, provider: str) -> float:
+        try:
+            doc = json.loads(self._state(provider).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return 0.0
+        if doc.get("last") != "RATE_LIMITED":
+            return 0.0
+        return max(0.0, float(doc.get("not_before", 0)) - self.clock())
+
+    def call(self, provider: str, fn, *, skip_rate_limit_wait: bool = False):
         """Run fn() as this provider's next call: wait for the provider's turn, call, record when the next may start.
         Returns (result, error); a rate-limited error pushes the next call COOLDOWN_S ahead.  While the provider is down
         no call is made and the error is ProviderDown (read after the lock: a clip that waited for it sees the answer that
@@ -78,6 +87,8 @@ class Pacer:
                                               f"{down_until - self.clock():.0f}s")
                 wait = not_before - self.clock()
                 if wait > 0:
+                    if skip_rate_limit_wait and doc.get("last") == "RATE_LIMITED":
+                        return None, RuntimeError(f"{provider} still throttled for {wait:.0f}s")
                     self.sleep(wait)
                 try:
                     result, error = fn(), None
@@ -129,6 +140,59 @@ def run_provider(provider: str, fn, pacer: Pacer, *, attempts: int, rate_limit_a
         pacer.sleep(10 * failures)
 
 
+def run_fallback_chain(chain: list[str], fn_for, pacer: Pacer, *, attempts: int, rate_limit_attempts: int, log=print):
+    """Try providers in `chain` in order for a single coarse-transcript slot (`chain[0]`).  Fails over immediately when a
+    provider is cooling down from a rate limit, hits a rate limit, is marked down, or errors; sleeps on a rate-limit
+    cooldown only when every remaining provider in `chain` is currently cooling down."""
+    rl_tries = {p: 0 for p in chain}
+    err_tries = {p: 0 for p in chain}
+    terminal: dict[str, str] = {}
+    while True:
+        active = [p for p in chain if p not in terminal]
+        if not active:
+            verdict = ("RATE_LIMITED" if "RATE_LIMITED" in terminal.values()
+                       else "FAILED" if "FAILED" in terminal.values() else "PROVIDER_DOWN")
+            return None, chain[0], verdict
+        waits = {p: pacer.rate_limit_wait_left(p) for p in active}
+        if all(w > 0 for w in waits.values()):
+            wait = min(waits.values())
+            log(f"{','.join(active)}: all cooling down, waiting {wait:.0f}s for earliest provider")
+            pacer.sleep(wait)
+        slept_for_error = False
+        for idx, provider in enumerate(chain):
+            if provider in terminal:
+                continue
+            others_ready = any(q != provider and q not in terminal and pacer.rate_limit_wait_left(q) <= 0 for q in chain)
+            if pacer.rate_limit_wait_left(provider) > 0 and others_ready:
+                log(f"{provider}: cooling down, falling back immediately")
+                continue
+            result, error = pacer.call(provider, fn_for(provider), skip_rate_limit_wait=others_ready)
+            if error is None:
+                log(f"{provider}: OK" + (f" (fallback for {chain[0]})" if idx else ""))
+                return result, provider, "OK"
+            if isinstance(error, ProviderDown):
+                log(f"{provider}: down, trying fallback: {error}")
+                terminal[provider] = "PROVIDER_DOWN"
+                continue
+            if rate_limited(error):
+                rl_tries[provider] += 1
+                log(f"{provider}: rate limited ({rl_tries[provider]}/{rate_limit_attempts}): {error}")
+                if rl_tries[provider] >= rate_limit_attempts:
+                    terminal[provider] = "RATE_LIMITED"
+                continue
+            err_tries[provider] += 1
+            log(f"{provider}: failed ({err_tries[provider]}/{attempts}): {type(error).__name__}: {error}")
+            if err_tries[provider] >= attempts:
+                terminal[provider] = "FAILED"
+            elif not others_ready:
+                pacer.sleep(10 * err_tries[provider])
+                slept_for_error = True
+        active_after = [p for p in chain if p not in terminal]
+        if active_after and not slept_for_error and all(pacer.rate_limit_wait_left(p) <= 0 for p in active_after):
+            step = max(1, min(err_tries[p] for p in active_after))
+            pacer.sleep(10 * step)
+
+
 def main(argv: list[str]) -> int:
     cut, asr_dir, state_dir = Path(argv[1]), Path(argv[2]), Path(argv[3])
     os.environ.setdefault("FREE_ASR_COOLDOWN_DIR", str(state_dir))
@@ -147,27 +211,42 @@ def main(argv: list[str]) -> int:
                   caller=str(asr_dir.resolve()))
     statuses: dict[str, str] = {}
 
-    def one(provider: str) -> None:
-        with open(asr_dir / f"{provider}.log", "w", encoding="utf-8") as logf:
+    def one(spec: str) -> None:
+        chain = [p.strip() for p in spec.split(",") if p.strip()]
+        slot = chain[0]
+        with open(asr_dir / f"{slot}.log", "w", encoding="utf-8") as logf:
             def log(line: str) -> None:
                 logf.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {line}\n")
                 logf.flush()
 
-            result, status = run_provider(provider, lambda: fac.transcribe(sound, provider), pacer,
-                                          attempts=attempts, rate_limit_attempts=rl_attempts, log=log)
+            if len(chain) == 1:
+                result, status = run_provider(slot, lambda: fac.transcribe(sound, slot), pacer,
+                                              attempts=attempts, rate_limit_attempts=rl_attempts, log=log)
+            else:
+                result, chosen, status = run_fallback_chain(
+                    chain,
+                    lambda p: (lambda: fac.transcribe(sound, p, budget_s=900.0)),
+                    pacer,
+                    attempts=attempts,
+                    rate_limit_attempts=rl_attempts,
+                    log=log,
+                )
+                if isinstance(result, dict) and chosen != slot:
+                    result.setdefault("fallback_from", slot)
         if result is not None:
-            (asr_dir / f"{provider}.json").write_text(json.dumps(result, ensure_ascii=False, indent=1),
-                                                      encoding="utf-8")
-            (asr_dir / f"{provider}.srt").write_text(fac.to_srt(result, 0), encoding="utf-8")
-        statuses[provider] = status
+            (asr_dir / f"{slot}.json").write_text(json.dumps(result, ensure_ascii=False, indent=1),
+                                                  encoding="utf-8")
+            (asr_dir / f"{slot}.srt").write_text(fac.to_srt(result, 0), encoding="utf-8")
+        statuses[slot] = status
 
     threads = [threading.Thread(target=one, args=(p,)) for p in providers]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
-    for p in providers:
-        print(f"FREE_ASR {p} {statuses.get(p, 'FAILED')}")
+    for spec in providers:
+        slot = spec.split(",", 1)[0].strip()
+        print(f"FREE_ASR {slot} {statuses.get(slot, 'FAILED')}")
     return 0
 
 

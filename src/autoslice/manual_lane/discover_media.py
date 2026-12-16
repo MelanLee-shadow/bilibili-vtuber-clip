@@ -493,7 +493,7 @@ def _fetch_subtitles(remote: Remote, segment: Segment, directory: Path) -> None:
     if made.rc != 0 or "AUDIO_" not in made.stdout:
         raise DiscoverError("AUDIO_FAILED", f"rc={made.rc} {made.stdout[-200:]} {made.stderr[-300:]}")
     remote.put(FREE_ASR_TOOL, f"{rd}/tools/free_asr_paced.py")
-    asr_body, timeout = free_asr_body(rd, media=f"{rd}/audio.mp3", providers=("bcut",))
+    asr_body, timeout = free_asr_body(rd, media=f"{rd}/audio.mp3", providers=("bcut,jianying",))
     done = f"{rd}/asr/asr.fp"      # the recognition of this very audio is kept: a fetch that failed after it is not paid twice
     body = (f'if [ "$(cat {done} 2>/dev/null)" = {fp} ] && [ -s {rd}/asr/bcut.srt ]; then echo ASR_OK; exit 0; fi\n'
             f"rm -rf {rd}/asr\n{asr_body}if [ -s {rd}/asr/bcut.srt ]; then printf %s {fp} > {done}; fi\n")

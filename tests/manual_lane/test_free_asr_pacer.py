@@ -250,3 +250,57 @@ def test_shared_assets_are_derived_from_work_root_not_a_dated_task_directory():
     pinned = lay.load_layout({"MANUAL_LANE_ROOM_ID": "1", "MANUAL_LANE_INTRO_DIR": "/i", "MANUAL_LANE_COVER_FONT": "/f.ttf"},
                              path=profile)
     assert (pinned.intro_dir, pinned.cover_font) == ("/i", "/f.ttf")
+
+
+def test_fallback_chain_switches_to_jianying_on_bcut_412_and_skips_cooling_primary(tmp_path):
+    clock = Clock()
+    bcut_call, bcut_starts = _provider(clock, [RuntimeError("HTTP 412 at rubick-interface/task/result")])
+    jy_doc = {"utterances": [{"start_time": 0, "end_time": 1200, "transcript": "剪映兜底成功"}], "provider": "jianying"}
+    jy_call, jy_starts = _provider(clock, [jy_doc, jy_doc])
+    calls = {"bcut": bcut_call, "jianying": jy_call}
+    pacer = _pacer(tmp_path, clock)
+    res1, chosen1, st1 = fap.run_fallback_chain(
+        ["bcut", "jianying"], lambda p: calls[p], pacer, attempts=4, rate_limit_attempts=3, log=lambda _l: None
+    )
+    assert (res1, chosen1, st1) == (jy_doc, "jianying", "OK")
+    assert len(bcut_starts) == 1 and len(jy_starts) == 1 and clock.sleeps == []
+    # Next segment while bcut is still in its 900s rate-limit window skips bcut immediately and paces jianying
+    res2, chosen2, st2 = fap.run_fallback_chain(
+        ["bcut", "jianying"], lambda p: calls[p], _pacer(tmp_path, clock), attempts=4, rate_limit_attempts=3,
+        log=lambda _l: None,
+    )
+    assert (res2, chosen2, st2) == (jy_doc, "jianying", "OK")
+    assert len(bcut_starts) == 1 and len(jy_starts) == 2
+    assert clock.sleeps == [60.0]
+
+
+def test_fallback_chain_waits_out_cooldown_when_both_providers_are_throttled(tmp_path):
+    clock = Clock()
+    bcut_call, bcut_starts = _provider(clock, [RuntimeError("HTTP 412"), RuntimeError("HTTP 412"), RuntimeError("HTTP 412")])
+    jy_call, jy_starts = _provider(clock, [RuntimeError("HTTP 429"), {"utterances": [], "provider": "jianying"}])
+    calls = {"bcut": bcut_call, "jianying": jy_call}
+    res, chosen, st = fap.run_fallback_chain(
+        ["bcut", "jianying"], lambda p: calls[p], _pacer(tmp_path, clock), attempts=4, rate_limit_attempts=3,
+        log=lambda _l: None,
+    )
+    assert st == "OK" and chosen == "jianying" and res is not None
+    assert len(bcut_starts) == 2 and len(jy_starts) == 2
+    assert any(s >= 800 for s in clock.sleeps)
+
+
+def test_discover_and_compilation_asr_bodies_use_bcut_jianying_fallback_chain():
+    body, _timeout = free_asr_body("/r/disc", media="/r/disc/audio.mp3", providers=("bcut,jianying",))
+    assert "bcut,jianying" in body
+    assert "test -s /r/disc/asr/bcut.srt; then echo ASR_OK;" in body
+    dm_src = (lay.REPO_ROOT / "src/autoslice/manual_lane/discover_media.py").read_text(encoding="utf-8")
+    comp_src = (lay.REPO_ROOT / "src/autoslice/manual_lane/compilation.py").read_text(encoding="utf-8")
+    assert 'providers=("bcut,jianying",)' in dm_src
+    assert 'providers=("bcut,jianying",)' in comp_src
+
+
+def test_capcut_span_clamping_respects_probed_media_ceiling():
+    from scripts import free_asr_client as fac
+
+    assert fac._clamp_span_ms(9500, 10200, 10000) == (9500, 10000)
+    assert fac._clamp_span_ms(10100, 10300, 10000) == (10000, 10000)
+    assert fac._clamp_span_ms(1000, 5000, None) == (1000, 5000)

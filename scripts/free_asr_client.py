@@ -315,6 +315,8 @@ def transcribe_bcut(sound: bytes, *, poll_interval: float = 3.0,
             if attempt == BCUT_TASK_TRIES:
                 raise
             wait = _note_throttled(str(e))
+            if _until.get() is not None:
+                raise AsrThrottled(f"bcut throttled after task failure (cooldown {wait:.0f}s noted): {e}") from e
             log(f"[bcut] {e}; submitting again in {wait:.0f}s ({attempt}/{BCUT_TASK_TRIES})")
             _pause(wait)
     raise AssertionError("unreachable")
@@ -486,26 +488,35 @@ def _capcut_call(url: str, *, make_headers: Callable[[], dict[str, str]], data: 
         return payload
 
 
+def _probe_media_duration_ms(sound: bytes) -> int | None:
+    if not (len(sound) >= 64 and (sound.startswith((b"ID3", b"RIFF", b"fLaC", b"OggS"))
+                                  or (sound[0] == 0xFF and (sound[1] & 0xE0) == 0xE0) or sound[4:8] == b"ftyp")):
+        return None
+    try:
+        proc = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                               "-of", "default=noprint_wrappers=1:nokey=1", "-"],
+                              input=sound, capture_output=True, timeout=15.0, check=False)
+        val = float(proc.stdout.decode("utf-8", errors="replace").strip())
+        return max(500, int(round(val * 1000.0))) if val > 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
 def _probe_audio_duration_ms(sound: bytes) -> int:
-    is_media = len(sound) >= 64 and (sound.startswith((b"ID3", b"RIFF", b"fLaC", b"OggS"))
-                                     or (sound[0] == 0xFF and (sound[1] & 0xE0) == 0xE0) or sound[4:8] == b"ftyp")
-    if is_media:
-        try:
-            proc = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                                   "-of", "default=noprint_wrappers=1:nokey=1", "-"],
-                                  input=sound, capture_output=True, timeout=15.0, check=False)
-            val = float(proc.stdout.decode("utf-8", errors="replace").strip())
-            if val > 0:
-                return max(500, int(round(val * 1000.0)))
-        except (OSError, ValueError, subprocess.SubprocessError):
-            pass
-    return max(1000, int(len(sound) * 1000 // 7500) + 1000)
+    return _probe_media_duration_ms(sound) or max(1000, int(len(sound) * 1000 // 7500) + 1000)
+
+
+def _clamp_span_ms(start_ms: int, end_ms: int, ceiling_ms: int | None) -> tuple[int, int]:
+    end_c = end_ms if ceiling_ms is None else max(0, min(end_ms, ceiling_ms))
+    return (start_ms if ceiling_ms is None else max(0, min(start_ms, end_c))), end_c
 
 
 def transcribe_jianying(sound: bytes, *, poll_interval: float = 3.0, poll_timeout: float = 900.0,
                         log: Callable[..., object] = print, language: str = "zh-CN") -> dict:
     """Transcribe `sound` via CapCut's common_task speech endpoint (`cc_audio_subtitle_asr` v3)."""
-    device, crc, duration_ms = _new_capcut_device(), f"{binascii.crc32(sound) & 0xFFFFFFFF:08x}", _probe_audio_duration_ms(sound)
+    probed_ms = _probe_media_duration_ms(sound)
+    duration_ms = probed_ms if probed_ms is not None else max(1000, int(len(sound) * 1000 // 7500) + 1000)
+    device, crc = _new_capcut_device(), f"{binascii.crc32(sound) & 0xFFFFFFFF:08x}"
     sign_body = _compact_json({"biz": CAPCUT_UPLOAD_BIZ, "key_version": CAPCUT_UPLOAD_KEY_VER})
     sign_url = f"{CAPCUT_API_BASE}/lv/v1/upload_sign?{urllib.parse.urlencode(_capcut_query(device, include_region=False))}"
     creds = (_capcut_call(sign_url, make_headers=lambda: _capcut_headers(device, sign_url, sign_body, appid=True),
@@ -515,10 +526,8 @@ def transcribe_jianying(sound: bytes, *, poll_interval: float = 3.0, poll_timeou
     if not (ak and sk and tok and domain and space):
         raise AsrError(f"CapCut upload_sign missing credentials: {creds}")
 
-    apply_url = f"https://{domain}/top/v1?" + urllib.parse.urlencode({
-        "Action": "ApplyUploadInner", "SpaceName": space, "UseQuic": "false",
-        "Version": CAPCUT_VOD_VERSION, "device_platform": "win",
-    })
+    apply_url = f"https://{domain}/top/v1?" + urllib.parse.urlencode(
+        {"Action": "ApplyUploadInner", "SpaceName": space, "UseQuic": "false", "Version": CAPCUT_VOD_VERSION, "device_platform": "win"})
     apply_data = _capcut_call(apply_url, make_headers=lambda: _capcut_vod_headers("GET", apply_url, b"", ak, sk, tok),
                               timeout=60.0, stage="ApplyUploadInner")
     try:
@@ -531,16 +540,13 @@ def transcribe_jianying(sound: bytes, *, poll_interval: float = 3.0, poll_timeou
 
     transfer_url = f"https://{upload_host}/upload/v1/{store_uri}?" + urllib.parse.urlencode(
         {"uploadid": upload_id, "part_number": "0", "phase": "transfer"})
-    _capcut_call(transfer_url, make_headers=lambda: {
-        "Authorization": upload_auth, "User-Agent": f"BDFileUpload({int(_now() * 1000)})",
-        "X-Upload-Content-CRC32": crc, "accept-encoding": "identity",
-    }, data=sound, method="POST", timeout=300.0, stage="upload_transfer", want_json=False)
+    _capcut_call(transfer_url, make_headers=lambda: {"Authorization": upload_auth, "User-Agent": f"BDFileUpload({int(_now() * 1000)})",
+                 "X-Upload-Content-CRC32": crc, "accept-encoding": "identity"}, data=sound, method="POST", timeout=300.0, stage="upload_transfer", want_json=False)
 
     finish_url = f"https://{upload_host}/upload/v1/{store_uri}?" + urllib.parse.urlencode(
         {"uploadmode": "part", "phase": "finish", "uploadid": upload_id})
-    _capcut_call(finish_url, make_headers=lambda: {
-        "Authorization": upload_auth, "User-Agent": f"BDFileUpload({int(_now() * 1000)})", "accept-encoding": "identity",
-    }, data=f"0:{crc}".encode("ascii"), method="POST", timeout=60.0, stage="upload_finish", want_json=False)
+    _capcut_call(finish_url, make_headers=lambda: {"Authorization": upload_auth, "User-Agent": f"BDFileUpload({int(_now() * 1000)})",
+                 "accept-encoding": "identity"}, data=f"0:{crc}".encode("ascii"), method="POST", timeout=60.0, stage="upload_finish", want_json=False)
 
     commit_url = f"https://{domain}/top/v1?" + urllib.parse.urlencode(
         {"Action": "CommitUploadInner", "SpaceName": space, "Version": CAPCUT_VOD_VERSION, "device_platform": "win"})
@@ -564,11 +570,8 @@ def transcribe_jianying(sound: bytes, *, poll_interval: float = 3.0, poll_timeou
         "pack_options": {"need_attribute": True}, "words_per_line": 16,
         "songs_info": [{"end_time": max(0, duration_ms - 10), "id": "", "start_time": 0}], "use_translation": False,
     }
-    create_body = _compact_json({
-        "bind_id": str(uuid.uuid4()).upper(), "can_queue": True, "enter_from": "asr",
-        "tasks": [{"context": str(uuid.uuid4()), "payload": _compact_json({"cap_json": caption}),
-                   "req_key": CAPCUT_REQ_KEY, "task_version": CAPCUT_TASK_VER}],
-    })
+    create_body = _compact_json({"bind_id": str(uuid.uuid4()).upper(), "can_queue": True, "enter_from": "asr",
+                                 "tasks": [{"context": str(uuid.uuid4()), "payload": _compact_json({"cap_json": caption}), "req_key": CAPCUT_REQ_KEY, "task_version": CAPCUT_TASK_VER}]})
     create_url = f"{CAPCUT_API_BASE}/lv/v1/common_task/new?{urllib.parse.urlencode(_capcut_query(device, include_region=True, babi=babi))}"
     created = _capcut_call(create_url, make_headers=lambda: _capcut_headers(device, create_url, create_body, appid=False),
                            data=create_body.encode("utf-8"), method="POST", timeout=60.0, stage="common_task/new")
@@ -605,13 +608,15 @@ def transcribe_jianying(sound: bytes, *, poll_interval: float = 3.0, poll_timeou
             if not isinstance(utterances, list):
                 raise AsrError(f"CapCut STT task missing utterances (job={job_id})")
             return {"utterances": [{
-                "start_time": int(u["start_time"]), "end_time": int(u["end_time"]),
+                "start_time": s_ms, "end_time": e_ms,
                 "transcript": str(u.get("text") or ""),
                 "words": [{"label": str(w.get("text") or w.get("word") or "").strip(),
-                           "start_time": int(w["start_time"]), "end_time": int(w["end_time"])}
+                           "start_time": ws_ms, "end_time": we_ms}
                           for w in (u.get("words") or [])
-                          if isinstance(w, dict) and str(w.get("text") or w.get("word") or "").strip()],
-            } for u in utterances if isinstance(u, dict)]}
+                          if isinstance(w, dict) and str(w.get("text") or w.get("word") or "").strip()
+                          for ws_ms, we_ms in (_clamp_span_ms(int(w["start_time"]), int(w["end_time"]), probed_ms),)],
+            } for u in utterances if isinstance(u, dict)
+              for s_ms, e_ms in (_clamp_span_ms(int(u["start_time"]), int(u["end_time"]), probed_ms),)]}
         _pause(poll_interval)
     raise AsrError(f"CapCut poll timeout after {poll_timeout}s (id {job_id})")
 
@@ -664,13 +669,8 @@ KS_URL = "https://ai.kuaishou.com/api/effects/subtitle_generate"
 def transcribe_kuaishou(sound: bytes, *, poll_interval: float = 0.0,
                         poll_timeout: float = 0.0, log: Callable[..., object] = print) -> dict:
     boundary = uuid.uuid4().hex
-    parts = (
-        f"--{boundary}\r\n"
-        'Content-Disposition: form-data; name="typeId"\r\n\r\n1\r\n'
-        f"--{boundary}\r\n"
-        'Content-Disposition: form-data; name="file"; filename="audio.mp3"\r\n'
-        "Content-Type: audio/mpeg\r\n\r\n"
-    ).encode() + sound + f"\r\n--{boundary}--\r\n".encode()
+    parts = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"typeId\"\r\n\r\n1\r\n--{boundary}\r\n"
+             'Content-Disposition: form-data; name="file"; filename="audio.mp3"\r\nContent-Type: audio/mpeg\r\n\r\n').encode() + sound + f"\r\n--{boundary}--\r\n".encode()
     log(f"[kuaishou] uploading {len(sound)//1024}KB")
     rsp = _request_json(KS_URL, data=parts, method="POST",
                         headers={"Content-Type": f"multipart/form-data; boundary={boundary}", "User-Agent": "Mozilla/5.0"},
@@ -684,11 +684,7 @@ def transcribe_kuaishou(sound: bytes, *, poll_interval: float = 0.0,
 
 # ----------------------------------------------------------------- 聚合与输出
 
-PROVIDERS: dict[str, Callable[..., dict]] = {
-    "bcut": transcribe_bcut,
-    "jianying": transcribe_jianying,
-    "kuaishou": transcribe_kuaishou,
-}
+PROVIDERS: dict[str, Callable[..., dict]] = {"bcut": transcribe_bcut, "jianying": transcribe_jianying, "kuaishou": transcribe_kuaishou}
 # kuaishou is server-side dead (501 效果禁用) — kept in PROVIDERS for explicit
 # revival probes, but excluded from auto failover so error output stays clean.
 AUTO_CHAIN = ["bcut", "jianying"]

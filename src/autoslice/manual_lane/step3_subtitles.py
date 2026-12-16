@@ -212,9 +212,10 @@ def free_asr_body(rd: str, *, media: str | None = None,
                 f"{pace.min_interval_s:g} {pace.rate_limit_cooldown_s:g} {pace.attempts} "
                 f"{pace.rate_limit_attempts}")
     if stamp is None:
+        slots = [p.split(",", 1)[0].strip() for p in providers]
         body = (f"mkdir -p {rd}/asr {rd}/tools\n"
                 + remote_python(f"{base_cmd} {' '.join(providers)}") + "\n"
-                + "if " + " && ".join(f"test -s {rd}/asr/{p}.srt" for p in providers)
+                + "if " + " && ".join(f"test -s {rd}/asr/{s}.srt" for s in slots)
                 + "; then echo ASR_OK; else echo ASR_MISSING; fi\n")
         return body, 3600 + int(pace.rate_limit_attempts * pace.rate_limit_cooldown_s)
 

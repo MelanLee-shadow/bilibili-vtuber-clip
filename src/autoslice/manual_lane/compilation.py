@@ -671,7 +671,7 @@ def compile_session(*, task: Path, cid: str, theme: str, session: SessionConfig,
     bcut_local = work / "virtual.bcut.srt"
     if not bcut_local.exists():
         remote.put(FREE_ASR_TOOL, f"{remote_dir}/{WORK_DIR}/tools/free_asr_paced.py")
-        body, timeout = free_asr_body(f"{remote_dir}/{WORK_DIR}", media=virtual_path, providers=("bcut",))
+        body, timeout = free_asr_body(f"{remote_dir}/{WORK_DIR}", media=virtual_path, providers=("bcut,jianying",))
         res = remote.run_script(name="compile-asr", body=body, timeout=timeout)
         if "ASR_OK" not in res.stdout:
             raise CompilationError("ASR_MISSING_SOURCE", f"rc={res.rc} stdout={res.stdout[-200:]} stderr={res.stderr[-300:]}")
