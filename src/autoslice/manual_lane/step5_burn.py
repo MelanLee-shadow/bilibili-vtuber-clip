@@ -306,11 +306,18 @@ def step5_burn(ctx: Ctx) -> StepOutcome:
                 if rule.get("watch_projection") else None)
     ctx.adapters.remote.put(burned, f"{rd}/burn/speaker.srt")
     persons, colour_line = _person_styles(ctx, burned)
+    from . import voice_kind
+    media_only = voice_kind.is_played_media(ctx, rule)
+    has_non_host = any(c.get("speaker") == speaker_v8.GUEST_LABEL for c in cues)
     cards = reply_cards.plan(ctx.clip_dir, cues)
-    if cards:
+    if cards or (media_only and (has_non_host or persons is not None)):
         metadata = json.loads(persons.read_text(encoding="utf-8")) if persons else {}
+        if media_only:
+            metadata["pill_badges"] = False
+        if cards:
+            metadata["reply_cards"] = cards
         persons = _local(ctx, "burn/speaker.persons.json")
-        _write_atomic(persons, json.dumps(dict(metadata, reply_cards=cards), ensure_ascii=False, indent=1))
+        _write_atomic(persons, json.dumps(metadata, ensure_ascii=False, indent=1))
     if persons is not None:
         ctx.adapters.remote.put(persons, f"{rd}/burn/speaker.persons.json")
     ctx.adapters.remote.put(REMOTE_TOOLS / "render_ass.py", f"{rd}/tools/render_ass.py")

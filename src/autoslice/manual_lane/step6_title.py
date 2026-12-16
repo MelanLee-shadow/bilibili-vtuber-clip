@@ -696,24 +696,23 @@ def with_cover_of(judged: TitleJudge, cover: Sequence[str] | None) -> TitleJudge
 
 
 def judged_whole(judged: TitleJudge) -> list[str]:
-    """Why a title does not go out with the cover text it was judged with, for the callers that cannot rewrite the
-    cover (the review's rewrite, a title re-judged before packaging): the title's reasons, then the cover's; [] = both
-    pass."""
+    """Reasons a title or its cover text failed the judge ([] when both pass)."""
     cover = judged.get("cover")
     return [*((judged["fail_reasons"] or ["标题未通过判官"]) if judged["overall"] != "PASS" else []),
             *("封面字：" + x for x in ((cover.get("fail_reasons") or (["未通过判官"] if cover.get("overall") != "PASS" else [])) if cover else []))]
 
 
 def title_inputs(ctx: Ctx, names: Sequence[str]) -> tuple[list[TrackCue], str, str]:
-    """The final cues with their speakers (speaker.srt when there is one; skill section 3 step 1), as the prompt's
-    numbered lines and as SRT for the quote checker.  speaker.srt's guest label stands for the one guest."""
-    from . import subtitle_track   # imports stage_impl, which re-exports this module: imported here, not at the top
-
+    """Final cues with speaker labels as numbered lines and SRT for quote checks."""
+    from . import subtitle_track
     from .guest_identity import saved_lines
 
+    from . import voice_kind
     track = subtitle_track.read_track(ctx.clip_dir)
     rename = title_authority.speaker_names(names, host=HOST, guest_label=GUEST_LABEL)
-    if unnamed_guests(ctx, track):
+    if voice_kind.solo_played_media_for_title(ctx, track):
+        rename[GUEST_LABEL] = voice_kind.PLAYED_MEDIA_LABEL
+    elif unnamed_guests(ctx, track):
         rename[GUEST_LABEL] = UNNAMED
     known = saved_lines(ctx)      # guest lines told apart (guest_identity): labelled with her name
     labelled = [cast("TrackCue", {**c, "speaker": known[i]}) if i in known else c for i, c in enumerate(track, 1)]
@@ -816,8 +815,8 @@ def title_current(ctx: Ctx, cpa_calls: list[CpaEvent], *, frame_only: bool = Fal
             + (f"；{owner_frame_note}" if owner_frame_note else ""))
 
 
-UNNAMED = "未具名嘉宾"
-SPEAKER_LABELS = (GUEST_LABEL, UNNAMED)     # speaker tags, never names: a title that writes one names nobody
+UNNAMED, PLAYED_MEDIA_TAG = "未具名嘉宾", "播放声源"
+SPEAKER_LABELS = (GUEST_LABEL, UNNAMED, PLAYED_MEDIA_TAG)   # speaker tags, never names
 
 
 LABEL_REASON = "「{}」是说话人标签，不是名字；写字幕里叫出的名字，认不出就写“队友”这类泛称或不写"
@@ -831,18 +830,19 @@ def label_as_name(text: str, subtitles: str) -> str:
 
 
 def unnamed_guests(ctx: Ctx, track: Sequence[TrackCue]) -> bool:
-    """The clip's other speakers have no name the lane knows: a participant of the session whose identity is unknown,
-    or guests step 4 heard by voiceprint on a day whose session names none (guests_heard_v8; 11-23: the titles wrote
-    the label 「连线」 as a person, 「连线提议反矮人联盟」)."""
+    """True when other speakers are live participants with no known name (never played media voices)."""
+    from . import voice_kind
     if len(participant_names(ctx.session, visual=True)) > len(participant_names(ctx.session)):
         return True
     return (not [n for n in participant_names(ctx.session) if n != HOST]
-            and any(c.get("speaker") == GUEST_LABEL for c in track))
+            and any(c.get("speaker") == GUEST_LABEL for c in track) and not voice_kind.is_played_media(ctx))
 
 
-def _speaker_note(track: Sequence[TrackCue], names: Sequence[str], *, anonymous: bool = False) -> str:
+def _speaker_note(track: Sequence[TrackCue], names: Sequence[str], *, anonymous: bool = False, played_media: bool = False) -> str:
     if not any(c.get("speaker") for c in track):
         return "字幕没有说话人标签：判断不了是谁说的，就不写说话人。"
+    if played_media:
+        return "每句前的 [说话人] 来自 speaker.srt（已核对）；[播放声源] 是片中播放的歌曲、视频对白、录音或游戏台词（不是连线嘉宾）。"
     if anonymous:
         return "每句前的 [说话人] 来自 speaker.srt（已核对）；[未具名嘉宾] 是身份未知的说话角色。"
     guest = title_authority.speaker_names(names, host=HOST, guest_label=GUEST_LABEL).get(GUEST_LABEL)

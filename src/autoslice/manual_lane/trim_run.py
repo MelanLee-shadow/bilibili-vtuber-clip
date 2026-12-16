@@ -372,6 +372,7 @@ def _build(task: Path, ctx: Ctx, mat: _Material, passed: list[trim.Span], adapte
         edited = owner_edits.carried(origin, owner_edits.owner_numbers(ctx.clip_dir / IMPORT_DIR, imported(ctx), own))
     record_import(state_y, ctx_y.clip_dir, push, source="trim", authority=f"片中剪除：{cid}", verbatim=True,
                   decided_by="owner" if owner_decided(ctx) else None, owner_edited=edited)
+    reply_cards.carry_trim_context(ctx.clip_dir, ctx_y.clip_dir, measured, offset)
     cover_import.carry(ctx.state, state_y, ctx.clip_dir, ctx_y.clip_dir)      # the owner's finished cover follows the manuscript
     _run_to(ctx_y, 4)
 

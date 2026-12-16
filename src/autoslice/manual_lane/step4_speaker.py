@@ -24,7 +24,7 @@ from . import (
     speaker_inclip,
     speaker_v8,
     step4_other_voices as ov,
-    step4_presence,
+    step4_presence, voice_kind,
 )
 from .input_guard import optional_json
 from .lane_rules import rules
@@ -381,9 +381,7 @@ def _speaker_from_preds(ctx: Ctx, units: Sequence[speaker_v8.SpeakerChunk],
                      cpa=[_log(c) for c in cluster_cpa], process=cluster_process)
     inclip: dict[str, object] | None = None
     inclip_config = lane_rules.speaker_inclip_rules()
-    if inclip_config is not None and video is not None:
-        # Measured on linked clips only: a watched video's lines carry screen-subtitle and content decisions that a
-        # voice cluster must not overturn.
+    if inclip_config is not None and video is not None:  # watched video/media lines follow screen/content, not MOSS
         inclip = {"enabled": True, "fallback": "not_applicable_video"}
         cluster_process.append("片内 MOSS：不适用（看视频的片，由画面字幕与内容证据定）")
     elif inclip_config is not None:
@@ -396,7 +394,8 @@ def _speaker_from_preds(ctx: Ctx, units: Sequence[speaker_v8.SpeakerChunk],
                       "anchor_count": 0, "anchors": [], "votes": {}, "names": {}, "clusters": {}, "changes": []}
             inclip_line = f"片内 MOSS：回退 layer_error（{type(exc).__name__}: {str(exc)[:120]}）"
         cluster_process.append(inclip_line)
-    fused, presence_line = step4_presence.settle_rows(ctx, final_cues, fused, video=video is not None)
+    has_audio_media = video is not None or bool(voice_kind.step3_sung_or_video_cues(ctx.clip_dir, final_cues))
+    fused, presence_line = step4_presence.settle_rows(ctx, final_cues, fused, video=has_audio_media)
     cluster_process.append(presence_line)
     decided = fused
     labels = [d["speaker"] for d in decided]
@@ -446,11 +445,9 @@ def _speaker_from_preds(ctx: Ctx, units: Sequence[speaker_v8.SpeakerChunk],
     mid_review = any(d.get("review_route") == speaker_v8.MID_REVIEW for d in decided)
     mode = ("linked_v8_mid_review" if mid_review else
             "linked_v8_clusters" if any(d.get("clusters") for d in decided) else "linked_v8")
-    if video is not None:
-        mode = OTHER_VOICES_MODE
-    elif heard is not None:
-        mode = GUESTS_HEARD_MODE
-    decision.write_text(json.dumps({"mode": mode, **({"heard": dict(heard)} if heard is not None else {}),
+    mode = OTHER_VOICES_MODE if video is not None else GUESTS_HEARD_MODE if heard is not None else mode
+    ov_kind = voice_kind.decide_step4_kind(ctx, mode, final_cues, decided)
+    decision.write_text(json.dumps({"mode": mode, **({voice_kind.FIELD: ov_kind} if ov_kind else {}), **({"heard": dict(heard)} if heard is not None else {}),
                                     "rule": "Screen subtitles and content review, with host as the default without v8."
                                             if screen_only else "Available speaker evidence and CPA review of unresolved cues."
                                             if no_v8 else OTHER_VOICES_RULE if video is not None else f"v8: host iff top={channel.HOST} and p>={host_min} ({n_people} people, lane_rules speaker); uncertain or no unit = guest; mid band -> CPA review; "
@@ -879,9 +876,7 @@ def _speaker_clusters(ctx: Ctx, final_cues: Sequence[SrtCue], cues: Sequence[spe
         low = [i for i, r in enumerate(fused) if r["speaker_confidence"] == "低"]
         process = ([cl.arrival_line, _arrival_line(fused, low)] if by_arrival else
                    [line for line in (cl.arrival_line, _cluster_line(cl, fused, low)) if line])
-    # not in a clip the owner labelled (his labels lock the whole clip: listen-import's, or by name as the guest names
-    # and the session samples read them, guest_identity.state_owner_rows), nor on a line the arrival cut between two
-    # people by their words
+    # skip interjection cuts when owner labels lock the clip or arrival already split the line
     from . import guest_identity
 
     owner = (any(d.get("source") == "维护者" for d in decided) or bool(_reviewer_speaker_rows(ctx))
@@ -1063,7 +1058,7 @@ def _speaker_import(ctx: Ctx, rec: ImportRecord) -> StepOutcome | None:
     except ValueError as exc:
         return _fail("IMPORT_SPEAKER_MISMATCH", str(exc))
     decision = _local(ctx, "speaker/decision.json")
-    decision.write_text(json.dumps({"mode": "import", "source": rec.get("source"), "labels": labels},
+    decision.write_text(json.dumps({"mode": "import", "source": rec.get("source"), **voice_kind.inherited_import_fields(ctx, rec), "labels": labels},
                                    ensure_ascii=False, indent=2), encoding="utf-8")
     host_n = sum(1 for x in labels if x == speaker_v8.HOST)
     return StepOutcome(True, products={"speaker_srt": str(speaker), "decision": str(decision)},
@@ -1172,7 +1167,9 @@ def _step4_labels(ctx: Ctx) -> StepOutcome:
         return _fail("SPEAKER_SCREEN_FAILED", screen.error, cpa=screen.calls, process=[screen.line])
     if ov.video_playing(screen.frames):
         return _speaker_other_voices(ctx, screen)
-    heard = guests_heard(ctx)
+    if (heard := guests_heard(ctx)) is None and (audio_vid := voice_kind.audio_only_video_evidence(ctx, screen)) is not None:
+        got = _v8_predictions(ctx) if _v8_configured() else ([], {}, speaker_v8.NO_WORKSPACE)
+        return got if isinstance(got, StepOutcome) else _speaker_from_preds(ctx, got[0], got[1], unit_kind=got[2], video=audio_vid)
     if heard is not None:   # nobody named a guest, but the voiceprint hears others talk
         named = _name_guests(ctx)        # who the day's record says they are, before the speakers are told apart
         if isinstance(named, StepOutcome):

@@ -362,8 +362,11 @@ def build_visual_ass(
     speaker_names: Mapping[str, str] | None = None,
     host_name: str = "主播",
     font_path: Path | None = None,
+    pill_badges: bool = True,
 ) -> str | None:
-    """Return 1v2 pill+push-up ASS text for multi-speaker scripts, or None for solo clips."""
+    """Return 1v2 pill+push-up ASS text for live multi-speaker scripts, or None for solo/media-only clips."""
+    if not pill_badges:
+        return None
     styles, dialogues = parse_ass_styles_and_dialogues(ass_text)
     if not is_multi_speaker_ass(dialogues):
         return None
@@ -490,14 +493,16 @@ def write_visual_ass_beside(
     speaker_names: Mapping[str, str] | None = None,
     host_name: str = "主播",
     font_path: Path | None = None,
+    pill_badges: bool = True,
 ) -> Path | None:
-    """Write `<ass_path>.burn.ass` for multi-speaker clips, or remove stale copy for solo clips."""
+    """Write `<ass_path>.burn.ass` for live multi-speaker clips, or remove stale copy for solo/media-only clips."""
     out_path = visual_ass_path(ass_path)
     visual_text = build_visual_ass(
         ass_path.read_text(encoding="utf-8"),
         speaker_names=speaker_names,
         host_name=host_name,
         font_path=font_path,
+        pill_badges=pill_badges,
     )
     if visual_text is None:
         out_path.unlink(missing_ok=True)

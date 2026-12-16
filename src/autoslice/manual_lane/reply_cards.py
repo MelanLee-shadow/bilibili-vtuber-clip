@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from difflib import SequenceMatcher
 import json
 import math
 import re
@@ -79,13 +80,17 @@ def agent_links(answers, bcut, events):
 def agreed_links(answers, bcut, drafts):
     """Check each independent lookup against its own trace, then the accepted wording."""
     kept = {
-        a["id"]: text_overlap.key(a["final_text"])
+        a["id"]: a["final_text"]
         for a in answers
         if not a.get("drop") and a.get("confidence") == "高" and a.get("state") != "UNRESOLVED"
     }
     links = []
     for agent, rows in drafts:
-        same = [r for r in rows if kept.get(r["id"]) == text_overlap.key(r["final_text"])]
+        same = [
+            dict(r, final_text=kept[r["id"]])
+            for r in rows
+            if r["id"] in kept and _same_spoken(r["final_text"], kept[r["id"]])
+        ]
         for link in agent_links(same, bcut, agent.trace["events"]):
             if link not in links:
                 links.append(link)
@@ -97,23 +102,54 @@ def save_agreed(lead, answers, drafts):
     return write_links(lead.ctx.clip_dir, links)
 
 
-def _available(row, cue, delay):
-    # A later viewer echo is never a source, even inside the OCR pairing tolerance.
+def _available(row, cue, delay, *, explicit: bool = False):
+    # A later viewer echo is never a source, even inside the OCR pairing tolerance;
+    # an explicit Step-3 reply_to on a 1.5s-sampled screen_ocr row may first register mid-cue (t_s <= end).
     start, end = cue["start_s"], cue["end_s"]
     lookback = event_lookback_s("sc") if row.get("type") == "sc" else DANMAKU_BEFORE_S
-    if row["t_s"] > start - (0 if is_screen_clock(row) else delay):
+    ceiling = end if (explicit and is_screen_clock(row)) else (start - (0 if is_screen_clock(row) else delay))
+    if row["t_s"] > ceiling:
         return False
     return in_chat_time_window(row, start, end, lookback_s=lookback)
 
 
-def _same_spoken(spoken: str, cue_text: str) -> bool:
-    ck = text_overlap.key(cue_text)
-    if not ck:
+_EDGE_FILLERS = "嗯啊呃哦呀噢诶欸唉哈唔"
+_CLAUSE_SPLIT_RE = re.compile(r"[\r\n，,。！？!?；;…]+")
+
+
+def _trim_fillers(k: str) -> str:
+    trimmed = k.strip(_EDGE_FILLERS)
+    return trimmed if len(trimmed) >= 2 else k
+
+
+def _utterance_match(a: str, b: str) -> bool:
+    ka, kb = text_overlap.key(a), text_overlap.key(b)
+    if not ka or not kb:
         return False
-    lk = text_overlap.key(spoken)
-    if lk == ck or (len(ck) >= 4 and any(text_overlap.key(part) == ck for part in str(spoken).splitlines())):
+    if ka == kb:
         return True
-    return len(lk) == len(ck) >= 6 and sum(a != b for a, b in zip(lk, ck)) <= 1
+    ta, tb = _trim_fillers(ka), _trim_fillers(kb)
+    if ta == tb:
+        return True
+    if min(len(ta), len(tb)) >= 4 and SequenceMatcher(None, ta, tb).ratio() >= 0.78:
+        return True
+    return False
+
+
+def _same_spoken(spoken: str, cue_text: str) -> bool:
+    if _utterance_match(spoken, cue_text):
+        return True
+    ck = _trim_fillers(text_overlap.key(cue_text))
+    if len(ck) >= 4:
+        for part in _CLAUSE_SPLIT_RE.split(str(spoken)):
+            if len(_trim_fillers(text_overlap.key(part))) >= 4 and _utterance_match(part, cue_text):
+                return True
+    lk = _trim_fillers(text_overlap.key(spoken))
+    if len(lk) >= 4:
+        for part in _CLAUSE_SPLIT_RE.split(str(cue_text)):
+            if len(_trim_fillers(text_overlap.key(part))) >= 4 and _utterance_match(spoken, part):
+                return True
+    return False
 
 
 def _explicit(links, cue):
@@ -152,14 +188,15 @@ def _one(cue, following, rows, refs, delay):
     found = []
     recent = []
     for row, key in rows:
-        if not _available(row, cue, delay):
+        if not _available(row, cue, delay, explicit=bool(refs)):
             continue
         text = row["text"]
         if refs:
             if any(r_text == text and abs(float(row["t_s"]) - float(r_ts)) <= 0.025 for r_ts, r_text in refs):
                 found.append((row, False))
         else:
-            if len(key) >= read_aloud_copy.MIN_SPAN and len(set(key)) >= 3 and (key == first or (second and key == first + second)):
+            fc, sc = _trim_fillers(first), (_trim_fillers(second) if second else "")
+            if len(key) >= read_aloud_copy.MIN_SPAN and len(set(key)) >= 3 and (key in (first, fc) or (second and key in (first + second, fc + sc))):
                 found.append((row, key != first))
             if cue["start_s"] - chat_end_s(row) <= (5 if is_screen_clock(row) else 15):
                 recent.append((row, key))
@@ -178,6 +215,7 @@ def write_links(clip_dir, links):
     if not links:
         path.unlink(missing_ok=True)
         return {}
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(links, ensure_ascii=False, indent=1), encoding="utf-8")
     return {"reply_links": str(path)}
 
@@ -188,6 +226,15 @@ def _links(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _rebase_chat_time(t: float, windows, offset: float) -> float | None:
+    from .trim import moved_bcut
+
+    if windows and t < windows[0][0]:
+        return round(t - windows[0][0] - offset, 2)
+    point = moved_bcut([{"start_s": t, "end_s": t}], windows)
+    return round(point[0]["start_s"] - offset, 2) if point else None
+
+
 def carry_trim(source, push, windows, offset):
     """Rebase both ends of a link. Never move a removed message to a nearby surviving line."""
     from .trim import moved_bcut
@@ -195,18 +242,49 @@ def carry_trim(source, push, windows, offset):
     links = _links(source / LINKS)
     moved = []
     for link in moved_bcut(links, windows):
-        t = link["t_s"]
-        point = moved_bcut([{"start_s": t, "end_s": t}], windows)
-        if point:
+        rebased_t = _rebase_chat_time(float(link["t_s"]), windows, offset)
+        if rebased_t is not None:
             moved.append(
                 dict(
                     link,
-                    t_s=round(point[0]["start_s"] - offset, 2),
+                    t_s=rebased_t,
                     start_s=round(link["start_s"] - offset, 3),
                     end_s=round(link["end_s"] - offset, 3),
                 )
             )
     write_links(push, moved)
+
+
+def carry_trim_context(source: Path, dest: Path, windows, offset: float) -> None:
+    """Carry surveyed screen layout and rebased chat/OCR timeline onto a trimmed successor clip."""
+    import shutil
+    from .screen_danmaku_ocr import LAYOUT_FILE
+
+    src_layout = source / LAYOUT_FILE
+    if src_layout.is_file():
+        dst_layout = dest / LAYOUT_FILE
+        dst_layout.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src_layout, dst_layout)
+    src_chat = source / "danmaku/lines.json"
+    dst_chat = dest / "danmaku/lines.json"
+    if src_chat.is_file() and not dst_chat.is_file():
+        rows = json.loads(src_chat.read_text(encoding="utf-8"))
+        rebased = []
+        for row in rows:
+            if not isinstance(row, dict) or not _number(row.get("t_s")):
+                continue
+            t0 = float(row["t_s"])
+            new_t = _rebase_chat_time(t0, windows, offset)
+            if new_t is None:
+                continue
+            item = dict(row, t_s=new_t)
+            if _number(row.get("end_t_s")):
+                dur = max(0.0, float(row["end_t_s"]) - t0)
+                new_end = _rebase_chat_time(float(row["end_t_s"]), windows, offset)
+                item["end_t_s"] = new_end if (new_end is not None and new_end >= new_t) else round(new_t + dur, 2)
+            rebased.append(item)
+        dst_chat.parent.mkdir(parents=True, exist_ok=True)
+        dst_chat.write_text(json.dumps(rebased, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def plan(clip_dir: Path, cues):

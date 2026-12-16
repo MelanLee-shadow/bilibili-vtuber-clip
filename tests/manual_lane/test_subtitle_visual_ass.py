@@ -217,3 +217,20 @@ def test_unattributed_default_lines_never_trigger_solo_pills_or_receive_host_bad
     pill_texts = [ln for ln in out.splitlines() if ",PillText," in ln]
     assert not any("0:00:05.00,0:00:07.00" in ln for ln in pill_texts)
     assert any("背景播放声无归属" in ln for ln in out.splitlines() if ",SubBody," in ln)
+
+
+def test_solo_played_media_disables_pill_badges_while_keeping_live_collab_pills(tmp_path):
+    played_song_ass = _HEADER + (
+        "Dialogue: 0,0:00:00.00,0:00:02.00,LDS,,0,0,0,,好，放给你们听\n"
+        "Dialogue: 0,0:00:02.50,0:00:06.00,GUEST,,0,0,0,,Let it go, let it go\n"
+        "Dialogue: 0,0:00:06.50,0:00:08.50,LDS,,0,0,0,,好听吧\n"
+    )
+    ass_path = tmp_path / "final.ass"
+    stale = tmp_path / "final.burn.ass"
+    ass_path.write_text(played_song_ass, encoding="utf-8")
+    stale.write_text("stale", encoding="utf-8")
+    assert build_visual_ass(played_song_ass, host_name="李豆沙", pill_badges=False) is None
+    assert write_visual_ass_beside(ass_path, host_name="李豆沙", pill_badges=False) is None
+    assert not stale.exists()
+    # Live conversation with pill_badges=True still renders pills
+    assert build_visual_ass(played_song_ass, host_name="李豆沙", pill_badges=True) is not None

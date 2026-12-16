@@ -7,7 +7,8 @@ from math import isfinite
 
 _PAD = 0.01
 _CARVE_PAD = _PAD + 1e-6
-_MIN_W, _MIN_H = 0.20, 0.255
+_MIN_W, _MIN_H = 0.20, 0.215
+_SIDEBAR_MIN_W = 0.23
 _MAX_W, _MAX_H = 0.35, 0.41
 _HEAD_SIDE_TRIM = 0.18
 _SKIRT_SIDE_TRIM = 0.24
@@ -126,42 +127,56 @@ def _core_person_boxes(people, chat):
     return cores
 
 
-def _soft_regions(zones, people, top_limit):
-    """Regions eligible for peripheral skirt/edge relaxation: valid `popup_rois`, plus an explicit left/right
-    scrolling `chat_roi` when `popup_rois` overlapped that sidebar or was cleared by an in-chat mascot."""
-    valid_popups = [
-        r for r in zones["popup_rois"]
-        if _rect(r) and min(0.98, r[2]) - max(0.02, r[0]) >= _MIN_W and min(top_limit, r[3]) - max(0.035, r[1]) >= _MIN_H
-    ]
-    regions = list(valid_popups)
+def _chat_sidebar_regions(zones, people, top_limit):
+    """Canonical scrolling-chat column regions when `chat_roi` sits on the left or right stage side
+    and at least one main avatar stands outside it. Returned in preference order: aligned column first,
+    then full stage-edge column plus any overlapping `popup_rois`."""
     chat = _rect(zones.get("chat_roi"))
     if not chat:
-        return regions
+        return [], []
     cx0, cy0, cx1, cy1 = chat
-    cw = cx1 - cx0
-    is_sidebar = (cx0 < 0.25 and cx1 <= 0.45 and cw >= _MIN_W) or (cx0 >= 0.55 and cx1 > 0.75 and cw >= _MIN_W)
-    if not is_sidebar:
-        return regions
+    if cy0 >= top_limit:
+        return [], []
+    ccx, cw = (cx0 + cx1) / 2, cx1 - cx0
+    if ccx <= 0.36 and cx1 <= 0.48:
+        lo, hi, is_left = 0.02, 0.48, True
+    elif ccx >= 0.64 and cx0 >= 0.52:
+        lo, hi, is_left = 0.52, 0.98, False
+    else:
+        return [], []
     outside_people = [p for p in people if not (cx0 <= (p[0] + p[2]) / 2 <= cx1)]
     if not outside_people:
-        return regions
-    person_clipped_chat = any(min(p[2], cx1) + _PAD > max(p[0], cx0) for p in outside_people)
-    overlapping = [r for r in valid_popups if min(r[2], cx1) - max(r[0], cx0) >= 0.50 * cw]
-    in_chat_mascots = [
-        p for p in people
-        if cx0 <= (p[0] + p[2]) / 2 <= cx1 and p[1] >= 0.20 and max(0.0, min(p[2], cx1) - max(p[0], cx0)) >= 0.70 * cw
+        return [], []
+    for px0, py0, px1, py1 in people:
+        pw, ph, pcx = px1 - px0, py1 - py0, (px0 + px1) / 2
+        if cx0 <= pcx <= cx1 and py0 < 0.20 and pw >= 0.28 and ph >= 0.30:
+            return [], []
+    sx0, sx1 = cx0, cx1
+    if cw < _SIDEBAR_MIN_W:
+        pad = (_SIDEBAR_MIN_W - cw) / 2
+        sx0, sx1 = max(lo, cx0 - pad), min(hi, cx1 + pad)
+        if sx1 - sx0 < _SIDEBAR_MIN_W:
+            if is_left:
+                sx1 = min(hi, sx0 + _SIDEBAR_MIN_W)
+            else:
+                sx0 = max(lo, sx1 - _SIDEBAR_MIN_W)
+    overlapping = [
+        r
+        for r in zones.get("popup_rois", [])
+        if _rect(r) and min(r[2], sx1) - max(r[0], sx0) >= 0.40 * (sx1 - sx0)
     ]
-    raw_any_popup = any(_rect(r) for r in zones["popup_rois"])
-    if (overlapping and person_clipped_chat) or (not raw_any_popup and in_chat_mascots):
-        y0 = min([cy0, *(r[1] for r in overlapping)])
-        y1 = max([cy1, *(r[3] for r in overlapping)])
-        regions.append([cx0, y0, cx1, y1])
-    return regions
+    sy0 = min([cy0, 0.14, *(r[1] for r in overlapping)])
+    sy1 = min(top_limit, max([cy1, top_limit, *(r[3] for r in overlapping)]))
+    primary = [[sx0, sy0, sx1, sy1]]
+    wide = [lo, sy0, sx1, sy1] if is_left else [sx0, sy0, hi, sy1]
+    fallback = [wide, *overlapping]
+    return primary, fallback
 
 
 def position(zones, *, ceiling: float = 0.61):
-    """Use explicitly clear regions shared by all four frames; allow minor peripheral skirt/sleeve overlap when
-    needed while keeping head/face cores, SCs, clocks, video players, and subtitle tracks strictly off-limits."""
+    """Prioritize an unobstructed scrolling-chat sidebar column when present, then fall back to general
+    `popup_rois`; allow minor peripheral skirt/sleeve overlap when needed while keeping head/face cores,
+    SCs, clocks, video players, and subtitle tracks strictly off-limits."""
     if not isinstance(zones, dict) or not isinstance(zones.get("popup_rois"), list):
         return None
     people = zones.get("person_rois")
@@ -189,14 +204,23 @@ def position(zones, *, ceiling: float = 0.61):
     chat = _rect(zones.get("chat_roi"))
     anchor = chat or _rect(zones.get("sc_roi"))
     top_limit = min(0.61, float(ceiling))
-    strict = _score_regions(zones["popup_rois"], [*people, *non_person], anchor, top_limit, penalty=0.0)
-    soft_regs = _soft_regions(zones, people, top_limit)
-    soft = (
-        _score_regions(soft_regs, [*_core_person_boxes(people, chat), *non_person], anchor, top_limit, penalty=_SOFT_PENALTY)
-        if soft_regs
-        else []
+    strict_busy = [*people, *non_person]
+    soft_busy = [*_core_person_boxes(people, chat), *non_person]
+
+    primary_chat, wide_chat = _chat_sidebar_regions(zones, people, top_limit)
+    for chat_regs in (primary_chat, wide_chat):
+        if not chat_regs:
+            continue
+        chat_candidates = _score_regions(chat_regs, strict_busy, anchor, top_limit, penalty=0.0) + _score_regions(
+            chat_regs, soft_busy, anchor, top_limit, penalty=_SOFT_PENALTY
+        )
+        if chat_candidates:
+            _, box = min(chat_candidates, key=lambda pair: pair[0])
+            return {"side": "left" if box[0] + box[2] <= 1 else "right", "box": box}
+
+    candidates = _score_regions(zones["popup_rois"], strict_busy, anchor, top_limit, penalty=0.0) + _score_regions(
+        zones["popup_rois"], soft_busy, anchor, top_limit, penalty=_SOFT_PENALTY
     )
-    candidates = strict + soft
     if not candidates:
         return None
     _, box = min(candidates, key=lambda pair: pair[0])

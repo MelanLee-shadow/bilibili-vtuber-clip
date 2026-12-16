@@ -105,6 +105,7 @@ if __name__ == "__main__":
         speaker_names=persons.get("names"),
         host_name=host_name,
         font_path=_resolve_measure_font(fontsdir),
+        pill_badges=bool(persons.get("pill_badges", True)),
     )
     print("ass written", sys.argv[2], f"visual={burn_ass.name}" if burn_ass else "visual=solo")
     shown = (burn_ass or ass_path).read_text(encoding="utf-8")

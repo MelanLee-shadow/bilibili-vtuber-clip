@@ -1,6 +1,7 @@
 """The visual quote has its own source and never becomes a substitute subtitle."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -33,7 +34,8 @@ def test_dynamic_placement_uses_all_frames_and_reserves_caption_area():
     for zones in (
         {},
         dict(ZONES, person_rois=[LEFT, RIGHT]),
-        dict(ZONES, popup_rois=[[0.0, 0.62, 1.0, 1.0]]),
+        dict(ZONES, chat_roi=None, popup_rois=[[0.0, 0.62, 1.0, 1.0]]),
+        dict(ZONES, chat_roi=[0.0, 0.62, 0.37, 0.95], popup_rois=[[0.0, 0.62, 1.0, 1.0]]),
         dict(ZONES, person_rois=[LEFT], video_player={"video_box": RIGHT}),
     ):
         assert reply_layout.position(zones) is None
@@ -202,8 +204,15 @@ def test_three_column_and_stacked_sidebar_layouts_carve_person_clock_and_sc_obst
     assert below_sc is not None and below_sc["side"] == "right"
     assert not reply_layout._overlap(below_sc["box"], stacked_sc["sc_roi"])
 
-    # When only pinned SC and person occupy the stage, never place a card over SC or person
-    only_sc_left = dict(three_col_zones, popup_rois=[[0.745, 0.026, 0.998, 0.856]])
+    # When left scrolling chat is unobstructed, a blocked right-only popup guess still lands in left chat
+    misguided_right_popup = dict(three_col_zones, popup_rois=[[0.745, 0.026, 0.998, 0.856]])
+    rescued = reply_layout.position(misguided_right_popup)
+    assert rescued is not None and rescued["side"] == "left"
+    for obstacle in [*three_col_zones["person_rois"], *three_col_zones["ignore_rois"], three_col_zones["sc_roi"]]:
+        assert not reply_layout._overlap(rescued["box"], obstacle)
+
+    # When only pinned SC and person occupy the stage (no scrolling chat sidebar), never place a card over SC or person
+    only_sc_left = dict(three_col_zones, chat_roi=None, popup_rois=[[0.745, 0.026, 0.998, 0.856]])
     assert reply_layout.position(only_sc_left) is None
 
     # End-to-end card plan on the three-column layout (matched vs unmatched cues)
@@ -230,7 +239,10 @@ def test_three_column_and_stacked_sidebar_layouts_carve_person_clock_and_sc_obst
 
 def test_short_native_danmaku_and_long_screen_sc_both_render_without_dedup_collision(tmp_path):
     from src.autoslice.reply_popup_ass import append_popups
-    from tests.test_reply_popup_ass import FONT, _subtitle
+    import importlib.util as _ilu
+    _spec = _ilu.spec_from_file_location('_trpa', Path(__file__).resolve().parents[1] / 'test_reply_popup_ass.py')
+    _mod = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_mod)
+    FONT, _subtitle = _mod.FONT, _mod._subtitle
 
     short_plain = {"t_s": 14.31, "text": "就要团子"}
     long_sc_text = "就要团子" * 10
@@ -305,3 +317,134 @@ def test_partial_repeats_require_unique_recent_sc_and_continuous_whole_phrases(t
     explicit = dict(t_s=23, text="换个话题吧", spoken=cue["text"], start_s=30, end_s=33)
     plain = {"t_s": 23, "text": explicit["text"]}
     assert reply_cards.plan(_clip(tmp_path, [screen, plain], [explicit]), [cue])[0]["text"] == plain["text"]
+
+
+def test_chat_sidebar_priority_and_utterance_matching_across_goldfish_layouts(tmp_path):
+    from types import SimpleNamespace
+    from src.autoslice.reply_popup_ass import append_popups
+    import importlib.util as _ilu
+    _spec = _ilu.spec_from_file_location('_trpa', Path(__file__).resolve().parents[1] / 'test_reply_popup_ass.py')
+    _mod = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_mod)
+    FONT, _subtitle = _mod.FONT, _mod._subtitle
+
+    # 1. Narrow inner-text chat_roi (width 0.198) + unusable far-right curtain popup_rois (Miting 1215 failure mode)
+    miting_zones = {
+        "chat_roi": [0.103, 0.15, 0.301, 0.69],
+        "person_rois": [[0.444, 0.074, 0.805, 0.945]],
+        "popup_rois": [[0.799, 0.085, 1.0, 0.65]],
+        "sc_roi": None,
+        "ignore_rois": [[0.015, 0.034, 0.207, 0.098]],
+    }
+    m_pos = reply_layout.position(miting_zones)
+    assert m_pos is not None and m_pos["side"] == "left"
+    assert not reply_layout._overlap(m_pos["box"], miting_zones["person_rois"][0])
+    assert not reply_layout._overlap(m_pos["box"], miting_zones["ignore_rois"][0])
+
+    # 2. Left chat column sandwiched between top-left watermark (y1=0.192) and mid-left pinned SC (y0=0.45) (Pako 1215 failure mode)
+    pako_zones = {
+        "chat_roi": [0.108, 0.278, 0.364, 0.906],
+        "person_rois": [[0.237, 0.0, 0.904, 0.917]],
+        "popup_rois": [[0.025, 0.19, 0.28, 0.45], [0.02, 0.575, 0.225, 0.84]],
+        "sc_roi": [0.11, 0.45, 0.36, 0.57],
+        "ignore_rois": [[0.02, 0.03, 0.125, 0.192]],
+    }
+    p_pos = reply_layout.position(pako_zones)
+    assert p_pos is not None and p_pos["side"] == "left"
+    assert not reply_layout._overlap(p_pos["box"], pako_zones["sc_roi"])
+    assert not reply_layout._overlap(p_pos["box"], pako_zones["ignore_rois"][0])
+
+    # Both danmaku and SC headers render inside both rescued boxes
+    for pos in (m_pos, p_pos):
+        for kind, msg in (("danmaku", "什么，有美团码了吗"), ("sc", "主要你这套衣服不是跟唱歌不共存吗")):
+            ass_out = append_popups(
+                _subtitle(),
+                [{"start_ms": 13190, "end_ms": 17190, "type": kind, "text": msg, **pos}],
+                FONT,
+            )
+            body = "".join(
+                ln.split("}", 1)[-1]
+                for ln in ass_out.splitlines()
+                if ",ReplyPopup," in ln and r"\p1" not in ln and not ln.endswith("}弹幕") and not ln.endswith("}醒目留言")
+            )
+            assert body == msg
+
+    # 3. Utterance matching survives Step 3 stutter vote difference, Step 9 edge filler addition, 1-char homophone polish, and clause splitting
+    bcut = [{"id": 1, "start_s": 13.19, "end_s": 15.15}, {"id": 2, "start_s": 59.09, "end_s": 63.53}]
+    voted = [
+        {"id": "d001", "final_text": "可，可以跟唱歌共存啊", "confidence": "高", "state": "KEEP"},
+        {"id": "d002", "final_text": "就要企鹅，就要企鹅，就要企鹅，就要企鹅，嗯，企鹅。", "confidence": "高", "state": "KEEP"},
+    ]
+    r1 = {"t_s": 0.48, "text": "主要你这套衣服不是跟唱歌不共存吗"}
+    r2 = {"t_s": 52.7, "text": "就要企鹅，就要企鹅"}
+    ev = [{"event": "tool_result", "request": {"tool": "danmaku"}, "result": [r1, r2]}]
+    draft = (
+        SimpleNamespace(trace={"events": ev}),
+        [
+            {"id": "d001", "final_text": "可以跟唱歌共存啊", "confidence": "高", "state": "KEEP", "reply_to": r1},
+            {"id": "d002", "final_text": voted[1]["final_text"], "confidence": "高", "state": "KEEP", "reply_to": r2},
+        ],
+    )
+    links = reply_cards.agreed_links(voted, bcut, [draft])
+    assert len(links) == 2
+
+    clip = _clip(tmp_path, [r1, r2], links)
+    (clip / "subs/screen_layout.json").write_text(json.dumps({"available": True, "zones": miting_zones}), encoding="utf-8")
+    # Step 9 splits d001 into an unrelated filler cue + the reply clause, and appends trailing "嗯。" to d002
+    final_cues = [
+        {"start_s": 13.19, "end_s": 13.80, "text": "先等一下"},
+        {"start_s": 13.80, "end_s": 15.15, "text": "可以跟唱歌共存啊"},
+        {"start_s": 59.09, "end_s": 63.53, "text": "就要企鹅，就要企鹅，就要企鹅，就要企鹅，嗯，企鹅。嗯。"},
+    ]
+    planned = reply_cards.plan(clip, final_cues)
+    assert [c["text"] for c in planned] == [r1["text"], r2["text"]]
+    assert planned[0]["start_ms"] == 13800  # triggers on the reply clause, NOT on "先等一下"
+    assert planned[1]["start_ms"] == 59090
+
+
+def test_carry_trim_context_rebases_screen_ocr_chat_and_layout(tmp_path):
+    import json
+    from src.autoslice.manual_lane import reply_cards
+
+    src = tmp_path / "orig"
+    push = tmp_path / "push"
+    dst = tmp_path / "trimmed"
+    (src / "subs").mkdir(parents=True)
+    (src / "danmaku").mkdir(parents=True)
+    layout_doc = {
+        "available": True,
+        "zones": {
+            "chat_roi": [0.026, 0.205, 0.257, 0.849],
+            "person_rois": [[0.28, 0.0, 0.875, 1.0]],
+            "popup_rois": [[0.028, 0.211, 0.255, 0.844]],
+            "sc_roi": [0.749, 0.0, 1.0, 0.301],
+        },
+    }
+    (src / "subs/screen_layout.json").write_text(json.dumps(layout_doc), encoding="utf-8")
+    (src / "danmaku/lines.json").write_text(
+        json.dumps([
+            {"t_s": -5.0, "type": "sc", "text": "开场前的醒目留言"},
+            {"t_s": 50.0, "text": "被剪掉中段里的弹幕"},
+            {"t_s": 100.7, "end_t_s": 108.7, "source": "screen_ocr", "text": "还有动态版"},
+        ]),
+        encoding="utf-8",
+    )
+    reply_cards.write_links(src, [
+        {"t_s": -5.0, "text": "开场前的醒目留言", "spoken": "谢谢你的SC", "start_s": 2.0, "end_s": 5.0},
+        {"t_s": 100.7, "text": "还有动态版", "spoken": "我看看。还有动态版", "start_s": 99.7, "end_s": 101.7},
+    ])
+    windows = [(0.0, 40.0), (48.44, 150.0)]
+    # wait: windows in carry_trim are on source clip clock: [(0.0, 40.0), (48.44, 160.0)] -> let's use [(0.0, 40.0), (48.44, 160.0)]
+    windows = [(0.0, 40.0), (48.44, 160.0)]
+    reply_cards.carry_trim(src, push, windows, offset=0.0)
+    reply_cards.carry_trim_context(src, dst, windows, offset=0.0)
+    # Copy pushed links into dst/subs/reply_links.json as step_import does
+    (dst / "subs/reply_links.json").write_bytes((push / "subs/reply_links.json").read_bytes())
+
+    cards = reply_cards.plan(
+        dst,
+        [
+            {"start_s": 2.0, "end_s": 5.0, "speaker": "李豆沙", "text": "谢谢你的SC"},
+            {"start_s": 91.26, "end_s": 93.26, "speaker": "李豆沙", "text": "我看看。还有动态版？"},
+        ],
+    )
+    assert [c["text"] for c in cards] == ["开场前的醒目留言", "还有动态版"]

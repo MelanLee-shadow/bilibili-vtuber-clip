@@ -205,6 +205,12 @@ def compose(run, route, make, *, reframe_small_face=True):
             run.layouts[route] = {"failure": run.failed[-1]["failure"], "tried": [target]}
             return
         floor = layouts.punch_floor(run.table, template, known)
+        short_cap = int(run.table.get("short_punch_chars") or 6)
+        row_texts = ([str(r.get("text") or "") for r in (run.column.rows or [])] if template.get("rows") == "column"
+                     else [str(x.get("text") if isinstance(x, dict) else x) for x in (known.get("lines") or [])])
+        if (known.get("people") == "solo" and template.get("text") in ("left", "right")
+                and row_texts and max(map(len, row_texts)) <= short_cap):
+            floor = max(floor, 176)
         refusals, crop_attempts, result = [], [], None
         best_small = None
         initial = template

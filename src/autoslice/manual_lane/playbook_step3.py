@@ -722,7 +722,7 @@ class _Agent:
     def finish(self, answers, *, drafts=()):
         from .package_guards import record_decided
         answers, nc_note = name_consistency.settle_playbook_rows(self, answers, drafts=drafts)
-        record_decided(self.ctx.clip_dir, self.unsubtitled(answers), self.trace.get('not_subtitled') or [])
+        record_decided(self.ctx.clip_dir, self.unsubtitled(answers), [*(self.trace.get('not_subtitled') or []), *(n for ag, _ in drafts for n in (ag.trace.get('not_subtitled') or []))])
         (_rows, final, _partitioned), (lines, lone, retained_unsplit) = self.partition(answers), self.layout(answers)
         dp, fp, norm = write_subtitles(self.ctx, self.bcut, final, decided=lines)
         _save(self.ctx, 'subs/cue_read_time.json', self.read_time_repairs); norm['lone_chars'] = lone

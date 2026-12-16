@@ -396,7 +396,17 @@ def danmaku_timeline(ctx: Ctx, cut_len: float) -> tuple[list[evidence_attach.Dan
     if manifest is not None:
         # a joined clip (a compilation, a trim): its source is a file made here and has no chat in any archive; its
         # chat is each piece's recording's, on the joined clock (11-18: every trim clip's chat lookup failed)
-        session, unknown = _joined_chat(ctx, manifest, local_xml, clip["recording_date"])
+        try:
+            session, unknown = _joined_chat(ctx, manifest, local_xml, clip["recording_date"])
+        except (OSError, RuntimeError):
+            from . import screen_danmaku_ocr
+            ocr_rows = screen_danmaku_ocr.fallback_timeline(ctx, cut_len)
+            if ocr_rows is not None:
+                _local(ctx, "danmaku/lines.json").write_text(
+                    json.dumps(ocr_rows, ensure_ascii=False, indent=1), encoding="utf-8"
+                )
+                return ocr_rows, []  # type: ignore[return-value]
+            raise
     else:
         source, directory = session_chat(ctx.adapters.danmaku, clip["recording_date"], clip.get("source_dir"))
         stem = Path(clip["source_name"]).stem

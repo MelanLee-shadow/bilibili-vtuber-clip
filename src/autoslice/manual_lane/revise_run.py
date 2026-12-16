@@ -141,9 +141,10 @@ def _import_subtitles(task: Path, state_x: ClipState, state: ClipState, cid: str
     xdir, ydir = task / "clips" / cid, task / "clips" / successor
     push = ydir / "revise" / "push"
     shutil.rmtree(push, ignore_errors=True)
-    if (xdir / package_guards.DECIDED_FILE).is_file():
-        (ydir / package_guards.DECIDED_FILE).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(xdir / package_guards.DECIDED_FILE, ydir / package_guards.DECIDED_FILE)
+    for extra_rel in (package_guards.DECIDED_FILE, "subs/screen_layout.json", "danmaku/lines.json"):
+        if (xdir / extra_rel).is_file():
+            (ydir / extra_rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(xdir / extra_rel, ydir / extra_rel)
     speakers = () if fresh_speakers else ("speaker/speaker.srt",)
     from . import reply_cards
     for rel in ("subs/final.srt", *speakers, "subs/doubts.json", writing_canon.FILE, reply_cards.LINKS):

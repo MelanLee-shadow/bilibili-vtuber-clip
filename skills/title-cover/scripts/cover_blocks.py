@@ -39,8 +39,8 @@ BLOCKS_SAFE_X0, BLOCKS_SAFE_X1 = 96, 1824   # multi-block horizontal safe zone (
 MAX_BLOCKS, MAX_ROWS, MAX_ROW_CHARS = 4, 3, 12    # 1-3 rows/block, up to 12 chars/row, total <=5 rows across cover
 MAX_TOTAL_ROWS = 5
 OTHER_FLOOR = 120
-PUNCH_START_PX = 210        # blocks punchline starting ceiling (210px; floor remains renderer.MIN_PUNCH = 120px)
-SIZE_OTHER = (OTHER_FLOOR, 170)     # (floor, start) of a block that is not the punchline
+PUNCH_START_PX = 246        # blocks punchline starting ceiling (246px; floor remains renderer.MIN_PUNCH = 120px)
+SIZE_OTHER = (OTHER_FLOOR, 190)     # (floor, start) of a block that is not the punchline
 OTHER_RATIO_CAP = 0.84      # non-punchline blocks stay visibly subordinate to the punchline
 FEED_UI_MASKS = ((1480, 885, 1920, 1080), (0, 920, 760, 1080), (1660, 0, 1920, 175), (0, 0, 96, 96))
 ZONES = ("head", "left", "right", "chest")
@@ -305,7 +305,7 @@ def _search(scene, w, h, zone, placed, ok=None):
 
 def sizes_of(renderer, block, scale=1.0, cap=None):
     """(floor, start) of the block's size: the punchline's floor is the renderer's MIN_PUNCH and its start ceiling is
-    PUNCH_START_PX (210).  `scale` < 1 lowers the start (never the floor): the words of a layout that must read in order
+    PUNCH_START_PX (246).  `scale` < 1 lowers the start (never the floor): the words of a layout that must read in order
     are given less than the biggest size so that all fit.  `cap`: a block that is not the punchline never starts above it."""
     punch = block.get("punch")
     floor, start = (renderer.MIN_PUNCH, PUNCH_START_PX) if punch else SIZE_OTHER
@@ -603,7 +603,7 @@ def _qualified_layouts(scene, font, blocks, style, background):
                 if qualified(renderer, blocks, ps):
                     at_scale.append(ps)
             found.extend(at_scale)
-            if found:
+            if found and (scene.head is None or scene.head_inferred or any(_heavy_head_count(scene, ps) == 0 for ps in found)):
                 return found, ordered
         if found:
             return found, ordered
@@ -659,25 +659,21 @@ def _arrangement(renderer, spec, font, base, background, style, lower_ok):
             "total": sum(p["size"] for p in placements), "guests": guests}
 
 
-CLEAR_PUNCH_ENOUGH = 160    # when whole-face-clear already reaches the 160px preferred punch floor, keep face 100% clear
-
-
 def attempt(renderer, spec, font, base, background, style):
-    """Lay the blocks out in one style: first with the host's whole face clear; only when no clear layout reaches
-    CLEAR_PUNCH_ENOUGH is mouth-and-chin overlap (`lower_ok`) tried, and it is taken only when it makes the words bigger."""
+    """Lay the blocks out in one style: keep the top 62% eyes-and-nose golden triangle 0-px clear; try whole-face
+    clear first, and take mouth-and-chin overlap (`lower_ok`) whenever whole-face-clear fails or makes words smaller."""
     reasons = []
     clear = lower = None
     try:
         clear = _arrangement(renderer, spec, font, base, background, style, False)
     except SystemExit as exc:
         reasons.append(str(exc))
-    if not (clear and clear["punch"] >= CLEAR_PUNCH_ENOUGH):
+    if not (clear and clear["punch"] >= PUNCH_START_PX):
         try:
             lower = _arrangement(renderer, spec, font, base, background, style, True)
         except SystemExit as exc:
             reasons.append(str(exc))
-    if clear and lower and (lower["punch"] // PUNCH_STEP, lower["total"]) <= (
-            clear["punch"] // PUNCH_STEP, clear["total"]):
+    if clear and lower and (lower["punch"], lower["total"]) <= (clear["punch"], clear["total"]):
         lower = None                        # no size gain: the face stays whole
     taken = lower or clear
     if taken is None:

@@ -1,0 +1,198 @@
+"""Single definition separating in-room / on-call live humans from played media voices across steps 4, 5, and 6.
+
+Crucial invariant: ordinary `linked_v8*` and live-person `guests_heard_v8` clips emit NO extra CPA calls and keep their
+`speaker/decision.json` byte-for-byte identical (`other_voice_kind` is written only when `"played_media"`).
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from . import publication_id, speaker_v8
+
+if TYPE_CHECKING:
+    from . import step4_other_voices as ov
+    from .runner import Ctx
+    from .srt_text import SrtCue
+    from .subtitle_track import TrackCue
+
+FIELD = "other_voice_kind"
+LIVE_PERSON = "live_person"
+PLAYED_MEDIA = "played_media"
+PLAYED_MEDIA_LABEL = "播放声源"
+
+
+def game_sound_video_cues(clip_dir: Path) -> set[int]:
+    """1-based final.srt cue numbers where Step 3's game_sound heard >=2 passes confirm `video` (played song/video/recording)."""
+    path = clip_dir / "subs/game_sound.json"
+    if not path.is_file():
+        return set()
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(rows, list):
+        return set()
+    out: set[int] = set()
+    for r in rows:
+        if isinstance(r, dict) and r.get("video") and isinstance(r.get("cue"), int):
+            removed = set(r.get("removed") or ())
+            if any(idx not in removed for idx in r["video"]):
+                out.add(int(r["cue"]))
+    return out
+
+
+def step3_sung_or_video_cues(clip_dir: Path, final_cues: Sequence[SrtCue]) -> set[int]:
+    """1-based cues in `final_cues` backed by Step-3 audio evidence of retained song (`【唱】`) or `game_sound` `video`."""
+    found = {n for n in game_sound_video_cues(clip_dir) if 1 <= n <= len(final_cues)}
+    doubts_path = clip_dir / "subs/doubts.json"
+    if not doubts_path.is_file():
+        return found
+    try:
+        doubts = json.loads(doubts_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return found
+    sung_texts: set[str] = set()
+    for d in doubts if isinstance(doubts, list) else ():
+        if not isinstance(d, dict) or d.get("drop"):
+            continue
+        readings = d.get("readings") or {}
+        if any(str(k).startswith("audio:") and "【唱】" in str(v) for k, v in readings.items()):
+            ft = " ".join(str(d.get("final_text") or "").split())
+            if ft:
+                sung_texts.add(ft)
+    if not sung_texts:
+        return found
+    for idx, cue in enumerate(final_cues, 1):
+        txt = " ".join(str(cue.get("text") or "").split())
+        if txt and any(s in txt or txt in s for s in sung_texts):
+            found.add(idx)
+    return found
+
+
+def audio_only_video_evidence(ctx: Ctx, screen: ov.Readings) -> ov.VideoEvidence | None:
+    """When no video plays on screen in a solo stream, route retained Step-3 played song/media cues through `other_voices`."""
+    from . import step4_other_voices as ov
+    from .srt_text import parse_srt
+    from .step_io import linked_session
+
+    if linked_session(ctx.session):
+        return None
+    final_path = ctx.clip_dir / "subs/final.srt"
+    if not final_path.is_file():
+        return None
+    final_cues = parse_srt(final_path.read_text(encoding="utf-8"))
+    if not step3_sung_or_video_cues(ctx.clip_dir, final_cues):
+        return None
+    frames: list[ov.FrameReading] = [
+        {"id": req["id"], "t": req["t"], "ok": True, "source": "audio_media_no_screen_video",
+         "video_playing": False, "video_subtitle": ""}  # type: ignore[typeddict-item]
+        for req in ov.cue_requests(final_cues)
+    ]
+    cue_readings = ov.Readings(frames=frames, calls=[], line="画面无视频播放器，按第 3 步检出的前景播放音频声源逐句核对（画面无内嵌字幕）")
+    return ov.VideoEvidence(screen, cue_readings, False)
+
+
+def decide_step4_kind(
+    ctx: Ctx,
+    mode: str,
+    final_cues: Sequence[SrtCue],
+    decided: Sequence[Mapping[str, Any]],
+) -> str | None:
+    """Return `'played_media'` ONLY when solo non-host cues are played media/song/broadcast; `None` otherwise (zero CPA calls)."""
+    from . import arrival, presence
+    from .step_io import linked_session
+
+    if linked_session(ctx.session) or mode.startswith("linked_v8"):
+        return None
+    guest_indices = [i for i, d in enumerate(decided) if d.get("speaker") == speaker_v8.GUEST_LABEL]
+    if not guest_indices:
+        return None
+    if mode == "other_voices_video":
+        return PLAYED_MEDIA
+    if any(d.get("label_from") == arrival.ENGINE for d in decided):
+        return None
+    media_cues = step3_sung_or_video_cues(ctx.clip_dir, final_cues)
+    bcast_lines = {
+        int(ev["line"])
+        for ev in presence.broadcast_evidence(
+            ctx.clip_dir,
+            [{"index": i + 1, "start_s": float(final_cues[i]["start_s"]), "end_s": float(final_cues[i]["end_s"]),
+              "text": str(final_cues[i]["text"]), "speaker": str(decided[i].get("speaker") or "")}
+             for i in range(min(len(final_cues), len(decided)))],
+        )
+        if "line" in ev
+    }
+    if all((i + 1) in (media_cues | bcast_lines) for i in guest_indices):
+        return PLAYED_MEDIA
+    return None
+
+
+def _read_decision(clip_dir: Path) -> dict[str, Any]:
+    path = clip_dir / "speaker/decision.json"
+    if not path.is_file():
+        return {}
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def inherited_import_fields(ctx: Ctx, rec: Mapping[str, Any]) -> dict[str, Any]:
+    """Carry `other_voice_kind='played_media'` from origin clip onto a trim/revise imported `speaker/decision.json`."""
+    candidates: list[Path] = []
+    src = str(rec.get("from") or "").strip()
+    if src:
+        src_p = Path(src)
+        candidates.extend([src_p, src_p.parent.parent])
+    cid = str((ctx.state.data.get("clip") or {}).get("cid") or "")
+    base_cid = publication_id.publication_cid(cid)
+    if base_cid and base_cid != cid:
+        candidates.append(ctx.clip_dir.parent / base_cid)
+    for cdir in candidates:
+        doc = _read_decision(cdir)
+        if doc.get(FIELD) == PLAYED_MEDIA or doc.get("mode") == "other_voices_video":
+            return {FIELD: PLAYED_MEDIA}
+    return {}
+
+
+def clip_other_voice_kind(ctx: Ctx) -> str | None:
+    """Resolve authoritative `other_voice_kind` (`'played_media'` or `'live_person'`), following trim/revise lineage."""
+    doc = _read_decision(ctx.clip_dir)
+    if doc.get(FIELD) in (LIVE_PERSON, PLAYED_MEDIA):
+        return str(doc[FIELD])
+    mode = str(doc.get("mode") or "")
+    if mode == "other_voices_video" or any(isinstance(r, Mapping) and r.get("watch_display") for r in (doc.get("cues") or ())):
+        return PLAYED_MEDIA
+    if mode == "import":
+        cid = str((ctx.state.data.get("clip") or {}).get("cid") or "")
+        base_cid = publication_id.publication_cid(cid)
+        if base_cid and base_cid != cid:
+            orig = _read_decision(ctx.clip_dir.parent / base_cid)
+            if orig.get(FIELD) in (LIVE_PERSON, PLAYED_MEDIA):
+                return str(orig[FIELD])
+            if orig.get("mode") == "other_voices_video":
+                return PLAYED_MEDIA
+    return LIVE_PERSON if (mode == "guests_heard_v8" or mode.startswith("linked_v8")) else None
+
+
+def is_played_media(ctx: Ctx, rule: Mapping[str, Any] | None = None) -> bool:
+    from .step_io import linked_session
+
+    if linked_session(ctx.session):
+        return False
+    if rule and rule.get("watch_projection"):
+        return True
+    return clip_other_voice_kind(ctx) == PLAYED_MEDIA
+
+
+def solo_played_media_for_title(ctx: Ctx, track: Sequence[TrackCue]) -> bool:
+    from .config import participant_names
+
+    if [n for n in participant_names(ctx.session) if n != speaker_v8.HOST]:
+        return False
+    return any(c.get("speaker") == speaker_v8.GUEST_LABEL for c in track) and is_played_media(ctx)

@@ -73,6 +73,7 @@ class Verdict(TypedDict):
     foreign: list[int]          # positions of the foreign clauses in parts(text)
     levels: dict[str, list[int]]   # hearing (level slug, `<slug>-again`) -> the foreign clauses it placed in a game part
     removed: list[int]          # the clauses every answering hearing placed there (two hearings or more answered)
+    video: list[int]            # the clauses every answering hearing placed in `video` (played song/video/recording)
     start_s: float | None       # where the first hearing heard the line's kept part start / the game part start
     end_s: float | None
 
@@ -155,6 +156,16 @@ def placed_in_game(text: str, rows: Sequence[Mapping[str, object]]) -> list[int]
     return out
 
 
+def placed_in_video(text: str, rows: Sequence[Mapping[str, object]]) -> list[int]:
+    """The foreign clauses of `text` that `rows` put in `video` (played song, video, recording, or character speech)."""
+    pieces = parts(text)
+    vid = [key(str(r["text"])) for r in rows if r["source"] == "video"]
+    other = [key(str(r["text"])) for r in rows if r["source"] != "video"]
+    every = bool(rows) and all(r["source"] == "video" for r in rows)
+    return [i for i in foreign_clauses(text)
+            if every or (any(key(pieces[i]) in v for v in vid) and not any(key(pieces[i]) in o for o in other))]
+
+
 def decide(cues: Sequence[TrackCue], wins: Sequence[dict], records: Sequence[Mapping[str, object]],
            slugs: Sequence[str]) -> list[Verdict]:
     """A verdict per window from the records of the passes; `slugs` the hearings asked, the first one's timing is used."""
@@ -165,13 +176,16 @@ def decide(cues: Sequence[TrackCue], wins: Sequence[dict], records: Sequence[Map
         answers = {s: a for s in slugs for r in records
                    if r.get("win") == win["win"] and r.get("slug") == s and (a := answer(r)) is not None}
         levels = {s: placed_in_game(text, a) for s, a in answers.items()}
+        v_levels = {s: placed_in_video(text, a) for s, a in answers.items()}
         removed = sorted(set.intersection(*(set(v) for v in levels.values()))) if len(levels) >= 2 else []
+        vid_c = sorted(set.intersection(*(set(v) for v in v_levels.values()))) if len(v_levels) >= 2 else []
         start = end = None
         timing = next((answers[s] for s in slugs if s in answers), None)
         if removed and timing is not None:
             start, end = _kept_times(text, removed, timing, float(win["audio"][0]), win["core"])
         out.append({"cue": n, "text": text, "line_s": [float(win["core"][0]), float(win["core"][1])],
-                    "foreign": foreign_clauses(text), "levels": levels, "removed": removed, "start_s": start, "end_s": end})
+                    "foreign": foreign_clauses(text), "levels": levels, "removed": removed,
+                    **({"video": vid_c} if vid_c else {}), "start_s": start, "end_s": end})
     return out
 
 
