@@ -37,6 +37,7 @@ IMPORT_LISTEN_MARK = "IMPORT_LISTEN_MARK"     # a push carries a listening markï
 IMPORT_FILES = {"final.srt": "subs/final.srt", "speaker.srt": "speaker/speaker.srt", "review.tsv": "subs/review.tsv",
                 "reply_links.json": "subs/reply_links.json",
                 "doubts.json": "subs/doubts.json", "writing_canon.json": "subs/writing_canon.json",
+                "entity_settle.json": "subs/entity_settle.json",
                 "cut.srt": "subs/cut.srt",      # cut.srt: the sentences the owner marked åˆ  (cut-clock times); trim_run cuts them from the video
                 "baseline.srt": "subs/baseline.srt",    # baseline.srt: the subtitles as the owner saw them before he edited (owner_edits)
                 "not_subtitled.json": "subs/not_subtitled.json",   # lines the owner decided to leave unsubtitled (package_guards.record_owner_decided)

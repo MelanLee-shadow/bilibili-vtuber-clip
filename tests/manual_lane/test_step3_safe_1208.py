@@ -30,12 +30,13 @@ def test_two_completed_runs_that_agree_release_low_confidence_hold():
 
 
 def test_gift_thanks_doubt_mechanically_clears_noun_question_affects_meaning():
+    # Keyword gift-thanks whitelist in step3_doubts is retired; noun_questions keep declared affects_meaning for semantic_challenge
     doubt = {"id": "d014", "current": "谢谢蹦蹦的小花花"}
     decided = {"state": "KEEP", "final_text": "谢谢蹦蹦的小花花", "affects_meaning": False,
                "source": "CPA", "maintained": False, "confidence": "高"}
     asked = [{"text": "蹦蹦", "kind": "person", "why": "缺少送礼记录", "affects_meaning": True}]
     out = step3_doubts.decided_doubt(doubt, decided, {"noun_questions": asked})
-    assert out["noun_questions"][0]["affects_meaning"] is False
+    assert out["noun_questions"][0]["affects_meaning"] is True
     # non-gift sentence preserves the agent's affects_meaning declaration
     plain_d = {"id": "d015", "current": "蹦蹦今天来了吗"}
     plain_dec = {**decided, "final_text": "蹦蹦今天来了吗"}

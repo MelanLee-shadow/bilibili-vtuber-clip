@@ -606,3 +606,40 @@ def test_local_pcm_finds_damage_between_loud_passages_and_mux_delay(tmp_path):
                     "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", str(delayed)], check=True)
     with pytest.raises(fwr.LocalAudioVerificationError, match="LOCAL_PCM_(DURATION_MISMATCH|TIMING_SHIFT)"):
         fwr.verify_local_pcm_alignment(cut, delayed, intro_offset_ms=0)
+
+
+def test_local_pcm_skips_breathing_hiss_window_without_breaking_quiet_or_silent_clips(tmp_path):
+    """Regression for OCI3 12-14 clip #1 (window-18 std=21.3 mic hiss dropping AAC correlation to 0.8676 < 0.88):
+    normal speech clips skip <80 PCM-std breathing windows, genuinely quiet clips still verify via the 0-window fallback,
+    and digital silence (<8 PCM-std) still raises LOCAL_PCM_SILENT."""
+    rng = np.random.default_rng(1216)
+    base = _synth_signal(20.0, seed=91)
+    # Insert a 3s breathing/mic-hiss pause (std ~ 21) in the middle where independent codec floor noise lowers corr < 0.88
+    p0, p1 = 8 * SR, 11 * SR
+    hiss_cut = rng.normal(0.0, 21.0, size=p1 - p0).astype("<i2")
+    hiss_burned = (0.82 * hiss_cut + rng.normal(0.0, 13.0, size=p1 - p0)).astype("<i2")
+    sig_cut = base.copy()
+    sig_burned = base.copy()
+    sig_cut[p0:p1] = hiss_cut
+    sig_burned[p0:p1] = hiss_burned
+
+    cut_mp4, burned_mp4 = tmp_path / "cut_hiss.mp4", tmp_path / "burned_hiss.mp4"
+    _write_mp4_from_pcm(cut_mp4, sig_cut)
+    _write_mp4_from_pcm(burned_mp4, sig_burned)
+    res = fwr.verify_local_pcm_alignment(cut_mp4, burned_mp4, intro_offset_ms=0)
+    assert len(res["windows"]) >= 4
+
+    # Genuinely very quiet speech everywhere (std ~ 35, all < 80) triggers the len(chosen) == 0 fallback and still passes
+    quiet = np.clip((_synth_signal(12.0, seed=92).astype(np.float64) * 0.008), -120, 120).astype("<i2")
+    q_cut, q_burned = tmp_path / "q_cut.mp4", tmp_path / "q_burned.mp4"
+    _write_mp4_from_pcm(q_cut, quiet)
+    _write_mp4_from_pcm(q_burned, quiet)
+    assert len(fwr.verify_local_pcm_alignment(q_cut, q_burned, intro_offset_ms=0)["windows"]) >= 1
+
+    # True near-digital-silence (< 8.0 std everywhere) still raises LOCAL_PCM_SILENT
+    silent = rng.normal(0.0, 2.0, size=10 * SR).astype("<i2")
+    s_cut, s_burned = tmp_path / "s_cut.mp4", tmp_path / "s_burned.mp4"
+    _write_mp4_from_pcm(s_cut, silent)
+    _write_mp4_from_pcm(s_burned, silent)
+    with pytest.raises(fwr.LocalAudioVerificationError, match="LOCAL_PCM_SILENT"):
+        fwr.verify_local_pcm_alignment(s_cut, s_burned, intro_offset_ms=0)

@@ -79,7 +79,7 @@ def _save(path: Path, value: object) -> None:
 def snapshot_before(ctx: Ctx) -> None:
     before = ctx.clip_dir / ROOT / "before"
     before.mkdir(parents=True, exist_ok=True)
-    for rel in ("subs/final.srt", "subs/doubts.json", "speaker/speaker.srt", "pkg/REVIEW.md"):
+    for rel in ("subs/final.srt", "subs/doubts.json", "subs/entity_settle.json", "subs/semantic_challenge.json", "speaker/speaker.srt", "pkg/REVIEW.md"):
         source = ctx.clip_dir / rel
         if source.exists():
             dest = before / rel

@@ -94,37 +94,13 @@ def doubt_entry(cue: SrtCue, clip: ClipInfo, ev: CueEvidence, *, differing: Sequ
 
 
 def _enforce_low_conf_noun_meaning(questions: object, text: str, confidence: str) -> tuple[object, bool]:
-    """Only an unclear referent (including an unspecified `affects_meaning`) forces a meaning hold; single-referent orthography keeps its verdict."""
-    normed = _norm_noun_questions(questions, text)
-    if confidence != "低" or not isinstance(normed, list) or not normed:
-        return normed, False
-    from . import knowledge_observe, text_overlap
-    slots = [text_overlap.key(s).casefold() for s in knowledge_observe.thanked_senders(text)]
-    def is_sender(q: Mapping[str, object]) -> bool:
-        asked = text_overlap.key(str(q.get("text") or "")).casefold()
-        return bool(asked) and any(asked in slot for slot in slots)
-    forced = any(isinstance(q, Mapping) and q.get("affects_meaning") is not False and not is_sender(q) for q in normed)
-    return normed, forced
-
-
-def _norm_noun_questions(questions: object, text: str) -> object:
-    """A noun question about the viewer a gift is thanked for (the sender slot of 「谢谢 ___ 的〔礼物〕」,
-    knowledge_observe.thanked_senders) does not affect the meaning: that name is a viewer's, not channel knowledge, and
-    must not hold the clip (511460 「谢谢蹦蹦的小花花」 stopped at ENTITY_UNSETTLED, 12-08).  Every other question in the
-    sentence keeps what the agent declared."""
-    if not isinstance(questions, list) or not questions or not text:
-        return questions
-    from . import knowledge_observe, text_overlap
-    slots = [text_overlap.key(s).casefold() for s in knowledge_observe.thanked_senders(text)]
-    if not slots:
-        return questions
-
-    def sender(q: Mapping[str, object]) -> bool:
-        asked = text_overlap.key(str(q.get("text") or "")).casefold()
-        return bool(asked) and any(asked in slot for slot in slots)
-
-    return [{**q, "affects_meaning": False} if isinstance(q, Mapping) and "affects_meaning" in q and sender(q) else q
-            for q in questions]
+    """Only an unclear referent (including an unspecified `affects_meaning`) forces a meaning hold; single-referent orthography keeps its verdict.
+    Keyword-based gift-thanks exemptions are retired in favour of the unified pre-burn semantic_challenge loop (维护者)."""
+    del text
+    if confidence != "低" or not isinstance(questions, list) or not questions:
+        return questions, False
+    forced = any(isinstance(q, Mapping) and q.get("affects_meaning") is not False for q in questions)
+    return questions, forced
 
 
 def decided_doubt(doubt: doubt_policy.FinalDoubt, decided: doubt_policy.Decision, row: doubt_policy.CpaAnswer | None,
@@ -146,6 +122,7 @@ def decided_doubt(doubt: doubt_policy.FinalDoubt, decided: doubt_policy.Decision
                 **({"runs_same": decided["runs_same"]} if "runs_same" in decided else {}),
                 **({"runs_high": decided["runs_high"]} if "runs_high" in decided else {}),
                 **({"noun_questions": asked} if asked else {}),
+                **({"noun_forced_meaning": True} if (force_meaning and not decided["affects_meaning"]) else {}),
                 **cast("Mapping[str, str]", between or {}),
                 other_speaker_text=str(row.get("other_speaker_text") or "").strip(),
                 other_first=bool(row.get("other_first")), **cast("Mapping[str, bool]", after or {})))

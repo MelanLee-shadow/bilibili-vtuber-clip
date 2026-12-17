@@ -112,11 +112,14 @@ def test_only_the_sender_slot_of_a_gift_thanks_is_a_viewer(text, slots):
     assert ko.thanked_senders(text) == slots
 
 
-def test_a_gift_thanks_frees_only_the_sender_question_not_another_name_in_the_sentence():
+def test_low_conf_noun_questions_preserve_declared_affects_meaning_for_semantic_challenge():
+    """Keyword-based gift-thanks exemptions in step3_doubts are retired so all unsettled meaning-flagged noun questions
+    enter the unified pre-burn semantic_challenge loop regardless of phrasing (维护者)."""
     from src.autoslice.manual_lane import step3_doubts
-    decided = {"state": "KEEP", "final_text": "感谢蹦蹦的辣条，刚才abc说要来", "affects_meaning": True,
-               "source": "CPA", "maintained": False, "confidence": "高"}
+    decided = {"state": "KEEP", "final_text": "感谢蹦蹦的辣条，刚才abc说要来", "affects_meaning": False,
+               "source": "CPA", "maintained": False, "confidence": "低"}
     asked = [{"text": "蹦蹦", "kind": "person", "why": "不认识", "affects_meaning": True},
-             {"text": "abc", "kind": "person", "why": "不确定是谁", "affects_meaning": True}]
+             {"text": "abc", "kind": "person", "why": "不确定是谁", "affects_meaning": False}]
     out = step3_doubts.decided_doubt({"id": "d001", "current": decided["final_text"]}, decided, {"noun_questions": asked})
-    assert [q["affects_meaning"] for q in out["noun_questions"]] == [False, True]
+    assert [q["affects_meaning"] for q in out["noun_questions"]] == [True, False]
+    assert out["affects_meaning"] is True

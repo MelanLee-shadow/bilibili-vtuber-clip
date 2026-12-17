@@ -51,6 +51,7 @@ MAX_PIECE_OFFSET_ERROR_MS = 150.0
 MAX_WINDOW_DRIFT_MS = 80.0
 MAX_DURATION_DELTA_MS = 300
 MIN_VOICED_STD = 8.0
+MIN_WINDOW_VOICED_STD = 80.0
 
 
 class LocalAudioVerificationError(ValueError):
@@ -162,12 +163,23 @@ def _select_voiced_windows(samples: np.ndarray) -> list[tuple[str, int, int]]:
     # Equal-sized windows avoid a tiny final fragment at the end of a long clip.
     length = total - 2 * edge
     count = max(1, math.ceil(length / (MAX_WINDOW_S * SAMPLE_RATE)))
-    chosen: list[tuple[str, int, int]] = []
+    candidates: list[tuple[str, int, int, float]] = []
     for i in range(count):
         lo = edge + i * length // count
         hi = edge + (i + 1) * length // count
-        if float(np.std(samples[lo:hi])) >= MIN_VOICED_STD:
-            chosen.append((f"window-{i + 1}", lo, hi))
+        std = float(np.std(samples[lo:hi]))
+        candidates.append((f"window-{i + 1}", lo, hi, std))
+    chosen: list[tuple[str, int, int]] = [
+        (lbl, lo, hi) for lbl, lo, hi, std in candidates if std >= MIN_WINDOW_VOICED_STD
+    ]
+    if len(chosen) < 2:
+        floor = MIN_VOICED_STD if not chosen else 32.0
+        above_floor = [(lbl, lo, hi, std) for lbl, lo, hi, std in candidates if std >= floor]
+        if above_floor and (not chosen or len(above_floor) >= 2):
+            stds_desc = sorted((std for _, _, _, std in above_floor), reverse=True)
+            ref_std = stds_desc[1] if (chosen and len(stds_desc) >= 2) else stds_desc[0]
+            thresh = max(floor, 0.5 * ref_std)
+            chosen = [(lbl, lo, hi) for lbl, lo, hi, std in above_floor if std >= MIN_WINDOW_VOICED_STD or (std >= floor and std >= thresh)]
     if not chosen:
         raise LocalAudioVerificationError("LOCAL_PCM_SILENT", "no voiced window above digital silence floor in cut audio")
     return chosen
@@ -212,10 +224,17 @@ def _verify_local_compilation_pieces(
         excerpt_len = min(int(6.0 * SAMPLE_RATE), cut_s1 - cut_s0)
         if excerpt_len < int(1.0 * SAMPLE_RATE):
             continue
-        template = cut_samples[cut_s0 : cut_s0 + excerpt_len]
-        if float(np.std(template)) < MIN_VOICED_STD:
+        best_off = 0
+        best_std = -1.0
+        step_n = max(int(1.0 * SAMPLE_RATE), excerpt_len // 2)
+        for off in range(0, max(1, (cut_s1 - cut_s0) - excerpt_len + 1), step_n):
+            s_val = float(np.std(cut_samples[cut_s0 + off : cut_s0 + off + excerpt_len]))
+            if s_val > best_std:
+                best_std, best_off = s_val, off
+        if best_std < MIN_VOICED_STD:
             continue
-        src_start_ms = int(piece["source_start_ms"]) + (lo - int(piece["compiled_start_ms"]))
+        template = cut_samples[cut_s0 + best_off : cut_s0 + best_off + excerpt_len]
+        src_start_ms = int(piece["source_start_ms"]) + (lo - int(piece["compiled_start_ms"])) + round((best_off * 1000.0) / SAMPLE_RATE)
         margin_ms = 1_500
         read_start_ms = max(0, src_start_ms - margin_ms)
         lead_ms = src_start_ms - read_start_ms

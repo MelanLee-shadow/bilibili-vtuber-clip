@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
-from . import compilation, cover_import, gates, guest_identity, owner_edits, publication_id, subtitle_track, trim, writing_canon
+from . import compilation, cover_import, entity_settle, gates, guest_identity, owner_edits, publication_id, subtitle_track, trim, writing_canon
 from .adapters import Adapters
 from .lane_rules import rules
 from .recorder_events import Danmaku
@@ -362,6 +362,8 @@ def _build(task: Path, ctx: Ctx, mat: _Material, passed: list[trim.Span], adapte
                 ensure_ascii=False, indent=1), encoding="utf-8")
     if (canon := ctx.clip_dir / writing_canon.FILE).is_file():    # X's verdicts on its words: Y takes them over
         shutil.copyfile(canon, push / writing_canon.FILE)
+    if (settled := ctx.clip_dir / entity_settle.FILE).is_file():
+        shutil.copyfile(settled, push / entity_settle.FILE)
     from .step_import import IMPORT_DIR, imported, owner_decided, record_import
     edited = None
     if owner_decided(ctx):      # which of X's sentences the owner edited goes with each sentence Y keeps (Y's push has no baseline)

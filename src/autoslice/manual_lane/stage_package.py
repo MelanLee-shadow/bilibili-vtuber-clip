@@ -1236,7 +1236,7 @@ def _wide_round_snapshot(ctx: Ctx, number: int, *, restore: bool) -> None:
     from . import wide_held
 
     root = ctx.clip_dir / wide_held.ROOT / f"round-{number}"
-    for rel in ("subs/final.srt", "subs/doubts.json", "speaker/speaker.srt", "pkg/REVIEW.md"):
+    for rel in ("subs/final.srt", "subs/doubts.json", "subs/entity_settle.json", "subs/semantic_challenge.json", "speaker/speaker.srt", "pkg/REVIEW.md"):
         current, saved = ctx.clip_dir / rel, root / rel
         if restore:
             if saved.exists():

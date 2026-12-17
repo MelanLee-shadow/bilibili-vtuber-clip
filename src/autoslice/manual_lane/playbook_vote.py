@@ -221,22 +221,24 @@ def union_noun_questions(rows: list[Row], samples: Sequence[Sequence[Row]]) -> N
             row["noun_questions"] = [*standing.values(), *loose]
             if row.get("drop"):
                 continue
-            # If any run flagged an unsettled meaning-affecting proper-noun question (not a gift-thanks viewer) with
-            # competing cross-run candidates, propagate low confidence / vote_conflicts so it cannot slip past listening
-            from . import knowledge_observe, spelling_doubts, text_overlap
-            thanked = [text_overlap.key(s).casefold() for s in knowledge_observe.thanked_senders(final)]
+
+
+
+            from . import spelling_doubts
             for sq in standing.values():
                 qtxt = str(sq.get("text") or "").strip()
-                if not qtxt or any(text_overlap.key(qtxt).casefold() in s for s in thanked):
+                if not qtxt:
                     continue
                 cands = [str(c).strip() for c in (sq.get("candidates") or ()) if str(c).strip() and str(c).strip() != qtxt]
                 if cands:
                     all_forms = [qtxt, *cands]
                     phon = "same" if spelling_doubts.same_pronunciation(all_forms) else "near"
-                    conflict = {"candidates": all_forms, "phonetic": phon}
+                    conflict = {"candidates": all_forms, "phonetic": phon, "from_noun_question": True}
                     if conflict not in (row.get("vote_conflicts") or ()):
                         row.setdefault("vote_conflicts", []).append(conflict)
                 if sq.get("affects_meaning") is True and cands:
+                    if not row.get("affects_meaning") or row.get("confidence") != "低":
+                        row["noun_forced_meaning"] = True
                     row["confidence"] = "低"
                     row["affects_meaning"] = True
 

@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, cast
 
-from . import entity_lookup, entity_settle, gift_names, knowledge_observe, listen_mark_entry, writing_canon
+from . import entity_lookup, entity_settle, gift_names, knowledge_observe, listen_mark_entry, semantic_challenge, writing_canon
 from .runner import Ctx
 
 if TYPE_CHECKING:
@@ -21,4 +21,6 @@ def settle_edits(ctx: Ctx, edited: dict[int, TrackCue], track: Sequence[TrackCue
     cleaned = writing_canon.settle_edits(ctx, cleaned, track, changed, reviewed_cues=reviewed_cues)
     settled = entity_settle.settle_edits(ctx, cleaned, track, changed, graph=knowledge_observe.graph(), lookup=entity_lookup.make(ctx))
     settled = cast("dict[int, TrackCue]", gift_names.settle_edits(ctx, settled, track, changed["skipped"]))      # a gift name is the closed list's, in a rewrite too
-    return writing_canon.refuse_unshapeable_edits(settled, track, reviewed_cues, changed["skipped"])   # last: the final texts
+    shaped = writing_canon.refuse_unshapeable_edits(settled, track, reviewed_cues, changed["skipped"])   # last: the final texts
+    semantic_challenge.attest_review_edits(ctx, shaped, track, cast("semantic_challenge.ReviewEditLog", changed))
+    return shaped

@@ -347,6 +347,17 @@ def spoiler_answer(reveals: str = "答案", why: str = "fake: 结尾才揭晓的
     return json.dumps({"spoiled": True, "reveals": reveals, "why": why}, ensure_ascii=False)
 
 
+def is_semantic_challenge(call_id: str) -> bool:
+    return call_id.startswith("semantic-challenge")
+
+
+def semantic_challenge_hold_answer(prompt_text: str) -> str:
+    cids = list(dict.fromkeys(re.findall(r'"challenge_id":\s*"(ch\d+|rvh\d+)"', prompt_text)))
+    return json.dumps({"answers": [{"challenge_id": c, "action": "hold", "rewritten_text": "",
+                                    "harmless_category": "", "explanation": "fake hold", "evidence": []}
+                                   for c in cids]}, ensure_ascii=False)
+
+
 def is_writing_canon(call_id: str) -> bool:
     return call_id.startswith("writing-canon")
 
@@ -612,6 +623,8 @@ class FakeCpa:
             elif call_id.startswith("name-consistency") and not self.responses:
                 text = json.dumps([{"group": g, "is_name": False, "spelling": "", "places": [], "reason": "fake"}
                                    for g in re.findall(r'"group":\s*"(g\d+)"', prompt_text)], ensure_ascii=False)
+            elif is_semantic_challenge(call_id) and not self.responses:
+                text = semantic_challenge_hold_answer(prompt_text)
             else:
                 with self._lock:
                     text = (COVER_BRIEF if call_id == "cover-brief" else COVER_EMOTE if call_id == "cover-emote"
@@ -666,7 +679,8 @@ class IdCpa:
     def prompts(self) -> list[str]:
         return [prompt for _call_id, prompt in _parallel_key(self._rows)]
 
-    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None, source=None):
+    def ask(self, *, call_id, prompt_text, model, effort, remote_dir, tries=None, max_output_tokens=None, json_object=False, source=None):
+        del json_object
         if is_agent_call(call_id):       # the playbook path (single-speaker and linked clips): rows override by id
             with self._lock:
                 self._rows.append((call_id, prompt_text))
@@ -674,6 +688,11 @@ class IdCpa:
                     "usage": {"total_tokens": 10}, "attempts": 1, "stderr_tail": "",
                     "response_text": keep_all_agent_reply(call_id, prompt_text, self.rows)}
         ids = list(dict.fromkeys(re.findall(r'"id": "(d\d+|维护者\d+|k\d+)"', prompt_text)))
+        if is_semantic_challenge(call_id):
+            with self.meter, self._lock:
+                self._rows.append((call_id, prompt_text))
+            return {"call_id": call_id, "model": model, "effort": effort, "rc": 0, "elapsed_s": 0.1,
+                    "response_text": semantic_challenge_hold_answer(prompt_text), "stderr_tail": ""}
         if is_writing_canon(call_id):
             with self.meter, self._lock:
                 self._rows.append((call_id, prompt_text))

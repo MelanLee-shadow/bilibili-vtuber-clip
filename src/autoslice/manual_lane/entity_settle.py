@@ -102,9 +102,28 @@ def affects_meaning(kept: str, declared: bool | None = None, *, plural: bool = F
     return bool(declared) or kept in OBJECT_UNCLEAR
 
 
-def _binding_blocks(b: Mapping[str, Any]) -> bool:
-    token = str(b.get("before") or b.get("token") or "")
-    return bool(b.get("state") == OPEN and b.get("affects_meaning") and not ep.is_plural(token))
+def _binding_blocks(b: Mapping[str, Any], *, current_sentence: str | None = None) -> bool:
+    tok = str(b.get("before") or b.get("token") or "")
+    if not (b.get("state") == OPEN and b.get("affects_meaning") and not ep.is_plural(tok)):
+        return False
+    return not (b.get("attested_harmless") and (current_sentence is None or str(b.get("sentence") or "") == current_sentence))
+
+
+def active_bindings(record: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Effective bindings of `record`, with latest step-9 `review` entries superseding rewritten cues."""
+    by_cue: dict[int, list[dict[str, Any]]] = {}
+    for b in (record.get("bindings") if isinstance(record.get("bindings"), list) else ()):
+        if isinstance(b, dict) and isinstance(b.get("cue"), int) and not isinstance(b.get("cue"), bool):
+            by_cue.setdefault(b["cue"], []).append(b)
+    for rev in (record.get("review") if isinstance(record.get("review"), list) else ()):
+        if isinstance(rev, Mapping):
+            for c in (rev.get("cues") if isinstance(rev.get("cues"), list) else ()):
+                if isinstance(c, int) and not isinstance(c, bool):
+                    by_cue[c] = []
+            for b in (rev.get("bindings") if isinstance(rev.get("bindings"), list) else ()):
+                if isinstance(b, dict) and isinstance(b.get("cue"), int) and not isinstance(b.get("cue"), bool):
+                    by_cue.setdefault(b["cue"], []).append(b)
+    return [b for c in sorted(by_cue) for b in by_cue[c]]
 
 
 _KEPT_WORDS = {KEPT_AMBIGUOUS: "模型认为可能指两个以上的对象", KEPT_GENERIC: "泛指的词，不是具体的某个人",
@@ -630,7 +649,9 @@ def process_lines(record: dict[str, Any]) -> list[str]:
     name_of = {o["id"]: "、".join(o["names"]) or o["class"] for o in objects}
     looked = {o["id"]: {"not_found": "，已查：没有查到性别", "failed": "，已查：查询失败"}.get(o.get("looked_up", ""), "") for o in objects}
     opens = [f"实体定案待定（open）：句{b['cue']}「{b['before']}」指 {name_of.get(b['object'], '?')}，{_KEPT_WORDS[b['kept']]}"
-             f"{looked.get(b['object'], '')}，保留原字形" + ("；影响意思，拦发布（ENTITY_UNSETTLED）" if _binding_blocks(b) else "")
+             f"{looked.get(b['object'], '')}，保留原字形"
+             + ("；经语义质询独立复议确认不影响理解，保留原字放行" if b.get("attested_harmless")
+                else ("；影响意思，拦发布（ENTITY_UNSETTLED）" if _binding_blocks(b) else ""))
              for b in bindings if b["state"] == OPEN]
     unfound = [f"实体定案待定（open）：「{'、'.join(q['names']) or q['about']}」{'查询失败' if q['lookup'] == 'failed' else '没有查到性别'}，"
                f"按类默认写（句{'、'.join(str(c) for c in q['cues'])}）"
@@ -723,9 +744,13 @@ def unsettled(ctx: Ctx) -> str:
     if failed := record.get("review_failed"):
         return f"第 9 步复核后的实体定案没有跑成：{'；'.join(failed)}"[:600]
     if record.get("version", 1) >= RECORD_VERSION:
-        for b in [*record["bindings"], *(b for r in record.get("review") or [] for b in r["bindings"])]:
-            if _binding_blocks(b):
-                return f"句{b['cue']}「{b['before']}」指哪个对象没有定下（{_KEPT_WORDS[b['kept']]}），影响意思"[:600]
+        fp = ctx.clip_dir / "subs/final.srt"
+        flat = [writing_canon.join_lines(str(c["text"])) for c in st.parse_blocks(fp.read_text(encoding="utf-8"))] if fp.is_file() else []
+        for b in active_bindings(record):
+            cn = b["cue"] if isinstance(b.get("cue"), int) and not isinstance(b.get("cue"), bool) else 0
+            if _binding_blocks(b, current_sentence=flat[cn - 1] if 1 <= cn <= len(flat) else None):
+                kk = str(b.get("kept") or "")
+                return f"句{cn}「{b.get('before', '')}」指哪个对象没有定下（{_KEPT_WORDS.get(kk, kk)}），影响意思"[:600]
     return ""
 
 

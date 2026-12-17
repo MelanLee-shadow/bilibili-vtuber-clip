@@ -322,6 +322,16 @@
         "reason": "实体定案：每片一次，把字幕里遮蔽后的每一处第三人称代词绑到一个指代对象（已知对象、新对象或不是代词），并只在字幕明文说了性别时给出逐字引文。不判对错也不写代词字：写哪个字由代码按知识图、检索、片内引文和频道 §六 的类默认决定。是逐处指代裁定，不是自查复审也不是单纯确认，按「其余逐句裁定」保持 medium，与 name-consistency 同档；模型固定 Sol（频道主要求的裁定类用途）。若实跑里出现绑错（同一个人被拆成两个对象、群体被当成个人）再按证据升档，不先行抬高。",
         "source": "U168（其余逐句裁定 -> medium）；行政 2026-12-05：登记 entity-settle，模型 Sol；prompts/entity_settle.md"
       },
+      "semantic-challenge": {
+        "effort": "medium",
+        "reason": "烧录前语义质询答复：仅当片内存在代码按确定性规则定不下的未决代词或非跨轮音异低把握疑点时触发，结合整片上下文、弹幕与听音候选选择改写消歧、给出带逐字引文的无害语义解释或诚实挂起。属逐句语义生成与裁定，保持 medium。",
+        "source": "公开规则"
+      },
+      "semantic-challenge-review": {
+        "effort": "high",
+        "reason": "烧录前语义质询独立复议：零草稿新会话，先盲判成品字幕中该处的合理指代对象与核心意思，再核验质询答复的引文与改写是否真能消除人物混淆且未凭空造词。属审他人结论的判官复核，定为 high。",
+        "source": "公开规则"
+      },
       "name-consistency": {
         "effort": "medium",
         "reason": "片内名字统一：每片一次，判哪些多写法组是名字、哪几处确实是这个名字、用哪种已有写法。是逐组裁定，不是自查复审也不是单纯确认，按「其余逐句裁定」保持 medium。",
@@ -558,7 +568,7 @@
       "min_uploaders": 2
     },
     "viewer_thanks": {
-      "_doc": "一条 entity 的每句原话都是在谢观众的礼物（同时有 thanks 里的一个词和 gifts 里的一个词）时，这个名字是送礼的观众，不是圈内知识，不留（11-14 实测：四条片里三个观众名被当成人物）。第 3 步：只有「谢谢 ___ 的〔礼物〕」送礼人位置上的名字（knowledge_observe.thanked_senders）的专名提问记 affects_meaning=false，不因观众名卡片，同句其他专名照常（step3_doubts._norm_noun_questions；12-08 线上「谢谢蹦蹦的小花花」卡 ENTITY_UNSETTLED）",
+      "_doc": "一条 entity 的每句原话都是在谢观众的礼物（同时有 thanks 里的一个词和 gifts 里的一个词）时，这个名字是送礼的观众，不是圈内知识，不留（11-14 实测：四条片里三个观众名被当成人物）。第 3 步关于路人观众网名或口语代词是否影响句意的放行，不再依赖谢谢句式白名单，统一交烧录前 semantic_challenge 语义质询与独立复议闭环裁决（频道主）。",
       "thanks": [
         "谢谢",
         "感谢",
@@ -977,6 +987,8 @@
       "writing-canon": "none｜逐处定写法",
       "name-consistency": "none｜逐组定写法",
       "entity-settle": "none｜把每处代词绑到对象；写哪个字由代码按证据定，调用失败整片挂起不扣片",
+      "semantic-challenge": "repeated｜对代码未决代词与非音异低把握疑点给出改写或带引文解释，被独立复议驳回可再改一轮（至多 2 轮）",
+      "semantic-challenge-review": "repeated｜先盲判指代再独立复核质询答复；未通过且两轮用尽则按常规保留阻塞或复听",
       "trim": "repeated｜问两遍、两遍都提议才剪",
       "discover-recall": "none｜挑选候选并打分",
       "compilation-select": "none｜挑选",

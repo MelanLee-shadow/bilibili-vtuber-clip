@@ -115,13 +115,18 @@ def _char_pinyins(ch: str) -> set[str]:
     return {s for s in (res[0] if res else ()) if re.fullmatch(r"[a-züv]+[1-5]", s)}
 
 
+_STANDALONE_TA_RE = re.compile(r"(?<![A-Za-z])ta(?![A-Za-z])", re.IGNORECASE)
+
+
 def review_same_sound(old_text: str, new_text: str) -> bool:
     """Whether a review edit preserves the spoken pronunciation (allowing punctuation/spacing/case/sticker/numeral
-    changes, surface/writing-canon variants,他/她/它, 的/地/得, and any polyphone-aware homophone character replacement)."""
+    changes, surface/writing-canon variants, 他/她/它/TA, 的/地/得, and any polyphone-aware homophone character replacement)."""
     from . import normalize, writing_canon
-    a = text_overlap.key(writing_canon.canonical_form(normalize.numerals(normalize.canon_text(old_text)[0])[0])).casefold()
-    b = text_overlap.key(writing_canon.canonical_form(normalize.numerals(normalize.canon_text(new_text)[0])[0])).casefold()
-    if a == b or same_pronunciation([old_text, new_text]) or same_pronunciation([a, b]):
+    old_n = _STANDALONE_TA_RE.sub("他", old_text)
+    new_n = _STANDALONE_TA_RE.sub("他", new_text)
+    a = text_overlap.key(writing_canon.canonical_form(normalize.numerals(normalize.canon_text(old_n)[0])[0])).casefold()
+    b = text_overlap.key(writing_canon.canonical_form(normalize.numerals(normalize.canon_text(new_n)[0])[0])).casefold()
+    if a == b or same_pronunciation([old_n, new_n]) or same_pronunciation([a, b]):
         return True
     if len(a) != len(b) or not a:
         return False

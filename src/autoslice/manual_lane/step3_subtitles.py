@@ -112,6 +112,10 @@ def step3_subtitles(ctx: Ctx) -> StepOutcome:
     outcome = entity_settle.settle_step3(ctx, outcome, imported=rec, graph=knowledge_observe.graph(),
                                          lookup=entity_lookup.make(ctx))      # who each pronoun is: a glyph only with a source
     outcome = writing_canon.settle_step3(ctx, outcome, verbatim=bool(rec and rec.get("verbatim")))
+    from . import semantic_challenge
+
+    outcome = semantic_challenge.settle_step3(ctx, outcome, imported=rec, graph=knowledge_observe.graph(),
+                                              lookup=entity_lookup.make(ctx))
     if outcome.ok and (why := transcript_cut_mismatch(ctx.clip_dir)):
         return dataclasses.replace(outcome, ok=False, reason=TRANSCRIPT_CUT_MISMATCH, note=why)
     if outcome.ok:          # beside the decided subtitles, which it does not change
