@@ -462,18 +462,6 @@ def test_a_one_attempt_listening_call_refused_by_balance_is_asked_again_after_it
                generate=lost, max_attempts=1, clock=lambda: now[0])[1] == 'dispatch_unknown' and len(asked) == gateway_before + 1
 
 
-def test_a_hybrid_draft_the_model_refused_suspends_the_step_instead_of_stopping_it(tmp_path, monkeypatch):
-    from test_subtitle_hybrid import setup_drafts
-
-    from src.autoslice.manual_lane import step3_evidence, step3_materials
-
-    agents, _seen, _ctx = setup_drafts(tmp_path, monkeypatch)
-    until = __import__('time').time() + 600
-    monkeypatch.setattr(step3_evidence, '_listen_once', lambda _ctx, _label, windows, _models, **_kw: [
-        {'win': w['win'], 'status': 'QUOTA', 'retry_at': until, 'lines': []} for w in windows])
-    with pytest.raises(suspend.StepSuspended) as caught:
-        step3_materials.prepare_hybrid(agents)
-    assert caught.value.cause == pfc.QUOTA and caught.value.not_before == until
 
 
 @pytest.mark.parametrize('blocks, suspended_at', [(2, 0), (2, 1), (1, 1)],

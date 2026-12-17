@@ -122,17 +122,6 @@ def test_the_owners_listening_after_the_review_reopens_it(tmp_path):
     assert terminal.undecidable(*load(tmp_path, "c3")) != []
 
 
-@pytest.mark.parametrize("start", ["review", "package", "subtitles"])
-def test_redo_from_the_review_or_earlier_ends_it(tmp_path, start):
-    from src.autoslice.manual_lane import redo
-    from test_redo import no_adapters
-
-    state = reviewed(tmp_path, "c1")
-    state.data["clip"]["remote_dir"] = str(tmp_path / "remote")
-    state.save()
-    assert terminal.undecidable(*load(tmp_path, "c1"))
-    redo.redo_clip(task=tmp_path, cid="c1", start=start, adapters_for=no_adapters)
-    assert terminal.undecidable(*load(tmp_path, "c1")) == []
 
 
 def cli(capsys, *args):

@@ -127,3 +127,34 @@ def test_forty_plus_char_sc_fits_completely_inside_safe_zone_without_covering_fa
         assert max(mx0, mx1) + max(coords[::2]) <= x1_px < person_x0_px
         assert y0_px <= my0 == my1
         assert my0 + max(coords[1::2]) <= y1_px <= round(0.61 * 1080)
+
+
+def test_compact_cropped_box_and_narrow_sidebar_sc_fit_without_silent_drop():
+    base = _subtitle()
+    # B09 real failure box: height cropped to 0.236 (255px) with a 36-char opening SC
+    b09_card = dict(
+        start_ms=0,
+        end_ms=7000,
+        text="是好感度upup日～是李豆沙对kmx的好感度，还是kmx对李豆沙的呢？",
+        type="sc",
+        side="left",
+        box=[0.02, 0.14, 0.25, 0.375999],
+    )
+    out_b09 = append_popups(base, [b09_card], FONT)
+    assert out_b09 != base
+    b09_texts = [re.sub(r"\{[^}]*\}", "", ln.split(",", 9)[-1]) for ln in out_b09.splitlines() if ",ReplyPopup," in ln and r"\p1" not in ln]
+    assert b09_texts[0] == "醒目留言" and "".join(b09_texts[1:]) == b09_card["text"]
+
+    # B03 narrow box: width 0.2035 (< old 0.2235 SC heading threshold)
+    b03_card = dict(
+        start_ms=1000,
+        end_ms=5000,
+        text="这件外套帅得很专业",
+        type="sc",
+        side="left",
+        box=[0.02, 0.14, 0.223539, 0.401999],
+    )
+    out_b03 = append_popups(base, [b03_card], FONT)
+    assert out_b03 != base
+    b03_texts = [re.sub(r"\{[^}]*\}", "", ln.split(",", 9)[-1]) for ln in out_b03.splitlines() if ",ReplyPopup," in ln and r"\p1" not in ln]
+    assert b03_texts[0] == "醒目留言" and "".join(b03_texts[1:]) == b03_card["text"]

@@ -241,7 +241,8 @@ def test_short_native_danmaku_and_long_screen_sc_both_render_without_dedup_colli
     from src.autoslice.reply_popup_ass import append_popups
     import importlib.util as _ilu
     _spec = _ilu.spec_from_file_location('_trpa', Path(__file__).resolve().parents[1] / 'test_reply_popup_ass.py')
-    _mod = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_mod)
+    _mod = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_mod)
     FONT, _subtitle = _mod.FONT, _mod._subtitle
 
     short_plain = {"t_s": 14.31, "text": "就要团子"}
@@ -324,7 +325,8 @@ def test_chat_sidebar_priority_and_utterance_matching_across_goldfish_layouts(tm
     from src.autoslice.reply_popup_ass import append_popups
     import importlib.util as _ilu
     _spec = _ilu.spec_from_file_location('_trpa', Path(__file__).resolve().parents[1] / 'test_reply_popup_ass.py')
-    _mod = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_mod)
+    _mod = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_mod)
     FONT, _subtitle = _mod.FONT, _mod._subtitle
 
     # 1. Narrow inner-text chat_roi (width 0.198) + unusable far-right curtain popup_rois (Miting 1215 failure mode)
@@ -448,3 +450,51 @@ def test_carry_trim_context_rebases_screen_ocr_chat_and_layout(tmp_path):
         ],
     )
     assert [c["text"] for c in cards] == ["开场前的醒目留言", "还有动态版"]
+
+
+def test_split_short_clause_disambiguation_and_two_writer_consensus(tmp_path):
+    from types import SimpleNamespace
+
+    # 1. A5 real failure: two links recorded on unsplit d028 [58.02, 61.34], then own_sentences splits out 3-char "大刀肉"
+    rows = [
+        {"t_s": 48.08, "text": "大刀肉"},
+        {"t_s": 52.91, "text": "从小就不吃辣条"},
+    ]
+    combined = "大刀肉。\n从小就……还有从小就不吃辣条的。"
+    links = [
+        {"t_s": 48.08, "text": "大刀肉", "spoken": combined, "start_s": 58.02, "end_s": 61.34},
+        {"t_s": 52.91, "text": "从小就不吃辣条", "spoken": combined, "start_s": 58.02, "end_s": 61.34},
+    ]
+    clip = _clip(tmp_path / "a5", rows, links)
+    split_cues = [
+        {"start_s": 58.02, "end_s": 60.18, "text": "大刀肉。 从小就……还有"},
+        {"start_s": 60.18, "end_s": 61.34, "text": "从小就不吃辣条的。"},
+    ]
+    cards = reply_cards.plan(clip, split_cues)
+    assert [c["text"] for c in cards] == ["大刀肉", "从小就不吃辣条"]
+
+    # 2. B05 real failure: low-confidence prefix cue where 2+ writers agree on the same danmaku reply_to
+    bcut = [{"id": 16, "start_s": 42.94, "end_s": 44.54}]
+    voted = [{"id": "d016", "final_text": "和我说，点歌 ヒバリ", "confidence": "低", "state": "FIT_CONTEXT"}]
+    dm_row = {"t_s": 30.69, "text": "点歌 ヒバリ"}
+    dm_ev = [{"event": "tool_result", "request": {"tool": "danmaku"}, "result": [dm_row]}]
+    d1 = (SimpleNamespace(trace={"events": dm_ev}), [{"id": "d016", "final_text": "和我说，点歌 ヒバリ", "confidence": "高", "reply_to": dm_row}])
+    d2 = (SimpleNamespace(trace={"events": dm_ev}), [{"id": "d016", "final_text": "课文说，点歌 ヒバリ", "confidence": "低", "reply_to": dm_row}])
+    agreed = reply_cards.agreed_links(voted, bcut, [d1, d2])
+    assert len(agreed) == 1 and agreed[0]["text"] == "点歌 ヒバリ"
+
+    # 3. A2 real failure: screen OCR truncated a 3-line bubble, 2 writers independently inspected frame and agreed on reply_to
+    clip_a2 = _clip(tmp_path / "a2", [{"t_s": 126.2, "text": "理，降本增笑", "clock": "screen", "source": "screen_ocr"}])
+    bcut_a2 = [{"id": 45, "start_s": 130.55, "end_s": 134.07}]
+    voted_a2 = [{"id": "d045", "final_text": "本来就是需要人工核实一下的付费内容，", "confidence": "高", "state": "KEEP"}]
+    full_quote = {"t_s": 126.2, "text": "本来就是需要人工核实一下的付费内容，阿B希望能线上自动处理，降本增笑"}
+    fr_ev = [{"event": "tool_result", "request": {"tool": "frame"}, "result": {"frames": [{"t": 127.4, "attached_to_agent": True}]}}]
+    w1 = (SimpleNamespace(ctx=SimpleNamespace(clip_dir=clip_a2), bcut=bcut_a2, trace={"events": fr_ev}),
+          [{"id": "d045", "final_text": voted_a2[0]["final_text"], "confidence": "高", "reply_to": full_quote}])
+    w2 = (SimpleNamespace(ctx=SimpleNamespace(clip_dir=clip_a2), bcut=bcut_a2, trace={"events": fr_ev}),
+          [{"id": "d045", "final_text": voted_a2[0]["final_text"], "confidence": "高", "reply_to": full_quote}])
+    reply_cards.save_agreed(w1[0], voted_a2, [w1, w2])
+    cards_a2 = reply_cards.plan(clip_a2, [dict(bcut_a2[0], text=voted_a2[0]["final_text"])])
+    clip_b01 = _clip(tmp_path / "b01", [{"t_s": 97.18, "text": "为什么能大一圈不能踢一脚"}])
+    assert len(reply_cards.plan(clip_b01, [{"start_s": 122.07, "end_s": 125.0, "text": "为什么能大一圈但不能踢一脚"}])) == 1
+    assert len(cards_a2) == 1 and cards_a2[0]["text"] == full_quote["text"]

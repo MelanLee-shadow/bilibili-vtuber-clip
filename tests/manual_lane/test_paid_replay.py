@@ -66,3 +66,15 @@ def test_unconfirmed_reading_never_becomes_a_card(tmp_path):
     rows[1]['paid_card'] = dict(t_s=2., status='readable', text=BODY)
     assert not paid_replay.merge(tmp_path, rows, [(agent, rows)], agent.bcut)
     assert len(chat_window.rows(tmp_path)) == 1
+
+
+def test_merged_thank_you_prefix_and_wrapped_ocr_body_still_recover_sc(tmp_path):
+    agent, rows, frame = setup_case(tmp_path)
+    # Multi-box wrapped SC body in same zone + thank-you prefix in the spoken cue
+    part1, part2 = "乡下枝小堇会梦到", "精致螈哥吗"
+    full = part1 + part2
+    frame["ocr_hint"] = f"[右上] 观众甲 / [右上] CN¥2 / [右上] {part1} / [右上] {part2}"
+    rows[1]["final_text"] = f"谢谢观众甲的钢镚！{full}？"
+    rows[1]["paid_card"] = dict(t_s=2.0, status="readable", text=full, sender="观众甲")
+    links = paid_replay.merge(tmp_path, rows, [(agent, rows)], agent.bcut)
+    assert len(links) == 1 and links[0]["text"] == full

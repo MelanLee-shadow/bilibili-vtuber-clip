@@ -2461,5 +2461,23 @@
   ],
   "condition": "确指退订（取关）缩写梗时写作大写 TD；其他英文缩写不混用",
   "source": "频道主（TD=退订，圈内高频缩写）"
+ },
+ {
+  "name": "fkm",
+  "aliases": [],
+  "role": "同事与staff称呼",
+  "canonical": "fkm",
+  "variants": [
+   "绯可喵",
+   "肥可喵",
+   "肥狗喵",
+   "飞哥喵",
+   "北可喵",
+   "FKM",
+   "Fkm",
+   "fkm"
+  ],
+  "condition": "确指 PSPLive 同事/staff 绯可喵（口播读作「绯可喵」，规范写作 fkm）；普通词不替换",
+  "source": "频道主确认；BV1Rj411h7ML"
  }
 ]

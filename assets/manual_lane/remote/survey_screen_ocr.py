@@ -469,7 +469,7 @@ def _collect_wrapped_body(
     j = start + 1
     roi_w = roi[2] - roi[0]
     first_w = first["box"][2] - first["box"][0]
-    bubble = chat_style == "stacked_bubble" and wrap_edge is not None
+    bubble = chat_style in {"stacked_bubble", "header_time_body"} and wrap_edge is not None
     while j < len(boxes):
         prev = body[-1]
         prev_txt = prev["text"].strip()
@@ -698,11 +698,7 @@ def extract_lines_from_frames(frames_out: list[dict], zones: dict) -> list[dict]
                     and not HEADER_TIME_RE.match(boxes[i + 1]["text"].strip())
                     and not SC_HEADER_RE.fullmatch(boxes[i + 1]["text"].strip())
                 ):
-                    body = boxes[i + 1]["text"].strip()
-                    if not _is_noise_token(body):
-                        observations.append({"t_s": t, "sender": sender, "text": body, "score": boxes[i + 1]["score"]})
-                    prev_bottom = boxes[i + 1]["box"][3]
-                    i += 2
+                    i, prev_bottom = _take_stacked_body(i + 1, sender)
                     continue
                 prev_bottom = b["box"][3]
                 i += 1

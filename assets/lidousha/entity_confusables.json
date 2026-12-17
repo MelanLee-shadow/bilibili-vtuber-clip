@@ -671,6 +671,36 @@
         }
       ],
       "reason": "招呼观众的常见话语候选（开场「熊在吗」「有熊吗」「有熊，有熊」），仅在开场或招呼观众处、逐处由声音和语境定，不全局替换（别处的「幼熊」可能就是幼熊）。2026-11-30 频道的要求；2026-11-25 片 semantictalk_251510_337540_11252000（20:00 场开场）原第 8 句最终字幕「有熊，有熊」，前两句是「熊在吗」「有熊吗」；各家对这句的识别：必剪「又熊哟熊」、剪映「幼熊幼熊」、Gemini 直听「幼熊，幼熊」「幼熊！幼熊你好」。"
+    },
+    {
+      "audio_verify_all_surfaces": false,
+      "positions": [
+        "transcript_only"
+      ],
+      "uncertain_keep_canonicals": [
+        "fkm"
+      ],
+      "uncertain_keep_surfaces": [],
+      "entities": [
+        {
+          "canonical": "fkm",
+          "surfaces": [
+            "绯可喵",
+            "肥可喵",
+            "肥狗喵",
+            "飞哥喵",
+            "北可喵",
+            "FKM",
+            "Fkm"
+          ],
+          "readings": [
+            "fei ke miao",
+            "feikemiao",
+            "fkm"
+          ]
+        }
+      ],
+      "reason": "PSPLive 同事/staff fkm（频道主确认：口播读作「绯可喵」，canonical 写法为小写 fkm；B 站同圈切片 BV1Rj411h7ML 佐证「绯可喵」读音，2026-12-14 片 semantictalk_1539000_1785690_12142100_m 弹幕刷 fkm，各家识别写肥可喵/肥狗喵/飞哥喵/北可喵）。"
     }
   ]
 }

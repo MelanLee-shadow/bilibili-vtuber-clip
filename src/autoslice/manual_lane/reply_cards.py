@@ -77,6 +77,60 @@ def agent_links(answers, bcut, events):
     return links
 
 
+def _saw_frame_near(events, cue) -> bool:
+    for ev in events:
+        req = ev.get("request")
+        if ev.get("event") != "tool_result" or not isinstance(req, dict) or req.get("tool") != "frame":
+            continue
+        res = ev.get("result")
+        for fr in (res.get("frames") if isinstance(res, dict) else None) or []:
+            if isinstance(fr, dict) and not fr.get("error") and (fr.get("attached_to_agent") or fr.get("seen")):
+                if _number(fr.get("t")) and cue["start_s"] - 45.0 <= float(fr["t"]) <= cue["end_s"] + 5.0:
+                    return True
+    return False
+
+
+def _consensus_links(answers, bcut, drafts):
+    if len(drafts) < 2:
+        return [], []
+    all_kept = {a["id"]: a for a in answers if not a.get("drop") and a.get("state") != "UNRESOLVED"}
+    sources = {f"d{int(c['id']):03d}": c for c in bcut}
+    dm_votes, fr_votes = {}, {}
+    for idx, (agent, rows) in enumerate(drafts):
+        evs = agent.trace["events"]
+        seen_dm = set()
+        for ev in evs:
+            req = ev.get("request")
+            if ev.get("event") == "tool_result" and isinstance(req, dict) and req.get("tool") == "danmaku":
+                data = ev.get("result")
+                rlist = data.get("rows") if isinstance(data, dict) else data
+                if isinstance(rlist, list):
+                    seen_dm.update(filter(None, map(_source, rlist)))
+        for r in rows:
+            cid = r.get("id")
+            cue = sources.get(cid)
+            ref = _source(r.get("reply_to"))
+            if not cue or not ref or cid not in all_kept or r.get("drop") or r.get("state") == "UNRESOLVED":
+                continue
+            if not _same_spoken(r.get("final_text", ""), all_kept[cid]["final_text"]):
+                continue
+            if ref in seen_dm:
+                dm_votes.setdefault((cid, ref), set()).add(idx)
+            elif _saw_frame_near(evs, cue):
+                fr_votes.setdefault((cid, ref), set()).add(idx)
+    extra_links, frame_rows = [], []
+    for (cid, ref), voters in dm_votes.items():
+        if len(voters) >= 2 and all_kept[cid].get("confidence") != "高":
+            cue = sources[cid]
+            extra_links.append({"t_s": ref[0], "text": ref[1], "spoken": all_kept[cid]["final_text"], "start_s": cue["start_s"], "end_s": cue["end_s"]})
+    for (cid, ref), voters in fr_votes.items():
+        if len(voters) >= 2 and all_kept[cid].get("confidence") == "高":
+            cue = sources[cid]
+            extra_links.append({"t_s": ref[0], "text": ref[1], "spoken": all_kept[cid]["final_text"], "start_s": cue["start_s"], "end_s": cue["end_s"]})
+            frame_rows.append({"t_s": ref[0], "end_t_s": round(max(float(ref[0]), float(cue["start_s"])), 2), "text": ref[1], "clock": "screen", "source": "subtitle_frame_chat"})
+    return extra_links, frame_rows
+
+
 def agreed_links(answers, bcut, drafts):
     """Check each independent lookup against its own trace, then the accepted wording."""
     kept = {
@@ -94,14 +148,33 @@ def agreed_links(answers, bcut, drafts):
         for link in agent_links(same, bcut, agent.trace["events"]):
             if link not in links:
                 links.append(link)
+    extra_links, _ = _consensus_links(answers, bcut, drafts)
+    for link in extra_links:
+        if link not in links:
+            links.append(link)
     return links
 
 
 def save_agreed(lead, answers, drafts):
     from . import paid_replay
+    from .step_io import _write_atomic
 
     runs = drafts or [(lead, answers)]
     links = agreed_links(answers, lead.bcut, runs)
+    _, frame_rows = _consensus_links(answers, lead.bcut, runs)
+    if frame_rows:
+        lpath = lead.ctx.clip_dir / chat_window.LINES_FILE
+        existing = json.loads(lpath.read_text(encoding="utf-8")) if lpath.is_file() else []
+        existing_keys = {(round(float(r["t_s"]), 2), text_overlap.key(r.get("text", ""))) for r in existing if isinstance(r, dict) and _number(r.get("t_s"))}
+        changed = False
+        for fr in frame_rows:
+            k = (round(float(fr["t_s"]), 2), text_overlap.key(fr["text"]))
+            if k[1] and k not in existing_keys:
+                existing.append(fr)
+                existing_keys.add(k)
+                changed = True
+        if changed:
+            _write_atomic(lpath, json.dumps(existing, ensure_ascii=False, indent=1))
     for link in paid_replay.merge(lead.ctx.clip_dir, answers, runs, lead.bcut):
         if link not in links and _source(link):
             links.append(link)
@@ -145,26 +218,39 @@ def _utterance_match(a: str, b: str) -> bool:
 def _same_spoken(spoken: str, cue_text: str) -> bool:
     if _utterance_match(spoken, cue_text):
         return True
-    ck = _trim_fillers(text_overlap.key(cue_text))
-    if len(ck) >= 4:
-        for part in _CLAUSE_SPLIT_RE.split(str(spoken)):
-            if len(_trim_fillers(text_overlap.key(part))) >= 4 and _utterance_match(part, cue_text):
-                return True
-    lk = _trim_fillers(text_overlap.key(spoken))
-    if len(lk) >= 4:
-        for part in _CLAUSE_SPLIT_RE.split(str(cue_text)):
-            if len(_trim_fillers(text_overlap.key(part))) >= 4 and _utterance_match(spoken, part):
-                return True
+    s_parts = [p for p in _CLAUSE_SPLIT_RE.split(str(spoken)) if len(_trim_fillers(text_overlap.key(p))) >= 4]
+    c_parts = [p for p in _CLAUSE_SPLIT_RE.split(str(cue_text)) if len(_trim_fillers(text_overlap.key(p))) >= 4]
+    if len(_trim_fillers(text_overlap.key(cue_text))) >= 4 and any(_utterance_match(p, cue_text) for p in s_parts):
+        return True
+    if len(_trim_fillers(text_overlap.key(spoken))) >= 4 and any(_utterance_match(spoken, p) for p in c_parts):
+        return True
+    return any(_utterance_match(sp, cp) for sp in s_parts for cp in c_parts)
+
+
+def _clause_mentions_quote(cue_text: str, quote_text: str) -> bool:
+    qk = _trim_fillers(text_overlap.key(quote_text))
+    if len(qk) < 2:
+        return False
+    for part in _CLAUSE_SPLIT_RE.split(str(cue_text)):
+        pk = _trim_fillers(text_overlap.key(part))
+        if pk and (pk == qk or (len(qk) >= 3 and qk in pk)):
+            return True
     return False
 
 
 def _explicit(links, cue):
-    return {
-        (link["t_s"], link["text"])
-        for link in links
-        if min(link["end_s"], cue["end_s"]) > max(link["start_s"], cue["start_s"])
-        and _same_spoken(link["spoken"], cue["text"])
-    }
+    matched = []
+    for link in links:
+        if min(link["end_s"], cue["end_s"]) <= max(link["start_s"], cue["start_s"]):
+            continue
+        was_split = (link["end_s"] - link["start_s"]) - (cue["end_s"] - cue["start_s"]) > 0.25
+        if _same_spoken(link["spoken"], cue["text"]) or (was_split and _clause_mentions_quote(cue["text"], link["text"])):
+            matched.append(link)
+    if len({(m["t_s"], m["text"]) for m in matched}) > 1:
+        direct = [m for m in matched if _clause_mentions_quote(cue["text"], m["text"])]
+        if len({(m["t_s"], m["text"]) for m in direct}) == 1:
+            matched = direct
+    return {(m["t_s"], m["text"]) for m in matched}
 
 
 def _repeated_reading(spoken, key):
@@ -202,8 +288,11 @@ def _one(cue, following, rows, refs, delay):
                 found.append((row, False))
         else:
             fc, sc = _trim_fillers(first), (_trim_fillers(second) if second else "")
-            if len(key) >= read_aloud_copy.MIN_SPAN and len(set(key)) >= 3 and (key in (first, fc) or (second and key in (first + second, fc + sc))):
-                found.append((row, key != first))
+            if len(key) >= read_aloud_copy.MIN_SPAN and len(set(key)) >= 3:
+                if key in (first, fc) or (second and key in (first + second, fc + sc)):
+                    found.append((row, key != first))
+                elif (sp := read_aloud_copy._span(cue["text"], text, ())) and sp[2] and sp[3] and sp[0] == 0 and sp[1] == len(first):
+                    found.append((row, False))
             if cue["start_s"] - chat_end_s(row) <= (5 if is_screen_clock(row) else 15):
                 recent.append((row, key))
     if found or refs:

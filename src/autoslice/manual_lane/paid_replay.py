@@ -36,10 +36,20 @@ def _supported(frame, text, *, literal_only=False):
         if (_PRICE.search(answer) or _CUE.search(answer)) and key in normalize_chat_text(answer):
             return True
     boxes = str(frame.get('ocr_hint', '')).split(' / ')
-    for header, body in zip(boxes, boxes[1:]):
+    for idx, header in enumerate(boxes):
         zone, _, amount = header.partition('] ')
-        if _PRICE.fullmatch(amount) and body.startswith(zone + '] ') and normalize_chat_text(body[len(zone)+2:]) == key:
-            return True
+        if not _PRICE.fullmatch(amount):
+            continue
+        acc = ''
+        for nxt in boxes[idx + 1:]:
+            if not nxt.startswith(zone + '] '):
+                break
+            part = nxt[len(zone) + 2:]
+            if _PRICE.fullmatch(part):
+                break
+            acc += part
+            if normalize_chat_text(acc) == key:
+                return True
     return False
 
 
@@ -107,21 +117,29 @@ def merge(clip_dir, answers, drafts, bcut):
             if card.get('status') != 'readable' or row.get('drop') or row.get('confidence') != '高':
                 continue
             key = normalize_chat_text(card['text'])
-            if key != normalize_chat_text(kept.get(row['id'], '')):
+            spoken_raw = kept.get(row['id'], '')
+            spoken_key = normalize_chat_text(spoken_raw)
+            if not key or (
+                key != spoken_key
+                and not (len(key) >= read_aloud_copy.MIN_SPAN and key in spoken_key)
+                and read_aloud_copy.reading(spoken_raw, card['text']) is None
+            ):
                 continue
             seen = [f for f in frames if f.get('t') == card['t_s'] and (f.get('attached_to_agent') or f.get('seen'))]
             if seen:
-                votes.setdefault((row['id'], key), {})[idx] = (card, any(_supported(f, card['text']) for f in seen))
+                votes.setdefault(row['id'], {}).setdefault(key, {})[idx] = (card, any(_supported(f, card['text']) for f in seen))
     path = clip_dir / chat_window.LINES_FILE
     original = json.loads(path.read_text(encoding='utf-8')) if path.exists() else []
     timeline = [r for r in original if r.get('source') != _SOURCE]
     links = []
     for cue in bcut:
-        cid = f"d{cue['id']:03d}"
-        key = normalize_chat_text(kept.get(cid, ''))
-        readings = list(votes.get((cid, key), {}).values())
-        if not readings or (len(readings) < 2 and not readings[0][1]):
+        cid = f"d{int(cue['id']):03d}"
+        by_key = votes.get(cid, {})
+        valid_groups = [list(g.values()) for g in by_key.values() if len(g) >= 2 or (len(g) == 1 and next(iter(g.values()))[1])]
+        if len(valid_groups) != 1:
             continue
+        readings = valid_groups[0]
+        key = normalize_chat_text(readings[0][0]['text'])
         card = min((v[0] for v in readings), key=lambda c: c['t_s'])
         matches = [r for r in timeline if r.get('type') == 'sc' and normalize_chat_text(r['text']) == key
                    and r['t_s'] <= cue['end_s']]

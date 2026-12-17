@@ -309,6 +309,9 @@ def step5_burn(ctx: Ctx) -> StepOutcome:
     from . import voice_kind
     media_only = voice_kind.is_played_media(ctx, rule)
     has_non_host = any(c.get("speaker") == speaker_v8.GUEST_LABEL for c in cues)
+    from . import screen_danmaku_ocr
+    if cues and not (ctx.clip_dir / screen_danmaku_ocr.LAYOUT_FILE).is_file() and (ctx.clip_dir / "cut/probe.json").is_file():
+        screen_danmaku_ocr.ensure_screen_layout(ctx, float(cues[-1]["end_s"]) + 1.0)
     cards = reply_cards.plan(ctx.clip_dir, cues)
     if cards or (media_only and (has_non_host or persons is not None)):
         metadata = json.loads(persons.read_text(encoding="utf-8")) if persons else {}

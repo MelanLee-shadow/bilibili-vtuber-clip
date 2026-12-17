@@ -178,7 +178,13 @@ def fallback_timeline(
     if cache_path.is_file():
         try:
             cached = json.loads(cache_path.read_text(encoding="utf-8"))
-            if isinstance(cached, dict) and cached.get("available") is True and isinstance(cached.get("rows"), list):
+            stale_wrap = (
+                isinstance(cached, dict)
+                and isinstance(cached.get("layout"), dict)
+                and (cached["layout"].get("zones") or {}).get("chat_style") in {"stacked_bubble", "header_time_body"}
+                and cached.get("parser_version") != 2
+            )
+            if not stale_wrap and isinstance(cached, dict) and cached.get("available") is True and isinstance(cached.get("rows"), list):
                 if not (ctx.clip_dir / LAYOUT_FILE).is_file() and isinstance(cached.get("layout"), dict):
                     _local(ctx, LAYOUT_FILE).write_text(
                         json.dumps(cached["layout"], ensure_ascii=False, indent=1) + "\n",
@@ -202,7 +208,7 @@ def fallback_timeline(
     if layout_doc.get("dense_available") is False:
         return rows  # Keep the layout, but retry unavailable OCR rather than caching a false negative.
     _local(ctx, CACHE_FILE).write_text(
-        json.dumps({"available": True, "layout": layout_doc, "rows": rows}, ensure_ascii=False, indent=1) + "\n",
+        json.dumps({"available": True, "parser_version": 2, "layout": layout_doc, "rows": rows}, ensure_ascii=False, indent=1) + "\n",
         encoding="utf-8",
     )
     return rows
