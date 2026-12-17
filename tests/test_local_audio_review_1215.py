@@ -592,6 +592,29 @@ def test_external_handmade_single_provider_failover_and_dual_unavailable_review_
     assert doc["allow_unverified_audio"] is True
     assert lane_manifest.problems(doc) == []
 
+@pytest.mark.parametrize("phase", [-1 / 3, 1 / 3, 0.5, -0.22])
+def test_pcm_fractional_splice_keeps_short_high_frequency_burst_and_rejects_damage(phase):
+    # Independently sample a continuous burst, with silence on both sides.
+    # Non-periodic envelope and mixed frequencies give a unique lag.
+    frequencies = np.random.default_rng(2026).uniform(0.5, 2.85, 64)
+
+    def burst(t):
+        envelope = np.exp(-((t - 2100) / 630) ** 2)
+        return envelope * sum(np.sin(f * t) for f in frequencies)
+
+    t = np.arange(16001, dtype=float)
+    original = burst(t)
+    shifted = burst(t - phase)
+    search = np.pad(shifted, (551, 606))
+    if abs(phase) >= 1 / 3:
+        assert np.corrcoef(original, shifted)[0, 1] < fwr.MIN_CORR_R
+    score, lag = fwr._ncc_peak(original, search)
+    assert abs(lag - (551 + phase)) <= 0.51
+    assert score > 0.98 if abs(phase) >= 1 / 3 else score >= fwr.MIN_CORR_R
+    search[551 + 1700:551 + 2500] = 0
+    assert fwr._ncc_peak(original, search)[0] < fwr.MIN_CORR_R
+
+
 def test_local_pcm_finds_damage_between_loud_passages_and_mux_delay(tmp_path):
     clean = _synth_signal(36.0, seed=73)
     clean[6*SR:10*SR] //= 3

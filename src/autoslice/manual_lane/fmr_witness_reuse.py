@@ -131,6 +131,29 @@ def _decode_pcm16k(
     return raw, samples
 
 
+def _refine_pcm_peak(template: np.ndarray, search: np.ndarray, peak: int, score: float) -> float:
+    """Recheck the same window within half a sample of its integer peak.
+
+    Decoding each file at 16 kHz independently puts a 48 kHz splice on a
+    fractional sample. Shift the waveform, not the threshold. Include real
+    neighbouring samples so the FFT's periodic boundary lies outside the window.
+    The reported lag remains rounded to the nearest PCM sample.
+    """
+    pad = 256
+    end = peak + len(template)
+    region = search[max(0, peak - pad):end + pad]
+    start = min(peak, pad)
+    spectrum = np.fft.rfft(region)
+    phase = 2j * np.pi * np.fft.rfftfreq(len(region))
+    # Six phases per sample cover thirds (48 kHz) and halves (32 kHz).
+    for tick in (-3, -2, -1, 1, 2, 3):
+        shifted = np.fft.irfft(spectrum * np.exp(phase * (tick / 6)), n=len(region))
+        aligned = shifted[start:start + len(template)]
+        if float(np.std(aligned)) > 0:
+            score = max(score, float(np.corrcoef(template, aligned)[0, 1]))
+    return score
+
+
 def _ncc_peak(template: np.ndarray, search: np.ndarray) -> tuple[float, int]:
     """Exact normalized Pearson cross-correlation peak via float64 FFT + cumulative energies."""
     length = int(template.shape[0])
@@ -151,7 +174,10 @@ def _ncc_peak(template: np.ndarray, search: np.ndarray) -> tuple[float, int]:
     denom = np.sqrt(ex * np.maximum(var_y, 1e-6))
     scores = np.where(var_y > 1e-6, cc / denom, -1.0)
     best = int(np.argmax(scores))
-    return (float(np.clip(scores[best], -1.0, 1.0)), best)
+    score = float(np.clip(scores[best], -1.0, 1.0))
+    if score < MIN_CORR_R and var_y[best] > 1e-6:
+        score = _refine_pcm_peak(template, search, best, score)
+    return score, best
 
 
 def _select_voiced_windows(samples: np.ndarray) -> list[tuple[str, int, int]]:
