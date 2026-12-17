@@ -417,3 +417,25 @@ def test_split_same_row_clock_boxes_merge_with_sender_and_drop_sticker_only_head
     assert ("我会骗你吗", "聊会儿") in pairs
     assert ("久笙Sava", "大大方方虚度") in pairs
     assert not any("终究不似少年游" in body or "奥拉克尔" in body for _, body in pairs), pairs
+
+
+@pytest.mark.parametrize("fixture", ["narrow_column", "wide_header_gap"])
+def test_stacked_bubble_wraps_follow_the_measured_wrap_edge_not_character_counts(fixture, monkeypatch):
+    # Real OCR geometry from two stacked-bubble layouts (nicknames pseudonymised).  The narrow column wraps
+    # after ~8 characters, so a character-count rule split messages and re-read wrapped lines as senders.
+    survey = _load_remote("survey_screen_ocr", monkeypatch)
+    doc = json.loads((Path(__file__).parent / "fixtures/screen_ocr_stacked" / f"{fixture}.json").read_text(encoding="utf-8"))
+    pairs = {(r.get("sender", ""), r["text"]) for r in survey.extract_lines_from_frames(doc["frames"], doc["zones"])}
+    senders = {s for s, _ in pairs}
+    if fixture == "narrow_column":
+        assert ("观众甴某某某某某某某某某某", "本来就是需要人工核实一下的付费内容，阿B希望能线上自动处理，降本增笑") in pairs
+        assert ("观众畂某某", "我深刻怀疑今年复联五真实存在了，感觉世界线变动了，各种事情都变了") in pairs
+        # A full-width last line followed by the next nickname after bubble padding stays a separate message.
+        assert ("观众甼某某某某某某26", "辛苦了辛苦了[大哭][大哭]") in pairs
+        assert not any(t.startswith("本来就是") or t.startswith("费内容") for t in senders)
+    else:
+        assert ("观众电某某26", "我看到他们过来都把垃圾主动给他们了(0)") in pairs
+        assert ("观众甴某某", "没事 电台也不是不能接受") in pairs
+        # A nickname long enough to reach the wrap edge is still a nickname: its message follows after a header gap.
+        assert ("观众甹某某某某某某某", "哈哈哈") in pairs
+        assert not any(t.startswith("把垃圾") or t.startswith("我看到") for t in senders)

@@ -406,6 +406,13 @@ def _weighted_score(boxes: list[dict]) -> float:
     return sum(len(b["text"]) * b["score"] for b in boxes) / sum(len(b["text"]) for b in boxes)
 
 
+def _sender_key(text: str) -> str:
+    # Fan-medal levels after a nickname change between messages and are often misread digits.
+    norm = ocr_frames.normalized(text)
+    key = norm.rstrip("0123456789")
+    return key if len(key) >= 2 else norm
+
+
 def _is_chat_header_line(txt: str, known_senders: set[str]) -> bool:
     clean = " ".join(txt.strip().split())
     if not clean:
@@ -414,7 +421,38 @@ def _is_chat_header_line(txt: str, known_senders: set[str]) -> bool:
         return True
     if (m := COLON_RE.match(clean)) and not m.group(2).strip()[:2].isdigit() and not STATIC_BANNER_PREFIX_RE.match(clean):
         return True
-    return len(clean) <= 16 and ocr_frames.normalized(clean) in known_senders
+    return len(clean) <= 16 and (
+        ocr_frames.normalized(clean) in known_senders
+        or _sender_key(clean) in {_sender_key(s) for s in known_senders}
+    )
+
+
+def _chat_wrap_edge(frames_out: list[dict], chat_roi: list[float] | None) -> float | None:
+    """Right edge where chat lines wrap, measured from the clip itself.
+
+    A line wrapped only because it hit this edge, so the edge (not a character count) says whether the
+    next left-aligned line continues the same message; character counts fail in narrow columns.
+    """
+    if not chat_roi:
+        return None
+    rights = sorted(
+        b["box"][2] for row in frames_out for b in row.get("boxes", [])
+        if b.get("score", 0) >= 0.55 and len(ocr_frames.normalized(b.get("text", ""))) >= 4
+        and _inside(b["box"], chat_roi, tol=0.008)
+    )
+    if len(rights) < 8:
+        return None
+    return rights[int(0.98 * (len(rights) - 1))]
+
+
+def _reaches_wrap_edge(box: dict, wrap_edge: float | None) -> bool:
+    if wrap_edge is None:
+        return False
+    n = len(ocr_frames.normalized(box["text"]))
+    if n < 4:
+        return False
+    char_w = (box["box"][2] - box["box"][0]) / n
+    return box["box"][2] >= wrap_edge - 2.0 * char_w
 
 
 def _collect_wrapped_body(
@@ -424,32 +462,42 @@ def _collect_wrapped_body(
     known_senders: set[str],
     *,
     chat_style: str = "inline_colon",
+    wrap_edge: float | None = None,
 ) -> tuple[list[dict], int]:
     first = boxes[start]
     body = [first]
     j = start + 1
     roi_w = roi[2] - roi[0]
     first_w = first["box"][2] - first["box"][0]
+    bubble = chat_style == "stacked_bubble" and wrap_edge is not None
     while j < len(boxes):
         prev = body[-1]
         prev_txt = prev["text"].strip()
         prev_w = prev["box"][2] - prev["box"][0]
-        min_wrap_w = max(0.08, min(0.50 * roi_w, 0.14)) if len(body) == 1 else 0.65 * first_w
-        if len(ocr_frames.normalized(prev_txt)) < 9 or prev_w < min_wrap_w:
-            break
         cand = boxes[j]
         ctxt = cand["text"].strip()
+        dy = cand["box"][1] - prev["box"][3]
+        prev_h = prev["box"][3] - prev["box"][1]
+        if bubble:
+            # Lines of one bubble sit at line leading (boxes touch or overlap by up to a third of a line); the
+            # next message is separated by bubble padding.  With the wrap edge this replaces character counts.
+            if not _reaches_wrap_edge(prev, wrap_edge) or not (-0.5 * prev_h <= dy <= 0.1 * prev_h):
+                break
+        else:
+            min_wrap_w = max(0.08, min(0.50 * roi_w, 0.14)) if len(body) == 1 else 0.65 * first_w
+            if len(ocr_frames.normalized(prev_txt)) < 9 or prev_w < min_wrap_w:
+                break
+            if not (-0.012 <= dy <= 0.016):
+                break
         if not (roi and _inside(cand["box"], roi, tol=0.008)):
             break
         if _is_noise_token(ctxt) or _is_chat_header_line(ctxt, known_senders):
             break
-        dy = cand["box"][1] - prev["box"][3]
-        if not (-0.012 <= dy <= 0.016):
-            break
         if abs(cand["box"][0] - first["box"][0]) > 0.035:
             break
         if (
-            chat_style in {"stacked_bubble", "header_time_body"}
+            not bubble
+            and chat_style in {"stacked_bubble", "header_time_body"}
             and j + 1 < len(boxes)
             and (cand["box"][2] - cand["box"][0]) < 0.60 * first_w
             and _looks_like_stacked_header(cand, boxes[j + 1], max(dy, 0.025))
@@ -534,6 +582,7 @@ def extract_lines_from_frames(frames_out: list[dict], zones: dict) -> list[dict]
 
     known_senders: set[str] = set()
     observations: list[dict] = []
+    wrap_edge = _chat_wrap_edge(frames_out, chat_roi)
 
     for row in sorted(frames_out, key=lambda r: float(r["t"])):
         t = float(row["t"])
@@ -551,6 +600,16 @@ def extract_lines_from_frames(frames_out: list[dict], zones: dict) -> list[dict]
         i = 0
         prev_bottom = -1.0
         pending_sc_sender = ""
+
+        def _take_stacked_body(start: int, sender: str) -> tuple[int, float]:
+            # The bubble body may wrap; its continuation lines must not be re-read as the next header.
+            parts, nxt = _collect_wrapped_body(boxes, start, chat_roi, known_senders,
+                                               chat_style=chat_style, wrap_edge=wrap_edge)
+            body = _join_wrapped_lines([p["text"].strip() for p in parts])
+            if not _is_noise_token(body):
+                observations.append({"t_s": t, "sender": sender, "text": body, "score": _weighted_score(parts)})
+            return nxt, parts[-1]["box"][3]
+
         while i < len(boxes):
             b = boxes[i]
             txt = b["text"].strip()
@@ -602,7 +661,8 @@ def extract_lines_from_frames(frames_out: list[dict], zones: dict) -> list[dict]
                         -0.012 <= boxes[j]["box"][1] - header_bottom <= 0.035
                         and not _is_chat_header_line(boxes[j]["text"], known_senders)
                     ):
-                        body_boxes, j = _collect_wrapped_body(boxes, j, chat_roi, known_senders, chat_style=chat_style)
+                        body_boxes, j = _collect_wrapped_body(boxes, j, chat_roi, known_senders,
+                                                              chat_style=chat_style, wrap_edge=wrap_edge)
                 if body_boxes:
                     body_text = _join_wrapped_lines([bx["text"] for bx in body_boxes])
                     if not _is_noise_token(body_text):
@@ -619,7 +679,8 @@ def extract_lines_from_frames(frames_out: list[dict], zones: dict) -> list[dict]
 
             # The amount may already have scrolled past the top while the wrapped body remains.
             if b["box"][1] <= chat_roi[1] + 0.04 and not _is_chat_header_line(txt, known_senders):
-                parts, next_i = _collect_wrapped_body(boxes, i, chat_roi, known_senders, chat_style=chat_style)
+                parts, next_i = _collect_wrapped_body(boxes, i, chat_roi, known_senders,
+                                                      chat_style=chat_style, wrap_edge=wrap_edge)
                 if len(parts) > 1:
                     observations.append({"t_s": t, "text": _join_wrapped_lines([part["text"] for part in parts]),
                                          "score": _weighted_score(parts), "scroll_tail": True})
@@ -657,23 +718,21 @@ def extract_lines_from_frames(frames_out: list[dict], zones: dict) -> list[dict]
                     sender = txt.strip("+·•✦★☆ ")
                     known_senders.add(ocr_frames.normalized(sender))
                     if -0.012 <= boxes[i + 1]["box"][1] - b["box"][3] <= 0.045 and not PLUS_HANDLE_RE.match(boxes[i + 1]["text"].strip()):
-                        body = boxes[i + 1]["text"].strip()
-                        if not _is_noise_token(body):
-                            observations.append({"t_s": t, "sender": sender, "text": body, "score": boxes[i + 1]["score"]})
-                        prev_bottom = boxes[i + 1]["box"][3]
-                        i += 2
+                        i, prev_bottom = _take_stacked_body(i + 1, sender)
                         continue
                     prev_bottom = b["box"][3]
                     i += 1
                     continue
+                if (chat_style == "stacked_bubble" and _reaches_wrap_edge(b, wrap_edge)
+                        and boxes[i + 1]["box"][1] - b["box"][3] <= 0.1 * (b["box"][3] - b["box"][1])):
+                    # A line that ran into the wrap edge and continues at line leading is message text whose
+                    # nickname row was not read in this frame.  Keep it unlabelled rather than invent a sender.
+                    i, prev_bottom = _take_stacked_body(i, "")
+                    continue
                 if _looks_like_stacked_header(b, boxes[i + 1], gap_above):
                     sender = txt.strip("+·•✦★☆ ")
                     known_senders.add(ocr_frames.normalized(sender))
-                    body = boxes[i + 1]["text"].strip()
-                    if not _is_noise_token(body):
-                        observations.append({"t_s": t, "sender": sender, "text": body, "score": boxes[i + 1]["score"]})
-                    prev_bottom = boxes[i + 1]["box"][3]
-                    i += 2
+                    i, prev_bottom = _take_stacked_body(i + 1, sender)
                     continue
 
             if not SC_HEADER_RE.fullmatch(txt):
