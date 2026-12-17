@@ -8,7 +8,7 @@ import time
 from ..text.chat_read_aloud_match import chat_end_s
 from . import (agent_frame, channel, doubt_policy, evidence_attach, listen_obs, mishearing, name_consistency, name_match, normalize, parallel,
                answer_context, playbook_evidence as pe, playbook_listen, playbook_turns, playbook_vote, prelisten_dispatch, references, step3_materials,
-               reply_cards, step3_read_time, step3_refused, step3_text_classes, work_context, work_lookup)
+               paid_replay, reply_cards, step3_read_time, step3_refused, step3_text_classes, work_context, work_lookup)
 from .lane_rules import rules
 from .listen_obs import clip_lock as _clip_lock
 from .playbook_notes import READ_TIME_NOTE, SEGMENTS_NOTE, SELF_CHECK_INSTRUCTION, UNFIT_NOTE, UNSUBTITLED_NOTE
@@ -52,11 +52,8 @@ def _decision(doubt, row):
 def _token_count(usage):
     if not isinstance(usage, dict):
         return None
-    for key in ('total_tokens', 'totalTokenCount'):
-        value = usage.get(key)
-        if type(value) is int and value >= 0:
-            return value
-    return None
+    counts = (usage.get(key) for key in ('total_tokens', 'totalTokenCount'))
+    return next((n for n in counts if type(n) is int and n >= 0), None)
 
 def _agent_action(response):
     try:
@@ -579,6 +576,9 @@ class _Agent:
         inside the call and token guards like every other protocol error."""
         from .package_guards import undecided_of
 
+        if issue := paid_replay.problem(self, answers):
+            self.event('protocol_error', error=issue)
+            return False
         named = [] if not_subtitled is None else not_subtitled
         if not isinstance(named, list) or not all(
                 isinstance(n, dict) and type(n.get('start_s')) in (int, float) and type(n.get('end_s')) in (int, float)

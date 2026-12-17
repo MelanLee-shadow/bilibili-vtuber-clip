@@ -95,19 +95,24 @@ def _can_survey(ctx: Ctx) -> bool:
     return isinstance(ctx.adapters.remote, (SshRemote, LocalRemote)) or (ctx.clip_dir / "cut/cut.mp4").is_file()
 
 
+def public_replay(clip_dir: Path) -> bool:
+    """Both the public XML endpoint and the importer supply ordinary comments only."""
+    path = clip_dir / "danmaku/recording.xml"
+    if not path.is_file():
+        return False
+    with path.open("rb") as xml:
+        header = xml.read(4096).partition(b"<d ")[0]
+    source = header.partition(b"<source>")[2].partition(b"</source>")[0].strip()
+    return source == b"k-v" or source.startswith(b"official-replay:")
+
+
 def surveyed_rows(ctx: Ctx, cut_len: float, rows: list[Danmaku], *, empty_session: bool) -> list[Danmaku]:
     """Survey layout and on-screen paid messages; retain native ordinary chat when XML events exist."""
     if not _can_survey(ctx):
         return rows
     if empty_session:
         return cast("list[Danmaku]", fallback_timeline(ctx, cut_len) or [])
-    # The importer only serialises ordinary replay comments. A recorder XML has its own event stream.
-    xml_path = ctx.clip_dir / "danmaku/recording.xml"
-    replay = False
-    if xml_path.is_file():
-        with xml_path.open("rb") as xml:
-            replay = b"<source>official-replay:" in xml.read(4096)
-    if not replay:
+    if not public_replay(ctx.clip_dir):
         ensure_screen_layout(ctx, cut_len, known_chat=rows)
         return rows
     screen_rows = fallback_timeline(ctx, cut_len, known_chat=rows)

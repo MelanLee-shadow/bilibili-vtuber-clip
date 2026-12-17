@@ -102,9 +102,12 @@ def test_header_only_replay_xml_reads_screen_but_never_replaces_native_chat(tmp_
         ("empty", b""),
         ("recorder", b'<d p="11,1,25,0,0,0,0,0">ok</d>'),
         ("ordinary_only", b'<d p="11,1,25,0,0,0,0,0">ok</d>'),
+        ("public_xml", b'<d p="11,1,25,0,0,0,0,0">ok</d>'),
         ("with_native_sc", '<d p="11,1,25,0,0,0,0,0">ok</d><sc ts="12.0" user="观众乙">已有原生醒目留言！</sc>'.encode()),
     ]:
         source = b"" if tag == "recorder" else b"<source>official-replay:EXAMPLE</source>"
+        if tag == "public_xml":
+            source = b"<source>k-v</source>"
         xml = b"<i><chatid>12345</chatid>" + source + body + b"</i>"
         remote = FakeRemote(on_script=on_script)
         ctx = make_ctx(tmp_path / tag, remote=remote, cpa=None, danmaku_xml=xml)
@@ -117,7 +120,7 @@ def test_header_only_replay_xml_reads_screen_but_never_replaces_native_chat(tmp_
             continue
         if tag == "empty":
             assert rows == screen
-        elif tag == "ordinary_only":
+        elif tag in ("ordinary_only", "public_xml"):
             assert rows == [{"t_s": 1., "text": "ok"}, paid_sc, dup_sc]
         else:
             assert [r["text"] for r in rows] == ["ok", "已有原生醒目留言！", paid_sc["text"]]

@@ -98,7 +98,13 @@ def agreed_links(answers, bcut, drafts):
 
 
 def save_agreed(lead, answers, drafts):
-    links = agreed_links(answers, lead.bcut, drafts or [(lead, answers)])
+    from . import paid_replay
+
+    runs = drafts or [(lead, answers)]
+    links = agreed_links(answers, lead.bcut, runs)
+    for link in paid_replay.merge(lead.ctx.clip_dir, answers, runs, lead.bcut):
+        if link not in links and _source(link):
+            links.append(link)
     return write_links(lead.ctx.clip_dir, links)
 
 
