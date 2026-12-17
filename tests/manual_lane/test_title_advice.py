@@ -40,9 +40,9 @@ def _answer(**items):
     return answer
 
 
-def test_the_channels_template_declares_named_setup_and_mishap_advisory():
+def test_the_channels_template_declares_named_setup_mishap_and_open_advisory():
     shape = title_authority.quality_shape(load_title_editorial_method().quality_template)
-    assert shape.advisory == ("named", "setup", "mishap")
+    assert shape.advisory == ("named", "setup", "mishap", "open")
 
 
 def test_an_answer_failing_only_named_passes_with_one_advice_entry():
@@ -51,7 +51,7 @@ def test_an_answer_failing_only_named_passes_with_one_advice_entry():
                        "advice": [title_authority.QUALITY_ITEM["named"] + "（分不出是哪位嘉宾说的）"]}
 
 
-@pytest.mark.parametrize("key", ["named", "setup", "mishap"])
+@pytest.mark.parametrize("key", ["named", "setup", "mishap", "open"])
 def test_an_omitted_advisory_item_is_marked_unjudged_not_failed(key):
     missing = _answer()
     del missing[key]
@@ -75,11 +75,21 @@ def test_judges_unexplained_fail_still_vetoes():
     assert title_authority.quality_verdict(answer) == {"overall": "FAIL", "fail_reasons": ["写法判官判 FAIL"]}
 
 
-def test_failing_open_fails_and_an_advisory_failure_beside_it_is_kept_as_advice():
-    verdict = title_authority.quality_verdict(_answer(open="后面又解释了原因", setup="要读两遍"))
+def test_failing_open_is_advisory_while_a_hard_veto_beside_it_still_fails():
+    # `open` is now advisory (passes with advice when alone, preventing over-strict rejection of natural punchlines)
+    soft_only = title_authority.quality_verdict(_answer(open="后面又解释了原因", setup="把猪塑当成实物塑像"))
+    assert soft_only["overall"] == "PASS" and soft_only["fail_reasons"] == []
+    assert title_authority.QUALITY_ITEM["open"] + "（后面又解释了原因）" in soft_only["advice"]
+    assert title_authority.QUALITY_ITEM["setup"] + "（把猪塑当成实物塑像）" in soft_only["advice"]
+
+    # Hard vetoes (e.g. banned editor_comment or pair failure) still fail while keeping advisory items in `advice`
+    hard_and_soft = _answer(open="后面又解释了原因", setup="要读两遍")
+    hard_and_soft["banned"]["editor_comment"] = "给出了最致命的一击"
+    verdict = title_authority.quality_verdict(hard_and_soft)
     assert verdict["overall"] == "FAIL"
-    assert title_authority.QUALITY_ITEM["open"] + "（后面又解释了原因）" in verdict["fail_reasons"]
-    assert verdict["advice"] == [title_authority.QUALITY_ITEM["setup"] + "（要读两遍）"]
+    assert "编辑的评语：给出了最致命的一击" in verdict["fail_reasons"]
+    assert title_authority.QUALITY_ITEM["open"] + "（后面又解释了原因）" in verdict["advice"]
+    assert title_authority.QUALITY_ITEM["setup"] + "（要读两遍）" in verdict["advice"]
 
 
 def test_a_template_without_the_advisory_line_vetoes_on_all_four_items(monkeypatch):
@@ -93,7 +103,7 @@ def test_a_template_without_the_advisory_line_vetoes_on_all_four_items(monkeypat
 
 
 def test_an_advisory_line_naming_something_else_is_refused():
-    template = load_title_editorial_method().quality_template.replace("建议项：named、setup、mishap", "建议项：named、swap")
+    template = load_title_editorial_method().quality_template.replace("建议项：named、setup、mishap、open", "建议项：named、swap")
     try:
         title_authority.quality_shape(template)
     except title_authority.AuthorityError as exc:
@@ -106,7 +116,7 @@ def test_an_advisory_line_naming_something_else_is_refused():
                                   "建议项 :named、setup、mishap"])
 def test_ascii_colon_after_advisory_is_rejected(line):
     original = load_title_editorial_method().quality_template
-    template = original.replace("建议项：named、setup、mishap", line)
+    template = original.replace("建议项：named、setup、mishap、open", line)
     assert template != original
     with pytest.raises(title_authority.AuthorityError, match="全角冒号"):
         title_authority.quality_shape(template)
@@ -233,6 +243,7 @@ def test_equal_advice_keeps_the_rounds_order():
 
 def test_advice_reaches_the_next_rounds_feedback(tmp_path):
     failed = _answer(open="后面又解释了原因", named="分不出是哪位嘉宾说的")
+    failed["banned"]["editor_comment"] = "给出了最致命的一击"
     rounds = [_round(*[f"第{r}轮的{b}" for b in BODIES]) for r in range(2)]
     _ctx, cpa, picked = _run(tmp_path, rounds, pick=[pick_answer([0, 1, 2]) for _ in range(2)],
                              quality=[json.dumps(failed, ensure_ascii=False)] * 3)
@@ -240,7 +251,8 @@ def test_advice_reaches_the_next_rounds_feedback(tmp_path):
     feedback = [p for p in cpa.prompts if "上一轮候选没有一条通过" in p]
     assert feedback, "the second round was asked with the first round's feedback"
     assert "写法建议（第八节第 4 条，不否决）：" + title_authority.QUALITY_ITEM["named"] + "（分不出是哪位嘉宾说的）" in feedback[0]
-    assert title_authority.QUALITY_ITEM["open"] in feedback[0]
+    assert title_authority.QUALITY_ITEM["open"] + "（后面又解释了原因）" in feedback[0]
+    assert "编辑的评语：给出了最致命的一击" in feedback[0]
 
 
 def test_old_receipt_without_advice_is_still_accepted(tmp_path):
@@ -258,8 +270,10 @@ def test_old_receipt_without_advice_is_still_accepted(tmp_path):
 
 @pytest.mark.parametrize("third,expected", [("pass", "PASS"), ("fail", "FAIL")])
 def test_an_advised_run_counts_in_the_majority_and_the_receipt(tmp_path, third, expected):
-    advised = json.dumps(_answer(named="分不清人"), ensure_ascii=False)
-    rejected = json.dumps(_answer(open="后面又解释了原因"), ensure_ascii=False)
+    advised = json.dumps(_answer(named="分不清人", open="后面多了一拍决定"), ensure_ascii=False)
+    rej_obj = _answer(open="后面多了一拍决定")
+    rej_obj["banned"]["editor_comment"] = "场外总结"
+    rejected = json.dumps(rej_obj, ensure_ascii=False)
 
     class PerRunCpa(FakeCpa):
         def _quality_answer(self, call_id):
@@ -273,7 +287,31 @@ def test_an_advised_run_counts_in_the_majority_and_the_receipt(tmp_path, third, 
     assert not isinstance(judged, StepOutcome)
     assert judged["overall"] == expected
     assert [r["overall"] for r in judged["quality"]] == ["PASS", "FAIL", expected]
-    assert judged["quality"][0]["advice"] == [title_authority.QUALITY_ITEM["named"] + "（分不清人）"]
+    assert judged["quality"][0]["advice"] == [
+        title_authority.QUALITY_ITEM["named"] + "（分不清人）",
+        title_authority.QUALITY_ITEM["open"] + "（后面多了一拍决定）",
+    ]
     assert any(call.endswith("-q3") for call in cpa.calls)
     title_acceptance.write(ctx.clip_dir, title, "step6", judged)
     assert title_acceptance.load_receipt(ctx.clip_dir).status == ("ok" if expected == "PASS" else "unaccepted")
+
+
+def test_sumire_zhusu_candidate_passes_under_relaxed_writing_judge_and_blind_read_prompts():
+    """Real regression (Sumire 12072002_trim cand #8): writing judge flagged setup+mishap over '猪塑';
+    both are advisory (along with open), and blind-read prompts explicitly exempt X塑 + channel glossary."""
+    from src.autoslice.manual_lane import channel
+
+    sumire_cand8_q = _answer(
+        mishap="前15个字只读得出有用就拿来玩，得先懂猪塑才看得出她在拆自己的台",
+        setup="「猪塑」是圈内说法，单看标题可能把它理解成猪的塑像",
+    )
+    verdict = title_authority.quality_verdict(sumire_cand8_q)
+    assert verdict["overall"] == "PASS" and verdict["fail_reasons"] == []
+    assert len(verdict["advice"]) == 2
+
+    t_blind = channel.prompt("title_blind_read.md")
+    c_blind = channel.prompt("cover_blind_read.md")
+    assert "X塑" in t_blind and "猪塑" in t_blind and "{blind_read_glossary}" not in t_blind
+    assert "X塑" in c_blind and "猪塑" in c_blind and "{blind_read_glossary}" not in c_blind
+    if channel.PROFILE_ID == "lidousha":
+        assert "侄女＝直女" in t_blind and "侄女＝直女" in c_blind

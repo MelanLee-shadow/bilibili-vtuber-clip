@@ -171,5 +171,6 @@
       }
     ]
   },
-  "read_aloud_min_delay_s": 2.0
+  "read_aloud_min_delay_s": 2.0,
+  "blind_read_glossary": "侄女＝直女，肖嗨＝小屁孩"
 }

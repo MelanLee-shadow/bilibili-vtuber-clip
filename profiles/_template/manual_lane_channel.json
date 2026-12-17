@@ -27,5 +27,7 @@
  },
  "_heavy_curse": "Optional. words: [{\"word\": the curse as written, \"pattern\": a regular expression that finds it as a word}], the words with a very low prior for the host (she almost never curses): such a word is written into a subtitle only under the heavy-curse rule (lane_rules.json curse_rule). softened: [{\"curse\": a word above, \"forms\": [what the host says in its place, the first one is written]}]. Empty: the rule has nothing to match.",
  "read_aloud_min_delay_s": 1.5,
- "_read_aloud_min_delay_s": "Minimum causal delay (seconds, >= 0.8) between viewer send time in native .xml danmaku and streamer read-aloud speech. Does not apply to screen-OCR danmaku (which records streamer-screen visibility time)."
+ "_read_aloud_min_delay_s": "Minimum causal delay (seconds, >= 0.8) between viewer send time in native .xml danmaku and streamer read-aloud speech. Does not apply to screen-OCR danmaku (which records streamer-screen visibility time).",
+ "blind_read_glossary": "",
+ "_blind_read_glossary": "Optional short glossary of channel-specific homophone puns for zero-context title/cover blind-read (e.g. '某词＝原意'); leave empty if none."
 }

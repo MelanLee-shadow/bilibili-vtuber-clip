@@ -100,9 +100,11 @@ def name_table(name: str) -> Path:
 
 def prompt_fields() -> dict[str, str]:
     doc = text()
+    glossary = str(doc.get("blind_read_glossary") or "").strip()
     return {"host": HOST, "fans_name": str(doc["fans_name"]), "channel_entities": str(doc["channel_entities"]).rstrip("\n"),
             "listen_name_examples": str(doc["listen_name_examples"]),
-            "cover_expression_rule": str(doc["cover_expression_rule"])}
+            "cover_expression_rule": str(doc["cover_expression_rule"]),
+            "blind_read_glossary": f"；本频道固定谐音/梗词：{glossary}" if glossary else ""}
 
 
 SHARED_FRAGMENTS = {"mixed_language_rule": "writing_mixed_language.md",   # one definition, read by every prompt that writes speech
