@@ -62,7 +62,7 @@ from typing import Any, TypedDict
 from . import discover_coverage, suspend
 from .adapters import LocalRemote, Remote, RemoteResult, root_script
 from .discover_media import DiscoverError, write_json
-from .gates import BOUNDARY_SHORT_QUEUED, CLIP_MIN_SECONDS
+from .gates import BOUNDARY_SHORT_QUEUED, CLIP_MIN_SECONDS, TRIM_SHORT_QUEUED
 from .lane_rules import rules
 from .layout import TOPOLOGY_FILE, layout
 from .state import CLIP_RUN_LOCK_BUSY, ClipState, StateError, inspect_clip_run_lock, utc_now
@@ -214,8 +214,8 @@ def pending(task: Path, ledger: dict[str, Any], *, upload: bool, version: str | 
             continue                                  # an answer, not unfinished and not stuck (terminal.py): superseded, 「定不下」, or judged not to be made (他人已切)
         if terminal.held(task / "clips" / cid):
             continue                                  # kept back by someone: not run on (clips held mid-way kept using models)
-        if stopped_at(state) == ("boundary", BOUNDARY_SHORT_QUEUED):
-            continue                                  # a short must-cut clip waits in the compilation queue (short_queue), not stuck
+        if stopped_at(state) in (("boundary", BOUNDARY_SHORT_QUEUED), ("burn", TRIM_SHORT_QUEUED)):
+            continue                                  # a short clip waits in the compilation queue (short_queue), not stuck
         if suspend.waiting_until(state) is not None:
             continue                                  # a step waits for a model channel until its not_before (suspend.py): the others go on
         if gaps and (gap := waiting_for_gap(state, gaps)) is not None:

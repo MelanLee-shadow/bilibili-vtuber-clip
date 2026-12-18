@@ -24,13 +24,43 @@ _TIERS = (
     (74, 96, 86, 38),
     (64, 94, 74, 34),
     (54, 92, 61, 28),
-    (44, 86, 49, 22),
+    (44, 90, 49, 22),
     (40, 84, 45, 20),
-    (34, 74, 38, 16),
-    (29, 64, 31, 12),
+    (34, 72, 38, 16),
+    (29, 62, 32, 12),
 )
-_PAD, _TAIL, _SLIDE = 44, 30, 18
-_MAX_LINES, _BOX_V_MARGIN = 6, 40
+_PAD, _COMPACT_PAD, _TAIL, _SLIDE = 44, 30, 30, 18
+_MAX_LINES, _BOX_V_MARGIN, _MIN_HEADER_GAP = 6, 40, 10
+
+
+def _star_path(scale: float = 1.0) -> str:
+    """Scale the ASS \\p1 star path in integer coordinates for deterministic vector bounds."""
+    if scale == 1.0:
+        return _STAR
+    return re.sub(r"\d+", lambda m: str(round(int(m.group(0)) * scale)), _STAR)
+
+
+def _header_spec(size: int, width: int, label: str, font: Path | None):
+    """Proportional header (head_fs, star_x, star_y, star_h, star_draw, head_x, head_y, header_w) for `size`."""
+    if size >= 44:
+        if width >= 103 + _measure_line_px(label, 50, font) + _PAD:
+            head_fs, star_x, star_y, head_x, head_y, rpad = 50, 46, 38, 103, 30, _PAD
+        else:
+            head_fs, star_x, star_y, head_x, head_y, rpad = 40, 34, 32, 88, 26, 32
+        scale = 1.0
+    elif size >= 40:
+        if width >= 88 + _measure_line_px(label, 42, font) + _PAD:
+            head_fs, star_x, star_y, head_x, head_y, rpad = 42, 44, 30, 88, 24, _PAD
+        else:
+            head_fs, star_x, star_y, head_x, head_y, rpad = 40, 34, 28, 78, 24, 32
+        scale = 32 / 42
+    elif size >= 34:
+        head_fs, star_x, star_y, head_x, head_y, rpad, scale = 34, 30, 22, 64, 18, _COMPACT_PAD, 24 / 42
+    else:
+        head_fs, star_x, star_y, head_x, head_y, rpad, scale = 30, 30, 19, 60, 16, _COMPACT_PAD, 22 / 42
+    star_draw = _star_path(scale)
+    star_h = max(map(int, re.findall(r"\d+", star_draw)[1::2]))
+    return head_fs, star_x, star_y, star_h, star_draw, head_x, head_y, head_x + _measure_line_px(label, head_fs, font) + rpad
 
 
 def _wrap(text, size, width, font):
@@ -81,26 +111,31 @@ def _events(card, font, ceiling):
     x0, y0, x1, y1 = [round(v * n) for v, n in zip(box, [PLAY_RES_X, PLAY_RES_Y] * 2, strict=True)]
     y1 = min(y1, ceiling)
     width = x1 - x0 - _TAIL - _SLIDE - 34
-    head_fs = 50 if width >= 103 + _measure_line_px(label, 50, font) + _PAD else 40
-    header = (103 if head_fs == 50 else 88) + _measure_line_px(label, head_fs, font) + (32 if head_fs == 40 else _PAD)
-    if width < max(280, header):
+    if width < 280:
         return []
     fitting = []
     box_h = y1 - y0
     for size, top, step, pad in _TIERS:
-        eff_pad = 30 if size < 38 else _PAD
+        eff_pad = _COMPACT_PAD if size < 38 else _PAD
         v_margin = 14 if (size < 38 and box_h < 300) else _BOX_V_MARGIN
+        hspec = _header_spec(size, width, label, font)
+        head_fs, star_x, star_y, star_h, star_draw, head_x, head_y, tier_header_w = hspec
+        if tier_header_w > width or top < max(head_y + head_fs, star_y + star_h) + _MIN_HEADER_GAP:
+            continue
         lines = _wrap(text, size, width - 2 * eff_pad, font)
         h = top + (len(lines) - 1) * step + size + pad
         if lines and h + v_margin <= box_h:
-            fitting.append((size, top, step, pad, eff_pad, lines, h))
+            fitting.append((size, top, step, pad, eff_pad, lines, h, hspec))
     if not fitting:
         return []
-    size, top, step, pad, eff_pad, lines, h = next(
+    size, top, step, pad, eff_pad, lines, h, hspec = next(
         (t for t in fitting if len(t[5]) == 1 or sum(ch.isalnum() for ch in t[5][-1]) > 1),
         fitting[0],
     )
-    w = math.ceil(max(min(330 if eff_pad == _PAD else width, width), header, max(_measure_line_px(s, size, font) for s in lines) + 2 * eff_pad))
+    head_fs, star_x, star_y, star_h, star_draw, head_x, head_y, tier_header_w = hspec
+    assert top >= max(head_y + head_fs, star_y + star_h) + _MIN_HEADER_GAP
+    min_w = 330 if eff_pad == _PAD else 200
+    w = math.ceil(max(min(min_w, width), tier_header_w, max(_measure_line_px(s, size, font) for s in lines) + 2 * eff_pad))
     x = x0 + 17 + _SLIDE if left else x1 - 17 - _SLIDE - w
     y = (y0 + y1 - h - 10) // 2
     shape_x = x if left else x - _TAIL
@@ -115,8 +150,8 @@ def _events(card, font, ceiling):
 
     add(0, shape_x, y + 10, r"\p1\1c&H34182B&\1a&H86&\blur13.5", path)
     add(1, shape_x, y, rf"\p1\1c&H{fill}&\bord4.5\3c&H{border}&", path)
-    add(2, x + (34 if head_fs == 40 else 46), y + (32 if head_fs == 40 else 38), rf"\p1\1c&H{star}&", _STAR)
-    add(3, x + (88 if head_fs == 40 else 103), y + (26 if head_fs == 40 else 30), rf"\fs{head_fs}\1c&H{heading}&", label)
+    add(2, x + star_x, y + star_y, rf"\p1\1c&H{star}&", star_draw)
+    add(3, x + head_x, y + head_y, rf"\fs{head_fs}\1c&H{heading}&", label)
     emphasis = card.get("emphasis")
     for i, line in enumerate(lines):
         if emphasis and emphasis in line:

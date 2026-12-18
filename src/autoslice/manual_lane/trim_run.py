@@ -65,7 +65,7 @@ OWNER_MARKS = "owner_cut_marks"      # decision["source"] when the cut is the ch
 MAX_CID = 41                         # the longest manuscript id the lane's files accept (package slug, publication id);
                                      # a successor's files are named by its manuscript id, so its own endings do not count
 TRIM_FAILED, NOT_READY = "FAILED", "NOT_READY"     # decision["status"] of a trim that failed / that waits for its subtitles and speakers
-FINAL = frozenset({"NONE", "TRIMMED", "SKIP_SUPERSEDED", "SKIP_COMPILATION", "SKIP_IMPORTED"})
+FINAL = frozenset({"NONE", "TRIMMED", gates.TRIM_SHORT_QUEUED, "SKIP_SUPERSEDED", "SKIP_COMPILATION", "SKIP_IMPORTED"})
 QUOTE_CHARS = 200
 AdaptersFor = Callable[[str], Adapters]       # a clip's remote directory -> the adapters whose remote runs its scripts
 
@@ -100,6 +100,8 @@ class TrimDecision(TypedDict):
     calls: NotRequired[list[CpaEvent]]
     windows: NotRequired[list[tuple[float, float]]]
     pieces_ms: NotRequired[list[tuple[int, int]]]
+    kept_s: NotRequired[float]
+    short_spans: NotRequired[list[list[int]]]
     proposed: NotRequired[list[list[trim.Span]]]
     agreed: NotRequired[list[trim.Span]]
     topic_cues: NotRequired[list[int]]          # the cues both answers call an unrelated topic (not a thanks)
@@ -440,6 +442,8 @@ def trim_clip(*, task: Path, cid: str, adapters_for: AdaptersFor, source_dir: st
             decision["retried_from"] = _move_residue(task, f"{cid}{SUFFIX}")
         mat = _material(ctx, marks)
         numbered: list[trim.NumberedCue] = [{"id": n, **c} for n, c in enumerate(mat.final_cues, 1)]
+        topic: frozenset[int] = frozenset()
+        raw_final = mat.final_cues
         if marks:       # the channel owner's decision: no model is asked; what cannot be done mechanically stops the run
             decision["source"] = OWNER_MARKS
             spans, agreed = [mat.owner_spans], mat.owner_spans
@@ -454,6 +458,7 @@ def trim_clip(*, task: Path, cid: str, adapters_for: AdaptersFor, source_dir: st
             # a long stretch step 3 found no speech in (her singing) is one row among the cues, so it can be cut
             gaps = trim.silent_gaps(mat.final_cues, mat.doubts, clip["start_ms"])
             final, gap_spans = trim.with_marks(mat.final_cues, gaps)
+            raw_final = final
             speaker, same = trim.with_marks(mat.speaker_cues, gaps)
             if same != gap_spans:
                 raise _Failed("the no-speech stretches sit differently among subs/final.srt and speaker/speaker.srt")
@@ -473,6 +478,19 @@ def trim_clip(*, task: Path, cid: str, adapters_for: AdaptersFor, source_dir: st
         decision["removed"] = [{"span": [a, b], "cues": [{"n": n, "start_s": numbered[n - 1]["start_s"],
                                                           "end_s": numbered[n - 1]["end_s"], "text": numbered[n - 1]["text"]}
                                                          for n in range(a, b + 1)]} for a, b in passed]
+        if not marks and not passed:
+            pre_short = [v["span"] for v in vetoed if v["veto"] == "TOO_SHORT"]
+            if pre_short and any(set(range(a, b + 1)) & topic for a, b in pre_short):
+                final_clean, pre_short_clean = trim.without_uncut_gaps(raw_final, pre_short)
+                windows = trim.keep_windows(final_clean, pre_short_clean, mat.length_s)
+                pieces_ms = trim.source_pieces(windows, clip["start_ms"])
+                kept_s = round(sum(e - s for s, e in windows), 3)
+                note = f"片中剪除无关话题后剩 {kept_s:.1f}s（不足 {gates.CLIP_MIN_SECONDS:.0f}s），转入同场合集队列，不单独发"
+                ctx.state.record("burn", ok=False, reason=gates.TRIM_SHORT_QUEUED, products={}, cpa=[], note=note)
+                return _write_decision(task, cid, {
+                    **decision, "status": gates.TRIM_SHORT_QUEUED, "windows": windows, "pieces_ms": pieces_ms,
+                    "kept_s": kept_s, "short_spans": [list(s) for s in pre_short_clean], "reason": note,
+                })
         if decision.get("gap_cues"):      # a gap row no span cuts leaves; a cut one goes out like an owner's mark
             asked = passed
             final, passed = trim.without_uncut_gaps(final, asked)

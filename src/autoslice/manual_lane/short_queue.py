@@ -45,19 +45,42 @@ def _theme(entry: Mapping[str, Any], asset: Mapping[str, Any] | None) -> tuple[s
     """(the draw the piece is grouped by, its must-cut draws): its first must-cut draw that is a theme (`compiles`), None
     when it has none.  A must-cut seat carries the draws it was seated for (discover_select writes `must_cut`; labels of
     an older asset version would read differently now); a clip seated for an owner's mark has none: read from its labels."""
-    draws = list(entry["must_cut"]) if entry["seat_reason"] == MUST_CUT else core_draws.must_cut(entry, asset)
+    draws = list(entry.get("must_cut") or ()) if entry.get("seat_reason") == MUST_CUT else core_draws.must_cut(entry, asset)
     themes = {d["key"] for d in (asset or {}).get("draws", []) if d.get("compiles")}
     return next((k for k in draws if k in themes), None), draws
 
 
 def _piece(task: Path, cid: str, state: ClipState, asset: Mapping[str, Any] | None) -> dict[str, Any]:
-    """A queued clip as a compilation member: its selection entry with the cut the boundary step decided."""
-    entry = clip_entry(state.data["clip"])
-    if entry is None:                     # only a clip with an entry is must-cut (step_cut._must_cut)
+    """A queued clip as a compilation member: its selection entry with the cut step 1 or trim decided."""
+    clip = state.data["clip"]
+    entry = clip_entry(clip)
+    if entry is None:                     # only a clip with an entry is queued
         raise StateError(f"{cid}: a queued clip has no selection entry")
-    adopted = json.loads((task / "clips" / cid / "boundary" / "decision.json").read_text(encoding="utf-8"))["adopted"]
     theme, draws = _theme(entry, asset)
-    return dict(entry, cid=cid, cue_ids=[str(adopted["start_cue"]), str(adopted["end_cue"])],
+    raw_source = entry.get("source")
+    source = raw_source if isinstance(raw_source, Mapping) and "name" in raw_source else {
+        "name": Path(str(entry.get("segment_path") or clip.get("source_name") or "")).stem,
+        "path": str(entry.get("segment_path") or clip.get("source_name") or ""),
+    }
+    if state.step("burn").get("status") == "STOPPED" and state.step("burn").get("reason") == gates.TRIM_SHORT_QUEUED:
+        trim_doc = json.loads((task / "clips" / cid / "trim" / "decision.json").read_text(encoding="utf-8"))
+        pieces_ms = [[int(s), int(e)] for s, e in (trim_doc.get("pieces_ms") or ())]
+        if not pieces_ms:
+            raise StateError(f"{cid}: TRIM_SHORT_QUEUED decision has no pieces_ms")
+        b_path = task / "clips" / cid / "boundary" / "decision.json"
+        if b_path.is_file():
+            b_adopted = json.loads(b_path.read_text(encoding="utf-8"))["adopted"]
+            cues = [str(b_adopted["start_cue"]), str(b_adopted["end_cue"])]
+        elif "start_cue" in clip and "end_cue" in clip:
+            cues = [str(clip["start_cue"]), str(clip["end_cue"])]
+        else:
+            cues = [str(c) for c in (entry.get("cue_ids") or ())]
+        return dict(entry, cid=cid, source=source, cue_ids=cues,
+                    start_ms=pieces_ms[0][0], end_ms=pieces_ms[-1][1],
+                    pieces_ms=pieces_ms, kept_ms=sum(e - s for s, e in pieces_ms),
+                    theme=theme, draws=draws)
+    adopted = json.loads((task / "clips" / cid / "boundary" / "decision.json").read_text(encoding="utf-8"))["adopted"]
+    return dict(entry, cid=cid, source=source, cue_ids=[str(adopted["start_cue"]), str(adopted["end_cue"])],
                 start_ms=int(adopted["start_ms"]), end_ms=int(adopted["end_ms"]), theme=theme, draws=draws)
 
 
@@ -66,14 +89,14 @@ def chunks(pieces: Sequence[Mapping[str, Any]]) -> tuple[list[list[Mapping[str, 
     into runs of at most CLIP_MAX_SECONDS; a run is made with two pieces or more and more than CLIP_MIN_SECONDS."""
     runs: list[list[Mapping[str, Any]]] = []
     for piece in pieces:
-        span = int(piece["end_ms"]) - int(piece["start_ms"])
-        if runs and sum(int(p["end_ms"]) - int(p["start_ms"]) for p in runs[-1]) + span <= gates.CLIP_MAX_SECONDS * 1000:
+        span = int(piece.get("kept_ms") or (int(piece["end_ms"]) - int(piece["start_ms"])))
+        if runs and sum(int(p.get("kept_ms") or (int(p["end_ms"]) - int(p["start_ms"]))) for p in runs[-1]) + span <= gates.CLIP_MAX_SECONDS * 1000:
             runs[-1].append(piece)
         else:
             runs.append([piece])
     made, waiting = [], []
     for run in runs:
-        total = sum(int(p["end_ms"]) - int(p["start_ms"]) for p in run) / 1000
+        total = sum(int(p.get("kept_ms") or (int(p["end_ms"]) - int(p["start_ms"]))) for p in run) / 1000
         if len(run) >= 2 and total > gates.CLIP_MIN_SECONDS:
             made.append(run)
         else:
@@ -97,8 +120,13 @@ def day_queue(task: Path, date: str, day: dict[str, Any], *, final: bool, build:
     `_build_joined` with the day's session) and returns its built record."""
     states = {str(b["cid"]): ClipState.load(Path(b["state"])) for b in day.get("built", []) if Path(b["state"]).exists()}
     record = dict(day.get(QUEUE_KEY) or {"made": []})
-    queued = {cid: st for cid, st in states.items() if st.data["clip"].get("status") != SUPERSEDED
-              and st.step("boundary").get("status") == "STOPPED" and st.step("boundary").get("reason") == gates.BOUNDARY_SHORT_QUEUED}
+    queued = {
+        cid: st for cid, st in states.items()
+        if st.data["clip"].get("status") != SUPERSEDED and (
+            (st.step("boundary").get("status") == "STOPPED" and st.step("boundary").get("reason") == gates.BOUNDARY_SHORT_QUEUED)
+            or (st.step("burn").get("status") == "STOPPED" and st.step("burn").get("reason") == gates.TRIM_SHORT_QUEUED)
+        )
+    }
     if not queued and not record["made"]:
         return None
     # a clip held back by a person (upload/HOLD, auto_run.pending) is not run on: it does not keep the others waiting
@@ -110,7 +138,9 @@ def day_queue(task: Path, date: str, day: dict[str, Any], *, final: bool, build:
     asset = core_draws.load()
     pieces = sorted((_piece(task, cid, st, asset) for cid, st in queued.items()), key=_order)
     record.update(pieces=[{"cid": p["cid"], "theme": p["theme"], "draws": p["draws"], "segment": p["source"]["name"],
-                           "start_ms": p["start_ms"], "end_ms": p["end_ms"], "hook": str(p.get("hook", ""))[:80]}
+                           "start_ms": p["start_ms"], "end_ms": p["end_ms"],
+                           **({"pieces_ms": p["pieces_ms"]} if "pieces_ms" in p else {}),
+                           "hook": str(p.get("hook", ""))[:80]}
                           for p in pieces],
                   failures=[], waiting=[])
     if not final or unsettled:   # a short clip of the same draw may still come: nothing is grouped before the day is known
@@ -126,13 +156,14 @@ def day_queue(task: Path, date: str, day: dict[str, Any], *, final: bool, build:
             record["waiting"] += [
                 {"cid": p["cid"], "why": f"{NOT_A_THEME}：必切看点「{'、'.join(names.get(k, k) for k in p['draws'])}」不是题材，"
                                          f"同晚几段未必是同一件事，不自动成组" if p["draws"]
-                 else f"{NO_THEME}：没有必切看点（只有频道主标记），不自动成组"} for p in mine]
+                 else f"{NO_THEME}：没有必切看点（{'只有频道主标记' if p.get('owner_mark') else '片中剪除后转入'}），不自动成组"}
+                for p in mine]
             continue
         made, waiting = chunks(mine)
         record["waiting"] += [{"cid": p["cid"], "why": why} for p, why in waiting]
         for run in made:
             members = [dict(p) for p in run]
-            total = sum(int(p["end_ms"]) - int(p["start_ms"]) for p in run) / 1000
+            total = sum(int(p.get("kept_ms") or (int(p["end_ms"]) - int(p["start_ms"]))) for p in run) / 1000
             lead = dict(members[0], topic_members=members, topic_theme=names.get(theme, theme),
                         topic_why=f"当晚 {len(run)} 段必切的「{names.get(theme, theme)}」各自不足 {gates.CLIP_MIN_SECONDS:.0f} 秒"
                                   f"（合计 {total:.1f}s），按直播先后剪成一条合集")

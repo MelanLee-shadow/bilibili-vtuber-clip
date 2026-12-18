@@ -50,7 +50,7 @@ from .chat_archive import ArchiveChat
 from .clip_init import clip_from_entry, create_clip_state
 from .clip_init import selection_entry as _selection_entry
 from .compilation import RecordingInput, compile_session
-from . import dissent_register, knowledge_observe, persona_observe, terminal, title_acceptance, undecidable
+from . import dissent_register, gates, knowledge_observe, persona_observe, terminal, title_acceptance, undecidable
 from .config import load_session_config
 from .discover_args import add_discover_arguments
 from .layout import bind_task_work_root, layout
@@ -58,16 +58,7 @@ from .listen import ListenError, clip_queue, import_labels, write_queue
 from .reselect import SUPERSEDED, load_cues, reselect_from_counter, supersede_candidate
 from .multi_run import Progress, clip_ids, run_many, say
 from .runner import Ctx, RunReport, Step, StepOutcome, UploadNotAuthorized, check_upload_request, run_clip
-from .score import (
-    SCORER_VERSIONS,
-    TSV_COLUMNS,
-    error_lines,
-    format_table,
-    load_truth,
-    score_clip,
-    truth_clip_id,
-    tsv_rows,
-)
+from .score import SCORER_VERSIONS, TSV_COLUMNS, error_lines, format_table, load_truth, score_clip, truth_clip_id, tsv_rows
 from .stages import DEPENDS, GATES, STEPS
 from .state import (
     DEFAULT_BCUT_SOURCE_ZERO_MS,
@@ -201,6 +192,13 @@ def _run_with_trim(args: argparse.Namespace, task: Path, ctx: Ctx, progress: Pro
         return _finish_run(args.cid, ctx, report)
     result = trim_clip(task=task, cid=args.cid, adapters_for=_adapters_for(args.on_media_host), source_dir=args.source_dir)
     status = result["status"]
+    if status == gates.TRIM_SHORT_QUEUED:
+        reason = result.get("reason", "")
+        ctx = _ctx(task, args.cid, on_media_host=args.on_media_host, source_dir=args.source_dir)
+        say(f"片中剪除：{reason}")
+        return _finish_run(args.cid, ctx, RunReport(passed=report.passed, reused=report.reused, stopped_at=5,
+                                                    reason=gates.TRIM_SHORT_QUEUED),
+                           trim={"status": status, "reason": reason})
     if status != "TRIMMED" and owner_marks(ctx):
         reason = f"{status}: {result.get('reason', '')}"
         say(f"频道主标记的剪除未完成：{reason}")

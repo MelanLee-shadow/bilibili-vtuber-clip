@@ -66,6 +66,7 @@ STOPS: dict[str, Stop] = {
     "COVERED_BY_EXTERNAL_CLIP": Stop(True, "§4 同时刻已有人切须出新意（U76/U222）；20-selection §2b：只多不到 3 句、不到 30 秒，没有新意不做"),
     "UPLOAD_EXTERNAL_FULL_DUPLICATE": Stop(True, "同 H62：上传前复查他人切片完整包含本片，不传"),
     "BOUNDARY_SHORT_QUEUED": Stop(False, "不足 60 秒的必切片排进晚间合集（short_queue），合集还要读当天的录像，是等待，不是答案"),
+    "TRIM_SHORT_QUEUED": Stop(False, "片中剪除无关话题后净时长不足 60 秒，排进同场短片合集队列（short_queue），不单独成片"),
     "BOUNDARY_NOT_ACCEPTED": Stop(False, "边界判官驳回、重试用完，模型产出不合格；行政裁定：不是终态"),
     "BOUNDARY_OUTSIDE_SEGMENT": Stop(False, "模型给的切点不在本段里：模型产出不合格"),
     "BOUNDARY_TOO_SHORT_NOT_MUST_CUT": Stop(True, "不足 60 秒、非必切、短片扩展后仍不足：至少 1 分钟的规则判了不做（频道的要求，SEL-07）；扩展调用失败是 CPA_CALL_FAILED，不在此"),
