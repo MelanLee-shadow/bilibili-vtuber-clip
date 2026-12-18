@@ -8,11 +8,71 @@ The package's `cues` record where the burn step placed the selected text on the 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
+from difflib import SequenceMatcher
 from typing import Any, TypeVar
 
 Cue = TypeVar("Cue", bound=Mapping[str, Any])
 WATCH_MODE = "other_voices_video"
+_QUOTE_PAIRS = dict(zip("「『“‘（《([", "」』”’）》)]", strict=True))
+_EMPTY_QUOTES = re.compile(r"[「『“‘（《(\[\"][\s，。！？、；：,.!?;:…]*[」』”’）》)\]\"]")
+_OPEN_QUOTE_PUNCT = re.compile(r"([「『“‘（《(\[])[，。！？、；：,.!?;:\s]+")
+_SPACE_BEFORE_MARK = re.compile(r"\s+([，。！？、；：,.!?;:…])")
+_MARK_UNIT = r"(?:…+|[，。！？、；：,.!?;:])"
+_MARK_RUN = re.compile(rf"({_MARK_UNIT})(?:\s*{_MARK_UNIT})+")
+
+
+def _letters(text: object) -> str:
+    return "".join(ch for ch in str(text) if ch.isalnum())
+
+
+def _strip_screen_subtitles(words: str, screen_subtitles: Sequence[str]) -> str:
+    """Strip contiguous 2+ character runs matching `screen_subtitles` from a Step-9-edited cue."""
+    pos = [i for i, ch in enumerate(words) if ch.isalnum()]
+    text = "".join(words[i] for i in pos)
+    if not text:
+        return words
+    gone = [False] * len(text)
+    for raw in screen_subtitles:
+        for ln in str(raw).splitlines():
+            cleaned = " ".join(p for p in ln.split() if not p.startswith("*")) if "*" in ln else ln
+            sub = _letters(cleaned)
+            if len(sub) < 2:
+                continue
+            for m in SequenceMatcher(None, text, sub, autojunk=False).get_matching_blocks():
+                if m.size >= 2:
+                    gone[m.a : m.a + m.size] = [True] * m.size
+    if not any(gone):
+        return words
+    for k in range(len(text)):
+        if gone[k]:
+            continue
+        left_glued = k > 0 and pos[k] == pos[k - 1] + 1
+        right_glued = k + 1 < len(text) and pos[k + 1] == pos[k] + 1
+        if ((not left_glued or gone[k - 1])
+                and (not right_glued or gone[k + 1])
+                and ((left_glued and gone[k - 1]) or (right_glued and gone[k + 1]))):
+            gone[k] = True
+    if all(gone):
+        return ""
+    out, at = [], 0
+    for ch in words:
+        if ch.isalnum():
+            if not gone[at]:
+                out.append(ch)
+            at += 1
+        else:
+            out.append(ch)
+    left = _EMPTY_QUOTES.sub("", "".join(out))
+    while left and not left[0].isalnum():
+        if (close := _QUOTE_PAIRS.get(left[0])) and close in left[1:]:
+            break
+        left = left[1:]
+    left = _OPEN_QUOTE_PUNCT.sub(r"\1", left)
+    left = _SPACE_BEFORE_MARK.sub(r"\1", left)
+    left = " ".join(_MARK_RUN.sub(r"\1", left).split())
+    return left if any(ch.isalnum() for ch in left) else ""
 
 
 def uses_burned_cues(rule: Mapping[str, Any]) -> bool:
@@ -46,9 +106,18 @@ def burn_rule(decision: Mapping[str, Any], *, project_legacy_watch: bool = True)
                      or any(row.get("watch_display") for row in rows))
     for index, row in enumerate(rows):
         if project_watch and {"start_ms", "end_ms", "speaker"} <= row.keys():
-            watch.append({"cue_index": index, "start_ms": row["start_ms"], "end_ms": row["end_ms"],
-                          "speaker": row["speaker"], "action": row.get("watch_display") or _legacy_watch_row(row, video_subtitled),
-                          "original_text": row.get("watch_original_text"), "reviewed_speaker": row.get("speaker_cpa")})
+            w_entry: dict[str, Any] = {
+                "cue_index": index,
+                "start_ms": row["start_ms"],
+                "end_ms": row["end_ms"],
+                "speaker": row["speaker"],
+                "action": row.get("watch_display") or _legacy_watch_row(row, video_subtitled),
+                "original_text": row.get("watch_original_text"),
+                "reviewed_speaker": row.get("speaker_cpa"),
+            }
+            if isinstance(subs := row.get("screen_subtitles"), list) and subs:
+                w_entry["screen_subtitles"] = list(subs)
+            watch.append(w_entry)
         if row.get("keep_screen_uncertain"):
             keep.append([int(row["start_ms"]), int(row["end_ms"])])
         if not row.get("burned_text"):
@@ -75,22 +144,33 @@ def _matches_watch_slot(row: Mapping[str, Any], span: tuple[int, int], text: str
 
 
 def _watched_text(row: Mapping[str, Any] | None, text: str, replacement: str,
-                  span: tuple[int, int], *, host: str, guest: str) -> str | None:
+                  span: tuple[int, int], *, host: str, guest: str,
+                  video_subtitled: bool = False) -> str | None:
     is_guest = text.startswith(f"[{guest}] ")
-    if not row or not (_matches(row, span, text, "original_text") or (is_guest and _matches_watch_slot(row, span, text))):
+    if not row or not (_matches(row, span, text, "original_text") or _matches_watch_slot(row, span, text)):
         return replacement.removeprefix(f"[{guest}] ") if is_guest else replacement
     action = row["action"]
     label = f"[{row['speaker']}] "
     words = replacement.removeprefix(label)
     if action == "omit" or action in ("owner_legacy", "legacy_subtitled") and is_guest:
         return None
+    stripped = False
+    raw_words = text.removeprefix(label)
+    if (video_subtitled
+            and row.get("original_text") is not None
+            and raw_words != row["original_text"]
+            and row.get("screen_subtitles")):
+        words = _strip_screen_subtitles(" ".join(words.split()), row["screen_subtitles"])
+        if not words:
+            return None
+        stripped = True
     if action == "host" or (action == "legacy_quote" and is_guest and row.get("reviewed_speaker") == host):
         return f"[{host}] {words}"
     if action in ("default", "legacy_quote"):
         return words
     if action == "legacy" and is_guest:
         return words
-    return replacement
+    return f"{label}{words}" if stripped else replacement
 
 
 def burned_selection(cues: Sequence[Cue], rule: Mapping[str, Any], *, host: str, guest: str) -> list[dict[str, Any]]:
@@ -103,6 +183,7 @@ def burned_selection(cues: Sequence[Cue], rule: Mapping[str, Any], *, host: str,
     keep = rule.get("uncertain_intervals_ms") or ()
     watch_rows = list(rule.get("watch_projection") or ())
     watch = {r["cue_index"]: r for r in watch_rows}
+    video_subtitled = bool(rule.get("video_subtitled"))
     last_short, last_watch = -1, -1
     out = []
     for index, cue in enumerate(cues):
@@ -126,16 +207,19 @@ def burned_selection(cues: Sequence[Cue], rule: Mapping[str, Any], *, host: str,
                 w_row = watch.get(index)
                 if not (w_row and w_row["cue_index"] > last_watch
                         and (_matches(w_row, (a, b), text, "original_text")
-                             or (guest_line and _matches_watch_slot(w_row, (a, b), text)))):
+                             or _matches_watch_slot(w_row, (a, b), text))):
                     w_row = next(
                         (r for r in watch_rows if r["cue_index"] > max(index, last_watch)
                          and (_matches(r, (a, b), text, "original_text")
-                              or (guest_line and _matches_watch_slot(r, (a, b), text)))),
+                              or _matches_watch_slot(r, (a, b), text))),
                         None,
                     )
                 if w_row is not None:
                     last_watch = w_row["cue_index"]
-                replacement = _watched_text(w_row, text, replacement, (a, b), host=host, guest=guest)
+                replacement = _watched_text(
+                    w_row, text, replacement, (a, b),
+                    host=host, guest=guest, video_subtitled=video_subtitled,
+                )
                 if replacement is None:
                     continue
         out.append(dict(cue, text=replacement))

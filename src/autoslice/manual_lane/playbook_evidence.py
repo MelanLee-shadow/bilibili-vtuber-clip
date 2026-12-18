@@ -20,7 +20,7 @@ HINTS_NOTE = ('机械候选，可能有误，只是证据：readout_matches 是�
               '（relation=readout_candidate 为句前或句内已发出）；near_names 是句中与名字表拼音相近而写法不同的名字（spellings 含她的自称和昵称）；'
               '带 chat_near 的，是句前一分半钟到句后 20 秒内有观众在弹幕里写了这个名字的某种写法：观众在回应或复述她刚说的称呼，'
               '这一处多半就是这个名字，即使同音的普通词放在句里也讲得通，也写成名字'
-              '（标有 source=roster 或 source=shared 的候选除外：它只是可能指这个名字，按音频和语境决定）；'
+              '（标有 source=roster、source=shared 或 source=candidate 的候选除外：它只是只读近音线索、可能指这个名字，按音频和语境决定，不盲目替换）；'
               'sender_of_message_read_next 是紧接着被念出正文的那条付费留言的发送者：她通常在念正文前或同一句里叫这个名字致谢，'
               '这一带若有一段听不成词、又与该名字音节数相近或部分同音的称呼，多半就是它（平台后缀不念）；'
               '若她清楚地叫的是另一个短称呼，照她叫的写；带 thanks_slot 的，是各家在“谢谢某某的”称呼那一格写的字（heard），'

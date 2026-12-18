@@ -9,7 +9,7 @@ from pathlib import Path
 from src.autoslice.profile.channel_profile import load_channel_profile
 from src.autoslice.text.acoustic_pinyin import phrase_words
 
-from . import circle_context, knowledge_observe, name_evidence, name_match, noun_common, references, step3_text_classes, text_overlap
+from . import candidate_recall, circle_context, knowledge_observe, name_evidence, name_match, noun_common, references, step3_text_classes, text_overlap
 from .runner import Ctx
 
 _HOTWORDS_ASSET_KEY = "mai_hotwords"
@@ -116,6 +116,8 @@ def dynamic_mai_hotwords(ctx: Ctx, *, include_settled_subtitles: bool = False) -
         level = name_evidence.tier(knowledge_observe.typed(row), heard_right=noun_common.is_common(name))
         if level == name_evidence.HOTWORD or (level == name_evidence.LEAD and text_overlap.key(name).casefold() in here):
             add(name)
+    for cand in candidate_recall.corroborated_candidate_hotwords(ctx, dm_texts):
+        add(cand)
 
     known_pool: list[str] = []
     for name, aliases in name_match.entries(ctx.session.get("participants") or []):

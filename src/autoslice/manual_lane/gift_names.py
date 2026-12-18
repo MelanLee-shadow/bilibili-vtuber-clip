@@ -49,7 +49,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import chat_window, name_sound, text_overlap
+from . import chat_window, name_match, name_sound, syllable_confusion, text_overlap
 from .lane_rules import rules
 
 if TYPE_CHECKING:
@@ -58,6 +58,7 @@ if TYPE_CHECKING:
 
 RECORD = "subs/gift_names.json"
 WINDOW_S = 360.0           # a gift record this long before the line's start or less can be the one the line thanks for (h1213-gift-delay: 14 of 15 pairs by sender and name within 311 s)
+SENDER_PRE_SLACK_S = -5.0  # slight clock slack when a gift packet lands right around the thank-you cue start
 RECORD_MIN_LEN = 4         # a gift name of fewer characters is never matched by "differs in one character"
 PAIR_LEN = 2               # a gift name of exactly this many characters is matched only by a near sound AND a record of this stream in time, from its sender
 SOUND_MIN_LEN = 3          # a name shorter than this is never rewritten to by a sound alone, whatever list it is in
@@ -65,6 +66,12 @@ LABELS = {"gift_record": "本场礼物记录", "gift_table": "礼物表"}      #
 _CLAUSE_END = re.compile(r"[，,。.！!？?；;\n]")
 _BOUNDARY = re.compile(r"送的|送了|送|的")
 _RUN = re.compile(r"[一-鿿A-Za-z0-9（）()]+")
+_SENDER_TRIM = " ，,、:："
+_HAN_ONLY = re.compile(r"^[\u4e00-\u9fff]+$")
+_HAN_RUNS = re.compile(r"[\u4e00-\u9fff]{2,}")
+_WORD_RUNS = re.compile(r"[A-Za-z0-9\u4e00-\u9fff]+")
+_INIT_RE = re.compile(r"^(zh|ch|sh|[bpmfdtnlgkhjqxrzcsyw]?)")
+_TEN_DIGITS = "零一二三四五六七八九"
 HOLD_REASON = "礼物位置「{written}」与礼物名{names}近音而写法不同，没有一个能凭听写定字，须复听裁决（不改字）"
 
 
@@ -75,6 +82,7 @@ class Place:
     written: str
     name: str
     source: str
+    kind: str = "gift"
 
 
 @dataclass(frozen=True)
@@ -140,19 +148,48 @@ def slots(text: str) -> list[tuple[int, str]]:
     return [(offset, slot) for _sender, offset, slot in sender_slots(text)]
 
 
-def sender_slots(text: str) -> list[tuple[str, int, str]]:
-    """(sender, offset, slot) of every thanks word in `text`: the sender is what stands between the thanks word and the 的 / 送 that
-    opens the gift slot."""
+def sender_places(text: str) -> list[tuple[int, int, str, int, str]]:
+    """(sender_start, sender_end, sender, offset, slot) of every thanks clause with a gift boundary in `text`."""
     thanks = [t for t in rules("knowledge_observe")["viewer_thanks"]["thanks"]]
     starts = sorted((m.start(), m.end()) for t in thanks for m in re.finditer(re.escape(t), text))
-    found: list[tuple[str, int, str]] = []
+    found: list[tuple[int, int, str, int, str]] = []
     for i, (_start, after) in enumerate(starts):
         end_m = _CLAUSE_END.search(text, after)
         end = min([end_m.start() if end_m else len(text), *(s for s, _ in starts[i + 1:])])
         bounds = list(_BOUNDARY.finditer(text, after, end))
         if bounds:
-            found.append((text[after:bounds[-1].start()].strip(" ，,、:："), bounds[-1].end(), text[bounds[-1].end():end]))
+            s_start, s_end = after, bounds[-1].start()
+            while s_start < s_end and text[s_start] in _SENDER_TRIM:
+                s_start += 1
+            while s_end > s_start and text[s_end - 1] in _SENDER_TRIM:
+                s_end -= 1
+            found.append((s_start, s_end, text[s_start:s_end], bounds[-1].end(), text[bounds[-1].end():end]))
     return found
+
+
+def _bare_sender_places(text: str) -> list[tuple[int, int, str]]:
+    """(sender_start, sender_end, sender) of bare thanks clauses (`谢谢X，谢谢X的礼物`) without a `的/送` boundary."""
+    thanks = [t for t in rules("knowledge_observe")["viewer_thanks"]["thanks"]]
+    starts = sorted((m.start(), m.end()) for t in thanks for m in re.finditer(re.escape(t), text))
+    found: list[tuple[int, int, str]] = []
+    for i, (_start, after) in enumerate(starts):
+        end_m = _CLAUSE_END.search(text, after)
+        end = min([end_m.start() if end_m else len(text), *(s for s, _ in starts[i + 1:])])
+        if not list(_BOUNDARY.finditer(text, after, end)):
+            s_start, s_end = after, end
+            while s_start < s_end and text[s_start] in _SENDER_TRIM:
+                s_start += 1
+            while s_end > s_start and text[s_end - 1] in _SENDER_TRIM:
+                s_end -= 1
+            if s_start < s_end:
+                found.append((s_start, s_end, text[s_start:s_end]))
+    return found
+
+
+def sender_slots(text: str) -> list[tuple[str, int, str]]:
+    """(sender, offset, slot) of every thanks word in `text`: the sender is what stands between the thanks word and the 的 / 送 that
+    opens the gift slot."""
+    return [(sender, offset, slot) for _ss, _se, sender, offset, slot in sender_places(text)]
 
 
 def slot_end(text: str, offset: int, slot: str) -> int:
@@ -235,6 +272,118 @@ def usable(evidence: Sequence[tuple[str, Sequence[str]]]) -> list[tuple[str, tup
     return [(src, tuple(n for n in names if src != "gift_table" or len(n) >= SOUND_MIN_LEN)) for src, names in evidence]
 
 
+def _spoken_sender_key(s: str) -> str:
+    if re.search(r"[\u4e00-\u9fff]", s):
+        def _two_digits(m: re.Match[str]) -> str:
+            tens, ones = int(m.group(1)), int(m.group(2))
+            head = "十" if tens == 1 else _TEN_DIGITS[tens] + "十"
+            return head if ones == 0 else head + _TEN_DIGITS[ones]
+        s = re.sub(r"(?<!\d)([1-9])(\d)(?!\d)", _two_digits, s)
+    return text_overlap.key(s).translate(name_sound._DIGITS)
+
+
+def _labial_glide_close(a: str, b: str) -> bool:
+    sa, sb = syllable_confusion.split_syllable(a), syllable_confusion.split_syllable(b)
+    if sa is None or sb is None:
+        return False
+    return (((sa.initial == "m" and sb.initial == "" and sb.medial == "u")
+             or (sb.initial == "m" and sa.initial == "" and sa.medial == "u"))
+            and bool(sa.nucleus) and sa.nucleus == sb.nucleus)
+
+
+def _blur_initial(py: str) -> str:
+    m = _INIT_RE.match(py)
+    return name_match._blur(m.group(1)) if m else ""
+
+
+def _sender_near(written: str, cand: str, *, allow_dedup: bool = False) -> bool:
+    w, c = _spoken_sender_key(written), _spoken_sender_key(cand)
+    if not w or not c:
+        return False
+    forms = [w]
+    if allow_dedup and len(w) >= 4 and len(w) == len(c) + 1 and _HAN_ONLY.fullmatch(w):
+        wp = name_match.raw_pinyin(w)
+        if wp and name_match._blur(wp[-1]) == name_match._blur(wp[-2]):
+            forms.append(w[:-1])
+    conf = syllable_confusion.model()
+    for form in forms:
+        if len(form) != len(c):
+            continue
+        if name_sound.window_near(form, c):
+            return True
+        if len(form) >= 3 and _HAN_ONLY.fullmatch(form) and _HAN_ONLY.fullmatch(c):
+            got, want = name_match.raw_pinyin(form), name_match.raw_pinyin(c)
+            if not got or not want or len(got) != len(want):
+                continue
+            strong, init_diff, costs, ok = 0, 0, [], True
+            for g, t in zip(got, want, strict=True):
+                bi_g, bi_t = _blur_initial(g), _blur_initial(t)
+                if name_match._blur(g) == name_match._blur(t) or conf.close(t, g):
+                    strong += 1
+                    if bi_g != bi_t:
+                        init_diff += 1
+                    costs.append(min(conf.cost(t, g) or 0.7, 0.7))
+                elif _labial_glide_close(g, t):
+                    init_diff += 1
+                    costs.append(0.55)
+                elif name_sound._close(g, t):
+                    if bi_g != bi_t:
+                        init_diff += 1
+                    costs.append(min(conf.cost(t, g) or 0.9, 0.9))
+                elif bi_g and bi_g == bi_t:
+                    costs.append(min(conf.cost(t, g) or 1.35, 1.35))
+                else:
+                    ok = False
+                    break
+            if ok and init_diff <= 1 and (
+                (strong >= 1 and (sum(costs) / len(costs)) <= 0.85)
+                or strong >= len(got) - 1
+            ):
+                return True
+    return False
+
+
+def sender_candidates_of(user: str, written: str) -> set[str]:
+    """Candidate spoken spellings derived from `user` (`rec.sender`) that phonetically match `written`."""
+    w_spoken = _spoken_sender_key(written)
+    m = len(w_spoken)
+    if m < 2 or not is_sender(written) or not is_sender(user):
+        return set()
+    targets: set[str] = set()
+    for run in _WORD_RUNS.findall(user):
+        if len(text_overlap.key(run)) == m and is_sender(run) and _sender_near(written, run):
+            targets.add(run)
+    for h in _HAN_RUNS.findall(user):
+        if is_sender(h) and _sender_near(written, h, allow_dedup=True):
+            targets.add(h)
+        if len(h) > m:
+            for sub in (h[:m], h[-m:]):
+                if is_sender(sub) and (name_sound.window_near(w_spoken, sub) if m == 2 else _sender_near(written, sub)):
+                    targets.add(sub)
+    return targets
+
+
+def _repair_sender_target(written_sender: str, gift_name: str, start_s: float, recs: Sequence[Record]) -> str | None:
+    """Return the unique stream-recorded sender spelling when `written_sender` misheard the sender of `gift_name`."""
+    if "\0" in written_sender or not is_sender(written_sender):
+        return None
+    w_key = text_overlap.key(written_sender).casefold()
+    if len(w_key) < 2:
+        return None
+    in_window = [r for r in recs if r.name == gift_name and SENDER_PRE_SLACK_S <= start_s - r.t_s <= WINDOW_S and is_sender(r.sender)]
+    if not in_window:
+        return None
+    if any(w_key in text_overlap.key(r.sender).casefold() for r in in_window):
+        return None
+    targets: set[str] = set()
+    for r in in_window:
+        targets |= sender_candidates_of(r.sender, written_sender)
+    if len(targets) != 1:
+        return None
+    target = next(iter(targets))
+    return target if target != written_sender else None
+
+
 def scan(text: str, evidence: Sequence[tuple[str, Sequence[str]]], *, start_s: float | None = None,
          recs: Sequence[Record] = ()) -> Scan:
     """Every gift slot of the thank-you line `text` against the evidence lists (see the module note).  `start_s` (where the line
@@ -244,43 +393,63 @@ def scan(text: str, evidence: Sequence[tuple[str, Sequence[str]]], *, start_s: f
     evidence = usable(evidence)
     all_names = [n for _src, names in evidence for n in names]
     has_records = any(names for src, names in evidence if src == "gift_record")
-    for sender, offset, slot in sender_slots(text):
+    rec_gift_names = {r.name for r in recs}
+    repaired_senders: dict[str, str] = {}
+    for s_start, s_end, sender, offset, slot in sender_places(text):
         final = slot_end(text, offset, slot)
         runs = [(offset + m.start(), m.group()) for m in _RUN.finditer(slot)]
         exact = [(base + i, base + i + len(n), n) for base, run in runs for n in all_names
                  for i in range(len(run) - len(n) + 1) if run[i:i + len(n)] == n]
+        exact_rec = [g for g in rec_gift_names if final - len(g) >= offset and text[final - len(g):final] == g]
+        established_gift: str | None = max(exact_rec, key=len) if exact_rec else None
         matched = [] if start_s is None else [m for m in window_matches(text, sender, offset, slot, start_s, recs)
                                               if not any(m[0] >= s_ and m[1] <= e for s_, e, _n in exact)]       # a name written right stays
         if matched:
             if len(matched) == 1:
                 out.fixes.append(Place(matched[0][0], matched[0][1], text[matched[0][0]:matched[0][1]], matched[0][2], "gift_record"))
+                established_gift = matched[0][2]
             else:
                 out.holds.append((text[min(s_ for s_, *_r in matched):final], [n for *_s, n in matched]))
-            continue
-        for source, names in evidence:
-            if source == "gift_table" and has_records:
-                break                   # a stream with gift records never falls through to the table: a name it did not record is not a gift here
-            hits: list[tuple[int, int, str]] = []
-            for base, run in runs:
-                for name in (n for n in names if len(n) >= SOUND_MIN_LEN):
-                    for i in range(len(run) - len(name) + 1):
-                        span, window = (base + i, base + i + len(name)), run[i:i + len(name)]
-                        if span[1] != final or window == name or not name_sound.window_near(window, name):
-                            continue
-                        if any((span[0] >= s and span[1] <= e) or (n == name and _overlap(span, (s, e))) for s, e, n in exact):
-                            continue                # a name written right, or a window beside it
-                        hits.append((*span, name))
-            if not hits:
-                continue
-            for cluster in _clusters(sorted(hits)):
-                names_near = list(dict.fromkeys(n for *_s, n in cluster))
-                windows = list(dict.fromkeys((s, e) for s, e, _n in cluster))
-                head = text[min(s for s, _e, _n in cluster):max(e for _s, e, _n in cluster)]
-                if len(names_near) == 1 and len(windows) == 1:
-                    out.fixes.append(Place(windows[0][0], windows[0][1], text[windows[0][0]:windows[0][1]], names_near[0], source))
-                else:
-                    out.holds.append((head, names_near))
-            break
+                established_gift = None
+        else:
+            for source, names in evidence:
+                if source == "gift_table" and has_records:
+                    break                   # a stream with gift records never falls through to the table: a name it did not record is not a gift here
+                hits: list[tuple[int, int, str]] = []
+                for base, run in runs:
+                    for name in (n for n in names if len(n) >= SOUND_MIN_LEN):
+                        for i in range(len(run) - len(name) + 1):
+                            span, window = (base + i, base + i + len(name)), run[i:i + len(name)]
+                            if span[1] != final or window == name or not name_sound.window_near(window, name):
+                                continue
+                            if any((span[0] >= s and span[1] <= e) or (n == name and _overlap(span, (s, e))) for s, e, n in exact):
+                                continue                # a name written right, or a window beside it
+                            hits.append((*span, name))
+                if not hits:
+                    continue
+                for cluster in _clusters(sorted(hits)):
+                    names_near = list(dict.fromkeys(n for *_s, n in cluster))
+                    windows = list(dict.fromkeys((s, e) for s, e, _n in cluster))
+                    head = text[min(s for s, _e, _n in cluster):max(e for _s, e, _n in cluster)]
+                    if len(names_near) == 1 and len(windows) == 1:
+                        out.fixes.append(Place(windows[0][0], windows[0][1], text[windows[0][0]:windows[0][1]], names_near[0], source))
+                        if source == "gift_record" and names_near[0] in rec_gift_names:
+                            established_gift = names_near[0]
+                    else:
+                        out.holds.append((head, names_near))
+                        established_gift = None
+                break
+        if start_s is not None and recs and established_gift is not None and s_start < s_end:
+            target_sender = _repair_sender_target(sender, established_gift, start_s, recs)
+            if target_sender is not None:
+                out.fixes.append(Place(s_start, s_end, text[s_start:s_end], target_sender, "gift_record", kind="sender"))
+                repaired_senders[sender] = target_sender
+    if repaired_senders:
+        existing_spans = {(p.start, p.end) for p in out.fixes}
+        for b_start, b_end, b_sender in _bare_sender_places(text):
+            if b_sender in repaired_senders and (b_start, b_end) not in existing_spans:
+                out.fixes.append(Place(b_start, b_end, text[b_start:b_end], repaired_senders[b_sender], "gift_record", kind="sender"))
+        out.fixes.sort(key=lambda p: p.start)
     return out
 
 
@@ -321,7 +490,8 @@ def settle(ctx: Ctx, doubts: Sequence[FinalDoubt], text_of: Callable[[FinalDoubt
         found = scan(text, evidence, start_s=_line_start(ctx, doubt, text, recs), recs=recs)
         held += [{"cue_id": doubt.get("cue_id"), "written": w, "near": n} for w, n in found.holds]
         fixes = [{"from": p.written, "to": p.name, "group": "gift", "place": f"{doubt.get('cue_id')}@{p.start}", "start": p.start,
-                  "end": p.end, "stage": 0, "spelling_source": p.source, "reason": "礼物名取封闭集合，不凭听写（SUB-12）",
+                  "end": p.end, "stage": 0, "spelling_source": p.source,
+                  "reason": "致谢送礼人取本场礼物记录（SUB-12）" if p.kind == "sender" else "礼物名取封闭集合，不凭听写（SUB-12）",
                   "cue_id": doubt.get("cue_id"), "doubt_id": doubt.get("id")} for p in found.fixes]
         if fixes:
             rewrite(doubt, rewritten(text, found.fixes), fixes)
@@ -347,7 +517,8 @@ def mark(ctx: Ctx, doubts: Sequence[FinalDoubt]) -> list[tuple[Any, str, list[st
         if not text or _is_reviewer(doubt):
             continue
         found = scan(text, evidence, start_s=_line_start(ctx, doubt, text, recs), recs=recs)
-        for written, names in [*found.holds, *((text[p.start:p.end], [p.name]) for p in found.fixes)]:
+        gift_fixes = [p for p in found.fixes if p.kind == "gift"]
+        for written, names in [*found.holds, *((text[p.start:p.end], [p.name]) for p in gift_fixes)]:
             doubt.setdefault("candidates", [])
             conflict = {"candidates": [written, *names], "phonetic": "near"}
             mark_doubt(doubt, {"vote_conflicts": [conflict]}, why=HOLD_REASON.format(written=written, names="、".join(names)))

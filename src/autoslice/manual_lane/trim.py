@@ -52,10 +52,11 @@ class OriginalDoubt(doubt_policy.FinalDoubt, total=False):
     speaker: str | None
     speaker_confidence: str | None
 
-# A stretch called an unrelated topic is "插进来的一段" only while it is short against the clip: more than this share of
-# the clip is not an insert but a wrong main line or boundary (measured a 礼墨 clip's mid-talk lottery is 17%;
-# a run of danmaku-requested acts in a 李豆沙 clip, which belongs to the clip, was proposed at 60%).
-TOPIC_MAX_SHARE = 1 / 3
+# A stretch called an unrelated topic is "插进来的一段" only while the main line still holds at least half the clip:
+# more than this share is not an insert but a wrong main line or boundary (measured a 礼墨 clip's mid-talk
+# lottery is 17%, scattered mid-talk song-request interludes reach ~45%; a run of danmaku-requested acts in a 李豆沙 clip,
+# which belongs to the clip, was proposed at 60%).
+TOPIC_MAX_SHARE = 0.5
 _ROUND_TOLERANCE_S = 0.0005   # windows are rounded to the millisecond; a cue edge may sit that far outside
 _SHIFT_TOLERANCE_S = 0.05     # a Y cut snapped into silence may leave a cue this far outside the cut
 # A stretch between two subtitles at least this long, holding sound step 3 removed as not speech (singing, humming), is

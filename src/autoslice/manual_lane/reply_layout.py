@@ -95,21 +95,27 @@ def _score_regions(regions, busy_boxes, anchor, top_limit, *, penalty: float = 0
     return candidates
 
 
+_CHAT_VERTICAL_OVERLAP_MIN = 0.04
+
+
+def _person_in_chat(person, chat) -> bool:
+    px0, py0, px1, py1 = person
+    cx0, cy0, cx1, cy1 = chat
+    pcx = (px0 + px1) / 2
+    return cx0 <= pcx <= cx1 and min(py1, cy1) - max(py0, cy0) > _CHAT_VERTICAL_OVERLAP_MIN
+
+
 def _core_person_boxes(people, chat):
     """Protect each main character's head/face and central torso while allowing minor overlap on outer sleeves,
     skirt flares, bottom hems, and ignoring small corner mascots embedded inside a scrolling chat column."""
-    outside_chat = (
-        [p for p in people if not (chat[0] <= (p[0] + p[2]) / 2 <= chat[2])]
-        if chat
-        else list(people)
-    )
+    outside_chat = [p for p in people if not _person_in_chat(p, chat)] if chat else list(people)
     cores = []
     for px0, py0, px1, py1 in people:
-        pw, ph, pcx = px1 - px0, py1 - py0, (px0 + px1) / 2
+        pw, ph = px1 - px0, py1 - py0
         if chat and outside_chat:
             cw = chat[2] - chat[0]
             ov_w = max(0.0, min(px1, chat[2]) - max(px0, chat[0]))
-            if chat[0] <= pcx <= chat[2] and py0 >= 0.20 and ov_w >= 0.70 * cw:
+            if _person_in_chat([px0, py0, px1, py1], chat) and py0 >= 0.20 and ov_w >= 0.70 * cw:
                 continue
         if pw < 0.28 or ph < 0.30:
             cores.append([px0, py0, px1, py1])
@@ -144,12 +150,12 @@ def _chat_sidebar_regions(zones, people, top_limit):
         lo, hi, is_left = 0.52, 0.98, False
     else:
         return [], []
-    outside_people = [p for p in people if not (cx0 <= (p[0] + p[2]) / 2 <= cx1)]
+    outside_people = [p for p in people if not _person_in_chat(p, chat)]
     if not outside_people:
         return [], []
     for px0, py0, px1, py1 in people:
-        pw, ph, pcx = px1 - px0, py1 - py0, (px0 + px1) / 2
-        if cx0 <= pcx <= cx1 and py0 < 0.20 and pw >= 0.28 and ph >= 0.30:
+        pw, ph = px1 - px0, py1 - py0
+        if _person_in_chat([px0, py0, px1, py1], chat) and py0 < 0.20 and pw >= 0.28 and ph >= 0.30:
             return [], []
     sx0, sx1 = cx0, cx1
     if cw < _SIDEBAR_MIN_W:
@@ -167,6 +173,16 @@ def _chat_sidebar_regions(zones, people, top_limit):
     ]
     sy0 = min([cy0, 0.14, *(r[1] for r in overlapping)])
     sy1 = min(top_limit, max([cy1, top_limit, *(r[3] for r in overlapping)]))
+    col_x0, col_x1 = min(cx0, sx0), max(cx1, sx1)
+    for px0, py0, px1, py1 in people:
+        pcx = (px0 + px1) / 2
+        if col_x0 <= pcx <= col_x1 and not _person_in_chat([px0, py0, px1, py1], chat):
+            if py0 >= cy1 - _CHAT_VERTICAL_OVERLAP_MIN:
+                sy1 = min(sy1, py0 - _CARVE_PAD)
+            elif py1 <= cy0 + _CHAT_VERTICAL_OVERLAP_MIN:
+                sy0 = max(sy0, py1 + _CARVE_PAD)
+    if sy1 <= sy0:
+        return [], []
     primary = [[sx0, sy0, sx1, sy1]]
     wide = [lo, sy0, sx1, sy1] if is_left else [sx0, sy0, hi, sy1]
     fallback = [wide, *overlapping]

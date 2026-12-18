@@ -514,8 +514,10 @@ def test_prompt_asks_for_both_kinds():
 
 
 def test_guard_unrelated_topics_longer_than_a_third_of_the_clip_are_not_an_insert():
-    # LINES: 13 s clip; cues 2..4 run 3 s..8 s (5 s > 13/3 s); cue 3 alone runs 5 s..6 s
-    passed, vetoed = guard([(2, 4)], topic=frozenset({2, 3, 4}))
+    # LINES: 13 s clip; cues 2..4 run 3 s..8 s (5 s <= 6.5 s: scattered ~38% insert passes);
+    # cues 2..5 on a 10 s clip (7 s > 5.0 s) exceed TOPIC_MAX_SHARE=0.5 and are vetoed.
+    assert guard([(2, 4)], topic=frozenset({2, 3, 4}))[0] == [(2, 4)]
+    passed, vetoed = guard([(2, 4)], clip_len_s=9.0, topic=frozenset({2, 3, 4}))
     assert passed == [] and vetoed[0]["veto"] == "TOPIC_TOO_LONG"
     assert guard([(3, 3)], topic=frozenset({3}))[0] == [(3, 3)]
 

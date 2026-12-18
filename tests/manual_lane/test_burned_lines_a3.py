@@ -319,3 +319,89 @@ def test_step9_wording_edit_on_omitted_guest_lyric_keeps_omit_while_host_reattri
         f"[{H}] 云朵排队。",
         f"[{H}] 好整齐",
     ]
+
+
+def test_step9_edited_host_cues_strip_screen_subtitles_and_pass_a3_audit(tmp_path):
+    from src.autoslice.burned_subtitles import burn_rule
+
+    decision = {
+        "mode": "other_voices_video",
+        "video_subtitled": True,
+        "cues": [
+            {
+                "start_ms": 1000,
+                "end_ms": 4000,
+                "speaker": H,
+                "watch_display": "host",
+                "watch_original_text": "烤，两只手被烤吗？ 。",
+                "screen_subtitles": ["讲究弹牙"],
+            },
+            {
+                "start_ms": 5000,
+                "end_ms": 9000,
+                "speaker": H,
+                "watch_display": "host",
+                "watch_original_text": "会吃自己鱼的下半身吗？ 深海的热……",
+                "burned_from": "会吃自己鱼的下半身吗？ 深海的热……",
+                "burned_text": "会吃自己鱼的下半身吗？",
+                "screen_subtitles": ["深海的热", "隔着管道送进浴池"],
+            },
+            {
+                "start_ms": 10000,
+                "end_ms": 12000,
+                "speaker": H,
+                "watch_display": "host",
+                "watch_original_text": "本来以为是主播其实全是旁白",
+                "screen_subtitles": ["讲究弹牙", "火候代代相传"],
+            },
+            {
+                "start_ms": 13000,
+                "end_ms": 15000,
+                "speaker": H,
+                "watch_display": "host",
+                "watch_original_text": "终其一生没有称帝。",
+                "screen_subtitles": ["你称帝了吗"],
+            },
+        ],
+    }
+    rule = burn_rule(decision)
+    assert rule["watch_projection"][0]["screen_subtitles"] == ["讲究弹牙"]
+    assert rule["watch_projection"][1]["screen_subtitles"] == ["深海的热", "隔着管道送进浴池"]
+
+    # Step 9 completed the full audible transcript on cues 1 & 2, replaced cue 3 with pure narrator words,
+    # and left cue 4 unedited (so its coincidental 2-char overlap "称帝" is NOT stripped).
+    edited_speaker_rows = [
+        (1000, 4000, f"[{H}] 烤，两只手被烤吗？ 讲究弹牙。"),
+        (5000, 9000, f"[{H}] 会吃自己鱼的下半身吗？ 深海的热隔着管道……"),
+        (10000, 12000, f"[{H}] 讲究弹牙，火候代代相传。"),
+        (13000, 15000, f"[{H}] 终其一生没有称帝。"),
+    ]
+    (tmp_path / "speaker").mkdir()
+    (tmp_path / "speaker/speaker.srt").write_text(_srt(edited_speaker_rows), encoding="utf-8")
+    (tmp_path / "speaker/decision.json").write_text(json.dumps(decision, ensure_ascii=False), encoding="utf-8")
+
+    ctx = SimpleNamespace(clip_dir=tmp_path, session={"participants": [[H]]})
+    burned_path = step5_burn._burned_lines(ctx, rule=rule)
+    (tmp_path / step5_burn.BURN_RULE_RECEIPT).write_text(
+        json.dumps({"version": 1, "inputs": step5_burn._subtitle_inputs(ctx, burned_path), "rule": rule}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    member = step5_burn.burned_member(ctx)
+    assert member["cues"] == [
+        {"start_ms": 1000, "end_ms": 4000, "text": f"[{H}] 烤，两只手被烤吗？"},
+        {"start_ms": 5000, "end_ms": 9000, "text": f"[{H}] 会吃自己鱼的下半身吗？"},
+        {"start_ms": 13000, "end_ms": 15000, "text": f"[{H}] 终其一生没有称帝。"},
+    ]
+    ass = tmp_path / "final.ass"
+    subtitle_rendering._write_sapphire_ass_from_srt(
+        burned_path, ass, max_chars_per_line=DEFAULT_MAX_VISUAL_LINE_CHARS,
+    )
+    result = audit_review_package_ass(
+        root=tmp_path,
+        item={"ass_path": "final.ass", "speaker_srt": "speaker/speaker.srt"},
+        portable_required=False,
+        max_visual_lines=2,
+        max_visual_line_chars=DEFAULT_MAX_VISUAL_LINE_CHARS,
+        burn=member,
+    )
+    assert not result.issues

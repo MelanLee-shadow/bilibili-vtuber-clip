@@ -12,7 +12,6 @@ from src.autoslice.text.chat_read_aloud_match import chat_end_s, in_chat_time_wi
 
 from . import channel, chat_window, read_aloud_copy, speaker_v8, text_overlap
 from .evidence_attach import DANMAKU_BEFORE_S
-from .recorder_events import event_lookback_s
 
 LINKS = "subs/reply_links.json"
 
@@ -185,11 +184,14 @@ def _available(row, cue, delay, *, explicit: bool = False):
     # A later viewer echo is never a source, even inside the OCR pairing tolerance;
     # an explicit Step-3 reply_to on a 1.5s-sampled screen_ocr row may first register mid-cue (t_s <= end).
     start, end = cue["start_s"], cue["end_s"]
-    lookback = event_lookback_s("sc") if row.get("type") == "sc" else DANMAKU_BEFORE_S
     ceiling = end if (explicit and is_screen_clock(row)) else (start - (0 if is_screen_clock(row) else delay))
     if row["t_s"] > ceiling:
         return False
-    return in_chat_time_window(row, start, end, lookback_s=lookback)
+    if row.get("type") == "sc" and not is_screen_clock(row):
+        if explicit or len(text_overlap.key(str(row.get("text") or ""))) >= 6:
+            return True
+        return in_chat_time_window(row, start, end, lookback_s=900.0)
+    return in_chat_time_window(row, start, end, lookback_s=DANMAKU_BEFORE_S)
 
 
 _EDGE_FILLERS = "嗯啊呃哦呀噢诶欸唉哈唔"

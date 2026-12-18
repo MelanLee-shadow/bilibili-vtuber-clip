@@ -24,9 +24,18 @@ class Danmaku(TypedDict):
     raw: NotRequired[str]       # ordinary comment: the XML text as written, still escaped
 
 
+SESSION_SC_LOOKBACK_S = 86_400.0
+SESSION_GIFT_LOOKBACK_S = 360.0
+
+
 def event_lookback_s(kind: str) -> float:
     return {"sc": SC_PRE_CONTEXT_MS, "gift": GIFT_PRE_CONTEXT_MS,
             "guard": GUARD_PRE_CONTEXT_MS}[kind] / 1000
+
+
+def session_lookback_s(kind: str) -> float:
+    return {"sc": SESSION_SC_LOOKBACK_S, "gift": SESSION_GIFT_LOOKBACK_S,
+            "guard": GUARD_PRE_CONTEXT_MS / 1000}[kind]
 
 
 def recorder_events(payload: bytes) -> list[Danmaku]:

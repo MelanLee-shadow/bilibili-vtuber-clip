@@ -37,7 +37,7 @@ from ..text.chat_read_aloud_match import (
 )
 from . import doubt_policy
 from . import channel
-from .recorder_events import event_lookback_s, evidence_texts, evidence_view
+from .recorder_events import session_lookback_s, evidence_texts, evidence_view
 from .recorder_events import Danmaku as Danmaku
 
 if TYPE_CHECKING:
@@ -400,6 +400,230 @@ def window_line_owner(window: AudioWindow, abs_start_s: float) -> int | None:
     return None
 
 
+class ObservationLine(TypedDict):
+    start_s: float
+    end_s: NotRequired[float]
+    text: str
+
+
+class ObservationWindow(TypedDict):
+    source: str
+    audio: tuple[float, float]
+    tempo: float
+    lines: list[ObservationLine]
+
+
+class _NormCue(TypedDict):
+    id: int
+    start_s: float
+    end_s: float
+    text: str
+
+
+def _extract_obs_entry(node: object, fallback_win: str, seen: dict[str, ObservationWindow]) -> None:
+    if isinstance(node, list):
+        for item in node:
+            _extract_obs_entry(item, fallback_win, seen)
+        return
+    if not isinstance(node, Mapping):
+        return
+    res = node.get("result")
+    container = res if isinstance(res, Mapping) else node
+    rec_raw = container.get("record")
+    rec = rec_raw if isinstance(rec_raw, Mapping) else container
+    win_raw = container.get("window")
+    win = win_raw if isinstance(win_raw, Mapping) else {}
+    if rec.get("status") != "OK":
+        return
+    audio_raw = rec.get("audio") or win.get("audio")
+    lines_raw = rec.get("lines")
+    if not isinstance(audio_raw, list) or len(audio_raw) < 2 or not isinstance(lines_raw, list):
+        return
+    a0_raw, a1_raw = audio_raw[0], audio_raw[1]
+    if not isinstance(a0_raw, (int, float)) or not isinstance(a1_raw, (int, float)):
+        return
+    tempo_raw = rec.get("tempo") or win.get("tempo") or 1.0
+    tempo = float(tempo_raw) if isinstance(tempo_raw, (int, float)) else 1.0
+    w_name = str(rec.get("win") or win.get("win") or fallback_win).strip()
+    slug = str(rec.get("slug") or "38m").strip()
+    if not w_name:
+        return
+    parsed_lines: list[ObservationLine] = []
+    for item in lines_raw:
+        if isinstance(item, str):
+            if item.strip():
+                parsed_lines.append({"start_s": 0.0, "text": item.strip()})
+        elif isinstance(item, Mapping):
+            txt = str(item.get("text") or "").strip()
+            if not txt:
+                continue
+            st_raw = item.get("start_s", item.get("start", 0.0))
+            st = float(st_raw) if isinstance(st_raw, (int, float)) else 0.0
+            ln_entry: ObservationLine = {"start_s": st, "text": txt}
+            en_raw = item.get("end_s")
+            if isinstance(en_raw, (int, float)):
+                ln_entry["end_s"] = float(en_raw)
+            parsed_lines.append(ln_entry)
+    if parsed_lines:
+        source = f"audio:{slug}@{w_name}"
+        seen[source] = {"source": source, "audio": (float(a0_raw), float(a1_raw)), "tempo": tempo, "lines": parsed_lines}
+
+
+def load_clip_observations(clip_dir: object, extra_results: Sequence[object] = ()) -> list[ObservationWindow]:
+    """Load deduplicated blind-listening window observations from `listen/obs`, `listen/out`, and trace events."""
+    import json
+    from pathlib import Path
+
+    seen: dict[str, ObservationWindow] = {}
+    base = Path(str(clip_dir))
+    for sub in ("listen/obs", "listen/out"):
+        folder = base / sub
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.glob("*.json")):
+            try:
+                doc: object = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            _extract_obs_entry(doc, path.stem, seen)
+    for extra in extra_results:
+        _extract_obs_entry(extra, "", seen)
+    return list(seen.values())
+
+
+def _utterance_overlap_score(heard_text: str, cue_text: str) -> int:
+    """Character or blurred-pinyin syllable overlap between a blind-listening text and a cue (0 when unrelated)."""
+    from . import name_match
+
+    hk = text_overlap.key(heard_text).casefold()
+    ck = text_overlap.key(cue_text).casefold()
+    if not hk or not ck:
+        return 0
+    lcs = SequenceMatcher(None, hk, ck, autojunk=False).find_longest_match(0, len(hk), 0, len(ck)).size
+    if hk in ck or (len(ck) >= 2 and ck in hk):
+        return max(lcs, min(len(hk), len(ck)))
+    if lcs >= 2:
+        return lcs
+    hs = name_match.sound_key(hk)
+    cs = name_match.sound_key(ck)
+    if hs and cs:
+        s_lcs = SequenceMatcher(None, hs, cs, autojunk=False).find_longest_match(0, len(hs), 0, len(cs)).size
+        if s_lcs >= 2 or (len(cs) == 1 and hs == cs):
+            return s_lcs
+    return 0
+
+
+def attach_observations(
+    cues: Sequence[SrtCue] | Sequence[TimedText],
+    observations: Sequence[ObservationWindow],
+) -> dict[int, dict[str, str]]:
+    """Attach multi-cue blind-listening lines to cues by acoustic onset ordering, character-budget conservation,
+    and lexical/phonetic tail attestation (no speech-rate magic constants; U123 single attachment rule)."""
+    import re
+    from ..text import listen_marks
+
+    if not cues or not observations:
+        return {}
+    mark_re = re.compile(rf"^(?:{listen_marks.NOTE})+")
+    norm_cues: list[_NormCue] = []
+    for pos, raw_c in enumerate(cues, 1):
+        cid_raw = raw_c.get("id")
+        cid = int(cid_raw) if isinstance(cid_raw, int) else pos
+        norm_cues.append({
+            "id": cid,
+            "start_s": float(raw_c["start_s"]),
+            "end_s": float(raw_c["end_s"]),
+            "text": str(raw_c.get("text") or ""),
+        })
+    norm_cues.sort(key=lambda c: (c["start_s"], c["end_s"], c["id"]))
+
+    per_cue: dict[int, dict[str, list[str]]] = {}
+    for obs in observations:
+        a0, a1 = obs["audio"]
+        tempo = obs["tempo"]
+        src = obs["source"]
+        win_cues = [c for c in norm_cues if c["end_s"] >= a0 - LINE_WINDOW_TOL_S and c["start_s"] <= a1 + LINE_WINDOW_TOL_S]
+        if not win_cues:
+            continue
+        lines = obs["lines"]
+        starts = [a0 + ln["start_s"] * tempo for ln in lines]
+        for idx, ln in enumerate(lines):
+            raw_t = ln["text"].strip()
+            if not raw_t:
+                continue
+            m = mark_re.match(raw_t)
+            mark = m.group(0) if m else ""
+            body = raw_t[len(mark):].strip()
+            clean = listen_marks.strip(raw_t)
+            t_i = starts[idx]
+            if "end_s" in ln:
+                u_i = max(t_i, a0 + ln["end_s"] * tempo)
+            else:
+                later = [starts[j] for j in range(idx + 1, len(starts)) if starts[j] >= t_i - 0.05]
+                u_i = max(t_i, min(later)) if later else max(t_i, a1)
+
+            onset_cands = [
+                k for k, c in enumerate(win_cues)
+                if c["start_s"] - 0.8 <= t_i <= c["end_s"] + 0.35 and c["start_s"] <= u_i + 0.35
+            ]
+            p: int | None = None
+            if onset_cands:
+                def _onset_rank(k: int) -> tuple[int, int, int, float]:
+                    c = win_cues[k]
+                    head_budget = max(len(text_overlap.key(c["text"])) + 4, 8)
+                    sc = _utterance_overlap_score(clean[:head_budget], c["text"]) if clean else 0
+                    inside = 1 if (c["start_s"] - 0.15 <= t_i < c["end_s"]) else 0
+                    dist = 0.0 if c["start_s"] <= t_i <= c["end_s"] else min(abs(t_i - c["start_s"]), abs(t_i - c["end_s"]))
+                    return (1 if sc >= 2 else 0, sc, inside, -dist)
+
+                p = max(onset_cands, key=_onset_rank)
+            elif clean:
+                witness_cands = [
+                    k for k, c in enumerate(win_cues)
+                    if c["end_s"] >= t_i - 1.5 and c["start_s"] <= u_i + LINE_WINDOW_TOL_S
+                    and _utterance_overlap_score(clean, c["text"]) >= (3 if c["start_s"] > t_i + 2.0 else 2)
+                ]
+                if witness_cands:
+                    p = witness_cands[0]
+            if p is None:
+                continue
+
+            heard_key = text_overlap.key(clean)
+            heard_len = len(heard_key)
+            used_len = len(text_overlap.key(win_cues[p]["text"]))
+            q = p
+            while heard_len > 0 and q + 1 < len(win_cues):
+                nxt = win_cues[q + 1]
+                if nxt["start_s"] > u_i + 0.25:
+                    break
+                nxt_len = len(text_overlap.key(nxt["text"]))
+                if nxt_len == 0 or abs((used_len + nxt_len) - heard_len) >= abs(used_len - heard_len):
+                    break
+                tail_probe = clean[max(0, used_len - 3):]
+                min_hit = 1 if nxt_len <= 2 else 2
+                if _utterance_overlap_score(tail_probe, nxt["text"]) < min_hit:
+                    break
+                used_len += nxt_len
+                q += 1
+
+            span_cues: list[SrtCue] = [
+                {"id": c["id"], "start_s": c["start_s"], "end_s": c["end_s"], "text": c["text"]}
+                for c in win_cues[p : q + 1]
+            ]
+            if len(span_cues) == 1 or not body:
+                per_cue.setdefault(span_cues[0]["id"], {}).setdefault(src, []).append(raw_t)
+            else:
+                slices, _, _ = segment_slices(span_cues, span_cues[0]["start_s"], span_cues[-1]["end_s"], body)
+                for cid, piece in slices.items():
+                    if piece:
+                        per_cue.setdefault(cid, {}).setdefault(src, []).append(f"{mark}{piece}")
+
+    return {
+        cid: {sk: " ".join(parts).strip() for sk, parts in by_src.items() if " ".join(parts).strip()}
+        for cid, by_src in per_cue.items()
+    }
+
+
 # ----- danmaku ------------------------------------------------------------------------------------------------------
 def _quality(text: str) -> float:
     """Text quality of a comment: distinct meaningful characters (a row of ? or one repeated character is low)."""
@@ -416,7 +640,8 @@ def danmaku_for_cue(cue: TimedText, rows: Sequence[Danmaku], readings: Sequence[
     best: dict[str, RankedDanmaku] = {}
     for row in rows:
         t = float(row["t_s"])
-        before = event_lookback_s(row["type"]) if "type" in row else DANMAKU_BEFORE_S
+        kind = str(row.get("type") or "")
+        before = session_lookback_s(kind) if kind in {"sc", "gift", "guard"} else DANMAKU_BEFORE_S
         if not in_chat_time_window(row, a, b, lookback_s=before, after_s=DANMAKU_AFTER_S):
             continue
         view = evidence_view(row)
@@ -453,10 +678,11 @@ def read_aloud_hit(cue: TimedText, rows: Sequence[Danmaku]) -> ReadAloudHit | No
         return None
     best: ReadAloudHit | None = None
     for row in rows:
-        if row.get("type") in {"gift", "guard"}:
+        kind = str(row.get("type") or "")
+        if kind in {"gift", "guard"}:
             continue  # gift/guard labels and usernames are not read-aloud message bodies
         t = float(row["t_s"])
-        before = event_lookback_s(row["type"]) if "type" in row else DANMAKU_BEFORE_S
+        before = session_lookback_s(kind) if kind == "sc" else DANMAKU_BEFORE_S
         if not in_chat_time_window(row, a, b, lookback_s=before, min_delay_s=channel.read_aloud_min_delay_s()):
             continue
         norm = normalize_chat_text(row["text"])

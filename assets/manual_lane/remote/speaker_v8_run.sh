@@ -26,4 +26,30 @@ $PY oci3_feats.py > "$W/out/feats.log" 2>&1
 $PY "$SCORE" --emb "$W/out/emb_units.npz" --feats "$W/out/feats.npz" --clf "$W/out/final/classifier.json" \
   --out "$W/out/pred.json" > "$W/out/score.log" 2>&1
 if [ ! -s "$W/out/pred.json" ]; then echo SPEAKER_SCORE_FAILED; exit 1; fi
+if [ -s "$D/out/emb_enroll.npz" ]; then
+  $PY - "$W/out/emb_units.npz" "$D/out/emb_enroll.npz" "$W/out/pred.json" <<'INNER_PY'
+import json, sys, numpy as np
+eu_p, en_p, pr_p = sys.argv[1:4]
+en_z = np.load(en_p)
+en_key = "enroll_lds_1__full" if "enroll_lds_1__full" in en_z else next((k for k in en_z.files if k.endswith("__full")), "")
+if en_key:
+    enr = en_z[en_key].astype(np.float64)
+    enr /= max(float(np.linalg.norm(enr)), 1e-9)
+    z = np.load(eu_p)
+    emb, ok, ids = z["emb"], z["ok"], [str(i) for i in z["ids"]]
+    cos_by_id = {}
+    for k, uid in enumerate(ids):
+        if ok[k]:
+            v = emb[k].astype(np.float64)
+            nrm = float(np.linalg.norm(v))
+            if nrm > 1e-9:
+                cos_by_id[uid] = round(float((v / nrm) @ enr), 4)
+    doc = json.load(open(pr_p, encoding="utf-8"))
+    for row in doc.get("predictions") or []:
+        uid = str(row.get("id") or "")
+        if uid in cos_by_id:
+            row["host_cos"] = cos_by_id[uid]
+    json.dump(doc, open(pr_p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+INNER_PY
+fi
 echo SPEAKER_V8_DONE

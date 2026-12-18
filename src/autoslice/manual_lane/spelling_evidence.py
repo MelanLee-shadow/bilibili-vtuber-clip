@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 from ..knowledge.knowledge_graph import Graph, Node, Source
 from ..text import name_initials
-from . import (chat_window, doubt_policy, graph_context, name_evidence, name_match,
+from . import (chat_window, doubt_policy, gift_names, graph_context, name_evidence, name_match, name_sound,
                playbook_vote, spelling_doubts, step3_text_classes, subtitle_track, text_overlap)
 from .evidence_attach import DANMAKU_BEFORE_S
-from .recorder_events import event_lookback_s
+from .recorder_events import session_lookback_s
 from .runner import Ctx
 
 if TYPE_CHECKING:
@@ -186,6 +186,30 @@ def _is_focus_doubt(d: Any, narrow_only: bool) -> bool:
     return bool(d.get("noun_questions") or d.get("vote_conflicts"))
 
 
+def _sender_matches_terms(sender: str, terms: Iterable[str]) -> bool:
+    s_key = text_overlap.key(sender)
+    if len(s_key) < 2:
+        return False
+    for raw in terms:
+        t = str(raw or "").strip()
+        if not t:
+            continue
+        t_key = text_overlap.key(t)
+        if len(t_key) < 2:
+            continue
+        if text_overlap.shared(t_key, s_key) >= 2 or name_sound.near_sound(t, sender) or name_sound.near_sound(sender, t):
+            return True
+        probes = [t, *(s for s, _off, _sl in gift_names.sender_slots(t))]
+        if len(t_key) <= 20:
+            for run in _HAN_SEQ.findall(t):
+                for w in range(2, min(4, len(run)) + 1):
+                    for i in range(len(run) - w + 1):
+                        probes.append(run[i:i + w])
+        if any(gift_names.sender_candidates_of(sender, p) for p in dict.fromkeys(probes) if len(text_overlap.key(p)) >= 2):
+            return True
+    return False
+
+
 def clip_chat_section(
     ctx: Ctx,
     doubts: Sequence[Any],
@@ -236,12 +260,44 @@ def clip_chat_section(
                         initials.add(ini)
         initials.update(w.lower() for w in re.findall(r"[A-Za-z]{2,}", t))
 
+    active_spans = spans or (
+        [(min(float(c["start_s"]) for c in track), max(float(c["end_s"]) for c in track))] if track else []
+    )
+    gift_tier2_budget = 48
     grouped: dict[tuple[str, str], tuple[float, int, int]] = {}
     for row in rows:
-        if row.get("type") in ("gift", "guard") or not isinstance(row.get("t_s"), (int, float)):
+        if not isinstance(row.get("t_s"), (int, float)):
             continue
-        sc = row.get("type") == "sc"
+        rtype = row.get("type")
         t = float(row["t_s"])
+        if rtype in ("gift", "guard"):
+            sender = " ".join(str(row.get("sender") or "").split())
+            gname = str(row.get("gift_name") or ("舰长" if rtype == "guard" else "")).strip()
+            if not sender or not gname:
+                continue
+            lookback = session_lookback_s(str(rtype))
+            if active_spans and not any(a - lookback <= t <= b + 45.0 for a, b in active_spans):
+                continue
+            count = int(row.get("count") or 1)
+            cleaned = f"{sender} 送出 {gname} ×{count}"
+            lower = cleaned.casefold()
+            kw_hit = (
+                any(w in lower for w in words)
+                or bool(initials.intersection(re.findall(r"[a-z]{2,6}", lower)))
+                or _sender_matches_terms(sender, names)
+            )
+            near_hit = any(a - 45.0 <= t <= b + 45.0 for a, b in active_spans) if active_spans else True
+            tier = 1 if kw_hit else 2 if (near_hit or gift_tier2_budget > 0) else 3
+            if tier == 2 and not near_hit:
+                gift_tier2_budget -= 1
+            key = ("礼物" if rtype == "gift" else "舰长", cleaned)
+            if key in grouped:
+                t0, best_tier, cnt = grouped[key]
+                grouped[key] = (min(t0, t), min(best_tier, tier), cnt + 1)
+            else:
+                grouped[key] = (t, tier, 1)
+            continue
+        sc = rtype == "sc"
         raw_txt = str(row.get("text") or "").strip()
         cleaned = raw_txt if sc else name_evidence.strip_emotes(raw_txt).strip()
         if not cleaned:
@@ -323,10 +379,25 @@ def for_review(ctx: Ctx, doubts: Sequence[Mapping[str, Any]], numbers: Mapping[s
         end = max(float(track[n - 1]["end_s"]) for n in owned)
         relevant = spelling_doubts.candidate_texts(doubt)
         relevant += [t for c in doubt.get("vote_conflicts") or [] for t in c.get("candidates") or []]
-        hits = [{"type": r.get("type", "danmaku"), "t_s": r["t_s"], "原文": r["text"]}
-                for r in chat if r.get("type") not in {"gift", "guard"} and r.get("text")
-                and start - (event_lookback_s("sc") if r.get("type") == "sc" else DANMAKU_BEFORE_S) <= float(r["t_s"]) <= end
-                and any(text_overlap.shared(text_overlap.key(t), text_overlap.key(r["text"])) >= 2 for t in relevant)]
+        hits: list[dict[str, Any]] = []
+        for r in chat:
+            if not isinstance(r.get("t_s"), (int, float)):
+                continue
+            rt = float(r["t_s"])
+            rtype = r.get("type")
+            if rtype in {"gift", "guard"}:
+                sender = " ".join(str(r.get("sender") or "").split())
+                gname = str(r.get("gift_name") or ("舰长" if rtype == "guard" else "")).strip()
+                if (sender and gname
+                        and start - session_lookback_s(str(rtype)) <= rt <= end + 45.0
+                        and _sender_matches_terms(sender, relevant)):
+                    hits.append({"type": rtype, "t_s": r["t_s"], "sender": sender, "gift_name": gname,
+                                 "原文": f"{sender} 送出 {gname} ×{r.get('count', 1)}"})
+            elif r.get("text") and (
+                start - (session_lookback_s("sc") if rtype == "sc" else DANMAKU_BEFORE_S) <= rt <= end
+                and any(text_overlap.shared(text_overlap.key(t), text_overlap.key(r["text"])) >= 2 for t in relevant)
+            ):
+                hits.append({"type": r.get("type", "danmaku"), "t_s": r["t_s"], "原文": r["text"]})
         records.append({"id": doubt["id"], "候选记录": hits})
     extra_lookup = {"专名检索证据": lookup_rows} if lookup_rows else {}
     body = {"疑点": [d["id"] for d in selected], "写法表": tables,

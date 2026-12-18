@@ -32,6 +32,7 @@ class SpeakerUnit(MillisecondSpan):
 class RawPrediction(TypedDict, total=False):
     ok: bool
     probs: dict[str, float]
+    host_cos: float
 
 
 class PredictionWithId(RawPrediction):
@@ -61,6 +62,9 @@ class SpeakerDecision(MillisecondSpan, AcousticRow, total=False):
     conf: float
     units: int
     host_prob: float | None
+    host_cos: float | None
+    host_cos_min: float | None
+    host_cos_max: float | None
     source: str
     reviewer_truth_key: str
     switches_ms: list[int]
@@ -209,6 +213,7 @@ def cue_speakers(cues: Sequence[MillisecondSpan], units: Sequence[SpeakerUnit],
     for cue in cues:
         c0, c1 = int(cue["start_ms"]), int(cue["end_ms"])
         weights: list[tuple[float, float, bool]] = []   # (overlap, conf of host class, host?)
+        cos_weights: list[tuple[float, float]] = []
         for unit in units:
             if unit["id"] not in decided:
                 continue
@@ -216,17 +221,26 @@ def cue_speakers(cues: Sequence[MillisecondSpan], units: Sequence[SpeakerUnit],
             if ov <= 0:
                 continue
             d = decided[unit["id"]]
-            host_prob = float(preds[unit["id"]]["probs"].get(HOST, 0.0))
+            u_pred = preds[unit["id"]]
+            host_prob = float(u_pred["probs"].get(HOST, 0.0))
             weights.append((float(ov), host_prob, d["host"]))
+            if type(u_pred.get("host_cos")) in (int, float):
+                cos_weights.append((float(ov), float(u_pred["host_cos"])))  # type: ignore[arg-type]
         if not weights:
             out.append({"start_ms": c0, "end_ms": c1, "speaker": GUEST_LABEL, "conf": 0.0, "units": 0, "host_prob": None})
             continue
         total = sum(w for w, _, _ in weights)
         host_prob = sum(w * p for w, p, _ in weights) / total
         host = host_prob >= host_min and sum(w for w, _, h in weights if h) / total >= 0.5
-        out.append({"start_ms": c0, "end_ms": c1, "speaker": HOST if host else GUEST_LABEL,
-                    "conf": round(host_prob if host else 1 - host_prob, 4), "units": len(weights),
-                    "host_prob": round(host_prob, 4)})
+        row_out: SpeakerDecision = {"start_ms": c0, "end_ms": c1, "speaker": HOST if host else GUEST_LABEL,
+                                    "conf": round(host_prob if host else 1 - host_prob, 4), "units": len(weights),
+                                    "host_prob": round(host_prob, 4)}
+        if cos_weights:
+            c_tot = sum(w for w, _ in cos_weights)
+            row_out["host_cos"] = round(sum(w * c for w, c in cos_weights) / c_tot, 4)
+            row_out["host_cos_min"] = round(min(c for _, c in cos_weights), 4)
+            row_out["host_cos_max"] = round(max(c for _, c in cos_weights), 4)
+        out.append(row_out)
     return out
 
 

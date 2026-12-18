@@ -69,20 +69,29 @@ def test_the_real_records_of_the_stream_are_read_with_their_time_and_sender(tmp_
     assert len(recs) == 8
 
 
-@pytest.mark.parametrize(("text", "start"), [(LINE_1, START_1), (LINE_2, START_2)], ids=["natsuiro", "weiweineto"])
-def test_both_published_lines_of_1016460_take_the_records_name(tmp_path, text, start):
+@pytest.mark.parametrize(("text", "start", "expected_text", "expected_fixes"), [
+    (LINE_1, START_1, "谢谢夏色星川，谢谢夏色星川的温炉听雪",
+     [("夏色新春", "夏色星川", "gift_record"), ("夏色新春", "夏色星川", "gift_record"), ("温柔听雪", "温炉听雪", "gift_record")]),
+    (LINE_2, START_2, "谢谢维维内托的温炉听雪", [("温柔听雪", "温炉听雪", "gift_record")]),
+], ids=["natsuiro", "weiweineto"])
+def test_both_published_lines_of_1016460_take_the_records_name(tmp_path, text, start, expected_text, expected_fixes):
     ctx = _clip(tmp_path)
-    assert _fixed(text, start, ctx) == text.replace("温柔听雪", "温炉听雪")
+    assert _fixed(text, start, ctx) == expected_text
     found = gift_names.scan(text, gift_names.tiers(ctx.clip_dir), start_s=start, recs=gift_names.records(ctx.clip_dir))
-    assert [(p.written, p.name, p.source) for p in found.fixes] == [("温柔听雪", "温炉听雪", "gift_record")]
+    assert [(p.written, p.name, p.source) for p in found.fixes] == expected_fixes
 
 
 def test_the_step3_pass_writes_the_records_name_and_records_it(tmp_path):
     ctx = _clip(tmp_path)
     doubts = [_doubt(LINE_1, START_1), _doubt(LINE_2, START_2, 2), _doubt("今天也要加油", 40.0, 3)]
     record = name_consistency.resolve(ctx, doubts, [1, 2, 3])
-    assert [d["final_text"] for d in doubts] == [LINE_1.replace("柔", "炉"), LINE_2.replace("柔", "炉"), "今天也要加油"]
-    assert [(c["from"], c["to"], c["spelling_source"]) for c in record["changes"]] == [("温柔听雪", "温炉听雪", "gift_record")] * 2
+    assert [d["final_text"] for d in doubts] == ["谢谢夏色星川，谢谢夏色星川的温炉听雪", LINE_2.replace("柔", "炉"), "今天也要加油"]
+    assert [(c["from"], c["to"], c["spelling_source"]) for c in record["changes"]] == [
+        ("夏色新春", "夏色星川", "gift_record"),
+        ("夏色新春", "夏色星川", "gift_record"),
+        ("温柔听雪", "温炉听雪", "gift_record"),
+        ("温柔听雪", "温炉听雪", "gift_record"),
+    ]
     assert gift_names.mark(ctx, doubts) == []                          # the backstop finds nothing left to hold
 
 

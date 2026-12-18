@@ -228,7 +228,8 @@ def _table() -> tuple[tuple[str, tuple[str, ...]], ...]:
 
 
 
-NameSource = Literal["table", "participant", "roster", "shared"]
+NameSource = Literal["table", "participant", "roster", "shared", "candidate"]
+WEAK_SOURCES: tuple[NameSource, ...] = ("roster", "shared", "candidate")
 
 
 class NameCandidate(TypedDict):
@@ -239,7 +240,7 @@ class NameCandidate(TypedDict):
 
 class NameEntries(list[tuple[str, tuple[str, ...]]]):
     """`(name, aliases)` list carrying entry provenance (`sources`), primary (table + participant) rows for
-    `unknown_latin`, and roster/shared-added spellings for weak-source filtering."""
+    `unknown_latin`, and roster/shared/candidate-added spellings for weak-source filtering."""
 
     def __init__(
         self,
@@ -256,15 +257,32 @@ class NameEntries(list[tuple[str, tuple[str, ...]]]):
 
 
 def entry_source(names: Sequence[tuple[str, tuple[str, ...]]], name: str) -> NameSource:
-    """Return the source (`table`, `participant`, `roster`, or `shared`) recorded for `name`."""
+    """Return the source (`table`, `participant`, `roster`, `shared`, or `candidate`) recorded for `name`."""
     if isinstance(names, NameEntries):
         return names.sources.get(name, "table")
     return "table"
 
 
-def entries(participants: Iterable[Sequence[str]] = ()) -> NameEntries:
-    """(name, aliases) of the table, the session's participant groups (first = the name), and 3+ syllable
-    contiguous-Han roster/shared entries."""
+def _keep_weak_surface(surface: str, src: NameSource, latin_common: set[str]) -> bool:
+    han = _single_han(surface)
+    if src != "candidate":
+        return len(han) >= 3
+    if len(han) >= 3:
+        return han not in phrase_words() and surface not in phrase_words() and not _is_common_word_span(han)
+    if _HAN.search(surface) or not surface.isascii() or sum(ch.isalpha() for ch in surface) < 4:
+        return False
+    low = surface.strip().casefold()
+    words = [w.casefold() for w in _LATIN.findall(surface)]
+    return bool(words) and low not in latin_common and low not in phrase_words() and not all(w in latin_common for w in words)
+
+
+def entries(
+    participants: Iterable[Sequence[str]] = (),
+    *,
+    extra_weak: Iterable[tuple[str, Sequence[str]]] = (),
+) -> NameEntries:
+    """(name, aliases) of the table, the session's participant groups (first = the name), 3+ syllable
+    contiguous-Han roster/shared entries, and optional runtime candidate weak entries."""
     out = list(_table())
     sources: dict[str, NameSource] = {n: "table" for n, _ in out}
     for g in participants:
@@ -277,16 +295,22 @@ def entries(participants: Iterable[Sequence[str]] = ()) -> NameEntries:
     for idx, (n, als) in enumerate(out):
         for s in (n, *als):
             owner_by_spelling.setdefault(s, idx)
+    extra_rows = tuple((str(c), tuple(str(a) for a in als)) for c, als in extra_weak)
+    latin_common = ({str(w).casefold() for w in (rules("detection").get("latin_common_words") or ())}
+                    if extra_rows else set())
     weak_spellings: set[tuple[str, str]] = set()
     weak_groups: tuple[tuple[NameSource, tuple[tuple[str, tuple[str, ...]], ...]], ...] = (
         ("roster", _roster_entries()),
         ("shared", _shared_entries()),
+        *( (("candidate", extra_rows),) if extra_rows else () ),
     )
     for src, items in weak_groups:
         for canon, aliases in items:
             raw_forms = tuple(dict.fromkeys((canon, *aliases)))
             owner = next((owner_by_spelling[s] for s in raw_forms if s in owner_by_spelling), None)
-            forms = tuple(s for s in raw_forms if len(_single_han(s)) >= 3 and s not in owner_by_spelling)
+            if src == "candidate" and owner is not None and sources.get(out[owner][0]) != "candidate":
+                continue
+            forms = tuple(s for s in raw_forms if _keep_weak_surface(s, src, latin_common) and s not in owner_by_spelling)
             if not forms:
                 continue
             if owner is not None:
@@ -296,7 +320,7 @@ def entries(participants: Iterable[Sequence[str]] = ()) -> NameEntries:
                 for f in forms:
                     owner_by_spelling.setdefault(f, owner)
                     weak_spellings.add((cur_name, f))
-            elif len(_single_han(canon)) >= 3:
+            elif _keep_weak_surface(canon, src, latin_common):
                 idx = len(out)
                 out.append((canon, tuple(f for f in forms if f != canon)))
                 sources[canon] = src
@@ -495,7 +519,7 @@ def near_name_candidates(text: str, names: Sequence[tuple[str, tuple[str, ...]]]
     def _record(name: str, is_weak_spelling: bool) -> None:
         seen_hits.add(name)
         src = entry_source(names, name)
-        hits.append({"name": name, "source": src, "weak": is_weak_spelling or src in ("roster", "shared")})
+        hits.append({"name": name, "source": src, "weak": is_weak_spelling or src in WEAK_SOURCES})
 
     for spelling, name in spellings:
         if name in seen_hits:
@@ -686,7 +710,7 @@ def detection_reasons(text: str, names: Sequence[tuple[str, tuple[str, ...]]], c
         for c in near_name_candidates(text, names):
             n, src = c["name"], c["source"]
             seen_near.add(n)
-            if src in ("roster", "shared"):
+            if src in WEAK_SOURCES:
                 out.append(f"近音候选（{src}）：本句可能提到「{n}」，请结合音频和语境判断")
             else:
                 out.append(f"近音名字：本句可能说的是名字表里的「{n}」（拼音相近、写法不同）")
@@ -694,7 +718,7 @@ def detection_reasons(text: str, names: Sequence[tuple[str, tuple[str, ...]]], c
             if n in seen_near:
                 continue
             src = entry_source(names, n)
-            if src in ("roster", "shared"):
+            if src in WEAK_SOURCES:
                 out.append(f"近音候选（{src}）：本句可能提到全名「{n}」，请结合音频和语境判断")
             else:
                 out.append(f"近音全名：本句紧挨着名字的字母部分，前面几个字和「{n}」的汉字部分声母相同，可能说的是全名「{n}」")

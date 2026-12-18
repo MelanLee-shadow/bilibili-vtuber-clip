@@ -186,10 +186,15 @@ def test_the_record_decides_for_the_names_it_carries():
 
 
 def test_both_published_lines_of_1016460_take_the_records_name():
-    for text, start, who in [("谢谢夏色新春，谢谢夏色新春的温柔听雪", 25.45, "夏色星川"), ("谢谢维维内托的温柔听雪", 28.93, "-维维内托-")]:
+    cases = [
+        ("谢谢夏色新春，谢谢夏色新春的温柔听雪", 25.45, "夏色星川",
+         [("夏色新春", "夏色星川"), ("夏色新春", "夏色星川"), ("温柔听雪", "温炉听雪")]),
+        ("谢谢维维内托的温柔听雪", 28.93, "-维维内托-", [("温柔听雪", "温炉听雪")]),
+    ]
+    for text, start, who, expected in cases:
         recs = (gift_names.Record(start - 25.0, who, "温炉听雪"),)
         found = _scan(text, record=("温炉听雪",), table=TABLE, recs=recs, start_s=start)
-        assert [(p.written, p.name) for p in found.fixes] == [("温柔听雪", "温炉听雪")] and not found.holds
+        assert [(p.written, p.name) for p in found.fixes] == expected and not found.holds
 
 
 def test_a_two_character_name_from_its_sender_in_time_is_written():

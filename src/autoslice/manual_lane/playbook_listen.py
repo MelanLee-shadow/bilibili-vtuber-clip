@@ -230,3 +230,16 @@ def window_mai(agent, window) -> list[dict]:
     return [{'recogniser': 'mai', 'status': 'OK',
              'text': ''.join(str(seg.get('text') or '') for seg in r.get('segments') or [])}
             for r in records if r.get('provider') == 'mai' and r.get('status') == 'OK']
+
+
+def cue_readings(agent) -> dict[int, dict[str, str]]:
+    """Attach `listen/obs`, `listen/out`, and trace blind-listen records to `agent.bcut` via `evidence_attach`."""
+    from . import evidence_attach
+
+    extras = [
+        ev["result"] for ev in (agent.trace.get("events") or ())
+        if isinstance(ev, dict) and ev.get("event") == "listen_result" and isinstance(ev.get("result"), dict)
+    ]
+    return evidence_attach.attach_observations(
+        agent.bcut, evidence_attach.load_clip_observations(agent.ctx.clip_dir, extras)
+    )

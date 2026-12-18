@@ -47,67 +47,19 @@ def game_sound_video_cues(clip_dir: Path) -> set[int]:
 
 def _listen_obs_sung_cues(clip_dir: Path, final_cues: Sequence[SrtCue]) -> set[int]:
     """1-based cues in `final_cues` backed by `listen/obs` or `listen/out` `【唱】`/`【哼唱】` blind-listen records."""
-    from difflib import SequenceMatcher
-    from . import text_overlap
+    from . import evidence_attach
 
-    obs_files = [
-        *sorted((clip_dir / "listen/obs").glob("*.json")),
-        *sorted((clip_dir / "listen/out").glob("*.json")),
-    ]
-    if not obs_files or not final_cues:
+    if not final_cues:
         return set()
-    cue_rows = [
-        (
-            idx,
-            float(cue.get("start_s") or 0.0),
-            float(cue.get("end_s") or 0.0),
-            text_overlap.letters(str(cue.get("text") or "")).casefold(),
-        )
-        for idx, cue in enumerate(final_cues, 1)
+    numbered: list[SrtCue] = [
+        {"id": idx, "start_s": float(c.get("start_s") or 0.0), "end_s": float(c.get("end_s") or 0.0), "text": str(c.get("text") or "")}
+        for idx, c in enumerate(final_cues, 1)
     ]
-    found: set[int] = set()
-    for op in obs_files:
-        try:
-            doc = json.loads(op.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(doc, Mapping):
-            continue
-        res = doc.get("result") if isinstance(doc.get("result"), Mapping) else doc
-        rec = res.get("record") if isinstance(res.get("record"), Mapping) else res
-        if not isinstance(rec, Mapping) or rec.get("status") != "OK":
-            continue
-        lines = rec.get("lines")
-        audio = rec.get("audio") or (res.get("window") or {}).get("audio")
-        if not isinstance(lines, list) or not isinstance(audio, list) or len(audio) < 2:
-            continue
-        a0, a1 = float(audio[0]), float(audio[1])
-        for li, item in enumerate(lines):
-            if not isinstance(item, Mapping):
-                continue
-            raw_t = str(item.get("text") or "")
-            if "【唱】" not in raw_t and "【哼唱】" not in raw_t:
-                continue
-            rel_s = float(item.get("start_s") or 0.0)
-            next_rel = (
-                float(lines[li + 1]["start_s"])
-                if (li + 1 < len(lines) and isinstance(lines[li + 1], Mapping) and isinstance(lines[li + 1].get("start_s"), (int, float)))
-                else max(rel_s + 0.8, a1 - a0)
-            )
-            l_start, l_end = a0 + rel_s, max(a0 + rel_s + 0.5, a0 + next_rel)
-            stripped = raw_t.replace("【唱】", "").replace("【哼唱】", "").replace("（?）", "").replace("(?)", "")
-            s_key = text_overlap.letters(stripped).casefold()
-            for idx, cs, ce, ck in cue_rows:
-                dur = max(0.2, ce - cs)
-                if min(ce, l_end) - max(cs, l_start) >= 0.5 * dur:
-                    found.add(idx)
-                    continue
-                if len(s_key) >= 2 and len(ck) >= 2 and cs <= a1 + 2.0 and ce >= a0 - 2.0:
-                    if s_key in ck or (len(ck) >= 3 and ck in s_key):
-                        found.add(idx)
-                    elif SequenceMatcher(None, s_key, ck, autojunk=False).find_longest_match(0, len(s_key), 0, len(ck)).size >= 4:
-                        found.add(idx)
-    return found
+    attached = evidence_attach.attach_observations(numbered, evidence_attach.load_clip_observations(clip_dir))
+    return {
+        idx for idx, by_src in attached.items()
+        if any("【唱】" in txt or "【哼唱】" in txt for txt in by_src.values())
+    }
 
 
 def step3_sung_or_video_cues(clip_dir: Path, final_cues: Sequence[SrtCue]) -> set[int]:

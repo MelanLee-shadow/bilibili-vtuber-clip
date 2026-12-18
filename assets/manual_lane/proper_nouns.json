@@ -2479,5 +2479,21 @@
   ],
   "condition": "确指 PSPLive 同事/staff 绯可喵（口播读作「绯可喵」，规范写作 fkm）；普通词不替换",
   "source": "频道主确认；BV1Rj411h7ML"
+ },
+ {
+  "name": "staff",
+  "aliases": [],
+  "role": "行业术语",
+  "detection_name": false,
+  "canonical": "staff",
+  "variants": [
+   "staff",
+   "stuff",
+   "Stuff",
+   "STAFF",
+   "Staff"
+  ],
+  "condition": "指直播、演出、活动或运营工作人员（staff，如男staff、女staff、问staff）；真正表达英文原词“东西/物品（stuff）”时不替换",
+  "source": "频道术语规范"
  }
 ]

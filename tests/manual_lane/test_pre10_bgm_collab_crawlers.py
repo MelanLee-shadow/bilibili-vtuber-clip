@@ -357,3 +357,104 @@ def test_listen_obs_singing_and_offscreen_bgm_never_poison_collab_guests_or_emit
             _, numbered, _ = step6_title.title_inputs(ctx, [H])
             assert "[播放声源] 早知道是这样像梦一场" in numbered
             assert "未具名嘉宾" not in numbered
+
+
+def test_unified_observation_attachment_confusion_matrix_without_speech_rate_constants(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify `evidence_attach.attach_observations` (shared by `playbook_step3.decisions` and `voice_kind`):
+    1. Slow singing (>0.8s/char across 2 cues over 19s) is NOT truncated and slices `【唱】` onto both cues;
+    2. Fast singing (3.0s for 10 chars) followed 0.5s later by an untranscribed human cue does NOT bleed into the human cue;
+    3. Dropped song cue in `final.srt` does NOT jump 10s forward onto a remaining human cue;
+    4. Multi-cue spoken line with homophone ASR mishearing on cue 2 extends via phonetic `sound_key` and slices cleanly.
+    """
+    from src.autoslice.manual_lane import evidence_attach, playbook_step3 as pb, references, work_context
+
+    monkeypatch.setattr(work_context, "enabled", lambda: False)
+    monkeypatch.setattr(references, "for_subtitles", lambda _ctx, _bcut: {"leads": [], "clues": [], "cpa": [], "line": ""})
+
+    # Case 1 (Slow 19s chorus across 2 cues) + Case 2 (0.5s gap before untranscribed human cue 4)
+    ctx_slow = make_ctx(tmp_path / "slow_and_fast", cpa=FakeCpa([]), remote=FakeRemote())
+    (ctx_slow.clip_dir / "listen/obs").mkdir(parents=True, exist_ok=True)
+    obs_slow = {
+        "result": {
+            "window": {"win": "AGslow", "audio": [0.0, 29.0], "core": [0.5, 28.5], "tempo": 1.0},
+            "record": {
+                "status": "OK",
+                "win": "AGslow",
+                "slug": "38m",
+                "audio": [0.0, 29.0],
+                "lines": [
+                    {"start_s": 1.0, "text": "听一下这首慢歌"},
+                    {"start_s": 5.0, "text": "【唱】早知道是这样像梦一场我才不会把爱都放在同一个地方"},
+                ],
+            },
+        }
+    }
+    (ctx_slow.clip_dir / "listen/obs/slow.json").write_text(json.dumps(obs_slow, ensure_ascii=False), encoding="utf-8")
+    bcut_slow = [
+        {"id": 1, "start_s": 1.0, "end_s": 3.8, "text": "听一下这首慢歌"},
+        {"id": 2, "start_s": 5.0, "end_s": 14.0, "text": "早知道是这样像梦一场"},
+        {"id": 3, "start_s": 14.5, "end_s": 24.0, "text": "我才不会把爱都放在同一个地方"},
+        {"id": 4, "start_s": 24.5, "end_s": 27.5, "text": "这句真人说话间隔仅半秒"},
+    ]
+    agent = pb._Agent(ctx_slow, bcut_slow, bcut_slow, {"start_ms": 0}, 29.0)
+    agent.trace["events"].append({"event": "cpa_result", "call_id": "agent-001"})
+    ans_slow = [
+        {"id": f"d{c['id']:03d}", "state": "KEEP", "final_text": c["text"], "drop": False,
+         "confidence": "高", "affects_meaning": False, "reason": "ok"}
+        for c in bcut_slow
+    ]
+    _rows, doubts_slow = agent.decisions(ans_slow)
+    assert doubts_slow[0]["readings"]["audio:38m@AGslow"] == "听一下这首慢歌"
+    assert "【唱】" in doubts_slow[1]["readings"]["audio:38m@AGslow"]
+    assert "【唱】" in doubts_slow[2]["readings"]["audio:38m@AGslow"]
+    assert "audio:38m@AGslow" not in doubts_slow[3]["readings"]
+    assert voice_kind.step3_sung_or_video_cues(ctx_slow.clip_dir, bcut_slow) == {2, 3}
+
+    # Case 2b: Fast 3.0s 10-char singing followed 0.5s later by untranscribed human talk (breaks any 0.75s/char heuristic!)
+    cdir_fast = tmp_path / "fast_no_bleed"
+    (cdir_fast / "listen/obs").mkdir(parents=True)
+    obs_fast = {
+        "result": {
+            "window": {"win": "AGfast", "audio": [0.0, 20.0], "core": [0.5, 19.5], "tempo": 1.0},
+            "record": {
+                "status": "OK",
+                "win": "AGfast",
+                "slug": "38m",
+                "audio": [0.0, 20.0],
+                "lines": [{"start_s": 5.0, "text": "【唱】早知道是这样像梦一场"}],
+            },
+        }
+    }
+    (cdir_fast / "listen/obs/fast.json").write_text(json.dumps(obs_fast, ensure_ascii=False), encoding="utf-8")
+    cues_fast = [
+        {"id": 1, "start_s": 5.0, "end_s": 8.0, "text": "早知道是这样像梦一场"},
+        {"id": 2, "start_s": 8.5, "end_s": 11.5, "text": "那我们继续看下一个地图"},
+    ]
+    att_fast = evidence_attach.attach_observations(cues_fast, evidence_attach.load_clip_observations(cdir_fast))
+    assert set(att_fast) == {1}
+    assert voice_kind.step3_sung_or_video_cues(cdir_fast, cues_fast) == {1}
+
+    # Case 3: Song cue was already dropped from `final.srt`; only intro (1-4s) and later talk (15-19s) remain
+    cues_dropped_song = [
+        {"start_s": 1.0, "end_s": 4.0, "text": "今天天气真不错"},
+        {"start_s": 15.0, "end_s": 19.0, "text": "那我们继续看下一个地图"},
+    ]
+    assert voice_kind.step3_sung_or_video_cues(cdir_fast, cues_dropped_song) == set()
+
+    # Case 4: Multi-cue spoken line where cue 2 has ASR homophone mishearing ("里都杀" vs "李豆沙")
+    obs_homophone: list[evidence_attach.ObservationWindow] = [{
+        "source": "audio:38m@AGh",
+        "audio": (0.0, 12.0),
+        "tempo": 1.0,
+        "lines": [{"start_s": 2.0, "text": "今天晚上和李豆沙一起打游戏"}],
+    }]
+    cues_homophone = [
+        {"id": 10, "start_s": 2.0, "end_s": 3.5, "text": "今天晚上和"},
+        {"id": 11, "start_s": 3.6, "end_s": 5.8, "text": "里都杀一起打游戏"},
+        {"id": 12, "start_s": 6.3, "end_s": 8.5, "text": "完全无关的下一句话"},
+    ]
+    att_h = evidence_attach.attach_observations(cues_homophone, obs_homophone)
+    assert set(att_h) == {10, 11}
+    assert "李豆沙" in att_h[11]["audio:38m@AGh"]

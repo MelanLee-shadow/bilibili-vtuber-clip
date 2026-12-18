@@ -236,7 +236,7 @@ def test_both_review_prompts_share_compilation_context_and_ordinary_bytes(tmp_pa
         assert original.count(placeholder) == 1
         baseline = baseline.replace(placeholder, "")
         # Only the ordinary review's subtitle checklist adds the contextual homophone rule.
-        homophone_rule = "；与本片明确场景或弹幕实词证据矛盾的高频泛化同音字，按语境定形"
+        homophone_rule = "；即便两家免费 ASR 字面一致而未进疑点表，凡量词、动词或固定搭配与本片明确话题、道具、活动场景或弹幕实词证据矛盾的高频泛化同音字（如器物与动作同音字「竿/干」「戴/带」「做/坐」「账/帐」等），直接按语境定形"
         assert original.count(homophone_rule) == (name == "review.md")
         assert original.count(f"与前后句矛盾{homophone_rule}。依据实际提供的材料写原话") == (name == "review.md")
         baseline = baseline.replace(homophone_rule, "")

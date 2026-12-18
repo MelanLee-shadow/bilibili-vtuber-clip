@@ -660,8 +660,14 @@ def best_match(cue_text: str, frames: Sequence[FrameReading]) -> tuple[float, st
 
 def quote_in_readings(quote: str, frames: Sequence[FrameReading]) -> bool:
     """The review's cited screen-subtitle words really were read from one of this cue's frames."""
-    q = text_overlap.letters(quote)
-    return bool(q) and any(q in text_overlap.letters(f.get("video_subtitle") or "") for f in frames if f["ok"])
+    lines = [ln.strip() for ln in quote.splitlines() if text_overlap.letters(ln)]
+    if not lines:
+        return False
+    if len(lines) == 1:
+        q = text_overlap.letters(lines[0])
+        return any(q in text_overlap.letters(f.get("video_subtitle") or "") for f in frames if f["ok"])
+    readings = [text_overlap.letters(f.get("video_subtitle") or "") for f in frames if f["ok"]]
+    return all(any(text_overlap.letters(ln) in sub for sub in readings) for ln in lines)
 
 
 def verified_no_caption(frame: FrameReading) -> bool:
@@ -687,12 +693,14 @@ def frame_line(f: FrameReading) -> str:
 
 
 def evidence_line(index: int, cue_text: str, frames: Sequence[FrameReading], host_prob: float | None, voice: str,
-                  unshown: str = "") -> str:
+                  unshown: str = "", moss_note: str = "") -> str:
     """One cue's evidence row for the review prompt: voiceprint, screen readings, text coverage.  `unshown`: the words
     of this cue that a video with its own subtitles does not show; the voiceprint then gives no direction and its
     number is not printed (a number the review reads is a number it follows)."""
     voiceprint = ("声纹被视频的声音盖住，不给方向" if unshown else
                   "声纹无可用证据" if host_prob is None else f"声纹{channel.HOST}概率 {host_prob:.2f}（{voice}）")
+    if moss_note:
+        voiceprint = f"{voiceprint}；{moss_note}"
     screen = "；".join(frame_line(f) for f in frames) or "没有取帧"
     score, _ = best_match(cue_text, frames)
     percent = (f"已确认画面字幕至少吻合 {round(score * 100)}%" if any(is_unresolved(f) for f in frames)

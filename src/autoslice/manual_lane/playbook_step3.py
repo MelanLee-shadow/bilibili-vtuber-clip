@@ -6,7 +6,7 @@ import re
 import time
 
 from ..text.chat_read_aloud_match import chat_end_s
-from . import (agent_frame, channel, doubt_policy, evidence_attach, listen_obs, mishearing, name_consistency, name_match, normalize, parallel,
+from . import (agent_frame, candidate_recall, channel, doubt_policy, evidence_attach, listen_obs, mishearing, name_consistency, name_match, normalize, parallel,
                answer_context, playbook_evidence as pe, playbook_listen, playbook_turns, playbook_vote, prelisten_dispatch, references, step3_materials,
                paid_replay, reply_cards, step3_read_time, step3_refused, step3_text_classes, work_context, work_lookup)
 from .lane_rules import rules
@@ -223,7 +223,7 @@ class _Agent:
             raise ValueError('cue_ids must identify input cues')
         cues = [c for c in self.bcut if ids is None or c['id'] in ids]
         rows, unknown = self.chat()
-        names = name_match.entries(self.ctx.session.get('participants') or [])
+        names = name_match.entries(self.ctx.session.get('participants') or [], extra_weak=candidate_recall.step3_graph_entries(self.ctx))
         known = {name for name, _ in names}
         from_work = [(name, ()) for name in self.work.get('names') or [] if name not in known]
         names += from_work
@@ -254,7 +254,7 @@ class _Agent:
                 near_sources = {n: ('work' if n in spelled_by_work else name_match.entry_source(names, n)) for n in near}
                 item['near_names'] = [dict({'name': n, 'spellings': spellings[n]},
                                            **({'source': near_sources[n]}
-                                              if near_sources[n] in ('work', 'roster', 'shared') else {}),
+                                              if near_sources[n] in ('work', 'roster', 'shared', 'candidate') else {}),
                                            **pe.said_in_chat_around(spellings[n], cue, rows))
                                       for n in near]
             lines = mishearing.render_lines(mishearing.relevant_pairs(pairs, all_readings))
@@ -488,9 +488,9 @@ class _Agent:
     def decisions(self, answers):
         final_call = next(e['call_id'] for e in reversed(self.trace['events']) if e['event'] == 'cpa_result')
         rows = {str(r['id']): dict(r, cpa_call=final_call) for r in answers}
-        doubts = []
+        heard, doubts = playbook_listen.cue_readings(self), []
         for cue in self.bcut:
-            readings = {'bcut': cue['text'], 'jianying': self.jy.text(cue['id'])}
+            readings = {'bcut': cue['text'], 'jianying': self.jy.text(cue['id']), **heard.get(cue['id'], {})}
             ev = {'readings': readings, 'danmaku': [], 'asr_notes': self.jy.notes(cue['id'])}
             doubts.append(doubt_entry(cue, self.clip, ev, differing=[]))
         return rows, [_decision(d, rows[d['id']]) for d in doubts]

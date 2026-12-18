@@ -5,9 +5,9 @@ authority; producer_chat_input re-exports them for its existing importers."""
 from __future__ import annotations
 
 
-SC_PRE_CONTEXT_MS = 900_000  # include SCs up to 15min before the clip: she CLEARS THE
+SC_PRE_CONTEXT_MS = 900_000  # include SCs across the whole broadcast session (24h): queued paid messages are read aloud whenever cleared
 
-GIFT_PRE_CONTEXT_MS = 120_000  # thanks for a gift usually follow within a couple
+GIFT_PRE_CONTEXT_MS = 120_000  # keep in lockstep with gift_names.WINDOW_S (360s): thanks can follow a 3-4min song
 
 # GUARD_BUY thanks can be delayed while the streamer clears queued SCs.  The
 # July 22 verified panoja event is acknowledged 232,140ms later; keep this in

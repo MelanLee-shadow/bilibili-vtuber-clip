@@ -158,9 +158,27 @@ def apply_watch_display(rows: Sequence[speaker_v8.SpeakerDecision], cues: Sequen
                        watch_display="omit", watch_original_text=text)
             continue
         allowed_ev = ("语境", "自称", "只能出自一方", "画面字幕", "声音") if any(f.get("synced_lyrics") for f in local_frames) else ("语境", "自称", "只能出自一方")
-        if (answer.get("speaker") == speaker_v8.HOST and answer.get("evidence") in allowed_ev
-                and str(answer.get("reason") or "").strip() and isinstance(quote := answer.get("host_part"), str)):
+        host_claim = answer.get("speaker") == speaker_v8.HOST and answer.get("evidence") in allowed_ev
+        guest_mixed_claim = (
+            video_subtitled
+            and answer.get("speaker") == speaker_v8.GUEST_LABEL
+            and answer.get("evidence") == SCREEN_EVIDENCE
+            and answer.get("caption_scope") != "整句"
+        )
+        if ((host_claim or guest_mixed_claim)
+                and str(answer.get("reason") or "").strip()
+                and isinstance(quote := answer.get("host_part"), str)
+                and quote.strip()):
             part = _quoted_unresolved_words(text, quote, start, end, confirmed.get(i, ()))
+            if part and guest_mixed_claim:
+                screen_lines = [
+                    *(row.get("screen_subtitles") or ()),
+                    *(str(f.get("video_subtitle") or "") for f in local_frames if f["ok"] and f.get("video_playing")),
+                    *str(answer.get("quote") or "").splitlines(),
+                ]
+                if (text_overlap.letters(ov.without_lines(part, screen_lines)) != text_overlap.letters(part)
+                        or text_overlap.letters(part) == text_overlap.letters(text)):
+                    part = ""
             if part:
                 row.update(speaker=speaker_v8.HOST, speaker_how="复核逐字确认主播插话", watch_speech_source="host",
                            watch_display="host", watch_original_text=text, burned_from=text, burned_text=part)

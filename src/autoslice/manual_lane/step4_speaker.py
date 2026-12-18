@@ -933,29 +933,16 @@ def _flat(text: str) -> str:
 
 
 def _video_rows(decided: Sequence[speaker_v8.SpeakerDecision]) -> list[speaker_v8.SpeakerDecision]:
-    """Prepare the cue rows for review, preserving 维护者's labels."""
-    out: list[speaker_v8.SpeakerDecision] = []
-    for d in decided:
-        维护者 = d.get("source") == "维护者"
-        why = ("维护者 标注" if 维护者 else speaker_v8.NO_WORKSPACE if d.get("voiceprint_missing") else
-               f"v8 {channel.HOST}概率 {d.get('host_prob')}")
-        out.append(cast(speaker_v8.SpeakerDecision,
-                        dict(d, v8_speaker=d["speaker"], clusters={}, label_from="v8", review_route=OTHER_VOICES_ROUTE,
-                             speaker_confidence="高" if 维护者 else "低", speaker_why=why)))
-    return out
+    from . import watch_voiceprint as wv
+    return wv.video_rows(decided, OTHER_VOICES_ROUTE)
 
+def _video_moss_evidence(ctx: Ctx, final_cues: Sequence[SrtCue], fused: list[speaker_v8.SpeakerDecision]) -> tuple[dict[int, str], str]:
+    from . import watch_voiceprint as wv
+    return wv.video_moss_evidence(ctx, final_cues, fused, v8_configured_fn=_v8_configured, local_fn=_local, optional_json_fn=optional_json, moss_names_fn=_moss_voiceprint_names)
 
-def _video_prompt(ctx: Ctx, fused: Sequence[speaker_v8.SpeakerDecision], asked: Sequence[int],
-                  final_cues: Sequence[SrtCue], frames: Mapping[int, Sequence[ov.FrameReading]]) -> str:
-    # a voiceprint tie shows no label: v8's coin toss would anchor the reading (as the linked review does)
-    lines = "\n".join(f"{i + 1} [{'?' if _voice_tie(r) else r['speaker']}] {_flat(final_cues[i]['text'])}"
-                      for i, r in enumerate(fused))
-    pending = "\n".join(ov.evidence_line(i, _flat(final_cues[i]["text"]), frames.get(i, []), fused[i].get("host_prob"),
-                                         "打平" if _voice_tie(fused[i]) else fused[i]["speaker"],
-                                         unshown=str(fused[i].get("unshown") or "")) for i in asked)
-    names, fans = speaker_context_lines(ctx)
-    return _render("speaker_video.md", host=speaker_v8.HOST, guest=speaker_v8.GUEST_LABEL, lines=lines,
-                   pending=pending, names=names, fans=fans)
+def _video_prompt(ctx: Ctx, fused: Sequence[speaker_v8.SpeakerDecision], asked: Sequence[int], final_cues: Sequence[SrtCue], frames: Mapping[int, Sequence[ov.FrameReading]], moss_notes: Mapping[int, str] | None = None) -> str:
+    from . import watch_voiceprint as wv
+    return wv.render_video_prompt(ctx, fused, asked, final_cues, frames, moss_notes=moss_notes, voice_tie_fn=_voice_tie, flat_fn=_flat, context_lines_fn=speaker_context_lines, render_fn=_render)
 
 
 def _speaker_video_review(ctx: Ctx, final_cues: Sequence[SrtCue], decided: Sequence[speaker_v8.SpeakerDecision],
@@ -981,7 +968,12 @@ def _speaker_video_review(ctx: Ctx, final_cues: Sequence[SrtCue], decided: Seque
             plain_fn=plain_text_of, already_on_screen_fn=_already_on_screen, apply_watch_display_fn=apply_watch_display,
         ):
             return fast  # type: ignore[return-value]
-    record = _ask_cpa(ctx, "speaker-video", _video_prompt(ctx, fused, asked, final_cues, frames),
+    moss_notes: dict[int, str] = {}
+    if not video.screen_only:
+        moss_notes, moss_line = _video_moss_evidence(ctx, final_cues, fused)
+        if moss_line:
+            process.append(moss_line)
+    record = _ask_cpa(ctx, "speaker-video", _video_prompt(ctx, fused, asked, final_cues, frames, moss_notes),
                       purpose="speaker-video")
     calls.append(record)
     if not _cpa_ok(record):
@@ -1011,7 +1003,9 @@ def _speaker_video_review(ctx: Ctx, final_cues: Sequence[SrtCue], decided: Seque
         if "refused" in took:
             fused[i]["speaker_cpa_refused"] = took["refused"]
         if "unshown" in took or (fused[i].get("unshown") and took["speaker"] == speaker_v8.HOST):   # which of the unshown words are hers; on a tie, the ones the review's quote does not reach
-            fused[i]["unshown"] = took.get("unshown") or ov.host_part(str(fused[i]["unshown"]), (answer or {}).get("host_part"))
+            base_unshown = str(took.get("unshown") or fused[i].get("unshown") or "")
+            if base_unshown:
+                fused[i]["unshown"] = ov.host_part(base_unshown, (answer or {}).get("host_part") or "")
         if (answer or {}).get("split"):   # no engine hears a change inside a cue here: the existing rule cuts nowhere
             fused[i]["split_refused"] = "标签引擎在本句里没有换人时刻"
     process.append(f"CPA 逐句复核 {len(asked)} 句（声纹 + 被看视频画面字幕）：改动 {changed} 句，其中凭画面字幕 {by_screen} 句；"

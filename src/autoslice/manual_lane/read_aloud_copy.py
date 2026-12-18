@@ -45,7 +45,7 @@ from typing import TYPE_CHECKING, TypedDict
 from ..text.chat_read_aloud_match import in_chat_time_window
 from .evidence_attach import DANMAKU_BEFORE_S
 from .name_match import raw_pinyin, sound_key
-from .recorder_events import event_lookback_s
+from .recorder_events import session_lookback_s
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -269,10 +269,10 @@ class Cut(TypedDict):
 def _in_window(row: Mapping[str, object], start: float, end: float) -> bool:
     """A record she can be reading in a sentence from `start` to `end`: a message (a gift, a guard or a sticker alone --
     「[Doro_Doro]」 -- is no message body) sent before the sentence ends and within its look-back."""
-    kind = row.get("type")
+    kind = str(row.get("type") or "")
     if kind in {"gift", "guard"} or _STICKER.fullmatch(str(row["text"]).strip()):
         return False
-    lookback = event_lookback_s(str(kind)) if kind else DANMAKU_BEFORE_S
+    lookback = session_lookback_s(kind) if kind == "sc" else DANMAKU_BEFORE_S
     return in_chat_time_window(row, start, end, lookback_s=lookback)
 
 
@@ -455,6 +455,12 @@ def settle(clip_dir: Path, process: list[str],
         apply(split, found)
     if found or len(split) != len(cues):
         path.write_text(st.format_blocks(split, labels=True), encoding="utf-8")       # type: ignore[arg-type]
+    recs_out = [
+        {"cue": n, "record": str(rec["text"]), "dt_s": round(float(str(rec["t_s"])) - float(str(split[n - 1]["start_s"])), 1)}
+        for n, rec in sorted(read_records(split, rows, heard_over(clip_dir, split)).items())
+    ]
+    (clip_dir / "subs/read_aloud_records.json").write_text(json.dumps(recs_out, ensure_ascii=False, indent=1) + "\n",
+                                                           encoding="utf-8")
     (clip_dir / "subs/read_aloud_split.json").write_text(json.dumps(made, ensure_ascii=False, indent=1) + "\n",
                                                          encoding="utf-8")
     (clip_dir / "subs/read_aloud_copy.json").write_text(json.dumps(found, ensure_ascii=False, indent=1) + "\n",

@@ -829,3 +829,157 @@ def test_a_no_video_frame_is_no_absence_of_subtitle_when_the_watched_video_carri
                  {"start_ms": 6000, "end_ms": 7800, "speaker": G, "host_prob": .1, "units": 3}]
     rows, _, _ = step4_speaker._speaker_video_review(ctx, cues, decisions, ov.VideoEvidence(ov.Readings(), ov.Readings(frames=frames)))
     assert rows[1]["watch_display"] != "guest"
+
+
+def test_quote_in_readings_accepts_multiline_quotes_across_consecutive_cue_frames():
+    frames = [
+        {"id": "c0-0", "t": 1.0, "ok": True, "video_playing": True, "video_subtitle": "在广东"},
+        {"id": "c0-1", "t": 2.0, "ok": True, "video_playing": True, "video_subtitle": "每月十五"},
+        {"id": "c0-2", "t": 3.0, "ok": False, "video_playing": True, "video_subtitle": "未读出的一行"},
+    ]
+    assert ov.quote_in_readings("在广东\n每月十五", frames) is True
+    assert ov.quote_in_readings("楼上住友\n楼下开档", [
+        {"id": "c0-0", "t": 1.0, "ok": True, "video_playing": True, "video_subtitle": "楼上住友"},
+        {"id": "c0-1", "t": 2.0, "ok": True, "video_playing": True, "video_subtitle": "楼下开档"},
+    ]) is True
+    assert ov.quote_in_readings("  在广东 \n\n 每月十五！ ", frames) is True
+    assert ov.quote_in_readings("在广东", frames) is True
+    assert ov.quote_in_readings("在广东\n未读出的一行", frames) is False
+    assert ov.quote_in_readings("在广东\n完全不在画面里", frames) is False
+    assert ov.quote_in_readings("\n  ... \n", frames) is False
+
+
+def test_tie_beyond_quote_narrows_unshown_with_host_part_and_burns_in_host_style(tmp_path):
+    from src.autoslice.burned_subtitles import burn_rule, burned_selection
+    from src.autoslice.manual_lane import step4_speaker
+
+    cues = [
+        {"start_s": 0.0, "end_s": 2.0, "text": "街坊叫它双马尾。 啊！"},
+        {"start_s": 2.0, "end_s": 4.0, "text": "下一句视频旁白"},
+    ]
+    frames = [
+        dict(req, ok=True, source="local_ocr", video_playing=True,
+             video_subtitle="双马尾" if req["id"].startswith("c0") else "下一句视频旁白")
+        for req in ov.cue_requests(cues)
+    ]
+    decisions = [
+        {"start_ms": 0, "end_ms": 2000, "speaker": G, "host_prob": 0.50, "units": 2, "v8_mid": "tie"},
+        {"start_ms": 2000, "end_ms": 4000, "speaker": G, "host_prob": 0.10, "units": 2},
+    ]
+    answers = [
+        {"n": 1, "speaker": G, "evidence": "画面字幕", "quote": "双马尾", "caption_scope": "",
+         "host_part": "啊！", "reason": "前半是旁白，末尾啊是主播惊叹"},
+        {"n": 2, "speaker": G, "evidence": "画面字幕", "quote": "下一句视频旁白", "caption_scope": "整句",
+         "host_part": "", "reason": "整句旁白"},
+    ]
+    ctx, _, _ = _ctx(tmp_path, answers=answers)
+    rows, _, _ = step4_speaker._speaker_video_review(
+        ctx, cues, decisions, ov.VideoEvidence(ov.Readings(), ov.Readings(frames=frames)),
+    )
+    assert rows[0]["unshown"] == "啊！"
+    assert rows[0]["speaker"] == H
+    assert rows[0]["speaker_how"] == "复核逐字确认主播插话"
+    assert rows[0]["watch_display"] == "host" and rows[0]["watch_speech_source"] == "host"
+    assert rows[0]["burned_from"] == "街坊叫它双马尾。 啊！" and rows[0]["burned_text"] == "啊！"
+    assert rows[1]["watch_display"] == "omit"
+
+    rule = burn_rule({"mode": "other_voices_video", "video_subtitled": True, "cues": rows})
+    labelled = [dict(c, text=f"[{r['speaker']}] {c['text']}") for c, r in zip(cues, rows, strict=True)]
+    assert burned_selection(labelled, rule, host=H, guest=G) == [
+        dict(labelled[0], text=f"[{H}] 啊！"),
+    ]
+
+
+def test_mixed_narrator_and_host_cues_with_guest_verdict_extract_host_part_in_host_style(tmp_path):
+    from src.autoslice.burned_subtitles import burn_rule, burned_selection
+    from src.autoslice.manual_lane import step4_speaker
+
+    cues = [
+        {"start_s": 0.0, "end_s": 2.0, "text": "铁锅炖自己。 渔民收网。"},
+        {"start_s": 2.0, "end_s": 4.0, "text": "火山供暖。 它人的上半身"},
+        {"start_s": 4.0, "end_s": 6.0, "text": "火候代代相传。 自己做自己吗？"},
+        {"start_s": 6.0, "end_s": 8.6, "text": "在广东，每月十五， 老广出来说话！"},
+    ]
+    reqs = ov.cue_requests(cues)
+    frames = []
+    for req in reqs:
+        cid = int(req["id"][1:].split("-")[0])
+        k = int(req["id"].split("-")[1])
+        if cid == 0:
+            sub = "渔民收网"
+        elif cid == 1:
+            sub = "火山供暖"
+        elif cid == 2:
+            sub = "火候代代相传"
+        else:
+            sub = "在广东" if k == 0 else "每月十五"
+        frames.append(dict(req, ok=True, source="local_ocr", video_playing=True, video_subtitle=sub))
+    decisions = [
+        {"start_ms": 0, "end_ms": 2000, "speaker": G, "host_prob": 0.12, "units": 2},
+        {"start_ms": 2000, "end_ms": 4000, "speaker": G, "host_prob": 0.18, "units": 2},
+        {"start_ms": 4000, "end_ms": 6000, "speaker": H, "host_prob": 0.85, "units": 2},
+        {"start_ms": 6000, "end_ms": 8600, "speaker": H, "host_prob": 0.88, "units": 2},
+    ]
+    answers = [
+        {"n": 1, "speaker": G, "evidence": "画面字幕", "quote": "渔民收网", "caption_scope": "",
+         "host_part": "铁锅炖自己。", "reason": "前半句是主播吐槽，后半句是视频旁白"},
+        {"n": 2, "speaker": G, "evidence": "画面字幕", "quote": "火山供暖", "caption_scope": "",
+         "host_part": "它人的上半身", "reason": "前半是视频字幕，后半是主播评论"},
+        {"n": 3, "speaker": G, "evidence": "画面字幕", "quote": "火候代代相传", "caption_scope": "",
+         "host_part": "自己做自己吗？", "reason": "主播反问"},
+        {"n": 4, "speaker": G, "evidence": "画面字幕", "quote": "在广东\n每月十五", "caption_scope": "",
+         "host_part": "老广出来说话！", "reason": "跨帧字幕加主播互动"},
+    ]
+    ctx, _, _ = _ctx(tmp_path, answers=answers)
+    rows, _, _ = step4_speaker._speaker_video_review(
+        ctx, cues, decisions, ov.VideoEvidence(ov.Readings(), ov.Readings(frames=frames)),
+    )
+    expected_parts = ["铁锅炖自己。", "它人的上半身", "自己做自己吗？", "老广出来说话！"]
+    assert [r["speaker"] for r in rows] == [H, H, H, H]
+    assert [r["watch_display"] for r in rows] == ["host"] * 4
+    assert [r["burned_text"] for r in rows] == expected_parts
+
+    rule = burn_rule({"mode": "other_voices_video", "video_subtitled": True, "cues": rows})
+    labelled = [dict(c, text=f"[{r['speaker']}] {c['text']}") for c, r in zip(cues, rows, strict=True)]
+    assert [c["text"] for c in burned_selection(labelled, rule, host=H, guest=G)] == [
+        f"[{H}] {part}" for part in expected_parts
+    ]
+
+
+@pytest.mark.parametrize(("bad_answer", "host_prob", "expected_display"), [
+    # caption_scope == "整句" means the whole cue is covered by the video's subtitle -> must omit
+    ({"n": 1, "speaker": G, "evidence": "画面字幕", "quote": "渔民收网", "caption_scope": "整句",
+      "host_part": "铁锅炖自己。", "reason": "翻译覆盖整句"}, 0.88, "omit"),
+    ({"n": 1, "speaker": G, "evidence": "画面字幕", "quote": "渔民收网", "caption_scope": "整句",
+      "host_part": "铁锅炖自己。", "reason": "翻译覆盖整句"}, 0.12, "omit"),
+    # host_part overlaps a 2+ character run of screen_subtitles / quote -> rejected (never promoted to host style)
+    ({"n": 1, "speaker": G, "evidence": "画面字幕", "quote": "渔民收网", "caption_scope": "",
+      "host_part": "铁锅炖自己。渔民", "reason": "误抄画面字幕"}, 0.88, "omit"),
+    ({"n": 1, "speaker": G, "evidence": "画面字幕", "quote": "渔民收网", "caption_scope": "",
+      "host_part": "铁锅炖自己。渔民", "reason": "误抄画面字幕"}, 0.12, "default"),
+    # host_part equals the full cue text -> rejected (never promoted to host style)
+    ({"n": 1, "speaker": G, "evidence": "画面字幕", "quote": "渔民收网", "caption_scope": "",
+      "host_part": "铁锅炖自己。 渔民收网。", "reason": "误抄整句"}, 0.88, "omit"),
+    ({"n": 1, "speaker": G, "evidence": "画面字幕", "quote": "渔民收网", "caption_scope": "",
+      "host_part": "铁锅炖自己。 渔民收网。", "reason": "误抄整句"}, 0.12, "default"),
+])
+def test_guest_mixed_host_part_rejects_full_caption_or_overlapping_subtitle_runs(
+    tmp_path, bad_answer, host_prob, expected_display,
+):
+    from src.autoslice.manual_lane import step4_speaker
+
+    cues = [{"start_s": 0.0, "end_s": 2.0, "text": "铁锅炖自己。 渔民收网。"}]
+    frames = [
+        dict(req, ok=True, source="vision", video_playing=True, video_subtitle="渔民收网")
+        for req in ov.cue_requests(cues)
+    ]
+    speaker = H if host_prob >= 0.7 else G
+    decisions = [{"start_ms": 0, "end_ms": 2000, "speaker": speaker, "host_prob": host_prob, "units": 2}]
+    ctx, _, _ = _ctx(tmp_path, answers=[bad_answer])
+    rows, _, _ = step4_speaker._speaker_video_review(
+        ctx, cues, decisions, ov.VideoEvidence(ov.Readings(), ov.Readings(frames=frames)),
+    )
+    assert rows[0]["watch_display"] == expected_display
+    assert rows[0]["watch_display"] != "host"
+    if host_prob >= 0.7:
+        assert "burned_text" not in rows[0]

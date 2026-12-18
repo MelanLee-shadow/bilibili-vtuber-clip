@@ -374,14 +374,51 @@ def _wrap(text: str, number: int) -> list[str]:
     return lines
 
 
-def _copied_positions(clip_dir: Path, cues: Sequence[TrackCue]) -> dict[int, set[int]]:
+def _protect_reading_span(joined: str, rec_text: str, heard_n: Sequence[str], dest: set[int]) -> None:
+    from . import read_aloud_copy as rac
+    span = rac.reading(joined, rec_text, heard_n)
+    if span is None:
+        return
+    a_str, a_pos = rac._content(joined)
+    b_str, _ = rac._content(rec_text)
+    c0, c1 = span
+    for tag, i1, i2, j1, j2 in SequenceMatcher(None, a_str[c0:c1].lower(), b_str.lower(), autojunk=False).get_opcodes():
+        if tag == "equal" and a_str[c0 + i1:c0 + i2] == b_str[j1:j2]:
+            for k in range(c0 + i1, c0 + i2):
+                dest.add(a_pos[k])
+
+
+def _copied_positions(clip_dir: Path, cues: Sequence[TrackCue], *, live_cues: frozenset[int] = frozenset()) -> dict[int, set[int]]:
     """Map confirmed read-aloud character offsets onto the current joined subtitle text."""
+    from . import read_aloud_copy as rac
+
     path = clip_dir / "subs/read_aloud_copy.json"
+    recs_path = clip_dir / "subs/read_aloud_records.json"
     chat_path = clip_dir / "danmaku/lines.json"
-    if not path.is_file() or not chat_path.is_file():
+    if not chat_path.is_file():
         return {}
     chat = json.loads(chat_path.read_text(encoding="utf-8"))
     found: dict[int, set[int]] = {}
+    heard = rac.heard_over(clip_dir, cues)
+    if recs_path.is_file():
+        for rrow in json.loads(recs_path.read_text(encoding="utf-8")):
+            n = int(rrow["cue"])
+            if not 1 <= n <= len(cues) or n in live_cues:
+                continue
+            if not any(event.get("text") == rrow["record"] and
+                       abs(float(event["t_s"]) - float(cues[n - 1]["start_s"]) - float(rrow["dt_s"])) <= 0.051
+                       for event in chat):
+                continue
+            _protect_reading_span(join_lines(str(cues[n - 1]["text"])), str(rrow["record"]),
+                                  heard[n - 1] if n <= len(heard) else (), found.setdefault(n, set()))
+    if not path.is_file() or live_cues:
+        for n, rec in rac.read_records(cues, chat, heard).items():
+            if path.is_file() and n not in live_cues:
+                continue
+            _protect_reading_span(join_lines(str(cues[n - 1]["text"])), str(rec.get("text") or ""),
+                                  heard[n - 1] if n <= len(heard) else (), found.setdefault(n, set()))
+    if not path.is_file():
+        return found
     for row in json.loads(path.read_text(encoding="utf-8")):
         n, at = row["cue"], row["at"]
         if not 1 <= n <= len(cues):
@@ -554,7 +591,14 @@ def settle_edits(ctx: Ctx, edited: dict[int, TrackCue], track: Sequence[TrackCue
             changes = [(a, b) for tag, _i, _j, a, b in SequenceMatcher(None, old, unit.text, autojunk=False).get_opcodes()
                        if tag != "equal" and a < b]
             reviewed.update((i, h.start) for h in find(unit.text) if any(h.start < b and a < h.end for a, b in changes))
-        res = resolve(ctx, units, call_id=f"{PURPOSE}-review", known=known, reviewed_hits=frozenset(reviewed))
+        merged_track = [edited.get(idx, c) for idx, c in enumerate(track, 1)]
+        copied_review = _copied_positions(ctx.clip_dir, merged_track, live_cues=frozenset(numbers))
+        ra_hits = frozenset(
+            (i, h.start) for i, u in enumerate(units)
+            for h in find(u.text) if any(h.start <= p < h.end for p in copied_review.get(cast(int, u.number), ()))
+        )
+        res = resolve(ctx, units, call_id=f"{PURPOSE}-review", known=known,
+                      reviewed_hits=frozenset(reviewed), read_aloud_hits=ra_hits)
     except WritingCanonFailed as exc:
         changed["cpa"].extend(exc.cpa)
         changed["skipped"].append(f"review texts not checked for canonical writing: {exc.detail}"[:160])

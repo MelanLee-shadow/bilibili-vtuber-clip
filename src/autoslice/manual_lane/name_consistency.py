@@ -601,10 +601,11 @@ def resolve(ctx: Ctx, doubts: Sequence[FinalDoubt], cue_order: Sequence[CueId], 
         return text
 
     if doubts:
-        # Gift fixes preserve length, so the same protected offsets apply after that pass.
         record["changes"] += cast("list[NameChange]", gift_names.settle(
             ctx, doubts, lambda d: mask_reading(decided_text(d), d.get("cue_id")),
             lambda d, _text, fixes: _apply_fixes(d, fixes)))
+        if protected_spans and any(len(c["from"]) != len(c["to"]) for c in record["changes"]):
+            protected_spans = _protected_spans(ctx, doubts)
     if not record["enabled"] or not doubts:
         return record
     texts = decided_texts(doubts)

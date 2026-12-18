@@ -498,3 +498,68 @@ def test_split_short_clause_disambiguation_and_two_writer_consensus(tmp_path):
     clip_b01 = _clip(tmp_path / "b01", [{"t_s": 97.18, "text": "为什么能大一圈不能踢一脚"}])
     assert len(reply_cards.plan(clip_b01, [{"start_s": 122.07, "end_s": 125.0, "text": "为什么能大一圈但不能踢一脚"}])) == 1
     assert len(cards_a2) == 1 and cards_a2[0]["text"] == full_quote["text"]
+
+
+def test_same_session_queued_sc_beyond_fifteen_minutes_keeps_card_without_matching_short_or_danmaku(tmp_path):
+    queued_text = "众所周知，三人组是甲乙丙，以及宠物位丁"
+    queued_sc = {"t_s": -2433.5, "type": "sc", "sender": "匿名观众", "text": queued_text}
+    cue_read = {"start_s": 0.0, "end_s": 5.5, "text": queued_text}
+
+    # 1. Explicit Step-3 reply_links binding on a 40.5-min earlier session SC (both reply and verbatim readout)
+    reply_cue = {"start_s": 5.5, "end_s": 8.0, "text": "对呀，一直都是这个固定阵容"}
+    explicit_link = [
+        {"t_s": -2433.5, "text": queued_text, "spoken": reply_cue["text"], "start_s": 5.5, "end_s": 8.0}
+    ]
+    linked_cards = reply_cards.plan(_clip(tmp_path / "explicit_sc", [queued_sc], explicit_link), [reply_cue])
+    assert len(linked_cards) == 1
+    assert linked_cards[0]["type"] == "sc" and linked_cards[0]["text"] == queued_text
+    assert "匿名观众" not in json.dumps(linked_cards, ensure_ascii=False)
+
+    # 2. Unlinked >=6-char verbatim readout of a 40.5-min earlier session SC
+    verbatim_cards = reply_cards.plan(_clip(tmp_path / "verbatim_sc", [queued_sc]), [cue_read])
+    assert len(verbatim_cards) == 1
+    assert verbatim_cards[0]["type"] == "sc" and verbatim_cards[0]["text"] == queued_text
+
+    # 3. Short 3-char unlinked SC from 40.5 min earlier is NOT matched; explicit link on short SC still works
+    short_sc = {"t_s": -2433.5, "type": "sc", "sender": "匿名观众", "text": "晚安啦"}
+    short_cue = {"start_s": 0.0, "end_s": 2.2, "text": "晚安啦"}
+    assert reply_cards.plan(_clip(tmp_path / "short_unlinked_sc", [short_sc]), [short_cue]) == []
+    short_link = [{"t_s": -2433.5, "text": "晚安啦", "spoken": "晚安啦", "start_s": 0.0, "end_s": 2.2}]
+    assert reply_cards.plan(_clip(tmp_path / "short_linked_sc", [short_sc], short_link), [short_cue])[0]["type"] == "sc"
+
+    # 4. Ordinary danmaku or screen-clock row at t_s = -2433.5, or future SC, is NEVER matched
+    old_danmaku = {"t_s": -2433.5, "type": "danmaku", "sender": "匿名观众", "text": queued_text}
+    assert reply_cards.plan(_clip(tmp_path / "old_dm", [old_danmaku]), [cue_read]) == []
+    assert reply_cards.plan(_clip(tmp_path / "old_dm_linked", [old_danmaku], explicit_link), [reply_cue]) == []
+    old_screen_sc = dict(queued_sc, clock="screen", end_t_s=-2420.0)
+    assert reply_cards.plan(_clip(tmp_path / "old_screen_sc", [old_screen_sc]), [cue_read]) == []
+    future_sc = dict(queued_sc, t_s=10.0)
+    assert reply_cards.plan(_clip(tmp_path / "future_sc", [future_sc]), [cue_read]) == []
+
+
+def test_stacked_right_sidebar_chat_above_corner_avatar_in_watched_video_layout(tmp_path):
+    watched_zones = {
+        "chat_roi": [0.795, 0.216, 0.986, 0.574],
+        "person_rois": [[0.77, 0.598, 0.984, 1.0]],
+        "video_player": {"video_box": [0.05, 0.197, 0.758, 0.894]},
+        "popup_rois": [[0.782, 0.125, 1.0, 0.601]],
+        "ignore_rois": [[0.808, 0.146, 0.984, 0.235], [0.804, 0.518, 0.854, 0.568]],
+    }
+    for ceiling in (0.61, 0.54):
+        placed = reply_layout.position(watched_zones, ceiling=ceiling)
+        assert placed is not None and placed["side"] == "right"
+        box = placed["box"]
+        assert box[2] - box[0] >= 0.20 and box[3] - box[1] >= 0.215 and box[3] <= ceiling
+        for obstacle in [
+            watched_zones["video_player"]["video_box"],
+            *watched_zones["person_rois"],
+            *watched_zones["ignore_rois"],
+        ]:
+            assert not reply_layout._overlap(box, obstacle)
+
+    clip = _clip(tmp_path / "watched_stacked", [ROW])
+    (clip / "subs/screen_layout.json").write_text(
+        json.dumps({"available": True, "zones": watched_zones}), encoding="utf-8"
+    )
+    cards = reply_cards.plan(clip, [CUE, {"start_s": 8.0, "end_s": 10.0, "speaker": "视频", "text": "画外音"}])
+    assert len(cards) == 1 and cards[0]["side"] == "right" and cards[0]["text"] == TEXT
