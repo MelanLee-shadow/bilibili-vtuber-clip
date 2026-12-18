@@ -26,12 +26,18 @@ from . import channel, parallel, speaker_v8, step4_other_voices as ov, text_over
 from .lane_rules import rules
 
 CACHE_REL = "speaker/bgm_lyrics.json"
+OFFSCREEN_CACHE_REL = "speaker/bgm_offscreen_lyrics.json"
 LRCLIB_SEARCH = "https://lrclib.net/api/search"
 NETEASE_SEARCH = "https://music.163.com/api/search/get/web"
 NETEASE_LYRIC = "https://music.163.com/api/song/lyric"
 USER_AGENT = "vtuber-slice-manual-lane/1.0 (bgm-lyrics-dedupe)"
 _LRC_TAG_RE = re.compile(r"\[[^\[\]]*\]")
 _META_LINE_RE = re.compile(r"^(?:作词|作曲|编曲|制作人|混音|和声|演唱|词|曲|OP|ED|Lyricist|Composer|Arranger)\s*[:：]", re.I)
+_SONG_MENTION_TOKENS = (
+    "歌", "唱", "这首", "那首", "一首", "哪首", "曲", "音乐", "bgm",
+    "前奏", "副歌", "间奏", "旋律", "伴奏", "原唱", "好听", "难听",
+    "放给", "听一下", "听听", "你们听", "在放", "播放", "点歌", "《",
+)
 
 
 def parse_lyric_lines(raw: str) -> list[str]:
@@ -303,3 +309,224 @@ def try_fast_omit_synced_lyrics(
         if row["speaker"] == speaker_v8.HOST and row.get("watch_display") == "default":
             row.update(watch_display="host", watch_speech_source="host")
     return fused, calls, process
+
+
+def _verified_offscreen_match(
+    guest_texts: Sequence[str],
+    all_texts: Sequence[str],
+    cand_lines: Sequence[str],
+) -> bool:
+    """Strict title-less song verification: >=2 distinct cues match canonical lines, or >=8-char exact/high-coverage lyric."""
+    if not cand_lines:
+        return False
+    guest_hits = {
+        text_overlap.letters(t).casefold()
+        for t in guest_texts
+        if len(text_overlap.letters(t)) >= 4 and matches_canonical_lyric(t, cand_lines)
+    }
+    if not guest_hits:
+        return False
+    all_hits = {
+        text_overlap.letters(t).casefold()
+        for t in all_texts
+        if len(text_overlap.letters(t)) >= 4 and matches_canonical_lyric(t, cand_lines)
+    }
+    if len(all_hits) >= 2:
+        return True
+    n = len(cand_lines)
+    for txt in guest_texts:
+        tk = text_overlap.letters(txt).casefold()
+        if len(tk) < 8:
+            continue
+        for i, line in enumerate(cand_lines):
+            spans = [line, *( [f"{line} {cand_lines[i + 1]}"] if i + 1 < n else [] )]
+            for span in spans:
+                sk = text_overlap.letters(span).casefold()
+                if sk and len(tk) <= len(sk) + 2 and (tk in sk or ov.coverage(txt, span) >= 0.85):
+                    return True
+    return False
+
+
+def resolve_offscreen_for_cues(
+    ctx: Any,
+    guest_texts: Sequence[str],
+    all_texts: Sequence[str],
+    *,
+    http_json: Callable[[str], Any] | None = None,
+) -> dict[str, Any]:
+    """Check `known_songs.json`, LRCLIB, and NetEase for off-screen BGM/song lyrics when no screen lyric widget exists."""
+    queries = sorted(
+        {t.strip() for t in guest_texts if 5 <= len(text_overlap.letters(t)) <= 28},
+        key=lambda s: -min(len(text_overlap.letters(s)), 16),
+    )[:3]
+    clip_dir: Path | None = getattr(ctx, "clip_dir", None)
+    if clip_dir is not None and (cache := clip_dir / OFFSCREEN_CACHE_REL).is_file():
+        try:
+            doc = json.loads(cache.read_text(encoding="utf-8"))
+            if isinstance(doc, dict) and doc.get("queries") == queries and isinstance(doc.get("lines"), list):
+                return doc
+        except (OSError, ValueError):
+            pass
+
+    result: dict[str, Any] = {
+        "matched": False, "title": "", "artist": "", "source": "none", "queries": queries, "lines": [],
+    }
+    if not guest_texts:
+        return result
+
+    known_path = channel.ASSETS / "known_songs.json"
+    if known_path.is_file():
+        try:
+            songs = json.loads(known_path.read_text(encoding="utf-8")).get("songs") or []
+            for song in songs:
+                fp_lines = [str(x) for x in (song.get("fingerprint") or []) if str(x).strip()]
+                if _verified_offscreen_match(guest_texts, all_texts, fp_lines):
+                    result = {
+                        "matched": True, "title": str(song.get("title") or ""),
+                        "artist": str(song.get("artist") or ""), "source": "known_songs",
+                        "queries": queries, "lines": fp_lines,
+                    }
+                    break
+        except (OSError, ValueError):
+            pass
+
+    fetch = http_json if http_json is not None else (_http_get_json if _lookup_allowed(ctx) else None)
+    if not result["matched"] and fetch is not None and queries:
+        for q in queries:
+            try:
+                rows = fetch(f"{LRCLIB_SEARCH}?q={urllib.parse.quote(q)}")
+            except Exception:
+                rows = None
+            for item in (rows[:5] if isinstance(rows, list) else ()):
+                if not isinstance(item, dict):
+                    continue
+                lines = parse_lyric_lines(item.get("plainLyrics") or item.get("syncedLyrics") or "")
+                if _verified_offscreen_match(guest_texts, all_texts, lines):
+                    result = {
+                        "matched": True, "title": str(item.get("trackName") or item.get("name") or ""),
+                        "artist": str(item.get("artistName") or ""), "source": "lrclib",
+                        "queries": queries, "lines": lines,
+                    }
+                    break
+            if result["matched"]:
+                break
+
+    if not result["matched"] and fetch is not None and queries:
+        for q in queries:
+            try:
+                sdoc = fetch(f"{NETEASE_SEARCH}?s={urllib.parse.quote(q)}&type=1&limit=3")
+                songs = ((sdoc.get("result") or {}).get("songs") or []) if isinstance(sdoc, dict) else []
+            except Exception:
+                songs = []
+            for s in songs[:3]:
+                sid = s.get("id") if isinstance(s, dict) else None
+                if not sid:
+                    continue
+                try:
+                    ldoc = fetch(f"{NETEASE_LYRIC}?lv=-1&id={sid}")
+                    raw_lrc = ((ldoc.get("lrc") or {}).get("lyric") or "") if isinstance(ldoc, dict) else ""
+                except Exception:
+                    raw_lrc = ""
+                lines = parse_lyric_lines(raw_lrc)
+                if _verified_offscreen_match(guest_texts, all_texts, lines):
+                    artists = "/".join(
+                        str(a.get("name") or "") for a in (s.get("artists") or [])
+                        if isinstance(a, dict) and a.get("name")
+                    )
+                    result = {
+                        "matched": True, "title": str(s.get("name") or ""),
+                        "artist": artists, "source": "netease",
+                        "queries": queries, "lines": lines,
+                    }
+                    break
+            if result["matched"]:
+                break
+
+    if clip_dir is not None and queries and (result["matched"] or fetch is not None):
+        out = clip_dir / OFFSCREEN_CACHE_REL
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(result, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    return result
+
+
+def host_mentions_song(
+    final_cues: Sequence[Mapping[str, Any]],
+    decided: Sequence[Mapping[str, Any]],
+    *,
+    song_title: str = "",
+    artist: str = "",
+    lyric_indices: Sequence[int] = (),
+) -> bool:
+    """Whether any host cue introduces, comments on, names, or quotes the song (foreground song vs background BGM)."""
+    t_key = text_overlap.letters(song_title).casefold()
+    a_key = text_overlap.letters(artist).casefold()
+    lyric_keys = [
+        text_overlap.letters(str(final_cues[i].get("text") or "")).casefold()
+        for i in lyric_indices
+        if 0 <= i < len(final_cues) and len(text_overlap.letters(str(final_cues[i].get("text") or ""))) >= 3
+    ]
+    for i, (cue, row) in enumerate(zip(final_cues, decided)):
+        if row.get("speaker") != speaker_v8.HOST or i in lyric_indices:
+            continue
+        raw = str(cue.get("text") or "")
+        low = raw.casefold()
+        if any(tok in low for tok in _SONG_MENTION_TOKENS):
+            return True
+        hk = text_overlap.letters(raw).casefold()
+        if len(t_key) >= 2 and t_key in hk:
+            return True
+        if len(a_key) >= 2 and a_key in hk:
+            return True
+        for lk in lyric_keys:
+            m = SequenceMatcher(None, hk, lk, autojunk=False).find_longest_match(0, len(hk), 0, len(lk))
+            if m.size >= 3:
+                return True
+    return False
+
+
+def settle_offscreen_bgm_cues(
+    ctx: Any,
+    final_cues: Sequence[Mapping[str, Any]],
+    decided: Sequence[Any],
+    guest_indices: Sequence[int],
+    *,
+    bcast_lines: set[int],
+    http_json: Callable[[str], Any] | None = None,
+) -> set[int]:
+    """Identify verified off-screen song lyrics among solo non-host cues; omit when unmentioned BGM, keep when mentioned."""
+    unexplained = [i for i in guest_indices if 0 <= i < len(final_cues) and (i + 1) not in bcast_lines]
+    if not unexplained:
+        return set()
+    all_texts = [" ".join(str(c.get("text") or "").split()) for c in final_cues]
+    guest_texts = [all_texts[i] for i in unexplained if len(text_overlap.letters(all_texts[i])) >= 4]
+    if not guest_texts:
+        return set()
+    doc = resolve_offscreen_for_cues(ctx, guest_texts, all_texts, http_json=http_json)
+    if not doc.get("matched"):
+        return set()
+    canon = doc["lines"]
+    matched = {i + 1 for i in unexplained if matches_canonical_lyric(all_texts[i], canon)}
+    if not matched:
+        return set()
+    mentioned = host_mentions_song(
+        final_cues, decided,
+        song_title=str(doc.get("title") or ""),
+        artist=str(doc.get("artist") or ""),
+        lyric_indices=[idx - 1 for idx in sorted(matched)],
+    )
+    if not mentioned:
+        title_label = str(doc.get("title") or "BGM")
+        for i in sorted(idx - 1 for idx in matched):
+            row = decided[i]
+            if isinstance(row, dict) and row.get("source") != "维护者":
+                row.update(
+                    watch_display="omit",
+                    watch_speech_source="bgm",
+                    watch_original_text=all_texts[i],
+                    watch_reason=f"单人场未提及的背景音乐《{title_label}》歌词自动省略",
+                )
+        for j, row in enumerate(decided):
+            if isinstance(row, dict) and "watch_display" not in row and j < len(all_texts):
+                row["watch_display"] = "host" if row.get("speaker") == speaker_v8.HOST else "guest"
+                row["watch_original_text"] = all_texts[j]
+    return matched

@@ -149,6 +149,11 @@ class Layout:
         return f"{self.autoslice_base}/state/news_event_graph"
 
     @property
+    def dynamics_snapshot_path(self) -> str:
+        """The owner's recent Bilibili dynamics snapshot (scheduled_crawlers.v1.json, job streamer-dynamics: --write)."""
+        return f"{self.autoslice_base}/state/streamer_dynamics.json"
+
+    @property
     def speaker_v8_root(self) -> str:
         return f"{self.work_root}/speaker-v8"
 

@@ -45,9 +45,75 @@ def game_sound_video_cues(clip_dir: Path) -> set[int]:
     return out
 
 
+def _listen_obs_sung_cues(clip_dir: Path, final_cues: Sequence[SrtCue]) -> set[int]:
+    """1-based cues in `final_cues` backed by `listen/obs` or `listen/out` `【唱】`/`【哼唱】` blind-listen records."""
+    from difflib import SequenceMatcher
+    from . import text_overlap
+
+    obs_files = [
+        *sorted((clip_dir / "listen/obs").glob("*.json")),
+        *sorted((clip_dir / "listen/out").glob("*.json")),
+    ]
+    if not obs_files or not final_cues:
+        return set()
+    cue_rows = [
+        (
+            idx,
+            float(cue.get("start_s") or 0.0),
+            float(cue.get("end_s") or 0.0),
+            text_overlap.letters(str(cue.get("text") or "")).casefold(),
+        )
+        for idx, cue in enumerate(final_cues, 1)
+    ]
+    found: set[int] = set()
+    for op in obs_files:
+        try:
+            doc = json.loads(op.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(doc, Mapping):
+            continue
+        res = doc.get("result") if isinstance(doc.get("result"), Mapping) else doc
+        rec = res.get("record") if isinstance(res.get("record"), Mapping) else res
+        if not isinstance(rec, Mapping) or rec.get("status") != "OK":
+            continue
+        lines = rec.get("lines")
+        audio = rec.get("audio") or (res.get("window") or {}).get("audio")
+        if not isinstance(lines, list) or not isinstance(audio, list) or len(audio) < 2:
+            continue
+        a0, a1 = float(audio[0]), float(audio[1])
+        for li, item in enumerate(lines):
+            if not isinstance(item, Mapping):
+                continue
+            raw_t = str(item.get("text") or "")
+            if "【唱】" not in raw_t and "【哼唱】" not in raw_t:
+                continue
+            rel_s = float(item.get("start_s") or 0.0)
+            next_rel = (
+                float(lines[li + 1]["start_s"])
+                if (li + 1 < len(lines) and isinstance(lines[li + 1], Mapping) and isinstance(lines[li + 1].get("start_s"), (int, float)))
+                else max(rel_s + 0.8, a1 - a0)
+            )
+            l_start, l_end = a0 + rel_s, max(a0 + rel_s + 0.5, a0 + next_rel)
+            stripped = raw_t.replace("【唱】", "").replace("【哼唱】", "").replace("（?）", "").replace("(?)", "")
+            s_key = text_overlap.letters(stripped).casefold()
+            for idx, cs, ce, ck in cue_rows:
+                dur = max(0.2, ce - cs)
+                if min(ce, l_end) - max(cs, l_start) >= 0.5 * dur:
+                    found.add(idx)
+                    continue
+                if len(s_key) >= 2 and len(ck) >= 2 and cs <= a1 + 2.0 and ce >= a0 - 2.0:
+                    if s_key in ck or (len(ck) >= 3 and ck in s_key):
+                        found.add(idx)
+                    elif SequenceMatcher(None, s_key, ck, autojunk=False).find_longest_match(0, len(s_key), 0, len(ck)).size >= 4:
+                        found.add(idx)
+    return found
+
+
 def step3_sung_or_video_cues(clip_dir: Path, final_cues: Sequence[SrtCue]) -> set[int]:
     """1-based cues in `final_cues` backed by Step-3 audio evidence of retained song (`【唱】`) or `game_sound` `video`."""
     found = {n for n in game_sound_video_cues(clip_dir) if 1 <= n <= len(final_cues)}
+    found |= _listen_obs_sung_cues(clip_dir, final_cues)
     doubts_path = clip_dir / "subs/doubts.json"
     if not doubts_path.is_file():
         return found
@@ -96,6 +162,72 @@ def audio_only_video_evidence(ctx: Ctx, screen: ov.Readings) -> ov.VideoEvidence
     return ov.VideoEvidence(screen, cue_readings, False)
 
 
+def precheck_solo_played_media(ctx: Ctx) -> bool:
+    """Before Step 4 asks `collab_guests` on an unlinked clip, check if non-host speech is song/BGM media."""
+    from . import bgm_lyrics, presence, text_overlap
+    from .srt_text import parse_srt
+    from .step_io import linked_session
+
+    if linked_session(ctx.session):
+        return False
+    final_path = ctx.clip_dir / "subs/final.srt"
+    if not final_path.is_file():
+        return False
+    final_cues = parse_srt(final_path.read_text(encoding="utf-8"))
+    if not final_cues:
+        return False
+    media_cues = step3_sung_or_video_cues(ctx.clip_dir, final_cues)
+    units_path, preds_path = ctx.clip_dir / "speaker/chunks-units.json", ctx.clip_dir / "speaker/chunks-pred.json"
+    if not (units_path.is_file() and preds_path.is_file()):
+        units_path, preds_path = ctx.clip_dir / "speaker/units.json", ctx.clip_dir / "speaker/pred.json"
+    if not (units_path.is_file() and preds_path.is_file()):
+        return bool(media_cues)
+    try:
+        raw_units = json.loads(units_path.read_text(encoding="utf-8")).get("units") or []
+        raw_preds = json.loads(preds_path.read_text(encoding="utf-8")).get("predictions") or []
+    except (OSError, ValueError):
+        return bool(media_cues)
+    cues: list[speaker_v8.MillisecondSpan] = [
+        {"start_ms": round(float(c["start_s"]) * 1000), "end_ms": round(float(c["end_s"]) * 1000)}
+        for c in final_cues
+    ]
+    spans: list[speaker_v8.SpeakerUnit] = [
+        {"id": str(u["id"]), "start_ms": int(u["s"]), "end_ms": int(u["e"])}
+        for u in raw_units if isinstance(u, Mapping) and "id" in u and "s" in u and "e" in u
+    ]
+    preds = {str(r["id"]): r for r in raw_preds if isinstance(r, Mapping) and "id" in r}
+    prelim = speaker_v8.cue_speakers(cues, spans, preds, host_min=0.5)
+    guest_indices = [i for i, d in enumerate(prelim) if d.get("speaker") == speaker_v8.GUEST_LABEL]
+    if not guest_indices:
+        return False
+    bcast_lines = {
+        int(ev["line"])
+        for ev in presence.broadcast_evidence(
+            ctx.clip_dir,
+            [{"index": i + 1, "start_s": float(final_cues[i]["start_s"]), "end_s": float(final_cues[i]["end_s"]),
+              "text": str(final_cues[i]["text"]), "speaker": str(prelim[i].get("speaker") or "")}
+             for i in range(min(len(final_cues), len(prelim)))],
+        )
+        if "line" in ev
+    }
+    backed = media_cues | bcast_lines
+    if all((i + 1) in backed for i in guest_indices) or (
+        media_cues and sum(1 for i in guest_indices if (i + 1) in backed) * 2 >= len(guest_indices)
+    ):
+        return True
+    unexplained = [i for i in guest_indices if (i + 1) not in backed]
+    all_texts = [" ".join(str(c.get("text") or "").split()) for c in final_cues]
+    guest_texts = [all_texts[i] for i in unexplained if len(text_overlap.letters(all_texts[i])) >= 4]
+    if not guest_texts:
+        return False
+    doc = bgm_lyrics.resolve_offscreen_for_cues(ctx, guest_texts, all_texts)
+    if not doc.get("matched"):
+        return False
+    lyric_cues = {i + 1 for i in unexplained if bgm_lyrics.matches_canonical_lyric(all_texts[i], doc["lines"])}
+    backed |= lyric_cues
+    return bool(lyric_cues) and sum(1 for i in guest_indices if (i + 1) in backed) * 2 >= len(guest_indices)
+
+
 def decide_step4_kind(
     ctx: Ctx,
     mode: str,
@@ -127,6 +259,17 @@ def decide_step4_kind(
         if "line" in ev
     }
     if all((i + 1) in (media_cues | bcast_lines) for i in guest_indices):
+        return PLAYED_MEDIA
+    from . import bgm_lyrics
+
+    lyric_cues = bgm_lyrics.settle_offscreen_bgm_cues(
+        ctx, final_cues, decided, guest_indices, bcast_lines=bcast_lines,
+    )
+    backed = media_cues | bcast_lines | lyric_cues
+    positive_media = media_cues | lyric_cues
+    if all((i + 1) in backed for i in guest_indices):
+        return PLAYED_MEDIA
+    if positive_media and sum(1 for i in guest_indices if (i + 1) in backed) * 2 >= len(guest_indices):
         return PLAYED_MEDIA
     return None
 

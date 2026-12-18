@@ -31,6 +31,8 @@ class SessionBlock(SpeakerPeople):
     enablement_evidence: str | None
     speaker_rule: str
     own_uploader_mids: list[int]
+    guest_evidence: NotRequired[JsonValue]
+    shared_path: NotRequired[JsonValue]
 
 
 _UNKNOWN_PARTICIPANTS = frozenset({"连线", "连线嘉宾", "嘉宾", "身份未知", "未知", "unknown",
@@ -103,7 +105,7 @@ class SessionConfig:
     extra: dict[str, JsonValue] = field(default_factory=dict)
 
     def as_session_block(self) -> SessionBlock:
-        return {
+        block: SessionBlock = {
             "recording_date": self.recording_date,
             "speaker_mode": self.speaker_mode,
             "enablement_evidence": self.enablement_evidence,
@@ -111,6 +113,11 @@ class SessionConfig:
             "participants": [list(g) for g in self.participants],
             "own_uploader_mids": list(self.own_uploader_mids),
         }
+        if "guest_evidence" in self.extra:
+            block["guest_evidence"] = self.extra["guest_evidence"]
+        if "shared_path" in self.extra:
+            block["shared_path"] = self.extra["shared_path"]
+        return block
 
 
 def load_session_config(path: Path) -> SessionConfig:

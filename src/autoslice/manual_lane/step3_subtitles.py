@@ -152,6 +152,9 @@ def _step3_decided(ctx: Ctx) -> StepOutcome:
         return _fail("TRIM_WITHOUT_ORIGINAL_SUBTITLES",
                      "片中剪除的片要用原片定好的字幕（导入）；这条没有，不在剪过的片上重做字幕")
     adjudicate_mode()  # validate legacy mode even though unanchored single-speaker uses the agent
+    from . import discover_guests
+
+    discover_guests.sync_clip_session_before_step3(ctx)
     if (not linked_session(ctx.session) or step3_materials.linked_playbook_enabled()) and not reviewer_label_rows(ctx.state.data.get('reviewer_labels')):
         return _step3_body(ctx)   # per-call audio receipts, aggregate ledger read after the batch
     step_start = variant_c.now_iso()

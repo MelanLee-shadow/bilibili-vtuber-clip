@@ -73,6 +73,7 @@ def _atomic_write(path: Path, text: str) -> None:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
+        temporary.chmod(0o644)
         os.replace(temporary, path)
         temporary = None
     finally:

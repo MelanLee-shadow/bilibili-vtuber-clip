@@ -73,3 +73,45 @@ def recent(uid: int) -> list[dict[str, str]]:
             posted = dt.datetime.fromtimestamp((int(opus) >> 32) + EPOCH, dt.timezone.utc)
             out.append({"dynamic_id": opus, "published_at": posted.isoformat(timespec="seconds"), "text": text})
     return out
+
+
+def snapshot_recent(room_id: str, snapshot_path: str | None = None) -> list[dict[str, str]]:
+    """Read the scheduled `streamer-dynamics` crawler snapshot when readable and matching `room_id`."""
+    from pathlib import Path
+
+    from .layout import layout
+
+    target = Path(snapshot_path or layout().dynamics_snapshot_path)
+    if not target.is_file():
+        return []
+    try:
+        doc = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(doc, dict) or str(doc.get("room_id") or "") != str(room_id):
+        return []
+    out: list[dict[str, str]] = []
+    for item in doc.get("items") or ():
+        if not isinstance(item, dict):
+            continue
+        did = str(item.get("dynamic_id") or "").strip()
+        pub = str(item.get("published_at") or "").strip()
+        txt = _text(item.get("text"))
+        if did.isdigit() and pub and txt:
+            out.append({"dynamic_id": did, "published_at": pub, "text": txt})
+    return out
+
+
+def host_recent(room_id: str, snapshot_path: str | None = None) -> list[dict[str, str]]:
+    """Combine the crawler's `streamer_dynamics.json` snapshot with live opus page-1 items, falling back on 412/outage."""
+    cached = snapshot_recent(room_id, snapshot_path)
+    try:
+        live = recent(room_uid(room_id))
+    except (FeedError, OSError, ValueError):
+        if cached:
+            return cached
+        raise
+    by_id: dict[str, dict[str, str]] = {}
+    for row in (*live, *cached):
+        by_id.setdefault(row["dynamic_id"], row)
+    return sorted(by_id.values(), key=lambda r: int(r["dynamic_id"]) if r["dynamic_id"].isdigit() else 0, reverse=True)

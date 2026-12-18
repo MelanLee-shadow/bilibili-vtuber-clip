@@ -1171,7 +1171,7 @@ def _step4_labels(ctx: Ctx) -> StepOutcome:
         got = _v8_predictions(ctx) if _v8_configured() else ([], {}, speaker_v8.NO_WORKSPACE)
         return got if isinstance(got, StepOutcome) else _speaker_from_preds(ctx, got[0], got[1], unit_kind=got[2], video=audio_vid)
     if heard is not None:   # nobody named a guest, but the voiceprint hears others talk
-        named = _name_guests(ctx)        # who the day's record says they are, before the speakers are told apart
+        named = ([], []) if voice_kind.precheck_solo_played_media(ctx) else _name_guests(ctx)
         if isinstance(named, StepOutcome):
             return named
         guests, guest_calls = named

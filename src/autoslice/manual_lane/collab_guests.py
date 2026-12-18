@@ -194,11 +194,11 @@ def read_dynamics(uids: Mapping[str, int]) -> tuple[Dynamics, list[str]]:
 
     out: Dynamics = {}
     errors = []
-    targets: list[tuple[str, Callable[[], int]]] = [(HOST, lambda: dynamics_feed.room_uid(layout().room_id))]
-    targets += [(name, lambda uid=uid: uid) for name, uid in uids.items()]
-    for name, uid_of in targets:
+    targets: list[tuple[str, Callable[[], list[dict[str, str]]]]] = [(HOST, lambda: dynamics_feed.host_recent(layout().room_id))]
+    targets += [(name, lambda uid=uid: dynamics_feed.recent(uid)) for name, uid in uids.items()]
+    for name, fetch in targets:
         try:
-            out[name] = dynamics_feed.recent(uid_of())
+            out[name] = fetch()
         except (dynamics_feed.FeedError, OSError, ValueError) as exc:
             errors.append(f"{name}: {type(exc).__name__}: {exc!s:.200}")
     return out, errors
@@ -396,11 +396,10 @@ def peer_titles(clip_dir: Path, known: Mapping[str, Sequence[str]]) -> dict[str,
 
 
 def _watched_video(clip_dir: Path) -> bool:
-    """Step 4 took the other voices of this clip for a video the host is watching (step4_speaker.OTHER_VOICES_MODE)."""
+    """Step 4 took the clip's other voices for a watched video or played media (not a live call participant)."""
     from .step4_speaker import OTHER_VOICES_MODE
-
-    path = clip_dir / "speaker/decision.json"
-    return path.exists() and json.loads(path.read_text(encoding="utf-8")).get("mode") == OTHER_VOICES_MODE
+    doc = json.loads((clip_dir / "speaker/decision.json").read_text(encoding="utf-8")) if (clip_dir / "speaker/decision.json").exists() else {}
+    return doc.get("mode") == OTHER_VOICES_MODE or doc.get("other_voice_kind") == "played_media"
 
 
 def clip_evidence(ctx: Ctx, known: Mapping[str, Sequence[str]]) -> dict[str, Any]:
@@ -675,7 +674,6 @@ def _day_record(ctx: Ctx, cache: Path, date: str, ask: Callable[[str, str], dict
 def _is_host_group(group: Sequence[Any]) -> bool:
     return any(str(s).strip() == HOST for s in group)
 
-
 def _session_guests(session: Mapping[str, Any]) -> list[str]:
     """Named guests currently in `session["participants"]` (excluding the host and anonymous placeholders)."""
     from .config import unknown_participant
@@ -733,6 +731,8 @@ def _apply(ctx: Ctx, record: Mapping[str, Any], name: str) -> list[str]:
     if shared or "shared_path" in session:
         session["shared_path"] = shared
     ctx.state.save()
+    from .discover_guests import sync_day_session_file
+    sync_day_session_file(_task(ctx), str(session.get("recording_date") or ""))
     return changed
 
 

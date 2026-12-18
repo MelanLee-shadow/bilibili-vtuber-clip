@@ -51,6 +51,7 @@ from . import (
     core_draws,
     discover_beats,
     discover_coverage,
+    discover_guests,
     discover_lead_in,
     discover_topics,
     discover_voices,
@@ -193,6 +194,8 @@ def resolve_session(task: Path, date: str) -> tuple[SessionConfig, dict[str, str
             raise DiscoverError("PARTICIPANTS_FILE_INVALID", f"{given}: keys {unknown} are not session fields (recording_date is the day's)")
         doc.update(extra)
         source, note = "participants_file", f"参与者取自 {given.name}"
+    elif synced := discover_guests.apply_day_record(task, date, doc):
+        source, note = synced
     write_json(day_dir / "session.json", doc)
     return load_session_config(day_dir / "session.json"), {"file": str(day_dir / "session.json"), "source": source, "note": note}
 
@@ -489,6 +492,9 @@ def _process_day(task: Path, adapters: Adapters, inv: DayInventory, day: dict[st
                 return failures + settled
     released = released_seats(task, list(built.values()))
     already = [dict(b, released=released[b["cid"]]) if b["cid"] in released else b for b in built.values()]
+    if directories and not (root_of(task) / date / "participants.json").exists():
+        session, session_note = discover_guests.estimate_day_session(task, date, directories, adapters)
+        day["session"] = session_note
     seating = seat_day(date, pool_entries, already)
     for entry in seating.seated:
         try:

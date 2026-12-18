@@ -36,19 +36,26 @@ def linked_playbook_enabled() -> bool:
         return False
 
 
+def _section_text(text: str, people: str) -> str:
+    if not people:
+        return text
+    return text.replace('你为单人直播决定字幕。', f'你为多人连线直播（在场参与者：{people}）决定字幕。', 1)
+
+
 def base_prompt(bcut, jianying, others, cut_len, clip, work, refs, task=None, seen=None, *, session=None) -> str:
     payload = {'bcut': list(bcut), 'jianying': list(jianying), **others,
                'cut_duration_s': cut_len, 'work_context': work_context.agent_view(work),
                'references': refs['leads'],
                **({'reference_clues': refs['clues']} if refs.get('clues') else {}),
                'hook': clip.get('hook')}
-    collab = (
-        (COLLAB_TURN_RULE.format(people=participant_description(session, deduplicate=True) or HOST_LABEL),)
+    people = (
+        (participant_description(session, deduplicate=True) or HOST_LABEL)
         if session is not None and linked_session(session)
-        else ()
+        else ''
     )
+    collab = (COLLAB_TURN_RULE.format(people=people),) if people else ()
     return '\n'.join((
-        *(channel.fill((PROMPTS / name).read_text(encoding='utf-8'))
+        *(_section_text(channel.fill((PROMPTS / name).read_text(encoding='utf-8')), people)
           for name in ('subtitle_agent.md', 'subtitle_playbook.md', 'subtitle_playbook_rules.md')),
         PRONOUN_RULE, AGENT_PRINCIPLES, *collab,
         channel_facts.for_subtitles(task, seen),
