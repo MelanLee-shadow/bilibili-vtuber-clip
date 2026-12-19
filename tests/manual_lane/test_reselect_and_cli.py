@@ -84,7 +84,7 @@ def test_cli_exposes_only_the_kept_subcommands():
     names = set(parser._subparsers._group_actions[0].choices)
     assert names == {"init", "auto", "discover", "compile", "run", "status", "listen-queue", "listen-import", "import-subtitles", "reselect",
                      "supersede", "trim", "score", "revise", "import-cover", "resolve-dissent", "redo", "record-title-receipt",
-                     "preflight", "review-streak", "retitle"}
+                     "preflight", "review-streak", "retitle", "realign-cues"}
 
 
 def test_cli_init_creates_the_state_from_a_selection_entry(tmp_path):
@@ -97,7 +97,7 @@ def test_cli_init_creates_the_state_from_a_selection_entry(tmp_path):
     session.write_text(json.dumps({"recording_date": "2026-10-24", "participants": [["李豆沙"]],
                                    "own_uploader_mids": [1]}), encoding="utf-8")
     bcut = tmp_path / "b.srt"
-    bcut.write_text(srt(5), encoding="utf-8")
+    bcut.write_text(srt(5, step=15.0), encoding="utf-8")      # cue 5 holds the 61 s the entry ends at
     task = tmp_path / "t"
     rc = cli.main(["init", "--task-dir", str(task), "--cid", "c1", "--selection", str(sel),
                    "--session", str(session), "--mac-bcut-srt", str(bcut)])

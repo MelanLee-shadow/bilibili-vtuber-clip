@@ -93,9 +93,15 @@ def read_track(clip_dir: Path) -> list[TrackCue]:
 
 
 def write_track(clip_dir: Path, cues: Sequence[TrackCue], *, speakers: bool) -> None:
-    """subs/final.srt (no labels) and, when `speakers`, speaker/speaker.srt (labels) from the same cues."""
+    """subs/final.srt (no labels) and, when `speakers`, speaker/speaker.srt (labels) from the same cues.  The records that name
+    a sentence by its number follow the sentences that were left out, split or joined (cue_renumber)."""
+    from . import cue_renumber
+
+    path = clip_dir / "subs/final.srt"
+    was = parse_blocks(path.read_text(encoding="utf-8")) if path.is_file() else []
     (clip_dir / "subs").mkdir(parents=True, exist_ok=True)
-    (clip_dir / "subs/final.srt").write_text(format_blocks(cues, labels=False), encoding="utf-8")
+    path.write_text(format_blocks(cues, labels=False), encoding="utf-8")
+    cue_renumber.follow(clip_dir, was, cues)
     if speakers:
         (clip_dir / "speaker").mkdir(parents=True, exist_ok=True)
         (clip_dir / "speaker/speaker.srt").write_text(format_blocks(cues, labels=True), encoding="utf-8")

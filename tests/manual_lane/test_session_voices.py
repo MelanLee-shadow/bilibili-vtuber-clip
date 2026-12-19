@@ -147,6 +147,8 @@ def test_his_labels_in_the_truth_store_are_samples_where_the_clip_has_none(tmp_p
     assert rows == [("r10", 2000, HOST, "owner"), ("r2", 0, AWA, "owner"), ("r2", 6000, SUMI, "owner")]
 
 
+
+
 def _linked_ctx(tmp_path, monkeypatch, on_script):
     """The clip being made in a task whose other clips of the session are 300 (his labels) and 500 (arrival only)."""
     import sys

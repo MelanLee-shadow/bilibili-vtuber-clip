@@ -156,7 +156,8 @@ def _fake_media(remote: FakeRemote, *, jitter_ms: int = 12, shapes=None):
 
 
 def _virtual_bcut(n: int = 30) -> str:
-    return _srt(_cues(n, step=2.0, length=1.8))
+    """The joined media's subtitles: the cues fill the 19.964 s the fake media measures (a clip's numbers must name its milliseconds)."""
+    return _srt(_cues(n, step=0.65, length=0.6))
 
 
 def _adapters(tmp_path, responses, *, xml_by_stem=None):
@@ -528,7 +529,7 @@ def test_a_trim_clip_is_initialised_and_taken_by_steps_one_zero_and_two(tmp_path
         return RemoteResult(0, "", "")
     inner = remote.on_script
     remote.on_script = lambda name, body, rem: inner(name, body, rem) if name.startswith("compile-") else script(name, body, rem)
-    result = _trim_pieces(tmp_path, adapters)
+    result = _trim_pieces(tmp_path, adapters, cues=_cues(9, step=3.0, length=2.0))      # the cues reach the 26 s the fake probe measures
     _recording, session = _pieces_task(tmp_path)
     import argparse
     assert cli.cmd_init(argparse.Namespace(task_dir=str(tmp_path / "task"), cid="trimmed", selection=str(result.selection_file),

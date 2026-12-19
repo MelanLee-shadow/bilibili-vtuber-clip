@@ -45,6 +45,11 @@ PRONOUN_RE = re.compile(
 _MASK_RE = re.compile(r"〔p\d{3,}〕")
 
 
+def blank(text: str) -> str:
+    """`text` (a chat record, not a cue) with each pronoun replaced by 【代词】: a reader sees where one stands, not its glyph."""
+    return PRONOUN_RE.sub("【代词】", text)
+
+
 def is_plural(token: str) -> bool:
     """Whether a pronoun token is plural (`他们` / `她们` / `它们` / `TA们`)."""
     return token.endswith("们")

@@ -121,16 +121,17 @@ def test_reselect_cli_preserves_origin_and_source_absolute_cut(tmp_path):
 
 
 def test_cli_init_accepts_explicit_origin_and_defaults_to_zero(tmp_path):
-    selection = tmp_path / "selection.json"
-    selection.write_text(json.dumps({"input_pool": [{"cid": "c", "segment_path": "/x/src.json", "start_ms": 1000,
-                                                     "end_ms": 61000, "selection_scorecard": {
-                                                         "start_cue": 1, "end_cue": 3}}]}))
     session = tmp_path / "session.json"
     session.write_text(json.dumps({"recording_date": "2026-10-24", "participants": [["host"]],
                                    "own_uploader_mids": [1]}))
     path = tmp_path / "bcut.srt"
     path.write_text(SRT)
     for origin in (None, 223000):
+        shift = origin or 0          # the entry's milliseconds are the recording's: the file's zero is `origin` into it
+        selection = tmp_path / f"selection-{origin}.json"
+        selection.write_text(json.dumps({"input_pool": [{"cid": "c", "segment_path": "/x/src.json", "start_ms": 1000 + shift,
+                                                         "end_ms": 61000 + shift, "selection_scorecard": {
+                                                             "start_cue": 1, "end_cue": 3}}]}))
         task = tmp_path / f"task-{origin}"
         args = ["init", "--task-dir", str(task), "--cid", "c", "--selection", str(selection),
                 "--session", str(session), "--mac-bcut-srt", str(path)]

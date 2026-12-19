@@ -250,6 +250,7 @@ def apply(cues: list[TrackCue], verdicts: Sequence[Verdict]) -> tuple[list[Track
 def settle(ctx: Ctx, process: list[str]) -> tuple[str, str] | None:
     """subs/final.srt without the words the game or the software said; the verdicts go to REPORT and PROCESS.
     Returns (reason, note) when the step must stop (a candidate no level answered), else None."""
+    from . import cue_renumber
     from . import subtitle_track as st
     from .package_guards import record_left_out
     from .step3_evidence import listening_models, _listen_pass, upload_listen_tools
@@ -286,6 +287,7 @@ def settle(ctx: Ctx, process: list[str]) -> tuple[str, str] | None:
     kept, left_out = apply(cues, verdicts)
     if left_out:
         path.write_text(st.format_blocks(kept, labels=True), encoding="utf-8")
+        cue_renumber.follow(ctx.clip_dir, cues, kept, step3=True)      # a sentence left out: the records after it keep their sentence
         record_left_out(ctx.clip_dir, left_out, BY)
     process.append(process_line(verdicts))
     return None

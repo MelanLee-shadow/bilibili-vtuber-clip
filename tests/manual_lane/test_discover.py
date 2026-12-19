@@ -9,6 +9,7 @@ import pytest
 from fakes import FakeDanmaku, FakeRemote
 from src.autoslice.manual_lane import discover as dv, discover_media as dm, discover_select as ds, layout as layout_module
 from src.autoslice.manual_lane.adapters import Adapters, RemoteResult
+from src.autoslice.manual_lane.state import ClipState
 
 @pytest.fixture(autouse=True)
 def _no_core_draws(monkeypatch):
@@ -631,3 +632,126 @@ def test_a_failed_copy_is_said_and_the_archive_is_still_read(tmp_path):
     report = run(tmp_path, host)
     assert [d["status"] for d in report.days] == [dv.COMPLETE]
     assert [f["code"] for f in report.failures] == ["DIRECT_COPY_FAILED"] and report.exit_code == 0
+
+
+# ----- a clip's cue numbers, milliseconds and subtitle file are one stretch (12-19: two clips stopped for good at step 1) ------
+# The selector numbers a card's window by position in the cues of its own call; a recall over the lines around a clue is given
+# a slice, so the positions are not the subtitle file's numbers.  Cue k of these files spans (k-1)*4 .. k*4 seconds.
+SOURCE = {"name": "22966160_20261216-12-30-19", "path": f"{ARCHIVE}/22966160_20261216-12-30-19.flv"}
+
+
+def _window_candidate(first, last, *, card_first, card_last, cid="semantictalk_x"):
+    """What a recall over a slice hands back: the cues `first..last` of the file, and a card that counts them from the slice's start."""
+    cues = [types.SimpleNamespace(cue_id=str(n), text=f"句子{n}") for n in range(first, last + 1)]
+    found = types.SimpleNamespace(anchor=types.SimpleNamespace(candidate_id=cid), content_type_hint="talk", cues=cues,
+                                  boundary=types.SimpleNamespace(resolved_start_ms=(first - 1) * 4000, resolved_end_ms=last * 4000,
+                                                                 start_boundary_score=0.9))
+    return found, {"hooks": {cid: "钩"}, "scorecards": {cid: dict(card(3), start_cue=card_first, end_cue=card_last)}}
+
+
+def _session():
+    from src.autoslice.manual_lane.config import SessionConfig
+
+    return SessionConfig(recording_date=DATE, speaker_mode="uniform_host", enablement_evidence=None,
+                         participants=(("李豆沙",),), own_uploader_mids=(1,))
+
+
+def _clip_of(tmp_path, entry):
+    from fakes import srt
+    from src.autoslice.manual_lane.clip_init import clip_from_entry
+
+    bcut = tmp_path / "bcut.srt"
+    bcut.write_text(srt(700, step=4.0), encoding="utf-8")
+    selection = tmp_path / "entries" / f"{entry['cid']}.json"
+    selection.parent.mkdir(exist_ok=True)
+    selection.write_text(json.dumps({"input_pool": [entry]}), encoding="utf-8")
+    return clip_from_entry(entry, cid=entry["cid"], recording_date=DATE, bcut_srt=bcut, bcut_source_zero_ms=0, remote_root=None,
+                           source_dir=None, selection_file=selection)
+
+
+@pytest.mark.parametrize("first, last, card_first, card_last", [
+    (276, 360, 21, 105),      # 12-16 22966160_20261216-12-30-19: the slice began at cue 256
+    (450, 486, 71, 107),      # 12-08 22966160_20261208-12-00-14: it began at cue 380
+    (413, 452, 3, 40),        # a slice that began at cue 411: not looked at when the rule was made
+    (60, 90, 60, 90),         # a call over the whole recording: positions are the numbers
+])
+def test_a_candidate_from_a_slice_recall_is_numbered_by_the_subtitle_file(tmp_path, first, last, card_first, card_last):
+    from src.autoslice.manual_lane import clip_init
+
+    found, diagnostics = _window_candidate(first, last, card_first=card_first, card_last=card_last)
+    entry = ds._entry(found, SOURCE, diagnostics)
+    assert (entry["selection_scorecard"]["start_cue"], entry["selection_scorecard"]["end_cue"]) == (first, last)
+    clip = _clip_of(tmp_path, entry)
+    assert (clip["start_cue"], clip["end_cue"], clip["proposal"]) == (first, last, {"start_cue": first, "end_cue": last})
+    assert clip_init.cue_window_problem(clip) == ""
+    assert clip_init.create_clip_state(tmp_path / "task", clip, _session()).path.is_file()      # the one way in lets it through
+    stale = {**entry, "selection_scorecard": dict(entry["selection_scorecard"], start_cue=card_first, end_cue=card_last)}
+    assert clip_init.entry_cues(stale) == (first, last)           # an entry kept from before reads the same: cue_ids say it
+
+
+def test_a_card_older_than_the_audience_payoff_extension_does_not_end_the_clip_early(tmp_path):
+    from src.autoslice.manual_lane import clip_init
+
+    found, diagnostics = _window_candidate(100, 140, card_first=1, card_last=30)       # the card was made for cues 100..129
+    entry = ds._entry(found, SOURCE, diagnostics)
+    clip = _clip_of(tmp_path, entry)
+    assert (clip["start_cue"], clip["end_cue"]) == (100, 140)
+    assert clip_init.create_clip_state(tmp_path / "task", clip, _session()).path.is_file()
+
+
+def test_a_clip_whose_numbers_are_not_its_milliseconds_gets_no_state(tmp_path):
+    from src.autoslice.manual_lane import clip_init
+    from src.autoslice.manual_lane.state import StateError
+
+    # the shape that made the two stuck clips: no cue_ids to say otherwise, the card's positions taken for numbers
+    entry = {"cid": "c", "start_ms": 1_080_000, "end_ms": 1_440_000, "source": SOURCE,
+             "selection_scorecard": {"start_cue": 21, "end_cue": 105}}
+    clip = _clip_of(tmp_path, entry)
+    with pytest.raises(StateError, match=r"CUE_WINDOW_MISMATCH.*start_cue 21 .* 80\.0-84\.0s but start_ms is 1080\.0s"):
+        clip_init.create_clip_state(tmp_path / "task", clip, _session())
+    assert not (tmp_path / "task" / "state" / "c.json").exists()
+    assert "end_cue 9999 is not a cue" in clip_init.cue_window_problem({**clip, "start_cue": 271, "end_cue": 9999})
+    assert clip_init.cue_window_problem({**clip, "start_cue": 271, "end_cue": 360}) == ""      # cue 271 spans 1080..1084 s
+
+
+def _stuck_clip(tmp_path, *, boundary="STOPPED"):
+    """A state as the two stuck clips were: the card's positions as numbers, the entry file holding the subtitle file's."""
+    found, diagnostics = _window_candidate(276, 360, card_first=21, card_last=105, cid="semantictalk_x_12161230")
+    entry = ds._entry(found, SOURCE, diagnostics)
+    entry["selection_scorecard"].update(start_cue=21, end_cue=105)          # as the entry file was written then
+    good = _clip_of(tmp_path, entry)
+    task = tmp_path / "task"
+    state = ClipState.create(task / "state" / "semantictalk_x_12161230.json", session={},
+                             clip={**good, "start_cue": 21, "end_cue": 105, "proposal": {"start_cue": 21, "end_cue": 105}})
+    state.data["steps"]["boundary"] = {"status": boundary, "reason": "BOUNDARY_NOT_ACCEPTED"}
+    state.save()
+    return task, state
+
+
+def test_realign_gives_a_stuck_clip_the_numbers_of_its_entry_and_only_once(tmp_path, capsys):
+    from src.autoslice.manual_lane import cli, clip_init
+
+    task, state = _stuck_clip(tmp_path)
+    assert clip_init.cue_window_problem(state.data["clip"]) != ""
+    assert cli.main(["realign-cues", "--task-dir", str(task), "--cid", "semantictalk_x_12161230"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"cid": "semantictalk_x_12161230", "start_cue": {"was": 21, "now": 276},
+                                                  "end_cue": {"was": 105, "now": 360}}
+    clip = ClipState.load(task / "state" / "semantictalk_x_12161230.json").data["clip"]
+    assert (clip["start_cue"], clip["end_cue"], clip["proposal"]) == (276, 360, {"start_cue": 276, "end_cue": 360})
+    assert clip_init.cue_window_problem(clip) == ""
+    assert cli.main(["realign-cues", "--task-dir", str(task), "--cid", "semantictalk_x_12161230"]) == 0     # nothing left to change
+    assert json.loads(capsys.readouterr().out)["start_cue"] == {"was": 276, "now": 276}
+
+
+def test_realign_leaves_a_clip_alone_whose_boundary_step_has_passed_or_whose_entry_does_not_fit(tmp_path):
+    from src.autoslice.manual_lane import clip_init
+    from src.autoslice.manual_lane.state import StateError
+
+    task, state = _stuck_clip(tmp_path, boundary="DONE")
+    with pytest.raises(StateError, match="boundary step is done"):
+        clip_init.realign_clip_cues(state)
+    state.data["steps"]["boundary"]["status"] = "STOPPED"
+    state.data["clip"]["start_ms"] = 5_000_000                       # the milliseconds are the wrong ones: no numbers can fit them
+    with pytest.raises(StateError, match="CUE_WINDOW_MISMATCH"):
+        clip_init.realign_clip_cues(state)
+    assert (state.data["clip"]["start_cue"], state.data["clip"]["end_cue"]) == (21, 105)

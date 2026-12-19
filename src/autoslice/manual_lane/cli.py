@@ -47,7 +47,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from .adapters import Adapters, DanmakuSource, LocalRemote, Remote, SshCpaJudge, SshRemote
 from .chat_archive import ArchiveChat
-from .clip_init import clip_from_entry, create_clip_state
+from .clip_init import clip_from_entry, create_clip_state, with_realign_cues
 from .clip_init import selection_entry as _selection_entry
 from .compilation import RecordingInput, compile_session
 from . import dissent_register, gates, knowledge_observe, persona_observe, terminal, title_acceptance, undecidable
@@ -1003,7 +1003,7 @@ def build_parser() -> argparse.ArgumentParser:
                    "step 6 and later are forgotten and the next run draws the cover itself")
     p.add_argument("--reason", help="why the decided cover is withdrawn (with --withdraw)")
     p.set_defaults(func=cmd_import_cover)
-    return parser
+    return with_realign_cues(parser)
 
 
 RUN_ERRORS = (StateError, UploadNotAuthorized, ListenError, ValueError, OSError)

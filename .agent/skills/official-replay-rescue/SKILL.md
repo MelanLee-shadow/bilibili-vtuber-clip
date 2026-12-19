@@ -1,3 +1,8 @@
+---
+name: official-replay-rescue
+description: "录像缺口（录播姬只留下碎片、写缓存蒸发、上传 Fatal）时手动触发或核查补救：先拼别处录像，拼不出再用主播官方直播回放重建源文件；读补救事件与落地回执。规则以 docs/pipeline/10-source-recording.md 为准。"
+---
+
 # 官方录播补救（official-replay-rescue）
 
 录像缺口（录播姬只留下碎片、写缓存蒸发、上传 Fatal）由 lane 自己补救：**能拼别处录像就拼，拼不出就用官方直播回放补**。

@@ -48,7 +48,7 @@ from src.autoslice.selection_scorecard import (
 )
 from src.autoslice.talk_quota_authority import resolve_quota_grant
 
-from . import core_draws, discover_aids, discover_beats, discover_overlap, discover_voices
+from . import clip_init, core_draws, discover_aids, discover_beats, discover_overlap, discover_voices
 from .discover_media import DiscoverError, Prepared, is_date, write_json
 from .gates import CLIP_MAX_SECONDS
 from .lane_rules import rules
@@ -166,8 +166,8 @@ def _entry(candidate: Any, source: dict[str, str | int], diagnostics: Mapping[st
     return {"cid": cid, "candidate_id": cid, "source": source, "kind": candidate.content_type_hint,
             "start_ms": candidate.boundary.resolved_start_ms, "end_ms": candidate.boundary.resolved_end_ms,
             "confidence": candidate.boundary.start_boundary_score, "hook": diagnostics["hooks"].get(cid, ""),
-            "selection_scorecard": diagnostics["scorecards"].get(cid), "cue_ids": [x.cue_id for x in candidate.cues],
-            "text": "\n".join(x.text for x in candidate.cues)}
+            "selection_scorecard": clip_init.in_file_numbers(diagnostics["scorecards"].get(cid), candidate.cues),
+            "cue_ids": [x.cue_id for x in candidate.cues], "text": "\n".join(x.text for x in candidate.cues)}
 
 
 OWNER_MARKS_FILE = "owner_marks.json"        # profiles/<id>/: the accounts whose marks in the danmaku are clip requests

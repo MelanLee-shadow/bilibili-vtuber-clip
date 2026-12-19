@@ -219,7 +219,7 @@ def load_base(R, base, host):
 def load_sets(R, root, host, skip=(), legacy=False):
     """The feature sets under root/sets.  Only those built from the truth store (meta truth_set) unless `legacy`: a
     set built from an older page export may hold labels a later truth set replaced (11-23's trio-* sets: his 11-25
-    relabelling of the same clips is 2026-11-23.owner-20261125)."""
+    relabelling of the same clips is 2026-11-23.owner-20261125, revised on 12-19 as 2026-11-23.owner-20261219)."""
     metas = []
     for d in sorted((root / "sets").glob("*")):
         if not (d / "meta.json").exists() or not (d / "emb_units.npz").exists() or d.name.startswith(tuple(skip)):

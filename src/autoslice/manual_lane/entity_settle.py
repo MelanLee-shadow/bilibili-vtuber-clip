@@ -419,13 +419,15 @@ def _rows(masked: Sequence[str], readings: Mapping[int, str] = {}) -> str:      
 
 def readings(clip_dir: Path, cues: Sequence[TrackCue]) -> dict[int, str]:
     """For the sentences that read a chat record aloud (read_aloud_copy.read_records over danmaku/lines.json), whose words
-    they are: 「念的是SC，发送者X」 or 「念的是弹幕」.  The words of a reading speak for its sender - its 我 is the sender and
-    a pronoun about the one who wrote it is that viewer, not the host (12-05 u1542160 句113-114: a reading's sender was
-    bound to the host).  No chat file: nothing is read."""
+    they are (`read_aloud_copy.whose`), plus the record itself, pronouns blanked (`ep.blank`), where she said more or less
+    than it has (a restart, a word added): 12-19 semantictalk_1578370_1685790_12081230_m 句47 「安晚知道她，你是她老公吗」
+    over 「安晚知道你是她老公吗」, where the model could not tell her restart from the record's words.  The words of a
+    reading speak for its sender - its 我 is the sender and a pronoun about the one who wrote it is that viewer, not the
+    host (12-05 u1542160 句113-114).  No chat file: nothing is read."""
     plain = [cast("Mapping[str, object]", dict(c, text=writing_canon.join_lines(str(c["text"])))) for c in cues]
     found = read_aloud_copy.read_records(plain, [r for r in chat_window.rows(clip_dir) if r.get("text")])
-    return {n: (f"念的是SC，发送者「{' '.join(str(r['sender']).split())}」" if r.get("type") == "sc" and r.get("sender")
-                else "念的是SC" if r.get("type") == "sc" else "念的是弹幕") for n, r in found.items()}
+    return {n: read_aloud_copy.whose(r) + ("" if read_aloud_copy.same_letters(str(plain[n - 1]["text"]), str(r["text"]))
+                                           else f"，原文「{' '.join(ep.blank(str(r['text'])).split())}」") for n, r in found.items()}
 
 
 def _objects_json(table: Sequence[Obj]) -> str:

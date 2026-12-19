@@ -317,7 +317,7 @@ def test_members_that_share_lines_are_joined_as_one_piece_and_keep_their_key_mom
     adapters, _remote, cpa = _adapters(tmp_path, [])
     name, early, late = "22966160_20261202-13-00-46", "semantictalk_778490_1021210_12021300", "semantictalk_926880_1175880_12021300"
     remote_bcut = f"{ROOT}/{late}_m/compilation/asr/bcut.srt"
-    _remote.files[remote_bcut] = _srt(_cues(12, step=2.0, length=1.8)).encode()
+    _remote.files[remote_bcut] = _srt(_cues(12, step=2.5, length=2.3)).encode()      # the cues reach the 29.5 s the fake media measures
     directory = tmp_path / "discover" / name
     directory.mkdir(parents=True)
     (directory / "bcut.srt").write_text(_srt(_cues(40)), encoding="utf-8")

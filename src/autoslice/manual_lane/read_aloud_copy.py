@@ -92,6 +92,18 @@ def _need(record: str) -> float:
     return max(MIN_SPAN, min(LONG_SPAN, MOST * len(record)))
 
 
+def same_letters(text: str, record: str) -> bool:
+    """`text` and `record` have the same letters and characters (punctuation, spaces and case aside)."""
+    return _content(text)[0].lower() == _content(record)[0].lower()
+
+
+def whose(row: Mapping[str, object]) -> str:
+    """Whose words a read record is: 「念的是SC，发送者X」 (sender known), 「念的是SC」 or 「念的是弹幕」."""
+    if row.get("type") != "sc":
+        return "念的是弹幕"
+    return f"念的是SC，发送者「{' '.join(str(row['sender']).split())}」" if row.get("sender") else "念的是SC"
+
+
 def _same_size_cjk(a: str, b: str) -> bool:
     return 0 < len(a) == len(b) <= MAX_DIFF and all(_cjk(ch) for ch in a + b)
 
