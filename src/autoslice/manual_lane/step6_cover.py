@@ -182,9 +182,9 @@ def base_avoid(ctx: Ctx) -> BaseAvoid:
     """The base frames of this stream's covers so far (70-cover-layout 同场不重复底帧): the frame step passes over one that
     repeats them (pick_frame.repeat_of).  A cover chosen before the frames were recorded has none and is not compared."""
     clip, date = _clip(ctx), ctx.session.get("recording_date")
-    return {"source": clip.get("source_name"), "offset_s": _source_offset_s(ctx),
+    return cast(BaseAvoid, {"source": clip.get("source_name"), "offset_s": _source_offset_s(ctx),
             "covers": [cast(BaseFrame, dict(base, cid=c["cid"])) for c in _lane_covers(ctx)
-                       if c.get("recording_date") == date and c["route"] in BASE_FRAME_ROUTES and (base := c.get("base_frame"))]}
+                       if c.get("recording_date") == date and c["route"] in BASE_FRAME_ROUTES and (base := c.get("base_frame"))], **cover_kept.avoid_refused(ctx)})
 
 
 def base_frame(ctx: Ctx, made_t: float) -> BaseFrame:
@@ -317,7 +317,7 @@ def _pick_cover_frame(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[st
         earlier, reuse = None, False
     if reuse or (kept := cover_kept.frame_kept(ctx, earlier)):   # kept: a rerun keeps the frame it chose (cover_kept)
         _write_atomic(local, json.dumps(earlier := earlier | {"reused": True}, ensure_ascii=False, indent=1))
-        return _frame_choice(earlier if reuse else kept["doc"], t0, times, reused=True if reuse else kept["note"])
+        return cover_kept.passed(ctx, _frame_choice(earlier if reuse else kept["doc"], t0, times, reused=True if reuse else kept["note"]))
     put_pick_frame(ctx, f"{rd}/cover")
     local_avoid = _local(ctx, "cover/avoid.json")
     local_avoid.write_text(json.dumps(avoid, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -334,8 +334,8 @@ def _pick_cover_frame(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[st
         doc = json.loads(local.read_text(encoding="utf-8"))
     except (RuntimeError, OSError, ValueError):
         local.unlink(missing_ok=True)
-        return t0, f"封面帧探测不可用，保持 {t0:.2f}s，弹幕框用本场固定位置", None
-    return _frame_choice(doc, t0, times)
+        return cover_kept.passed(ctx, (t0, f"封面帧探测不可用，保持 {t0:.2f}s，弹幕框用本场固定位置", None))
+    return cover_kept.passed(ctx, _frame_choice(doc, t0, times))
 
 def _reading_key(legacy: bool = False) -> str:
     """pick_frame.py's questions, read from the tool itself (a reading made with other questions is not reused)."""
@@ -351,7 +351,7 @@ def _reading_key(legacy: bool = False) -> str:
 
 def _frame_choice(doc: FrameDocument, t0: float, times: Sequence[float], *, reused: bool | str = False
                   ) -> tuple[float, str, dict[str, list[list[int]] | None] | None]:
-    tail = (_action_note(doc) + _repeat_note(doc)
+    tail = (_action_note(doc) + _repeat_note(doc) + cover_kept.refused_note(doc)
             + (reused if isinstance(reused, str) else "（沿用旧协议的同批选帧判读，未再调用）" if reused and doc.get("question") == _reading_key(True) else "（沿用上次同一批候选帧的判读，未再调用）" if reused else ""))
     if host_search := doc.get("host_face_search"):
         tail += f"；主播换帧 {host_search.get('status')}：{host_search.get('reason')}；候选 {host_search.get('candidates', [])}"
@@ -397,7 +397,7 @@ def _action_note(doc: FrameDocument) -> str:
         c.get("t") == action["t"] and c.get("face_covered") is True for c in doc.get("checked") or []
     ):
         return f"；标志性动作 {float(cast(float, action['t'])):.1f}s「{action.get('what')}」，脸被遮挡，没用"
-    return f"；标志性动作 {float(action['t']):.1f}s「{action.get('what')}」" + ("，截图就截在这里" if taken else "，这一帧不干净，没用")
+    return f"；标志性动作 {float(action['t']):.1f}s「{action.get('what')}」" + ("，截图就截在这里" if taken else "，这一帧没用（不干净，或上一遍因它停下）")
 
 
 def chosen_action(ctx: Ctx) -> CoverAction | None:
@@ -927,7 +927,7 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
                        timeout=600)
     if prep.rc != 0:
         return CoverRenderResult(False, reason=f"COVER_RENDER_FAILED_RC{prep.rc}", note=(prep.stdout + prep.stderr)[-400:])
-    cv = Cover(ctx=ctx, job=job, spec=spec, plan=plan, routes=list(free), times=cover_kept.working_frame(ctx, t) or _frame_times(moment, cut_len),
+    cv = Cover(ctx=ctx, job=job, spec=spec, plan=plan, routes=list(free), times=cover_kept.alternates(ctx, cover_kept.working_frame(ctx, t) or _frame_times(moment, cut_len)),
                 budget=budget or RetryBudget(COVER_RETRIES), frame_remote=f"{rd}/cover/frame.png")
     thumb_s = 0.0
     if plan["roster"]["line"]:
