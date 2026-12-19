@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .head_seek import input_seek, seek_point
 from .lane_rules import rules as lane_rules
 from .replay_rescue_config import SECTION, Rules
 
@@ -42,8 +43,13 @@ class AlignError(Exception):
 
 
 def pcm(path: str, start: float = 0.0, duration: float | None = None) -> np.ndarray:
-    """The audio of `path` (from `start`, for `duration` seconds) as 8 kHz mono float32."""
-    command = ["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{max(start, 0.0):.3f}", "-i", path]
+    """The audio of `path` (from `start`, for `duration` seconds) as 8 kHz mono float32: sample n is the sound at `start + n / SR` on the file's own
+    clock.  No input-side seek is made in the head of the file (`head_seek`): the part before `start` is dropped after decoding."""
+    start = max(start, 0.0)
+    point = seek_point(start)
+    command = ["ffmpeg", "-nostdin", "-v", "error", *input_seek(point), "-i", path]
+    if start > point:
+        command += ["-ss", f"{start - point:.3f}"]
     if duration is not None:
         command += ["-t", f"{duration:.3f}"]
     limit = float(lane_rules(SECTION)["media_timeout_s"])      # type: ignore[arg-type]

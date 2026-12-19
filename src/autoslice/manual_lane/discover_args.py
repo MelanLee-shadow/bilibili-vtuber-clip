@@ -13,5 +13,5 @@ def add_discover_arguments(p: argparse.ArgumentParser) -> None:
                         "have no completed record")
     p.add_argument("--rescue-now", action="store_true",
                    help="with --date: start the recording-gap rescue of those days now (the round's own rescue, no waiting for the stream to settle or "
-                        "the retry clock, a new budget of attempts; never while the room is live)")
+                        "the retry clock, a new budget of attempts; never while the room is live).  A day an ordinary round would not process again is not prepared or selected again")
     p.add_argument("--on-media-host", action="store_true", help="run controller and media work on the media host")

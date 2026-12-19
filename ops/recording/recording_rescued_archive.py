@@ -9,12 +9,19 @@ name and size and the receipt this pass writes (auto_run.reclaim_recordings, dis
 
 One judgement of release: whether the local copy of a file may go is `Mover.may_leave` (115 holds the segment; 123 holds it too, or is waived)
 for a sealed recording's eviction and for a rescued one here; the receipt is that verdict, written beside the video for the lane to read.
+Where the verdict is "waived" (123 in a refusal window, its stall re-uploads used up, the spool disk low) the receipt is written on 115 alone and
+`Mover.mark_backup_pending` records what 123 is owed, as a sealed recording's eviction does; `Mover.backfill_123` makes it up later (it reads
+these rows too): from the lane's copy while it is there, from the 115 original once the lane has let it go.
+
+An object already at a destination without this mover's creation receipt is refused by `Mover.copy_file`; here, and only here, `_adopt` may
+take it over on the evidence it states.
 """
 from __future__ import annotations
 
 import json
 import os
 import time
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -52,12 +59,42 @@ def prepare(mover: Mover, root: Path, relative: str, names: list[str]) -> dict[s
     return row
 
 
-def release(mover: Mover, root: Path, names: list[str], row: dict[str, Any]) -> bool:
-    """The mover's verdict on the local copy: every file of the rescued recording passes `Mover.may_leave` (the judgement a sealed recording's
-    eviction makes), then a receipt naming each file's size, SHA-256 and cloud path is written beside the video, for the lane to read.  The
-    mover does not remove the copy itself: it is the lane's own, and the lane may still be cutting clips from it."""
-    if not all(mover.may_leave(name, row["files"][name], False) for name in names):
-        return False
+def _adopt(mover: Mover, target: Path, item: dict[str, Any], place: dict[str, Any]) -> None:
+    """Take over an object that is already at a destination.  Only read: nothing is written, truncated or removed.  The sealed pass does not
+    pass this to `Mover.copy_file`, so it keeps refusing such an object.
+
+    The object is this recording's, and proven the way a copy made now is, when all of this holds:
+      - a regular file of exactly the source's size, and CD2's own last word on its path (the push the mover keeps in `UploadObservations`,
+        where a later non-finished update replaces an earlier Finished) is a Finished upload of that size, no error;
+      - every byte of it, read through the mount, hashes to the SHA-256 of the source the row was made from (a foreign object of the same
+        size fails here; it is remembered by size and mtime so that a refused object is not read again on every retry);
+      - the placement then goes through `Mover.verify_file` like a copy of ours: a force-refreshed listing with the cloud object's id, full
+        path, size and isCloudFile, and the SHA-256 once more.  `copy_started_at_epoch` is the observation's own time, so the Finished that
+        counts is the one that was seen.
+    The placement gets no `destination_created`: `Mover.reupload` (it removes only this mover's own unproven object) refuses it for ever.
+    What it cannot show: the mount may serve the bytes from CD2's local cache, so the read says what CD2 holds; that the cloud holds them
+    is the Finished of an upload of this size plus the refreshed listing, the same two facts the proof of a new copy rests on."""
+    refused = "destination exists without this mover's creation receipt"
+    info = target.stat()
+    if not target.is_file() or info.st_size != item["size"]:
+        raise identity.ArchiveError(refused)
+    upload = mover.observations.get(place["cloud_path"])
+    if (upload.get("statusEnum") != 5 or upload.get("size") != item["size"] or upload.get("errorMessage")
+            or not upload.get("key") or not upload.get("observed_at_epoch")):
+        raise identity.ArchiveError(refused + "; CD2 has not reported it Finished")
+    seen = {"size": info.st_size, "mtime_ns": info.st_mtime_ns}
+    if place.get("foreign_object") == seen or identity.sha256_file(target) != item["sha256"]:
+        place["foreign_object"] = seen
+        raise identity.ArchiveError(refused + "; its content is not the source's")
+    place.pop("foreign_object", None)
+    observed = upload["observed_at_epoch"]
+    place.update(copy_complete=True, copy_started_at_epoch=observed, copy_completed_at_epoch=observed,
+                 adopted={"finished_observed_at_epoch": observed, "sha256_checked_at_epoch": time.time()})
+
+
+def _receipt(root: Path, names: list[str], row: dict[str, Any]) -> None:
+    """Write the receipt naming each file's size, SHA-256 and cloud path beside the video, for the lane to read.  The mover does not remove the
+    copy itself: it is the lane's own, and the lane may still be cutting clips from it."""
     stem = names[0][:-4]
     target = root / (stem + identity.RECEIPT_SUFFIX)
     part = target.with_name(f".{target.name}.part")
@@ -70,7 +107,58 @@ def release(mover: Mover, root: Path, names: list[str], row: dict[str, Any]) -> 
         os.chown(part, owner.st_uid, owner.st_gid)
     os.replace(part, target)
     identity.fsync_dir(target.parent)
-    return True
+
+
+def _release(mover: Mover, state: dict[str, Any], root: Path, row: dict[str, Any], rechecked: bool) -> None:
+    """The sealed pass's steps, for the files of a recording 115 holds that the lane still has: 123 is copied once no 115 upload is in flight
+    (never inside a refusal window; that is logged once), its verification is tried, and the receipt is written when every file passes
+    `Mover.may_leave`: 123 proven, or waived by `backup_wait_waived` (refusal window, stall re-uploads used up, spool disk low).  What 123 still
+    owes is marked on the row before the receipt.  A file that may not go yet raises what 123 is held up by."""
+    names = list(row["files"])
+    live = [n for n in names if not row["files"][n].get("deleted")]
+    held: identity.ArchiveError | None = None
+    if mover.backup_root is not None:
+        if not mover.archive_upload_in_flight(state):
+            for name in live:
+                item = row["files"][name]
+                place = mover.backup_place(name, item)
+                if place.get("copy_complete"):
+                    continue
+                if mover.refusals.blocked(place["cloud_path"], time.time(), claim=True) is None:
+                    mover.copy_file(name, item, place, mover.backup_root, adopt=partial(_adopt, mover))
+                else:
+                    mover.log_backup_deferred(place)
+        try:
+            mover.verify_each([(row["files"][n], mover.backup_place(n, row["files"][n])) for n in live
+                               if not mover.backup_proven(n, row["files"][n])])
+        except identity.ArchiveError as exc:
+            held = exc
+        for name in live:
+            if mover.backup_proven(name, row["files"][name]):
+                mover.settle_backup(row["files"][name])
+    if not all(mover.may_leave(n, row["files"][n]) for n in live):
+        raise held or identity.ArchiveError("123 copy not verified and not waived; release deferred")
+    if not rechecked:           # a retry after an earlier pass: a fresh refreshed listing of the 115 copies before the verdict
+        for name in live:
+            mover.verify_file(row["files"][name])
+    for name in live:
+        mover.mark_backup_pending(name, row["files"][name])
+    _receipt(root, names, row)
+    mover.save()
+
+
+def _handed_over(mover: Mover, root: Path, row: dict[str, Any]) -> bool:
+    """A file the lane has let go of is `deleted` on its row, as a sealed one is, with what 123 owes for it marked first: `Mover.backfill_123`
+    then makes the 123 copy from the 115 original.  Only a file whose 115 copy is proven counts."""
+    changed = False
+    for name, item in row["files"].items():
+        local = root / name
+        if (not item.get("deleted") and not local.exists() and not local.is_symlink()
+                and identity.proof_valid(item.get("proof"), path=item["cloud_path"], size=item["size"])):
+            mover.mark_backup_pending(name, item)
+            item["deleted"] = True
+            changed = True
+    return changed
 
 
 def _settled(row: dict[str, Any]) -> bool:
@@ -82,51 +170,52 @@ def _settled(row: dict[str, Any]) -> bool:
     return had
 
 
-def archive(mover: Mover, supplied_now: float | None = None) -> None:
-    """One pass over `mover.rescue_root`: each rescued recording not yet verified is copied and verified; a row that fails is retried with the
-    backoff of a sealed segment's.  Nothing here raises: a rescued recording's trouble never stops the recordings' own pass.  Per row it does
-    what the sealed pass in `Mover.tick` does: a row whose preparation failed is prepared again, the backoff counts from the failure (the
-    clock is the caller's only when it supplied one), an archived row keeps no error."""
+def archive(mover: Mover, state: dict[str, Any], supplied_now: float | None = None) -> None:
+    """One pass over `mover.rescue_root`: each rescued recording is copied to 115 and verified; then, for the files the lane still has, what the
+    sealed pass does for a recording 115 holds (`_release`: 123, the verdict, the receipt); files the lane has let go are recorded as such
+    (`_handed_over`).  A row that fails is retried with the backoff of a sealed segment's, and each new cause is logged once.  Nothing here
+    raises: a rescued recording's trouble never stops the recordings' own pass.  Per row, as in `Mover.tick`: a row whose preparation failed
+    is prepared again, the backoff counts from the failure (the clock is the caller's only when it supplied one), an archived row keeps no
+    error."""
     now = time.time() if supplied_now is None else supplied_now
     root = mover.rescue_root
     if root is None or not root.is_dir():
         return
     rows = mover.archive.setdefault("rescued", {})
     try:
-        found = sorted({f"{p.parent.name}/{p.name[:-len(suffix)]}.flv" for suffix in identity.RESCUE_SUFFIXES for p in root.glob(f"*/*{suffix}")})
+        found = {f"{p.parent.name}/{p.name[:-len(suffix)]}.flv" for suffix in identity.RESCUE_SUFFIXES for p in root.glob(f"*/*{suffix}")}
     except OSError:
         return
-    for relative in found:
+    # rows whose lane copy is partly gone still owe the record of it (and of what 123 owes), though a file of the landing is missing
+    owing = {key for key, row in rows.items() if row.get("phase") == "verified" and not all(i.get("deleted") for i in row["files"].values())}
+    for relative in sorted(found | owing):
         row = rows.get(relative)
         if row and row.get("next_attempt_epoch", 0) > now:
             continue
         try:
-            names = identity.rescued_artifacts(root, relative)
+            archived = bool(row) and row.get("phase") == "verified"
+            names = list(row["files"]) if archived else identity.rescued_artifacts(root, relative)
             if names is None:
                 continue
-            if row and row.get("phase") == "verified":          # archived: the receipt is what the lane waits for (written again if it was lost)
-                if (root / (relative[:-4] + identity.RECEIPT_SUFFIX)).exists() or release(mover, root, names, row):
-                    if _settled(row):
-                        mover.save()
-                continue
-            row = row if row and row.get("phase") != "unprepared" else prepare(mover, root, relative, names)       # the sealed pass's condition
-            for name in names:
-                if not row["files"][name].get("copy_complete"):
-                    mover.copy_file(name, row["files"][name])
-            mover.verify_each([(row["files"][name], None) for name in names])
-            if mover.backup_root is not None:
+            if not archived:
+                row = row if row and row.get("phase") != "unprepared" else prepare(mover, root, relative, names)       # the sealed pass's condition
                 for name in names:
-                    item = row["files"][name]
-                    place = mover.backup_place(name, item)
-                    if not place.get("copy_complete") and mover.refusals.blocked(place["cloud_path"], time.time(), claim=True) is None:
-                        mover.copy_file(name, item, place, mover.backup_root)
-                mover.verify_each([(row["files"][name], mover.backup_place(name, row["files"][name])) for name in names
-                                   if not mover.backup_proven(name, row["files"][name])])
-            row["phase"] = "verified"
-            release(mover, root, names, row)
-            _settled(row)
+                    if not row["files"][name].get("copy_complete"):
+                        mover.copy_file(name, row["files"][name], adopt=partial(_adopt, mover))
+                mover.verify_each([(row["files"][name], None) for name in names])
+                row["phase"] = "verified"
+                row.pop("error", None)
+                mover.save()
+            elif _handed_over(mover, root, row):
+                mover.save()
+            video = row["files"][names[0]]
+            if not video.get("deleted") and not (root / (names[0][:-4] + identity.RECEIPT_SUFFIX)).exists():
+                _release(mover, state, root, row, rechecked=not archived)      # the receipt is what the lane waits for (written again if lost)
+            if _settled(row):
+                mover.save()
         except Exception as exc:       # noqa: BLE001 - per-row boundary
             row = row or rows.setdefault(relative, {"phase": "unprepared"})
+            before = row.pop("reason", None)
             row["failures"] = min(16, row.get("failures", 0) + 1)
             row["next_attempt_epoch"] = (time.time() if supplied_now is None else supplied_now) + min(300, 5 * 2**(row["failures"] - 1))
             row["error"] = type(exc).__name__
@@ -134,4 +223,6 @@ def archive(mover: Mover, supplied_now: float | None = None) -> None:
                 row["reason"] = str(exc)
             elif isinstance(exc, CD2Error):
                 row["reason"] = error_code(exc)
-        mover.save()
+            if row.get("reason") != before or row["failures"] == 1:         # once per new cause, not once per retry
+                print(f"RESCUED_ARCHIVE_RETRY path={relative} error={row['error']} reason={row.get('reason')}", flush=True)
+            mover.save()

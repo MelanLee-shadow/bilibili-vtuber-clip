@@ -49,7 +49,7 @@ from src.autoslice.selection_scorecard import (
 from src.autoslice.talk_quota_authority import resolve_quota_grant
 
 from . import clip_init, core_draws, discover_aids, discover_beats, discover_overlap, discover_voices
-from .discover_media import DiscoverError, Prepared, is_date, write_json
+from .discover_media import DiscoverError, Prepared, is_date, recall_read_at, write_json
 from .gates import CLIP_MAX_SECONDS
 from .lane_rules import rules
 from .srt_text import parse_srt
@@ -157,7 +157,7 @@ def load_recall(directory: Path, prepared: Prepared) -> Recall | None:
     if not path.exists():
         return None
     doc: Recall = json.loads(path.read_text(encoding="utf-8"))
-    return doc if doc.get("schema") == RECALL_SCHEMA and doc["inputs"] == _inputs(prepared) else None
+    return recall_read_at(doc, path, _source_facts(prepared)) if doc.get("schema") == RECALL_SCHEMA and doc["inputs"] == _inputs(prepared) else None
 
 
 def _entry(candidate: Any, source: dict[str, str | int], diagnostics: Mapping[str, Any]) -> dict[str, Any]:

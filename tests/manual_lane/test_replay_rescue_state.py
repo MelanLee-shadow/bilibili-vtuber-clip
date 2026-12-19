@@ -307,6 +307,7 @@ def test_a_lane_round_hands_the_open_gap_over_once_and_a_profile_without_the_swi
     run(tmp_path / "off", off, dates=[DATE])
     assert off.rescue == [] and "replay_rescue" not in dv.load_ledger(tmp_path / "off" / "task")["days"][DATE]
     monkeypatch.setattr(dv, "load_host_config", lambda **kw: enabled())
+    monkeypatch.setattr(rs, "stage_sources", lambda remote, task, job: job)      # this round's recordings are not made: where the rescue reads them is test_replay_rescue_sources_115
     host = RescueHost(GAP_RECORDINGS)
     run(tmp_path / "on", host, dates=[DATE])
     assert [n.split("-")[1] for n in host.rescue] == ["launch"]
@@ -335,3 +336,13 @@ def test_the_profile_carries_the_series_and_the_lanes_environment_overrides_it(t
     bare = tmp_path / "manual_lane.json"
     bare.write_text("{}")
     assert load_host_config({}, path=bare) is None                                  # a profile without the block has no rescue
+
+
+def test_a_shipped_yt_dlp_command_always_asks_for_a_named_range_of_bytes():
+    """one of Bilibili's download nodes (upos-sz-mirrorcosov) answers HTTP 567 to a request without a Range, and yt-dlp sends one
+    only with --http-chunk-size; which node a replay comes from changes from one attempt to the next."""
+    from src.autoslice.manual_lane.layout import REPO_ROOT
+    for path in sorted((REPO_ROOT / "profiles").glob("*/manual_lane.json")):
+        argv = json.loads(path.read_text(encoding="utf-8")).get("replay_rescue", {}).get("downloader", {}).get("argv", [])
+        if argv and Path(argv[0]).name == "yt-dlp":
+            assert "--http-chunk-size" in argv and argv[argv.index("--http-chunk-size") + 1][:1].isdigit(), path

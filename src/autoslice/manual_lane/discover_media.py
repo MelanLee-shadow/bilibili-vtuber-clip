@@ -180,6 +180,12 @@ class Segment:
     def xml_fp(self) -> str | None:
         return None if self.xml_size is None else _fingerprint(self.xml_path, self.xml_size, self.xml_mtime)
 
+    def same_as(self, seen: Mapping[str, Any]) -> bool:
+        """The one definition of "this is the recording `seen` (a ledger row or a prepared record: path, size, mtime) was made from": the same
+        name and size, and either another place (the archive, the direct copy, 115) or the same place with the same modification time."""
+        return (PurePosixPath(str(seen["path"])).stem == self.name and self.size == seen["size"]
+                and (self.path != seen["path"] or self.mtime == seen["mtime"]))
+
 
 @dataclass(frozen=True)
 class DayInventory:
@@ -587,6 +593,15 @@ def write_json(path: Path, doc: object) -> None:
     os.replace(tmp, path)
 
 
+def recall_read_at(doc: Any, path: Path, here: Mapping[str, Any]) -> Any:
+    """A recall kept in `path` for a recording that is now read from another place (`here`: its source facts): the recall's own source and every
+    candidate's point there, kept so (lead-ins and clips read the place from them); the recall's inputs, which decide whether it is read back, are not touched."""
+    if doc["source"] != here:
+        doc = {**doc, "source": dict(here), "input_pool": [dict(e, source=dict(here)) for e in doc["input_pool"]]}
+        write_json(path, doc)
+    return doc
+
+
 def load_prepared(directory: Path) -> Prepared | None:
     path = directory / "prepared.json"
     if not path.exists():
@@ -597,14 +612,23 @@ def load_prepared(directory: Path) -> Prepared | None:
 
 def _subtitles_current(prior: Prepared | None, segment: Segment, directory: Path) -> bool:
     srt = directory / "bcut.srt"
-    return bool(prior and prior["source_fp"] == segment.source_fp and srt.exists() and sha256_file(srt) == prior["srt_sha256"])
+    return bool(prior and segment.same_as(prior) and srt.exists() and sha256_file(srt) == prior["srt_sha256"])
 
 
-def _fetch_subtitles(remote: Remote, segment: Segment, directory: Path) -> None:
-    """The audio track and its BCUT subtitles on the media host, then the subtitles beside the task."""
+def _xml_current(prior: Prepared | None, segment: Segment, xml: Path) -> bool:
+    """The XML kept in `xml` is the one listed: at the place it was fetched from, by its fingerprint; at another place (older records do not
+    keep the old XML's size) by the size of the kept file."""
+    if not (prior and xml.exists() and prior["xml"]["sha256"] == sha256_file(xml)):
+        return False
+    return prior["xml_fp"] == segment.xml_fp or (prior["path"] != segment.path and xml.stat().st_size == segment.xml_size)
+
+
+def _fetch_subtitles(remote: Remote, segment: Segment, directory: Path, fp: str) -> None:
+    """The audio track and its BCUT subtitles on the media host (kept there under the recording's fingerprint `fp`), then the subtitles
+    beside the task."""
     from .step3_subtitles import FREE_ASR_TOOL, free_asr_body
 
-    rd, fp = remote_dir_of(segment), segment.source_fp
+    rd = remote_dir_of(segment)
     with slot(HOST_ENCODE):               # the audio is a host CPU job: the gate steps 2 and 5 take
         made = remote.run_script(name=f"disc-audio-{segment.name}", timeout=AUDIO_TIMEOUT_S,
                                  body=f"mkdir -p {shlex.quote(rd)}\n" + source_audio_script(segment.path, workdir=rd, fingerprint=fp))
@@ -655,19 +679,22 @@ def prepare(remote: Remote, segment: Segment, directory: Path, prior: Prepared |
     beats_enabled = beat_asset() is not None
     raw = directory / "bcut.json"
     subtitles_current = _subtitles_current(prior, segment, directory)
+    fp = prior["source_fp"] if prior and subtitles_current else segment.source_fp     # a recording keeps its fingerprint wherever it is read from
     beat_duration = prior.get("beat_duration_ms") if prior and subtitles_current else None
     if not subtitles_current or (beats_enabled and (beat_duration is None or not raw.exists())):
-        _fetch_subtitles(remote, segment, directory)
+        _fetch_subtitles(remote, segment, directory, fp)
         beat_duration = None
     xml = directory / "source.xml"
+    kept_xml = bool(prior and prior["xml"]["exists"] and xml.exists() and segment.same_as(prior))   # a listing without the XML (yet) does not take it away
     if segment.xml_fp is None:
-        xml.unlink(missing_ok=True)
-    elif not (prior and prior["xml_fp"] == segment.xml_fp and xml.exists() and prior["xml"]["sha256"] == sha256_file(xml)):
+        if not kept_xml:
+            xml.unlink(missing_ok=True)
+    elif not _xml_current(prior, segment, xml):
         _fetch_xml(remote, segment, directory)
     doc = Prepared(schema=PREPARED_SCHEMA, date=segment.date, segment=segment.name, path=segment.path, size=segment.size,
-                   mtime=segment.mtime, source_fp=segment.source_fp, directory=str(directory), remote_dir=remote_dir_of(segment),
+                   mtime=segment.mtime, source_fp=fp, directory=str(directory), remote_dir=remote_dir_of(segment),
                    xml=XmlFacts(exists=xml.exists(), sha256=sha256_file(xml) if xml.exists() else None),
-                   xml_fp=segment.xml_fp, srt_sha256=sha256_file(directory / "bcut.srt"))
+                   xml_fp=prior["xml_fp"] if kept_xml and segment.xml_fp is None and prior else segment.xml_fp, srt_sha256=sha256_file(directory / "bcut.srt"))
     if beats_enabled:
         doc["bcut_sha256"] = sha256_file(raw)
         doc["beat_duration_ms"] = beat_duration if beat_duration is not None else _beat_audio_duration(remote, segment)

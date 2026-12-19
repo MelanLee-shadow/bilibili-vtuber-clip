@@ -279,6 +279,118 @@ def test_8_a_cut_is_named_for_the_keyframe_it_really_begins_at_not_the_second_it
     assert media.duration(built.flv) == pytest.approx(60.0 + 1.7, abs=0.6)
 
 
+# ===== item 10: a cut from the head of a file keeps the first GOP =================================================================
+
+def _flv_with_b_frames(path: Path, seconds: float = 12.0, gop: int = 60, sound: str = "sine=frequency=440:sample_rate=44100") -> Path:
+    """30 fps video with B-frames (the first picture is shown at 0.067 s, its first dts is 0) in 2 s GOPs, and AAC: the shape of a real
+    recorder's FLV, whose first keyframe is above zero, so no keyframe is at or before 0."""
+    run = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", f"testsrc=size=160x120:rate=30:duration={seconds}",
+                          "-f", "lavfi", "-i", f"{sound}:duration={seconds}", "-c:v", "libx264", "-preset", "ultrafast",
+                          "-bf", "2", "-g", str(gop), "-keyint_min", str(gop), "-sc_threshold", "0", "-c:a", "aac", "-b:a", "32k", "-f", "flv",
+                          "-y", str(path)], capture_output=True, check=False)
+    assert run.returncode == 0, run.stderr.decode()
+    return path
+
+
+def _first_packet(path: Path, stream: str) -> float:
+    run = subprocess.run(["ffprobe", "-v", "error", "-select_streams", stream, "-read_intervals", "%+#1", "-show_entries", "packet=pts_time",
+                          "-of", "csv=p=0", str(path)], capture_output=True, text=True, check=True)
+    return float(run.stdout.split()[0])
+
+
+@pytest.mark.parametrize("ask", ["zero", "first keyframe", "before it"])
+def test_10_a_cut_asked_for_the_head_holds_the_picture_from_the_files_first_frame_and_is_as_long_as_the_file(tmp_path, ask):
+    """An input-side `-ss` at the head of an FLV skips its first GOP: the cut had sound and no picture for the first seconds, and the first
+    packet `first_timestamp` named was a whole GOP into the file (the 21:00 rescue).  The head is cut without a seek."""
+    source = _flv_with_b_frames(tmp_path / "head.flv")
+    marks = media.keyframes(source)
+    assert 0.0 < marks[0] < 0.2 and len(marks) >= 5
+    asked = {"zero": 0.0, "first keyframe": marks[0], "before it": marks[0] / 2}[ask]
+    real = media.first_timestamp(source, asked)
+    assert real == pytest.approx(marks[0], abs=0.002)
+    work = tmp_path / "work"
+    work.mkdir()
+    out = work / "head.flv"
+    seconds = media.cut_copy(source, asked, media.duration(source), out, work=work)
+    assert seconds == pytest.approx(media.duration(source), abs=0.3)
+    assert _first_packet(out, "v:0") == pytest.approx(real, abs=0.002)              # first_timestamp names where the cut really begins
+    assert abs(_first_packet(out, "v:0") - _first_packet(out, "a:0")) < 0.15      # the sound does not run ahead of the picture by a GOP
+
+
+def test_10_no_seek_is_made_at_or_before_the_first_keyframe_and_a_later_start_still_seeks(tmp_path):
+    """The decision itself, which both `first_timestamp` and `cut_copy` take: a newer ffmpeg than production's may cut the head right
+    anyway, but a seek that is made there is what skipped the GOP."""
+    source = _flv_with_b_frames(tmp_path / "head.flv")
+    marks = media.keyframes(source)
+    assert [media._seek(source, ask) for ask in (-1.0, 0.0, marks[0] / 2, marks[0])] == [[]] * 4
+    assert media._seek(source, marks[2]) == ["-ss", f"{marks[2]:.6f}"]
+
+
+def test_10_control_a_cut_from_a_later_keyframe_begins_where_first_timestamp_says_and_ends_at_its_end(tmp_path):
+    """The interior is cut with `-ss` as before; `first_timestamp` names its beginning, and `-to` is still a position on the source's clock."""
+    source = _flv_with_b_frames(tmp_path / "head.flv")
+    marks = media.keyframes(source)
+    work = tmp_path / "work"
+    work.mkdir()
+    out = work / "middle.flv"
+    real = media.first_timestamp(source, marks[2])
+    seconds = media.cut_copy(source, marks[2], marks[4], out, work=work)
+    assert real <= marks[2] + 0.002
+    assert seconds == pytest.approx(marks[4] - real, abs=0.35)
+    assert abs(_first_packet(out, "v:0") - _first_packet(out, "a:0")) < 0.15
+
+
+# A start in the head of an FLV: the sound of `pcm` is the sound at `start + n / SR` on the file's clock.  ffmpeg 4.4.2 (production) began a
+# decode asked for 0 / 0.033 / 0.05 / 0.1 s at 0.661 s, so every position found in such an array was 0.66 s off; the Mac's ffmpeg may not.
+
+def _noise_flv(tmp_path: Path) -> tuple[Path, np.ndarray]:
+    """An FLV with B-frames whose sound is seeded white noise (no two moments alike), and its sound decoded without any seek."""
+    source = _flv_with_b_frames(tmp_path / "noise.flv", sound="anoisesrc=sample_rate=44100:amplitude=0.5:seed=7")
+    run = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(source), "-vn", "-ac", "1", "-ar", str(al.SR), "-f", "s16le", "-"],
+                         capture_output=True, check=True)
+    return source, np.frombuffer(run.stdout, dtype=np.int16).astype(np.float32)
+
+
+@pytest.mark.parametrize("start", [0.0, 0.033, 0.05, 0.1, 0.5, 3.0, 4.3])
+def test_10_pcm_from_a_start_in_the_head_is_the_sound_at_that_start_on_the_files_clock(tmp_path, start):
+    source, reference = _noise_flv(tmp_path)
+    got = al.pcm(str(source), start, 2.0)
+    assert len(got) == pytest.approx(2.0 * al.SR, abs=40)
+    first, margin = round(start * al.SR), 400
+    window = reference[max(first - margin, 0): first + len(got) + margin]
+    lags = np.correlate(window, got, mode="valid")                       # how far `got` lies from where the file's clock puts it
+    lag = int(np.argmax(lags)) - (first - max(first - margin, 0))
+    assert abs(lag) <= 8, (start, lag)                                    # 1 ms: the later starts keep the input seek and its rounding
+
+
+def test_10_pcm_of_the_whole_file_is_the_decode_without_a_seek(tmp_path):
+    source, reference = _noise_flv(tmp_path)
+    got = al.pcm(str(source))
+    assert abs(len(got) - len(reference)) <= 2 and np.array_equal(got[: len(reference)], reference[: len(got)])
+
+
+def test_10_no_input_seek_is_made_in_the_head_and_a_later_start_seeks(monkeypatch):
+    """The decision itself, which `pcm` and `source_read` take from head_seek: a newer ffmpeg than production's may decode the head right
+    anyway, but an input-side seek made there is what began the sound at 0.661 s."""
+    seen: list[list[str]] = []
+
+    def fake_run(command, **_kw):
+        seen.append(list(command))
+        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+    monkeypatch.setattr(al.subprocess, "run", fake_run)
+    for start in (-1.0, 0.0, 0.033, 0.05, 0.1, 0.5):
+        al.pcm("rec.flv", start)
+    assert all("-ss" not in c[: c.index("-i")] for c in seen)                       # no seek before the input
+    assert ["-ss" in c for c in seen] == [False, False, True, True, True, True]      # the head is read from 0 and dropped after decoding
+    assert [c[c.index("-ss") + 1] for c in seen if "-ss" in c] == ["0.033", "0.050", "0.100", "0.500"]
+    seen.clear()
+    al.pcm("rec.flv", 3.0, 5.0)
+    (command,) = seen
+    assert command.count("-ss") == 1 and command[command.index("-ss") + 1] == "3.000" and command.index("-ss") < command.index("-i")
+    assert command[command.index("-t") + 1] == "5.000"
+
+
 # ===== item 9: tests the review found missing ======================================================================================
 
 def test_9_a_seam_that_does_not_join_is_refused(tmp_path, world):  # noqa: F811

@@ -83,6 +83,7 @@ class Rules:
     min_part_seconds: float
     max_attempts: float
     max_running_hours: float
+    stage_free_floor_bytes: float
     list_max_pages: float
     probe_timeout_s: float
     media_timeout_s: float

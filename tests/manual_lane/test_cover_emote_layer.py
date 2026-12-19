@@ -7,13 +7,14 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane.lane_rules import rules
 
 pytest.importorskip("PIL")
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 RULES = rules("cover")
 SIZE = 400
@@ -119,3 +120,161 @@ def test_a_real_side_cut_goes_to_the_canvas_edge_and_is_not_faded(tmp_path):
         right = left + plan["width"]
         assert (right if flush == "R" else left) == edge and sticker["outline"] == 0     # no outline band between cut and edge
         assert plan["side_cut"] == {"side": flush, "at": "CANVAS_EDGE"} and 0 <= box[0] < box[2] <= 1920
+
+
+NAVY = (20, 40, 80)       # a second shade of backdrop, too small a share of it to count as a main colour
+
+
+def test_an_island_of_another_backdrop_shade_is_removed_with_the_backdrop(tmp_path):
+    # emote 20 : a navy block of the redraw's backdrop stayed opaque beside the ear
+    tool = _tool()
+    hd, small = _pair(tmp_path, figure=[110, 108, 330, 399], mask=[110, 108, 330, 399],
+                      paint=lambda draw: draw.rectangle([8, 180, 58, 230], fill=NAVY))
+    path, _, facts = tool.layer_for(hd, small, str(tmp_path), RULES)
+    alpha = _alpha(path)
+    assert alpha.getpixel((33, 205)) == 0 and alpha.getpixel((60, 205)) == 0         # the island and the backdrop beside it
+    assert alpha.getpixel((220, 250)) == 255 and "backdrop" not in facts             # the figure is whole, a flood was accepted
+
+
+def test_backdrop_of_another_shade_touching_the_outline_is_removed(tmp_path):
+    tool = _tool()
+    hd, small = _pair(tmp_path, figure=[110, 108, 330, 399], mask=[110, 108, 330, 399],
+                      paint=lambda draw: draw.rectangle([331, 200, 352, 260], fill=NAVY))
+    path, _, _ = tool.layer_for(hd, small, str(tmp_path), RULES)
+    alpha = _alpha(path)
+    assert alpha.getpixel((342, 230)) == 0                                            # the patch against the outline is gone
+    assert alpha.getpixel((326, 230)) == 255 and alpha.getpixel((220, 250)) == 255    # the outline (white) and the figure stay
+
+
+def test_backdrop_shut_in_between_the_outline_and_a_wall_is_removed(tmp_path):
+    tool = _tool()
+
+    def paint(draw):
+        draw.rectangle([84, 300, 92, 399], fill=(255, 255, 255))                      # a second outlined piece closes a pocket
+        draw.rectangle([84, 300, 110, 308], fill=(255, 255, 255))                     # of backdrop between it and the figure
+        draw.rectangle([87, 300, 89, 399], fill=(0, 0, 0))                            # (a drawn part, white outline round dark)
+        draw.rectangle([84, 303, 110, 305], fill=(0, 0, 0))
+    hd, small = _pair(tmp_path, figure=[110, 108, 330, 399], mask=[110, 108, 330, 399], paint=paint)
+    path, _, _ = tool.layer_for(hd, small, str(tmp_path), RULES)
+    alpha = _alpha(path)
+    assert alpha.getpixel((100, 360)) == 0 and alpha.getpixel((88, 360)) == 255       # no flood reaches it; the wall stays
+
+
+def test_a_detached_figure_part_the_original_does_not_cover_is_kept(tmp_path):
+    tool = _tool()
+
+    def paint(draw):
+        draw.ellipse([350, 30, 392, 72], fill=(255, 255, 255))                        # a heart with its own outline
+        draw.ellipse([356, 36, 386, 66], fill=(240, 90, 140))                         # that the small original does not have
+    hd, small = _pair(tmp_path, figure=[110, 108, 330, 399], mask=[110, 108, 330, 399], paint=paint)
+    path, _, _ = tool.layer_for(hd, small, str(tmp_path), RULES)
+    alpha = _alpha(path)
+    assert alpha.getpixel((371, 51)) == 255 and alpha.getpixel((352, 51)) == 255      # the heart and its outline are the figure's
+    assert alpha.getpixel((220, 250)) == 255 and alpha.getpixel((380, 120)) == 0      # and the backdrop beside it is not
+
+
+def test_light_ground_far_from_the_figure_is_backdrop_and_only_a_narrow_rim_round_the_lettering_stays(tmp_path):
+    # emote 07: the redraw's backdrop has a big white patch behind the lettering; the original only outlines the letters
+    tool = _tool()
+
+    def paint(draw):
+        draw.rectangle([10, 150, 90, 330], fill=(255, 255, 255))                     # the patch, against the backdrop
+        draw.rectangle([30, 200, 60, 300], fill=(0, 0, 0))                           # the lettering
+    hd, small = _pair(tmp_path, figure=[110, 108, 330, 399], mask=[110, 108, 330, 399], paint=paint)
+    original = Image.open(small)
+    ImageDraw.Draw(original).rectangle([30 // 4, 200 // 4, 60 // 4, 300 // 4], fill=(0, 0, 0, 255))
+    original.save(small)
+    path, _, _ = tool.layer_for(hd, small, str(tmp_path), RULES)
+    alpha = _alpha(path)
+    assert alpha.getpixel((15, 160)) == 0 and alpha.getpixel((80, 320)) == 0         # light ground far from the letters: gone
+    assert alpha.getpixel((45, 250)) == 255 and alpha.getpixel((26, 250)) == 255     # the letters and their rim stay
+    assert alpha.getpixel((220, 250)) == 255
+
+
+def test_a_thin_light_stripe_of_the_redraws_backdrop_against_the_frame_is_removed_but_the_figures_own_light_hair_stays(tmp_path):
+    # emote 18: a grey-white stripe of the backdrop runs from the picture's white frame up to the figure's outline
+    tool = _tool()
+
+    def paint(draw):
+        draw.rectangle([395, 0, 399, 399], fill=(255, 255, 255))                     # the frame
+        draw.rectangle([345, 60, 394, 67], fill=(205, 208, 222))                      # the stripe, 8 px thick
+        draw.rectangle([140, 140, 300, 200], fill=(235, 236, 240))                    # light hair inside the figure
+    hd, small = _pair(tmp_path, figure=[110, 108, 330, 399], mask=[110, 108, 330, 399], paint=paint)
+    path, _, _ = tool.layer_for(hd, small, str(tmp_path), RULES)
+    alpha = _alpha(path)
+    assert alpha.getpixel((370, 63)) == 0 and alpha.getpixel((350, 64)) == 0         # the stripe: gone
+    assert alpha.getpixel((220, 170)) == 255 and alpha.getpixel((220, 300)) == 255    # the figure: stays
+
+
+def _round_sticker(tmp_path, size=1000):
+    """A figure with a curved white outline on a navy backdrop with a dark-red corner, drawn at 4x and blurred as a redraw
+    is, and its small original; the HD picture is larger than the tool's working size."""
+    k, q = 4, size / 400
+    big = Image.new("RGB", (size * k, size * k), (22, 38, 84))
+    draw = ImageDraw.Draw(big)
+    draw.polygon([(250 * q * k, size * k), (size * k, 250 * q * k), (size * k, size * k)], fill=(92, 22, 16))
+    for box, fill in (([90, 60, 320, 340], (255, 255, 255)), ([104, 74, 306, 326], (22, 38, 84)),
+                      ([116, 86, 294, 314], (60, 60, 70))):
+        draw.ellipse([v * q * k for v in box], fill=fill)
+    hd = big.resize((size, size), Image.LANCZOS).filter(ImageFilter.GaussianBlur(2.0))
+    small = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
+    ImageDraw.Draw(small).ellipse([96 * q / 10, 66 * q / 10, 314 * q / 10, 334 * q / 10], fill=(60, 60, 70, 255))
+    hd.save(tmp_path / "hd.png")
+    small.save(tmp_path / "small.png")
+    return str(tmp_path / "hd.png"), str(tmp_path / "small.png")
+
+
+def _disk_grow(mask, radius):
+    h, w = mask.shape
+    padded = np.pad(mask, radius, mode="edge")                  # a cut by the picture frame is not an edge
+    out = np.zeros_like(mask)
+    for dx in range(-radius, radius + 1):
+        for dy in range(-radius, radius + 1):
+            if dx * dx + dy * dy <= radius * radius:
+                out |= padded[radius + dy:radius + dy + h, radius + dx:radius + dx + w]
+    return out
+
+
+def edge_defects(alpha, radius):
+    """Pixels a round closing then opening of the alpha (and opening then closing) changes, per 1000 edge pixels: the bites,
+    notches, specks and square steps along its edge.  A smooth outline of any curvature much wider than `radius` scores 0."""
+    mask = np.asarray(alpha) >= 128
+    closed = ~_disk_grow(~_disk_grow(mask, radius), radius)
+    opened = _disk_grow(~_disk_grow(~mask, radius), radius)
+    both = _disk_grow(~_disk_grow(~closed, radius), radius)                  # opening of the closing
+    other = ~_disk_grow(~_disk_grow(opened, radius), radius)                 # closing of the opening
+    edge = (mask ^ ~_disk_grow(~mask, 1)).sum()
+    return 1000.0 * ((mask ^ both).sum() + (mask ^ other).sum()) / (2 * max(int(edge), 1))
+
+
+def test_the_cut_out_edge_of_a_curved_outline_is_smooth_at_the_pictures_own_size(tmp_path):
+    # emote 20 at 1254 px had about ten square notches along the outline, cut at the 512-px working size
+    tool = _tool()
+    hd, small = _round_sticker(tmp_path)
+    path, facts = tool.read(hd, small, str(tmp_path), RULES)
+    assert "backdrop" not in facts
+    alpha = Image.open(path).convert("L")
+    assert alpha.getpixel((500, 500)) == 255 and alpha.getpixel((20, 20)) == 0 and alpha.getpixel((960, 960)) == 0
+    assert edge_defects(alpha, 4) < 5
+
+
+def test_the_edge_measure_counts_a_bite_and_a_speck():
+    clean = Image.new("L", (300, 300), 0)
+    ImageDraw.Draw(clean).ellipse([40, 40, 260, 260], fill=255)
+    bitten = clean.copy()
+    ImageDraw.Draw(bitten).rectangle([140, 35, 150, 48], fill=0)                      # a notch in the outline
+    ImageDraw.Draw(bitten).rectangle([150, 10, 153, 28], fill=255)                    # a sliver outside it
+    assert edge_defects(clean, 4) < 5 and edge_defects(bitten, 4) > 20
+
+
+def test_a_code_only_change_is_not_served_from_the_cache(tmp_path):
+    tool = _tool()
+    hd, small = _pair(tmp_path, figure=[110, 108, 330, 399], mask=[110, 108, 330, 399])
+    copy = tmp_path / "cover_emote_layer.py"
+    copy.write_text(Path(tool.__file__).read_text(encoding="utf-8") + "\n# a later edit\n", encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("cover_emote_layer_edited", copy)
+    edited = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(edited)
+    first, _ = tool.read(hd, small, str(tmp_path), RULES)
+    second, _ = edited.read(hd, small, str(tmp_path), RULES)
+    assert first != second

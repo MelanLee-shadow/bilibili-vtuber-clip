@@ -491,8 +491,9 @@ def audit(
                             "archive_pending_segments": pending,
                             "archive_pending_source_bytes": pending_bytes,
                             "mover_last_tick_epoch": archive.get("generated_at_epoch"),
-                            "mover_errors": {key: row.get("reason", row.get("error"))
-                                             for key, row in archive.get("segments", {}).items()
+                            "mover_errors": {prefix + key: row.get("reason", row.get("error"))
+                                             for table, prefix in (("segments", ""), ("rescued", "rescued:"))
+                                             for key, row in archive.get(table, {}).items()
                                              if row.get("error")}}
             # Backlog/low-space warnings are separate from capture health:
             # CD2 being offline must not make the recorder unhealthy or stop it.

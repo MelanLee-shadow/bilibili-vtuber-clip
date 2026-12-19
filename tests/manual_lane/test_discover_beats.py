@@ -388,7 +388,7 @@ def test_a_recall_made_before_beats_existed_is_read_back_and_beats_are_added_to_
 def test_preparation_supplies_the_bcut_hash_and_audio_bound_for_detection(tmp_path, monkeypatch):
     fetched = []
 
-    def fetch(remote, segment, directory):
+    def fetch(remote, segment, directory, fp):
         fetched.append(segment.name)
         _prepared(directory)
 

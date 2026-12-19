@@ -24,7 +24,7 @@ from typing import Any
 from ops.recording import recording_continuity as continuity
 
 from .discover_media import BEIJING, COPY_SUFFIX, started_at
-from .replay_job import DATE, ROOM, Job, Rec, iso, sha256, stem_at, subtract
+from .replay_job import DATE, ROOM, Job, Rec, iso, open_stretches, sha256, stem_at
 from .replay_land import LandingRefused, Piece, land, provenance, state_of
 from .replay_media import GateFailed, XmlSource, cut_copy, duration, first_timestamp, gates, keyframes, slice_danmaku
 from .replay_rescue_config import Copy
@@ -230,6 +230,5 @@ def merge(job: Job, *, fetch: Fetch | None = None, result: MergeResult | None = 
 
 
 def remaining(job: Job, merged: MergeResult) -> list[tuple[float, float]]:
-    """The open stretches the merge did not cover, those of at least the gap minimum."""
-    left = subtract(list(job.targets), merged.covered)
-    return [(a, b) for a, b in left if b - a >= job.min_gap_seconds]
+    """The open stretches of the targets that the merge did not cover (`replay_job.open_stretches`: those of at least the gap minimum)."""
+    return [stretch for target in job.targets for stretch in open_stretches(target, merged.covered, job.min_gap_seconds)]

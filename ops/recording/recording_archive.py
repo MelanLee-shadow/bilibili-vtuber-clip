@@ -362,6 +362,8 @@ def disposition_references(state: dict[str, Any]) -> set[str]:
 CONNECTION_STUB_SCHEMA = "recording-connection-stub.v1"
 SUCCESSOR_RELEASE_SCHEMA = "recording-disposition-successor-release.v1"
 SUCCESSOR_RELEASE_POLICY = "LOCAL_SUCCESSOR_REPLACED_BY_VERIFIED_115_AND_123_COPIES"
+# 115 verified; 123 owed for at least one file (the receipt names no 123 object for it, and backfill_123 makes it later).
+SUCCESSOR_RELEASE_POLICY_123_OWED = "LOCAL_SUCCESSOR_REPLACED_BY_VERIFIED_115_COPY_123_OWED"
 SUCCESSOR_ROLES = {"successor_source": ".flv", "successor_mp4": ".mp4"}
 STAT_KEYS = ("size_bytes", "mtime_ns", "ctime_ns", "device", "inode", "mode")
 
@@ -410,11 +412,13 @@ def stub_successor_rows(state: dict[str, Any], relative: str) -> dict[str, dict[
 
 
 def successor_release(row: dict[str, Any], relative: str, stubs: dict[str, dict[str, Any]],
-                      spool: Path) -> dict[str, Any]:
+                      spool: Path, backed_up: set[str]) -> dict[str, Any]:
     """The receipt written before a disposition-bound successor is evicted.
 
     It binds the exact local stat the disposition recorded to the archive
-    row's SHA and its verified 115 and 123 objects. Bytes are rehashed by
+    row's SHA, its verified 115 object and, for each file in `backed_up`, its
+    verified 123 object; a file 123 does not hold yet names none (backfill_123
+    makes it later, and the receipt stays valid). Bytes are rehashed by
     the eviction loop right before each unlink.
     """
     files = {}
@@ -429,12 +433,14 @@ def successor_release(row: dict[str, Any], relative: str, stubs: dict[str, dict[
             if (any(binding.get(key) != local[key] for key in STAT_KEYS)
                     or binding.get("sha256") not in (None, item["sha256"])):
                 raise ArchiveError("local successor differs from its disposition binding")
-        backup = item.get("backup") or {}
+        backup = item["backup"] if name in backed_up else {}
         files[name] = {"role": role, "local": local, "sha256": item["sha256"],
                        "cloud_path": item["cloud_path"], "cloud_object_id": item["cloud_object_id"],
                        "backup_cloud_path": backup.get("cloud_path"),
                        "backup_cloud_object_id": backup.get("cloud_object_id")}
-    receipt = {"schema_version": SUCCESSOR_RELEASE_SCHEMA, "policy": SUCCESSOR_RELEASE_POLICY,
+    owed = any(file["backup_cloud_object_id"] is None for file in files.values())
+    receipt = {"schema_version": SUCCESSOR_RELEASE_SCHEMA,
+               "policy": SUCCESSOR_RELEASE_POLICY_123_OWED if owed else SUCCESSOR_RELEASE_POLICY,
                "successor_relative_path": relative,
                "dispositions": {stub: stub_row["canonical_integrity"]["canonical_json_sha256"]
                                 for stub, stub_row in stubs.items()},
@@ -466,7 +472,7 @@ def released_successor(archive: dict[str, Any], *, finalized: dict[str, Any],
             or release.get("canonical_integrity") != {"algorithm": "sha256",
                                                       "canonical_json_sha256": canonical_sha256(unsigned)}
             or release.get("schema_version") != SUCCESSOR_RELEASE_SCHEMA
-            or release.get("policy") != SUCCESSOR_RELEASE_POLICY
+            or release.get("policy") not in (SUCCESSOR_RELEASE_POLICY, SUCCESSOR_RELEASE_POLICY_123_OWED)
             or release.get("successor_relative_path") != successor
             or (release.get("dispositions") or {}).get(stub)
             != (row.get("canonical_integrity") or {}).get("canonical_json_sha256")):
@@ -476,15 +482,20 @@ def released_successor(archive: dict[str, Any], *, finalized: dict[str, Any],
     item = segment["files"][name]
     backup = item.get("backup") or {}
     local = entry.get("local") or {}
+    # A 123 object the receipt names must still be the archive row's. One it does not name was owed at release and
+    # may be on the row by now (backfill_123): the receipt binds 115 and the bytes, not today's 123 state.
+    owed = entry.get("backup_cloud_path") is None and entry.get("backup_cloud_object_id") is None
     if (entry.get("role") != role or not item.get("delete_authorized")
             or entry.get("sha256") != item["sha256"]
             or set(local) != set(STAT_KEYS) or _as_local_fingerprint(local) != item["local_fingerprint"]
             or entry.get("cloud_path") != item["cloud_path"]
             or entry.get("cloud_object_id") != item["cloud_object_id"]
-            or entry.get("backup_cloud_path") != backup.get("cloud_path")
-            or not entry.get("backup_cloud_object_id")
-            or entry.get("backup_cloud_object_id") != backup.get("cloud_object_id")
-            or not proof_valid(backup.get("proof"), path=backup.get("cloud_path"), size=item["size"])):
+            or (owed and release["policy"] != SUCCESSOR_RELEASE_POLICY_123_OWED)
+            or (not owed and (entry.get("backup_cloud_path") != backup.get("cloud_path")
+                              or not entry.get("backup_cloud_object_id")
+                              or entry.get("backup_cloud_object_id") != backup.get("cloud_object_id")
+                              or not proof_valid(backup.get("proof"), path=backup.get("cloud_path"),
+                                                 size=item["size"])))):
         raise ArchiveError("released successor differs from its archive receipt")
     return {**local, "sha256": item["sha256"]}, item
 

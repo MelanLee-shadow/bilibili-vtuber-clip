@@ -12,7 +12,8 @@ Every kind of failure is told apart and bounded: a refusal that the same inputs 
 refused) is final until the day's recordings change (`inputs_fp`), a program defect is a terminal PROGRAM_ERROR, anything else is retried on
 the schedule up to `max_attempts` and then EXHAUSTED, and a job the host never answers for is failed after `max_running_hours`.  One round at
 a time works on a day (a lock beside the state file).  What a tool said (the downloader's, rsync's, the host's stderr) is kept in a 0600 file
-beside the state, never in the state, the ledger or the gap event.
+beside the state, never in the state, the ledger or the gap event; the one exception is the last three lines of the host tool's own log
+(`run.log`: its tracebacks and "terminated by SIGTERM", never a downloader's words), carried by a vanished process's detail.
 
 The one definition of "is this gap open" is the discover ledger's status; the one definition of "continuous" is recording_continuity.
 """
@@ -33,9 +34,10 @@ from typing import Any
 from .adapters import REMOTE_REPO, Remote, RemoteResult, remote_python
 from .discover_coverage import CONTINUITY_FILE, Gap, StreamWindow, _timestamp, is_fragmented
 from .replay_job import (DISABLED, DOWNLOADED, DOWNLOADER_MISSING, EXHAUSTED, FAILED, FOUND, LANDED, LISTING_INCOMPLETE, MERGED, NOT_CONFIGURED,
-                         NOT_PUBLISHED, NOTHING_OPEN, PARTIAL, PROGRAM_ERROR, REFUSED, REPLAY_TOO_SHORT, TITLE_UNRECOGNIZED, Job, Rec, epoch, iso,
-                         write_json)
+                         NOT_PUBLISHED, NOTHING_OPEN, PARTIAL, PROGRAM_ERROR, REFUSED, REPLAY_TOO_SHORT, SOURCE_MISSING, SOURCE_UNREADABLE,
+                         TITLE_UNRECOGNIZED, WAITING_SPACE, Job, Rec, epoch, iso, write_json)
 from .replay_rescue_config import HostConfig, Rules
+from .replay_rescue_sources import SourcesUnavailable, stage_sources
 
 # the states of a result that say the rescue could not even begin (no downloader installed, no series configured): not an attempt, so
 # they never use up the gap's attempts - a gap must not be EXHAUSTED before anyone installs the tool
@@ -184,7 +186,7 @@ def _disabled(day: dict[str, Any], before: str) -> bool:
 
 def advance(*, day_dir: Path, date: str, day: dict[str, Any], windows: Sequence[StreamWindow], remote: Remote, config: HostConfig | None,
             rules: Rules, room: str, landing_dir: str, work_dir: str, now: float,
-            on_launch: Callable[[Job], None] | None = None, force: bool = False) -> bool:
+            on_launch: Callable[[Job], None] | None = None, force: bool = False, task: Path | None = None) -> bool:
     """One round's step for a day.  Reads the running job's result, or starts a job for the OPEN gaps that are due.  Writes the day's
     state file and the ledger's `day["replay_rescue"]` summary.  Returns whether the summary changed.  No OPEN gap, a live room, a waived
     gap, or a profile that has not enabled the rescue: nothing happens (a rescue that was on and is off is only marked so in the ledger).
@@ -202,7 +204,7 @@ def advance(*, day_dir: Path, date: str, day: dict[str, Any], windows: Sequence[
         except BlockingIOError:
             return False
         return _advance_locked(day_dir=day_dir, date=date, day=day, windows=windows, remote=remote, config=config, rules=rules, room=room,
-                               landing_dir=landing_dir, work_dir=work_dir, now=now, on_launch=on_launch, before=before, force=force)
+                               landing_dir=landing_dir, work_dir=work_dir, now=now, on_launch=on_launch, before=before, force=force, task=task)
 
 
 def _job_running(day_dir: Path) -> bool:
@@ -220,15 +222,14 @@ def _reopen_or_stop(entry: dict[str, Any], fp: str, rules: Rules) -> bool:
     if entry.get("final"):
         return False
     if entry["attempts"] >= rules.max_attempts:
-        entry.update(state=EXHAUSTED, next_attempt_at=None,
-                     detail=f"{entry['attempts']} attempts made, the last: {entry.get('kind') or entry.get('state')}: {entry.get('detail', '')[:160]}")
+        entry.update(state=EXHAUSTED, next_attempt_at=None)          # the last attempt's own kind and detail stay as they are: read again every round
         return False
     return True
 
 
 def _advance_locked(*, day_dir: Path, date: str, day: dict[str, Any], windows: Sequence[StreamWindow], remote: Remote, config: HostConfig,
                     rules: Rules, room: str, landing_dir: str, work_dir: str, now: float, on_launch: Callable[[Job], None] | None,
-                    before: str, force: bool = False) -> bool:
+                    before: str, force: bool = False, task: Path | None = None) -> bool:
     gaps = open_gaps(day)
     state = load_state(day_dir)
     if not landing_dir:
@@ -252,7 +253,7 @@ def _advance_locked(*, day_dir: Path, date: str, day: dict[str, Any], windows: S
                and (state["gaps"][key_of(g)].get("next_attempt_at") or 0) <= now]
         if due:
             _launch(remote, day_dir, state, due, date=date, day=day, windows=windows, config=config, rules=rules, room=room,
-                    landing_dir=landing_dir, work_dir=work_dir, now=now, on_launch=on_launch, fp=fp)
+                    landing_dir=landing_dir, work_dir=work_dir, now=now, on_launch=on_launch, fp=fp, task=task)
     if json.dumps(state, sort_keys=True) != unchanged:
         write_json(day_dir / STATE_FILE, state)
     # every gap of the day the rescue has said something about, whatever its status now: a gap discover has marked FILLED keeps its LANDED
@@ -265,7 +266,7 @@ def _advance_locked(*, day_dir: Path, date: str, day: dict[str, Any], windows: S
 
 def advance_days(days: Mapping[str, dict[str, Any]], *, day_dir: Callable[[str], Path], windows: Sequence[StreamWindow], remote: Remote,
                  config: HostConfig | None, rules: Rules, room: str, landing_dir: Callable[[str], str], work_dir: Callable[[str], str],
-                 now: float, force: Collection[str] = ()) -> tuple[bool, list[dict[str, str]]]:
+                 now: float, force: Collection[str] = (), task: Path | None = None) -> tuple[bool, list[dict[str, str]]]:
     """`advance` for every day of the ledger that has an OPEN gap, an earlier rescue summary, or a job that has not been read.  A day is the unit of isolation: a day whose
     rescue raises is one failure (its traceback in `replay-rescue-error.txt` in the day's directory, mode 0600) and the other days and the
     round go on - the rescue never stops the clip-making.  `force`: the dates a person asked for (`discover --rescue-now --date D`), the one
@@ -276,7 +277,7 @@ def advance_days(days: Mapping[str, dict[str, Any]], *, day_dir: Callable[[str],
             continue
         try:
             changed |= advance(day_dir=day_dir(date), date=date, day=day, windows=windows, remote=remote, config=config, rules=rules, room=room,
-                               landing_dir=landing_dir(date), work_dir=work_dir(date), now=now, force=date in force)
+                               landing_dir=landing_dir(date), work_dir=work_dir(date), now=now, force=date in force, task=task)
         except Exception as exc:  # noqa: BLE001 - the per-day boundary
             log = day_dir(date) / "replay-rescue-error.txt"
             _keep_words(log, traceback.format_exc())
@@ -306,16 +307,26 @@ def _poll(remote: Remote, day_dir: Path, state: dict[str, Any], rules: Rules, no
                 f"the rescue gave no result within {rules.max_running_hours:g} hours" + ("" if seen else " (and the host could not be asked)"))
         _clean(remote, job)
     elif seen and not seen.get("running") and now - job["launched_at"] > LAUNCH_GRACE_S:
-        _failed(day_dir, state, rules, now, "PROCESS_VANISHED", "the rescue process ended without a result")
+        last = " | ".join(seen.get("log_tail") or [])          # the process's own log (the downloader's words are not in it): why it ended
+        _failed(day_dir, state, rules, now, "PROCESS_VANISHED",
+                "the rescue process ended without a result" + (f"; the end of its log: {last}" if last else "; its log is empty"))
         _clean(remote, job)
 
 
 def _launch(remote: Remote, day_dir: Path, state: dict[str, Any], due: Sequence[Gap], *, date: str, day: Mapping[str, Any],
             windows: Sequence[StreamWindow], config: HostConfig, rules: Rules, room: str, landing_dir: str, work_dir: str, now: float,
-            on_launch: Callable[[Job], None] | None, fp: str) -> None:
+            on_launch: Callable[[Job], None] | None, fp: str, task: Path | None = None) -> None:
     attempt = 1 + max(_entry(state, g)["attempts"] for g in due)
     job = build_job(date=date, room=room, day=day, gaps=due, windows=windows, config=config, rules=rules, landing_dir=landing_dir,
                     work_dir=work_dir, attempt=attempt, now=now)
+    staged = False
+    if task is not None:         # the discover ledger says where each recording lies and how big it was; with none, only this machine's copies are read
+        try:
+            handed = stage_sources(remote, task, job)
+        except SourcesUnavailable as exc:
+            _not_started(day_dir, state, due, fp, rules, now, exc)
+            return
+        staged, job = handed is not job, handed
     local = day_dir / "replay-rescue-job.json"
     write_json(local, job.document())
     try:
@@ -324,12 +335,11 @@ def _launch(remote: Remote, day_dir: Path, state: dict[str, Any], due: Sequence[
     except (OSError, RuntimeError) as exc:
         started = RemoteResult(255, "", f"{type(exc).__name__}: {str(exc)[:200]}")
     if started.rc != 0:
-        _keep_words(day_dir / "replay-rescue-launch.log", started.stderr)
-        for gap in due:
-            entry = _entry(state, gap)
-            entry.update(missing=entry.get("missing", 0) + 1, state=FAILED, outcome=FAILED, kind="LAUNCH_FAILED", input_fp=fp,
-                         next_attempt_at=retry_at(rules, entry.get("missing", 0), now),       # the tool could not be started: not an attempt
-                         detail=f"the rescue could not be started: rc={started.rc} (the host's words are in replay-rescue-launch.log beside the state file)")
+        if staged:
+            _clean(remote, {"work_dir": work_dir, "job_id": job.job_id})
+        _not_started(day_dir, state, due, fp, rules, now, SourcesUnavailable(
+            FAILED, "LAUNCH_FAILED", f"the rescue could not be started: rc={started.rc} (the host's words are in replay-rescue-launch.log beside the state file)",
+            final=False, words=started.stderr))
         return
     state["job"] = {"job_id": job.job_id, "launched_at": now, "work_dir": work_dir, "gaps": [key_of(g) for g in due]}
     for gap in due:
@@ -337,6 +347,21 @@ def _launch(remote: Remote, day_dir: Path, state: dict[str, Any], due: Sequence[
         entry.update(attempts=entry["attempts"] + 1, state=RUNNING, last_attempt_at=now, next_attempt_at=None, input_fp=fp)
     if on_launch is not None:
         on_launch(job)
+
+
+def _not_started(day_dir: Path, state: dict[str, Any], due: Sequence[Gap], fp: str, rules: Rules, now: float, why: SourcesUnavailable) -> None:
+    """No job was handed over: not an attempt.  A wait (the tool could not be started, 115 cannot be read, no room on the disk) is tried again on the
+    schedule; what the same inputs would repeat (a recording in neither place) is final, until the inputs change."""
+    if why.words:
+        _keep_words(day_dir / "replay-rescue-launch.log", why.words)
+    for gap in due:
+        entry = _entry(state, gap)
+        if why.final:
+            entry.update(state=why.state, outcome=why.state, kind=why.kind, final=True, input_fp=fp, next_attempt_at=None, detail=why.detail,
+                         refused=[why.detail])
+        else:
+            entry.update(missing=entry.get("missing", 0) + 1, state=why.state, outcome=FAILED, kind=why.kind, final=False, input_fp=fp,
+                         next_attempt_at=retry_at(rules, entry.get("missing", 0), now), detail=why.detail)
 
 
 def _keep_words(path: Path, text: str) -> None:
@@ -365,7 +390,13 @@ def describe(summary: Mapping[str, Any] | None) -> str:
     if state == "RUNNING":
         return f"自动补救进行中（第 {n} 次，{when('last_attempt_at')} 起）"
     if state == EXHAUSTED:
-        return f"自动补救试了 {n} 次，停下了：{detail}（不再自动重试；输入变了才重开，或人处理）"
+        return f"自动补救试了 {n} 次，停下了；最后一次：{summary.get('kind') or ''} {detail}（不再自动重试；输入变了才重开，或人处理）"
+    if state == REFUSED and summary.get("kind") == SOURCE_MISSING:
+        return f"补救要读的录像本机和 115 都没有：{detail}（不再自动重试，等人看；输入变了或手动触发才重开）"
+    if state == WAITING_SPACE:
+        return f"补救在等空间，没有用掉次数：{detail}（{when('next_attempt_at')} 再试）"
+    if state == FAILED and summary.get("kind") == SOURCE_UNREADABLE:
+        return f"补救暂时读不到 115 上的录像，没有用掉次数：{detail}（{when('next_attempt_at')} 再试）"
     if state == PROGRAM_ERROR:
         return f"自动补救自己出了程序错误，不会重试：{detail}"
     if state == NOT_PUBLISHED:

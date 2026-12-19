@@ -47,6 +47,27 @@ def test_local_capture_health_rejects_missing_unarchived_spool_file(tmp_path: Pa
     assert any("missing without verified archive" in issue for issue in result["unresolved"])
 
 
+def test_local_capture_health_names_a_failing_rescued_row_beside_the_failing_sealed_ones(tmp_path: Path) -> None:
+    from ops.recording import record_health_audit
+    from ops.recording import recording_archive
+    status, state = _write_ledgers(
+        tmp_path, webhook={RELATIVE: {"status": "CLOSED", "file_size": 1}}, finalized={RELATIVE: {"source_size": 1}},
+    )
+    spool = tmp_path / "spool"
+    spool.mkdir()
+    rescued = "2026-12-05/22966160_20261205-21-02-08.flv"
+    archive = tmp_path / "archive-state.json"
+    archive.write_text(json.dumps({
+        "generated_at_epoch": NOW, "schema_version": recording_archive.ARCHIVE_SCHEMA,
+        "segments": {RELATIVE: {"phase": "pending", "error": "ArchiveError", "reason": "sealed trouble"}},
+        "rescued": {rescued: {"phase": "pending", "error": "ArchiveError", "reason": "destination exists without this mover's creation receipt"},
+                    "2026-12-09/22966160_20261209-21-00-44.flv": {"phase": "verified"}}}))
+    result = record_health_audit.audit(status_path=status, state_path=state, lookback_hours=96, now_epoch=NOW,
+                                      spool_root=spool, archive_state_path=archive)
+    assert result["spool"]["mover_errors"] == {RELATIVE: "sealed trouble",
+                                               "rescued:" + rescued: "destination exists without this mover's creation receipt"}
+
+
 def _xml(*, d: int = 0, sc: int = 0, gift: int = 0, guard: int = 0) -> str:
     """A recorder xml of the shape BililiveRecorder 2.18 writes: one indented line per event, the stylesheet at the end."""
     lines = [f'  <d p="1.0,1,25,16777215,0,0,1,0" user="u">hi{i}</d>' for i in range(d)]

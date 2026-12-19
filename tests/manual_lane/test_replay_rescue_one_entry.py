@@ -10,11 +10,13 @@ from pathlib import Path
 
 import pytest
 import replay_world as w
-from test_discover import DATE, CoverageHost, run
+from fakes import FakeDanmaku, FakeRemote
+from test_discover import DATE, SEGMENTS, CoverageHost, Host, _no_core_draws, run, selector  # noqa: F401 - the autouse fixture
 from test_replay_rescue import SERIES, config, copying
 from test_replay_rescue_round4_state import GAP, NOW, InProcessHost, advance, enabled, ledger_day, world  # noqa: F401 - the fixture
 
 from src.autoslice.manual_lane import discover as dv
+from src.autoslice.manual_lane.adapters import Adapters
 from src.autoslice.manual_lane import replay_rehearse as rh
 from src.autoslice.manual_lane import replay_rescue as rr
 from src.autoslice.manual_lane import replay_rescue_state as rs
@@ -50,6 +52,91 @@ def test_the_manual_trigger_calls_the_same_entry_with_the_same_configuration_as_
     for key in ("config", "rules", "room", "windows"):
         assert auto[key] == hand[key], key
     assert auto["landing_dir"](DATE) == hand["landing_dir"](DATE) and auto["work_dir"](DATE) == hand["work_dir"](DATE)
+
+
+# ===== --rescue-now rescues the day's gap and nothing else =========================================================================
+
+PREPARING = ("disc-audio-", "disc-asr-", "disc-xml-")
+
+
+def _day_after(task):
+    day = dv.load_ledger(task)["days"][DATE]
+    return {k: json.dumps(day[k], sort_keys=True) for k in ("segments", "selection", "built")}
+
+
+def _by_hand(tmp_path, monkeypatch, host, *, rescue_now):
+    """One `discover --date D` round on a fake host that notes every script it is asked to run, every selection call and every rescue call."""
+    scripts, selections, rescues = [], [], []
+
+    def noting(name, body, remote):
+        scripts.append(name)
+        return host(name, body, remote)
+
+    def counting(cues, **kw):
+        selections.append(len(cues))
+        return selector(cues, **kw)
+
+    def spy(days, **kw):
+        rescues.append(sorted(kw["force"]))
+        return False, []
+    monkeypatch.setattr(dv, "load_host_config", lambda **kw: enabled())
+    monkeypatch.setattr(rs, "advance_days", spy)
+    adapters = Adapters(remote=FakeRemote(on_script=noting), cpa=None, danmaku=FakeDanmaku())
+    report = dv.discover(task=tmp_path / "task", adapters=adapters, selector=counting, dates=[DATE], rescue_now=rescue_now)
+    return scripts, selections, rescues, report
+
+
+def _redone(scripts, selections):
+    return [n for n in scripts if n.startswith(PREPARING)] + [f"select {n} cues" for n in selections]
+
+
+def _finished_day(tmp_path, scenario, monkeypatch):
+    """A finished day of four recordings in the ledger, then what the scenario did to it since."""
+    host = Host()
+    run(tmp_path, host, dates=[DATE])
+    task = tmp_path / "task"
+    if scenario == "reclaimed, listed from 115":              # the local copies are gone, the 115 listing gives the same names and sizes
+        dv.mark_recordings_reclaimed(task, DATE)
+        ledger = dv.load_ledger(task)
+        for row in ledger["days"][DATE]["segments"]:
+            row["path"] = row["path"].replace("/", "/local-direct/", 1)
+            if prepared := dv.load_prepared(dv.root_of(task) / DATE / row["name"]):      # what was prepared is of the local path's fingerprint
+                (dv.root_of(task) / DATE / row["name"] / "prepared.json").write_text(json.dumps(dict(prepared, source_fp="of the local path")))
+        dv.write_json(dv.ledger_path(task), ledger)
+    if scenario == "a seat to refill":
+        monkeypatch.setattr(dv, "seats_to_refill", lambda *_: True)
+    return host
+
+
+@pytest.mark.parametrize("scenario", ["reclaimed, listed from 115", "finished, nothing changed", "a seat to refill"])
+def test_rescue_now_on_a_finished_day_only_rescues_it(tmp_path, monkeypatch, scenario):
+    host = _finished_day(tmp_path, scenario, monkeypatch)
+    before = _day_after(tmp_path / "task")
+    states = sorted(p.name for p in (tmp_path / "task/state").iterdir())
+    scripts, selections, rescues, report = _by_hand(tmp_path, monkeypatch, host, rescue_now=True)
+    assert _redone(scripts, selections) == [] and not report.days and rescues == [[DATE]]       # nothing copied, heard or asked of a model; the rescue is called
+    assert _day_after(tmp_path / "task") == before and sorted(p.name for p in (tmp_path / "task/state").iterdir()) == states
+
+
+def test_without_rescue_now_a_named_day_is_still_made_again_by_hand(tmp_path, monkeypatch):
+    host = _finished_day(tmp_path, "finished, nothing changed", monkeypatch)
+    scripts, selections, rescues, report = _by_hand(tmp_path, monkeypatch, host, rescue_now=False)
+    assert report.days and rescues == [[]]
+
+
+def test_rescue_now_still_takes_up_a_recording_that_arrived_after_the_day_was_done(tmp_path, monkeypatch):
+    late = "22966160_20261109-21-30-00"
+    host = Host(arrived=set(SEGMENTS) - {late})
+    run(tmp_path, host, dates=[DATE])
+    host.arrived = set(SEGMENTS)
+    scripts, selections, rescues, report = _by_hand(tmp_path, monkeypatch, host, rescue_now=True)
+    assert f"disc-asr-{late}" in scripts and report.days and rescues == [[DATE]]
+    assert [s["name"] for s in dv.load_ledger(tmp_path / "task")["days"][DATE]["segments"]].count(late) == 1
+
+
+def test_rescue_now_on_a_day_the_ledger_does_not_have_takes_it_up_as_before(tmp_path, monkeypatch):
+    scripts, selections, rescues, report = _by_hand(tmp_path, monkeypatch, Host(), rescue_now=True)
+    assert report.days and selections and rescues == [[DATE]] and dv.load_ledger(tmp_path / "task")["days"][DATE]["status"] == dv.COMPLETE
 
 
 def test_by_hand_the_same_advance_launches_what_the_clock_and_the_attempts_would_hold_back(tmp_path, world, monkeypatch):  # noqa: F811

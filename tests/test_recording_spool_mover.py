@@ -10,6 +10,7 @@ import json
 import os
 from functools import partial
 from pathlib import Path
+import shutil
 import sys
 import time
 
@@ -20,6 +21,7 @@ from ops.recording import cd2_status as cd2_module
 from ops.recording import recording_archive as identity
 from ops.recording import recording_spool_mover as spool_module
 from ops.recording.cd2_status import CD2Error, CD2Status, GrpcWeb, UPLOAD, decode, request_bytes
+from tests.connection_stub_fixture import _connection_stub_fixture
 
 
 RELATIVE = "2026-10-24/22966160_20261024-20-00-00.flv"
@@ -1621,9 +1623,9 @@ def test_a_rescued_recording_and_a_sealed_one_are_released_by_the_same_function_
     seen: list[str] = []
     real = spool_module.Mover.may_leave
 
-    def spy(self, name, item, whole):
+    def spy(self, name, item):
         seen.append(name)
-        return real(self, name, item, whole)
+        return real(self, name, item)
     monkeypatch.setattr(spool_module.Mover, "may_leave", spy)
     mover.tick()
     assert relative in seen and "2026-10-24/22966160_20261024-20-00-00.flv" in seen
@@ -1634,7 +1636,7 @@ def test_a_rescued_recording_that_123_has_not_proved_gets_no_receipt_and_so_stay
     mover, client, _state = recording
     root, relative = _rescued(tmp_path)
     mover.rescue_root = root
-    monkeypatch.setattr(spool_module.Mover, "may_leave", lambda self, name, item, whole: name != relative)
+    monkeypatch.setattr(spool_module.Mover, "may_leave", lambda self, name, item: name != relative)
     mover.tick()
     assert not (root / (relative[:-4] + identity.RECEIPT_SUFFIX)).exists()
 
@@ -1705,11 +1707,11 @@ def test_a_rescued_row_keeps_no_error_once_its_receipt_is_written(recording, tmp
     real = spool_module.Mover.may_leave
     calls = {"n": 0}
 
-    def flaky(self, name, item, whole):
+    def flaky(self, name, item):
         if name == relative and item.get("source_root") and calls["n"] == 0:
             calls["n"] += 1
             raise CD2Error("TIMEOUT")
-        return real(self, name, item, whole)
+        return real(self, name, item)
     monkeypatch.setattr(spool_module.Mover, "may_leave", flaky)
     mover.tick()
     row = mover.archive["rescued"][relative]
@@ -1738,3 +1740,308 @@ def test_a_rescued_rows_backoff_starts_when_the_work_ended_like_a_sealed_ones(re
     monkeypatch.setattr(spool_module.Mover, "copy_file", slow_failing_copy)
     mover.tick()
     assert mover.archive["rescued"][relative]["next_attempt_epoch"] > time.time()
+
+
+# ===== a rescued row is judged like a sealed one: 123's refusal window, what 123 owes, its backfill, and an object already on 115  =====
+# Old behavior: inside 123's refusal window the rescued row stayed `pending` with the provider's text for ever (no receipt, so the lane never
+# let the video go), and a 115 object written before the pass existed made `copy_file` refuse for ever.
+
+def _rescued_names(relative):
+    return [relative, relative[:-4] + ".xml", relative[:-4] + ".replay-provenance.json"]
+
+
+def _receipt_of(root, relative):
+    return root / (relative[:-4] + identity.RECEIPT_SUFFIX)
+
+
+@pytest.mark.parametrize("lane_lets_go", [False, True], ids=["lane keeps its copy", "lane has let go"])
+def test_a_rescued_row_in_123s_window_is_released_marked_and_made_up_by_the_backfill_when_the_window_ends(recording, tmp_path, lane_lets_go):
+    mover, client, _state = recording
+    root, relative = _rescued(tmp_path)
+    mover.rescue_root = root
+    names = _rescued_names(relative)
+    record = _window(mover)
+    mover.tick(now=0)
+    row = mover.archive["rescued"][relative]
+    assert row["phase"] == "verified" and "error" not in row and _receipt_of(root, relative).is_file()      # released on 115 alone
+    assert all((root / name).exists() for name in names)                                                    # the lane's copy is not touched
+    assert all(item["backup_123"]["state"] == "PENDING" and item["backup_123"]["waived_because"] == "PROVIDER_REFUSAL_WINDOW"
+               and "code 5120" in item["backup_123"]["reason"] for item in row["files"].values())          # what 123 owes, and why
+    assert not any((mover.backup_root / identity.ROOM / name).exists() for name in names)                  # inside the window nothing goes to CD2
+    if lane_lets_go:
+        for name in names:
+            (root / name).unlink()
+    _end_window(record)
+    record["recovered_at_epoch"] = time.time()
+    for now in range(100, 100 + 40 * len(names), 10):
+        mover.tick(now=now)
+    assert all(bool(item.get("deleted")) is lane_lets_go for item in row["files"].values())
+    for name in names:
+        assert (mover.backup_root / identity.ROOM / name).read_bytes() == (mover.archive_root / identity.ROOM / name).read_bytes()
+        assert mover.backup_proven(name, row["files"][name]) and "backup_123" not in row["files"][name]
+    assert [e["event"] for e in _events(mover)].count("BACKUP_123_COMPLETED") >= len(names)
+
+
+def test_a_rescued_row_still_waits_for_123_while_123_is_healthy_and_says_why_once(recording, tmp_path, capsys):
+    mover, client, _state = recording
+    root, relative = _rescued(tmp_path)
+    mover.rescue_root = root
+    client.backup_mode = "queued"                                           # 123 is up, just not Finished yet
+    mover.tick(now=0)
+    mover.tick(now=time.time() + 400)
+    row = mover.archive["rescued"][relative]
+    assert row["phase"] == "verified" and row["error"] == "ArchiveError" and not _receipt_of(root, relative).exists()
+    assert not any("backup_123" in item for item in row["files"].values())
+    assert capsys.readouterr().out.count("RESCUED_ARCHIVE_RETRY path=" + relative) == 1                      # the cause is logged once, not per retry
+    client.backup_mode = "complete"
+    mover.tick(now=time.time() + 800)
+    assert _receipt_of(root, relative).is_file() and not any("backup_123" in item for item in mover.archive["rescued"][relative]["files"].values())
+
+
+def _old_objects(mover, client, root, relative, *, same_bytes=True, finished=True):
+    """The three objects of the rescued piece already on 115, written before the pass existed: CD2 lists no task for them any more, the
+    mover's own observations hold their Finished (what cd2-uploads.json holds on the host)."""
+    for name in _rescued_names(relative):
+        target = mover.archive_root / identity.ROOM / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        data = (root / name).read_bytes()
+        target.write_bytes(data if same_bytes else bytes(b ^ 1 for b in data))
+        dest = identity.cloud_path(name, archive_root=mover.archive_root, mount=mover.mount)
+        client.hidden.add(dest)
+        if finished:
+            mover.observations.note({"destPath": dest, "key": dest, "statusEnum": 5, "size": len(data), "errorMessage": ""})
+            mover.observations.rows[dest]["observed_at_epoch"] = time.time() - 3600
+
+
+def test_a_rescued_object_already_on_115_with_the_same_bytes_and_a_finished_record_is_taken_over_without_touching_it(recording, tmp_path):
+    mover, client, _state = recording
+    root, relative = _rescued(tmp_path)
+    mover.rescue_root = root
+    _old_objects(mover, client, root, relative)
+    before = {n: (mover.archive_root / identity.ROOM / n).stat() for n in _rescued_names(relative)}
+    mover.tick(now=0)
+    row = mover.archive["rescued"][relative]
+    assert row["phase"] == "verified" and _receipt_of(root, relative).is_file()
+    for name, item in row["files"].items():
+        after = (mover.archive_root / identity.ROOM / name).stat()
+        assert (after.st_size, after.st_mtime_ns) == (before[name].st_size, before[name].st_mtime_ns)       # read only
+        assert item["adopted"]["finished_observed_at_epoch"] < time.time() - 3000
+        assert not item.get("destination_created") and identity.proof_valid(item["proof"], path=item["cloud_path"], size=item["size"])
+        assert item["archive_fingerprint"] and item["cloud_object_id"]                                      # the refreshed listing, as for any copy
+    assert (mover.backup_root / identity.ROOM / relative).read_bytes() == (root / relative).read_bytes()
+
+
+@pytest.mark.parametrize("case", ["other bytes", "no Finished record"])
+def test_a_rescued_object_already_on_115_that_is_not_proven_this_way_is_refused_and_left_alone(recording, tmp_path, case):
+    mover, client, _state = recording
+    root, relative = _rescued(tmp_path)
+    mover.rescue_root = root
+    _old_objects(mover, client, root, relative, same_bytes=case != "other bytes", finished=case != "no Finished record")
+    target = mover.archive_root / identity.ROOM / relative
+    held = (target.read_bytes(), target.stat().st_mtime_ns)
+    for now in (0, time.time() + 400):
+        mover.tick(now=now)
+    row = mover.archive["rescued"][relative]
+    assert row["phase"] != "verified" and row["error"] == "ArchiveError" and not _receipt_of(root, relative).exists()
+    assert row["reason"].startswith("destination exists without this mover's creation receipt")
+    assert (target.read_bytes(), target.stat().st_mtime_ns) == held                                          # never overwritten, truncated or removed
+    assert not any(item.get("copy_complete") or item.get("destination_created") for item in row["files"].values())
+    if case == "other bytes":
+        assert "content is not the source's" in row["reason"] and row["files"][relative]["foreign_object"]["size"] == len(held[0])
+
+
+def test_the_sealed_pass_still_refuses_an_object_it_did_not_create_even_with_the_same_bytes(recording):
+    mover, client, _state = recording
+    name = identity.artifact_paths(RELATIVE)[0]
+    target = mover.archive_root / identity.ROOM / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes((mover.spool / name).read_bytes())
+    mover.tick(now=0)
+    assert mover.archive["segments"][RELATIVE]["phase"] != "verified"
+    assert mover.archive["segments"][RELATIVE]["reason"] == "destination exists without this mover's creation receipt"
+
+
+# --- the piece behind a connection stub leaves on the same judgment as any other  -------------------------
+# Old behavior: its 123 copy was always awaited, so with 123 refusing every show opened a stub and the successor's
+# ~2.4 GB stayed on the root disk until the account was accepted again.
+
+STUB_DAY = "2026-08-12"
+
+
+def _stub_world(mover, state, tmp_path, monkeypatch):
+    """The adapter's reconnect-stub fixture, moved into the mover's spool under the room's names: its successor is
+    the segment the mover releases whole.  Returns (stub path, successor relative, the adapter's disposition row)."""
+    stub, successor, webhook, finalized = _connection_stub_fixture(tmp_path / "scratch", monkeypatch)
+    day = mover.spool / STUB_DAY
+    day.mkdir()
+    kept = [(path, day / path.name.replace("123456_", "22966160_")) for path in (
+        stub, stub.with_suffix(".xml"), successor, successor.with_suffix(".mp4"))]
+    for path, target in kept:
+        shutil.copy2(path, target)
+    stub_xml = kept[1][1]
+    stub_xml.write_text(stub_xml.read_text(encoding="utf-8").replace("123456", "22966160"), encoding="utf-8")
+    for suffix in (".xml", ".jsonl", ".meta.json"):
+        (day / (kept[2][1].stem + suffix)).write_bytes(b"successor " + suffix.encode())
+    webhook = json.loads(json.dumps(webhook).replace("123456_", "22966160_"))
+    finalized = json.loads(json.dumps(finalized).replace("123456_", "22966160_"))
+    stub_spool, successor_spool = kept[0][1], kept[2][1]
+    stub_key, successor_key = f"{STUB_DAY}/{stub_spool.name}", f"{STUB_DAY}/{successor_spool.name}"
+    finalized[successor_key]["target"] = str(successor_spool.with_suffix(".mp4"))
+    row = adapter.build_connection_stub_disposition(stub_spool, record_root=mover.spool, webhook_files=webhook,
+                                                    finalized=finalized)
+    assert row is not None
+    state.update(webhook_files=webhook, finalized=finalized, source_dispositions={stub_key: row})
+    identity.atomic_json(mover.state_path, state)
+    return stub_spool, successor_key, row
+
+
+def _adapter_takes(mover, stub, row):
+    """The adapter's own revalidation of the disposition, with the mover's local archive receipt."""
+    state = identity.read_json(mover.state_path)
+    return adapter.validate_connection_stub_disposition(
+        stub, row, record_root=mover.spool, webhook_files=state["webhook_files"], finalized=state["finalized"],
+        archive=identity.read_json(mover.archive_path))
+
+
+def _files_of(mover, successor):
+    return mover.archive["segments"][successor]["files"]
+
+
+def test_the_adapter_validates_a_stub_whose_successor_is_still_local(recording, tmp_path, monkeypatch):
+    mover, _client, state = recording
+    stub, _successor, row = _stub_world(mover, state, tmp_path, monkeypatch)
+    adapter.validate_connection_stub_disposition(stub, row, record_root=mover.spool, webhook_files=state["webhook_files"],
+                                                 finalized=state["finalized"])
+
+
+def test_a_stubs_successor_leaves_whole_while_123_refuses_and_the_receipt_stays_valid_after_the_backfill(
+        recording, tmp_path, monkeypatch):
+    mover, client, state = recording
+    stub, successor, row = _stub_world(mover, state, tmp_path, monkeypatch)
+    record = _window(mover)
+    mover.tick(now=0)
+    files = _files_of(mover, successor)
+    names = identity.artifact_paths(successor)
+    assert all(not (mover.spool / name).exists() for name in names) and all(files[n]["deleted"] for n in names)
+    assert {files[n]["backup_123"]["waived_because"] for n in names} == {"PROVIDER_REFUSAL_WINDOW"}   # every file owes 123
+    assert _in_123(mover) == []
+    release = mover.archive["segments"][successor]["disposition_release"]
+    assert release["policy"] == identity.SUCCESSOR_RELEASE_POLICY_123_OWED
+    assert all(entry["backup_cloud_path"] is None and entry["backup_cloud_object_id"] is None
+               for entry in release["files"].values())                                  # said so, not written as verified
+    assert all(files[n]["cloud_object_id"] and identity.proof_valid(files[n]["proof"], path=files[n]["cloud_path"],
+                                                                    size=files[n]["size"]) for n in names)
+    assert _adapter_takes(mover, stub, row)
+    # The window ends; 123 is made from 115, the marks go, and the receipt written before is not touched.
+    _end_window(record)
+    record["recovered_at_epoch"] = time.time()
+    for now in range(100, 100 + 20 * len(names), 10):
+        mover.tick(now=now)
+    assert len(_in_123(mover)) == len(names)
+    assert all(mover.backup_proven(n, files[n]) and "backup_123" not in files[n] for n in names)
+    assert mover.archive["segments"][successor]["disposition_release"] == release
+    assert _adapter_takes(mover, stub, row)
+    # What the receipt does bind still refuses: the 115 object, the SHA.
+    for key, bad in (("cloud_object_id", "another-object"), ("sha256", "0" * 64)):
+        good = files[successor][key]
+        files[successor][key] = bad
+        mover.save()
+        with pytest.raises(adapter.AdapterError, match="release"):
+            _adapter_takes(mover, stub, row)
+        files[successor][key] = good
+    mover.save()
+    assert _adapter_takes(mover, stub, row)
+
+
+def test_the_spool_disk_below_the_guard_line_releases_a_stubs_successor_without_123(recording, tmp_path, monkeypatch):
+    mover, client, state = recording
+    stub, successor, row = _stub_world(mover, state, tmp_path, monkeypatch)
+    client.backup_mode = "queued"                                                   # 123 is up, not Finished
+    _spool_disk(monkeypatch, 20)
+    mover.tick(now=0)
+    names = identity.artifact_paths(successor)
+    assert all((mover.spool / name).exists() for name in names)                    # room and no refusal: 123 is awaited
+    assert "disposition_release" not in mover.archive["segments"][successor]
+    monkeypatch.setattr(spool_module, "DISK_GUARD_MINIMUM", 32 * 1024**3)
+    mover.tick(now=100)
+    files = _files_of(mover, successor)
+    assert all(not (mover.spool / name).exists() for name in names)
+    assert {files[n]["backup_123"]["waived_because"] for n in names} == {"SPOOL_DISK_LOW"}
+    assert _adapter_takes(mover, stub, row)
+
+
+def test_a_stubs_successor_with_both_copies_proven_gets_the_receipt_it_always_got(recording, tmp_path, monkeypatch):
+    mover, _client, state = recording
+    stub, successor, row = _stub_world(mover, state, tmp_path, monkeypatch)
+    mover.tick(now=0)
+    release = mover.archive["segments"][successor]["disposition_release"]
+    files = _files_of(mover, successor)
+    assert release["policy"] == identity.SUCCESSOR_RELEASE_POLICY
+    assert all(entry["backup_cloud_object_id"] == files[name]["backup"]["cloud_object_id"]
+               for name, entry in release["files"].items())
+    assert all("backup_123" not in item for item in files.values())
+    assert _adapter_takes(mover, stub, row)
+
+
+def test_one_file_123_holds_and_another_it_owes_get_one_honest_receipt(recording, tmp_path, monkeypatch):
+    mover, client, state = recording
+    stub, successor, row = _stub_world(mover, state, tmp_path, monkeypatch)
+    mp4 = successor[:-4] + ".mp4"
+    client.stuck.add(_cloud(mover, mp4, mover.backup_root))
+    monkeypatch.setattr(spool_module, "UPLOAD_STALL_SECONDS", 0)
+    monkeypatch.setattr(spool_module, "REUPLOAD_ATTEMPTS", 2)
+    mover.tick(now=0)                                                                # one re-upload left: the segment waits whole
+    assert (mover.spool / successor).exists() and "disposition_release" not in mover.archive["segments"][successor]
+    mover.tick(now=1000)                                                             # all tries used: the mp4 is waived
+    release = mover.archive["segments"][successor]["disposition_release"]
+    assert release["policy"] == identity.SUCCESSOR_RELEASE_POLICY_123_OWED
+    assert release["files"][successor]["backup_cloud_object_id"]
+    assert release["files"][mp4]["backup_cloud_object_id"] is None
+    assert set(name for name, item in _files_of(mover, successor).items() if "backup_123" in item) == {mp4}
+    assert _adapter_takes(mover, stub, row)
+
+
+def _stays(mover, successor):
+    assert all((mover.spool / name).exists() for name in identity.artifact_paths(successor))
+    assert "disposition_release" not in mover.archive["segments"].get(successor, {})
+
+
+def test_a_stubs_successor_still_waits_for_123_when_123_is_awaited(recording, tmp_path, monkeypatch):
+    mover, client, state = recording
+    _stub, successor, _row = _stub_world(mover, state, tmp_path, monkeypatch)
+    client.backup_mode = "queued"                                                     # no window, room, retries left
+    mover.tick(now=0)
+    _stays(mover, successor)
+
+
+def test_a_stubs_successor_stays_when_115_lacks_one_file_even_in_a_123_window(recording, tmp_path, monkeypatch):
+    mover, client, state = recording
+    _stub, successor, _row = _stub_world(mover, state, tmp_path, monkeypatch)
+    _window(mover)
+    client.hidden.add(_cloud(mover, identity.artifact_paths(successor)[1]))           # 115 has not reported the xml
+    mover.tick(now=0)
+    _stays(mover, successor)
+
+
+def test_a_successor_whose_stub_is_not_judged_yet_stays_even_in_a_123_window(recording, tmp_path, monkeypatch):
+    mover, _client, state = recording
+    _stub, successor, _row = _stub_world(mover, state, tmp_path, monkeypatch)
+    state["source_dispositions"] = {}
+    identity.atomic_json(mover.state_path, state)
+    _window(mover)
+    mover.tick(now=0)
+    _stays(mover, successor)
+
+
+def test_a_receipt_that_names_no_123_object_must_carry_the_policy_that_says_so(recording, tmp_path, monkeypatch):
+    mover, _client, state = recording
+    stub, successor, row = _stub_world(mover, state, tmp_path, monkeypatch)
+    _window(mover)
+    mover.tick(now=0)
+    release = mover.archive["segments"][successor]["disposition_release"]
+    release["policy"] = identity.SUCCESSOR_RELEASE_POLICY                              # forged: claims both were verified
+    unsigned = {key: value for key, value in release.items() if key != "canonical_integrity"}
+    release["canonical_integrity"]["canonical_json_sha256"] = identity.canonical_sha256(unsigned)
+    mover.save()
+    with pytest.raises(adapter.AdapterError, match="release"):
+        _adapter_takes(mover, stub, row)

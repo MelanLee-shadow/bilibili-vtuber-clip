@@ -102,13 +102,31 @@ def gates(path: str | Path, *, min_bytes: float, min_seconds: float, max_seconds
 _TB = re.compile(r"^#tb 0: (\d+)/(\d+)")
 
 
+def _seek(media: str | Path, start: float) -> list[str]:
+    """The input-side seek of a stream-copy cut that asks for `start`: `-ss start`, and nothing when `start` is at or before the file's first
+    keyframe.  ffmpeg's FLV seek cannot land on the first keyframe: an `-ss` of 0, of the keyframe's own time or of anything just after it
+    skips the whole first GOP (ffmpeg 4.4.2: a file whose first keyframe is at 0.033 s came out with its picture from 4.2 s and its sound from
+    0.667 s), so the head is read from the beginning instead.  `first_timestamp` and `cut_copy` both take this one decision, so the start the one
+    reports is the start the other makes.  AlignError CUT_START_UNREADABLE when the file has no video keyframe to read."""
+    run = _run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_entries", "packet=pts_time,flags",
+                "-of", "csv=p=0", str(media)], kind="probe")
+    head = run.stdout.strip().split(",")
+    if len(head) < 2 or "K" not in head[1]:
+        raise AlignError("CUT_START_UNREADABLE", f"{Path(media).name} does not begin with a readable video keyframe")
+    try:
+        first = float(head[0])
+    except ValueError as exc:
+        raise AlignError("CUT_START_UNREADABLE", f"{Path(media).name}: the first keyframe has no presentation time") from exc
+    return [] if start <= first else ["-ss", f"{start:.6f}"]
+
+
 def first_timestamp(media: str | Path, start: float) -> float:
     """Where a stream-copy cut that asks for `start` really begins, on the source's own clock.  An input-side `-ss` with `-c copy` starts at
     a keyframe at or before `start`, and which one depends on how the container rounds - a printed keyframe time that is rounded down can
     land one whole GOP early, and a real replay's GOP is 2 to 10 s.  So the cut is not trusted to start where it was asked to: the same
     seek is made into ffmpeg's `framecrc` with the source timestamps kept, and the presentation time of the first packet it yields is the
-    answer.  AlignError CUT_START_UNREADABLE when ffmpeg yields none."""
-    run = _run(["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{max(start, 0.0):.6f}", "-i", str(media), "-map", "0:v:0", "-c", "copy", "-copyts",
+    answer (for a start at or before the file's first keyframe, no seek is made: see `_seek`).  AlignError CUT_START_UNREADABLE when ffmpeg yields none."""
+    run = _run(["ffmpeg", "-nostdin", "-v", "error", *_seek(media, start), "-i", str(media), "-map", "0:v:0", "-c", "copy", "-copyts",
                 "-frames:v", "4", "-f", "framecrc", "-"], kind="probe")
     base: tuple[int, int] | None = None
     for line in run.stdout.splitlines():
@@ -126,7 +144,7 @@ def cut_copy(media: str | Path, start: float, end: float, out: str | Path, *, wo
     FLV `out`, which must lie inside the job's work directory `work` (ffmpeg's `-y` overwrites it); both ends are keyframes the caller
     chose.  Returns the cut's duration."""
     inside(work, out)
-    run = _run(["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{start:.6f}", "-to", f"{end:.6f}", "-i", str(media), "-map", "0:v:0",
+    run = _run(["ffmpeg", "-nostdin", "-v", "error", *_seek(media, start), "-to", f"{end:.6f}", "-i", str(media), "-map", "0:v:0",
                 "-map", "0:a:0", "-c", "copy", "-avoid_negative_ts", "make_zero", "-f", "flv", "-y", str(out)])
     seconds = duration(out) if run.returncode == 0 else None
     if seconds is None:

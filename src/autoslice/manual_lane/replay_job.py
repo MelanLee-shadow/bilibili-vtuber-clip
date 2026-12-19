@@ -48,6 +48,10 @@ PROGRAM_ERROR = "PROGRAM_ERROR"              # a defect (KeyError and the like):
 NOTHING_OPEN = "NOTHING_OPEN"                # no open stretch was left to rescue: nothing landed
 EXHAUSTED = "EXHAUSTED"                      # `max_attempts` attempts made: stopped, the gap event hands it to a person
 DISABLED = "DISABLED"                        # the rescue was on for this gap once and is off now (ledger only)
+WAITING_SPACE = "WAITING_SPACE"              # not started: the work disk could not take the recordings the alignment reads (not an attempt)
+SOURCE_MISSING = "SOURCE_RECORDING_MISSING"  # a recording the alignment reads is neither on this machine nor on 115: the same inputs end the same way
+SOURCE_UNREADABLE = "SOURCE_UNREADABLE"      # 115 could not be read just now: tried again on the schedule (not an attempt)
+STAGE_DIR = "src"                            # in the work directory: the recordings read from 115, copied here for the run, removed when it ends
 # the refusal codes that do not change when the same inputs are tried again: a gap refused for one of them is terminal until its inputs change
 DETERMINISTIC = frozenset({"NO_ANCHOR", "ANCHORS_ONE_SIDED", "ANCHORS_DISAGREE", "PIECE_NOT_ANCHORED", "SEAM_MISMATCH", "SEAM_OFFSET",
                            "NO_KEYFRAMES", "LANDING_REFUSED"})
@@ -201,26 +205,59 @@ def remove_tree(root: str | Path, path: str | Path) -> None:
     shutil.rmtree(target, ignore_errors=True)
 
 
+def usable(job: Job) -> list[Rec]:
+    return sorted((r for r in job.recordings if not r.stub and not r.fragmented and r.duration), key=lambda r: r.start)
+
+
+def clusters(job: Job, targets: Sequence[tuple[float, float]]) -> list[list[tuple[float, float]]]:
+    """Targets that are one stretch of trouble: consecutive ones with no usable recording between them (only FRAGMENTED ones, which prove
+    nothing) are rescued together."""
+    groups: list[list[tuple[float, float]]] = []
+    for target in sorted(targets):
+        if groups and not any(r.start < target[0] and (r.end or 0) > groups[-1][-1][1] for r in usable(job)):
+            groups[-1].append(target)
+        else:
+            groups.append([target])
+    return groups
+
+
+@dataclass(frozen=True)
+class Around:
+    """The recordings round one stretch that the alignment reads: the two usable ones on each side, the FRAGMENTED one the stretch
+    starts after (`neighbour`) and the FRAGMENTED ones that begin inside it."""
+    left: list[Rec]
+    right: list[Rec]
+    neighbour: Rec | None
+    inner: list[Rec]
+
+
+def around(job: Job, group: Sequence[tuple[float, float]]) -> Around:
+    first, last = group[0][0], group[-1][1]
+    ok = usable(job)
+    torn = [r for r in job.recordings if r.fragmented and not r.stub and r.start <= first + 1]
+    return Around([r for r in ok if (r.end or 0) <= first + 1][-2:], [r for r in ok if r.start >= last - 1][:2],
+                  max(torn, key=lambda r: r.start, default=None),
+                  [r for r in job.recordings if r.fragmented and not r.stub and first + 1 < r.start < last - 1])
+
+
+def read_back(job: Job) -> list[Rec]:
+    """Every recording the alignment and the seam checks of this job's stretches read (stubs and the day's other recordings not)."""
+    found: dict[str, Rec] = {}
+    for group in clusters(job, job.targets):
+        near = around(job, group)
+        for rec in [*near.right, *reversed(near.left), *([near.neighbour] if near.neighbour else []), *near.inner]:
+            found.setdefault(rec.name, rec)
+    return list(found.values())
+
+
 def day_dir_of(path: str) -> str:
     return str(PurePosixPath(path).parent)
 
 
-def covered(intervals: Sequence[tuple[float, float]], start: float, end: float) -> bool:
-    """Whether the union of `intervals` reaches from `start` to `end`."""
-    cursor = start
-    for lo, hi in sorted(intervals):
-        if lo > cursor:
-            break
-        cursor = max(cursor, hi)
-        if cursor >= end:
-            return True
-    return cursor >= end
-
-
 def subtract(spans: Sequence[tuple[float, float]], taken: Sequence[tuple[float, float]]) -> list[tuple[float, float]]:
-    """`spans` minus the union of `taken`."""
+    """`spans` minus the union of `taken` (an empty interval takes nothing)."""
     left = [s for s in spans]
-    for lo, hi in sorted(taken):
+    for lo, hi in sorted(t for t in taken if t[0] < t[1]):
         nxt: list[tuple[float, float]] = []
         for a, b in left:
             if hi <= a or lo >= b:
@@ -232,3 +269,10 @@ def subtract(spans: Sequence[tuple[float, float]], taken: Sequence[tuple[float, 
                 nxt.append((hi, b))
         left = nxt
     return left
+
+
+def open_stretches(span: tuple[float, float], taken: Sequence[tuple[float, float]], minimum: float) -> list[tuple[float, float]]:
+    """The stretches of `span` that `taken` leaves uncovered and that reach `minimum` seconds, measured to the millisecond (the ledger's
+    resolution).  The one definition of a recording gap that is still open: a stretch shorter than `minimum` is not a gap (discover never
+    records one), so `span` is filled exactly when this returns nothing.  The rescue's work list and the ledger's FILLED both ask it."""
+    return [(a, b) for a, b in subtract([span], taken) if round(b - a, 3) >= minimum]

@@ -10,16 +10,17 @@ on the media host, where the media are:
    (replay_align.py), cut it by stream copy on keyframes in pieces named by wall clock, check each seam, and land the pieces with their
    danmaku (from the recorder's own xml, by wall time) and provenance (replay_land.py).
 
-    python -m src.autoslice.manual_lane.replay_rescue launch JOB   # start `run` detached and return
+    python -m src.autoslice.manual_lane.replay_rescue launch JOB   # start `run` detached (detach.py: it outlives the lane round) and return
     python -m src.autoslice.manual_lane.replay_rescue run JOB      # one attempt, to DIR/result-<job id>.json
-    python -m src.autoslice.manual_lane.replay_rescue status DIR JOB_ID   # {"running": bool, "result": {...} | null}
-    python -m src.autoslice.manual_lane.replay_rescue clean DIR     # remove the media a job left in its work directory (never while it runs)
+    python -m src.autoslice.manual_lane.replay_rescue status DIR JOB_ID   # {"running": bool, "result": {...} | null, "log_tail": [...]}
+    python -m src.autoslice.manual_lane.replay_rescue clean DIR     # remove the media a job left and the days it fetched (never while it runs)
     python -m src.autoslice.manual_lane.replay_rescue import ...    # a session source from the replay alone, with a person's anchor (replay_import.py)
     python -m src.autoslice.manual_lane.replay_rescue rehearse ...  # read-only rehearsal on a real day into a scratch directory (replay_rehearse.py)
 
-Nothing here writes or removes anything outside the work directory except the landing directory, and only no-clobber: every delete and
-every ffmpeg output is first asserted to lie inside the work directory (replay_job.inside), and an upload id from the series listing must be
-a Bilibili id (`BV` and ten letters or digits) before it becomes a path or a command-line word.
+Nothing here writes or removes anything outside the work directory except the landing directory, and only no-clobber, and the day that a
+rsync-fetched copy is brought into (`<root>/<room>/<date>`, which `settle` and `clean` remove again): every delete and every ffmpeg output
+is first asserted to lie inside the work directory (replay_job.inside; the fetched day: inside its copy's root), and an upload id from the
+series listing must be a Bilibili id (`BV` and ten letters or digits) before it becomes a path or a command-line word.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import traceback
@@ -42,18 +44,20 @@ from typing import Any
 
 import numpy as np
 
+from .detach import start as start_detached
 from .discover_media import BEIJING, REPLAY_SUFFIX
 from .lane_rules import rules as lane_rules
 from .replay_align import AlignError, Anchor, Mapping, MediaTimeout, continuous_prefix, find_anchor, fit_single, name_bound, pcm, piece_offset
 from .replay_job import (BVID, DETERMINISTIC, DOWNLOADED, DOWNLOADER_MISSING, FAILED, FOUND, LANDED, LISTING_INCOMPLETE, MERGED, NOT_CONFIGURED,
-                         NOT_PUBLISHED, NOTHING_OPEN, PARTIAL, PROGRAM_ERROR, REFUSED, REPLAY_TOO_SHORT, TITLE_UNRECOGNIZED, WAITING, Job, Rec,
-                         Result, epoch, inside, iso, read_job, remove_tree, sha256, stem_at, write_json)
+                         NOT_PUBLISHED, NOTHING_OPEN, PARTIAL, PROGRAM_ERROR, REFUSED, REPLAY_TOO_SHORT, STAGE_DIR, TITLE_UNRECOGNIZED, WAITING, Job, Rec,
+                         Result, around, clusters, epoch, inside, iso, read_job, remove_tree, sha256, stem_at, write_json)
 from .replay_land import LandingRefused, Piece, land, provenance
 from .replay_media import GateFailed, XmlSource, cut_copy, duration, first_timestamp, gates, join, keyframes, slice_danmaku
-from .replay_rescue_config import SECTION, Series
-from .replay_rescue_merge import Fetch, MergeResult, merge, remaining
+from .replay_rescue_config import SECTION, Copy, Series
+from .replay_rescue_merge import Fetch, MergeResult, merge, remaining, rsync_fetch
 
 JOB_FILE, LOCK_FILE, LOG_FILE = "job.json", "run.lock", "run.log"
+LOG_TAIL_LINES = 3        # what `status` shows of the process's own log: the controller puts it in the words of a vanished process
 
 
 def result_file(job_id: str) -> str:
@@ -210,22 +214,6 @@ def download(job: Job, replay: Replay, out: Path) -> Path:
 
 # ----- clusters, anchors, pieces --------------------------------------------------------------------------------------------------
 
-def usable(job: Job) -> list[Rec]:
-    return sorted((r for r in job.recordings if not r.stub and not r.fragmented and r.duration), key=lambda r: r.start)
-
-
-def clusters(job: Job, targets: Sequence[tuple[float, float]]) -> list[list[tuple[float, float]]]:
-    """Targets that are one stretch of trouble: consecutive ones with no usable recording between them (only FRAGMENTED ones, which prove
-    nothing) are rescued together."""
-    groups: list[list[tuple[float, float]]] = []
-    for target in sorted(targets):
-        if groups and not any(r.start < target[0] and (r.end or 0) > groups[-1][-1][1] for r in usable(job)):
-            groups[-1].append(target)
-        else:
-            groups.append([target])
-    return groups
-
-
 @dataclass
 class Surveyed:
     anchors: list[Anchor]
@@ -241,10 +229,8 @@ def survey(job: Job, replay: np.ndarray, group: Sequence[tuple[float, float]], w
     continuous opening of the FRAGMENTED recording the stretch starts after (its end is where the replay must take over)."""
     rules = job.rules
     first, last = group[0][0], group[-1][1]
-    ok = usable(job)
-    left = [r for r in ok if (r.end or 0) <= first + 1][-2:]
-    right = [r for r in ok if r.start >= last - 1][:2]
-    torn = [r for r in job.recordings if r.fragmented and not r.stub and r.start <= first + 1]
+    near = around(job, group)
+    left, right, neighbour, inner = near.left, near.right, near.neighbour, near.inner
     stream = job.stream[0]
     anchors: list[Anchor] = []
     base: float | None = None                      # wall minus replay of the first anchor found: where the next one is expected
@@ -267,10 +253,8 @@ def survey(job: Job, replay: np.ndarray, group: Sequence[tuple[float, float]], w
                 anchors.append(found)
                 base = found.offset if base is None else base
     prefixes: dict[str, float] = {}
-    neighbour = max(torn, key=lambda r: r.start, default=None)
     # a FRAGMENTED recording that begins inside the stretch has a continuous opening too: where the replay holds it, that is evidence
     # of the offset inside the stretch (the end anchors alone cannot show a step between them)
-    inner = [r for r in job.recordings if r.fragmented and not r.stub and first + 1 < r.start < last - 1]
     for rec in [*([neighbour] if neighbour is not None else []), *inner]:
         guess, reach = expect(rec.start + 1.0)
         got = continuous_prefix(replay, pcm(rec.path), stem=rec.name, start_wall=rec.start, rules=rules, expect=guess, window=reach)
@@ -450,24 +434,38 @@ def rescue(job: Job, *, lister: Lister | None = None, fetch: Fetch | None = None
            result: Result | None = None) -> Result:
     """`_attempt`, and whatever it does - lands, refuses, fails, raises - the work directory is settled (`settle`) when it ends."""
     result = result if result is not None else Result(job.job_id, outcome="", replay="")
+    unfinished: list[str] = []
     try:
-        return _attempt(job, lister=lister, fetch=fetch, downloader=downloader, result=result)
+        return _attempt(job, lister=lister, fetch=fetch, downloader=downloader, result=result, unfinished=unfinished)
     finally:
-        settle(job, result)
+        settle(job, result, merge_unfinished=bool(unfinished))
 
 
-def _attempt(job: Job, *, lister: Lister | None, fetch: Fetch | None, downloader: Downloader | None, result: Result) -> Result:
+def _attempt(job: Job, *, lister: Lister | None, fetch: Fetch | None, downloader: Downloader | None, result: Result,
+             unfinished: list[str]) -> Result:
     """One attempt, to the end: merge first, then the replay for what the merge left.  Never raises for an expected failure; the result
     carries the outcome and the words the gap event shows.  A defect in the merge does not stop the replay path (it is noted and, with its
     traceback, left in the work directory); a defect in the replay path is the caller's (`run`): a terminal PROGRAM_ERROR.  `result` is the
-    caller's own record, filled as the work goes (what landed, what the merge did): whatever raises, the caller still holds all of it."""
+    caller's own record, filled as the work goes (what landed, what the merge did): whatever raises, the caller still holds all of it.
+    `unfinished` is the caller's list of what cut the merge short (a fetch that failed, a merge that raised): `settle` keeps the fetched
+    days for the next attempt only then."""
     lister, downloader = lister or list_series, downloader or download
+    fetching = fetch or (lambda copy, date: rsync_fetch(copy, date, job.room, job.work_dir))
+
+    def fetch_noted(copy: Copy, date: str) -> None:
+        try:
+            fetching(copy, date)
+        except Exception:
+            unfinished.append(f"{copy.name} was not fetched")
+            raise
     merged = MergeResult()
     try:
-        merge(job, fetch=fetch, result=merged)
+        merge(job, fetch=fetch_noted, result=merged)
     except (OSError, MediaTimeout) as exc:
+        unfinished.append("the merge failed")
         merged.notes.append(f"merge failed: {type(exc).__name__}: {str(exc)[:150]}")
     except Exception as exc:        # noqa: BLE001 - the merge is one of two roads: its defect is recorded, the other road still runs
+        unfinished.append("the merge crashed")
         _keep_traceback(job)
         merged.notes.append(f"merge crashed: {type(exc).__name__} (traceback in traceback-{job.job_id}.txt in the work directory)")
     result.merge, result.landed = merged.document(), list(merged.landed)
@@ -604,13 +602,40 @@ def _keep_traceback(job: Job) -> None:
         handle.write(traceback.format_exc() + "\n")
 
 
-def settle(job: Job, result: Result) -> None:
-    """What an attempt leaves in the work directory when it ends: no media, unless the next attempt will want the download.  The download,
-    stage and merge folders (about a gigabyte of replay) are removed whatever the outcome - landed, refused, partial, final, a defect - except
-    that a retryable failure after a download that passed its gates (the disk, a timeout) keeps `dl` for the retry, while attempts remain."""
-    again = result.outcome == FAILED and not result.final and result.replay in (DOWNLOADED, FOUND) and job.attempt < job.rules.max_attempts
-    for name in ("stage", "merge", *(() if again else ("dl",))):
+def remove_fetched(job: Job) -> None:
+    """Remove what this job's fetch brought in: `<root>/<room>/<date>` (where `rsync_fetch` puts it, its `.rsync-partial` inside) of every
+    copy that has `rsync_from`.  The source stays on the other host; a copy without `rsync_from` is someone else's directory and is not
+    touched; nothing is removed through a symlink (the root, the room directory or the day).  A removal that fails is ignored
+    (`remove_tree`), like every other one here: it never changes what the job did."""
+    for copy in job.config.copies:
+        root = Path(copy.root)
+        day = root / job.room / job.date
+        if copy.rsync_from and not any(p.is_symlink() for p in (root, day.parent, day)):
+            remove_tree(root, day)
+
+
+def settle(job: Job, result: Result, *, merge_unfinished: bool = False) -> None:
+    """What an attempt leaves behind when it ends: no media, unless the next attempt will want it.  The download, stage and merge folders
+    (about a gigabyte of replay) and the days fetched from the other recorders (`remove_fetched`, several gigabytes) are removed whatever
+    the outcome - landed, refused, partial, final, a defect - with two exceptions, both only while attempts remain:
+    - a retryable failure after a download that passed its gates (the disk, a timeout) keeps `dl` for the retry;
+    - an attempt that will be retried and whose merge was cut short (a fetch that failed, a merge that raised: `merge_unfinished`) keeps the
+      fetched days, so that the retry's rsync goes on from what is there.  A merge that ran to the end gives the same answer on a retry
+      (its rsync would bring the same files again) and the replay road never reads the fetched copy: a later retry does not want it."""
+    attempts_left = not result.final and job.attempt < job.rules.max_attempts
+    again = result.outcome == FAILED and attempts_left and result.replay in (DOWNLOADED, FOUND)
+    retried = attempts_left and result.outcome in (FAILED, WAITING, PARTIAL, REFUSED)
+    for name in ("stage", "merge", STAGE_DIR, *(() if again else ("dl",))):
         remove_tree(job.work, job.work / name)
+    if not (retried and merge_unfinished):
+        remove_fetched(job)
+
+
+def _terminated(number: int, _frame: object) -> None:
+    """Say why the process ends (its log is what the controller shows when no result comes), then leave through the exception path: a
+    running downloader is killed by `subprocess.run` on the way out."""
+    print(f"terminated by {signal.Signals(number).name} before it had a result", file=sys.stderr, flush=True)
+    raise SystemExit(128 + number)
 
 
 def run(job_path: Path) -> int:
@@ -639,18 +664,20 @@ def run(job_path: Path) -> int:
 
 
 def launch(job_path: Path) -> int:
+    """Start `run` so that it outlives the lane round that asked: inside a service's control group it is a transient unit of its own
+    (detach.py), named by the job id and ended after `max_running_hours`; elsewhere a process in a session of its own."""
     job = read_job(job_path)
     job.work.mkdir(parents=True, exist_ok=True)
-    log = open(job.work / LOG_FILE, "ab")
-    process = subprocess.Popen([sys.executable, "-B", "-m", "src.autoslice.manual_lane.replay_rescue", "run", str(job_path)],
-                               stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
-    print(json.dumps({"launched": process.pid, "job_id": job.job_id}))
+    started = start_detached([sys.executable, "-B", "-m", "src.autoslice.manual_lane.replay_rescue", "run", str(job_path)],
+                             unit=f"vtuber-rescue-{job.job_id}", log=job.work / LOG_FILE, max_seconds=job.rules.max_running_hours * 3600)
+    print(json.dumps({**started, "job_id": job.job_id}))
     return 0
 
 
 def clean(work: Path) -> int:
-    """Remove the media a job left in `work` (the controller asks when it gave a job up without a result: a vanished process, a timeout).
-    Nothing is removed while a rescue holds the work directory's lock."""
+    """Remove the media a job left in `work` and the days it fetched (the job file in `work` says which: `remove_fetched`).  The controller
+    asks when it gave a job up without a result: a vanished process, a timeout.  Nothing is removed while a rescue holds the work
+    directory's lock."""
     if not work.is_dir():
         return 0
     with open(work / LOCK_FILE, "a+") as lock:
@@ -659,8 +686,10 @@ def clean(work: Path) -> int:
         except BlockingIOError:
             print("running", file=sys.stderr)
             return 75
-        for name in ("dl", "stage", "merge"):
+        for name in ("dl", "stage", "merge", STAGE_DIR):
             remove_tree(work, work / name)
+        if (work / JOB_FILE).is_file():           # a launch that failed before the job file was put left no fetched day either
+            remove_fetched(read_job(work / JOB_FILE))
     return 0
 
 
@@ -674,8 +703,10 @@ def status(work: Path, job_id: str) -> int:
             except BlockingIOError:
                 running = True
     result_path = work / result_file(job_id)
-    print(json.dumps({"running": running, "result": json.loads(result_path.read_text(encoding="utf-8")) if result_path.exists() else None},
-                     ensure_ascii=False))
+    log = work / LOG_FILE
+    tail = [line[:200] for line in log.read_text(encoding="utf-8", errors="replace").splitlines()[-LOG_TAIL_LINES:]] if log.exists() else []
+    print(json.dumps({"running": running, "result": json.loads(result_path.read_text(encoding="utf-8")) if result_path.exists() else None,
+                      "log_tail": tail}, ensure_ascii=False))
     return 0
 
 
@@ -696,6 +727,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not args.job_id:
             parser.error("status needs the job id")
         return status(args.path, args.job_id)
+    if args.verb == "run":
+        signal.signal(signal.SIGTERM, _terminated)
     return {"launch": launch, "run": run, "clean": clean}[args.verb](args.path)
 
 

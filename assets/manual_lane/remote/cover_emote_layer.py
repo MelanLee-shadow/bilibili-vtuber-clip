@@ -6,15 +6,22 @@ candidates): the redraw does not sit exactly where the original did, so backdrop
 cut by it; and most originals are cut by their own square frame (an ear, the hair), so pasted inside the canvas the cut
 is a straight edge.
 
-Here the HD picture's own edge is used: the backdrop is flooded from where the small original is transparent, through
-pixels of the backdrop's own flat colours, and stops at the sticker's outline.  A side where the figure runs into the frame is
-put on the canvas edge by the layout when it is a real cut and the cover has no other layer beside it (flush_side), and
+Here the HD picture's own edge is used: the backdrop is flooded from where the small original is transparent, in the
+backdrop's own main colours, and stops at the sticker's (white) outline; whatever other colours lie outside the outline
+(a gradient, a patch of another shade, a corner between the outline and the picture's edge) go with it, so no backdrop is
+left beside the figure (2026-12-19: emote 20 kept a navy block and a dark-red area).  The flood only chooses which parts are backdrop (at 512 px); the edge is then decided at the picture's own size (`_edge`):
+dark pixels that the flood reaches within a few pixels are backdrop, light ones stay (an outline the flood bit into is
+given back), so the edge follows the outer side of the outline without the flood's square steps (2026-12-19: emote 20
+had square notches and backdrop slivers).  Light ground the redraw painted into the backdrop (07's white patch behind
+the lettering, 18's grey stripe) is backdrop too: white far from the figure and the original's mask by more than an
+outline's width.  A side where the figure runs into the
+frame is put on the canvas edge by the layout when it is a real cut and the cover has no other layer beside it (flush_side), and
 faded out otherwise, instead of ending in a straight line inside the canvas (the bottom is left: the layouts stand the
-figure on the canvas's bottom edge).  The work is done once per (pictures, numbers) and reused."""
+figure on the canvas's bottom edge).  The work is done once per (pictures, numbers, this code) and reused."""
 import hashlib
 import json
 import os
-from collections import deque
+from collections import Counter, deque
 
 from PIL import Image, ImageChops, ImageFilter
 
@@ -30,59 +37,249 @@ def _colour_key(px):
     return (px[0] >> 4, px[1] >> 4, px[2] >> 4)       # 16 levels a channel: a flat backdrop is a handful of keys
 
 
+def _spread(mask, seeds, passable):
+    """Paints (255) into `mask` every pixel 4-connected to a seed through pixels `passable(x, y)` says yes to."""
+    pm = mask.load()
+    queue = deque(seeds)
+    while queue:
+        x, y = queue.popleft()
+        if pm[x, y] or not passable(x, y):
+            continue
+        pm[x, y] = 255
+        for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            if 0 <= nx < WORK and 0 <= ny < WORK:
+                queue.append((nx, ny))
+
+
+def _patches(painted, free):
+    """The 4-connected patches of `free` pixels that `painted` has not reached."""
+    pp = painted.load()
+    seen = set()
+    for y in range(WORK):
+        for x in range(WORK):
+            if pp[x, y] or (x, y) in seen or not free(x, y):
+                continue
+            seen.add((x, y))
+            patch, queue = [], deque([(x, y)])
+            while queue:
+                cx, cy = queue.popleft()
+                patch.append((cx, cy))
+                for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+                    if 0 <= nx < WORK and 0 <= ny < WORK and (nx, ny) not in seen and not pp[nx, ny] and free(nx, ny):
+                        seen.add((nx, ny))
+                        queue.append((nx, ny))
+            yield patch
+
+
+def _margin(rgb, rules):
+    """The flat margin some redraws come with (a white frame, a black strip along the bottom): from each edge inwards, up
+    to `emote_margin_max_frac` of the picture, the rows or columns in which one colour fills `emote_margin_flat_frac`."""
+    px = rgb.load()
+    w, h = rgb.size
+    margin = Image.new("L", (w, h), 0)
+    pm = margin.load()
+    for side in range(4):
+        for d in range(round(w * rules["emote_margin_max_frac"])):
+            line = ([(x, d) for x in range(w)], [(x, h - 1 - d) for x in range(w)],
+                    [(d, y) for y in range(h)], [(w - 1 - d, y) for y in range(h)])[side]
+            (flat, count), = Counter(_colour_key(px[p]) for p in line).most_common(1)
+            if count < len(line) * rules["emote_margin_flat_frac"]:
+                break
+            for p in line:              # only the frame's own colour: a figure's outline running into it stays
+                if all(abs(a - (b << 4)) < 32 for a, b in zip(px[p], flat)):
+                    pm[p] = 255
+    return margin
+
+
+def _flood(px, po, pi, free, keep, light, rules, walled):
+    """What is backdrop, as a painted picture (255): the flood from the backdrop's own colours where they lie surely
+    outside the figure, through every pixel `free` allows."""
+    seeds = [(x, y) for y in range(WORK) for x in range(WORK) if po[x, y] and _colour_key(px[x, y]) in keep]
+    flooded = Image.new("L", (WORK, WORK), 0)
+    _spread(flooded, [c for c in seeds if free(*c)], free)
+    pd = flooded.load()
+    # patches the flood could not reach (between the outline and the margin, inside a letter) are backdrop too when the
+    # original does not cover them and they are made of the colours the flood has painted; a patch of a few pixels is
+    # only where the dilated wall pinched the figure's own dark rim off from the rest of it
+    painted = Counter(_colour_key(px[x, y]) for y in range(WORK) for x in range(WORK) if pd[x, y])
+    floor = sum(painted.values()) * rules["emote_pocket_palette_min_frac"]
+    palette = {(r + dr, g + dg, b + db) for (r, g, b), n in painted.items() if n >= floor
+               for dr in (-2, -1, 0, 1, 2) for dg in (-2, -1, 0, 1, 2) for db in (-2, -1, 0, 1, 2)}
+    for patch in _patches(flooded, free):
+        covered = sum(pi[c] > 0 for c in patch) / len(patch)
+        made_of = sum(_colour_key(px[c]) in palette for c in patch) / len(patch)
+        if (len(patch) >= rules["emote_pocket_min_px"] and covered < rules["emote_pocket_max_cover"]
+                and made_of >= rules["emote_pocket_made_of_frac"]):
+            for c in patch:
+                pd[c] = 255
+    if walled:
+        for _ in range(rules["emote_outline_seal_px"]):      # the closed gaps and the outline's soft rim were the backdrop's
+            flooded = ImageChops.lighter(flooded, ImageChops.subtract(flooded.filter(ImageFilter.MaxFilter(3)), light))
+    return flooded, palette
+
+
+def _near(mask, radius):
+    """`mask` grown by about `radius` pixels, round (a blurred copy, thresholded: no square steps)."""
+    return mask.filter(ImageFilter.GaussianBlur(radius / 1.9)).point(lambda v: 255 if v > 8 else 0)
+
+
+def _parts(mask, step=8):
+    """(areas, labels): the 4-connected parts of `mask` (L, 0/255) judged on a copy `step` times smaller; `labels` is that
+    copy's list of lists of part numbers (-1 where there is none)."""
+    small = mask.resize((mask.size[0] // step, mask.size[1] // step), Image.BOX).point(lambda v: 255 if v >= 128 else 0)
+    sw, sh = small.size
+    ps = small.load()
+    labels = [[-1] * sw for _ in range(sh)]
+    areas = []
+    for y in range(sh):
+        for x in range(sw):
+            if ps[x, y] and labels[y][x] < 0:
+                labels[y][x] = len(areas)
+                queue, n = deque([(x, y)]), 0
+                while queue:
+                    cx, cy = queue.popleft()
+                    n += 1
+                    for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+                        if 0 <= nx < sw and 0 <= ny < sh and ps[nx, ny] and labels[ny][nx] < 0:
+                            labels[ny][nx] = len(areas)
+                            queue.append((nx, ny))
+                areas.append(n)
+    return areas, labels
+
+
+def _chosen_parts(mask, touching, deep=None, thick=None, min_frac=0.0, step=8):
+    """The parts of `mask` (L, 0/255) that touch `touching`, cover at least `min_frac` of the picture, hold some of `deep`
+    when it is given and none of `thick` when that is.  (A white tuft inside the figure touches no backdrop; a crevice's
+    white lies within an outline's width of the figure on both sides and holds nothing deep; a figure's own light hair is
+    thick, a stripe in the redraw's backdrop is not.)"""
+    areas, labels = _parts(mask, step)
+    sw, sh = len(labels[0]), len(labels)
+    touch = touching.resize((sw, sh), Image.BOX).load()
+    inner = deep.resize((sw, sh), Image.BOX).load() if deep else None
+    wide = thick.resize((sw, sh), Image.BOX).load() if thick else None
+    reached = {labels[y][x] for y in range(sh) for x in range(sw) if labels[y][x] >= 0 and touch[x, y]}
+    holding = {labels[y][x] for y in range(sh) for x in range(sw) if labels[y][x] >= 0 and (inner is None or inner[x, y])}
+    thickset = {labels[y][x] for y in range(sh) for x in range(sw) if labels[y][x] >= 0 and wide is not None and wide[x, y]}
+    keep = Image.new("L", (sw, sh), 0)
+    pk = keep.load()
+    for y in range(sh):
+        for x in range(sw):
+            part = labels[y][x]
+            if part in reached and part in holding and part not in thickset and areas[part] >= min_frac * sw * sh:
+                pk[x, y] = 255
+    # the parts were chosen on cells; the edge stays the mask's own (a cell wider, so no sub-cell sliver is lost)
+    return ImageChops.darker(mask, keep.filter(ImageFilter.MaxFilter(3)).resize(mask.size, Image.NEAREST))
+
+
+def _edge(hd, small_alpha, flooded, palette, rules):
+    """The cut-out's alpha at the picture's own size.  The flood only decides which parts are backdrop, at WORK pixels
+    and through square filters; this puts its edge where the picture has it: the sticker's outline is the figure's
+    outer edge, so the backdrop is every non-light pixel that touches the flood within a few pixels, and every light
+    pixel the flood took stays the figure's (an outline it had bitten into).  Light ground far from anything the
+    figure is made of is backdrop too: farther than an outline is wide from the original's alpha and from every
+    non-light pixel of the figure (the redraw's backdrop, white round a lettering that the original only outlined)."""
+    w, h = hd.size
+    rgb = hd.convert("RGB")
+    red, green, blue = rgb.split()
+    dark = ImageChops.darker(ImageChops.darker(red, green), blue).point(
+        lambda v: 255 if v < rules["emote_edge_min_level"] else 0)
+    light = ImageChops.invert(dark)
+    margin = _margin(rgb, rules)
+    frame = ImageChops.lighter(margin, ImageChops.darker(light, _near(margin, rules["emote_frame_rim_px"])))
+    backdrop = ImageChops.lighter(flooded.resize((w, h), Image.BILINEAR).point(lambda v: 255 if v >= 128 else 0), frame)
+    # backdrop colours pinned between the outline and the frame, where the flood's wall left no room to go
+    small = rgb.resize((WORK, WORK), Image.LANCZOS)
+    ps = small.load()
+    coloured = Image.new("L", (WORK, WORK), 0)
+    pc = coloured.load()
+    for y in range(WORK):
+        for x in range(WORK):
+            if _colour_key(ps[x, y]) in palette:
+                pc[x, y] = 255
+    coloured = coloured.resize((w, h), Image.BILINEAR).point(lambda v: 255 if v >= 128 else 0)
+    reach = round(w * rules["emote_edge_reach_frac"])
+    free = ImageChops.darker(dark, _near(backdrop, reach))
+    found = ImageChops.darker(ImageChops.lighter(backdrop, ImageChops.darker(coloured, _near(frame, reach))), free)
+    for _ in range(reach):
+        found = ImageChops.darker(found.filter(ImageFilter.MaxFilter(3)), free)
+    figure_ink = ImageChops.subtract(dark, found)
+    held = ImageChops.lighter(figure_ink, small_alpha.resize((w, h), Image.LANCZOS).point(lambda v: 255 if v > 128 else 0))
+    width = w * rules["emote_outline_width_frac"]
+    white = ImageChops.darker(red, ImageChops.darker(green, blue)).point(
+        lambda v: 255 if v >= rules["emote_outline_min_level"] else 0)
+    spread = ImageChops.subtract(ImageChops.lighter(red, ImageChops.lighter(green, blue)),
+                                 ImageChops.darker(red, ImageChops.darker(green, blue))).point(
+        lambda v: 255 if v <= rules["emote_ground_neutral_max"] else 0)
+    plain = ImageChops.darker(light, spread)                    # light and without colour: white, grey; not cream or pale blue
+    touch = rules["emote_ground_touch_px"]
+
+    def beyond(kind, factor=1):                                 # `kind` farther than `factor` outline widths from the figure
+        return ImageChops.subtract(ImageChops.subtract(kind, _near(held, width * factor)), frame)
+    against = _near(ImageChops.lighter(found, frame), touch)
+    # white: a big patch against the backdrop; light grey and white: a stripe (thinner than `emote_ground_thin_frac` of
+    # the picture's width) against it that reaches farther than two outline widths from the figure
+    stripe = beyond(plain)
+    solid = ImageChops.invert(_near(ImageChops.invert(stripe), w * rules["emote_ground_thin_frac"]))
+    ground = ImageChops.lighter(
+        _chosen_parts(beyond(white), against, min_frac=rules["emote_ground_min_frac"]),
+        _chosen_parts(stripe, against, beyond(plain, rules["emote_ground_deep_factor"]), solid))
+    return ImageChops.invert(ImageChops.lighter(ImageChops.lighter(found, ground), frame))
+
+
 def backdrop_alpha(hd, small_alpha, rules):
     """The HD picture's alpha (L, hd's size): everything the backdrop flood does not reach.  Returns (alpha, facts);
-    alpha is None when the picture has no backdrop to read or every flood ate into the figure."""
+    alpha is None when the picture has no backdrop to read or every flood ate into the figure.
+
+    The sticker's own outline is light (white).  Where the backdrop is not light, the outline is a wall: the flood runs
+    from the backdrop's main colours through every other colour (a gradient, a patch of another shade) and stops at the
+    outline, so no backdrop colour has to be listed.  A wall leaks when the outline is broken (a spill, a part drawn over
+    it) and then eats the figure, so the same tries are made once more keeping to the backdrop's main colours, which is also
+    all there is to go by where the backdrop itself is light."""
     w, h = hd.size
     rgb = hd.convert("RGB").resize((WORK, WORK), Image.LANCZOS)
     inside = small_alpha.resize((WORK, WORK), Image.LANCZOS).point(lambda v: 255 if v > 128 else 0)
     grow = 2 * round(WORK * rules["emote_seed_margin_frac"]) + 1
     outside = inside.filter(ImageFilter.MaxFilter(grow)).point(lambda v: 255 - v)       # surely not the figure
-    px, po = rgb.load(), outside.load()
-    counts = {}
-    for y in range(WORK):
-        for x in range(WORK):
-            if po[x, y]:
-                key = _colour_key(px[x, y])
-                counts[key] = counts.get(key, 0) + 1
+    red, green, blue = rgb.split()
+    light = ImageChops.darker(ImageChops.darker(red, green), blue).point(
+        lambda v: 255 if v >= rules["emote_outline_min_level"] else 0)
+    margin = _margin(rgb, rules)
+    px, po, pi, pm, pl = rgb.load(), outside.load(), inside.load(), margin.load(), light.load()
+    counts = Counter(_colour_key(px[x, y]) for y in range(WORK) for x in range(WORK) if po[x, y])
     total = sum(counts.values())
     if total < WORK * WORK * rules["emote_backdrop_min_frac"]:
         return None, {"backdrop": "too little of the picture is outside the original"}
+    # the backdrop is itself white (nothing tells it from the outline) when most of what is left outside the margin is
+    ground = [(x, y) for y in range(WORK) for x in range(WORK) if po[x, y] and not pm[x, y]]
+    light_ground = sum(pl[c] > 0 for c in ground) * 2 > len(ground)
+    seal = rules["emote_outline_seal_px"]
+    # the outline, closed where it is broken a few pixels wide, and the margin
+    wall = ImageChops.lighter(light.filter(ImageFilter.MaxFilter(2 * seal + 1)), margin).load()
     was = 1 - inside.histogram()[0] / (WORK * WORK)
     tried = []
     # the most thorough reading of "backdrop colour" first; one that eats into the figure (a redraw whose figure spills
     # past the original puts figure colours outside it) is dropped for the next, stricter one
-    for share, spread in rules["emote_backdrop_tries"]:
-        main = [key for key, n in counts.items() if n >= total * share]
-        near = range(-spread, spread + 1)
-        keep = {(r + dr, g + dg, b + db) for r, g, b in main for dr in near for dg in near for db in near}
-        flooded = Image.new("L", (WORK, WORK), 0)
-        pf = flooded.load()
-        queue = deque((x, y) for y in range(WORK) for x in range(WORK) if po[x, y] and _colour_key(px[x, y]) in keep)
-        while queue:
-            x, y = queue.popleft()
-            if pf[x, y] or _colour_key(px[x, y]) not in keep:
-                continue
-            pf[x, y] = 255
-            if x > 0:
-                queue.append((x - 1, y))
-            if x < WORK - 1:
-                queue.append((x + 1, y))
-            if y > 0:
-                queue.append((x, y - 1))
-            if y < WORK - 1:
-                queue.append((x, y + 1))
-        alpha = flooded.point(lambda v: 255 - v).filter(ImageFilter.MinFilter(3))
-        kept = 1 - alpha.histogram()[0] / (WORK * WORK)
-        tried.append({"share": share, "spread": spread, "figure_frac": round(kept, 3)})
-        edge = alpha.load()                 # still a rectangle: the backdrop was not this colour, nothing was removed
-        boxed = all(sum(edge[x, y] > 0 for x, y in line) >= WORK * rules["emote_boxed_side_frac"] for line in (
-            [(0, y) for y in range(WORK)], [(WORK - 1, y) for y in range(WORK)], [(x, 0) for x in range(WORK)]))
-        tried[-1]["boxed"] = boxed
-        if kept >= was * rules["emote_keep_min_ratio"] and not boxed:
-            alpha = alpha.resize((w, h), Image.LANCZOS).filter(ImageFilter.GaussianBlur(1.2)).point(
-                lambda v: 0 if v < 70 else 255 if v > 190 else v)
-            return alpha, {"original_frac": round(was, 3), "tried": tried}
+    for walled in (False,) if light_ground else (True, False):
+        for share, spread in rules["emote_backdrop_tries"]:
+            main = [key for key, n in counts.items() if n >= total * share]
+            near = range(-spread, spread + 1)
+            keep = {(r + dr, g + dg, b + db) for r, g, b in main for dr in near for dg in near for db in near}
+
+            def free(x, y):            # where the flood may go: anything but the wall; or only the backdrop's colours
+                return not wall[x, y] if walled else _colour_key(px[x, y]) in keep
+
+            flooded, palette = _flood(px, po, pi, free, keep, light, rules, walled)
+            alpha = ImageChops.subtract(flooded.point(lambda v: 255 - v).filter(ImageFilter.MinFilter(3)), margin)
+            edge = alpha.load()             # still a rectangle, or nothing painted: the backdrop was not this colour
+            boxed = flooded.getbbox() is None or all(
+                sum(edge[x, y] > 0 for x, y in line) >= WORK * rules["emote_boxed_side_frac"] for line in (
+                    [(0, y) for y in range(WORK)], [(WORK - 1, y) for y in range(WORK)], [(x, 0) for x in range(WORK)]))
+            kept = 1 - alpha.histogram()[0] / (WORK * WORK)
+            tried.append({"walled": walled, "share": share, "spread": spread, "figure_frac": round(kept, 3), "boxed": boxed})
+            if kept >= was * rules["emote_keep_min_ratio"] and not boxed:
+                alpha = (alpha.resize((w, h), Image.LANCZOS) if light_ground else _edge(hd, small_alpha, flooded, palette, rules))
+                alpha = alpha.filter(ImageFilter.GaussianBlur(1.2)).point(lambda v: 0 if v < 70 else 255 if v > 190 else v)
+                return alpha, {"original_frac": round(was, 3), "tried": tried}
     return None, {"original_frac": round(was, 3), "tried": tried, "backdrop": "every flood ate into the figure or removed nothing"}
 
 
@@ -117,9 +314,9 @@ def faded(alpha, sides, rules):
 
 def read(hd_path, mask_path, out_dir, rules):
     """The emote's alpha at the HD picture's own edge, before any fade, as a file, with what was found: (path, facts).
-    Worked out once per (pictures, numbers); facts["cut_sides"] are the sides where the figure runs into the frame."""
+    Worked out once per (pictures, numbers, this code); facts["cut_sides"] are the sides where the figure runs into the frame."""
     numbers = {k: rules[k] for k in sorted(rules) if k.startswith("emote_")}
-    key = hashlib.sha256(json.dumps([_sha(hd_path), _sha(mask_path), numbers], sort_keys=True).encode()).hexdigest()[:16]
+    key = hashlib.sha256(json.dumps([_sha(hd_path), _sha(mask_path), numbers, _sha(__file__)], sort_keys=True).encode()).hexdigest()[:16]
     out = os.path.join(out_dir, f"emote-alpha-{key}.png")
     if os.path.exists(out) and os.path.exists(out + ".json"):
         with open(out + ".json", encoding="utf-8") as fh:

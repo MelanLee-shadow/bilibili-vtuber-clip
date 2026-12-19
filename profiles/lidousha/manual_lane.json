@@ -18,7 +18,7 @@
     "score": "/opt/bilive/speaker-env/v8/score_oci3.py"
   },
   "replay_rescue": {
-    "_doc": "Automatic rescue of an open recording gap (src/autoslice/manual_lane/replay_rescue*.py, docs/pipeline/10-source-recording.md): first from another recorder's continuous copy, else from the room's official replay. The numbers are lane_rules.json `replay_rescue`; only the host's own facts are here. `enabled` is the switch: off, the round says so in the gap event instead of running. `copies`: other recorders' copies, each `{name, root, rsync_from?, events?}` where root holds <room>/<date>/<stem>.flv|.xml, rsync_from (HOST:DIR holding <room>/) is fetched read-only into root first, and events is that recorder's own webhook journal. `downloader.argv` is the command with {bvid} {out_dir} {cookie_file} replaced (it must leave the replay as one media file in {out_dir}); cookie_file is only named to it and never opened by the code. `series`: the room's 「直播回放」 series, space mid, kind season|series, and its id (0 = not filled in; the streamer's space and series ids are public and live in this file, MANUAL_LANE_REPLAY_RESCUE_SERIES_MID / _ID override them). Every key here can also be set by MANUAL_LANE_REPLAY_RESCUE_<KEY> (ENABLED, COOKIE_FILE, SERIES_MID, SERIES_KIND, SERIES_ID).",
+    "_doc": "Automatic rescue of an open recording gap (src/autoslice/manual_lane/replay_rescue*.py, docs/pipeline/10-source-recording.md): first from another recorder's continuous copy, else from the room's official replay. The numbers are lane_rules.json `replay_rescue`; only the host's own facts are here. `enabled` is the switch: off, the round says so in the gap event instead of running. `copies`: other recorders' copies, each `{name, root, rsync_from?, events?}` where root holds <room>/<date>/<stem>.flv|.xml, rsync_from (HOST:DIR holding <room>/) is fetched read-only into root first (that day is temporary: removed when the attempt ends), and events is that recorder's own webhook journal. `downloader.argv` is the command with {bvid} {out_dir} {cookie_file} replaced (it must leave the replay as one media file in {out_dir}; a yt-dlp command names --http-chunk-size, so that every request says which bytes it wants: one of the download nodes, upos-sz-mirrorcosov, answers HTTP 567 to a request without a Range, measured 2026-12-19); cookie_file is only named to it and never opened by the code. `series`: the room's 「直播回放」 series, space mid, kind season|series, and its id (0 = not filled in; the streamer's space and series ids are public and live in this file, MANUAL_LANE_REPLAY_RESCUE_SERIES_MID / _ID override them). Every key here can also be set by MANUAL_LANE_REPLAY_RESCUE_<KEY> (ENABLED, COOKIE_FILE, SERIES_MID, SERIES_KIND, SERIES_ID).",
     "enabled": true,
     "copies": [
       {
@@ -32,6 +32,8 @@
         "/opt/bilive/bin/yt-dlp",
         "--no-playlist",
         "--no-part",
+        "--http-chunk-size",
+        "10M",
         "--cookies",
         "{cookie_file}",
         "-o",

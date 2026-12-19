@@ -18,6 +18,7 @@ from .adapters import Remote
 from .discover_media import BEIJING, DiscoverError, _as_root, _need_ok, broadcast_date, started_at, stream_starts
 from .lane_rules import rules
 from .layout import TOPOLOGY_FILE, layout
+from .replay_job import open_stretches
 
 EDGES_UNCHECKED = "开下播时间读不到，开头和尾段没查"
 CONTINUITY_UNCHECKED = "录播姬的关文件事件读不到，没判断录像是否片段化"
@@ -299,16 +300,10 @@ def audio_evidence(rows: Sequence[Recording], writes: Mapping[str, float],
     return sorted(evidence, key=lambda r: (r.start, r.name))
 
 
-def _covers(recordings: Sequence[AudioEvidence], start: float, end: float) -> bool:
-    """The union of measured audio really reaches the end of the previously reported interval."""
-    for rec in recordings:
-        if rec.start > start:
-            break
-        if rec.end is not None and rec.end > start:
-            start = rec.end
-            if round(start, 3) >= round(end, 3):
-                return True
-    return False
+def _open_stretches(recordings: Sequence[AudioEvidence], start: float, end: float, minimum: float) -> list[tuple[float, float]]:
+    """What the measured audio leaves of the interval uncovered, per stretch of at least `minimum` seconds (`replay_job.open_stretches`);
+    a recording whose audio length is unknown covers nothing."""
+    return open_stretches((start, end), [(r.start, r.end) for r in recordings if r.end is not None], minimum)
 
 
 def find_gaps(recordings: Sequence[AudioEvidence], windows: Sequence[StreamWindow], minimum: float) -> list[Gap]:
@@ -316,7 +311,7 @@ def find_gaps(recordings: Sequence[AudioEvidence], windows: Sequence[StreamWindo
     gaps: list[Gap] = []
 
     def record(start: float, end: float, files: Sequence[AudioEvidence]) -> None:
-        if end - start >= minimum and not _covers(recordings, start, end):
+        if _open_stretches(recordings, start, end, minimum):
             gaps.append({"start": _beijing(start), "end": _beijing(end), "seconds": round(end - start, 3),
                          "files": sorted({r.path for r in files}), "status": "OPEN", "waived_reason": None})
 
@@ -382,18 +377,18 @@ def assess(day_dir: Path, recordings: Sequence[AudioEvidence], windows: Sequence
     # drew there before, or before a reviewed continuous opening narrowed it, was not the missing stretch.
     for bounds in [b for b, old in gaps.items() if fragmented.keys() & set(old["files"]) and old.get("status") != "FILLED"
                    and not old.get("waived_reason") and (waivers is None or b not in waivers)
-                   and not _covers(recordings, *map(_timestamp, b))]:
+                   and _open_stretches(recordings, *map(_timestamp, b), minimum)]:
         del gaps[bounds]
     for gap in find_gaps(recordings, windows, minimum):
         start, end = gap["start"], gap["end"]
-        # A partial fill leaves the original interval open until it is fully covered.
+        # A partial fill leaves the original interval open until what is uncovered of it is shorter than the minimum.
         if not any(lo <= start and end <= hi and old.get("status") != "FILLED"
                    for (lo, hi), old in gaps.items()):
             gaps[start, end] = gap
     for bounds, gap in gaps.items():
         reason = waivers.get(bounds) if waivers is not None else gap.get("waived_reason")
         gap["waived_reason"] = reason
-        if gap.get("status") == "FILLED" or _covers(recordings, *map(_timestamp, bounds)):
+        if gap.get("status") == "FILLED" or not _open_stretches(recordings, *map(_timestamp, bounds), minimum):
             gap["status"] = "FILLED"
             # what filled it, when the lane itself made part of it (a rescued recording carries its provenance): a reader of the ledger can
             # tell a gap the recorder's own files closed from one the rescue closed

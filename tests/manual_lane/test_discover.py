@@ -756,3 +756,121 @@ def test_realign_leaves_a_clip_alone_whose_boundary_step_has_passed_or_whose_ent
     with pytest.raises(StateError, match="CUE_WINDOW_MISMATCH"):
         clip_init.realign_clip_cues(state)
     assert (state.data["clip"]["start_cue"], state.data["clip"]["end_cue"]) == (21, 105)
+
+
+
+# ----- the same recording read from another place is the same recording (12-09: four recordings re-read from 115 after their local copies went) -----
+
+NO_SPEECH_STEM = "22966160_20261109-23-59-05"          # recognised every round: nobody speaks in it, so nothing of it is kept
+SPOKEN = [s for s in SEGMENTS if not s.endswith(("21-00-51", "23-59-05"))]
+THERE = "/115/room/2026-11-09"
+
+
+class MovedHost(Host):
+    """`Host` whose recordings can be listed from another directory, with another modification time, other sizes and without their XML,
+    and which notes every script it is asked to run."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.place, self.xml_listed, self.names, self.sizes = ARCHIVE, True, [], {}
+
+    def __call__(self, name, body, remote):
+        self.names.append(name)
+        if not name.startswith("disc-inv-"):
+            return super().__call__(name, body, remote)
+        rows = "".join(f"F\t{self.place}/{seg}.flv\t{self.sizes.get(seg, size)}\t{self.written}\n"
+                       + (f"F\t{self.place}/{seg}.xml\t7\t{self.written}\n" if self.xml_listed else "") for seg, size in SEGMENTS.items())
+        return RemoteResult(0, f"NOW {self.now}\nDIR\t{DATE}\n{rows}", "")
+
+
+def _again(tmp_path, host):
+    """A named round on `host`: what it asked the host to prepare (audio, recognition, XML) and how often the selection ran."""
+    first, selections = len(host.names), []
+
+    def counting(cues, **kw):
+        selections.append(cues)
+        return selector(cues, **kw)
+    adapters = Adapters(remote=FakeRemote(on_script=host), cpa=None, danmaku=FakeDanmaku())
+    dv.discover(task=tmp_path / "task", adapters=adapters, selector=counting, dates=[DATE])
+    asked = [n for n in host.names[first:] if n.startswith(("disc-audio-", "disc-asr-", "disc-xml-")) and not n.endswith(NO_SPEECH_STEM)]
+    return asked, len(selections)
+
+
+def _kept(tmp_path, stem, name):
+    return json.loads((tmp_path / "task" / "discover" / DATE / stem / name).read_text())
+
+
+def test_one_definition_of_the_same_recording():
+    def seg(path, size=700, mtime="5.0"):
+        return dm.Segment(date=DATE, path=path, size=size, mtime=mtime, xml_size=None, xml_mtime=None, stub=False)
+    seen = {"path": f"{ARCHIVE}/a_20261109-21-00-52.flv", "size": 700, "mtime": "5.0"}
+    assert seg(seen["path"]).same_as(seen)
+    assert seg("/115/a_20261109-21-00-52.flv", mtime="9.0").same_as(seen)           # another place: its modification time is not this file's
+    assert not seg(seen["path"], mtime="9.0").same_as(seen)                          # the same place, written again
+    assert not seg(seen["path"], size=701).same_as(seen) and not seg("/115/a_20261109-21-00-53.flv").same_as(seen)
+
+
+@pytest.mark.parametrize("back", [False, True], ids=["archive-then-115", "and-back-again"])
+def test_a_recording_read_from_another_place_is_neither_heard_nor_selected_again(tmp_path, back):
+    host = MovedHost()
+    run(tmp_path, host, dates=[DATE])
+    before = {s: (_kept(tmp_path, s, "prepared.json"), _kept(tmp_path, s, "recall.json")) for s in SPOKEN}
+    ledger = dv.load_ledger(tmp_path / "task")["days"][DATE]
+    for place, written in [(THERE, 1_000_000_500.0), *([(ARCHIVE, 1_000_000_900.0)] if back else [])]:
+        host.place, host.written = place, written
+        assert _again(tmp_path, host) == ([], 0)                                      # nothing copied, heard or asked of a model
+        for stem, (prepared, recall) in before.items():
+            now, kept = _kept(tmp_path, stem, "prepared.json"), _kept(tmp_path, stem, "recall.json")
+            assert (now["path"], now["mtime"]) == (f"{place}/{stem}.flv", str(written))      # what is read from the audio later is where it is now
+            assert now["source_fp"] == prepared["source_fp"] == dm._fingerprint(f"{ARCHIVE}/{stem}.flv", prepared["size"], "1000000000.0")
+            assert now["srt_sha256"] == prepared["srt_sha256"] and now["xml"] == prepared["xml"]
+            assert kept["inputs"] == recall["inputs"] and kept["source"]["path"] == f"{place}/{stem}.flv"
+            assert {e["source"]["path"] for e in kept["input_pool"]} == {kept["source"]["path"]}       # the candidates point where it is now
+            assert [e["candidate_id"] for e in kept["input_pool"]] == [e["candidate_id"] for e in recall["input_pool"]]
+        day = dv.load_ledger(tmp_path / "task")["days"][DATE]
+        assert [s["source_fp"] for s in day["segments"] if s["name"] in SPOKEN] == [s["source_fp"] for s in ledger["segments"] if s["name"] in SPOKEN]
+        assert [s["path"] for s in day["segments"] if s["name"] in SPOKEN] == [f"{place}/{s}.flv" for s in SPOKEN]
+
+
+def test_a_recording_written_again_in_its_place_is_made_again(tmp_path):
+    host = MovedHost()
+    run(tmp_path, host, dates=[DATE])
+    stem = "22966160_20261109-21-30-00"
+    host.sizes = {stem: 600_000_001}                       # the same name and place, other bytes
+    assert _again(tmp_path, host) == ([f"disc-audio-{stem}", f"disc-asr-{stem}"], 1)
+    host.written = 1_000_000_500.0                         # all written again: the place is the same, the modification time is not
+    asked, selections = _again(tmp_path, host)
+    assert {n.split("-", 2)[2] for n in asked} == set(SPOKEN) and selections == 2
+
+
+def test_a_place_without_the_xml_does_not_take_the_danmaku_away_but_a_recording_that_never_had_one_has_none(tmp_path):
+    host = MovedHost()
+    run(tmp_path, host, dates=[DATE])
+    xml = tmp_path / "task" / "discover" / DATE / SPOKEN[1] / "source.xml"
+    fetched = xml.read_bytes()
+    host.place, host.written, host.xml_listed = THERE, 1_000_000_500.0, False        # 115 does not list the XML (yet)
+    for _ in range(2):                                     # nor the next time: it is still not lost
+        assert _again(tmp_path, host) == ([], 0) and xml.read_bytes() == fetched
+        assert _kept(tmp_path, SPOKEN[1], "prepared.json")["xml"]["exists"] is True
+    host.xml_listed = True                                 # listed at the new place after all: read from there, the same bytes, so nothing is selected again
+    asked, selections = _again(tmp_path, host)
+    assert sorted(asked) == sorted(f"disc-xml-{s}" for s in SPOKEN) and selections == 0 and xml.read_bytes() == fetched
+    never = MovedHost()
+    never.xml_listed = False
+    run(tmp_path / "never", never, dates=[DATE])
+    assert not list((tmp_path / "never" / "task" / "discover" / DATE).glob("*/source.xml"))
+    assert all(_kept(tmp_path / "never", s, "prepared.json")["xml"]["exists"] is False for s in SPOKEN)
+
+
+def test_records_written_before_this_change_are_taken_as_they_are(tmp_path):
+    """prepared.json and recall.json keep their shape and the fingerprint keeps its definition (path, size, modification time of the place it was
+    first read from): a record the earlier code made is what is read here, and it is reused from another place with its fingerprint kept."""
+    host = MovedHost()
+    run(tmp_path, host, dates=[DATE])
+    for stem in SPOKEN:
+        doc = _kept(tmp_path, stem, "prepared.json")
+        assert set(doc) == {"schema", "date", "segment", "path", "size", "mtime", "source_fp", "directory", "remote_dir", "xml", "xml_fp", "srt_sha256"}
+        assert doc["source_fp"] == dm._fingerprint(doc["path"], doc["size"], doc["mtime"])
+        assert doc["xml_fp"] == dm._fingerprint(doc["path"].replace(".flv", ".xml"), 7, doc["mtime"])
+    host.place, host.written = THERE, 1_000_000_500.0
+    assert _again(tmp_path, host) == ([], 0)

@@ -837,8 +837,7 @@ def _prepare_disposition_identity_validation(
     released = released or {}
     if released and isinstance(identity_rebinds, list) and identity_rebinds:
         raise AdapterError("source disposition released successor cannot carry FUSE rebinds")
-    # A successor the mover released (local copy gone after 115 and 123 were
-    # verified) is compared through its pre-deletion stat in the receipt.
+    # A successor the mover released (local copy gone once 115 held it) is compared through its pre-deletion stat in the receipt.
     current = {
         role: (
             {key: released[role][key] for key in _FILE_FINGERPRINT_KEYS}
@@ -4673,7 +4672,7 @@ def validate_connection_stub_disposition(
     }
     released: dict[str, dict[str, Any]] = {}
     if archive is not None:
-        # The mover's receipt for a successor evicted after 115 and 123 verified.
+        # The mover's receipt for a successor evicted once 115 held it.
         try:
             try:
                 from ops.recording import recording_archive as archive_identity

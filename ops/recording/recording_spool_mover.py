@@ -16,7 +16,7 @@ from pathlib import Path
 import subprocess
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 
 try:
     from ops.recording import provider_refusal, recording_archive as identity, recording_rescued_archive as rescued
@@ -276,12 +276,14 @@ class Mover:
         return keep(identity.fingerprint(source)) == keep(recorded)
 
     def copy_file(self, name: str, item: dict[str, Any], place: dict[str, Any] | None = None,
-                  root: Path | None = None) -> None:
+                  root: Path | None = None, adopt: Callable[[Path, dict[str, Any], dict[str, Any]], None] | None = None) -> None:
         """Copy to the 115 archive (place=item) or to the 123 backup placement.
 
         Content identity (size, SHA, local preimage) always comes from item;
         creation receipts are per placement.  The source is hashed while it is read: a copy made
         from the 115 original (after the host handed the local file over) is held to the sealed SHA too.
+        An object already at the target without this mover's creation receipt is refused, unless the caller passes `adopt`
+        (recording_rescued_archive does): that raises, or marks the placement copied; nothing is written here.
         """
         place = item if place is None else place
         root = self.archive_root if root is None else root
@@ -297,7 +299,11 @@ class Mover:
         exists = target.exists()
         if exists:
             if not place.get("destination_created"):
-                raise identity.ArchiveError("destination exists without this mover's creation receipt")
+                if adopt is None:
+                    raise identity.ArchiveError("destination exists without this mover's creation receipt")
+                adopt(target, item, place)
+                self.save()
+                return
             length = target.stat().st_size
             if length > item["size"]:
                 raise identity.ArchiveError("destination larger than sealed source")
@@ -460,10 +466,10 @@ class Mover:
             return "SPOOL_DISK_LOW"
         return None
 
-    def may_leave(self, name: str, item: dict[str, Any], whole: bool) -> bool:
-        """115 holds the segment; does 123 still hold this file back?  A disposition successor is released whole."""
+    def may_leave(self, name: str, item: dict[str, Any]) -> bool:
+        """115 holds the segment; does 123 still hold this file back?  A stub's successor too."""
         return (self.backup_root is None or self.backup_proven(name, item)
-                or (not whole and self.backup_wait_waived(name, item) is not None))
+                or self.backup_wait_waived(name, item) is not None)
 
     def log_backup_deferred(self, place: dict[str, Any]) -> None:
         """One log line per placement and window: the 123 copy waits for the provider's refusal window."""
@@ -532,9 +538,11 @@ class Mover:
                     and place.get("copy_started_at_epoch", 0) <= record["refused_at_epoch"])
 
     def pending_backup(self) -> list[tuple[str, dict[str, Any]]]:
-        return [(name, item) for row in self.archive["segments"].values() if row.get("phase") == "verified"
-                for name, item in (row.get("files") or {}).items()
-                if item.get("deleted") and isinstance(item.get("backup_123"), dict)]
+        """Files marked `backup_123` whose 123 copy is made here: a sealed file once it is gone from the spool (until then `tick` does it), a
+        rescued one while the lane still has it too (its release is the receipt, not a removal): from the lane's copy, then from 115."""
+        return [(name, item) for row in (*self.archive["segments"].values(), *self.archive.get("rescued", {}).values())
+                if row.get("phase") == "verified" for name, item in (row.get("files") or {}).items()
+                if (item.get("deleted") or row.get("source") == "rescued") and isinstance(item.get("backup_123"), dict)]
 
     def backfill_123(self, state: dict[str, Any], clock: float) -> None:
         """Make the 123 copy of files the host already handed over, from their verified 115 original.
@@ -630,8 +638,8 @@ class Mover:
 
         A segment that has not been copied and is failing (its row carries an error) does not hold
         123 back, so one broken segment cannot keep every other one on the local disk."""
-        for relative in state.get("finalized", {}):
-            row = self.archive["segments"].get(relative) or {}
+        for row in [self.archive["segments"].get(relative) or {} for relative in state.get("finalized", {})] + list(
+                self.archive.get("rescued", {}).values()):      # a rescued recording's 115 upload shares the uplink too
             if row.get("phase") == "verified":
                 continue
             if any(item.get("copy_complete") for item in (row.get("files") or {}).values()) or not row.get("error"):
@@ -825,8 +833,8 @@ class Mover:
         host) unless backup_wait_waived: then the file is marked `backup_123` and made from the 115
         original later (backfill_123).  A file does
         not wait for the segment's other files, so a remux is not kept beside its source while the
-        source is still uploading.  A segment bound to a connection stub is released whole, after 123
-        proves it too: its receipt names both objects of both files.
+        source is still uploading.  A segment bound to a connection stub is released whole on the same
+        judgment; its receipt names 115, and 123 where it holds the file.
         """
         names = list(row["files"]) if names is None else names
         if not set(names) <= set(row["files"]):
@@ -841,8 +849,8 @@ class Mover:
             raise identity.ArchiveError("the clip lane has not taken this day yet; the local copy stays")
         stubs = None
         if relative in identity.disposition_references(current):
-            # A connection stub's successor is released once 115 and 123 are
-            # both verified; any other bound evidence keeps its local bytes.
+            # A connection stub's successor is released whole once every file
+            # may leave; any other bound evidence keeps its local bytes.
             stubs = (identity.stub_successor_rows(current, relative)
                      if self.backup_root is not None else None)
             if stubs is None:
@@ -852,12 +860,7 @@ class Mover:
         if stubs is not None and any(not item.get("deleted") and name not in names
                                      for name, item in row["files"].items()):
             raise identity.ArchiveError("a disposition successor is released whole; eviction deferred")
-        if stubs is not None and self.backup_root is not None and not all(
-                row["files"][name].get("deleted") or self.backup_proven(name, row["files"][name])
-                for name in names):
-            raise identity.ArchiveError("123 backup not verified; eviction deferred")
-        if stubs is None and any(not row["files"][name].get("deleted") and not self.may_leave(name, row["files"][name], False)
-                                 for name in names):
+        if any(not row["files"][name].get("deleted") and not self.may_leave(name, row["files"][name]) for name in names):
             raise identity.ArchiveError("123 copy not verified and not waived; eviction deferred")
         wanted = self.lane_wants(relative, row)
         paths = [self.spool / name for name in names if not row["files"][name].get("deleted")]
@@ -870,7 +873,8 @@ class Mover:
             if release is None:
                 # Persisted before any unlink, so validators always see either
                 # the exact local file or this receipt.
-                release = identity.successor_release(row, relative, stubs, self.spool)
+                backed_up = {name for name, item in row["files"].items() if self.backup_proven(name, item)}
+                release = identity.successor_release(row, relative, stubs, self.spool, backed_up)
                 row["disposition_release"] = release
                 row.pop("retained_reason", None)
                 append_event(self.events, {"event": "DISPOSITION_SUCCESSOR_RELEASED",
@@ -895,8 +899,7 @@ class Mover:
                 # Persist the authorization BEFORE unlink, then record the
                 # observed result and df. A crash can resume the exact subset.
                 item["delete_authorized"] = True
-                if stubs is None:
-                    self.mark_backup_pending(name, item)     # what 123 still owes, on the row before the bytes go
+                self.mark_backup_pending(name, item)         # what 123 still owes, on the row before the bytes go
                 append_event(self.events, {"event": "DELETE_AUTHORIZED", "path": str(path),
                                            "size": item["size"], "sha256": item["sha256"],
                                            "proof": item["proof"]})
@@ -1042,10 +1045,10 @@ class Mover:
                 # 123 holds the host's copy back unless backup_wait_waived says it need not (refusal window, stall retries used
                 # up, spool disk low): then 115 and the lane decide and `backup_123` is marked.  A disposition successor goes whole.
                 whole = relative in identity.disposition_references(state)
-                ready = [name for name in live if self.may_leave(name, row["files"][name], whole)]
+                ready = [name for name in live if self.may_leave(name, row["files"][name])]
                 waits_for_123 = [name for name in live if name not in ready]
-                if held is not None and whole:
-                    raise held
+                if held is not None and whole and (waits_for_123 or identity.stub_successor_rows(state, relative) is None):
+                    raise held      # whole or not at all; bound physical evidence waits on 123 as before
                 waiting = live and identity.predecessor_awaiting_disposition(state, relative)
                 if waiting:
                     # Not an error and not retried with a re-read of the 115 copies: the adapter settles the
@@ -1069,7 +1072,7 @@ class Mover:
                         self.verify_file(row["files"][name])
                 # Files already gone stay in the pass: evict refuses a path that reappeared.
                 self.evict(relative, row, [name for name in names if name not in live] + ready)
-                if held is not None and (whole or waits_for_123):
+                if held is not None and waits_for_123:
                     raise held
                 # Only a row that was failing needs rewriting; saving every row each pass rewrote the whole ledger per segment.
                 recovered = any([row.pop(k, None) is not None for k in ("error", "next_attempt_epoch")]) or bool(row.get("failures"))
@@ -1092,7 +1095,7 @@ class Mover:
                     row["reason"] = error_code(exc)
                 self.save()
         clock = time.time() if supplied_now is None else now
-        rescued and rescued.archive(self, supplied_now)
+        rescued and rescued.archive(self, state, supplied_now)
         try:
             self.backfill_123(state, clock)
         except Exception as exc:        # never stops the next pass; each file's reason is on its own row

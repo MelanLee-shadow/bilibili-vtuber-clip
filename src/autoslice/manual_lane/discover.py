@@ -276,7 +276,7 @@ def _prepare_segment(task: Path, adapters: Adapters, segment: Segment) -> tuple[
         else:
             rec["prepare"], rec["status"] = {"status": PHASE_FAILED, **_failure(exc)}, "PREPARE_FAILED"
         return rec, None
-    rec["prepare"] = {"status": "OK", "srt_sha256": prepared["srt_sha256"], "xml_sha256": prepared["xml"]["sha256"]}
+    rec["prepare"], rec["source_fp"] = {"status": "OK", "srt_sha256": prepared["srt_sha256"], "xml_sha256": prepared["xml"]["sha256"]}, prepared["source_fp"]
     return rec, prepared
 
 
@@ -536,8 +536,9 @@ class Report:
 def discover(*, task: Path, adapters: Adapters, dates: Sequence[str] | None = None, selector: Selector | None = None,
              rescue_now: bool = False) -> Report:
     """Run discovery over `dates`, or over the days that are recorded and not yet done (see the module docstring).  `rescue_now` with `dates`:
-    the recording-gap rescue of those days is started now, by hand - the one manual trigger of what a round does by itself."""
-    report = Report()
+    the recording-gap rescue of those days is started now, by hand - the one manual trigger of what a round does by itself;
+    a day a round would not process again is not processed again (no new preparing, selecting or seating), only its gaps are looked at."""
+    report, rescue_now = Report(), rescue_now and bool(dates)         # it names the days it rescues; alone it is an ordinary round
     remote = adapters.remote
     with _one_discover_at_a_time(task):
         ledger = load_ledger(task)
@@ -580,10 +581,8 @@ def discover(*, task: Path, adapters: Adapters, dates: Sequence[str] | None = No
             before = ledger["days"].get(date, {})
             old = {s["name"]: s for s in before.get("reclaimed_segments", []) + before.get("segments", [])}
             reclaimed = bool(before.get("recordings_reclaimed"))
-            has_new = any(s.name not in old or s.size != old[s.name]["size"]
-                          or (s.path == old[s.name]["path"] and s.mtime != old[s.name]["mtime"])
-                          for s in inv.segments)
-            reseat = before.get("status") in FINISHED and (date in reseating or (bool(dates) and seats_to_refill(task, before)))
+            has_new = any(s.name not in old or not s.same_as(old[s.name]) for s in inv.segments)
+            reseat = before.get("status") in FINISHED and not rescue_now and (date in reseating or (bool(dates) and seats_to_refill(task, before)))
             unchanged = ((reclaimed and not has_new) or (before.get("status") in FINISHED and not has_new
                                                          and inv.same_recordings(before.get("segments", [])))
                          ) and not (reseat and inv.segments)
@@ -599,7 +598,7 @@ def discover(*, task: Path, adapters: Adapters, dates: Sequence[str] | None = No
             event_only_day = (not inv.segments and not before and
                               any(w.end is not None and inv.now - w.end > settle_minutes * 60
                                   for w in day_windows))
-            if (unchanged and (not dates or not inv.segments)) or (not inv.exists and date in watched and not has_new):
+            if (unchanged and (not dates or rescue_now or not inv.segments)) or (not inv.exists and date in watched and not has_new):
                 if _save_gaps(remote, day_dir, cast(discover_coverage.GapLedgerDay, before), inv, day_windows, notes, closed):
                     write_json(ledger_path(task), ledger)
                 continue  # check evidence and waivers without reopening production
@@ -675,7 +674,7 @@ def _rescue_open_gaps(task: Path, remote: Remote, ledger: dict[str, Any], window
     changed, failures = replay_rescue_state.advance_days(
         ledger["days"], day_dir=lambda date: root_of(task) / date, windows=windows, remote=remote, config=config, rules=rules_,
         room=str(layout().room_id), landing_dir=lambda date: f"{landing}/{date}" if landing else "",
-        work_dir=lambda date: f"{layout().work_root}/replay-rescue/{date}", now=now, force=force)
+        work_dir=lambda date: f"{layout().work_root}/replay-rescue/{date}", now=now, force=force, task=task)
     if changed:
         write_json(ledger_path(task), ledger)
     return failures
