@@ -281,6 +281,7 @@ def compose(run, route, make, *, reframe_small_face=True):
                        if not isinstance(exc, RouteFailed) else str(exc))
             run.fail(route, failure)
             run.failed[-1]["capacity"] = capacity
+            run.failed[-1]["cause"] = cover_capacity.frame_cause(exc)      # the machine-readable half of the text above
             if text_related:
                 run.failed[-1]["status"] = "RENDER_FAILED"
             run.layouts[route] = {"failure": failure, "tried": tried}

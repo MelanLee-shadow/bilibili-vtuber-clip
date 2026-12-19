@@ -103,7 +103,9 @@ def test_words_no_composition_holds_go_back_with_the_largest_capacity_and_are_ne
                                 "fresh_count": 2, "tiers": {}, "index": 0, "table": {}}
     monkeypatch.setattr("src.autoslice.manual_lane.step6_title.title_inputs", lambda c, n: ([], "1 字幕", ""))
     monkeypatch.setattr(cover_layout_feedback, "paid_last", lambda *a, **k: None)
-    monkeypatch.setattr(cover_layout_feedback, "_capacity_tool", lambda: type("T", (), {"describe": staticmethod(lambda c: "笑点行 6 字")}))
+    real = cover_layout_feedback._capacity_tool()
+    monkeypatch.setattr(cover_layout_feedback, "_capacity_tool", lambda: type("T", (), {
+        "describe": staticmethod(lambda c: "笑点行 6 字"), "refused_by_frame": staticmethod(real.refused_by_frame)}))
     refused = CoverRenderResult(False, reason="COVER_RENDER_FAILED_RC23", note="LAYOUT_TEXT_REFUSED: 放不下", capacity=cap)
     seen = []
     cover, lines = cover_layout_feedback.settle(ctx, refused, ["这一行太长了放不下", "笑点"], lambda l: seen.append(list(l)) or refused,

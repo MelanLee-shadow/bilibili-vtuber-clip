@@ -13,8 +13,10 @@ only when none passes) was keyed by its prompt, which the new words change: it c
   thumbnail unreadable: FRAME_VERDICTS) releases it (`release`): the run after such a stop picks afresh, so a frame on which
   nothing fits is not tried forever; a stop for a service (a model or a tool that did not answer) keeps it.  The next
   send-back or rewind keeps again.  The redo's other frames are the ones the frame step looked at.
-- The refused frames (`passed`, `refused`): the frame every pass works on is recorded (`pass_frame`); the stop that releases
-  the frame also writes it into `refused_frames`, which lives as long as `cover_retry` does (a send-back does not clear it).
+- The refused frames (`passed`, `tried`, `refuse`, `refused`): every frame a pass works on is recorded (`pass_frames`: the frame
+  step's choice, the frames the redo and the same-pass swap moved to); the stop that releases the frame writes them all into
+  `refused_frames`, and a frame every composition refused (cover_layout_feedback.settle_frames) is written the moment it is left.
+  The list lives as long as `cover_retry` does (a send-back does not clear it).
   Every way of choosing a frame then avoids it and the frames within REFUSED_NEAR_S of it: the frame step's own reuse (the
   avoid table changes, so the old reading is not used), its signature-move, near, host-face-search, far and fallback frames
   (pick_frame.py, through avoid.json), the kept frame (`frame_kept`) and the redo's alternates (`alternates`).  No frame left:
@@ -113,13 +115,32 @@ def avoid_refused(ctx: Any) -> dict[str, Any]:
 
 def passed(ctx: Any, choice: _Choice) -> _Choice:
     """The frame step's answer `choice` = (time, note, boxes): the pass works on that time, which a verdict stop then refuses."""
-    _save(ctx, "pass_frame", choice[0])
+    _save(ctx, "pass_frames", [choice[0]])
     return choice
+
+
+def tried(ctx: Any, t: float) -> None:
+    """The pass moves to the frame `t` (the redo's other frame, a same-pass swap): a verdict stop refuses it too."""
+    frames = [float(x) for x in _retry(ctx).get("pass_frames") or []]
+    if not any(_same(t, x) for x in frames):
+        _save(ctx, "pass_frames", [*frames, float(t)])
+
+
+def refuse(ctx: Any, t: float) -> None:
+    """Every composition refused the frame `t` (or the pass stopped on it): no way of choosing a frame takes it again."""
+    if not any(_same(t, r) for r in refused(ctx)):
+        _save(ctx, "refused_frames", [*refused(ctx), float(t)])
 
 
 def alternates(ctx: Any, times: list[float]) -> list[float]:
     """The frames the redo may move to: those the frame step looked at, less the refused ones."""
     return [t for t in times if not is_refused(ctx, t)]
+
+
+def looked_at(ctx: Any) -> list[float]:
+    """The frames the frame step looked at (frames.json `times`) less the refused ones: where the same-pass swap moves to."""
+    times = (_frames(ctx) or {}).get("times")
+    return alternates(ctx, [float(x) for x in times] if isinstance(times, list) else [])
 
 
 def refused_note(doc: Mapping[str, Any]) -> str:
@@ -150,8 +171,8 @@ def release(ctx: Any, reason: str) -> None:
     service failure keeps the frame for the next run."""
     if reason in FRAME_VERDICTS or reason.startswith("COVER_RENDER_FAILED_RC"):
         _save(ctx, "released", True)
-        if (t := _retry(ctx).get("pass_frame")) is not None and not any(_same(t, r) for r in refused(ctx)):
-            _save(ctx, "refused_frames", [*refused(ctx), float(t)])
+        for t in _retry(ctx).get("pass_frames") or []:
+            refuse(ctx, t)
 
 
 def remember(ctx: Any, results: Sequence[Mapping[str, Any] | None], frame: Mapping[str, Any] | None = None) -> list[str]:

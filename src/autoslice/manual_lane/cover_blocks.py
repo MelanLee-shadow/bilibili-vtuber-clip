@@ -51,7 +51,7 @@ SKILL_MODULES = ("face_zones.py", "cover_blocks.py", "glyph_twins.py")      # th
 def skill_modules(renderer: Path) -> dict[str, Path]:
     """The skill's sibling modules of `renderer` that exist: they travel with it to the media host (an older skill has none)."""
     return {name: path for name in SKILL_MODULES if (path := renderer.parent / name).is_file()}
-FIXABLE = ("BLOCKS_NO_ROOM", "BLOCKS_INVALID", "BLOCKS_NONE_QUALIFIED")      # refusals different words can answer
+FIXABLE = ("BLOCKS_NO_ROOM", "BLOCKS_INVALID", "BLOCKS_NONE_QUALIFIED")      # refusals different words can answer, unless the picture holds none (holds_punch)
 MAX_BLOCKS, MAX_ROWS, MAX_CHARS, MAX_TOTAL_ROWS = 4, 3, 12, 5    # the skill's own caps (cover_blocks.py)
 _PUNCTUATION = re.compile(r"[\s，。、；：！？…「」“”\"'·\-—~～,.!?:;]")
 
@@ -71,6 +71,13 @@ class Outcome:
     switched: list[str] = field(default_factory=list)   # characters redrawn in the second font after the glyph measure said alike
     verdict: dict[str, Any] = field(default_factory=dict)   # the post-render check's verdict of `image` (its sha256 is the picture's identity)
     process: list[str] = field(default_factory=list)
+    frame_refused: bool = False     # the refusal is the picture's: no zone of it holds a punch line, so other words are no answer
+
+
+def holds_punch(capacity: Mapping[str, Any]) -> bool:
+    """Whether any zone of the picture holds a punch line at the punchline floor (cover_blocks_run.py capacity: the skill lists only
+    stacks of at least 3 characters, `layout_min_punch_chars`).  None does: the words are not what the layout is refused for."""
+    return any(entry for zone in capacity.values() for key, entry in zone.items() if key.startswith("punch_"))
 
 
 def _iou(a: Sequence[float], b: Sequence[float]) -> float:
@@ -479,6 +486,10 @@ def try_blocks(cv: Any, winner: Mapping[str, Any], cover_lines: Sequence[str], *
             break
         out.reason = f"{result.get('code')}：{str(result.get('message'))[:240]}"
         if result.get("code") not in FIXABLE:
+            break
+        if not holds_punch(capacity["capacity"]):
+            out.frame_refused = True
+            out.reason += "；这张图的各块位置都放不下笑点，是画面的拒绝，不再回写"
             break
         out.rewrote_for = str(result.get("code"))
         shorter = ("没有一种排法能让每块都放到下限字号以上、又让笑点块是最大的一块：把超出位置容量的那块适当写短，"

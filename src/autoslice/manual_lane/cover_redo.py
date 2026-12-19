@@ -123,13 +123,14 @@ def retry_brief(brief: Mapping[str, object], rejected: str) -> dict[str, object]
 
 
 def alternate_frame(times: Sequence[float], used: Sequence[float], checked: Sequence[Mapping[str, object]],
-                    far_search: Mapping[str, object] | None = None) -> float | None:
-    """The first of the frames the frame step looked at (nearest the cover moment first) not used yet and not already judged
-    to hold an unrelated page or refused (an earlier pass stopped on it: cover_kept), or None."""
+                    far_search: Mapping[str, object] | None = None, *, near: float = 0.01) -> float | None:
+    """The first of the frames the frame step looked at (nearest the cover moment first) not used yet (`near`: not within that
+    many seconds of a used one) and not already judged to hold an unrelated page or refused (an earlier pass stopped on it:
+    cover_kept), or None.  The redo and the same-pass swap (cover_layout_feedback.settle_frames) take their frames from here."""
     bad = [float(cast(float, c["t"])) for c in checked if c.get("t") is not None
            and (c.get("verdict") in ("NOT_CLEAN", "ERROR", "REFUSED") or c.get("face_covered") is True)]
     clear = [float(cast(float, c["t"])) for c in checked if c.get("t") is not None and c.get("face_covered") is False]
-    return next((t for t in times if not any(abs(t - u) < 0.01 for u in [*used, *bad])
+    return next((t for t in times if not any(abs(t - u) < near for u in used) and not any(abs(t - b) < 0.01 for b in bad)
                  and (far_search is None or any(abs(t - u) < 0.01 for u in clear))), None)
 
 

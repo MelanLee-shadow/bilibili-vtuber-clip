@@ -14,7 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from . import cover_glyph_redraw, cover_guests, cover_redo, cover_stage
+from . import cover_glyph_redraw, cover_guests, cover_kept, cover_redo, cover_stage
 from .adapters import remote_python, root_script
 from .cover_emote_pick import pick_emote
 from .cover_pick import below_floor, candidate_record, choose_checked, rank, source_host_box
@@ -149,7 +149,6 @@ class Cover:
                         or (target and (row.get("render") or {}).get("template_id") != target)):
                     row.update(status="FAILED", failure="COVER_LAYOUT_TARGET_MISMATCH_OR_FORCED_REPEAT")
                     self.process.append(f"封面构图失败：{row['id']} 与所定构图不符或强制重复近期构图")
-        from . import cover_kept
         from .cover_layout_feedback import remember_generated_picture
         remember_generated_picture(self.ctx, self.calls)
         self.process += cover_kept.remember(self.ctx, [run.result for run in runs], self.redo_docs.get(str(job.get("frame"))))   # the paid picture's handle
@@ -253,36 +252,7 @@ class Cover:
         self.frame_remote = frame
         moved: dict[str, JsonValue] = {"frame": frame, "screenshot_spec": f"{rd}/cover/spec-r{number}.json"}
         if self.job.get("guest_assets") or self.spec.get("avoid_src"):
-            boxes_remote = f"{rd}/cover/boxes-r{number}.json"
-            boxes_local = _local(ctx, f"cover/boxes-r{number}.json")
-            box_run = _run_remote(
-                ctx, f"s6-cover-redo-boxes-{number}",
-                root_script(remote_python(f"{rd}/cover/pick_frame.py --boxes-only {frame} {boxes_remote}"),
-                            env=["cpa"], owned=f"{rd}/cover", recursive=True),
-                timeout=600,
-            )
-            raise_if_vision_unavailable(box_run.stdout + "\n" + box_run.stderr)
-            if box_run.rc == 0:
-                try:
-                    ctx.adapters.remote.get(boxes_remote, boxes_local)
-                    doc = json.loads(boxes_local.read_text(encoding="utf-8"))
-                    vision_model = vision_models()[0]
-                    for idx, call in enumerate(doc.get("calls") or [], 1):
-                        if isinstance(call, Mapping):
-                            kind = str(call.get("kind") or "boxes")
-                            self.calls.append(vision_cpa_event(
-                                f"cover-redo-boxes-r{number}-{idx}-{kind}",
-                                cast("FrameCall", call), vision_model,
-                            ))
-                    raw_size = doc.get("frame_size")
-                    if (isinstance(raw_size, list) and len(raw_size) == 2
-                            and all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in raw_size)):
-                        frame_size = (int(raw_size[0]), int(raw_size[1]))
-                    parsed = doc.get("boxes")
-                    if isinstance(parsed, Mapping):
-                        boxes_doc = cast("Mapping[str, list[list[int]] | None]", parsed)
-                except (RuntimeError, OSError, ValueError):
-                    boxes_doc = None
+            boxes_doc, frame_size = read_boxes(ctx, frame, f"r{number}", self.calls)
             roster = self.plan.get("roster")
             state = source_guest_state(boxes_doc, roster, self.plan.get("participants") or (), frame_size=frame_size)
             moved.update(state)
@@ -301,7 +271,89 @@ class Cover:
         local_spec.write_text(json.dumps(spec, ensure_ascii=False, indent=2), encoding="utf-8")
         ctx.adapters.remote.put(local_spec, f"{rd}/cover/spec-r{number}.json")
         self.redo_docs[frame] = {"chosen": t, "boxes": dict(boxes_doc) if boxes_doc else None, "frame_size": list(frame_size or (1920, 1080))}
+        cover_kept.tried(ctx, t)     # a stop on this pass refuses this frame too
         return t, moved
+
+
+def read_boxes(ctx: Ctx, frame: str, label: str, calls: list[CpaEvent]
+               ) -> tuple[Mapping[str, list[list[int]] | None] | None, tuple[int, int] | None]:
+    """pick_frame.py --boxes-only on the cut frame `frame` (`label`: the files' and calls' suffix, r<round> of a redo): the boxes
+    it read and the frame's size, None where the tool gave none.  The redo's frame and the same-pass swap read it the same way."""
+    rd = ctx.remote_dir
+    boxes_remote, boxes_local = f"{rd}/cover/boxes-{label}.json", _local(ctx, f"cover/boxes-{label}.json")
+    box_run = _run_remote(ctx, f"s6-cover-redo-boxes-{label.removeprefix('r')}",
+                          root_script(remote_python(f"{rd}/cover/pick_frame.py --boxes-only {frame} {boxes_remote}"),
+                                      env=["cpa"], owned=f"{rd}/cover", recursive=True), timeout=600)
+    raise_if_vision_unavailable(box_run.stdout + "\n" + box_run.stderr)
+    if box_run.rc != 0:
+        return None, None
+    try:
+        ctx.adapters.remote.get(boxes_remote, boxes_local)
+        doc = json.loads(boxes_local.read_text(encoding="utf-8"))
+    except (RuntimeError, OSError, ValueError):
+        return None, None
+    for idx, call in enumerate(doc.get("calls") or [], 1):
+        if isinstance(call, Mapping):
+            calls.append(vision_cpa_event(f"cover-redo-boxes-{label}-{idx}-{call.get('kind') or 'boxes'}", cast("FrameCall", call), vision_models()[0]))
+    raw_size = doc.get("frame_size")
+    size = (int(raw_size[0]), int(raw_size[1])) if (isinstance(raw_size, list) and len(raw_size) == 2
+                                                    and all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in raw_size)) else None
+    parsed = doc.get("boxes")
+    return (cast("Mapping[str, list[list[int]] | None]", parsed) if isinstance(parsed, Mapping) else None), size
+
+
+@dataclass
+class CoverFrame:
+    """The frame step's choice the cover pass works on, and the next frame when every composition refuses this one
+    (cover_layout_feedback.settle_frames).  The frame is refused when it is left (cover_kept.refuse: not chosen again by any
+    way of choosing one), the next is the redo's alternate (cover_redo.alternate_frame: a frame the frame step looked at, not
+    refused, not known unclean), the frame-retry budget it spends is the redo's own (`budget`), and the boxes read on it are
+    the redo's (`read_boxes`).  `t`, `blur`, `keep`, `boxes`, `s` are what each render of the cover is given."""
+
+    ctx: Ctx
+    t: float
+    s: float
+    blur: list[list[int]]
+    keep: list[list[int]]
+    boxes: Mapping[str, list[list[int]] | None] | None
+    used: list[float] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.used.append(self.t)
+
+    def next_time(self) -> float | None:
+        checked, far_search = _checked_frames(self.ctx)
+        return cover_redo.alternate_frame(cover_kept.looked_at(self.ctx), self.used, checked, far_search, near=cover_kept.REFUSED_NEAR_S)
+
+    def can_swap(self, budget: RetryBudget) -> bool:
+        return budget.left() > 0 and self.next_time() is not None
+
+    def swap(self, budget: RetryBudget, calls: list[CpaEvent], process: list[str]) -> bool:
+        """Leave this frame (every composition refused it) for the next one: cut, read, recorded as the frame the rerun keeps.
+        False when no next frame could be cut."""
+        from .step6_cover import _frame_choice
+        from .step6_title import _cover_regions
+
+        ctx, rd, left = self.ctx, self.ctx.remote_dir, self.t
+        cover_kept.refuse(ctx, left)
+        while budget.left() > 0 and (t := self.next_time()) is not None:
+            self.used.append(t)
+            number = len(self.used) - 1
+            frame = f"{rd}/cover/frame-s{number}.png"
+            if (made := _run_remote(ctx, f"s6-cover-swap-frame-{number}", cover_stage.cut_frame(rd, t, frame), timeout=600)).rc != 0:
+                process.append(f"换帧 {t}s 没有取出画面（rc={made.rc}），试下一张")
+                continue
+            attempt = budget.spend()
+            boxes_doc, size = read_boxes(ctx, frame, f"s{number}", calls)
+            doc = {"chosen": t, "boxes": dict(boxes_doc) if boxes_doc else None, "frame_size": list(size or (1920, 1080))}
+            cover_kept.note_frame(ctx, doc)
+            cover_kept.tried(ctx, t)
+            _, _, self.boxes = _frame_choice(doc, t, [t])
+            self.t, (self.blur, self.keep) = t, _cover_regions(self.boxes)
+            process.append(f"封面帧 {left:.2f}s 上所试构图都放不下，是这一帧的问题，不改字：用换帧预算第 {attempt}/{budget.limit} 次，"
+                           f"换到选帧看过的 {t:.2f}s 重排同一份标题和封面字（{left:.2f}s 记入不再取的帧）")
+            return True
+        return False
 
 
 def _retry_brief(brief: Mapping[str, object], rejected: str) -> dict:
@@ -535,7 +587,9 @@ def record_cover(cv: Cover, picked: Picked, cover_lines: Sequence[str], boxes: M
             and not (len(target_lines) <= 2 and "逐像素的脸蒙版" in blocks.reason)):
         note = f"LAYOUT_TEXT_REFUSED: 多位置分块未排下（{blocks.reason}）"
         process.extend(blocks.process or [note])
-        return CoverRenderResult(False, reason="COVER_RENDER_FAILED_RC23", note=note, cpa=calls, process=process)
+        from .cover_layout_feedback import frame_refusal
+        return CoverRenderResult(False, reason="COVER_RENDER_FAILED_RC23", note=note, cpa=calls, process=process,
+                                 capacity=frame_refusal() if blocks.frame_refused else None)
     cover_lines = target_lines
     cover_path = _local(ctx, "cover/cover.png")
     process.extend(blocks.process or [f"多块字：{winner['id']} 留现行版式：{blocks.reason}"])
@@ -553,7 +607,6 @@ def record_cover(cv: Cover, picked: Picked, cover_lines: Sequence[str], boxes: M
     tier = tier_record(ctx, (winner.get("render") or {}).get("template_id"), generated)
     made_t = cv.log.made[chosen][1]       # the frame the chosen cover was made on (a redo can have changed it)
     if made_t != first["frame_t"] and (redone := next((d for d in cv.redo_docs.values() if d["chosen"] == made_t), None)):
-        from . import cover_kept
         cover_kept.note_frame(ctx, redone)     # a rerun keeps the redo frame the cover is on
     choose_path.write_text(json.dumps({
         "rows": [candidate_record(r) for r in rows], "chosen": chosen,

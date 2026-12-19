@@ -32,6 +32,7 @@ from .config import participant_names, placeholder_as_person, unknown_participan
 from .speaker_v8 import GUEST_LABEL, HOST
 from .srt_text import SrtCue, _json_from_text, parse_srt
 from .title_blind_read import BlindReadCall, BlindReadItem
+from .step6_cover_round import CoverFrame
 from .step6_cover import (
     COVER_FACE_BOX,
     COVER_PERSON_FALLBACK,
@@ -1852,9 +1853,8 @@ def _cover_held(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: list[str], brief:
     plan["action_frame"] = chosen_action(ctx)
     plan["wordy"] = wordy
     process.append(plan["line"])
-
+    frame = CoverFrame(ctx, frame_t, frame_s, blur, keep, boxes)     # the frame the renders are made on; the next one when every composition refuses it
     budget = ClipRetryBudget(ctx, COVER_RETRIES, fresh=True)  # shared with automatic cover rewinds
-
     cands_meta = json.loads(cands_path.read_text(encoding="utf-8")) if cands_path.is_file() else {}
     if len(cover_lines) >= 3 and cands_meta.get("cover_mode") != "blocks":
         cands_meta["cover_mode"] = "blocks"
@@ -1884,12 +1884,12 @@ def _cover_held(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: list[str], brief:
                 stage_lines = (lines[-2:] if ap.get("lines") == 2 and len(lines[-1]) <= ap.get("max_punch_chars", 99)
                                else [lines[-1]])
         plan["full_cover_lines"] = list(lines) if must_blocks else None
-        return _render_cover(ctx, cues, stage_lines, frame_t, blur=blur, keep=keep, plan=plan, boxes=boxes,
-                             title=title, names=names, frame_s=frame_s, budget=budget)
+        return _render_cover(ctx, cues, stage_lines, frame.t, blur=frame.blur, keep=frame.keep, plan=plan, boxes=frame.boxes,
+                             title=title, names=names, frame_s=frame.s, budget=budget)
 
     first_try = render(cover_lines)
     try:
-        cover, cover_lines = cover_layout_feedback.settle(ctx, first_try, cover_lines, render, cpa_calls, process, budget, title=title)
+        cover, cover_lines = cover_layout_feedback.settle_frames(ctx, first_try, cover_lines, render, cpa_calls, process, budget, title=title, frame=frame)
     except writing_canon.WritingCanonFailed as exc:
         return writing_canon.failed(exc, cpa_calls, process)
     if cover.reason == cover_layout_feedback.WORDS_DO_NOT_FIT:     # the writer writes the pair again, knowing the room
@@ -1904,7 +1904,7 @@ def _cover_held(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: list[str], brief:
     # 70-cover: method=skill.candidates says what was actually done; a route that generated no image says so and
     # carries no generation receipt
     route = cover.products["route"]
-    cands["cover_route"] = dict(route, frame_s=route.get("frame_s", frame_t), brief=brief)
+    cands["cover_route"] = dict(route, frame_s=route.get("frame_s", frame.t), brief=brief)
     with cover_batch_lock(ctx):
         cover_scope.note(ctx, cands["cover_route"])
     cands_path.write_text(json.dumps(cands, ensure_ascii=False, indent=2), encoding="utf-8")

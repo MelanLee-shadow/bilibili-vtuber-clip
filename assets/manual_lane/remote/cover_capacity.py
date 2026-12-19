@@ -179,6 +179,23 @@ def capacity(renderer, table, template, rules, spec=None, recent_style_ids=()):
     return result
 
 
+# The window codes of cover_layout_rotation.window: the picture cannot be framed (no face box, no measured head top, or the
+# protected pixels fill more than one window), whatever the words are.
+FRAME_CAUSES = ("FACE_EMPTY", "HEAD_TOP_UNMEASURED", "KEEPS_OUTSIDE")
+
+
+def frame_cause(why):
+    """The window code a refusal names, else None: producers record it beside the refusal's text (`cause`)."""
+    return next((code for code in FRAME_CAUSES if code in str(why)), None)
+
+
+def refused_by_frame(cap, cause=None):
+    """Whether a composition's refusal is about the frame, not the words: the picture cannot be framed (`cause`), or its
+    measured text area holds no legal punch line (`fits` False), so no shorter words would fit either.  The one definition
+    both ends read: the renderer's refusals (cover_compose) record `cause` and the capacity, step 6 decides from them."""
+    return cause in FRAME_CAUSES or bool(cap) and cap.get("fits") is False
+
+
 def describe(item):
     message = (f"构图 {item['template_id']}（文字位置 {item['text']}，{item['rows']}）；"
                f"封面语义行数 {item['semantic_lines']}，第一行最多 {item['first_max']} 字，"

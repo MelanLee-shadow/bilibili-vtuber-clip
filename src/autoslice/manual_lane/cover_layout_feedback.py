@@ -14,6 +14,8 @@ from .step_io import REMOTE_TOOLS, _render
 
 WORDS_DO_NOT_FIT = "COVER_WORDS_DO_NOT_FIT"    # settle: the pair's cover words fit no composition on this frame (sent back)
 GLYPH_AMBIGUOUS = "COVER_GLYPH_AMBIGUOUS"      # the skill renderer's status (glyph_twins.py): no font draws two characters of the text unlike each other
+FRAME = "frame"                                # a refusal's `capacity["refused_by"]`: it is about the frame, not the words (frame_refusal)
+FRAME_REFUSED = "FRAME_REFUSED："              # the note of a stop whose every composition refused the frame: other words would not have fit it either
 
 
 @lru_cache(maxsize=1)
@@ -61,6 +63,19 @@ def unusable(cap):
     limits = cap["zone_limits"]
     return (f"构图 {cap['template_id']} 在这一帧上的文字区放不下笑点（笑点行最多约 {limits['punch_chars']} 字，"
             f"最多 {limits['rows']} 行；文字区 {cap['zones']}）")
+
+
+def frame_refusal(cap=None):
+    """`cap` (the refused composition's capacity, or nothing) marked as a refusal of the frame: what step 6 reads to change the
+    frame, not the words (cover_capacity.refused_by_frame is the one definition of when that is)."""
+    return dict(cap or {}, refused_by=FRAME)
+
+
+def by_frame(cover):
+    """Whether the refusal `cover` (a CoverRenderResult) is the frame's: marked so (frame_refusal), or its measured capacity holds no
+    legal punch line."""
+    cap = cover.capacity or {}
+    return cap.get("refused_by") == FRAME or bool(_capacity_tool().refused_by_frame(cap))
 
 
 def prepare(ctx, names):
@@ -222,7 +237,11 @@ def free_failure(cover, rows):
     cover.process.append(f"所定构图未通过：{note}")
     measured = [row["capacity"] for row in rows if row.get("capacity")]
     best = max(measured, key=lambda item: item.get("zone_limits", {}).get("punch_chars", -1), default=None)
-    return CoverRenderResult(False, reason=code, note=note, cpa=cover.calls, process=cover.process, capacity=best)
+    refusals = [row for row in rows if str(row.get("failure") or "").startswith(("LAYOUT_TEXT_REFUSED:", "LAYOUT_INAPPLICABLE:"))]
+    frame = [row for row in refusals if _capacity_tool().refused_by_frame(row.get("capacity"), row.get("cause"))]
+    words = [row for row in refusals if row not in frame and str(row["failure"]).startswith("LAYOUT_TEXT_REFUSED:")]
+    return CoverRenderResult(False, reason=code, note=note, cpa=cover.calls, process=cover.process,
+                             capacity=frame_refusal(best) if frame and not words else best)
 
 
 def peer_advice(current, plan):
@@ -395,21 +414,28 @@ def column_rows_for(ctx, call_id, *, title, lines, context, template, table, cpa
 
 
 @judge_reuse.scoped("process")
-def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title):
+def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title, frame=None):
     """Try fresh templates in order with the pair's words as written: no step after the writer rewrites them.  A column
     composition gets its display rows (column_rows_for, the words unchanged); a renderer refusal spends the shared retry
     budget.  When the words fit no composition on this frame, the result is COVER_WORDS_DO_NOT_FIT with the largest
-    measured capacity: step 6 sends the pair back to its writer with it (cover_rewind)."""
+    measured capacity: step 6 sends the pair back to its writer with it (cover_rewind).  A refusal is the frame's
+    (cover_capacity.refused_by_frame: no head top, no room for even the shortest legal punch line), the words' (a render
+    refused for the text) or neither.  When some are the frame's and none the words', the result is a stop marked `by_frame`,
+    and with another frame to move to (`frame.can_swap`) it comes before any paid picture: settle_frames moves to it."""
     from .config import participant_names
     from .step6_cover_types import CoverRenderResult
     from .step6_title import title_inputs
 
     intent = ctx._cover_layout_intent
     _track, numbered, _subtitles = title_inputs(ctx, participant_names(ctx.session))
-    failures = []
+    failures, kinds = [], []
     punch_soft, face_soft, too_long = [], [], []
     unreadable_last = None
     retry_reasons = ("COVER_RENDER_FAILED_RC23", "COVER_LAYOUT_INAPPLICABLE", "COVER_TEXT_UNREADABLE")
+
+    def refuse(note, cover):
+        failures.append(note)
+        kinds.append(FRAME if by_frame(cover) else "words" if cover.reason == "COVER_RENDER_FAILED_RC23" else "other")
 
     def remember_soft(reason, *, paid=False):
         here = (intent["index"], list(lines), intent.get("column_rows"), None)
@@ -444,7 +470,7 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title):
             return cover, lines
         reason = cover.note or cover.reason
         remember_soft(reason)
-        failures.append(f"{template['template_id']}：{reason}")
+        refuse(f"{template['template_id']}：{reason}", cover)
         process.append(f"构图 {template['template_id']} 未通过：{reason}")
         if "GUEST_FACE_UNVERIFIED" in reason and budget.left() > 0 and not intent.get("guest_face_lookup_used"):
             attempt = budget.spend()
@@ -465,11 +491,11 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title):
                 return cover, lines
             reason = cover.note or cover.reason
             remember_soft(reason)
-            failures.append(f"{template['template_id']} 量脸后：{reason}")
+            refuse(f"{template['template_id']} 量脸后：{reason}", cover)
             process.append(f"构图 {template['template_id']} 量脸后仍未通过：{reason}")
-        if cover.reason == "COVER_RENDER_FAILED_RC23":
+        if cover.reason == "COVER_RENDER_FAILED_RC23" and not by_frame(cover):
             measured = cover.capacity or capacity(template, intent["table"])
-            if template.get("rows") == "column" and not intent.get("column_rows") and not unusable(measured):
+            if template.get("rows") == "column" and not intent.get("column_rows"):
                 # line breaks only, on the same frame: no frame-retry budget (admin 12-12); once per column template of the pass
                 attempt = intent["column_splits"] = intent.get("column_splits", 0) + 1
                 rows, why = column_rows_for(ctx, f"cover-column-rows-{attempt}", title=title, lines=lines, context=numbered,
@@ -486,12 +512,11 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title):
                         return cover, lines
                     reason = cover.note or cover.reason
                     remember_soft(reason)
-                    failures.append(f"{template['template_id']} 拆竖列后：{reason}")
+                    refuse(f"{template['template_id']} 拆竖列后：{reason}", cover)
                 else:
                     process.append(f"构图 {template['template_id']} 拆竖列短行没成：{why}")
                 intent["column_rows"] = None
-            if (cover.reason == "COVER_RENDER_FAILED_RC23" and not unusable(measured)
-                    and "没有拆成竖列的短行" not in (cover.note or "")):
+            if cover.reason == "COVER_RENDER_FAILED_RC23" and not by_frame(cover) and "没有拆成竖列的短行" not in (cover.note or ""):
                 too_long.append(measured)
         intent["index"] += 1
         if next_template := current(intent):
@@ -521,8 +546,13 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title):
             return cover, lines                 # not the layout (an unreadable thumbnail, a failed call): as in the loop
         reason = cover.note or cover.reason
         remember_soft(reason)
-        failures.append(f"优选字号以下的候选复渲未达优选：{reason}")
+        refuse(f"优选字号以下的候选复渲未达优选：{reason}", cover)
         intent["accept_soft"] = False
+    frame_only = FRAME in kinds and "words" not in kinds and not face_soft and unreadable_last is None
+    if frame_only and frame is not None and frame.can_swap(budget):     # the frame, not the words: another frame before any paid picture
+        note = f"{FRAME_REFUSED}所试各构图都是对这一帧的拒绝，不改字，换帧重排（{'；'.join(failures)[:600]}）"
+        process.append(note)
+        return CoverRenderResult(False, reason="COVER_LAYOUTS_EXHAUSTED", note=note, capacity=frame_refusal()), lines
     if too_long and len(too_long) == len(failures):      # only the words' length refused: the writer, before any paid picture
         return _too_long(too_long, lines, failures, process)
     if unreadable_last is None and (cover := paid_last(ctx, render, lines, cpa_calls, process, failures, remember_soft=remember_soft)):
@@ -550,15 +580,39 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title):
             unreadable_last = cover
         if cover.reason not in retry_reasons:
             return cover, lines
-        failures.append(f"{template['template_id']} 小脸候选复渲失败：{cover.note or cover.reason}")
+        refuse(f"{template['template_id']} 小脸候选复渲失败：{cover.note or cover.reason}", cover)
         process.append(failures[-1])
     if too_long:     # the words are longer than every composition holds on this frame: the writer writes them again
         return _too_long(too_long, lines, failures, process)
     if unreadable_last is not None:
         return unreadable_last, lines
     note = "所有未近期使用的构图未能完成；RECENT_REPEAT_FORCED：" + "；".join(failures)
+    if frame_only:      # no other frame to move to: the stop says it is the frame's, not the words'
+        note = f"{FRAME_REFUSED}所试各构图都是对这一帧的拒绝，没有别的帧可换；" + note
     process.append(note)
-    return CoverRenderResult(False, reason="COVER_LAYOUTS_EXHAUSTED", note=note), lines
+    return CoverRenderResult(False, reason="COVER_LAYOUTS_EXHAUSTED", note=note, capacity=frame_refusal() if frame_only else None), lines
+
+
+def settle_frames(ctx, first, lines, render, cpa_calls, process, budget, *, title, frame):
+    """`settle`, and while it stops on a frame every composition refused, the same title and cover words on the next frame
+    (`frame.swap`: the frame step's other frames, the redo's way of choosing it and its budget): a refusal of the frame is not
+    sent back to the writer, which would write shorter words for a picture that holds none."""
+    from .step6_cover_types import CoverRenderResult
+    from .step_io import CpaVisionUnavailable
+
+    cover = first
+    while True:
+        cover, lines = settle(ctx, cover, lines, render, cpa_calls, process, budget, title=title, frame=frame)
+        if cover.ok or not by_frame(cover) or not frame.can_swap(budget):
+            return cover, lines
+        try:
+            moved = frame.swap(budget, cpa_calls, process)
+        except CpaVisionUnavailable as exc:
+            return CoverRenderResult(False, reason="CPA_CALL_FAILED", note=str(exc), cpa=cpa_calls, process=process), lines
+        if not moved:
+            return cover, lines
+        ctx._cover_layout_intent.update(index=0, accept_soft=False, column_rows=None)       # the compositions again, from the first
+        cover = render(lines)
 
 
 def _too_long(too_long, lines, failures, process):
