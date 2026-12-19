@@ -190,6 +190,24 @@ def abandoned(state: ClipState, clip_dir: Path, *, now: float) -> bool:
     return rebuildable and now - last_write(state, clip_dir) >= stale_days() * 86400
 
 
+def waiting_clips(task: Path, states: Mapping[str, ClipState], published: Mapping[str, object], *, now: float) -> dict[str, list[str]]:
+    """The clips each recording day is still waited for on: not done with (`day_done`) and not given up (`abandoned`: no write for
+    `stale_days`, rebuildable from the recording on 115 - what `reclaim_discover` gives up on too)."""
+    out: dict[str, list[str]] = {}
+    for cid, state in states.items():
+        clip_dir = task / "clips" / cid
+        if day_done(state, clip_dir, published) is None and not abandoned(state, clip_dir, now=now):
+            out.setdefault(str(state.data["clip"].get("recording_date")), []).append(cid)
+    return out
+
+
+def released_days(days: Mapping[str, Mapping[str, object]], waiting: Mapping[str, object]) -> list[str]:
+    """The days discovery finished and no clip is waited for on: the days whose recordings may go (`auto_run.recordings_released`)."""
+    from .discover import FINISHED
+
+    return sorted(d for d, day in days.items() if day.get("status") in FINISHED and not waiting.get(d))
+
+
 def where(state: ClipState, clip_dir: Path, *, otherwise: str) -> str:
     """The place `status` gives for a clip: its own class when it ended in an answer, else the step it is at."""
     end = ends(state, clip_dir)

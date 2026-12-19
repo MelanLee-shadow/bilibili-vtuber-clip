@@ -551,9 +551,7 @@ def discover(*, task: Path, adapters: Adapters, dates: Sequence[str] | None = No
         completed = [d for d, day in ledger["days"].items()
                      if day.get("status") == COMPLETE and d not in watched and (not dates or d not in dates)]
         if (copied := copy_direct(remote, completed)) is not None and copied["status"] != "OK":
-            report.failures.append({"date": "", "segment": "", "code": copied["status"] if copied["status"] in ("RESCUE_ORPHAN_REMOVED",)
-                                    else "RESCUED_PIECE_NOT_ARCHIVED" if copied["status"] == "RESCUED_KEPT" else "DIRECT_COPY_FAILED",
-                                    "detail": copied["detail"]})
+            report.failures.append({"date": "", "segment": "", "code": "DIRECT_COPY_FAILED", "detail": copied["detail"]})
         known, now, recorded = list_dates(remote)
         try:
             events = discover_coverage.recorder_events(remote)

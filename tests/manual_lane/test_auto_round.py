@@ -1,5 +1,6 @@
 """`auto`: one unattended round - discover, run every unfinished clip, leave a clip that keeps stopping at one place."""
 import json
+import time
 from datetime import datetime
 
 import pytest
@@ -393,7 +394,7 @@ def test_the_media_of_a_clip_that_is_online_is_reclaimed_and_nothing_else_is(tmp
     assert (work / "subs/final.srt").exists() and (tmp_path / "clips/online/pkg/cover.png").exists()
     assert len(list((tmp_path / "host/waiting").rglob("*.mp4"))) == 2 and (tmp_path / "clips/waiting/fmr_source/source.mp4").exists()
     again = ar.auto_round(tmp_path, discover_days=lambda: {}, run_clips=lambda cids: 0, upload=False, remote=remote, now=now + 7200)
-    assert again["reclaimed"] == [] and len(remote.scripts) == 1                      # noted in the ledger: asked once
+    assert again["reclaimed"] == [] and len([s for s in remote.scripts if not s[0].endswith("leftovers")]) == 1                      # noted in the ledger: asked once
     week = ar.auto_round(tmp_path, discover_days=lambda: {}, run_clips=lambda cids: 0, upload=False, remote=remote, now=now + 8 * 86400)
     assert week["reclaimed"] == [{"cid": "online", "what": "final", "local_files": 2}]
     assert not (tmp_path / "clips/online/pkg/final.mp4").exists() and (tmp_path / "clips/online/pkg/final.srt").exists()
@@ -440,7 +441,7 @@ def test_a_clip_superseded_by_one_that_is_online_is_reclaimed_with_it(tmp_path, 
     now = datetime.fromisoformat("2026-11-09T00:00:00+00:00").timestamp() + 8 * 86400
     reclaimed = ar.auto_round(tmp_path, discover_days=lambda: {}, run_clips=lambda cids: 0, upload=False, remote=remote,
                               now=now)["reclaimed"]
-    assert sorted((r["cid"], r["what"]) for r in reclaimed) == [("orig", "final"), ("orig", "intermediates"),
+    assert sorted((r["cid"], r["what"]) for r in reclaimed if "cid" in r) == [("orig", "final"), ("orig", "intermediates"),
                                                                 ("orig_trim", "final"), ("orig_trim", "intermediates")]
     assert not (tmp_path / "clips/orig/pkg/final.mp4").exists()
     assert (tmp_path / "clips/held/pkg/final.mp4").exists() and (tmp_path / "clips/held_trim/pkg/final.mp4").exists()
@@ -501,7 +502,7 @@ def test_a_days_recordings_are_released_once_its_clips_are_online_or_kept_back(t
             "2026-11-17": {"status": "NO_CONTENT"}, "2026-11-18": {"status": "PARTIAL"},
             "2026-11-19": {"status": "COMPLETE"}}
     states = ar._states(tmp_path)
-    assert ar.recordings_released(tmp_path, days, states, ar._published(None, states)) == ["2026-11-15", "2026-11-17", "2026-11-19"]
+    assert ar.recordings_released(tmp_path, days, states, ar._published(None, states), now=time.time()) == ["2026-11-15", "2026-11-17", "2026-11-19"]
 
 
 def test_recordings_of_a_reopened_day_can_be_reclaimed_again(tmp_path):
@@ -518,6 +519,8 @@ def test_recordings_of_a_reopened_day_can_be_reclaimed_again(tmp_path):
     ledger = {"clips": {}, "recordings_reclaimed": {date: {"deleted": ["old.flv"]}}}
 
     def host(name, body, remote):
+        if name.endswith("leftovers"):
+            return RemoteResult(0, "SWEEP_OK\n", "")
         assert name == f"auto-reclaim-recordings-{date}"
         assert "late.flv" in body and "old.flv" not in body
         assert ' "$as" = "$s" ' in body and 'fuser -f "$f"' in body and '! -e "$h"' in body
@@ -588,8 +591,9 @@ def test_a_released_days_videos_go_only_once_115_has_them_and_the_spool_let_go(t
     assert sorted(second[0]["deleted"]) == ["held.mp4", "short.flv"]
     assert date in ledger["recordings_reclaimed"]
     assert sorted(p.name for p in (direct / date).iterdir()) == ["done.xml", "early.flv", "stub.flv"]
-    assert not list((direct / after).iterdir())
-    assert ar.reclaim_recordings(tmp_path, ledger, FakeRemote(on_script=host)) == []
+    assert not (direct / after).exists()                          # nothing left in it, and its day is released: the directory goes too
+    third = ar.reclaim_recordings(tmp_path, ledger, FakeRemote(on_script=host))
+    assert [e["status"] for e in third] == ["KEPT_OLD_DAY"] and third[0]["date"] == date           # nothing more to delete; the directory is still here, and says why
 
 
 def test_a_reviewed_clip_not_online_whose_days_guests_grew_is_run_again_by_a_round_that_does_not_upload(tmp_path):
@@ -708,7 +712,7 @@ def test_discovery_outage_does_not_block_prepared_clips_or_reclaim_recordings(tm
     assert result["recording_reclaim_skipped"] == "DISCOVERY_INCOMPLETE"
     assert hold.read_text() == "kept for review"
     # The task lock is released; the next healthy round sees completed clips and can reclaim normally.
-    monkeypatch.setattr(ar, "reclaim_recordings", lambda *a: ["normal_recording_gc"])
+    monkeypatch.setattr(ar, "reclaim_recordings", lambda *a, **kw: ["normal_recording_gc"])
     resumed = ar.auto_round(tmp_path, discover_days=lambda: {"days": []}, run_clips=run,
                             upload=False, remote=FakeRemote())
     assert resumed["ran"] == []

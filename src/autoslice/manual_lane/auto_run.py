@@ -34,7 +34,7 @@ With the switch open the normal automatic upload path is unchanged; a person's r
 4. At most one song attempt (song_day.py): the day's song is made up to a prepared package for review, never uploaded here.
 
 5. The media of clips that are online is reclaimed (`reclaim`; lane_rules `auto`), and so are a day's recordings once
-   its clips are all online or kept back and 115 has the recordings (`reclaim_recordings`).  Online is the registry's verified
+   its clips are all online, kept back or given up and 115 has the recordings (`reclaim_recordings`; the only place a recording goes).  Online is the registry's verified
    publication row (`title_history.lane_published`, also runtime_gc's), not the clip's own online.json.  A finished day's discovery
    media go once every clip of the day is online (`reclaim_discover`).
    `python -m src.autoslice.manual_lane.auto_run --dry-run --task-dir <task>` lists, read-only, what the next round would delete (`reclaim_dry_run`).
@@ -50,7 +50,6 @@ import fcntl
 import copy
 import json
 import os
-import re
 import shlex
 import tempfile
 import time
@@ -60,8 +59,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any, TypedDict
 
 from . import discover_coverage, suspend
-from .adapters import LocalRemote, Remote, RemoteResult, root_script
-from .discover_media import DiscoverError, write_json
+from .adapters import Remote, RemoteResult, root_script
+from .discover_media import RECLAIM_SCRIPT, RECORDING_SUFFIXES, DiscoverError, DryRemote as _DryRemote, write_json
 from .gates import BOUNDARY_SHORT_QUEUED, CLIP_MIN_SECONDS, TRIM_SHORT_QUEUED
 from .lane_rules import rules
 from .layout import TOPOLOGY_FILE, layout
@@ -302,7 +301,6 @@ def _record(task: Path, ledger: dict[str, Any], cids: Sequence[str]) -> list[str
     return waiting
 
 
-RECLAIM_SCRIPT = "auto-reclaim-"     # the name of every script that deletes (the three reclaims; a dry run refuses a deleting body under it)
 MEDIA = ("mp4", "mkv", "flv", "wav", "mp3", "m4a")
 
 
@@ -347,40 +345,39 @@ def _published(remote: Remote, states: dict[str, ClipState]) -> dict[str, Any]:
         raise RegistryUnread(f"{type(exc).__name__}: {exc}") from exc
 
 
-def recordings_released(task: Path, days: dict[str, Any], states: dict[str, ClipState], published: dict[str, Any]) -> list[str]:
-    """The recorded days the lane is done with: discovery finished the day, and every clip cut from it is done with
-    (`terminal.day_done`: online or replaced, over in an answer, or kept back; if a held clip is released later it reads the
-    recording from 115).  Online is `title_history.lane_published` (the registry's verified row; `published` is its
-    `published_clips`), the one definition runtime_gc uses too: a day whose clips the registry does not show published is not released."""
-    from .discover import FINISHED
-
-    open_days = {str(state.data["clip"].get("recording_date")) for cid, state in states.items()
-                 if terminal.day_done(state, task / "clips" / cid, published) is None}
-    return sorted(d for d, day in days.items() if day.get("status") in FINISHED and d not in open_days)
+def recordings_released(task: Path, days: dict[str, Any], states: dict[str, ClipState], published: dict[str, Any], *, now: float) -> list[str]:
+    """The one rule for when a recorded day may go: discovery finished it and every clip cut from it is done with (`terminal.day_done`;
+    a held clip released later reads the recording from 115) or given up (`terminal.abandoned`).  Nothing else deletes one by its age."""
+    return terminal.released_days(days, terminal.waiting_clips(task, states, published, now=now))
 
 
-def reclaim_recordings(task: Path, ledger: dict[str, Any], remote: Remote, *, dry_run: bool = False) -> list[dict[str, Any]]:
+def reclaim_recordings(task: Path, ledger: dict[str, Any], remote: Remote, *, dry_run: bool = False, now: float | None = None) -> list[dict[str, Any]]:
     """the channel's request.  For each day the lane is done with
-    (`recordings_released`), the lane's copy of each of the day's videos (its ledger segments, a broadcast day's own files:
+    (`recordings_released`, the one place that says so), the lane's copy of each of the day's videos (its ledger segments, a broadcast day's own files:
     `discover_media.broadcast_days`, U429; not its calendar directory, which may hold the small hours of the day before) is
     deleted when 115 has a file of the same name and size (the archive, layout `archive_room_dir`) and the recorder's spool
-    no longer holds it (the spool mover lets go of a segment only after 115 and 123 both reported it finished).  Chat files stay (small, and
-    a released clip may still read them).  A day is noted in the ledger once nothing large of it is left.  `dry_run` runs the same
-    checks on the host without the `rm` (what it would delete is what it says `DELETED`), marks and writes nothing."""
+    no longer holds it (the spool mover lets go of a segment only after 115 and 123 both reported it finished).  A day is noted in the
+    ledger once nothing large of it is left.  Then a day directory all of whose days are released is cleared of what is left (chat files,
+    provenance: each only where 115 has the same name and size; `discover_media.sweep_direct`), and directories still here after
+    `kept_day_report_days` are listed with why (`KEPT_OLD_DAY`) every round.  `dry_run` goes the same way without the `rm` (what it would
+    delete is what it says `DELETED`/`SWEPT`), marks and writes nothing."""
     from .discover import load_ledger as discover_ledger
     from .discover import mark_recordings_reclaimed
-    from .discover_media import COPY_SUFFIX, RECEIPT_SUFFIX, RECORDING_SUFFIXES, REPLAY_SUFFIX, archive_dir, direct_room, file_size
+    from .discover_media import COPY_SUFFIX, RECEIPT_SUFFIX, REPLAY_SUFFIX, archive_dir, archive_probe, direct_room, file_size, sweep_direct
 
     room = direct_room()
     if room is None:
         return []
     spool = f"{json.loads(TOPOLOGY_FILE.read_text(encoding='utf-8'))['spool_root']}/{layout().room_id}"
     least = int(rules("auto")["media_min_bytes"])
+    now = time.time() if now is None else now
     reclaimed = ledger.get("recordings_reclaimed", {}) if dry_run else ledger.setdefault("recordings_reclaimed", {})
     done = []
     days = discover_ledger(task)["days"]
     states = _states(task)
-    for date in recordings_released(task, days, states, _published(remote, states)):
+    waiting = terminal.waiting_clips(task, states, _published(remote, states), now=now)
+    due = terminal.released_days(days, waiting)
+    for date in due:
         if date in reclaimed and days[date].get("recordings_reclaimed"):
             continue
         try:
@@ -403,8 +400,7 @@ def reclaim_recordings(task: Path, ledger: dict[str, Any], remote: Remote, *, dr
             f'if [ ! -e "$h" ] && [ "$as" = "$s" ] && [ -z "$(fuser -f "$f" 2>/dev/null)" ] && {released}; then {remove}echo DELETED $n $s $f; '
             f"else echo KEPT $n $s $as; [ \"$s\" -ge {least} ] && left=1; fi; fi; " for path in own)
         command = f"left=0; {checks}[ $left = 0 ] && echo RECLAIM_DONE; echo RECLAIM_OK"
-        result = remote.run_script(name=f"{RECLAIM_SCRIPT}recordings-{date}", timeout=1800,
-                                   body=command if dry_run else root_script(command.replace("'", "'\\''"), env=()))
+        result = _as_root(remote, f"{RECLAIM_SCRIPT}recordings-{date}", archive_probe(archive_dir(date)) + command, 1800)
         lines = result.stdout.splitlines()
         if result.rc != 0 or not {"RECLAIM_OK", "RECLAIM_DONE"} & set(lines):
             done.append({"date": date, "what": "recordings", "status": "FAILED", "detail": (result.stdout + result.stderr)[-300:]})
@@ -418,6 +414,9 @@ def reclaim_recordings(task: Path, ledger: dict[str, Any], remote: Remote, *, dr
             reclaimed[date] = {"at": utc_now(), "deleted": entry["deleted"]}
         if entry["deleted"] or "RECLAIM_DONE" in lines:
             done.append(entry)
+    name = f"{RECLAIM_SCRIPT}recordings-leftovers"
+    done += sweep_direct(lambda cmd, root: _as_root(remote, name, cmd, 1800) if root else remote.run_script(name=name, body=cmd, timeout=1800),
+                         days, due, waiting, now=now, dry_run=dry_run)
     if done and not dry_run:
         write_json(ledger_path(task), ledger)
     return done
@@ -434,7 +433,7 @@ def reclaim_discover(task: Path, ledger: dict[str, Any], remote: Remote, *, dry_
     lists the files instead of deleting them and writes nothing."""
     from .discover import FINISHED
     from .discover import load_ledger as discover_ledger
-    from .discover_media import archive_dir, file_size
+    from .discover_media import day_on_115
 
     least = int(rules("auto")["media_min_bytes"])
     now = time.time() if now is None else now
@@ -450,25 +449,27 @@ def reclaim_discover(task: Path, ledger: dict[str, Any], remote: Remote, *, dry_
         if any(not terminal.abandoned(mine[cid], task / "clips" / cid, now=now) for cid in open_clips):
             continue
         directory, found = shlex.quote(f"{layout().session_root(date)}/discover"), _media_find('"$d"', least)
-        on_115 = ""
-        if open_clips:         # clips given up for the day are rebuilt from the recording, so 115 must have all of it
-            archive = [str(PurePosixPath(archive_dir(PurePosixPath(str(s["path"])).parent.name)) / PurePosixPath(str(s["path"])).name)
-                       for s in [*day.get("segments", []), *day.get("reclaimed_segments", [])] if not s.get("stub")]
-            on_115 = "".join(f"[ \"$({file_size(shlex.quote(path), timeout=120)} 2>/dev/null || echo 0)\" -gt 0 ] || {{ echo DISCOVER_NOT_ON_115; exit 0; }}\n"
-                             for path in archive)
+        if open_clips and (check := day_on_115(day)):         # clips given up for the day are rebuilt from the recording, so 115 must have all of it (read as root, as the real run does)
+            seen = _as_root(remote, f"{RECLAIM_SCRIPT}discover-115-{date}", check + "echo DISCOVER_115_CHECKED\n", 600)
+            if seen.rc != 0 or not {"DISCOVER_115_CHECKED", "DISCOVER_NOT_ON_115"} & set(seen.stdout.split()):
+                done.append({"date": date, "what": "discover", "status": "FAILED", "detail": (seen.stdout + seen.stderr)[-300:]})
+                continue
+            if "DISCOVER_NOT_ON_115" in seen.stdout:
+                done += [{"date": date, "what": "discover", "files": [], "status": "NOT_ON_115"}] * dry_run
+                continue
         body = (f"d={directory}\n[ -d \"$d\" ] || {{ echo DISCOVER_NONE; exit 0; }}\n"
-                "[ -z \"$(find \"$d\" -mmin -1440 | head -n 1)\" ] || { echo DISCOVER_RECENT; exit 0; }\n" + on_115
+                "[ -z \"$(find \"$d\" -mmin -1440 | head -n 1)\" ] || { echo DISCOVER_RECENT; exit 0; }\n"
                 + (f"{found} -print; echo DISCOVER_RECLAIMED 0\n" if dry_run else
                    f"n=$({found} -print -delete | wc -l); echo DISCOVER_RECLAIMED $n\n"))
         result = remote.run_script(name=f"{RECLAIM_SCRIPT}discover-{date}", timeout=600, body=body)
         lines = result.stdout.splitlines()
-        if result.rc != 0 or not any(line.startswith(("DISCOVER_RECLAIMED", "DISCOVER_NONE", "DISCOVER_RECENT", "DISCOVER_NOT_ON_115")) for line in lines):
+        if result.rc != 0 or not any(line.startswith(("DISCOVER_RECLAIMED", "DISCOVER_NONE", "DISCOVER_RECENT")) for line in lines):
             done.append({"date": date, "what": "discover", "status": "FAILED", "detail": (result.stdout + result.stderr)[-300:]})
         elif dry_run:
             paths = [line for line in lines if not line.startswith("DISCOVER_")]
             done.append({"date": date, "what": "discover", "files": _listed(paths),
-                         **({"status": "RECENT_WRITE"} if "DISCOVER_RECENT" in lines else {"status": "NOT_ON_115"} if "DISCOVER_NOT_ON_115" in lines else {})})
-        elif not {"DISCOVER_RECENT", "DISCOVER_NOT_ON_115"} & set(lines):
+                         **({"status": "RECENT_WRITE"} if "DISCOVER_RECENT" in lines else {})})
+        elif "DISCOVER_RECENT" not in lines:
             gone[date] = {"at": utc_now(), **({"abandoned": open_clips} if open_clips else {})}
             files = int(next((line.split()[1] for line in lines if line.startswith("DISCOVER_RECLAIMED")), 0))
             done.append({"date": date, "what": "discover", "files": files})
@@ -519,14 +520,10 @@ def reclaim(task: Path, ledger: dict[str, Any], remote: Remote, *, now: float, d
     return done
 
 
-class _DryRemote(LocalRemote):
-    """Runs a dry run's scripts on this machine, and refuses a reclaim script (`RECLAIM_SCRIPT`) that would delete.  Other scripts
-    (the registry's root boundary, whose wrapper removes its own temp stamp) only read and run as they are."""
-
-    def run_script(self, *, name: str, body: str, timeout: int | None) -> RemoteResult:
-        if name.startswith(RECLAIM_SCRIPT) and re.search(r"-delete\b|(^|[\s;&|(])(rm|unlink|shred)\s", body):
-            raise AssertionError(f"a dry run may not delete: {name}")
-        return super().run_script(name=name, body=body, timeout=timeout)
+def _as_root(remote: Remote, name: str, command: str, timeout: int) -> RemoteResult:
+    """`command` where the real run runs it, as root through `root_script`; a dry run does the same (it reads what the real run reads)."""
+    body = root_script(command.replace("'", "'\\''"), env=())
+    return remote.run_root(name=name, command=command, body=body, timeout=timeout) if isinstance(remote, _DryRemote) else remote.run_script(name=name, body=body, timeout=timeout)
 
 
 def _is_recording(stem: str) -> bool:
@@ -554,7 +551,7 @@ def reclaim_dry_run(task: Path, *, now: float) -> dict[str, Any]:
         remote = _DryRemote(scripts_dir=scratch)
         published = _published(remote, states)
         entries = [*reclaim(task, ledger, remote, now=now, dry_run=True), *reclaim_discover(task, ledger, remote, dry_run=True, now=now),
-                   *reclaim_recordings(task, ledger, remote, dry_run=True)]
+                   *reclaim_recordings(task, ledger, remote, dry_run=True, now=now)]
     sources = {str(Path(c["source_dir"]) / c["source_name"]) for c in (s.data["clip"] for s in states.values()) if c.get("source_dir") and c.get("source_name")}
 
     def day_of(entry: dict[str, Any]) -> str:
@@ -566,7 +563,7 @@ def reclaim_dry_run(task: Path, *, now: float) -> dict[str, Any]:
         files = entry.get("files") if isinstance(entry.get("files"), list) else []
         entry["file_count"], entry["bytes"] = len(files), sum(f["bytes"] for f in files)
         entry["checks"] = {
-            "recording": [f["path"] for f in files if _is_recording(Path(f["path"]).stem) or f["path"] in sources],
+            "recording": [f["path"] for f in files if (Path(f["path"]).suffix in RECORDING_SUFFIXES and _is_recording(Path(f["path"]).stem)) or f["path"] in sources],
             "day_open": {"not_done": (not_done := sorted(c for c in mine if terminal.day_done(states[c], task / "clips" / c, published) is None)),
                          "abandoned": [c for c in not_done if terminal.abandoned(states[c], task / "clips" / c, now=now)],
                          "hold": sorted(c for c in mine if terminal.held(task / "clips" / c))},
@@ -576,7 +573,7 @@ def reclaim_dry_run(task: Path, *, now: float) -> dict[str, Any]:
             "intermediates": "registry-verified published (lane_published) and its intermediates are not noted in the ledger",
             "final": "published, and `final_keep_days` have passed since the registry row's reconciled_at",
             "discover": "discovery finished the day, every clip of it is done with (published, over in an answer, kept back; or given up after `stale_days` and on 115), none holds its run lock, the discover directory is quiet for 24 h",
-            "recordings": "every clip of the day is done with (published, over in an answer, kept back); deleted only where 115 has the same size, the spool let go and the file is not open"}[entry["what"]]
+            "recordings": "every clip of the day is done with (published, over in an answer, kept back) or given up after `stale_days`; deleted only where 115 has the same size, the spool let go and the file is not open"}[entry["what"]]
     noted = {"intermediates": {c: e["intermediates_deleted"] for c, e in ledger["clips"].items() if "intermediates_deleted" in e},
              "final": {c: e["final_deleted"] for c, e in ledger["clips"].items() if "final_deleted" in e},
              "discover": ledger.get("discover_reclaimed", {}), "recordings": ledger.get("recordings_reclaimed", {})}
@@ -770,7 +767,7 @@ def auto_round(task: Path, *, discover_days: Callable[[], dict[str, Any]],
         try:
             reclaimed = reclaim(task, ledger, remote, now=time.time() if now is None else now) if remote is not None else []
             if remote is not None and not discovery_incomplete:
-                reclaimed += reclaim_recordings(task, ledger, remote)
+                reclaimed += reclaim_recordings(task, ledger, remote, now=now)
                 reclaimed += reclaim_discover(task, ledger, remote, now=now)
         except RegistryUnread as exc:
             reclaim_skipped = str(exc)

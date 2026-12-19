@@ -2,6 +2,7 @@
 import dataclasses
 import json
 import os
+import re
 import types
 
 import pytest
@@ -257,7 +258,7 @@ def test_a_live_window_with_missing_media_reports_but_allows_discover_and_reclai
         assert f"22966160_20261109-{file_time}.flv" in " ".join(row["files"])
     for _ in range(2):
         assert any("录像缺口" in line and start in line and end in line for line in dv.ledger_lines(task))
-    assert auto_run.recordings_released(task, days, {}, {}) == [DATE]
+    assert auto_run.recordings_released(task, days, {}, {}, now=0.0) == [DATE]
     assert bool(days[DATE]["built"]) == bool(host.asr_calls) == bool(recordings)
     assert not any("show_packets" in body for body in host.bodies.values())
 
@@ -587,7 +588,7 @@ def test_without_a_recorder_host_nothing_is_fetched_and_copy_keeps_the_main_rete
     host = Host()
     run(tmp_path, host)
     copy = host.bodies["disc-direct-copy"]
-    assert "rsync" not in copy and "rm -rf" in copy and "-v keep=3" in copy and "DIRECT_COPY_OK" in copy
+    assert "rsync" not in copy and "DIRECT_COPY_OK" in copy and not re.search(r"\b(rm|rmdir|unlink|find|-delete)\b", copy)     # it only copies
 
 
 def test_the_recorders_own_copy_is_fetched_first_and_read_before_the_archive(tmp_path, monkeypatch):

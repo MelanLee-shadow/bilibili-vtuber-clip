@@ -11,6 +11,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -270,25 +271,28 @@ def _bash(directory: Path):
     return Host()
 
 
-def test_E_the_direct_copy_does_not_remove_an_old_day_that_holds_a_rescued_piece_the_archive_lacks_and_reports_it(tmp_path, monkeypatch):
+def test_E_the_lane_does_not_clear_a_released_day_that_holds_a_rescued_piece_the_archive_lacks_and_reports_it(tmp_path, monkeypatch):
     direct, archive = tmp_path / "direct" / w.ROOM, tmp_path / "archive" / w.ROOM
-    days = ["2026-11-01", "2026-11-02", "2026-11-03", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05"]
+    days = ["2026-11-01", "2026-11-02", "2026-11-03"]
     for day in days:
         (direct / day).mkdir(parents=True)
-        (direct / day / f"{w.ROOM}_{day.replace('-', '')}-20-00-00.flv").write_bytes(b"x")
+        (direct / day / f"{w.ROOM}_{day.replace('-', '')}-20-00-00.xml").write_bytes(b"x")
+        (archive / day).mkdir(parents=True)
+        (archive / day / f"{w.ROOM}_{day.replace('-', '')}-20-00-00.xml").write_bytes(b"x")
     stem = f"{w.ROOM}_20261101-21-00-00"
-    (direct / "2026-11-01" / f"{stem}.flv").write_bytes(b"rescued")
+    (direct / "2026-11-01" / f"{stem}.flv").write_bytes(b"rescued" * 30_000)         # over stub_max_bytes
     (direct / "2026-11-01" / f"{stem}{rl.REPLAY_SUFFIX}").write_text("{}")
-    stem2 = f"{w.ROOM}_20261102-21-00-00"                                      # a rescued piece the archive does have: its day may go
+    stem2 = f"{w.ROOM}_20261102-21-00-00"                                      # a rescued piece the archive does have, whole: its day may go
     (direct / "2026-11-02" / f"{stem2}{rl.COPY_SUFFIX}").write_text("{}")
-    (archive / "2026-11-02").mkdir(parents=True)
     (archive / "2026-11-02" / f"{stem2}.flv").write_bytes(b"archived")
-    fake = type("L", (), {"recordings_direct_host": "", "room_id": w.ROOM})()
-    monkeypatch.setattr(dm, "layout", lambda: fake)
+    (archive / "2026-11-02" / f"{stem2}{rl.COPY_SUFFIX}").write_text("{}")
+    long_ago = time.time() - 7 * 86400
+    for path in (*direct.rglob("*"), direct):
+        os.utime(path, (long_ago, long_ago))
     monkeypatch.setattr(dm, "direct_room", lambda: str(direct))
-    monkeypatch.setattr(dm, "archive_room", lambda: str(archive))
-    copied = dm.copy_direct(_bash(tmp_path))
-    assert copied is not None and copied["status"] == "RESCUED_KEPT" and stem in copied["detail"]
+    monkeypatch.setattr(dm, "archive_dir", lambda d: f"{archive}/{d}")
+    swept = dm.read_sweep(_bash(tmp_path).run_script(name="s", body=dm.sweep_command(days, stub_max=120_000, remove=True), timeout=60).stdout)
+    assert {k: set(v) for k, v in swept["kept"].items()} == {"2026-11-01": {f"{stem}.flv video", f"{stem}{rl.REPLAY_SUFFIX} not_on_115"}}
     assert (direct / "2026-11-01").exists() and not (direct / "2026-11-02").exists() and not (direct / "2026-11-03").exists()
 
 

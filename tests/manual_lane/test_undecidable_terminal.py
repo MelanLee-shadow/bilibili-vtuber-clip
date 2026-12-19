@@ -4,6 +4,7 @@ Witness: semantictalk_1533470_1748520_12021200_m (12-06): step 9 DONE, d166 stil
 the post-review listening round.  Nothing in the lane knew that was an ending: the round took it for unfinished, an uploading
 round stopped it at the upload step again and again, and its day's recordings were never reclaimed."""
 import json
+import time
 
 import pytest
 from test_auto_round import clip, round_
@@ -94,7 +95,7 @@ def test_without_the_terminal_state_the_same_clip_is_run_into_the_upload_step_ag
 def day(tmp_path, *, package):
     reviewed(tmp_path, "undecided", package=package)
     states = ar._states(tmp_path)
-    return ar.recordings_released(tmp_path, {"2026-11-09": {"status": "COMPLETE"}}, states, {})
+    return ar.recordings_released(tmp_path, {"2026-11-09": {"status": "COMPLETE"}}, states, {}, now=time.time())
 
 
 def test_the_days_recordings_are_released_while_the_undecided_clips_package_is_there(tmp_path):
@@ -107,7 +108,7 @@ def test_the_day_stays_open_when_the_undecided_clips_package_is_gone(tmp_path):
 
 def test_an_ordinary_unpublished_clip_still_keeps_its_day_open(tmp_path):
     clip(tmp_path, "plain", {"review": {"status": "DONE"}})
-    assert ar.recordings_released(tmp_path, {"2026-11-09": {"status": "COMPLETE"}}, ar._states(tmp_path), {}) == []
+    assert ar.recordings_released(tmp_path, {"2026-11-09": {"status": "COMPLETE"}}, ar._states(tmp_path), {}, now=time.time()) == []
 
 
 def test_the_owners_listening_after_the_review_reopens_it(tmp_path):

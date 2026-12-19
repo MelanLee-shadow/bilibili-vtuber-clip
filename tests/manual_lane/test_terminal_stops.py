@@ -180,7 +180,7 @@ def test_the_round_the_recordings_and_the_discovery_media_agree_for_every_kind_o
     published = {c: None for c in states if c.startswith("published")}
     expected_done = {kind: done for kind, (_build, done) in KINDS.items()}
     # 1. the day's recordings
-    released = ar.recordings_released(task, days, states, published)
+    released = ar.recordings_released(task, days, states, published, now=time.time())
     assert {kind for kind, date in dates.items() if date in released} == {k for k, v in expected_done.items() if v}
     # 2. the day's discovery media
     ledger = {"clips": {}}
@@ -225,6 +225,7 @@ def a_stale_day(tmp_path, monkeypatch, *, age_days, bcut=True, on_115=True):
     if on_115:
         (archive / "2026-10-01" / "rec1.flv").write_bytes(b"0" * 10)
     monkeypatch.setattr(discover_media, "archive_dir", lambda date: str(archive / date))
+    monkeypatch.setattr(ar, "root_script", lambda cmd, env: cmd.replace("'\\''", "'") + "\n")      # 115 is read as root: here, as this user
     ledger = json.loads(discover.ledger_path(task).read_text())
     ledger["days"]["2026-10-01"]["segments"] = [{"name": "rec1", "path": "/rec/2026-10-01/rec1.flv", "stub": False}]
     discover.ledger_path(task).write_text(json.dumps(ledger))

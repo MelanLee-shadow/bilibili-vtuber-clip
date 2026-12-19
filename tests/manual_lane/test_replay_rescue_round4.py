@@ -6,9 +6,11 @@ neighbour that must not change) pass on both.  The controller-side items (1, 3, 
 """
 
 import json
+import os
 import re
 import struct
 import subprocess
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -115,23 +117,22 @@ def test_4_a_failure_that_will_be_retried_keeps_the_download_while_attempts_rema
     assert not (Path(last.work_dir) / "dl").exists()
 
 
-def test_4_a_provenance_with_no_video_is_reported_once_and_goes_with_its_old_day(tmp_path, monkeypatch):
+def test_4_a_provenance_with_no_video_is_reported_once_and_goes_with_its_released_day(tmp_path, monkeypatch):
     direct, archive = tmp_path / "direct" / w.ROOM, tmp_path / "archive" / w.ROOM
-    days = ["2026-11-01", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05"]
-    for day in days:
-        (direct / day).mkdir(parents=True)
-        (direct / day / f"{w.ROOM}_{day.replace('-', '')}-20-00-00.flv").write_bytes(b"x")
+    (direct / "2026-11-01").mkdir(parents=True)
     stem = f"{w.ROOM}_20261101-21-00-00"                       # a landing that was killed after its provenance: no video was ever there
     (direct / "2026-11-01" / f"{stem}{rl.REPLAY_SUFFIX}").write_text("{}")
-    fake = type("L", (), {"recordings_direct_host": "", "room_id": w.ROOM})()
-    monkeypatch.setattr(dm, "layout", lambda: fake)
+    long_ago = time.time() - 7 * 86400
+    for path in (direct / "2026-11-01" / f"{stem}{rl.REPLAY_SUFFIX}", direct / "2026-11-01"):
+        os.utime(path, (long_ago, long_ago))
     monkeypatch.setattr(dm, "direct_room", lambda: str(direct))
-    monkeypatch.setattr(dm, "archive_room", lambda: str(archive))
+    monkeypatch.setattr(dm, "archive_dir", lambda d: f"{archive}/{d}")
     host = _bash(tmp_path)
-    first = dm.copy_direct(host)
-    assert first is not None and first["status"] == "RESCUE_ORPHAN_REMOVED" and stem in first["detail"]
+    sweep = lambda: dm.read_sweep(host.run_script(name="s", body=dm.sweep_command(["2026-11-01"], stub_max=120_000, remove=True), timeout=60).stdout)
+    first = sweep()
+    assert first["orphans"] == [f"2026-11-01 {stem}"] and first["swept"] == ["2026-11-01"]
     assert not (direct / "2026-11-01").exists()
-    assert dm.copy_direct(host)["status"] == "OK"               # said once: the next look finds nothing to say
+    assert sweep()["orphans"] == [] and sweep()["swept"] == []         # said once: the next look finds nothing to say
 
 
 # ===== item 5: a defect after something landed keeps what landed ====================================================================

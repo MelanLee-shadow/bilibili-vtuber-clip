@@ -267,7 +267,7 @@ class DiscoverRules(_RuleMetadata, total=False):
     broadcast_day_start_hour: int
     stream_gap_minutes: int
     recording_cut_minutes: int
-    direct_keep_days: int
+    kept_day_report_days: int
     recording_gap_min_seconds: float
     auto_not_before: str
     auto_recent_dates: int

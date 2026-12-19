@@ -1,6 +1,5 @@
 """One definition of "this lane clip is published": the lane's reclaim (auto_run) and runtime_gc ask the same function
 (title_history.lane_published) of the same registry, and the clip's own online.json says nothing either way."""
-import json
 import os
 import time
 from datetime import datetime
@@ -91,7 +90,7 @@ def test_the_days_recordings_wait_for_the_registry_not_for_online_json(tmp_path,
     register(monkeypatch, tmp_path, [{"cid": "reg_only", "date": "2026-11-16"}])
     days = {d: {"status": "COMPLETE"} for d in ("2026-11-15", "2026-11-16")}
     states = ar._states(tmp_path)
-    assert ar.recordings_released(tmp_path, days, states, ar._published(None, states)) == ["2026-11-16"]
+    assert ar.recordings_released(tmp_path, days, states, ar._published(None, states), now=time.time()) == ["2026-11-16"]
 
 
 def test_the_package_video_is_kept_from_the_registrys_clock_not_online_jsons(tmp_path, monkeypatch):

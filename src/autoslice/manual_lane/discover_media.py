@@ -26,13 +26,13 @@ import json
 import os
 import re
 import shlex
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
-from .adapters import REMOTE_SYSTEM_PY, Remote, root_script
+from .adapters import REMOTE_SYSTEM_PY, LocalRemote, Remote, root_script
 from .lane_rules import rules
 from .layout import layout
 from .parallel import slot
@@ -306,9 +306,10 @@ def copy_direct(remote: Remote, done: Sequence[str] = ()) -> dict[str, str] | No
     """Copy the recorder's newest days straight to the media host (layout `recordings_direct_host` / `_root`): of the
     newest `discover.auto_recent_dates` days, those not earlier than `auto_not_before` and not in `done` (the days
     discovery is skipping this round).  A day directory whose `.source` names another supplier is left
-    to that supplier.  `direct_keep_days` copies are kept, also without a host (the media host's own recorder supplies
-    the days, ops/recording/oci3_lane_spool_copy.sh).  None when there is no direct root; a failure is said and stops
-    nothing: the days that are here, and the archive, are still read."""
+    to that supplier.  This only copies: nothing is deleted here.  When a day's recordings may go is decided once, by
+    `auto_run.recordings_released`, and carried out by `auto_run.reclaim_recordings` (the videos) and `sweep_command` (what is
+    left beside them).  None when there is no direct root; a failure is said and stops nothing: the days that are here, and
+    the archive, are still read."""
     host, room = layout().recordings_direct_host, direct_room()
     if not room:
         return None
@@ -324,35 +325,141 @@ def copy_direct(remote: Remote, done: Sequence[str] = ()) -> dict[str, str] | No
             f"for d in $days; do mark={shlex.quote(room)}/\"$d\"/.source; "
             f"if [ -f \"$mark\" ] && [ \"$(cat \"$mark\")\" != host ]; then continue; fi; "
             f"rsync -a --partial --chmod=Du+rwx,Fu+rw {source}\"$d\" {shlex.quote(room + '/')} || exit 22; echo host > \"$mark\"; done\n")
-    body = (f"mkdir -p {shlex.quote(room)} || exit 20\n" + (fetch if host else "days=\n") +
-            # an old day is removed from the direct directory unless it holds a piece this lane made itself (a rescued recording: its
-            # provenance file beside it) that the archive does not hold whole - the video, its danmaku and the provenance, each under the
-            # same name and with the same size - or that the spool mover has not released (its receipt): no other copy, the day is kept and reported.  A provenance with no video
-            # beside it is what a landing killed half way left: nothing to archive, so the day goes, and says so once
-            'same() { [ -f "$1" ] && [ -f "$2" ] && [ "$(' + file_size('"$1"', follow_links=True)
-            + ')" -eq "$(' + file_size('"$2"', follow_links=True) + ')" ]; }\n'
-            f"ls {shlex.quote(room)} | grep -E '{day}' | sort | "
-            f"awk -v keep={int(cfg['direct_keep_days'])} '{{ dates[NR]=$0; if (NR > keep) print dates[NR-keep] }}' | "
-            f"while read -r d; do keep=0; orphans=; here={shlex.quote(room)}/\"$d\"; there={shlex.quote(archive_room())}/\"$d\"; "
-            f"for p in \"$here\"/*{REPLAY_SUFFIX} \"$here\"/*{COPY_SUFFIX}; do "
-            f"[ -e \"$p\" ] || continue; stem=$(basename \"$p\"); stem=${{stem%{REPLAY_SUFFIX}}}; stem=${{stem%{COPY_SUFFIX}}}; "
-            f"if [ ! -e \"$here/$stem.flv\" ] && [ ! -e \"$here/$stem.mp4\" ]; then "
-            f"[ -e \"$there/$stem.flv\" ] || [ -e \"$there/$stem.mp4\" ] || orphans=\"$orphans $stem\"; continue; fi; "
-            f"for f in \"$stem.flv\" \"$stem.mp4\" \"$stem.xml\" \"$(basename \"$p\")\"; do [ -e \"$here/$f\" ] && ! same \"$here/$f\" \"$there/$f\" && {{ keep=1; echo \"RESCUED_KEPT $d $f\"; }}; done; "
-            f"[ -e \"$here/$stem{RECEIPT_SUFFIX}\" ] || {{ keep=1; echo \"RESCUED_KEPT $d $stem{RECEIPT_SUFFIX}\"; }}; done; "
-            f"if [ \"$keep\" = 0 ]; then for o in $orphans; do echo \"RESCUE_ORPHAN_REMOVED $d $o\"; done; rm -rf \"$here\"; fi; done\n"
-            "echo DIRECT_COPY_OK $days\n")
+    body = f"mkdir -p {shlex.quote(room)} || exit 20\n" + (fetch if host else "days=\n") + "echo DIRECT_COPY_OK $days\n"
     result = remote.run_script(name="disc-direct-copy", body=body, timeout=7200)
     if result.rc != 0 or "DIRECT_COPY_OK" not in result.stdout:
         return {"status": "FAILED", "detail": f"rc={result.rc} {(result.stdout + result.stderr)[-300:]}"}
-    kept = [line.split(None, 1)[1] for line in result.stdout.splitlines() if line.startswith("RESCUED_KEPT ")]
-    if kept:
-        return {"status": "RESCUED_KEPT", "detail": "not removed, the archive does not hold these files of a rescued recording under the same name and size, or the spool mover has not released it (day file): " + "; ".join(kept)}
-    orphans = [line.split(None, 1)[1] for line in result.stdout.splitlines() if line.startswith("RESCUE_ORPHAN_REMOVED ")]
-    if orphans:      # said once: the day is gone with them
-        return {"status": "RESCUE_ORPHAN_REMOVED", "detail": "removed with their old day: a rescue's provenance with no video (a landing that was killed, "
-                "never completed) (day stem): " + "; ".join(orphans)}
     return {"status": "OK", "detail": result.stdout.strip().splitlines()[-1]}
+
+
+RECLAIM_SCRIPT = "auto-reclaim-"     # the name of every script that deletes (the three reclaims; a dry run refuses a deleting body under it)
+
+
+def deleting(text: str) -> bool:
+    return re.search(r"-delete\b|(^|[\s;&|(])(rm|unlink|shred)\s", text) is not None
+
+
+class DryRemote(LocalRemote):
+    """Runs a dry run's scripts on this machine, and refuses a reclaim script (`RECLAIM_SCRIPT`) that would delete.  Other scripts
+    (the registry's root boundary, whose wrapper removes its own temp stamp) only read and run as they are.  A reclaim script that the
+    real run runs as root (115 is read by root only) goes through `run_root`: the command is searched for deleting before the
+    root wrapper, which removes its own temp stamp, is put round it."""
+
+    def run_script(self, *, name: str, body: str, timeout: int | None) -> RemoteResult:
+        if name.startswith(RECLAIM_SCRIPT) and deleting(body):
+            raise AssertionError(f"a dry run may not delete: {name}")
+        return super().run_script(name=name, body=body, timeout=timeout)
+
+    def run_root(self, *, name: str, command: str, body: str, timeout: int | None) -> RemoteResult:
+        if deleting(command):
+            raise AssertionError(f"a dry run may not delete: {name}")
+        return LocalRemote.run_script(self, name=name, body=body, timeout=timeout)
+
+
+def archive_probe(path: str) -> str:
+    """Shell lines that end the script with `ARCHIVE_UNREADABLE` (rc 3) when `path`, a directory of 115, cannot be looked at for want of
+    permission (/root is 0700: the lane user cannot, root can).  A path that is not there passes: its files are then missing, which is
+    another thing, and a script that cannot tell the two apart would report a day's files as missing when it could not read them."""
+    code = "import os, sys\ntry:\n    os.stat(sys.argv[1])\nexcept FileNotFoundError:\n    pass\nexcept OSError:\n    sys.exit(3)\n"
+    return shlex.join([REMOTE_SYSTEM_PY, "-I", "-c", code, path]) + ' || { echo ARCHIVE_UNREADABLE; exit 3; }\n'
+
+
+def day_on_115(day: Mapping[str, Any]) -> str:
+    """Shell that says `DISCOVER_NOT_ON_115` (and ends) unless 115 holds, non-empty, every recording of the ledger day (stubs apart):
+    what a day given up on is rebuilt from.  Run as root; says `ARCHIVE_UNREADABLE` where it cannot read."""
+    paths = [f"{archive_dir(PurePosixPath(str(s['path'])).parent.name)}/{PurePosixPath(str(s['path'])).name}"
+             for s in [*day.get("segments", []), *day.get("reclaimed_segments", [])] if not s.get("stub")]
+    return (archive_probe(str(PurePosixPath(paths[0]).parent)) if paths else "") + "".join(
+        f"[ \"$({file_size(shlex.quote(p), timeout=120)} 2>/dev/null || echo 0)\" -gt 0 ] || {{ echo DISCOVER_NOT_ON_115; exit 0; }}\n" for p in paths)
+
+
+def day_dirs(days: Mapping[str, Mapping[str, Any]]) -> dict[str, set[str]]:
+    """Each recorder day directory the ledger has a recording in, with the broadcast days that have one there (a directory holds the
+    small hours of the day before, U429, so one directory can serve two days)."""
+    holders: dict[str, set[str]] = {}
+    for date, day in days.items():
+        for seg in [*day.get("reclaimed_segments", []), *day.get("segments", [])]:
+            holders.setdefault(PurePosixPath(str(seg["path"])).parent.name, set()).add(date)
+    return holders
+
+
+def sweep_command(dirs: Sequence[str], *, stub_max: int, remove: bool) -> str:
+    """The media-host command that clears the day directories `dirs` of what is left beside their videos once their days are released
+    (`auto_run.reclaim_recordings` says which: every day with a recording there is done with, and the videos are gone).  A directory goes
+    whole or not at all, and only when nothing in it is the last copy: no video of its own is left (a stub shell, under `stub_max` bytes,
+    is nothing: discovery skips it), every other file is on 115 under the same name and size (a rescued piece's provenance with no video
+    here or on 115 is a landing that was killed: it goes and says so once), and nothing in it was written for 24 hours.  Says per file
+    `DOOMED <path>`, per directory `SWEPT <dir>` or `KEPT <dir> <file> <video|not_on_115>` / `QUIET <dir>`, then every day directory still
+    here as `PRESENT <dir> <KiB>`, then `SWEEP_OK`.  `remove` False only says what it would do."""
+    room = shlex.quote(direct_room() or "")
+    size = file_size('"$1"', follow_links=True)
+    arch = file_size('"$2"', timeout=120, follow_links=True)
+    delete, drop = ('rm -f -- "$p"; ', 'rmdir "$here" || { echo "KEPT $d . not_empty"; return 0; }; ') if remove else ("", "")
+    markers = f".source|.copy_pending|*{RECEIPT_SUFFIX}"
+    shell = (
+        (archive_probe(archive_dir(dirs[0])) if dirs else "")
+        + f'size() {{ {size}; }}\n'
+        f'same() {{ [ -f "$1" ] && [ -f "$2" ] && [ "$({size})" -eq "$({arch})" ]; }}\n'
+        'sweep() {\n'
+        '  d=$1; here=$2; there=$3; [ -d "$here" ] || return 0\n'
+        '  [ -z "$(find "$here" -mindepth 1 -type f -mmin -1440 | head -n 1)" ] || { echo "QUIET $d"; return 0; }\n'
+        '  keep=0; doomed=; orphans=\n'
+        '  for p in "$here"/* "$here"/.[!.]*; do\n'
+        '    [ -e "$p" ] || continue; n=$(basename "$p"); stem=${n%.*}; ok=0\n'
+        '    case "$n" in\n'
+        f'      {markers}) ok=1;;\n'
+        f'      *{REPLAY_SUFFIX}|*{COPY_SUFFIX}) stem=${{n%{REPLAY_SUFFIX}}}; stem=${{stem%{COPY_SUFFIX}}}\n'
+        '        if [ ! -e "$here/$stem.flv" ] && [ ! -e "$here/$stem.mp4" ] && [ ! -e "$there/$stem.flv" ] && [ ! -e "$there/$stem.mp4" ]; then\n'
+        '          orphans="$orphans $stem"; ok=1; elif same "$p" "$there/$n"; then ok=1; fi;;\n'
+        '      *.flv|*.mp4) if [ "$(size "$p")" -lt ' + str(int(stub_max)) + ' ]; then ok=1; else echo "KEPT $d $n video"; keep=1; continue; fi;;\n'
+        '      *.xml) for v in "$here/$stem.flv" "$here/$stem.mp4"; do [ -f "$v" ] && [ "$(size "$v")" -lt ' + str(int(stub_max)) + ' ] && ok=1; done\n'
+        '        [ $ok = 1 ] || { same "$p" "$there/$n" && ok=1; };;\n'
+        '      *) same "$p" "$there/$n" && ok=1;;\n'
+        '    esac\n'
+        '    if [ $ok = 1 ]; then doomed="$doomed$p\n"; else echo "KEPT $d $n not_on_115"; keep=1; fi\n'
+        '  done\n'
+        '  [ $keep = 0 ] || return 0\n'
+        f'  printf "%b" "$doomed" | while read -r p; do [ -n "$p" ] || continue; echo "DOOMED $p"; {delete}done\n'
+        f'  {drop}echo "SWEPT $d"; for o in $orphans; do echo "ORPHAN $d $o"; done\n'
+        '}\n'
+        + "".join(f"sweep {shlex.quote(d)} {shlex.quote(f'{direct_room()}/{d}')} {shlex.quote(archive_dir(d))}\n" for d in dirs if is_date(d))
+        + f'for p in {room}/*; do [ -d "$p" ] || continue; n=$(basename "$p"); '
+        'case "$n" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) echo "PRESENT $n $(du -sk "$p" | cut -f1)";; esac; done\n'
+        'echo SWEEP_OK\n')
+    return shell
+
+
+class Sweep(TypedDict):
+    swept: list[str]               # directories that went (or would)
+    doomed: list[str]              # the files that went (or would), by path
+    orphans: list[str]             # `<dir> <stem>`: a provenance with no video, gone with its directory
+    kept: dict[str, list[str]]     # directory -> `<file> <why>` of what is not removable
+    quiet: list[str]               # directories written in the last 24 hours
+    present: dict[str, int]        # every day directory still here (KiB)
+
+
+def read_sweep(stdout: str) -> Sweep | None:
+    """`sweep_command`'s answer, or None when it did not get to the end."""
+    out: Sweep = {"swept": [], "doomed": [], "orphans": [], "kept": {}, "quiet": [], "present": {}}
+    if "SWEEP_OK" not in stdout.splitlines():
+        return None
+    for line in stdout.splitlines():
+        tag, _, rest = line.partition(" ")
+        if tag == "SWEPT":
+            out["swept"].append(rest)
+        elif tag == "DOOMED":
+            out["doomed"].append(rest)
+        elif tag == "ORPHAN":
+            out["orphans"].append(rest)
+        elif tag == "QUIET":
+            out["quiet"].append(rest)
+        elif tag == "KEPT":
+            day, _, what = rest.partition(" ")
+            out["kept"].setdefault(day, []).append(what)
+        elif tag == "PRESENT":
+            day, _, kib = rest.partition(" ")
+            out["present"][day] = int(kib)
+    return out
 
 
 def _as_root(remote: Remote, name: str, command: str, *, timeout: int, owned: str | None = None,
@@ -555,3 +662,47 @@ def prepare(remote: Remote, segment: Segment, directory: Path, prior: Prepared |
         doc["beat_duration_ms"] = beat_duration if beat_duration is not None else _beat_audio_duration(remote, segment)
     write_json(directory / "prepared.json", doc)
     return doc
+
+
+def kept_old_days(sweep: Sweep, holders: Mapping[str, set[str]], days: Mapping[str, Mapping[str, Any]], waiting: Mapping[str, Sequence[str]],
+                  *, today: str, report_days: int, finished: Sequence[str]) -> list[dict[str, Any]]:
+    """One entry per day directory that is still here more than `report_days` after its date, with why: no ledger day has a recording
+    there, discovery of a day in it is not finished, a day in it still waits for clips (`waiting`: day -> clips), a file was written
+    in the last 24 hours, or `sweep_command` found a file in it that is not removable.  Said again every round: a day kept for a clip that
+    never finishes holds about 5 GB of disk."""
+    cutoff = (dt.date.fromisoformat(today) - dt.timedelta(days=report_days)).isoformat()
+    out = []
+    for d, kib in sorted(sweep["present"].items()):
+        if d > cutoff or d in sweep["swept"]:
+            continue
+        why = [] if holders.get(d) else ["no recording of a day in the ledger lies here"]
+        for date in sorted(holders.get(d, ())):
+            if days[date].get("status") not in finished:
+                why.append(f"{date}: discovery is {days[date].get('status')}")
+            elif waiting.get(date):
+                why.append(f"{date}: clips not done with: {', '.join(waiting[date])}")
+        why += ["a file was written in the last 24 hours"] * (d in sweep["quiet"]) + [f"not removable: {w}" for w in sweep["kept"].get(d, [])]
+        out.append({"date": d, "what": "recordings", "status": "KEPT_OLD_DAY", "mib": kib // 1024, "why": why})
+    return out
+
+
+def sweep_direct(run: Callable[[str, bool], RemoteResult], days: Mapping[str, Mapping[str, Any]], released: Sequence[str], waiting: Mapping[str, Sequence[str]],
+                 *, now: float, dry_run: bool) -> list[dict[str, Any]]:
+    """Clear the day directories whose days are all in `released` (`sweep_command`; `run(command, root)` runs its text on the media host, as
+    root when there is a directory to clear: 115 is read by root only) and list the old directories that stay (`kept_old_days`): the entries
+    of `auto_run.reclaim_recordings`' round report."""
+    from .discover import FINISHED
+
+    holders = day_dirs(days)
+    clear = [d for d, dates in holders.items() if dates <= set(released)]
+    result = run(sweep_command(clear, stub_max=int(rules("discover")["stub_max_bytes"]), remove=not dry_run), bool(clear))
+    if (swept := read_sweep(result.stdout) if result.rc == 0 else None) is None:
+        return [{"date": "", "what": "recordings", "status": "FAILED", "detail": (result.stdout + result.stderr)[-300:]}]
+    out: list[dict[str, Any]] = []
+    for d in swept["swept"]:
+        gone = [p for p in swept["doomed"] if PurePosixPath(p).parent.name == d]
+        out.append({"date": d, "what": "recordings", "status": "SWEPT", "left_over": [PurePosixPath(p).name for p in gone],
+                    **({"files": [{"path": p, "bytes": Path(p).stat().st_size} for p in gone]} if dry_run else {})})
+    out += [{"date": o.split()[0], "what": "recordings", "status": "RESCUE_ORPHAN_REMOVED", "stem": o.split()[1]} for o in swept["orphans"]]
+    return out + kept_old_days(swept, holders, days, waiting, today=dt.datetime.fromtimestamp(now, BEIJING).date().isoformat(),
+                               report_days=int(rules("discover")["kept_day_report_days"]), finished=FINISHED)

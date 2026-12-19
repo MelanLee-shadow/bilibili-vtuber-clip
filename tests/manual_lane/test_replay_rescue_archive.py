@@ -4,8 +4,10 @@ side (the archive row, the copies to 115 and 123) is tested in tests/test_record
 """
 
 import json
+import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -39,31 +41,41 @@ def host(tmp_path, monkeypatch):
 
 def _land(direct: Path, day: str = "2026-11-01") -> str:
     stem = f"{w.ROOM}_{day.replace('-', '')}-21-00-00"
-    (direct / day / f"{stem}.flv").write_bytes(b"rescued video" * 100)
+    (direct / day / f"{stem}.flv").write_bytes(b"rescued video" * 20_000)       # over stub_max_bytes
     (direct / day / f"{stem}.xml").write_bytes(b"<i/>")
     (direct / day / f"{stem}{dm.REPLAY_SUFFIX}").write_text(json.dumps({"schema": rl.PROVENANCE_SCHEMA, "stem": stem}))
     return stem
 
 
-def test_an_old_day_with_a_rescued_piece_is_removed_only_when_the_archive_holds_every_file_under_the_same_name_and_size(host):
+def _sweep(bash, *dirs):
+    """The lane's clearing of released day directories (`discover_media.sweep_command`), for real on this machine; the files are a week old."""
+    for day in dirs:
+        directory = Path(dm.direct_room()) / day
+        for path in (*directory.iterdir(), directory):
+            os.utime(path, (time.time() - 7 * 86400,) * 2)
+    result = bash.run_script(name="sweep", body=dm.sweep_command(dirs, stub_max=120_000, remove=True), timeout=60)
+    return dm.read_sweep(result.stdout)
+
+
+def test_a_released_day_with_a_rescued_piece_is_cleared_only_when_the_archive_holds_every_file_under_the_same_name_and_size(host):
     direct, archive, bash = host
     stem = _land(direct)
+    day = direct / "2026-11-01"
     (archive / "2026-11-01").mkdir(parents=True)
-    # the archive has the video under the name, but a part of it: the day stays, whatever the old existence check said
-    (archive / "2026-11-01" / f"{stem}.flv").write_bytes((direct / "2026-11-01" / f"{stem}.flv").read_bytes()[:-1])
-    kept = dm.copy_direct(bash)
-    assert kept is not None and kept["status"] == "RESCUED_KEPT" and f"{stem}.flv" in kept["detail"] and (direct / "2026-11-01").exists()
-    (archive / "2026-11-01" / f"{stem}.flv").write_bytes((direct / "2026-11-01" / f"{stem}.flv").read_bytes())
-    still = dm.copy_direct(bash)                                              # the video is whole, the danmaku and the provenance are not there
-    assert still is not None and still["status"] == "RESCUED_KEPT" and (direct / "2026-11-01").exists()
+    # the video is still here: whatever the archive holds, it is `reclaim_recordings` that lets a video go (115 same size + the mover's receipt)
+    kept = _sweep(bash, "2026-11-01")
+    assert f"{stem}.flv video" in kept["kept"]["2026-11-01"] and day.exists()
+    shutil.copy(day / f"{stem}.flv", archive / "2026-11-01" / f"{stem}.flv")
+    (day / f"{stem}.flv").unlink()                                         # the lane reclaimed it: 115 holds it
+    still = _sweep(bash, "2026-11-01")                                     # the danmaku and the provenance are not on 115
+    assert set(still["kept"]["2026-11-01"]) == {f"{stem}.xml not_on_115", f"{stem}{dm.REPLAY_SUFFIX} not_on_115"} and day.exists()
+    (archive / "2026-11-01" / f"{stem}.xml").write_bytes(b"<i/>x")          # another size
+    assert f"{stem}.xml not_on_115" in _sweep(bash, "2026-11-01")["kept"]["2026-11-01"]
     for suffix in (".xml", dm.REPLAY_SUFFIX):
-        shutil.copy(direct / "2026-11-01" / f"{stem}{suffix}", archive / "2026-11-01" / f"{stem}{suffix}")
-    unreleased = dm.copy_direct(bash)                       # the archive holds all three, but the spool mover has not said it may go
-    assert unreleased is not None and unreleased["status"] == "RESCUED_KEPT" and dm.RECEIPT_SUFFIX in unreleased["detail"]
-    assert (direct / "2026-11-01").exists()
-    (direct / "2026-11-01" / f"{stem}{dm.RECEIPT_SUFFIX}").write_text("{}")
-    done = dm.copy_direct(bash)
-    assert done is not None and done["status"] == "OK" and not (direct / "2026-11-01").exists()
+        shutil.copy(day / f"{stem}{suffix}", archive / "2026-11-01" / f"{stem}{suffix}")
+    (day / f"{stem}{dm.RECEIPT_SUFFIX}").write_text("{}")                  # the mover's receipt is the lane's own marker: it goes with the day
+    done = _sweep(bash, "2026-11-01")
+    assert done["swept"] == ["2026-11-01"] and not day.exists()
 
 
 def test_a_rescued_piece_is_reclaimed_by_the_lane_like_a_recorded_one(tmp_path, monkeypatch):
@@ -99,12 +111,14 @@ def test_a_rescued_piece_is_reclaimed_by_the_lane_like_a_recorded_one(tmp_path, 
     def run(name, body, remote):
         done = subprocess.run(["bash", "-c", body], capture_output=True, text=True)
         return RemoteResult(done.returncode, done.stdout, done.stderr)
+    def deleted(done):
+        return [e for e in done if e.get("deleted")]
     first = ar.reclaim_recordings(tmp_path, {"clips": {}}, FakeRemote(on_script=run))
-    assert not first or first[0]["deleted"] == [] and (direct / date / "rescued.flv").exists()            # the archive does not have it: it stays
+    assert not deleted(first) and (direct / date / "rescued.flv").exists()            # the archive does not have it: it stays
     (arch / date / "rescued.flv").write_bytes(big)
     second = ar.reclaim_recordings(tmp_path, {"clips": {}}, FakeRemote(on_script=run))
     # 115 shows the name and the size, but the spool mover (the one that judges "safe on 115 and 123") has not left its receipt: it stays
-    assert not second or second[0]["deleted"] == [] and (direct / date / "rescued.flv").exists()
+    assert not deleted(second) and (direct / date / "rescued.flv").exists()
     (direct / date / f"rescued{dm.RECEIPT_SUFFIX}").write_text("{}")
     third = ar.reclaim_recordings(tmp_path, {"clips": {}}, FakeRemote(on_script=run))
-    assert third[0]["deleted"] == ["rescued.flv"] and not (direct / date / "rescued.flv").exists()
+    assert deleted(third)[0]["deleted"] == ["rescued.flv"] and not (direct / date / "rescued.flv").exists()

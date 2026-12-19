@@ -156,6 +156,8 @@ class FakeRemote:
             return RemoteResult(0, json.dumps({"duration": 60.0, "silences": self.silences}) + "\n", "")
         if self.on_script:
             return self.on_script(name, body, self)
+        if name.endswith("recordings-leftovers"):      # the round's look at the direct recordings directory (auto_run.reclaim_recordings): nothing there
+            return RemoteResult(0, "SWEEP_OK\n", "")
         return RemoteResult(self.rc, "", "")
 
     def sha256(self, remote_path):
