@@ -1,12 +1,15 @@
 """The one way the manual lane reads a recording on the media host.
 
-Every command that takes a source recording as ffmpeg input is built here and nowhere else (tests/manual_lane/
-test_source_read_guard.py scans the lane's sources for it).  What the three readers of a recording (the first cut,
-the pieces of a compilation, the pieces of a trim) and the silence probe before the cut share:
+Every command that takes a source recording as ffmpeg input is built here and nowhere else, and so is every path of a
+recording (tests/manual_lane/test_source_read.py scans the lane's sources for both).  What the three readers of a
+recording (the first cut, the pieces of a compilation, the pieces of a trim) and the silence probe before the cut share:
 
-- where the recording is: the clip's own record (`clip.source_dir`), else the directory of this run, else the work
-  directory's `sources/`; `clip_source_dir` finds it and records it, `require_source` names what was looked for when
-  there is no file;
+- where the recording is: this machine's copy first (the clip's own record `clip.source_dir`, else the directory of this
+  run, else the work directory's `sources/`), then the day's copy on 115 (the archive, `archive_copy`); `find_recording`
+  is the one function that answers, and names what was looked in when there is no file.  A copy on 115 must be the
+  file that was selected (its size in the discover ledger) and is never written back as `clip.source_dir`: that
+  record is where the lane's reclaims and the cleanups look for what a clip still needs, and a local copy that comes
+  back is read again;
 - who can read it: the recording may be a link into a mount only root can read, so the existence check and the
   reading run as root through `adapters.root_script`, and what they write is handed back to the lane's user;
 - how it is encoded: one set of encoder arguments, `source_cut_script` below; the whole-recording audio track that discovery
@@ -17,10 +20,14 @@ from __future__ import annotations
 
 import shlex
 from collections.abc import Mapping, Sequence
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, NamedTuple
 
 from .adapters import Remote, root_script
 from .state import ClipState, StateError
+
+if TYPE_CHECKING:
+    from .runner import Ctx
 
 HOST_ENCODE = "host_encode"   # lane_rules concurrency row: how many clips of the process encode video on the media host at once
 PREROLL_S = 30.0       # coarse input seek before the cut point: decoding headroom for keyframe landing errors (FLV, TS)
@@ -30,7 +37,25 @@ AUDIO_ENCODE = ("-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2")
 
 
 class SourceMissing(StateError):
-    """No file of the named recording in any directory it could be in; the message says which were looked in."""
+    """No file of the named recording in any place it could be in; the message says which were looked in."""
+
+    code = "SOURCE_RECORDING_MISSING"
+
+
+class SourceMismatch(SourceMissing):
+    """115 holds a file of the recording's name that is not the one selected (another size): it is not used."""
+
+    code = "SOURCE_RECORDING_MISMATCH"
+
+
+class Recording(NamedTuple):
+    """Where a recording is read from.  `path`: the file to give ffmpeg.  `archived`: it is 115's copy (a mount only
+    root reads, so only a command run as root reads it).  `directory`: where a record of the recording names it (the
+    directory it was found in; the first place looked in when only 115 has it): what a manifest keeps, never the archive."""
+
+    path: str
+    archived: bool
+    directory: str
 
 
 def _as_root(command: str, owned_dir: str, *, recursive: bool = True, source: str | None = None) -> str:
@@ -97,32 +122,113 @@ def source_exists_script(path: str) -> str:
                        local_dirs=(str(PurePosixPath(path).parent),))
 
 
+def recording_path(directory: str, name: str) -> str:
+    """The file `name` of a recording directory: the one place a recording's path is put together (a scan in
+    tests/manual_lane/test_source_read.py keeps every other module from joining a source directory and a recording name)."""
+    return f"{directory.rstrip('/')}/{name}"
+
+
+def default_source_dir(remote_dir: str) -> str:
+    """The `sources/` directory beside the work directory `remote_dir` (`<root>/<cid>`)."""
+    return f"{remote_dir.rsplit('/', 1)[0]}/sources"
+
+
 def find_source_dir(remote: Remote, name: str, directories: Sequence[str]) -> str | None:
     """The first of `directories` that holds a file `name`, or None."""
     for directory in dict.fromkeys(directories):
-        path = f"{directory.rstrip('/')}/{name}"
-        if remote.run_script(name="source-exists", body=source_exists_script(path), timeout=120).rc == 0:
+        body = source_exists_script(recording_path(directory, name))
+        if remote.run_script(name="source-exists", body=body, timeout=120).rc == 0:
             return directory
     return None
 
 
-def require_source_dir(remote: Remote, *, cid: str, name: str, directories: Sequence[str]) -> str:
-    found = find_source_dir(remote, name, directories)
-    if found is None:
-        raise SourceMissing(f"{cid}: the recording {name} is in none of the directories looked in: "
-                            f"{', '.join(dict.fromkeys(directories)) or '(none)'}")
-    return found
+class ArchiveCopy(NamedTuple):
+    path: str            # the recording's file in the 115 archive
+    size: int | None     # the size the selection recorded (discover ledger); None when no record says
 
 
-def clip_source_dir(remote: Remote, state: ClipState, *, requested: str | None, default_dir: str) -> str:
+def archive_copy(task: Path, name: str, directories: Sequence[str]) -> ArchiveCopy | None:
+    """Where 115 holds the recording `name`, or None when that cannot be told or no archive is configured.  The day is the
+    directory the recording lay in, as `auto_run.reclaim_recordings` takes it from the ledger's segment (`path.parent.name`:
+    the recorder's calendar directory, which is not always the broadcast day); a recording the ledger has no segment of is
+    told by the day directory of one of `directories`."""
+    from .discover import load_ledger
+    from .discover_media import archive_dir, is_date
+
+    stem = PurePosixPath(name).stem
+    segments = (s for day in load_ledger(task)["days"].values() for s in [*day.get("reclaimed_segments", []), *day.get("segments", [])])
+    segment = next((s for s in segments if s["name"] == stem), None)
+    date = PurePosixPath(str(segment["path"])).parent.name if segment else next(
+        (d for d in (PurePosixPath(x).name for x in directories) if is_date(d)), "")
+    if not is_date(date):
+        return None
+    try:
+        return ArchiveCopy(recording_path(archive_dir(date), name), int(segment["size"]) if segment else None)
+    except (OSError, KeyError):         # layout names no archive root and the recorder topology is not there: nothing to look in
+        return None
+
+
+def _size_on_115(remote: Remote, path: str) -> int:
+    """The size of the file `path` on 115 (read as root); 0 when there is none."""
+    body = root_script(f"stat -L -c %s {shlex.quote(path)}".replace("'", "'\\''"), env=(),
+                       local_dirs=(str(PurePosixPath(path).parent),))
+    result = remote.run_script(name="source-size", body=body, timeout=120)
+    text = result.stdout.strip()
+    return int(text) if result.rc == 0 and text.isdigit() else 0
+
+
+def find_recording(remote: Remote, *, task: Path, cid: str, name: str, directories: Sequence[str]) -> Recording:
+    """The one answer to "where is the recording `name`" for a clip that is not done: the first of `directories` that
+    holds it (this machine's copy), else 115's copy of its day when its size is the one the selection recorded.  Otherwise
+    SourceMissing (nothing anywhere; the message names every place looked in) or SourceMismatch (115 holds a file of that
+    name with another size: not the selected recording, not used)."""
+    places = list(dict.fromkeys(directories))
+    found = find_source_dir(remote, name, places)
+    if found is not None:
+        return Recording(recording_path(found, name), False, found)
+    searched = ", ".join(places) or "(none)"
+    archive = archive_copy(task, name, places)
+    if archive is None:
+        raise SourceMissing(f"{cid}: the recording {name} is in none of the directories looked in: {searched} "
+                            "(115 was not looked in: no archive is configured, or no day directory tells where the recording lay)")
+    size = _size_on_115(remote, archive.path)
+    if size == 0:
+        raise SourceMissing(f"{cid}: the recording {name} is in none of the directories looked in: {searched}, "
+                            f"nor on 115 ({archive.path})")
+    if archive.size is not None and size != archive.size:
+        raise SourceMismatch(f"{cid}: the recording {name} is not in {searched}; 115 holds {archive.path} with {size} bytes "
+                             f"but the selection recorded {archive.size}: that is not the recording selected, not used")
+    return Recording(archive.path, True, places[0] if places else "")
+
+
+def clip_recording(remote: Remote, state: ClipState, *, task: Path, requested: str | None, default_dir: str) -> Recording:
     """Where the recording of the state's clip is: the directory recorded in the clip, else `requested` (this run's
-    --source-dir), else `default_dir`, the first of them that holds the file.  A clip without a record keeps the
-    directory it was found in (`clip.source_dir`), so no later run needs the argument."""
+    --source-dir), else `default_dir` (the first of them that holds the file), else 115's copy.  A clip without a record
+    keeps the directory it was found in (`clip.source_dir`), so no later run needs the argument; 115's copy is never kept there."""
     clip = state.data["clip"]
     recorded = clip.get("source_dir")
-    found = require_source_dir(remote, cid=clip["cid"], name=clip["source_name"],
-                               directories=[d for d in (recorded, requested, default_dir) if d])
-    if not recorded:
-        clip["source_dir"] = found
+    found = find_recording(remote, task=task, cid=clip["cid"], name=clip["source_name"],
+                           directories=[d for d in (recorded, requested, default_dir) if d])
+    if not recorded and not found.archived:
+        clip["source_dir"] = found.directory
         state.save()
     return found
+
+
+def ctx_recording(ctx: Ctx) -> Recording:
+    """`clip_recording` for the clip a step runs on (this run's --source-dir, the work directory's `sources/`)."""
+    return clip_recording(ctx.adapters.remote, ctx.state, task=ctx.clip_dir.parent.parent, requested=ctx.source_dir,
+                          default_dir=default_source_dir(ctx.remote_dir))
+
+
+def recording_for_arrival(ctx: Ctx) -> tuple[str, str]:
+    """(the clip's recording, a PROCESS note) for scripts/arrival_speakers.py, which only widens its evidence with the
+    recording around the clip: one it cannot read does not stop it.  The tool runs as the lane user and 115 is a mount only
+    root reads, so 115's copy is not given to it (the note says so)."""
+    try:
+        found = ctx_recording(ctx)
+    except SourceMissing as exc:
+        return "", f"（没用上整段录像：{exc}）"
+    if found.archived:
+        return "", "（整段录像只在 115，这个工具读不了，只用切片本身）"
+    return found.path, ""

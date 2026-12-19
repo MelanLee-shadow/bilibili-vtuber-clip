@@ -49,6 +49,8 @@ def test_linked_step4_reviews_cues_without_voiceprint(tmp_path, monkeypatch, peo
         if name == "s4-guest-audio":
             files = [] if arrival_evidence == "absent" else [{"bvid": "BVguest", "path": "/day/guest.m4s"}]
             return RemoteResult(0, "GUEST_AUDIO " + json.dumps({"guests": {"礼墨Sumi": {"files": files}}}), "")
+        if name == "source-exists":      # the arrival tool is given the clip's recording only where it is
+            return RemoteResult(0, "", "")
         if name == "s4-arrival":
             remote.files["/r/clip/speaker/arrival-BVguest.json"] = json.dumps(event).encode()
             return RemoteResult(0, "ARRIVAL OK", "")
@@ -75,7 +77,7 @@ def test_linked_step4_reviews_cues_without_voiceprint(tmp_path, monkeypatch, peo
 
     outcome = s4.step4_speaker(ctx)
     assert outcome.ok, (outcome.reason, outcome.note)
-    expected_scripts = ["s4-guest-audio"] + (["s4-arrival"] if arrival_evidence != "absent" else [])
+    expected_scripts = ["s4-guest-audio"] + (["source-exists", "s4-arrival"] if arrival_evidence != "absent" else [])
     assert [name for name, _ in remote.scripts] == expected_scripts
     review, = [call for call in cpa.asked if call["call_id"] == "speaker-review"]
     rows = _rows(ctx)

@@ -13,12 +13,10 @@ seam 上的测试会静默走真网络"变绿"——每次全量套件都在真�
 （direct transport 无生产调用点，其单测在 urlopen 层 mock，不在此拦。）
 """
 
-import atexit
 import functools
 import json
 import os
 import re
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -194,14 +192,37 @@ def _never_production_runtime():
 
 
 
-def _absent_default_base() -> str:
-    """一个不存在、也建不出来的路径（在一个只读的空临时目录里），进程结束时把那个目录删掉。"""
-    import atexit
-    import tempfile
+# Everything this file pins in the environment lives in one directory of the session, made by pytest's own numbered-directory
+# machinery (`<tmp>/pytest-of-<user>/pytest-N`: pytest keeps the last three and removes the older ones, a killed session's
+# too).  Nothing is made in the system temp directory by itself, where a session that dies without running its exit handlers
+# leaves it for good.  It is made here, at import, not in pytest_configure: pytest loads the conftest.py of a directory named
+# on the command line (tests/manual_lane/...) before pytest_configure runs, that file imports src, and the lane's layout
+# constants are read at import -- the environment must stand before the first src import, however pytest was started.
+# The session root is a pytest-xdist worker's or a nested pytest's too: the first process makes it, the others (they inherit
+# AUTOSLICE_TEST_LANE_HOST) take its parent directory.
+_LANE_HOST_VAR = "AUTOSLICE_TEST_LANE_HOST"     # the session's lane host root, <session root>/lane-host
 
-    holder = Path(tempfile.mkdtemp(prefix="autoslice-default-base-"))
-    holder.chmod(0o555)
-    atexit.register(lambda: (holder.chmod(0o755), holder.rmdir()) if holder.is_dir() and not any(holder.iterdir()) else None)
+
+def _session_root() -> Path:
+    if os.environ.get(_LANE_HOST_VAR):
+        return Path(os.environ[_LANE_HOST_VAR]).parent
+    from _pytest.tmpdir import TempPathFactory
+
+    return TempPathFactory(None, 3, "all", lambda *_a, **_k: None, _ispytest=True).getbasetemp().resolve()
+
+
+_SESSION_ROOT = _session_root()
+# the process's default temp directory (mkdtemp/TemporaryDirectory/gettempdir of a test, the code under test, its children)
+(_SESSION_ROOT / "tmp").mkdir(exist_ok=True)
+tempfile.tempdir = os.environ["TMPDIR"] = str(_SESSION_ROOT / "tmp")
+
+
+def _absent_default_base() -> str:
+    """A path that does not exist and cannot be made (it lies in a read-only empty directory of the session root)."""
+    holder = _SESSION_ROOT / "default-base"
+    if not holder.exists():
+        holder.mkdir()
+        holder.chmod(0o555)
     return str(holder / "absent")
 
 
@@ -221,7 +242,6 @@ os.environ["AUTOSLICE_DEFAULT_BASE"] = _absent_default_base()
 # (speaker_v8_root, cpa_journal_dir, free_asr_state_dir, session roots, assets), the profile's host paths (speaker_v8.*,
 # autoslice_base, danmaku/recordings/archive roots) -- comes from fixture values under a temporary root, import-time
 # constants included; and a test that still touches a production root fails.  The guard is below, in this file only.
-_LANE_HOST_VAR = "AUTOSLICE_TEST_LANE_HOST"     # the session's temporary host root; a re-run of this file reuses it
 _LANE_SPEAKER_KEYS = {"CODE_DIR": "", "PYTHON": "venv/bin/python", "MODEL": "model/campp", "SCORE": "score_oci3.py"}
 
 
@@ -256,12 +276,9 @@ def _lane_host_env(work_root: Path, frozen: Path) -> dict:
     return env
 
 
-if os.environ.get(_LANE_HOST_VAR):
-    _LANE_FROZEN = Path(os.environ[_LANE_HOST_VAR])
-else:
-    _LANE_FROZEN = Path(tempfile.mkdtemp(prefix="autoslice-lane-host-")).resolve()
-    os.environ[_LANE_HOST_VAR] = str(_LANE_FROZEN)
-    atexit.register(shutil.rmtree, _LANE_FROZEN, ignore_errors=True)
+_LANE_FROZEN = _SESSION_ROOT / "lane-host"
+_LANE_FROZEN.mkdir(exist_ok=True)
+os.environ[_LANE_HOST_VAR] = str(_LANE_FROZEN)
 _TITLE_SKILL_SCRIPTS, _TITLE_SKILL_WHY = title_skill_pin.session_scripts(_LANE_FROZEN)
 # before any test module is imported: modules that read layout() at import (adapters, step4_speaker, step6_cover ...)
 for _name, _value in _lane_host_env(_LANE_FROZEN / "manual-work", _LANE_FROZEN).items():
@@ -269,6 +286,12 @@ for _name, _value in _lane_host_env(_LANE_FROZEN / "manual-work", _LANE_FROZEN).
         os.environ.pop(_name, None)
     else:
         os.environ[_name] = _value
+# A pytest-xdist worker or a nested pytest was handed the session's pins by its parent: they are the suite's, not the shell's
+# (`suite_environ` is the difference from the shell's).
+if _SHELL_ENV.get(_LANE_HOST_VAR):
+    for _name in ("AUTOSLICE_DEFAULT_BASE", "TMPDIR", _LANE_HOST_VAR,
+                  *(n for n, v in _lane_host_env(_LANE_FROZEN / "manual-work", _LANE_FROZEN).items() if v is not None)):
+        _SHELL_ENV.pop(_name, None)
 
 # state of the guard; the audit hook cannot be removed, so it is installed once per process and reads this
 _GUARD = getattr(sys, "_autoslice_production_guard", None)

@@ -15,6 +15,7 @@ What is here
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 import shlex
@@ -30,7 +31,7 @@ from .reselect import load_cues
 from .recorder_events import Danmaku, event_lookback_s, event_xml, recorder_events
 from .runner import Ctx
 from .parallel import slot
-from .source_read import HOST_ENCODE, require_source_dir, source_cut_script
+from .source_read import HOST_ENCODE, find_recording, recording_path, source_cut_script
 from .srt_text import SrtCue, _json_from_text, format_srt, parse_srt
 from .state import SCHEMA as STATE_SCHEMA
 from .state import ClipData, ClipState
@@ -530,11 +531,12 @@ def _selection_ctx(task: Path, cid: str, remote_dir: str, adapters: Adapters) ->
                adapters=adapters)
 
 
-def _require_recordings(remote: Remote, cid: str, cuts: Sequence[PieceCut], source_dir: str) -> None:
-    """Before any cut: every recording the pieces are cut from is in `source_dir` (SourceMissing names the clip and
-    the directory looked in, instead of ffmpeg's own message)."""
-    for name in dict.fromkeys(cut.recording for cut in cuts):
-        require_source_dir(remote, cid=cid, name=name, directories=[source_dir])
+def _located(remote: Remote, task: Path, cid: str, cuts: Sequence[PieceCut], source_dir: str) -> list[PieceCut]:
+    """Before any cut: the pieces with the file each recording is read from (`source_dir`'s, else 115's copy: what
+    source_read.find_recording says).  SourceMissing names the clip and every place looked in, instead of ffmpeg's own message."""
+    where = {name: find_recording(remote, task=task, cid=cid, name=name, directories=[source_dir]).path
+             for name in dict.fromkeys(cut.recording for cut in cuts)}
+    return [dataclasses.replace(cut, path=where[cut.recording]) for cut in cuts]
 
 
 def _remote_exists(remote: Remote, path: str) -> bool:
@@ -643,18 +645,18 @@ def compile_session(*, task: Path, cid: str, theme: str, session: SessionConfig,
     # 2. cut and join
     virtual_name = f"compilation-{cid}.flv"
     virtual_path = f"{remote_root}/sources/{virtual_name}"
-    cuts = [PieceCut(recordings[a["segment"] - 1].name, f"{source_dir}/{recordings[a['segment'] - 1].name}",
+    cuts = [PieceCut(recordings[a["segment"] - 1].name, recording_path(source_dir, recordings[a["segment"] - 1].name),
                      *cut_window_ms(cues_by_segment[a["segment"] - 1], a["start_cue"], a["end_cue"]))
             for a in selection.segments]
     manifest_file = clip_dir / MANIFEST_FILE
     if manifest_file.exists() and _remote_exists(remote, virtual_path):
         manifest = cast(Manifest, load_manifest(clip_dir))
     else:
-        _require_recordings(remote, cid, cuts, source_dir)
+        cuts = _located(remote, task, cid, cuts, source_dir)
         durations, total = build_media(remote, cuts, work=f"{remote_dir}/{WORK_DIR}", out=virtual_path)
         manifest = {"schema": MANIFEST_SCHEMA, "cid": cid, "theme": theme, "hook": selection.hook, "reason": selection.reason,
                     "virtual_source": virtual_name, "virtual_path": virtual_path, "duration_ms": total,
-                    "recordings": [{"segment": n, "name": r.name, "path": f"{source_dir}/{r.name}", "bcut_srt": str(r.bcut_srt),
+                    "recordings": [{"segment": n, "name": r.name, "path": recording_path(source_dir, r.name), "bcut_srt": str(r.bcut_srt),
                                     "bcut_source_zero_ms": r.zero_ms}
                                    for n, r in enumerate(recordings, 1)],
                     "pieces": manifest_pieces(cuts, selection.segments, durations)}
@@ -716,19 +718,19 @@ def compile_pieces(*, task: Path, cid: str, recording: RecordingInput, recording
     remote_dir = f"{remote_root}/{cid}"
     remote: Remote = adapters.remote
     snapshot_recording_bcuts(clip_dir, [recording])
-    cuts = [PieceCut(recording.name, f"{source_dir}/{recording.name}", start, end) for start, end in pieces_ms]
+    cuts = [PieceCut(recording.name, recording_path(source_dir, recording.name), start, end) for start, end in pieces_ms]
     virtual_name = f"compilation-{cid}.flv"
     virtual_path = f"{remote_root}/sources/{virtual_name}"
     manifest_file = clip_dir / MANIFEST_FILE
     if manifest_file.exists() and _remote_exists(remote, virtual_path):
         manifest = cast(Manifest, load_manifest(clip_dir))
     else:
-        _require_recordings(remote, cid, cuts, source_dir)
+        cuts = _located(remote, task, cid, cuts, source_dir)
         durations, total = build_media(remote, cuts, work=f"{remote_dir}/{WORK_DIR}", out=virtual_path)
         answers: list[SegmentAnswer] = [{"segment": 1, "start_cue": 0, "end_cue": 0, "why": ""} for _ in cuts]
         manifest = {"schema": MANIFEST_SCHEMA, "cid": cid, "theme": "", "hook": hook, "reason": "",
                     "virtual_source": virtual_name, "virtual_path": virtual_path, "duration_ms": total,
-                    "recordings": [{"segment": 1, "name": recording.name, "path": f"{source_dir}/{recording.name}",
+                    "recordings": [{"segment": 1, "name": recording.name, "path": recording_path(source_dir, recording.name),
                                     "bcut_srt": str(recording.bcut_srt), "bcut_source_zero_ms": recording.zero_ms}],
                     "pieces": manifest_pieces(cuts, answers, durations), "kind": KIND_TRIM, "origin": origin}
         manifest_file.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -757,8 +759,10 @@ def rebuild_media(*, clip_dir: Path, remote_dir: str, remote: Remote) -> Manifes
         raise CompilationError("COMPILATION_MANIFEST_MISSING", f"{Path(clip_dir) / MANIFEST_FILE}")
     path_of = {r["segment"]: r["path"] for r in manifest["recordings"]}
     cuts = [PieceCut(p["recording"], path_of[p["segment"]], p["source_start_ms"], p["source_end_ms"]) for p in manifest["pieces"]]
-    for cut in cuts:
-        require_source_dir(remote, cid=manifest["cid"], name=cut.recording, directories=[cut.path.rsplit("/", 1)[0]])
+    # the clip's directory is <task>/clips/<cid>: a recording the manifest's directory no longer holds is read from 115
+    where = {cut.recording: find_recording(remote, task=Path(clip_dir).parent.parent, cid=manifest["cid"], name=cut.recording,
+                                           directories=[cut.path.rsplit("/", 1)[0]]).path for cut in cuts}
+    cuts = [dataclasses.replace(cut, path=where[cut.recording]) for cut in cuts]
     out = manifest["virtual_path"]
     fresh = f"{out}.redo"
     durations, total = build_media(remote, cuts, work=f"{remote_dir}/{WORK_DIR}", out=fresh)

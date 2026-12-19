@@ -42,7 +42,7 @@ def default_client() -> BoundedHttpClient:
     return BoundedHttpClient(allowed_hosts=HOSTS, max_requests=MAX_REQUESTS)
 
 
-def _plain(text: object) -> str:
+def plain(text: object) -> str:
     return re.sub(r"<[^>]+>", "", str(text or "")).strip()
 
 
@@ -52,9 +52,9 @@ def row_of(found: Mapping[str, object]) -> LookupRow:
     pubdate = found.get("pubdate")
     day = dt.datetime.fromtimestamp(float(pubdate), dt.timezone(dt.timedelta(hours=8))).strftime("%Y-%m-%d") \
         if isinstance(pubdate, (int, float)) else ""
-    parts = [f"UP主 {_plain(found.get('author'))}", day, _plain(found.get("description")).replace("\n", " "),
-             f"标签 {_plain(found.get('tag'))}" if found.get("tag") else ""]
-    return {"title": _plain(found.get("title")), "url": VIDEO_URL.format(bvid=found["bvid"]),
+    parts = [f"UP主 {plain(found.get('author'))}", day, plain(found.get("description")).replace("\n", " "),
+             f"标签 {plain(found.get('tag'))}" if found.get("tag") else ""]
+    return {"title": plain(found.get("title")), "url": VIDEO_URL.format(bvid=found["bvid"]),
             "snippet": " ｜ ".join(p for p in parts if p)[:SNIPPET_MAX]}
 
 
@@ -66,8 +66,13 @@ class BilibiliSearch:
         self._client = client or default_client
         self._lock = threading.Lock()
 
-    def search(self, query: str, *, limit: int = ROWS_KEPT) -> list[LookupRow]:
+    def raw(self, query: str) -> list[Mapping[str, object]]:
+        """The search's own rows (uploader id and name, title, comma-joined tags, bvid, pubdate ...), for a reader that needs
+        more than a lookup row keeps.  `search` is built on it."""
         with self._lock:
             api = PublicBilibiliSearch(self._client(), now=dt.datetime.now(dt.timezone.utc))
             rows: Sequence[Mapping[str, object]] = api.search(query)
-        return [row_of(found) for found in rows if found.get("bvid")][:limit]
+        return list(rows)
+
+    def search(self, query: str, *, limit: int = ROWS_KEPT) -> list[LookupRow]:
+        return [row_of(found) for found in self.raw(query) if found.get("bvid")][:limit]

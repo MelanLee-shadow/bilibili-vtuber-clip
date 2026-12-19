@@ -26,7 +26,7 @@ from .layout import layout
 from .runner import Ctx, StepOutcome
 from .source_read import (
     SourceMissing,
-    clip_source_dir,
+    ctx_recording,
     source_audio_probe_script,
     source_cut_script,
 )
@@ -697,17 +697,15 @@ def step2_cut(ctx: Ctx) -> StepOutcome:
         except compilation.CompilationError as exc:
             return _fail(exc.code, str(exc))
         except SourceMissing as exc:
-            return _fail("SOURCE_RECORDING_MISSING", str(exc))
+            return _fail(exc.code, str(exc))
         except StateError as exc:
             return _fail(RECUT_CLEANUP_FAILED, str(exc))
     clip = _clip(ctx)
     rd = ctx.remote_dir
     try:
-        source_dir = clip_source_dir(ctx.adapters.remote, ctx.state, requested=ctx.source_dir,
-                                     default_dir=f"{rd.rsplit('/', 1)[0]}/sources")
+        src = ctx_recording(ctx).path
     except SourceMissing as exc:
-        return _fail("SOURCE_RECORDING_MISSING", str(exc))
-    src = f"{source_dir}/{clip['source_name']}"
+        return _fail(exc.code, str(exc))
     snap = _snap_cut_points(ctx, src)
     start, dur = clip["start_ms"] / 1000, (clip["end_ms"] - clip["start_ms"]) / 1000
     cut = f"{rd}/cut/cut.mp4"

@@ -23,9 +23,10 @@ its discovery media anyway (`abandoned`).
 
 Whether a day is done with a clip (`day_done`): it is published (the registry's verified row, `published`), or it is over
 (`ends`; a 「定不下」 clip only while its own package is still there: the owner can still redo it from the package), or
-someone kept it back (`upload/HOLD`).  A kept-back clip needs neither the day's recordings (a released clip reads the
-recording from 115) nor its discovery media: no step of a clip reads `<work>/<date>/discover/` (only `discover` itself, which
-has finished the day); `redo` and `run` read the clip's own work directory, the recording from 115 and the task's text.
+someone kept it back (`upload/HOLD`).  A kept-back clip needs neither the day's recordings (every reader of a recording asks
+`source_read.find_recording`: this machine's copy, else 115's copy of the day, held to the size the selection recorded) nor its
+discovery media: no step of a clip reads `<work>/<date>/discover/` (only `discover` itself, which has finished the day); `redo`
+and `run` read the clip's own work directory, the recording where `find_recording` says and the task's text.
 
 Whether a clip still holds its day's seat (`seat_end`, one more reader of the same definition; admin, gap-seats): a
 clip that will never be published gives the seat back the same day - it ended in an answer (`ends`: 定不下, 判定不做, or

@@ -55,6 +55,7 @@ from src.autoslice.upload_tag_prompt_blocks import (
 )
 from src.autoslice.upload_tag_policy import (
     TermRule,
+    known_proper_surfaces,
     load_selected_upload_tag_policy,
 )
 
@@ -76,18 +77,7 @@ CONTENT_PROMPT = _UPLOAD_TAG_POLICY.content_prompt_template
 # current provider policy as the other semantic packaging stages.
 CPA_COMMAND = f"bash {ROOT}/scripts/llm_via_cpa.sh {{prompt_file}} {{completion_file}} '{TOP_CPA_MODEL}' medium"
 
-_KNOWN_PROPER_SURFACES: tuple[str, ...] = tuple(
-    sorted(
-        {
-            surface
-            for rule in (*TERM_RULES, *IMPORTANT_CONTENT_IP_RULES)
-            for surface in rule.tags
-        }
-        | set(_UPLOAD_TAG_POLICY.known_proper_surfaces_extra),
-        key=len,
-        reverse=True,
-    )
-)
+_KNOWN_PROPER_SURFACES = known_proper_surfaces(_UPLOAD_TAG_POLICY)
 
 
 @dataclass

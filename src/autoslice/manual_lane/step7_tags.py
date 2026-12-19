@@ -15,7 +15,7 @@ from typing import Any
 from src.autoslice.authorized_upload_metadata import validate_tags
 from src.autoslice.upload_tag_policy import apply_tag_policy, load_selected_upload_tag_policy
 
-from . import revision_authority
+from . import peer_tag_candidates, revision_authority
 from .adapters import remote_python, root_script
 from .input_guard import InputUnreadable, optional_json
 from .runner import Ctx, StepOutcome
@@ -147,11 +147,11 @@ def reading_for_tags(ctx: Ctx) -> dict[str, Any] | None:
     forms = {f.node: f for f in load_selected_upload_tag_policy().node_tag_forms}   # the circle's way of writing a word's tags
     rows = [line.text + _tag_forms_of(line, forms) for line in graph.lines if line.verified]
     named = graph.stream_block()
-    if not rows and not named:
-        return reading
     blocks = [*(["\n".join(["知识图里这片提到的词条（" + graph_context.VERIFIED_HEAD + "）：", *(f"- {r}" for r in rows)])] if rows else []),
               *([named] if named else [])]
-    return {**(reading or {}), "graph": "\n\n".join(blocks)}
+    peers = peer_tag_candidates.for_clip(ctx.clip_dir, reading)   # what the same-genre peers' clips of this kind carry; None: no group applies
+    extra = {**({"graph": "\n\n".join(blocks)} if blocks else {}), **({"peers": peers} if peers else {})}
+    return {**(reading or {}), **extra} if extra else reading
 
 
 def _tag_forms_of(line: Any, forms: dict[str, Any]) -> str:
@@ -195,6 +195,9 @@ def run_tag_tool(ctx: Ctx, *, rd: str, title: Path, srt: Path, reading: dict[str
                             f"generated final_tags must be a non-empty list of non-empty strings: {generated!r}"[:400])
     if problems := validate_tags(generated):
         raise TagToolFailed("TAGS_POLICY_INVALID", f"generated final_tags invalid: {'; '.join(problems)}"[:400])
+    if reading is not None and reading.get("peers"):
+        tags["peer_tag_candidates"] = reading["peers"]      # what the peers' clips offered (or why nothing was found), kept with the tags
+        local_out.write_text(json.dumps(tags, ensure_ascii=False, indent=2), encoding="utf-8")
     return tags
 
 
@@ -276,6 +279,7 @@ def step7_tags(ctx: Ctx) -> StepOutcome:
     return StepOutcome(True, products={"tags": str(local_tags)},
                        note=f"{len(final)} 个标签（CPA 判定，直接采用）",
                        process=[f"标签（CPA 判定，直接采用）：{'、'.join(str(t) for t in final)}",
+                                *peer_tag_candidates.process_lines(tags.get("peer_tag_candidates")),
                                 *extra_process,
                                 f"标签工具调用 CPA 文本（content_review_status="
                                 f"{tags.get('content_review_status')}；工具不报告次数，未计入 cpa 记录）"])

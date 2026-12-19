@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from typing import Any
 
 def editorial_research_prompt_block(research: Mapping[str, object] | None) -> str:
     if not research:
@@ -52,15 +53,33 @@ def reading_prompt_block(reading: Mapping[str, object] | None) -> str:
     chain's own record."""
     if not reading:
         return ""
-    body = {k: v for k, v in reading.items() if k != "graph"}
+    body = {k: v for k, v in reading.items() if k not in ("graph", "peers")}
     graph = reading.get("graph")
     return (
         ("\n读片结果（标题链已按最终字幕读过全片，下面是它记下的主线、看点落点与词义；与标题同源）：\n"
          + json.dumps(body, ensure_ascii=False, sort_keys=True) + "\n" if body else "")
         + (f"\n{graph}\n" if graph else "")
+        + peer_tags_block(reading.get("peers"))
         + "\n标题和标签联动：标签的理由可以引用字幕原句，也可以引用上面的看点落点、词义和知识图词条。"
         "看点属于哪类题材、踩的是哪个圈内梗或属性，就出那个梗或属性的通用叫法（字面不在字幕里的圈内说法，以读片词义和词条为准）；"
         "落点本身的情节不复述成标签。词条行末若带「标签写法」，本片看点踩中该词条时就用它列的写法出标签，列了几个都可以出；"
         "词条只是被提到、不是本片看点，就不出。读片和词条里没有写的梗、关系或词义不要自己补；落点（picked）是本片的主看点，"
         "旁支（side_topics）不自动成为主题。\n"
+    )
+
+
+def peer_tags_block(peers: Any) -> str:
+    """The tags the same-genre peers' published clips of the clip's kind actually carry (manual_lane/peer_tag_candidates), as
+    candidates for the one content call: the word, how many different uploaders use it, which group of peers it comes from.
+    Only groups that found some are shown; a search that found none or failed is told in step 7's record, not here."""
+    groups = [g for g in (peers or {}).get("groups", []) if g["candidates"]]
+    if not groups:
+        return ""
+    rows = [f"- {g['name']}（{'、'.join(g['peers'])}）的「{'」「'.join(g['query_words'])}」类已发片：" + "、".join(f"{c['tag']}（{c['uploaders']} 位投稿者）" for c in g["candidates"])
+            for g in groups]
+    return (
+        "\n同类同行已发片实际在用的标签（数字是用它的不同投稿者数）：\n" + "\n".join(rows)
+        + "\n这些只是候选。本片的看点若不属于该类，整段不用看。属于该类时：看点本身的通用词和圈内词并存，圈内词不顶替看点词；"
+        "候选贴不贴只按本片最终字幕和读片结果判断，同行常用不是理由，字幕和读片没有依据的不选；"
+        "有依据、观众会搜的合格候选，不要因谨慎把内容位空着；不出任何主播的名字。\n"
     )

@@ -1,0 +1,17 @@
+{
+  "schema": "peer-tag-sources.v1",
+  "source": "频道的要求（U406）；台账 U634：撒娇类切片的标签照同类同行（枝堇、瑞娅）加「撒娇」「养」等。",
+  "exclude_note": "exclude_tags：同行的昵称（枝堇的粉丝叫她妈妈）、各家视频都挂的平台通用词、以及知识图里还没有的同行名字，不当候选。",
+  "groups": [
+    {
+      "name": "养神类同行",
+      "reading_words": ["撒娇", "卖萌", "求哄", "黏人"],
+      "query_words": ["撒娇", "养"],
+      "peers": [
+        {"node": "person:枝堇Sumire", "search": "枝堇"},
+        {"node": "person:瑞娅_Rhea", "search": "瑞娅"}
+      ],
+      "exclude_tags": ["妈妈", "虚拟偶像", "vtuber", "VUP", "自用", "真绯瑠Mahiru", "-菫时-", "-菫時-", "nijisanji", "直播区切片大赛", "切片"]
+    }
+  ]
+}

@@ -50,7 +50,7 @@ from .lane_rules import rules
 from .recorder_events import Danmaku
 from .reselect import SUPERSEDED, supersede_candidate
 from .runner import Ctx, run_clip
-from .source_read import clip_source_dir
+from .source_read import clip_recording, default_source_dir
 from .srt_text import SrtCue, _json_from_text, parse_srt
 from .stages import STEPS
 from .state import ClipState, CpaEvent, StateError, bcut_source_zero_ms, sha256_file
@@ -313,7 +313,8 @@ def _build(task: Path, ctx: Ctx, mat: _Material, passed: list[trim.Span], adapte
     decision["pieces_ms"] = pieces_ms
     remote_root = ctx.remote_dir.rsplit("/", 1)[0]
     # X's recording is read from where X's state says it is (the pieces' manifest keeps that directory for Y)
-    recording_dir = clip_source_dir(ctx.adapters.remote, ctx.state, requested=source_dir, default_dir=f"{remote_root}/sources")
+    recording_dir = clip_recording(ctx.adapters.remote, ctx.state, task=task, requested=source_dir,
+                                   default_dir=default_source_dir(ctx.remote_dir)).directory
     adapters = adapters_for(f"{remote_root}/{successor}")
     recording = compilation.RecordingInput(clip["source_name"], Path(clip["mac_bcut_srt"]), bcut_source_zero_ms(clip))
     result = compilation.compile_pieces(

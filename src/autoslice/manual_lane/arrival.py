@@ -105,7 +105,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
-from . import text_overlap
+from . import source_read, text_overlap
 from .adapters import PROFILE_ENV, REMOTE_PY, REMOTE_REPO
 from .input_guard import InputUnreadable, optional_json
 from .doubt_policy import FILLERS
@@ -822,7 +822,7 @@ def for_clip(ctx: Ctx, decided: Sequence[SpeakerDecision]) -> tuple[Evidence | N
     if not recordings:
         return None, "到达时间证据：无（搜索未找到" + (f"；{'；'.join(unsure)}" if unsure else "") + "），说话人照旧按声纹"
     rd, clip = ctx.remote_dir, ctx.state.data["clip"]
-    source = f"{clip['source_dir']}/{clip['source_name']}" if clip.get("source_dir") and clip.get("source_name") else ""
+    source, source_note = source_read.recording_for_arrival(ctx)
     tried = []
     for rec in recordings:
         out = f"{rd}/speaker/arrival-{rec['bvid']}.json"
@@ -860,5 +860,5 @@ def for_clip(ctx: Ctx, decided: Sequence[SpeakerDecision]) -> tuple[Evidence | N
                               "letters": letters}
         local.write_text(json.dumps(evidence, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         note_tail = "（未配置声纹，双人连线按双向延迟先后定组）" if by_lag_order else ""
-        return evidence, _found_line(evidence, host, guests, kinds) + note_tail + _words_line(letters, no_letters)
-    return None, "到达时间证据：没用上（" + "；".join(tried) + "），说话人照旧按声纹"
+        return evidence, _found_line(evidence, host, guests, kinds) + note_tail + _words_line(letters, no_letters) + source_note
+    return None, "到达时间证据：没用上（" + "；".join(tried) + "），说话人照旧按声纹" + source_note

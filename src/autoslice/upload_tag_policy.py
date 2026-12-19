@@ -231,6 +231,15 @@ def load_upload_tag_policy(path: Path) -> UploadTagPolicy:
     return policy
 
 
+def known_proper_surfaces(policy: UploadTagPolicy) -> tuple[str, ...]:
+    """Every spelling the deterministic proper-name layer owns (the tags of its rules and the policy's extra surfaces), longest
+    first.  A content tag that holds one of them (outside `theme_allowed`) is that layer's, never a content tag's."""
+    return tuple(sorted(
+        {surface for rule in (*policy.term_rules, *policy.important_content_ips) for surface in rule.tags}
+        | set(policy.known_proper_surfaces_extra),
+        key=len, reverse=True))
+
+
 def _parse_term_rules(value: object, *, label: str) -> tuple[TermRule, ...]:
     raw_rules = value
     if not isinstance(raw_rules, list):
