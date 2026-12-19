@@ -15,7 +15,6 @@ from test_discover import ARCHIVE, DATE, Host, card
 
 from src.autoslice.manual_lane import auto_run as ar
 from src.autoslice.manual_lane import discover as dv
-from src.autoslice.manual_lane import discover_coverage as dc
 from src.autoslice.manual_lane import discover_select as ds
 from src.autoslice.manual_lane import terminal
 from src.autoslice.manual_lane.adapters import Adapters
@@ -58,15 +57,17 @@ def test_an_open_gap_is_posted_once_across_rounds_reminded_after_the_period_and_
     assert first == {"opened": ["recording-gap-2026-12-05-214037"], "reminded": [], "closed": []}
     assert second == {"opened": [], "reminded": [], "closed": []} and len(posted) == 1
     argv = posted[0]
-    assert argv[:2] == ["admin-inbox", "post"] and argv[argv.index("--status") + 1] == "needs_decision"
-    assert START in argv[argv.index("--summary") + 1] and END in argv[argv.index("--summary") + 1]
+    assert argv[:2] == ["admin-inbox", "escalate"] and argv[argv.index("--to") + 1] == "upstream"
+    summary = next(a for a in argv if a.startswith("--summary=")).removeprefix("--summary=")
+    assert START in summary and END in summary and str(tmp_path / "recording-gap-2026-12-05-214037.json") in summary
     event = json.loads((tmp_path / "recording-gap-2026-12-05-214037.json").read_text())
     assert (event["start"], event["end"], event["files"]) == (START, END, gap()["files"]) and "回放" in event["official_replay"]
     again = ga.post_due(days(gap()), state, project="vtuber", now=1000.0 + ga.REMIND_AFTER_S, run=inbox)
-    assert again["reminded"] == ["recording-gap-2026-12-05-214037"] and len(posted) == 2           # the same task: one event, renewed
-    assert posted[1][posted[1].index("--task") + 1] == posted[0][posted[0].index("--task") + 1]
+    assert again["reminded"] == ["recording-gap-2026-12-05-214037"] and len(posted) == 3           # the same task: one event, renewed
+    assert [p[1] for p in posted[1:]] == ["handover", "escalate"] and "--quiet-done" in posted[1]  # closed quietly, then opened again
+    assert {p[p.index("--task") + 1] for p in posted} == {"recording-gap-2026-12-05-214037"}
     closed = ga.post_due(days(gap("FILLED")), state, project="vtuber", now=1000.0 + ga.REMIND_AFTER_S + 60, run=inbox)
-    assert closed["closed"] == ["recording-gap-2026-12-05-214037"] and "--quiet-done" in posted[2] and posted[2][posted[2].index("--status") + 1] == "done"
+    assert closed["closed"] == ["recording-gap-2026-12-05-214037"] and posted[3][1] == "handover" and "--quiet-done" in posted[3]
     assert ga.post_due(days(gap("FILLED")), state, project="vtuber", now=9e9, run=inbox) == {"opened": [], "reminded": [], "closed": []}
 
 
@@ -77,7 +78,7 @@ def test_a_waived_gap_is_not_posted_and_a_refused_post_is_tried_again_next_time(
     assert ga.post_due(days(gap("WAIVED")), tmp_path / "s.json", project="p", now=1.0, run=lambda a: posted.append(a)) == {
         "opened": [], "reminded": [], "closed": []} and not posted
     refuse = lambda argv: subprocess.CompletedProcess(argv, 2, "", "no inbox")
-    with pytest.raises(OSError, match="admin-inbox post failed"):
+    with pytest.raises(OSError, match="admin-inbox escalate failed"):
         ga.post_due(days(gap()), tmp_path / "s.json", project="p", now=1.0, run=refuse)
     ok = lambda argv: subprocess.CompletedProcess(argv, 0, "", "")
     assert ga.post_due(days(gap()), tmp_path / "s.json", project="p", now=2.0, run=ok)["opened"]
@@ -238,7 +239,8 @@ def test_a_clip_kept_back_for_now_keeps_its_seat_and_one_kept_back_for_good_give
 
 def test_a_superseded_clip_holds_its_seat_for_its_successor_and_gives_it_up_with_it(tmp_path):
     task = tmp_path / "task"
-    old, new = clip(task, "old"), clip(task, "new")
+    old = clip(task, "old")
+    clip(task, "new")
     old.data["clip"].update(status="SUPERSEDED", superseded_by="new")
     old.save()
     of = lambda cid: ClipState.load(task / "state" / f"{cid}.json") if (task / "state" / f"{cid}.json").is_file() else None
@@ -286,10 +288,10 @@ def test_the_command_reads_the_ledger_and_posts_what_is_due(tmp_path, monkeypatc
     ledger = tmp_path / "ledger.json"
     ledger.write_text(json.dumps({"schema": dv.LEDGER_SCHEMA, "days": days(gap())}))
     posted = []
-    monkeypatch.setattr(ga, "post_to_admin", lambda project, task, status, summary, evidence, **kw: posted.append((project, task, status)))
+    monkeypatch.setattr(ga, "open_event", lambda project, task, summary, **kw: posted.append((project, task, kw["renew"])))
     args = ["post", "--project", "vtuber", "--state", str(tmp_path / "s" / "state.json"), "--ledger", str(ledger), "--now", "5"]
     assert ga.main(args) == 0 and ga.main(args) == 0
-    assert posted == [("vtuber", "recording-gap-2026-12-05-214037", "needs_decision")]            # the second run: nothing due
+    assert posted == [("vtuber", "recording-gap-2026-12-05-214037", False)]            # the second run: nothing due
     assert json.loads(capsys.readouterr().out.splitlines()[0])["opened"] == ["recording-gap-2026-12-05-214037"]
     with pytest.raises(ValueError, match="name the ledger once"):
         ga.read_ledger_days(None, None)

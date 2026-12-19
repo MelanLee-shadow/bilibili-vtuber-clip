@@ -34,10 +34,6 @@ def remote(monkeypatch):
         "look_at_frames",
         "read_banner",
     )
-    for name in names:
-        # setitem also records absent keys, so teardown removes modules first imported here.
-        monkeypatch.setitem(sys.modules, name, None)
-        del sys.modules[name]
     modules = [importlib.import_module(name) for name in names]
     tools = SimpleNamespace(**dict(zip(names, modules, strict=True)))
     monkeypatch.setenv("AUTOSLICE_OCR_PYTHON", "/nonexistent/ocr-python")

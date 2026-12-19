@@ -80,6 +80,13 @@ def _relative_path(value: Any) -> str:
     return value
 
 
+def _finalize_error_sources(errors: list[Any]) -> str:
+    """The recordings that failed finalization as `<date>/<file>` (not the error text), at most five."""
+    names = sorted({"/".join(PurePosixPath(e["source"]).parts[-2:])
+                    for e in errors if isinstance(e, dict) and isinstance(e.get("source"), str)})
+    return ", ".join(names[:5]) + (f" (+{len(names) - 5} more)" if len(names) > 5 else "")
+
+
 def _session_id(value: Any) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
@@ -412,7 +419,8 @@ def audit(
             issues.append("status.finalize_errors is malformed")
             finalize_errors = []
         elif finalize_errors:
-            issues.append("status.finalize_errors is non-empty")
+            sources = _finalize_error_sources(finalize_errors)
+            issues.append("status.finalize_errors is non-empty" + (f": {sources}" if sources else ""))
         if status.get("recording") is not True and status.get("recording") is not False and status.get("recording") is not None:
             issues.append("status.recording is not boolean or null")
         if status.get("streaming") is not True and status.get("streaming") is not False and status.get("streaming") is not None:

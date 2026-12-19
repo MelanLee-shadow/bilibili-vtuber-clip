@@ -281,7 +281,7 @@ def test_the_gap_event_is_posted_again_when_the_rescue_state_changes_and_not_for
     assert len(posted) == 1
     ga.post_due(day_with("DOWNLOADER_MISSING", bvid="BV1x", detail="the downloader bbdown is not installed on this host"),
                 state, project="p", now=1200.0, run=inbox)                                                                         # a real change
-    assert len(posted) == 2 and "bbdown" in posted[1][posted[1].index("--summary") + 1]
+    assert [p[1] for p in posted] == ["escalate", "handover", "escalate"] and "bbdown" in posted[2][-1]   # renewed: closed quietly, opened again
     assert ga.open_gaps({w.DATE: ledger_day(world, tmp_path)})[0].replay == rs.DISABLED_TEXT          # a profile with the rescue off says so
 
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -34,6 +35,8 @@ HOST, SUMI, AWA, NAN = "李豆沙", "礼墨Sumi", "安晚awa", "南町Nightin"
 
 
 def _load(name):
+    if str(REMOTE) not in sys.path:
+        sys.path.insert(0, str(REMOTE))                   # the tool's sibling modules, as on the media host (tests/remote_script_modules.py takes it off again)
     spec = importlib.util.spec_from_file_location(f"{name}_guest_gate", REMOTE / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

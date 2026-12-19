@@ -28,10 +28,7 @@ def frame_batch(monkeypatch):
     fake_pick.answered_model = lambda: "m"
     monkeypatch.setitem(sys.modules, "pick_frame", fake_pick)
     monkeypatch.syspath_prepend(str(REMOTE_TOOLS))
-    sys.modules.pop("frame_batch", None)
-    module = importlib.import_module("frame_batch")
-    yield module
-    sys.modules.pop("frame_batch", None)
+    return importlib.import_module("frame_batch")
 
 
 def test_a_run_past_its_budget_defers_the_rest_and_the_next_run_asks_only_those(tmp_path, frame_batch):
@@ -133,19 +130,9 @@ def slow_host(per_run: int, *, killed=(), keeps_nothing=False, crashed=(), faili
 
 def _host_batch():
     """The real frame_batch.py (its reuse rule), imported as the media host does, with a stand-in vision client."""
-    saved = sys.modules.get("pick_frame")
     sys.modules["pick_frame"] = types.SimpleNamespace(CALLS=[], answered_model=lambda: "m")
     sys.path.insert(0, str(REMOTE_TOOLS))
-    try:
-        sys.modules.pop("frame_batch", None)
-        return importlib.import_module("frame_batch")
-    finally:
-        sys.path.remove(str(REMOTE_TOOLS))
-        sys.modules.pop("frame_batch", None)
-        if saved is None:
-            sys.modules.pop("pick_frame", None)
-        else:
-            sys.modules["pick_frame"] = saved
+    return importlib.import_module("frame_batch")
 
 
 def test_the_witness_pass_of_286_frames_finishes_in_rounds_even_when_one_run_is_stopped(tmp_path):

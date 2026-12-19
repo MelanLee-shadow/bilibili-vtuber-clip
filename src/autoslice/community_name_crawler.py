@@ -866,7 +866,7 @@ def _selected_members(
 ) -> list[dict[str, Any]]:
     members = sorted(registry["members"], key=lambda row: (not row.get("collab"), str(row["entity_id"])))  # collaborators first: few, and the roster would starve them of the request budget
     if len(members) > int(config["max_registry_members"]):
-        raise CommunityNameError("official registry exceeds the declared daily member budget")
+        raise CommunityNameError(f"official registry has {len(members)} members, over the declared daily budget max_registry_members={config['max_registry_members']}")
     if not forced_entities:
         return members
     requested = {_match_key(value) for value in forced_entities}
@@ -1906,44 +1906,43 @@ def crawl(
     }
 
 
+_SNAPSHOT_FIELDS = frozenset("schema_version generated_at expires_at status registry_sha256 occurrence_policy relations".split())
+_RELATION_FIELDS = frozenset("entity_id canonical surface relation_kind first_seen_at last_seen_at accepted_at evidence_summary".split())
+
+
+def _fields(value: object, expected: frozenset[str], label: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise CommunityNameError(f"{label} is {type(value).__name__}, not an object")
+    if set(value) != expected:
+        raise CommunityNameError(f"{label} has invalid fields: missing {sorted(expected - set(value))}, unexpected {sorted(set(value) - expected)}")
+    return value
+
+
 def validate_snapshot(payload: object, *, as_of: dt.datetime | None = None) -> dict[str, Any]:
-    required = {
-        "schema_version",
-        "generated_at",
-        "expires_at",
-        "status",
-        "registry_sha256",
-        "occurrence_policy",
-        "relations",
-    }
-    if not isinstance(payload, dict) or set(payload) != required:
-        raise CommunityNameError("community-name snapshot has invalid fields")
-    if payload.get("schema_version") != SNAPSHOT_SCHEMA:
+    """The list grows with the daily crawl, so no count marks it invalid; a wrong row does, and the error names it."""
+    snapshot = _fields(payload, _SNAPSHOT_FIELDS, "community-name snapshot")
+    if snapshot["schema_version"] != SNAPSHOT_SCHEMA:
         raise CommunityNameError("unsupported community-name snapshot")
-    if payload.get("status") not in {"fresh", "unconfigured"}:
+    if snapshot["status"] not in {"fresh", "unconfigured"}:
         raise CommunityNameError("community-name snapshot status is invalid")
-    if payload.get("occurrence_policy") != OCCURRENCE_POLICY:
+    if snapshot["occurrence_policy"] != OCCURRENCE_POLICY:
         raise CommunityNameError("community-name occurrence policy is missing")
-    relations = payload.get("relations")
-    if not isinstance(relations, list) or len(relations) > 512:
-        raise CommunityNameError("community-name relations are invalid")
-    for index, row in enumerate(relations):
-        if not isinstance(row, dict) or set(row) != {
-            "entity_id",
-            "canonical",
-            "surface",
-            "relation_kind",
-            "first_seen_at",
-            "last_seen_at",
-            "accepted_at",
-            "evidence_summary",
-        }:
-            raise CommunityNameError(f"community-name relation {index} has invalid fields")
-        _safe_surface(row["surface"], label=f"relation {index}.surface")
+    relations = snapshot["relations"]
+    if not isinstance(relations, list):
+        raise CommunityNameError(f"community-name relations is {type(relations).__name__}, not a list")
+    seen: set[tuple[str, str]] = set()
+    for index, raw in enumerate(relations):
+        row = _fields(raw, _RELATION_FIELDS, f"community-name relation {index}")
+        who = f"community-name relation {index} (entity_id={row['entity_id']!r}, surface={row['surface']!r})"
+        if not all(isinstance(row[key], str) and row[key] for key in ("entity_id", "canonical")):
+            raise CommunityNameError(f"{who} needs a non-empty entity_id and canonical")
+        _safe_surface(row["surface"], label=f"{who} surface")
         if row["relation_kind"] not in RELATION_KINDS:
-            raise CommunityNameError(f"community-name relation {index} has invalid kind")
-    if as_of is not None and payload.get("status") == "fresh":
-        expires_at = _parse_time(payload["expires_at"])
-        if as_of > expires_at:
+            raise CommunityNameError(f"{who} has invalid kind {row['relation_kind']!r}")
+        if (row["entity_id"], row["surface"]) in seen:
+            raise CommunityNameError(f"{who} repeats an earlier relation")
+        seen.add((row["entity_id"], row["surface"]))
+    if as_of is not None and snapshot["status"] == "fresh":
+        if as_of > _parse_time(snapshot["expires_at"]):
             raise CommunityNameError("community-name snapshot is expired")
-    return payload
+    return snapshot

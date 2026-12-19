@@ -142,11 +142,12 @@ def test_a_done_day_is_not_deleted_where_115_lacks_the_file_or_holds_another_siz
 
 
 def test_a_done_day_keeps_a_chat_file_115_does_not_hold_and_says_so(world):
-    directory = world.day(OLD, FILES, on_115={f"{STEM}.flv"})
+    chat = b"<i>chat</i>" + BIG                                                      # a chat file large enough for the report to name the directory
+    directory = world.day(OLD, {**FILES, f"{STEM}.xml": chat}, on_115={f"{STEM}.flv"})
     world.clip("pub1", OLD, PUBLISHED)
     done = world.round()
     assert not (directory / f"{STEM}.flv").exists()                                  # the video went: 115 holds it
-    assert (directory / f"{STEM}.xml").read_bytes() == b"<i>chat</i>"               # the chat did not: 115 does not hold it
+    assert (directory / f"{STEM}.xml").read_bytes() == chat                         # the chat did not: 115 does not hold it
     assert any(f"{STEM}.xml not_on_115" in why for why in entry(done, "KEPT_OLD_DAY")["why"])
 
 
@@ -208,7 +209,7 @@ def test_a_stub_shell_is_not_a_last_copy_and_a_file_written_today_is_not_touched
     world.clip("pub1", OLD, PUBLISHED)
     world.round()
     assert not directory.exists()
-    fresh = world.day("2026-11-22", {**FILES}, on_115=FILES, old=False, segments=[f"{STEM}.flv"])
+    fresh = world.day("2026-11-22", {**FILES, f"{STEM}.xml": b"<i>chat</i>" + BIG}, on_115=FILES, old=False, segments=[f"{STEM}.flv"])
     world.clip("pub2", "2026-11-22", PUBLISHED)
     done = world.round()
     assert (fresh / f"{STEM}.xml").exists()                                           # the video went; the directory was written in the last 24 h

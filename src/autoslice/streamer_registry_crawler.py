@@ -390,7 +390,7 @@ def validate_snapshot(payload: object, *, as_of: dt.datetime | None = None) -> d
         raise StreamerRegistryError("streamer registry status is invalid")
     members = payload.get("members")
     if not isinstance(members, list) or len(members) > 256:
-        raise StreamerRegistryError("streamer registry member count is invalid")
+        raise StreamerRegistryError(f"streamer registry member count is invalid: {len(members) if isinstance(members, list) else type(members).__name__}, at most 256")
     if payload.get("status") == "fresh" and len(members) < 20:
         raise StreamerRegistryError("fresh streamer registry is unexpectedly short")
     normalized: list[dict[str, Any]] = []

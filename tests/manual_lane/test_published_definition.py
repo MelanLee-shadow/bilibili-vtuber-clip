@@ -1,5 +1,6 @@
 """One definition of "this lane clip is published": the lane's reclaim (auto_run) and runtime_gc ask the same function
 (title_history.lane_published) of the same registry, and the clip's own online.json says nothing either way."""
+import json
 import os
 import time
 from datetime import datetime
@@ -53,6 +54,8 @@ def world(tmp_path, monkeypatch, *, online_json: bool, cids=EVERY, rows=ROWS):
             online.parent.mkdir(parents=True, exist_ok=True)
             online.write_text("{}")
     base, registry = register(monkeypatch, tmp_path, rows)
+    (tmp_path / "topology.json").write_text(json.dumps({"spool_root": str(tmp_path / "spool")}))     # the sweep names the recorder's spool
+    monkeypatch.setattr(ar, "TOPOLOGY_FILE", tmp_path / "topology.json")
     return work, task, base, registry
 
 

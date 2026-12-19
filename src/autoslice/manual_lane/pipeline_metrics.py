@@ -24,7 +24,7 @@ import json
 import statistics
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,6 +32,7 @@ from pathlib import Path
 from src.autoslice.base.cpa_gemini_client import JsonMap, JsonObject, JsonValue
 
 from . import call_budget, cost_summary
+from .admin_inbox import RunCommand, open_event
 
 FACTOR = 2.0
 WINDOW = 10
@@ -39,7 +40,6 @@ MIN_BASE = 3
 UPLOAD = "upload"           # the one step after production: it waits for authorisation, so it is not part of a clip's time
 EXIT_WORSE = 3
 ADMIN_TASK = "pipeline-metrics"
-RunCommand = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
 
 
 def _obj(value: object) -> JsonObject:
@@ -209,21 +209,10 @@ def finished_clips(task: Path) -> list[ClipMetric]:
     return sorted(found, key=lambda m: m.finished_at)
 
 
-def post_to_admin(project: str, task: str, status: str, summary: str, evidence: Path, *, question: str = "",
-                  quiet_done: bool = False, run: RunCommand | None = None) -> None:
-    """The one way the lane puts an event in the admin inbox: `admin-inbox post` (the event of a task is replaced by the next post
-    of the same task).  A refused post is an error, never skipped."""
-    run = run or (lambda argv: subprocess.run(list(argv), capture_output=True, text=True, check=False))
-    done = run(["admin-inbox", "post", "--project", project, "--task", task, "--status", status, "--summary", summary,
-                *(["--question", question] if question else []), "--evidence", str(evidence), *(["--quiet-done"] if quiet_done else [])])
-    if done.returncode != 0:
-        raise OSError(f"admin-inbox post failed (rc={done.returncode}): {(done.stderr or done.stdout).strip()[-300:]}")
-
-
 def alert_admin(project: str, reports: Sequence[str], evidence: Path, run: RunCommand | None = None) -> None:
-    """Put the worse-than-median reports where the admin sees them: the admin inbox, as a decision to look into it."""
-    post_to_admin(project, ADMIN_TASK, "needs_decision", f"流水线指标变差 {len(reports)} 项：" + "；".join(reports)[:600], evidence,
-                  question="耗时或上线时间比近期中位数慢，要不要查？指标文件在证据里，数字不会自己恢复。", run=run)
+    """Put the worse-than-median reports where the admin sees them: the admin inbox, renewed each time so the admin is woken again."""
+    open_event(project, ADMIN_TASK, f"流水线指标变差 {len(reports)} 项：" + "；".join(reports)[:600], evidence=evidence, renew=True,
+               question="耗时或上线时间比近期中位数慢，要不要查？指标文件在证据里，数字不会自己恢复。", run=run)
 
 
 def table(rows: Sequence[JsonObject]) -> str:

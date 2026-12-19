@@ -3,7 +3,6 @@ layer answering with invented Bangumi-shaped data), the name check, reuse, and t
 import importlib.util
 import json
 import re
-import sys
 from pathlib import Path
 
 import pytest
@@ -499,7 +498,6 @@ def test_the_work_tool_adds_nothing_when_no_subject_is_the_query(tmp_path, monke
 def load_tool(monkeypatch):
     remote_dir = str(ROOT / "assets/manual_lane/remote")
     monkeypatch.syspath_prepend(remote_dir)
-    sys.modules.pop("pick_frame", None)
     spec = importlib.util.spec_from_file_location("read_banner_under_test", Path(remote_dir) / "read_banner.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

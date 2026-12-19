@@ -51,8 +51,8 @@ def _xml(*, d: int = 0, sc: int = 0, gift: int = 0, guard: int = 0) -> str:
     """A recorder xml of the shape BililiveRecorder 2.18 writes: one indented line per event, the stylesheet at the end."""
     lines = [f'  <d p="1.0,1,25,16777215,0,0,1,0" user="u">hi{i}</d>' for i in range(d)]
     lines += [f'  <sc ts="2.0" user="u" uid="1" price="30" time="60" raw="{{}}">sc{i}</sc>' for i in range(sc)]
-    lines += [f'  <gift ts="3.0" user="u" uid="1" giftname="小花花" giftcount="1" raw="{{}}" />' for _ in range(gift)]
-    lines += [f'  <guard ts="4.0" user="u" uid="1" level="3" count="1" raw="{{}}" />' for _ in range(guard)]
+    lines += ['  <gift ts="3.0" user="u" uid="1" giftname="小花花" giftcount="1" raw="{}" />' for _ in range(gift)]
+    lines += ['  <guard ts="4.0" user="u" uid="1" level="3" count="1" raw="{}" />' for _ in range(guard)]
     return ('<?xml version="1.0" encoding="utf-8"?>\n<i>\n  <chatserver>chat.bilibili.com</chatserver>\n'
             '  <BililiveRecorder version="2.18.0" />\n' + "\n".join(lines) + "\n"
             '  <BililiveRecorderXmlStyle><z:stylesheet xmlns:z="http://www.w3.org/1999/XSL/Transform" version="1.0">'
@@ -192,6 +192,16 @@ def test_health_audit_happy_and_emits_one_stable_json_line(tmp_path: Path) -> No
     assert payload["healthy"] is True
     assert payload["inventory"]["open"] == [RELATIVE]
     assert payload["adapter_state_age_seconds"] == 0
+
+
+def test_finalize_errors_name_the_files_not_the_ffmpeg_text(tmp_path: Path) -> None:
+    names = [f"2026-09-02/22966160_20260902-0{i}-00-00.flv" for i in range(1, 8)]
+    errors = [{"source": f"/opt/bilive/recording/{n}", "error": "ffmpeg: Invalid data found when processing input " * 20} for n in names]
+    status, state = _write_ledgers(tmp_path, status_extra={"finalize_errors": errors})
+    payload = json.loads(_run(status, state).stdout)
+    [issue] = [i for i in payload["unresolved"] if i.startswith("status.finalize_errors is non-empty")]
+    assert issue == "status.finalize_errors is non-empty: " + ", ".join(names[:5]) + " (+2 more)"
+    assert payload["finalize_errors"] == 7 and payload["healthy"] is False
 
 
 def test_health_audit_fails_stale_status_or_adapter_state(tmp_path: Path) -> None:

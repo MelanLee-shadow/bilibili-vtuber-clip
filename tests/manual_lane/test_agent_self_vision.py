@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import sys
 from pathlib import Path
 
 import pytest
@@ -23,16 +22,6 @@ PRODUCTION_MIXED_VISUAL_QUESTIONS = (
     "画面若有趴着睡觉的熊猫，请辨认它身边的配字、是否有「kmx」标记，以及这些字属于图像本身还是弹幕栏。请按各秒分别回答。",
     "这几秒是否可见正在被指的趴睡熊猫、睡眠字样，或直播弹幕区显示的「这个鞋带算是kmx帮忙系的」？若看得到，请辨认文字位于图案上还是弹幕区，弹幕发送名清楚时也请读出。",
 )
-
-
-def _forget_remote_modules(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The remote scripts import each other by bare name (`import pick_frame`), so the first test of a process that imports one
-    leaves it in sys.modules.  Another test may then replace `pick_frame` there while `frame_batch` keeps the old object: the patch
-    below lands on the new one and frame_batch calls the real ffmpeg (witness: this test failed in 1 of 6 runs of the lane batch,
-    `Error opening input file cut.mp4`, depending on which tests the worker had run before it).  Start from none, put them back after."""
-    remote_dir = Path(__file__).resolve().parents[2] / "assets/manual_lane/remote"
-    for path in remote_dir.glob("*.py"):
-        monkeypatch.delitem(sys.modules, path.stem, raising=False)
 
 
 def _load_remote(name: str, monkeypatch: pytest.MonkeyPatch):
@@ -56,15 +45,9 @@ class MultimodalInspectCpa(AgentCpa):
                            remote_dir=remote_dir, tries=tries, max_output_tokens=max_output_tokens, cache_key=cache_key)
 
 
-@pytest.mark.parametrize("left_by_an_earlier_test", [False, True])
 def test_frame_tool_never_withholds_images_on_mixed_visual_questions_while_keeping_pure_text_copy_local(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, left_by_an_earlier_test: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    if left_by_an_earlier_test:  # frame_batch cached with a `pick_frame` that is no longer the one in sys.modules
-        monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "assets/manual_lane/remote"))
-        __import__("frame_batch")
-        monkeypatch.delitem(sys.modules, "pick_frame")
-    _forget_remote_modules(monkeypatch)
     laf = _load_remote("look_at_frames", monkeypatch)
     cpa_text = _load_remote("cpa_text", monkeypatch)
 

@@ -2,8 +2,8 @@
 
 The lane's discover ledger lists every gap of a day (`recording_coverage.gaps`, status OPEN / WAIVED / FILLED;
 docs/pipeline/10-source-recording.md).  Nothing read that list: 12-05's 66 missing minutes sat OPEN for a day and a half.  Here
-each OPEN gap becomes one event of the admin inbox (`pipeline_metrics.post_to_admin`, the one place the lane posts there), keyed
-by its day and interval, so a second post of the same gap replaces the first instead of adding to it.
+each OPEN gap becomes one event of the admin inbox (`admin_inbox.open_event`, the one place the repository writes there), keyed
+by its day and interval, so a second post of the same gap replaces the first instead of adding to it (a reminder also wakes the admin again).
 
 The media host that runs the rounds has no admin inbox; the machine that has one reads the ledger (`--ledger`, or `--ssh HOST:PATH`
 over a read-only `cat`) the way the slice monitor reads the host, and posts.  What it already posted is in its own state file:
@@ -28,8 +28,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from .admin_inbox import RunCommand, close_event, open_event
 from .discover_coverage import Gap, gap_label
-from .pipeline_metrics import RunCommand, post_to_admin
 from .replay_rescue_state import replay_key, replay_text
 
 # 6 hours: the slice monitor lists a host alert for this long after its last write and drops it after
@@ -102,15 +102,15 @@ def post_due(days: Mapping[str, Any], state_path: Path, *, project: str, now: fl
         reminders = int(seen["reminders"]) + 1 if seen is not None else 0
         evidence = evidence_dir / f"{event.task}.json"
         evidence.write_text(json.dumps(event.document(first_at, reminders), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        post_to_admin(project, event.task, "needs_decision", event.summary(), evidence, question=event.question, run=run)
+        open_event(project, event.task, event.summary(), evidence=evidence, question=event.question, renew=seen is not None, run=run)
         known[key] = {"task": event.task, "first_at": first_at, "last_at": now, "reminders": reminders, "replay_key": event.replay_key}
         state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         done["reminded" if seen is not None else "opened"].append(event.task)
     for key in [k for k in known if k not in events]:
         task = str(known[key]["task"])
         evidence = evidence_dir / f"{task}.json"
-        post_to_admin(project, task, "done", f"{key.split('|')[0]} 录像缺口 {key.split('|')[1]}–{key.split('|')[2]} 不再是 OPEN（已补上、已放弃或缺口已缩小）",
-                      evidence, quiet_done=True, run=run)
+        close_event(project, task, f"{key.split('|')[0]} 录像缺口 {key.split('|')[1]}–{key.split('|')[2]} 不再是 OPEN（已补上、已放弃或缺口已缩小）",
+                    evidence=evidence, quiet=True, run=run)
         del known[key]
         state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         done["closed"].append(task)

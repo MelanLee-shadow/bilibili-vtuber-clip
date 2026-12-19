@@ -383,25 +383,33 @@ def day_dirs(days: Mapping[str, Mapping[str, Any]]) -> dict[str, set[str]]:
     return holders
 
 
-def sweep_command(dirs: Sequence[str], *, stub_max: int, remove: bool) -> str:
+def sweep_command(dirs: Sequence[str], *, stub_max: int, remove: bool, spool: str = "", fed_days: int = 0) -> str:
     """The media-host command that clears the day directories `dirs` of what is left beside their videos once their days are released
     (`auto_run.reclaim_recordings` says which: every day with a recording there is done with, and the videos are gone).  A directory goes
     whole or not at all, and only when nothing in it is the last copy: no video of its own is left (a stub shell, under `stub_max` bytes,
     is nothing: discovery skips it), every other file is on 115 under the same name and size (a rescued piece's provenance with no video
     here or on 115 is a landing that was killed: it goes and says so once), and nothing in it was written for 24 hours.  Says per file
     `DOOMED <path>`, per directory `SWEPT <dir>` or `KEPT <dir> <file> <video|not_on_115>` / `QUIET <dir>`, then every day directory still
-    here as `PRESENT <dir> <KiB>`, then `SWEEP_OK`.  `remove` False only says what it would do."""
+    here as `PRESENT <dir> <KiB>`, then `SWEEP_OK`.  `remove` False only says what it would do.  A directory the host's own recording still feeds
+    is not touched, `FED <dir>`: `ops/recording/oci3_lane_spool_copy.sh` copies what the lane lacks from the newest `fed_days` day directories of
+    the recorder's spool `spool` (`discover.spool_fed_days`; the script's `tail -n`) that hold a video, and never seals a stub shell, so a swept
+    directory of those days is back within two minutes."""
     room = shlex.quote(direct_room() or "")
     size = file_size('"$1"', follow_links=True)
     arch = file_size('"$2"', timeout=120, follow_links=True)
     delete, drop = ('rm -f -- "$p"; ', 'rmdir "$here" || { echo "KEPT $d . not_empty"; return 0; }; ') if remove else ("", "")
     markers = f".source|.copy_pending|*{RECEIPT_SUFFIX}"
+    feeding = (f'fed=$(for p in {shlex.quote(spool)}/20??-??-??; do if [ -d "$p" ]; then echo "${{p##*/}}"; fi; done | sort | tail -n {int(fed_days)})\n'
+               f'feeds() {{ printf "%s\\n" "$fed" | grep -qxF "$1" && [ -n "$(find {shlex.quote(spool)}/"$1" -maxdepth 1 -name "*.flv" | head -n 1)" ]; }}\n'
+               if spool and fed_days > 0 else 'feeds() { return 1; }\n')
     shell = (
         (archive_probe(archive_dir(dirs[0])) if dirs else "")
+        + feeding
         + f'size() {{ {size}; }}\n'
         f'same() {{ [ -f "$1" ] && [ -f "$2" ] && [ "$({size})" -eq "$({arch})" ]; }}\n'
         'sweep() {\n'
         '  d=$1; here=$2; there=$3; [ -d "$here" ] || return 0\n'
+        '  ! feeds "$d" || { echo "FED $d"; return 0; }\n'
         '  [ -z "$(find "$here" -mindepth 1 -type f -mmin -1440 | head -n 1)" ] || { echo "QUIET $d"; return 0; }\n'
         '  keep=0; doomed=; orphans=\n'
         '  for p in "$here"/* "$here"/.[!.]*; do\n'
@@ -435,12 +443,13 @@ class Sweep(TypedDict):
     orphans: list[str]             # `<dir> <stem>`: a provenance with no video, gone with its directory
     kept: dict[str, list[str]]     # directory -> `<file> <why>` of what is not removable
     quiet: list[str]               # directories written in the last 24 hours
+    fed: list[str]                 # directories the host's own recording is still copied into (left alone)
     present: dict[str, int]        # every day directory still here (KiB)
 
 
 def read_sweep(stdout: str) -> Sweep | None:
     """`sweep_command`'s answer, or None when it did not get to the end."""
-    out: Sweep = {"swept": [], "doomed": [], "orphans": [], "kept": {}, "quiet": [], "present": {}}
+    out: Sweep = {"swept": [], "doomed": [], "orphans": [], "kept": {}, "quiet": [], "fed": [], "present": {}}
     if "SWEEP_OK" not in stdout.splitlines():
         return None
     for line in stdout.splitlines():
@@ -453,6 +462,8 @@ def read_sweep(stdout: str) -> Sweep | None:
             out["orphans"].append(rest)
         elif tag == "QUIET":
             out["quiet"].append(rest)
+        elif tag == "FED":
+            out["fed"].append(rest)
         elif tag == "KEPT":
             day, _, what = rest.partition(" ")
             out["kept"].setdefault(day, []).append(what)
@@ -665,15 +676,16 @@ def prepare(remote: Remote, segment: Segment, directory: Path, prior: Prepared |
 
 
 def kept_old_days(sweep: Sweep, holders: Mapping[str, set[str]], days: Mapping[str, Mapping[str, Any]], waiting: Mapping[str, Sequence[str]],
-                  *, today: str, report_days: int, finished: Sequence[str]) -> list[dict[str, Any]]:
-    """One entry per day directory that is still here more than `report_days` after its date, with why: no ledger day has a recording
-    there, discovery of a day in it is not finished, a day in it still waits for clips (`waiting`: day -> clips), a file was written
-    in the last 24 hours, or `sweep_command` found a file in it that is not removable.  Said again every round: a day kept for a clip that
-    never finishes holds about 5 GB of disk."""
+                  *, today: str, report_days: int, finished: Sequence[str], min_kib: int) -> list[dict[str, Any]]:
+    """One entry per day directory that is still here more than `report_days` after its date and holds at least `min_kib` (the report says who
+    is holding disk: a directory of stub shells and chat files is not that), with why: no ledger day has a recording there, discovery of a day
+    in it is not finished, a day in it still waits for clips (`waiting`: day -> clips), the host's own recording is still copied into it, a
+    file was written in the last 24 hours, or `sweep_command` found a file in it that is not removable.  Said again every round: a day kept
+    for a clip that never finishes holds about 5 GB of disk."""
     cutoff = (dt.date.fromisoformat(today) - dt.timedelta(days=report_days)).isoformat()
     out = []
     for d, kib in sorted(sweep["present"].items()):
-        if d > cutoff or d in sweep["swept"]:
+        if d > cutoff or d in sweep["swept"] or kib < min_kib:
             continue
         why = [] if holders.get(d) else ["no recording of a day in the ledger lies here"]
         for date in sorted(holders.get(d, ())):
@@ -681,21 +693,23 @@ def kept_old_days(sweep: Sweep, holders: Mapping[str, set[str]], days: Mapping[s
                 why.append(f"{date}: discovery is {days[date].get('status')}")
             elif waiting.get(date):
                 why.append(f"{date}: clips not done with: {', '.join(waiting[date])}")
-        why += ["a file was written in the last 24 hours"] * (d in sweep["quiet"]) + [f"not removable: {w}" for w in sweep["kept"].get(d, [])]
+        why += (["the host's own recording is still copied into it"] * (d in sweep["fed"])
+                + ["a file was written in the last 24 hours"] * (d in sweep["quiet"])) + [f"not removable: {w}" for w in sweep["kept"].get(d, [])]
         out.append({"date": d, "what": "recordings", "status": "KEPT_OLD_DAY", "mib": kib // 1024, "why": why})
     return out
 
 
 def sweep_direct(run: Callable[[str, bool], RemoteResult], days: Mapping[str, Mapping[str, Any]], released: Sequence[str], waiting: Mapping[str, Sequence[str]],
-                 *, now: float, dry_run: bool) -> list[dict[str, Any]]:
+                 *, spool: str, now: float, dry_run: bool) -> list[dict[str, Any]]:
     """Clear the day directories whose days are all in `released` (`sweep_command`; `run(command, root)` runs its text on the media host, as
-    root when there is a directory to clear: 115 is read by root only) and list the old directories that stay (`kept_old_days`): the entries
-    of `auto_run.reclaim_recordings`' round report."""
+    root when there is a directory to clear: 115 is read by root only; `spool` is the recorder's spool of the room, which feeds some directories:
+    `sweep_command`) and list the old directories that stay (`kept_old_days`): the entries of `auto_run.reclaim_recordings`' round report."""
     from .discover import FINISHED
 
     holders = day_dirs(days)
     clear = [d for d, dates in holders.items() if dates <= set(released)]
-    result = run(sweep_command(clear, stub_max=int(rules("discover")["stub_max_bytes"]), remove=not dry_run), bool(clear))
+    cfg = rules("discover")
+    result = run(sweep_command(clear, stub_max=int(cfg["stub_max_bytes"]), remove=not dry_run, spool=spool, fed_days=int(cfg["spool_fed_days"])), bool(clear))
     if (swept := read_sweep(result.stdout) if result.rc == 0 else None) is None:
         return [{"date": "", "what": "recordings", "status": "FAILED", "detail": (result.stdout + result.stderr)[-300:]}]
     out: list[dict[str, Any]] = []
@@ -705,4 +719,5 @@ def sweep_direct(run: Callable[[str, bool], RemoteResult], days: Mapping[str, Ma
                     **({"files": [{"path": p, "bytes": Path(p).stat().st_size} for p in gone]} if dry_run else {})})
     out += [{"date": o.split()[0], "what": "recordings", "status": "RESCUE_ORPHAN_REMOVED", "stem": o.split()[1]} for o in swept["orphans"]]
     return out + kept_old_days(swept, holders, days, waiting, today=dt.datetime.fromtimestamp(now, BEIJING).date().isoformat(),
-                               report_days=int(rules("discover")["kept_day_report_days"]), finished=FINISHED)
+                               report_days=int(cfg["kept_day_report_days"]), finished=FINISHED,
+                               min_kib=int(rules("auto")["media_min_bytes"]) // 1024)

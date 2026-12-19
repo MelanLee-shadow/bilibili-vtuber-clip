@@ -126,7 +126,6 @@ SOURCE_DISPOSITION_REBIND_TASK_SCHEMA_VERSION = "recording-source-fuse-identity-
 SOURCE_DISPOSITION_REBIND_HASH_RESULT_SCHEMA_VERSION = (
     "recording-source-fuse-identity-rebind-hash-result.v1"
 )
-CONNECTION_STUB_BOOTSTRAP_RECEIPT_SCHEMA_VERSION = "recording-connection-stub-bootstrap.v1"
 # A real 531 MiB CloudFS successor took more than 100 seconds to become fully
 # readable during the remount repair.  The read runs in an isolated
 # child, so keep the heartbeat responsive while giving a healthy cold-cache
@@ -136,7 +135,7 @@ SOURCE_DISPOSITION_REBIND_MAX_ATTEMPTS = 2
 BACKEND = "BililiveRecorder"
 QUALITY_PRIORITY = ("avc10000", "avc400", "avc250")
 CONNECTION_STUB_MAX_SIZE_BYTES = 5 * 1024 * 1024
-CONNECTION_STUB_MAX_DURATION_SECONDS, CONNECTION_STUB_MAX_SUCCESSOR_GAP_SECONDS = 10.0, 3.0
+CONNECTION_STUB_MAX_DURATION_SECONDS = 10.0
 CONNECTION_STUB_MAX_XML_EVENT_COUNT = 1
 FILENAME_RX_TEMPLATE = r"^{room}_(?P<stamp>20\d{{6}}-\d{{2}}-\d{{2}}-\d{{2}})\.flv$"
 GRAPHQL_ROOM_QUERY = """
@@ -4308,7 +4307,6 @@ def build_connection_stub_disposition(
     successor_gap = (successor_opened - closed_at).total_seconds()
     if (
         successor_gap < 0
-        or successor_gap > CONNECTION_STUB_MAX_SUCCESSOR_GAP_SECONDS
         or successor_evidence.get("status") != "CLOSED"
         or str(successor_evidence.get("session_id") or "") != session_id
         or not successor_evidence.get("closing_event_id")
@@ -4438,153 +4436,6 @@ def build_connection_stub_disposition(
         "canonical_json_sha256": _canonical_json_sha256(row),
     }
     return row
-
-
-def prepare_connection_stub_bootstrap(
-    *,
-    record_root: Path,
-    state_path: Path,
-    receipt_root: Path,
-    receipt_id: str,
-    source_relatives: list[str],
-    candidate_adapter_sha256: str,
-    installed_adapter_path: Path,
-    status_path: Path,
-    ffprobe_bin: str = "ffprobe",
-) -> dict[str, Any]:
-    """Create-or-revalidate a narrow, candidate-bound bootstrap receipt.
-
-    This deliberately never writes adapter state or status. The old daemon
-    cannot validate a three-second row, so only the freshly installed adapter
-    may persist one after the deploy transaction switches bytes.
-    """
-
-    if re.fullmatch(r"[0-9a-f]{40}", receipt_id) is None:
-        raise AdapterError("connection-stub bootstrap receipt id is invalid")
-    if re.fullmatch(r"[0-9a-f]{64}", candidate_adapter_sha256) is None:
-        raise AdapterError("connection-stub bootstrap candidate SHA is invalid")
-    if not source_relatives or len(source_relatives) != len(set(source_relatives)):
-        raise AdapterError("connection-stub bootstrap sources must be non-empty and unique")
-    try:
-        state_raw = state_path.read_bytes()
-        state = json.loads(state_raw)
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise AdapterError("connection-stub bootstrap state is unreadable") from exc
-    if not isinstance(state, dict) or state.get("schema_version") != STATE_SCHEMA_VERSION:
-        raise AdapterError("connection-stub bootstrap state schema mismatch")
-    try:
-        status = json.loads(status_path.read_bytes())
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise AdapterError("connection-stub bootstrap status is unreadable") from exc
-    if not isinstance(status, dict):
-        raise AdapterError("connection-stub bootstrap status is malformed")
-    webhook_files = state.get("webhook_files")
-    finalized = state.get("finalized")
-    dispositions = state.get("source_dispositions")
-    if not all(isinstance(value, dict) for value in (webhook_files, finalized, dispositions)):
-        raise AdapterError("connection-stub bootstrap ledgers are malformed")
-    rows: dict[str, dict[str, Any]] = {}
-    for relative in sorted(source_relatives):
-        path = PurePosixPath(relative)
-        if path.is_absolute() or ".." in path.parts or len(path.parts) != 2:
-            raise AdapterError("connection-stub bootstrap source path is unsafe")
-        if relative in dispositions:
-            raise AdapterError("connection-stub bootstrap source already has a disposition")
-        row = build_connection_stub_disposition(
-            record_root / path,
-            record_root=record_root,
-            webhook_files=webhook_files,
-            finalized=finalized,
-            ffprobe_bin=ffprobe_bin,
-        )
-        if row is None:
-            raise AdapterError(f"connection-stub bootstrap source is not eligible: {relative}")
-        rows[relative] = row
-    expected_sources = {str(record_root / PurePosixPath(relative)) for relative in source_relatives}
-    status_errors = status.get("finalize_errors")
-    if not (
-        status.get("service_reachable") is True
-        and status.get("streaming") is False
-        and status.get("recording") is False
-        and status.get("finalizing") is False
-        and status.get("error") == f"{len(source_relatives)} closed recording(s) failed finalization"
-        and isinstance(status_errors, list)
-        and len(status_errors) == len(source_relatives)
-        and {entry.get("source") for entry in status_errors if isinstance(entry, dict)} == expected_sources
-    ):
-        raise AdapterError("connection-stub bootstrap status does not exactly bind eligible sources")
-    # The legacy daemon refreshes only this observation timestamp while it is
-    # otherwise idle.  It must not turn a receipt into an impossible-to-use
-    # raw-byte snapshot, but every other state key remains transaction-bound.
-    state_material = {
-        key: value for key, value in state.items() if key != "last_room_status_epoch"
-    }
-    cookie_health = state_material.get("cookie_health")
-    if not isinstance(cookie_health, dict):
-        raise AdapterError("connection-stub bootstrap cookie health is malformed")
-    state_material["cookie_health"] = {
-        key: value
-        for key, value in cookie_health.items()
-        if key not in {"checked_at", "checked_at_epoch"}
-    }
-    # A fresh status changes its timestamp and ffmpeg happens to put unstable
-    # process addresses in the two retained finalization diagnostics.  Preserve
-    # every other byte-level JSON value, normalising only those proven
-    # heartbeat/process-local fields; this is deliberately not a generic
-    # finalization-error waiver.
-    status_preimage = json.loads(json.dumps(status))
-    status_preimage.pop("generated_at", None)
-    status_preimage.pop("generated_at_epoch", None)
-    cookie_status = status_preimage.get("bilibili_cookie")
-    if not isinstance(cookie_status, dict):
-        raise AdapterError("connection-stub bootstrap cookie status is malformed")
-    status_preimage["bilibili_cookie"] = {
-        key: value
-        for key, value in cookie_status.items()
-        if key not in {"checked_at", "checked_at_epoch"}
-    }
-    errors = status_preimage.get("finalize_errors")
-    if isinstance(errors, list):
-        for entry in errors:
-            if isinstance(entry, dict) and isinstance(entry.get("error"), str):
-                entry["error"] = re.sub(r"0x[0-9a-fA-F]+", "0x<address>", entry["error"])
-    receipt = {
-        "schema_version": CONNECTION_STUB_BOOTSTRAP_RECEIPT_SCHEMA_VERSION,
-        "receipt_id": receipt_id,
-        "candidate_adapter_sha256": candidate_adapter_sha256,
-        "installed_adapter_sha256": sha256_file(installed_adapter_path),
-        "adapter_state_sha256": hashlib.sha256(state_raw).hexdigest(),
-        "adapter_state_material_sha256": _canonical_json_sha256(state_material),
-        "adapter_status_preimage_sha256": _canonical_json_sha256(status_preimage),
-        "source_relative_paths": sorted(source_relatives),
-        "rows": rows,
-    }
-    receipt["canonical_integrity"] = {
-        "algorithm": "sha256",
-        "canonical_json_sha256": _canonical_json_sha256(receipt),
-    }
-    _ensure_identity_rebind_spool(receipt_root)
-    destination = receipt_root / f"{receipt_id}.json"
-    encoded = (json.dumps(receipt, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode()
-    try:
-        descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    except FileExistsError:
-        existing = _local_json(destination)
-        if existing != receipt:
-            raise AdapterError("connection-stub bootstrap receipt already exists with different evidence")
-        return receipt
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(encoded)
-            handle.flush()
-            os.fsync(handle.fileno())
-    except Exception:
-        try:
-            destination.unlink()
-        except OSError:
-            pass
-        raise
-    return receipt
 
 
 def validate_connection_stub_disposition(
@@ -4780,7 +4631,7 @@ def validate_connection_stub_disposition(
         raise AdapterError("same-session successor path is invalid")
     successor_gap = (successor_opened - closed_at).total_seconds()
     if (
-        not 0 <= successor_gap <= CONNECTION_STUB_MAX_SUCCESSOR_GAP_SECONDS
+        successor_gap < 0
         or successor_evidence.get("status") != "CLOSED"
         or str(successor_evidence.get("session_id") or "") != session_id
         or not successor_evidence.get("opening_event_id")
@@ -5849,11 +5700,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="serve Webhook v2 and periodically reconcile/finalize",
     )
     mode.add_argument(
-        "--prepare-connection-stub-bootstrap",
-        action="store_true",
-        help="create-only candidate receipt; never writes adapter state or status",
-    )
-    mode.add_argument(
         "--apply-truncated-source-manifest",
         type=Path,
         metavar="PATH",
@@ -5929,12 +5775,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--offline-confirmed", action="store_true")
     parser.add_argument("--offline-status-max-age", type=float, default=300.0)
-    parser.add_argument("--bootstrap-receipt-root", type=Path)
-    parser.add_argument("--bootstrap-receipt-id")
-    parser.add_argument("--bootstrap-source-relative", action="append", default=[])
-    parser.add_argument("--bootstrap-candidate-adapter-sha256")
-    parser.add_argument("--bootstrap-installed-adapter-path", type=Path)
-    parser.add_argument("--bootstrap-status-path", type=Path)
     args = parser.parse_args(argv)
     if args.local_first:
         try:
@@ -5965,17 +5805,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--poll-interval must be at least 5 seconds")
     if args.offline_status_max_age <= 0:
         parser.error("--offline-status-max-age must be positive")
-    if args.prepare_connection_stub_bootstrap and not all(
-        (
-            args.bootstrap_receipt_root,
-            args.bootstrap_receipt_id,
-            args.bootstrap_source_relative,
-            args.bootstrap_candidate_adapter_sha256,
-            args.bootstrap_installed_adapter_path,
-            args.bootstrap_status_path,
-        )
-    ):
-        parser.error("bootstrap receipt arguments are required")
     if args.apply_truncated_source_manifest:
         if not args.expected_truncated_manifest_sha256:
             parser.error("--expected-truncated-manifest-sha256 is required")
@@ -5992,20 +5821,6 @@ def main(argv: list[str] | None = None) -> int:
             Path(effective_argv[2]),
         )
     args = parse_args(effective_argv)
-    if args.prepare_connection_stub_bootstrap:
-        receipt = prepare_connection_stub_bootstrap(
-            record_root=args.record_root,
-            state_path=args.state_path,
-            receipt_root=args.bootstrap_receipt_root,
-            receipt_id=args.bootstrap_receipt_id,
-            source_relatives=args.bootstrap_source_relative,
-            candidate_adapter_sha256=args.bootstrap_candidate_adapter_sha256,
-            installed_adapter_path=args.bootstrap_installed_adapter_path,
-            status_path=args.bootstrap_status_path,
-            ffprobe_bin=args.ffprobe,
-        )
-        print(json.dumps(receipt, ensure_ascii=False, sort_keys=True))
-        return 0
     if args.apply_truncated_source_manifest:
         try:
             result = apply_truncated_source_manifest(args)

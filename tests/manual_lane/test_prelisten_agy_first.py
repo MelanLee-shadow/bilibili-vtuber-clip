@@ -110,9 +110,6 @@ def test_scout_fallback_model_comes_from_lane_rules_and_asks_antigravity_first(t
 
     env = _worker_env(tmp_path / "ctx", monkeypatch)
     assert "MANUAL_LANE_FALLBACK_MODEL" not in env
-    for name, module in list(sys.modules.items()):                  # a fresh import under the command's environment
-        if str(getattr(module, "__file__", "") or "").startswith(str(REMOTE_DIR)):
-            monkeypatch.delitem(sys.modules, name)
     monkeypatch.syspath_prepend(str(REMOTE_DIR))
     monkeypatch.setenv("MANUAL_LANE_REMOTE_REPO", "/opt/bilive/autoslice/current/repo")
     monkeypatch.setenv("MANUAL_LANE_VISION_MODEL", env["MANUAL_LANE_VISION_MODEL"])

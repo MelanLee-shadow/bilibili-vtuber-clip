@@ -359,7 +359,7 @@ def reclaim_recordings(task: Path, ledger: dict[str, Any], remote: Remote, *, dr
     no longer holds it (the spool mover lets go of a segment only after 115 and 123 both reported it finished).  A day is noted in the
     ledger once nothing large of it is left.  Then a day directory all of whose days are released is cleared of what is left (chat files,
     provenance: each only where 115 has the same name and size; `discover_media.sweep_direct`), and directories still here after
-    `kept_day_report_days` are listed with why (`KEPT_OLD_DAY`) every round.  `dry_run` goes the same way without the `rm` (what it would
+    `kept_day_report_days`, if they hold `media_min_bytes`, are listed with why (`KEPT_OLD_DAY`) every round.  `dry_run` goes the same way without the `rm` (what it would
     delete is what it says `DELETED`/`SWEPT`), marks and writes nothing."""
     from .discover import load_ledger as discover_ledger
     from .discover import mark_recordings_reclaimed
@@ -416,7 +416,7 @@ def reclaim_recordings(task: Path, ledger: dict[str, Any], remote: Remote, *, dr
             done.append(entry)
     name = f"{RECLAIM_SCRIPT}recordings-leftovers"
     done += sweep_direct(lambda cmd, root: _as_root(remote, name, cmd, 1800) if root else remote.run_script(name=name, body=cmd, timeout=1800),
-                         days, due, waiting, now=now, dry_run=dry_run)
+                         days, due, waiting, spool=spool, now=now, dry_run=dry_run)
     if done and not dry_run:
         write_json(ledger_path(task), ledger)
     return done
