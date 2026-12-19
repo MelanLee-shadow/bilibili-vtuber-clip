@@ -75,4 +75,4 @@
 
 只输出 JSON，不要任何别的文字：
 {"named":{"ok":true,"why":""},"mishap":{"ok":true,"words":"","why":""},"last_clause":{"text":"","whose":"host|to_host|material|event_action|others|editor","evidence":""},"banned":{"editor_comment":"","editor_question":"","person_switch":"","trailing_other_quote":"","flow_list":"","catalog":"","missing_carrier":""},"pronouns":[{"word":"","refers_to":"","clear":true}],"setup":{"ok":true,"why":""},"open":{"ok":true,"why":""},"swap":{"holds_with_other_host":false,"why":""},"pair":{"division_holds":true,"order_ok":true,"why":""},"overall":"PASS|FAIL","fail_reasons":[]}
-建议项：named、setup、mishap、open
+建议项：named、setup、mishap
