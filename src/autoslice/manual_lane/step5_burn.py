@@ -311,9 +311,10 @@ def step5_burn(ctx: Ctx) -> StepOutcome:
     media_only = voice_kind.is_played_media(ctx, rule)
     has_non_host = any(c.get("speaker") == speaker_v8.GUEST_LABEL for c in cues)
     from . import screen_danmaku_ocr
-    if cues and not (ctx.clip_dir / screen_danmaku_ocr.LAYOUT_FILE).is_file() and (ctx.clip_dir / "cut/probe.json").is_file():
-        screen_danmaku_ocr.ensure_screen_layout(ctx, float(cues[-1]["end_s"]) + 1.0)
-    cards = reply_cards.plan(ctx.clip_dir, cues)
+    paired, given_up = reply_cards.pair(ctx.clip_dir, cues)
+    if paired and (why := screen_danmaku_ocr.survey_for_replies(ctx)):
+        return _fail("REPLY_LAYOUT_FAILED", f"配上了 {len(paired)} 张回应弹幕，但画面分区没做成，不能当作没有卡往下走（重跑第 5 步会重做分区）：{why}")
+    cards, why_unplaced = reply_cards.place(ctx.clip_dir, paired, cues)
     if cards or (media_only and (has_non_host or persons is not None)):
         metadata = json.loads(persons.read_text(encoding="utf-8")) if persons else {}
         if media_only:
@@ -398,6 +399,7 @@ def step5_burn(ctx: Ctx) -> StepOutcome:
     if cards:
         products["visual_plan"] = str(ctx.clip_dir / "burn/speaker.persons.json")
         process.append(f"匿名弹幕候选 {len(cards)} 条，保留完整口播字幕。")
+    process.extend(reply_cards.report_lines(paired, given_up, cards, why_unplaced, res.stdout))
     return StepOutcome(True, products=products,
                        note=f"intro={verdict.evidence.get('intro_id')} offset={verdict.evidence.get('intro_offset_ms')}ms "
                             f"{rd}/burn/final.mp4",

@@ -6,8 +6,8 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 import pytest
 
-from src.autoslice.reply_popup_ass import _TIERS, append_popups
-from src.autoslice.subtitle_visual_ass import ASS_EM_RATIO, build_visual_ass
+from src.autoslice.manual_lane.reply_popup_ass import _TIERS, append_popups
+from src.autoslice.manual_lane.subtitle_visual_ass import ASS_EM_RATIO, build_visual_ass
 
 FONT = Path(__file__).resolve().parents[1] / "assets/manual_lane/fonts/ResourceHanRoundedCN-Heavy.ttf"
 _CARD = dict(
@@ -66,8 +66,12 @@ def test_preserves_dialogue_and_places_entire_motion_inside_chosen_area(guest, l
 
 def test_never_truncate_inject_or_force_a_card_into_a_small_gap():
     base = _subtitle()
-    for text in ["说不完的长句" * 80, r"{\pos(0,0)}", "多行\nDialogue: 0,伪造", "@观众"]:
+    for text in ["说不完的长句" * 80, r"{\pos(0,0)}", "@观众"]:
         assert append_popups(base, [dict(_CARD, text=text)], FONT) == base
+    # A line break is white space, not a new event: the forged event line is plain text inside the card's own events.
+    out = append_popups(base, [dict(_CARD, text="多行\nDialogue: 0,伪造")], FONT)
+    added = [line for line in out.splitlines() if line not in base.splitlines()]
+    assert added and all(",ReplyPopup,," in line or line.startswith("Style: ReplyPopup,") for line in added)
     assert append_popups(base, [dict(_CARD, box=[0.2, 0.32, 0.31, 0.37])], FONT) == base
 
 

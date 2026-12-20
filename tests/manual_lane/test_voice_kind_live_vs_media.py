@@ -9,7 +9,7 @@ from fakes import FakeCpa, FakeRemote, make_ctx
 from src.autoslice.burned_subtitles import burn_rule, burned_selection
 from src.autoslice.manual_lane import game_sound as gs, speaker_v8, step4_speaker, step6_title, voice_kind
 from src.autoslice.subtitle_rendering import _write_sapphire_ass_from_srt
-from src.autoslice.subtitle_visual_ass import write_visual_ass_beside
+from src.autoslice.manual_lane.subtitle_visual_ass import write_visual_ass_beside
 
 H, G = speaker_v8.HOST, speaker_v8.GUEST_LABEL
 

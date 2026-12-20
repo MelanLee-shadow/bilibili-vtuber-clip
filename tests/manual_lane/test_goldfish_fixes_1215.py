@@ -15,8 +15,8 @@ from types import SimpleNamespace
 
 from fakes import FakeRemote, make_ctx
 from scripts import check_external_duplicate_clips as dedup_cli, free_asr_client as fac
-from src.autoslice import burned_subtitles, reply_popup_ass
-from src.autoslice.manual_lane import bgm_lyrics, fmr_witness_reuse, reply_cards, reply_layout, step_cut
+from src.autoslice import burned_subtitles
+from src.autoslice.manual_lane import bgm_lyrics, fmr_witness_reuse, reply_cards, reply_layout, reply_popup_ass, step_cut
 
 
 def test_burned_selection_omits_and_shortens_after_step4_lone_char_join_shifts_indices():

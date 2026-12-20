@@ -31,6 +31,18 @@ _TIERS = (
 )
 _PAD, _COMPACT_PAD, _TAIL, _SLIDE = 44, 30, 30, 18
 _MAX_LINES, _BOX_V_MARGIN, _MIN_HEADER_GAP = 6, 40, 10
+_MIN_TEXT_W = 280
+# The narrowest surveyed rectangle (fraction of the frame) a card can be drawn in, with a pixel of rounding slack.
+MIN_BOX_W = (_MIN_TEXT_W + _TAIL + _SLIDE + 34 + 1) / PLAY_RES_X
+
+
+_ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff"))
+
+
+def display_text(text: str) -> str:
+    """The quote as the card draws it: zero-width joiners dropped, every run of white space (a line break, a tab, a
+    long stretch of spaces) one space, which `_wrap` prefers to break at."""
+    return " ".join(text.translate(_ZERO_WIDTH).split())
 
 
 def _star_path(scale: float = 1.0) -> str:
@@ -102,17 +114,18 @@ def _bubble(w, h, left):
 
 
 def _events(card, font, ceiling):
-    text, box = card["text"], card["box"]
-    if not text.strip() or not text.isprintable() or any(c in text for c in r"{}\@＠"):
-        return []
+    """(ASS events, why none): the card's events, or the reason it cannot be drawn."""
+    text, box = display_text(card["text"]), card["box"]
+    if not text or not text.isprintable() or any(c in text for c in r"{}\@＠"):
+        return [], "弹幕原文含不能放进字幕的符号"
     label, fill, border, star, heading = _THEMES[card["type"]]
     left = card["side"] == "left"
     # Leave enough space inside the surveyed rectangle for the entire motion, shadow and tail.
     x0, y0, x1, y1 = [round(v * n) for v, n in zip(box, [PLAY_RES_X, PLAY_RES_Y] * 2, strict=True)]
     y1 = min(y1, ceiling)
     width = x1 - x0 - _TAIL - _SLIDE - 34
-    if width < 280:
-        return []
+    if width < _MIN_TEXT_W:
+        return [], f"选定的位置只有 {x1 - x0} 像素宽，放不下最窄的卡"
     fitting = []
     box_h = y1 - y0
     for size, top, step, pad in _TIERS:
@@ -127,7 +140,7 @@ def _events(card, font, ceiling):
         if lines and h + v_margin <= box_h:
             fitting.append((size, top, step, pad, eff_pad, lines, h, hspec))
     if not fitting:
-        return []
+        return [], f"{len(text)} 字的原文在最小字号下仍放不进 {x1 - x0}×{box_h} 像素的位置"
     size, top, step, pad, eff_pad, lines, h, hspec = next(
         (t for t in fitting if len(t[5]) == 1 or sum(ch.isalnum() for ch in t[5][-1]) > 1),
         fitting[0],
@@ -157,17 +170,23 @@ def _events(card, font, ceiling):
         if emphasis and emphasis in line:
             line = line.replace(emphasis, r"{\1c&H99E2FF&}" + emphasis + r"{\1c&HFFFFFF&}", 1)
         add(3, x + eff_pad, y + top + i * step, rf"\fs{size}", line)
-    return events
+    return events, ""
+
+
+def append_popups_report(ass_text: str, cards: list[dict], font_path: Path | None = None) -> tuple[str, list[str]]:
+    """Append the lane's non-overlapping, verified quotes, retaining every existing event.  Also, per card, why it was
+    not drawn ("" when it was)."""
+    before, marker, after = ass_text.partition("[Events]")
+    if not marker or "Style: ReplyPopup," in before:
+        return ass_text, ["字幕里没有 [Events]，或已经有放大框样式"] * len(cards)
+    # Reserve two full double-line tracks for rapid guest/host switches.
+    limit = round(PLAY_RES_Y * (0.54 if "Style: SubBody," in before else 0.61))
+    drawn = [_events(card, font_path, limit) for card in cards]
+    events = [event for found, _ in drawn for event in found]
+    if not events:
+        return ass_text, [why for _, why in drawn]
+    return before + _STYLE + marker + after.rstrip("\n") + "\n" + "\n".join(events) + "\n", [why for _, why in drawn]
 
 
 def append_popups(ass_text: str, cards: list[dict], font_path: Path | None = None) -> str:
-    """Append the lane's non-overlapping, verified quotes, retaining every existing event."""
-    before, marker, after = ass_text.partition("[Events]")
-    if not marker or "Style: ReplyPopup," in before:
-        return ass_text
-    # Reserve two full double-line tracks for rapid guest/host switches.
-    limit = round(PLAY_RES_Y * (0.54 if "Style: SubBody," in before else 0.61))
-    events = [event for card in cards for event in _events(card, font_path, limit)]
-    if not events:
-        return ass_text
-    return before + _STYLE + marker + after.rstrip("\n") + "\n" + "\n".join(events) + "\n"
+    return append_popups_report(ass_text, cards, font_path)[0]

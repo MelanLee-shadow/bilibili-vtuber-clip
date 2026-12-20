@@ -6,7 +6,7 @@ import importlib.util
 from pathlib import Path
 import re
 
-from src.autoslice.subtitle_visual_ass import (
+from src.autoslice.manual_lane.subtitle_visual_ass import (
     BOTTOM_ANCHOR_Y,
     PLAY_RES_X,
     build_visual_ass,

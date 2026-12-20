@@ -31,14 +31,16 @@ def test_dynamic_placement_uses_all_frames_and_reserves_caption_area():
     assert reply_layout.position(dict(ZONES, person_rois=[LEFT]))["side"] == "right"
     top = reply_layout.position(dict(ZONES, person_rois=[], popup_rois=[CENTER]))["box"]
     assert 0.31 < top[0] < 0.4 and top[3] <= 0.61
-    for zones in (
-        {},
-        dict(ZONES, person_rois=[LEFT, RIGHT]),
-        dict(ZONES, chat_roi=None, popup_rois=[[0.0, 0.62, 1.0, 1.0]]),
-        dict(ZONES, chat_roi=[0.0, 0.62, 0.37, 0.95], popup_rois=[[0.0, 0.62, 1.0, 1.0]]),
-        dict(ZONES, person_rois=[LEFT], video_player={"video_box": RIGHT}),
+    assert reply_layout.position({}) is None  # no survey at all
+    # A paired reply always gets a place (owner): when no free room is left, the card goes where it covers the least.
+    for zones, off_limits in (
+        (dict(ZONES, person_rois=[LEFT, RIGHT]), []),
+        (dict(ZONES, chat_roi=None, popup_rois=[[0.0, 0.62, 1.0, 1.0]]), []),
+        (dict(ZONES, chat_roi=[0.0, 0.62, 0.37, 0.95], popup_rois=[[0.0, 0.62, 1.0, 1.0]]), []),
+        (dict(ZONES, person_rois=[LEFT], video_player={"video_box": RIGHT}), [RIGHT]),
     ):
-        assert reply_layout.position(zones) is None
+        box = reply_layout.position(zones)["box"]
+        assert box[3] <= 0.61 and not any(reply_layout._overlap(box, hard) for hard in off_limits)
 
 
 def test_quote_across_cues_appears_once_and_keeps_the_source_punctuation(tmp_path):
@@ -211,9 +213,9 @@ def test_three_column_and_stacked_sidebar_layouts_carve_person_clock_and_sc_obst
     for obstacle in [*three_col_zones["person_rois"], *three_col_zones["ignore_rois"], three_col_zones["sc_roi"]]:
         assert not reply_layout._overlap(rescued["box"], obstacle)
 
-    # When only pinned SC and person occupy the stage (no scrolling chat sidebar), never place a card over SC or person
+    # When only pinned SC and person occupy the stage (no scrolling chat sidebar), the card still never covers the SC text
     only_sc_left = dict(three_col_zones, chat_roi=None, popup_rois=[[0.745, 0.026, 0.998, 0.856]])
-    assert reply_layout.position(only_sc_left) is None
+    assert not reply_layout._overlap(reply_layout.position(only_sc_left)["box"], only_sc_left["sc_roi"])
 
     # End-to-end card plan on the three-column layout (matched vs unmatched cues)
     quote = "今天窗台上多了一盆绿萝"
@@ -238,7 +240,7 @@ def test_three_column_and_stacked_sidebar_layouts_carve_person_clock_and_sc_obst
 
 
 def test_short_native_danmaku_and_long_screen_sc_both_render_without_dedup_collision(tmp_path):
-    from src.autoslice.reply_popup_ass import append_popups
+    from src.autoslice.manual_lane.reply_popup_ass import append_popups
     import importlib.util as _ilu
     _spec = _ilu.spec_from_file_location('_trpa', Path(__file__).resolve().parents[1] / 'test_reply_popup_ass.py')
     _mod = _ilu.module_from_spec(_spec)
@@ -322,7 +324,7 @@ def test_partial_repeats_require_unique_recent_sc_and_continuous_whole_phrases(t
 
 def test_chat_sidebar_priority_and_utterance_matching_across_goldfish_layouts(tmp_path):
     from types import SimpleNamespace
-    from src.autoslice.reply_popup_ass import append_popups
+    from src.autoslice.manual_lane.reply_popup_ass import append_popups
     import importlib.util as _ilu
     _spec = _ilu.spec_from_file_location('_trpa', Path(__file__).resolve().parents[1] / 'test_reply_popup_ass.py')
     _mod = _ilu.module_from_spec(_spec)

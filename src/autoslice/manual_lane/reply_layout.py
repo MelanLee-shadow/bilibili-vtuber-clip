@@ -4,16 +4,20 @@ from __future__ import annotations
 
 from math import isfinite
 
+from .reply_popup_ass import MIN_BOX_W
+
 
 _PAD = 0.01
 _CARVE_PAD = _PAD + 1e-6
-_MIN_W, _MIN_H = 0.20, 0.215
+_MIN_W, _MIN_H = MIN_BOX_W, 0.215
 _SIDEBAR_MIN_W = 0.23
 _MAX_W, _MAX_H = 0.35, 0.41
 _HEAD_SIDE_TRIM = 0.18
 _SKIRT_SIDE_TRIM = 0.24
 _SKIRT_BOTTOM_TRIM = 0.16
 _SOFT_PENALTY = 0.04
+# A close-up fills the stage: the head is the whole picture and both sides are hair, which a card may cover.
+_CLOSE_UP_W, _CLOSE_UP_H, _CLOSE_UP_SIDE_TRIM = 0.5, 0.9, 0.25
 
 
 def _rect(value):
@@ -105,9 +109,10 @@ def _person_in_chat(person, chat) -> bool:
     return cx0 <= pcx <= cx1 and min(py1, cy1) - max(py0, cy0) > _CHAT_VERTICAL_OVERLAP_MIN
 
 
-def _core_person_boxes(people, chat):
+def _core_person_boxes(people, chat, *, relaxed: bool = False):
     """Protect each main character's head/face and central torso while allowing minor overlap on outer sleeves,
-    skirt flares, bottom hems, and ignoring small corner mascots embedded inside a scrolling chat column."""
+    skirt flares, bottom hems, and ignoring small corner mascots embedded inside a scrolling chat column.
+    `relaxed`: a close-up keeps only its middle half (face, eyes, body) and lets a card cover the hair at both sides."""
     outside_chat = [p for p in people if not _person_in_chat(p, chat)] if chat else list(people)
     cores = []
     for px0, py0, px1, py1 in people:
@@ -119,6 +124,9 @@ def _core_person_boxes(people, chat):
                 continue
         if pw < 0.28 or ph < 0.30:
             cores.append([px0, py0, px1, py1])
+            continue
+        if relaxed and pw >= _CLOSE_UP_W and ph >= _CLOSE_UP_H:
+            cores.append([px0 + _CLOSE_UP_SIDE_TRIM * pw, py0, px1 - _CLOSE_UP_SIDE_TRIM * pw, py1])
             continue
         ht = min(0.11, _HEAD_SIDE_TRIM * pw)
         st = min(0.14, _SKIRT_SIDE_TRIM * pw)
@@ -189,39 +197,23 @@ def _chat_sidebar_regions(zones, people, top_limit):
     return primary, fallback
 
 
-def position(zones, *, ceiling: float = 0.61):
-    """Prioritize an unobstructed scrolling-chat sidebar column when present, then fall back to general
-    `popup_rois`; allow minor peripheral skirt/sleeve overlap when needed while keeping head/face cores,
-    SCs, clocks, video players, and subtitle tracks strictly off-limits."""
-    if not isinstance(zones, dict) or not isinstance(zones.get("popup_rois"), list):
-        return None
-    people = zones.get("person_rois")
-    if not isinstance(people, list) or not all(_rect(rect) for rect in people):
-        return None
-    video = zones.get("video_player") or {}
-    if not isinstance(video, dict) or not isinstance(zones.get("ignore_rois", []), list):
-        return None
-    music = zones.get("bgm_widget") or {}
-    if not isinstance(music, dict):
-        return None
-    non_person = [
-        box
-        for box in [
-            *(zones.get("ignore_rois") or []),
-            zones.get("sc_roi"),
-            zones.get("lyrics_roi"),
-            music.get("title_roi"),
-            music.get("lyrics_roi"),
-            video.get("video_box"),
-            video.get("subtitle_roi"),
-        ]
-        if _rect(box)
-    ]
-    chat = _rect(zones.get("chat_roi"))
+def _beside_chat(people, chat):
+    """The chat column is a layer over the live picture, so a card on it hides no one: cut it off the person boxes."""
+    out = []
+    for px0, py0, px1, py1 in people:
+        if px0 < chat[0] < px1 <= chat[2]:
+            px1 = chat[0]
+        elif chat[0] <= px0 < chat[2] < px1:
+            px0 = chat[2]
+        if px1 - px0 > 0.02:
+            out.append([px0, py0, px1, py1])
+    return out
+
+
+def _search(zones, people, non_person, chat, top_limit, *, relaxed: bool):
     anchor = chat or _rect(zones.get("sc_roi"))
-    top_limit = min(0.61, float(ceiling))
     strict_busy = [*people, *non_person]
-    soft_busy = [*_core_person_boxes(people, chat), *non_person]
+    soft_busy = [*_core_person_boxes(people, chat, relaxed=relaxed), *non_person]
 
     primary_chat, wide_chat = _chat_sidebar_regions(zones, people, top_limit)
     for chat_regs in (primary_chat, wide_chat):
@@ -234,10 +226,87 @@ def position(zones, *, ceiling: float = 0.61):
             _, box = min(chat_candidates, key=lambda pair: pair[0])
             return {"side": "left" if box[0] + box[2] <= 1 else "right", "box": box}
 
-    candidates = _score_regions(zones["popup_rois"], strict_busy, anchor, top_limit, penalty=0.0) + _score_regions(
-        zones["popup_rois"], soft_busy, anchor, top_limit, penalty=_SOFT_PENALTY
+    candidates = _score_regions(zones.get("popup_rois", []), strict_busy, anchor, top_limit, penalty=0.0) + _score_regions(
+        zones.get("popup_rois", []), soft_busy, anchor, top_limit, penalty=_SOFT_PENALTY
     )
     if not candidates:
         return None
     _, box = min(candidates, key=lambda pair: pair[0])
     return {"side": "left" if box[0] + box[2] <= 1 else "right", "box": box}
+
+
+def _face(person):
+    """Where a card hurts most: a close-up's face (middle, eyes to mouth), otherwise the head."""
+    px0, py0, px1, py1 = person
+    pw, ph = px1 - px0, py1 - py0
+    if pw >= _CLOSE_UP_W and ph >= _CLOSE_UP_H:
+        return [px0 + 0.28 * pw, py0 + 0.22 * ph, px1 - 0.28 * pw, py0 + 0.78 * ph]
+    return [px0 + 0.2 * pw, py0, px1 - 0.2 * pw, py0 + 0.35 * ph]
+
+
+def _area(a, b):
+    return max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+
+
+def _frange(low, high, step=0.01):
+    n = max(0, int((high - low) / step + 1e-9))
+    return [low + i * step for i in range(n + 1)]
+
+
+_LAST_SIZES = ((_MAX_W, _MAX_H), (0.25, 0.32), (0.21, 0.26), (_MIN_W, _MIN_H))
+
+
+def _least_harm(people, soft, hard, anchor, top_limit):
+    """The last resort (owner a card that covers some of the face for a moment is fine, no card is not):
+    the rectangle that covers the least of the people, most of all faces, then of the other on-screen items, close to
+    the chat.  The spoken-subtitle band (below `top_limit`), a paid message's text and the played video stay off-limits."""
+    faces = [_face(p) for p in people]
+    ax, ay = ((anchor[0] + anchor[2]) / 2, (anchor[1] + anchor[3]) / 2) if anchor else (0.12, 0.35)
+    best = None
+    for w, h in _LAST_SIZES:
+        h = min(h, top_limit - 0.035)
+        for x in _frange(0.02, 0.98 - w):
+            for y in _frange(0.035, top_limit - h):
+                rect = [x, y, x + w, y + h]
+                if any(_overlap(rect, box) for box in hard):
+                    continue
+                harm = (
+                    20 * sum(_area(rect, f) for f in faces)
+                    + 4 * sum(_area(rect, p) for p in people)
+                    + 3 * sum(_area(rect, s) for s in soft)
+                    + 0.3 * ((x + w / 2 - ax) ** 2 + (y + h / 2 - ay) ** 2)
+                    - 0.5 * w * h
+                )
+                if best is None or harm < best[0] - 1e-12:
+                    best = (harm, rect)
+    return None if best is None else {"side": "left" if best[1][0] + best[1][2] <= 1 else "right", "box": best[1]}
+
+
+def position(zones, *, ceiling: float = 0.61):
+    """Prioritize an unobstructed scrolling-chat sidebar column when present, then fall back to general
+    `popup_rois`; allow minor peripheral skirt/sleeve overlap when needed while keeping head/face cores,
+    SCs, clocks, video players, and subtitle tracks strictly off-limits.  When that finds nothing, search again
+    treating the chat column as the overlay it is: it is not part of a person, its own small items (an avatar)
+    are no obstacle, and a close-up may be covered at the hair on both sides.  When that finds nothing too, the card
+    goes where it covers the least (`_least_harm`): a viewer quote the host answered always gets a place."""
+    if not isinstance(zones, dict) or not zones:
+        return None
+    zones = {**zones, "popup_rois": zones.get("popup_rois") if isinstance(zones.get("popup_rois"), list) else []}
+    people = [p for p in zones.get("person_rois") or [] if _rect(p)] if isinstance(zones.get("person_rois"), list) else []
+    video = zones.get("video_player") if isinstance(zones.get("video_player"), dict) else {}
+    music = zones.get("bgm_widget") if isinstance(zones.get("bgm_widget"), dict) else {}
+    ignored = [box for box in (zones.get("ignore_rois") if isinstance(zones.get("ignore_rois"), list) else []) if _rect(box)]
+    paid_text = [box for box in (zones.get("sc_roi"), video.get("video_box"), video.get("subtitle_roi")) if _rect(box)]
+    on_screen = [box for box in (zones.get("lyrics_roi"), music.get("title_roi"), music.get("lyrics_roi")) if _rect(box)]
+    chat = _rect(zones.get("chat_roi"))
+    top_limit = min(0.61, float(ceiling))
+    found = _search(zones, people, [*ignored, *on_screen, *paid_text], chat, top_limit, relaxed=False)
+    if found:
+        return found
+    if chat:
+        chat_items = [b for b in ignored if chat[0] <= b[0] and b[2] <= chat[2] and chat[1] <= b[1] and b[3] <= chat[3]]
+        kept = [b for b in ignored if b not in chat_items]
+        found = _search(zones, _beside_chat(people, chat), [*kept, *on_screen, *paid_text], chat, top_limit, relaxed=True)
+        if found:
+            return found
+    return _least_harm(people, [*ignored, *on_screen], paid_text, chat or _rect(zones.get("sc_roi")), top_limit)

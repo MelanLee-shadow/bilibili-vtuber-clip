@@ -11,6 +11,7 @@ from pathlib import Path
 from src.autoslice.text.chat_read_aloud_match import chat_end_s, in_chat_time_window, is_screen_clock
 
 from . import channel, chat_window, read_aloud_copy, speaker_v8, text_overlap
+from .reply_popup_ass import display_text
 from .evidence_attach import DANMAKU_BEFORE_S
 
 LINKS = "subs/reply_links.json"
@@ -30,7 +31,8 @@ def _source(row):
         return None
     # Never promote a sender line, inline handle, escape or a raw OCR header to the picture.
     sender = str(row.get("sender") or "").strip()
-    if (sender and sender in text) or any(c in text for c in "@＠{}\\") or not text.isprintable():
+    # Line breaks and zero-width joiners do not make a quote unfit for the picture (display_text); other control marks do.
+    if (sender and sender in text) or any(c in text for c in "@＠{}\\") or not display_text(text).isprintable():
         return None
     if is_screen_clock(row) and not sender and (":" in text or "：" in text):
         return None
@@ -291,8 +293,10 @@ def _one(cue, following, rows, refs, delay):
         else:
             fc, sc = _trim_fillers(first), (_trim_fillers(second) if second else "")
             if len(key) >= read_aloud_copy.MIN_SPAN and len(set(key)) >= 3:
-                if key in (first, fc) or (second and key in (first + second, fc + sc)):
-                    found.append((row, key != first))
+                if key in (first, fc):
+                    found.append((row, False))
+                elif second and key in (first + second, fc + sc):
+                    found.append((row, True))
                 elif (sp := read_aloud_copy._span(cue["text"], text, ())) and sp[2] and sp[3] and sp[0] == 0 and sp[1] == len(first):
                     found.append((row, False))
             if cue["start_s"] - chat_end_s(row) <= (5 if is_screen_clock(row) else 15):
@@ -323,23 +327,60 @@ def _links(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _rebase_chat_time(t: float, windows, offset: float) -> float | None:
+def _rebase_chat_time(t: float, windows, offset: float, answered_at: float | None = None) -> float | None:
+    """A chat time on the trimmed clip's clock.  Sent in a part that was cut: None, unless a kept host line still answers
+    it (`answered_at`, that line's start on the new clock): then the cut it fell into, never later than the line's
+    reading delay before it and never earlier than the chat window reaches back."""
     from .trim import moved_bcut
 
     if windows and t < windows[0][0]:
         return round(t - windows[0][0] - offset, 2)
     point = moved_bcut([{"start_s": t, "end_s": t}], windows)
-    return round(point[0]["start_s"] - offset, 2) if point else None
+    if point:
+        return round(point[0]["start_s"] - offset, 2)
+    after = next((low for low, _ in windows if low > t), None)
+    if answered_at is None or after is None:
+        return None
+    junction = moved_bcut([{"start_s": after, "end_s": after}], windows)[0]["start_s"] - offset
+    latest = answered_at - channel.read_aloud_min_delay_s() - 0.05
+    return round(min(max(junction, answered_at - (DANMAKU_BEFORE_S - 10)), latest), 2)
+
+
+def _rescued(source: Path, windows, offset: float) -> dict:
+    """{(t_s, text): its time on the new clock} for the quotes whose own moment the trim cut out but that a kept host
+    line still reads or answers: the quote stays, with the line that points at it."""
+    from .subtitle_track import parse_blocks
+    from .trim import moved_bcut
+
+    srt = source / "speaker/speaker.srt"
+    if not srt.is_file():
+        return {}
+    earliest: dict = {}
+    for row, start, end in _walk(source, parse_blocks(srt.read_text(encoding="utf-8")))[2]:
+        kept = moved_bcut([{"start_s": start, "end_s": end}], windows)
+        if kept:
+            key = (row["t_s"], row["text"])
+            earliest[key] = min(earliest.get(key, math.inf), round(kept[0]["start_s"] - offset, 2))
+    return {
+        key: t
+        for key, at in earliest.items()
+        if _rebase_chat_time(key[0], windows, offset) is None
+        and (t := _rebase_chat_time(key[0], windows, offset, at)) is not None
+    }
 
 
 def carry_trim(source, push, windows, offset):
-    """Rebase both ends of a link. Never move a removed message to a nearby surviving line."""
+    """Rebase both ends of a link.  Never move a removed message to a nearby surviving line; a message sent in a cut
+    part that a kept line still answers keeps its link, at the cut."""
     from .trim import moved_bcut
 
     links = _links(source / LINKS)
+    rescued = _rescued(source, windows, offset)
     moved = []
     for link in moved_bcut(links, windows):
         rebased_t = _rebase_chat_time(float(link["t_s"]), windows, offset)
+        if rebased_t is None:
+            rebased_t = rescued.get((link["t_s"], link["text"]))
         if rebased_t is not None:
             moved.append(
                 dict(
@@ -366,12 +407,15 @@ def carry_trim_context(source: Path, dest: Path, windows, offset: float) -> None
     dst_chat = dest / "danmaku/lines.json"
     if src_chat.is_file() and not dst_chat.is_file():
         rows = json.loads(src_chat.read_text(encoding="utf-8"))
+        rescued = _rescued(source, windows, offset)
         rebased = []
         for row in rows:
             if not isinstance(row, dict) or not _number(row.get("t_s")):
                 continue
             t0 = float(row["t_s"])
             new_t = _rebase_chat_time(t0, windows, offset)
+            if new_t is None:
+                new_t = rescued.get((t0, row.get("text")))
             if new_t is None:
                 continue
             item = dict(row, t_s=new_t)
@@ -384,20 +428,20 @@ def carry_trim_context(source: Path, dest: Path, windows, offset: float) -> None
         dst_chat.write_text(json.dumps(rebased, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def plan(clip_dir: Path, cues):
-    from .reply_layout import position
-    from .screen_danmaku_ocr import load_zones
+def pair(clip_dir: Path, cues):
+    """The distinct viewer quotes the host's lines answer, with their times: (cards not yet placed on the screen,
+    quotes that were paired but given up because the next card needed their time)."""
+    return _walk(clip_dir, cues)[:2]
 
-    multi = any(c.get("speaker") not in (None, "", speaker_v8.HOST) for c in cues)
-    place = position(load_zones(clip_dir), ceiling=0.54 if multi else 0.61)
-    if not place:
-        return []
+
+def _walk(clip_dir: Path, cues):
+    """`pair`, and with it every (chat row, the host line's start and end) that was matched, repeats included."""
     rows = [(r, text_overlap.key(r["text"])) for r in chat_window.rows(clip_dir) if _source(r)]
     if not rows:
-        return []
+        return [], [], []
     links = _links(clip_dir / LINKS)
     delay = channel.read_aloud_min_delay_s()
-    cards, shown = [], set()
+    cards, shown, given_up, matches = [], set(), [], []
     for n, cue in enumerate(cues):
         if cue.get("speaker") not in (None, speaker_v8.HOST):
             continue
@@ -410,6 +454,7 @@ def plan(clip_dir: Path, cues):
         if not match:
             continue
         row, split = match
+        matches.append((row, cue["start_s"], cue["end_s"]))
         key = text_overlap.key(row["text"])
         if key in shown:
             continue
@@ -418,10 +463,10 @@ def plan(clip_dir: Path, cues):
         if cards and cards[-1]["end_ms"] > start:
             cards[-1]["end_ms"] = start
             if start - cards[-1]["start_ms"] < 1600:
-                cards.pop()
+                given_up.append({"text": cards.pop()["text"], "why": "和下一张卡的显示时间重叠，只剩不到 1.6 秒"})
         kind = "sc" if row.get("type") == "sc" else "danmaku"
         hold = max(3000, min(6500, len(key) * 220), end - start + 1000)
-        card = {"start_ms": start, "end_ms": start + min(hold, 7000), "type": kind, "text": row["text"], **place}
+        card = {"start_ms": start, "end_ms": start + min(hold, 7000), "type": kind, "text": row["text"]}
         if following and not split:
             # The host often repeats the punch line immediately after reading it.
             quote = row["text"].rstrip("。！？!?…，, ")
@@ -434,4 +479,47 @@ def plan(clip_dir: Path, cues):
                     break
         cards.append(card)
         shown.add(key)
-    return cards
+    return cards, given_up, matches
+
+
+def place(clip_dir: Path, cards, cues):
+    """Put the paired cards where the clip's one card rectangle is: (placed cards, why none could be placed)."""
+    from .reply_layout import position
+    from .screen_danmaku_ocr import load_zones
+
+    if not cards:
+        return [], ""
+    zones = load_zones(clip_dir)
+    if zones is None:
+        return [], "没有画面分区结果（subs/screen_layout.json）：这个频道或主机没有看图和 OCR 的能力，不知道画面上哪里能放"
+    multi = any(c.get("speaker") not in (None, "", speaker_v8.HOST) for c in cues)
+    spot = position(zones, ceiling=0.54 if multi else 0.61)
+    if spot is None:
+        return [], "口播字幕以上、醒目留言正文和播放器之外，画面上已经没有一块放得下卡的地方"
+    return [dict(card, **spot) for card in cards], ""
+
+
+def plan(clip_dir: Path, cues):
+    return place(clip_dir, pair(clip_dir, cues)[0], cues)[0]
+
+
+_REPORT_RE = re.compile(r"^REPLY_CARDS (\{.*\})$", re.M)
+
+
+def report_lines(paired, given_up, placed, why_unplaced, render_stdout):
+    """What step 5 records when it matched quotes to the host's lines: how many were matched, how many the render drew,
+    and, for each one not drawn, which quote and why."""
+    matched = len(paired) + len(given_up)
+    if not matched:
+        return []
+    left_out = list(given_up)
+    drawn = None
+    if not placed:
+        left_out += [{"text": c["text"], "why": why_unplaced} for c in paired]
+        drawn = 0
+    elif found := _REPORT_RE.search(render_stdout):
+        report = json.loads(found.group(1))
+        drawn = report["drawn"]
+        left_out += [{"text": placed[int(i)]["text"], "why": why} for i, why in report["skipped"].items()]
+    head = f"回应弹幕：配上 {matched} 张，画出 {'（渲染没有回报）' if drawn is None else drawn} 张"
+    return [head, *(f"没画「{x['text']}」：{x['why']}" for x in left_out)]

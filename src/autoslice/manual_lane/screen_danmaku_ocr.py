@@ -25,7 +25,9 @@ def _run_survey(
     layout_only: bool,
     known_chat: Sequence[Danmaku] | None = None,
     known_layout: dict[str, Any] | None = None,
-) -> tuple[dict[str, Any] | None, list[dict[str, Any]] | None]:
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]] | None, str]:
+    """(layout, rows, why it failed).  No layout and no reason: the host has neither OCR nor a vision model, nothing went
+    wrong; no layout and a reason: the survey itself failed."""
     rd = ctx.remote_dir
     remote_dir = f"{rd}/screen_ocr"
     script_name = "s3-screen-layout" if layout_only else "s3-screen-danmaku"
@@ -69,26 +71,28 @@ def _run_survey(
         body = f"mkdir -p {shlex.quote(remote_dir + '/frames')}\n{exec_block}"
         res = _run_remote(ctx, script_name, body, timeout=600)
         if res.rc != 0:
-            return None, None
+            return None, None, f"分区脚本退出码 {res.rc}：{(res.stdout + res.stderr)[-300:]}"
         layout_local = _local(ctx, "subs/_ocr_run.json" if known_layout else LAYOUT_FILE)
         ctx.adapters.remote.get(f"{remote_dir}/layout.json", layout_local)
         layout_doc = json.loads(layout_local.read_text(encoding="utf-8"))
         if known_layout:
             layout_local.unlink(missing_ok=True)
-        if not isinstance(layout_doc, dict) or layout_doc.get("available") is not True:
-            return None, None
+        if not isinstance(layout_doc, dict) or layout_doc.get("available") not in (True, False):
+            return None, None, f"分区结果读回来的形状不对：{str(layout_doc)[:200]}"
+        if layout_doc["available"] is False:
+            return None, None, ""
         if not layout_only and layout_doc.get("dense_available") is False:
-            return layout_doc, []
+            return layout_doc, [], ""
         rows: list[dict[str, Any]] = []
         if not layout_only:
             lines_local = _local(ctx, "subs/_screen_lines_raw.json")
             ctx.adapters.remote.get(f"{remote_dir}/lines.json", lines_local)
             rows = json.loads(lines_local.read_text(encoding="utf-8"))
             lines_local.unlink(missing_ok=True)
-    except (OSError, RuntimeError, ValueError, KeyError):
-        return None, None
+    except (OSError, RuntimeError, ValueError, KeyError) as exc:
+        return None, None, f"{type(exc).__name__}: {str(exc)[-300:]}"
 
-    return known_layout or layout_doc, rows
+    return known_layout or layout_doc, rows, ""
 
 
 def _can_survey(ctx: Ctx) -> bool:
@@ -158,8 +162,24 @@ def ensure_screen_layout(
         return existing
     if not _can_survey(ctx):
         return None
-    doc, _ = _run_survey(ctx, cut_len, layout_only=True, known_chat=known_chat)
+    doc, _, _ = _run_survey(ctx, cut_len, layout_only=True, known_chat=known_chat)
     return doc
+
+
+def survey_for_replies(ctx: Ctx) -> str:
+    """Make sure the clip has its screen layout before step 5 places the host's answered viewer quotes.  "" when it
+    has one or the host cannot survey at all (the card step says so); otherwise why the survey failed."""
+    if _read_existing_layout(ctx.clip_dir) is not None or not _can_survey(ctx):
+        return ""
+    from .transcript_cut_guard import _probe_duration
+
+    try:
+        length = _probe_duration(ctx.clip_dir)
+    except (OSError, ValueError) as exc:
+        return f"读不了 cut/probe.json 里的片长：{type(exc).__name__}: {exc}"
+    if length is None:
+        return "cut/probe.json 里没有片长，不知道分区该取哪几帧"
+    return _run_survey(ctx, length, layout_only=True)[2]
 
 
 def load_zones(clip_dir: Path) -> dict[str, Any] | None:
@@ -196,7 +216,7 @@ def fallback_timeline(
     existing_layout = _read_existing_layout(ctx.clip_dir)
     if existing_layout and not isinstance(existing_layout.get("zones"), dict):
         existing_layout = None
-    layout_doc, rows = _run_survey(
+    layout_doc, rows, _ = _run_survey(
         ctx,
         cut_len,
         layout_only=False,

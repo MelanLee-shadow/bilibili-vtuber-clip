@@ -34,7 +34,7 @@ from src.autoslice.manual_lane.adapters import Adapters
 from src.autoslice.manual_lane.srt_text import parse_srt
 from src.autoslice.manual_lane.state import SCHEMA as STATE_SCHEMA, ClipState
 from src.autoslice.subtitle_rendering import _write_sapphire_ass_from_srt
-from src.autoslice.subtitle_visual_ass import write_visual_ass_beside
+from src.autoslice.manual_lane.subtitle_visual_ass import write_visual_ass_beside
 
 H, G = sv.HOST, sv.GUEST_LABEL
 

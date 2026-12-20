@@ -25,7 +25,7 @@ from src.autoslice.subtitle_rendering import (
     _write_sapphire_ass_from_srt,
 )
 from src.autoslice.subtitle_display_limits import DEFAULT_MAX_VISUAL_LINE_CHARS
-from src.autoslice.subtitle_visual_ass import (
+from src.autoslice.manual_lane.subtitle_visual_ass import (
     short_pill_name,
     write_visual_ass_beside,
 )
@@ -115,10 +115,23 @@ if __name__ == "__main__":
         print("GLYPH_MISSING " + " ".join(f"{ch}(U+{ord(ch):04X})" for ch in lost))
         sys.exit(3)
     if persons.get("reply_cards"):
-        from src.autoslice.reply_popup_ass import append_popups
+        from src.autoslice.manual_lane.reply_popup_ass import append_popups_report, display_text
 
-        cards = [card for card in persons["reply_cards"]
-                 if not missing("Dialogue: 0,,,,,,,,," + card["text"], coverage)]
-        visual = append_popups(shown, cards, font_path=_resolve_measure_font(fontsdir))
-        if visual != shown and not missing(visual, coverage):
+        # Say, for every card, whether it was drawn (step 5 reads this line): a card that is not drawn is never silent.
+        # A character no font draws (an emoji) is left out of the quote; the words stay.
+        cards, why = [], []
+        for card in persons["reply_cards"]:
+            text = display_text(card["text"])
+            gone = set(missing("Dialogue: 0,,,,,,,,," + text, coverage))
+            text = " ".join("".join(ch for ch in text if ch not in gone).split())
+            cards.append(dict(card, text=text))
+            why.append("" if text else "字体画不了原文里的字")
+        usable = [i for i, w in enumerate(why) if not w]
+        visual, refused = append_popups_report(shown, [cards[i] for i in usable], font_path=_resolve_measure_font(fontsdir))
+        for i, w in zip(usable, refused, strict=True):
+            why[i] = w
+        if visual != shown and missing(visual, coverage):
+            why = [w or "放大框的字体画不了其中的字" for w in why]
+        elif visual != shown:
             ass_path.with_suffix(".burn.ass").write_text(visual, encoding="utf-8")
+        print("REPLY_CARDS " + json.dumps({"drawn": sum(not w for w in why), "skipped": {str(i): w for i, w in enumerate(why) if w}}, ensure_ascii=False))
