@@ -1,7 +1,7 @@
 """The one cut of a doubt window's audio, shared by the two media-host tools that listen to windows
 (assets/manual_lane/remote/listen_windows.py and witness_windows.py).
 
-Several callers (the MAI and MOSS witnesses of one pass, the passes of one step) share one OUTDIR/audio/<win>.mp3.  A file
+Several callers (the MAI and MOSS witnesses of one pass, which run at the same time) share one OUTDIR/audio/<win>.mp3.  A file
 that ffmpeg writes under its final name is empty until ffmpeg has written it, so a reader (a sha256, an upload) can meet
 an empty or half-written file, and a result heard from it is stored under the wrong audio.  The cut is therefore written to
 a name only this call knows and renamed onto the final name (os.replace is atomic: a reader sees the whole old file or the

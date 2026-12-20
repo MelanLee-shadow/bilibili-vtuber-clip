@@ -4,7 +4,10 @@ Production: witness_windows.py ran the (window, provider) pairs 4 at a time and 
 audio/<win>.mp3 with `ffmpeg -y`.  ffmpeg empties the file when it starts, so the other provider's job could hash an
 empty file (31 of 1,554 records carried the empty sha e3b0c442...) or hash a whole file that was emptied before it was
 sent, and the answer was cached under the empty file's name, to be read back by any other window that met an empty
-file.  listen_windows.py cut to the same final name, so passes that share an OUTDIR could send each other an empty file.
+file.  listen_windows.py cut to the same final name; its windows are heard by one pass at a time (the clip's listening
+lock), so there only two overlapping cuts of one window could meet, which is what its test below drives.  What these tests
+hold is the cut: whoever reads a window's audio, whichever cut it came from, reads a complete file.  The records and the
+cache that a second whole pass would also read are not part of it (the passes of a clip are serialised by that lock).
 
 The fake ffmpeg below does what the real one does at the two moments that matter (`-y` empties the output when it
 starts, the audio arrives when it ends) and the events place a second cut between "the first cut finished" and "the first
@@ -151,16 +154,23 @@ def test_two_providers_of_one_window_hash_and_send_one_complete_file(tmp_path, w
         f"moss-{MOSS_MODEL}-{sha(audio_of(10.0))}.json"}
 
 
-def test_two_passes_sharing_one_outdir_do_not_hand_each_other_an_emptied_file(tmp_path, witness, fake_ffmpeg, patched_provider):
+def test_two_cuts_of_one_window_at_once_never_hand_a_reader_an_emptied_file(tmp_path, witness, fake_ffmpeg, monkeypatch):
+    """Two overlapping cuts of W-1 (two calls of main on one OUTDIR).  The providers fail after reading, so nothing is cached:
+    the only thing that can differ between old and new code is what the cut handed to the reader."""
     ffmpeg = fake_ffmpeg(interleave=True)
     providers = Providers(ffmpeg)
-    patched_provider(providers)
+
+    def unlucky(name):
+        def call(mp3, duration_ms, **_kw):
+            providers.arrive(mp3)
+            raise RuntimeError("answer not kept")
+        return call
+    monkeypatch.setattr(ww, "_provider_fn", unlucky)
     out = tmp_path / "out"
-    windows = [{"win": "W-1", "audio": [10.0, 13.0]}]
     files = []
     for label in ("a", "b"):
         files.append(tmp_path / f"windows-{label}.json")
-        files[-1].write_text(json.dumps(windows), encoding="utf-8")
+        files[-1].write_text(json.dumps([{"win": "W-1", "audio": [10.0, 13.0]}]), encoding="utf-8")
     errors = []
 
     def one(path):
@@ -177,9 +187,9 @@ def test_two_passes_sharing_one_outdir_do_not_hand_each_other_an_emptied_file(tm
     assert len(ffmpeg.argvs) == 2
     assert providers.seen and set(providers.seen) == {audio_of(10.0)}, "a provider was handed an emptied or partial file"
     for label in ("windows-a", "windows-b"):
-        assert_whole(results(out, label), {"W-1": 10.0})
-    assert not [p for p in (out / "cache").iterdir() if EMPTY_SHA in p.name]
+        assert [(r["status"], r["audio_sha256"]) for r in results(out, label)] == [("ERROR", sha(audio_of(10.0)))]
     assert sorted(p.name for p in (out / "audio").iterdir()) == ["W-1.mp3"]
+    assert not list((out / "cache").iterdir())
 
 
 def poison(out, name, model, identity=None):
@@ -274,16 +284,17 @@ def generate_of(providers):
     return generate
 
 
-def test_two_listening_passes_sharing_one_outdir_do_not_hand_each_other_an_emptied_file(tmp_path, fake_ffmpeg):
+def test_two_cuts_of_one_listening_window_at_once_never_hand_a_reader_an_emptied_file(tmp_path, fake_ffmpeg):
+    """listen_windows.excerpt called twice at once for one window, each caller reading the file it was given."""
     ffmpeg = fake_ffmpeg(interleave=True)
     providers = Providers(ffmpeg)
-    out = tmp_path / "out"
+    audio_dir = tmp_path / "audio"
+    audio_dir.mkdir()
     errors = []
 
     def one():
         try:
-            lw.run([listen_window("C000", 10.0)], [MODEL], Path("cut.mp4"), out, PROMPT, generate=generate_of(providers),
-                   workers=1)
+            providers.arrive(lw.excerpt(listen_window("C000", 10.0), Path("cut.mp4"), audio_dir))
         except BaseException as exc:      # noqa: BLE001 - re-raised below, on the test's thread
             errors.append(exc)
     threads = [threading.Thread(target=one) for _ in range(2)]
@@ -293,8 +304,8 @@ def test_two_listening_passes_sharing_one_outdir_do_not_hand_each_other_an_empti
         t.join(WAIT * 3)
     assert not errors, errors
     assert len(ffmpeg.argvs) == 2
-    assert providers.seen and set(providers.seen) == {audio_of(10.0)}, "a model was handed an emptied or partial file"
-    assert sorted(p.name for p in (out / "audio").iterdir() if p.suffix == ".mp3") == ["C000.mp3"]
+    assert providers.seen == [audio_of(10.0)] * 2, "a reader was handed an emptied or partial file"
+    assert [p.name for p in audio_dir.iterdir()] == ["C000.mp3"]
 
 
 def test_an_empty_cut_is_an_error_record_for_that_window_no_call_and_the_pass_goes_on(tmp_path, fake_ffmpeg, capsys):
