@@ -53,7 +53,6 @@ import json
 import mimetypes
 import os
 import re
-import subprocess
 import sys
 import threading
 import time
@@ -78,6 +77,7 @@ def _failure_class():
 
 
 pfc = _failure_class()
+from src.autoslice import window_excerpt
 DEFAULT_QUOTA_WAIT_S = 1800   # a 429 without Retry-After: the longest wait before asking that model again
 FIRST_QUOTA_WAIT_S = 60       # ... the first such wait; each further refusal within the hour waits five times longer
 UNAVAILABLE_S = 1800          # a level's model that refused for the account or the route is skipped for this long
@@ -592,16 +592,9 @@ def probe(state, name, *, outdir, cheapest=None, ask=_probe_generate, clock=time
 
 
 def excerpt(win, cut, audio_dir):
-    a, b = win["audio"]
-    tempo = float(win.get("tempo", 1.0))
-    out = audio_dir / f"{win['win']}.mp3"
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}",
-           "-i", str(cut), "-vn", "-ac", "1", "-ar", "16000"]
-    if tempo != 1.0:
-        cmd += ["-af", f"atempo={tempo}"]
-    cmd += ["-b:a", "64k", str(out)]
-    subprocess.run(cmd, check=True)
-    return out
+    """The window's audio, cut atomically (window_excerpt.py: a reader never meets a half-written file); an empty cut
+    raises EmptyExcerpt."""
+    return window_excerpt.excerpt(win, cut, audio_dir, tempo=float(win.get("tempo", 1.0)))
 
 
 def prompt_for(win, prompt_tpl):
@@ -985,6 +978,20 @@ def _write_quota(dest, win, model, prompt, *, retry_at, retry_after, note, refus
     dest.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
+def _write_empty_excerpt(outdir, win, model, prompt, exc):
+    """The window's audio cut came out empty: an ERROR record for this model, no call (a good record of the same call stays)."""
+    dest = outdir / f"{win['win']}.{model['slug']}.json"
+    if reusable(dest, win, model, prompt):
+        return dest.name, "reused"
+    record = {"win": win["win"], "model": model["name"], "slug": model["slug"], "tempo": float(win.get("tempo", 1.0)),
+              "audio": win["audio"], "core": win["core"],
+              "key": key_for(win["audio"], win.get("tempo", 1.0), model["name"], model["slug"], prompt),
+              "status": "ERROR", "reason_code": exc.reason_code, "lines": [], "error": f"{exc.reason_code}: {exc}",
+              "listen_missing": LISTEN_MISSING}
+    dest.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
+    return dest.name, "ERROR"
+
+
 def run(windows, models, cut, outdir, prompt_tpl, *, excerpt_fn=excerpt, generate=_cpa_generate,
         clock=time.time, reuse_only=False, workers=16, max_attempts=3, probe_ask=None, cheapest=None, route_salt=None):
     if probe_ask is None and generate is _cpa_generate:     # the production call is probed through the same gateway
@@ -992,10 +999,14 @@ def run(windows, models, cut, outdir, prompt_tpl, *, excerpt_fn=excerpt, generat
     audio_dir = outdir / "audio"
     audio_dir.mkdir(parents=True, exist_ok=True)
     outdir.mkdir(parents=True, exist_ok=True)
-    jobs = []
+    jobs, no_audio = [], []
     for win in windows:
         if not reuse_only:
-            win["mp3"] = str(excerpt_fn(win, cut, audio_dir))
+            try:
+                win["mp3"] = str(excerpt_fn(win, cut, audio_dir))
+            except window_excerpt.EmptyExcerpt as exc:     # this window is an ERROR for every model; the pass goes on
+                no_audio += [_write_empty_excerpt(outdir, win, model, prompt_for(win, prompt_tpl), exc) for model in models]
+                continue
         for model in models:
             jobs.append((win, model))
     state = {"exhausted": {}, "lock": threading.Lock(), "route_salt": route_salt}    # no salt, no route recorded (cpa_text.py --route-salt)
@@ -1004,6 +1015,7 @@ def run(windows, models, cut, outdir, prompt_tpl, *, excerpt_fn=excerpt, generat
                                                 generate=generate, clock=clock, reuse_only=reuse_only,
                                                 max_attempts=max_attempts, probe_ask=probe_ask,
                                                 cheapest=cheapest), jobs))
+    results = no_audio + results
     for name, status in results:
         print(name, status, flush=True)
     # every <win>.<slug>.json the clip's passes wrote (all.json holds the clip's records; the caller picks its own)

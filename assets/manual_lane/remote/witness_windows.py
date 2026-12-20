@@ -9,7 +9,9 @@ never forced into one track).  PROVIDERS is a comma list of mai, moss.
 KEY: one call per (provider, model, hot words, excerpt bytes).  The excerpt is the window's audio cut from CUT.mp4 (mono
 16 kHz mp3); its sha256 names the cached result OUTDIR/cache/<provider>-<model>-<sha>.json, and a MAI call that carries the
 channel's hot words (mai_hotwords) adds their hash: <provider>-<model>-<hotwords sha>-<sha>.json, so a result heard with
-another list (or none) is never read for this one and is not deleted.  An OK or NO_SPEECH result, or an answer the
+another list (or none) is never read for this one and is not deleted.  The excerpt is cut once per window, atomically
+(window_excerpt.py), and that one file is hashed and sent for every provider; a cut that comes out empty is an ERROR
+(EXCERPT_EMPTY) record for that window and provider, nothing is looked up, sent or cached.  An OK or NO_SPEECH result, or an answer the
 parser rejected, is reused; a transport failure is recorded in this run's output and asked again on a later run.
 
 USAGE: each new call records what the provider returned about the audio it billed: MAI `durationMilliseconds`, MOSS
@@ -27,7 +29,6 @@ import hashlib
 import importlib
 import json
 import os
-import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -37,12 +38,15 @@ REPO_ENV = "MANUAL_LANE_REMOTE_REPO"   # the deployed repo, set by the lane (ada
 WORKERS = 4
 
 
-def excerpt(win, cut, audio_dir):
-    a, b = win["audio"]
-    out = audio_dir / f"{win['win']}.mp3"
-    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}",
-                    "-i", str(cut), "-vn", "-ac", "1", "-ar", "16000", "-b:a", "64k", str(out)], check=True)
-    return out
+def _cut_window(win, cut, audio_dir):
+    """The window with its excerpt cut once (`mp3`: shared by every provider of this pass), or with `cut_error` when the
+    cut came out empty: that window's records are errors and no audio is sent for it (window_excerpt.py)."""
+    _repo_on_path()
+    from src.autoslice import window_excerpt as we
+    try:
+        return dict(win, mp3=str(we.excerpt(win, cut, audio_dir)))
+    except we.EmptyExcerpt as exc:
+        return dict(win, cut_error={"reason_code": exc.reason_code, "message": str(exc)[:200]})
 
 
 def _sha(path):
@@ -133,15 +137,19 @@ def call(name, mp3, duration_ms, hotwords):
 
 
 def run_one(win, name, cut, out, reuse_only, hotwords):
-    audio_dir = out / "audio"
-    mp3 = excerpt(win, cut, audio_dir)
-    digest = _sha(mp3)
+    """One (window, provider).  `win` comes from _cut_window: its `mp3` is the one file that is hashed for the cache key
+    and sent, so key, call and window audio are the same bytes.  A window whose cut was empty (`cut_error`) is an ERROR
+    record before any cache is looked at, and nothing is sent for it."""
     model = _model(name)
     identity = _mai_hotwords().hotwords_identity(name, hotwords)
-    cache = out / "cache" / ("-".join(part for part in (name, model, identity, digest) if part) + ".json")
     dur_ms = int(round((win["audio"][1] - win["audio"][0]) * 1000))
-    base = {"win": win["win"], "provider": name, "model": model, "audio_sha256": digest, "excerpt_ms": dur_ms,
+    base = {"win": win["win"], "provider": name, "model": model, "audio_sha256": None, "excerpt_ms": dur_ms,
             "hotwords_sha256": identity}
+    if "cut_error" in win:
+        return dict(base, status="ERROR", **win["cut_error"], reused=False)
+    mp3 = win["mp3"]
+    digest = base["audio_sha256"] = _sha(mp3)
+    cache = out / "cache" / ("-".join(part for part in (name, model, identity, digest) if part) + ".json")
     if cache.exists():
         return dict(base, **json.loads(cache.read_text(encoding="utf-8")), reused=True)
     if reuse_only:
@@ -163,13 +171,14 @@ def main(argv):
     extra = json.loads(Path(argv[extra_idx + 1]).read_text(encoding="utf-8")) if extra_idx >= 0 and extra_idx + 1 < len(argv) else ()
     (out / "audio").mkdir(parents=True, exist_ok=True)
     (out / "cache").mkdir(parents=True, exist_ok=True)
-    jobs = [(w, p) for w in windows for p in providers]
     repo_root = Path(os.environ[REPO_ENV])
     mh = _mai_hotwords()
     hotwords = mh.channel_hotwords(repo_root)
     if extra:
         hotwords = mh.merge_context_hotwords(hotwords, extra, never=mh.channel_never(repo_root))
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        cut_windows = list(pool.map(lambda w: _cut_window(w, cut, out / "audio"), windows))   # once per window
+        jobs = [(w, p) for w in cut_windows for p in providers]
         records = list(pool.map(lambda job: run_one(job[0], job[1], cut, out, reuse_only, hotwords), jobs))
     name = Path(argv[1]).stem
     (out / f"result-{name}.json").write_text(json.dumps(records, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -177,7 +186,8 @@ def main(argv):
     for r in records:
         if not r.get("reused"):
             counts[r["status"]] = counts.get(r["status"], 0) + 1
-    counts["new_audio_ms"] = sum(r["excerpt_ms"] for r in records if not r.get("reused") and r["status"] != "MISSING")
+    counts["new_audio_ms"] = sum(r["excerpt_ms"] for r in records
+                                if not r.get("reused") and r["status"] != "MISSING" and r["audio_sha256"])
     print(f"WITNESS_WINDOWS_DONE {len(records)} {json.dumps(counts)}", flush=True)
     return 0
 

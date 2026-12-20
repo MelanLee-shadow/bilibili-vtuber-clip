@@ -56,11 +56,10 @@ def test_window_witness_cache_is_keyed_by_the_model(tmp_path, monkeypatch):
     monkeypatch.setenv(windows.REPO_ENV, str(ROOT))
     audio = tmp_path / "w.mp3"
     audio.write_bytes(b"abc")
-    monkeypatch.setattr(windows, "excerpt", lambda win, cut, audio_dir: audio)
     (tmp_path / "cache").mkdir()
     digest = windows._sha(audio)
     (tmp_path / "cache" / f"mai-{digest}.json").write_text(json.dumps({"status": "OK", "segments": []}))
-    win = {"win": "w1", "audio": [0.0, 1.0]}
+    win = {"win": "w1", "audio": [0.0, 1.0], "mp3": str(audio)}
     record = windows.run_one(win, "mai", Path("cut.mp4"), tmp_path, reuse_only=True, hotwords=())
     assert record["status"] == "MISSING" and record["model"] == mai_transcription.MAI_MODEL
     (tmp_path / "cache" / f"mai-{mai_transcription.MAI_MODEL}-{digest}.json").write_text(

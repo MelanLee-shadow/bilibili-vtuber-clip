@@ -224,7 +224,6 @@ def windows(tmp_path, monkeypatch):
     monkeypatch.setenv(module.REPO_ENV, str(ROOT))
     audio = tmp_path / "w.mp3"
     audio.write_bytes(b"abc")
-    monkeypatch.setattr(module, "excerpt", lambda win, cut, audio_dir: audio)
     (tmp_path / "cache").mkdir()
     calls = []
 
@@ -236,7 +235,7 @@ def windows(tmp_path, monkeypatch):
     monkeypatch.setattr(module, "call", call)
 
     def run(hotwords=(), name="mai", reuse_only=False):
-        return module.run_one({"win": "w1", "audio": [0.0, 1.0]}, name, Path("cut.mp4"), tmp_path, reuse_only, hotwords)
+        return module.run_one({"win": "w1", "audio": [0.0, 1.0], "mp3": str(audio)}, name, Path("cut.mp4"), tmp_path, reuse_only, hotwords)
 
     return SimpleNamespace(run=run, calls=calls, module=module, cache=tmp_path / "cache", digest=hashlib.sha256(b"abc").hexdigest())
 
@@ -283,8 +282,9 @@ def test_entry_window_tool_passes_the_channel_list_to_every_job(tmp_path, monkey
     module = _load("witness_windows")
     monkeypatch.setenv(module.REPO_ENV, str(ROOT))
     given = []
+    monkeypatch.setattr(module, "_cut_window", lambda win, cut, audio_dir: win)
     monkeypatch.setattr(module, "run_one", lambda win, name, cut, out, reuse_only, hotwords: given.append(hotwords) or
-                        {"status": "OK", "excerpt_ms": 1})
+                        {"status": "OK", "excerpt_ms": 1, "audio_sha256": "x"})
     windows_file = tmp_path / "windows.json"
     windows_file.write_text(json.dumps([{"win": "w1", "audio": [0, 1]}, {"win": "w2", "audio": [1, 2]}]), encoding="utf-8")
     module.main(["witness_windows.py", str(windows_file), "cut.mp4", str(tmp_path / "o"), "mai,moss"])

@@ -66,17 +66,13 @@ def repo_env(monkeypatch):
 def test_a_window_witness_that_billed_no_audio_is_not_no_speech(tmp_path, monkeypatch):
     """MOSS answered three windows NO_SPEECH with duration 0 (production, cached for good); a heard reply bills the
     excerpt (MOSS usage.input_audio_seconds, MAI durationMilliseconds: 1:1 on 1,794 production windows)."""
-    def excerpt(win, _cut, audio_dir):
-        path = audio_dir / f"{win['win']}.mp3"
-        path.write_bytes(b'\xff\xf3' + win['win'].encode())
-        return path
-    monkeypatch.setattr(witness_windows, 'excerpt', excerpt)
     replies = {'moss': {'status': 'NO_SPEECH', 'native_segments': [], 'http_status': 200, 'raw_response': {'duration': 0}}}
     monkeypatch.setattr(witness_windows, '_provider_fn', lambda name: lambda _mp3, **_kw: replies[name])
     out = tmp_path / 'out'
     (out / 'audio').mkdir(parents=True)
     (out / 'cache').mkdir()
-    win = {'win': 'W-1', 'audio': [10.0, 13.0]}
+    (out / 'audio' / 'W-1.mp3').write_bytes(b'\xff\xf3W-1')
+    win = {'win': 'W-1', 'audio': [10.0, 13.0], 'mp3': str(out / 'audio' / 'W-1.mp3')}
     rec = witness_windows.run_one(win, 'moss', Path('cut.mp4'), out, False, ())
     assert rec['status'] == 'AUDIO_NOT_CONSUMED' and rec['audio_check']['heard'] == 0.0
     assert not list((out / 'cache').iterdir())
