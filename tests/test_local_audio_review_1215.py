@@ -18,7 +18,7 @@ from src.autoslice.base.audio_receipt import audio_correspondence_publish_verdic
 from src.autoslice.finished_media_review import checks, package as fmr_package
 from src.autoslice.lane_publish import manifest as lane_manifest
 from src.autoslice.lane_publish.common import Refused
-from src.autoslice.manual_lane import fmr_witness_reuse as fwr, step10_check
+from src.autoslice.manual_lane import burn_look, fmr_witness_reuse as fwr, step10_check
 from src.autoslice.manual_lane.adapters import Adapters as LaneAdapters, LocalRemote
 from src.autoslice.manual_lane.runner import Ctx
 from src.autoslice.manual_lane.state import ClipState
@@ -559,6 +559,7 @@ def test_external_handmade_single_provider_failover_and_dual_unavailable_review_
         "_season",
         lambda: {"lane": "talk", "season_title": "测试合集", "season_id": 1, "section_id": 2, "source": "profile:test"},
     )
+    monkeypatch.setattr(burn_look, "stale_parts", lambda _receipt: [])      # the package's look is not what this test is about
     monkeypatch.setattr(
         lane_manifest,
         "apply_tag_policy",

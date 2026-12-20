@@ -657,7 +657,7 @@ def _write_edits(ctx: Ctx, track: Sequence[subtitle_track.TrackCue], edited: dic
             out.extend(writing_canon.shape_review_edit(edited[n], preserve_words=n in preserve_words))
         else:
             out.append(edited.get(n, cue))
-    shaped, lone = normalize.release_shape(out, one_speaker=not (linked or any(c.get("speaker") not in (None, "", speaker_v8.HOST) for c in out)))
+    shaped, lone = writing_canon.release_shape(ctx.clip_dir, out, one_speaker=not (linked or any(c.get("speaker") not in (None, "", speaker_v8.HOST) for c in out)))
     subtitle_track.write_track(ctx.clip_dir, shaped, speakers=has_speakers)
     from .stage_impl import record_lone
     record_lone(ctx.clip_dir, lone, fresh=False)

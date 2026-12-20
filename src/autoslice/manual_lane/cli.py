@@ -397,7 +397,7 @@ def cmd_auto(args: argparse.Namespace) -> int:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    from .published_retitle import status_lines
+    from .burn_look import status_lines
 
     if args.cid is None:         # no clip named: the discovery ledger
         from .cover_guests import wanted_lines
@@ -421,12 +421,12 @@ def cmd_status(args: argparse.Namespace) -> int:
                 fallback_clips.append(f"{path.stem}（{'、'.join(fb)}）")
             suffix = f"  [由回退模型判定：{'、'.join(fb)}，待抽查]" if fb else ""
             objection = f"；沿用的线上标题有 {len(against)} 条异议，交频道主（status --cid 看）" if against else ""
-            print(f"片 {path.stem}  {where}{objection}{suffix}" + "".join(f"；{line}" for line in [*status_lines(state), *state.self_reference_notices()]))
+            print(f"片 {path.stem}  {where}{objection}{suffix}" + "".join(f"；{line}" for line in [*status_lines(state, Path(args.task_dir), path.stem), *state.self_reference_notices()]))
         if fallback_clips:
             print("由回退模型判定的片（待人工抽查）：" + "、".join(fallback_clips))
         return 0
     state = ClipState.load(Path(args.task_dir) / "state" / f"{args.cid}.json")
-    for line in [*status_lines(state), *state.self_reference_notices(), *terminal.notes(state, Path(args.task_dir) / "clips" / args.cid)]:
+    for line in [*status_lines(state, Path(args.task_dir), args.cid, command=True), *state.self_reference_notices(), *terminal.notes(state, Path(args.task_dir) / "clips" / args.cid)]:
         print(line)
     for step in STEPS:
         rec = state.step(step.key)

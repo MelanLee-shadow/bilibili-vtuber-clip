@@ -364,7 +364,8 @@
    "安晚awa"
   ],
   "condition": "确实说完整称呼；单独的 awa 不自动展开",
-  "source": "TASK-104 candidate rows, the channel owner note"
+  "source": "TASK-104 candidate rows, 频道主 note",
+  "reading": "安晚 awa awa"
  },
  {
   "name": "硬",
@@ -1246,7 +1247,8 @@
    "awawa"
   ],
   "condition": "仅在语音与语境确定使用这个词或称呼时适用；不同昵称不互换",
-  "source": "assets/lidousha/glossary.txt:40"
+  "source": "assets/lidousha/glossary.txt:40",
+  "reading": "awa awa"
  },
  {
   "name": "百破图",

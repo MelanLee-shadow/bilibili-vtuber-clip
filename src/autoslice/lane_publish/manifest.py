@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from src.autoslice.base.audio_receipt import audio_correspondence_publish_verdict
-from src.autoslice.manual_lane import intro_attestation
+from src.autoslice.manual_lane import burn_look, intro_attestation
 from src.autoslice.unresolved_findings_gate import lane_unresolved_findings_problem
 from src.autoslice.upload_tag_policy import apply_tag_policy
 
@@ -53,16 +53,21 @@ def _intro(package: Path, name: str, seal: dict[str, Any]) -> dict[str, Any]:
     """{intro_id, offset_ms, sha256} of the intro the package's video was burned with, from the package's own intro receipt (the
     file the seal's item names as `intro_receipt`; sha256 is that file's).  A channel whose intro is off says so in its receipt
     (declared_no_intro): intro_id None, offset 0 (intro_attestation.from_receipt).  This is where a successor clip later learns
-    which intro was online (manual_lane/step5_burn, through the receipt chain); anything the receipt does not say stops here."""
+    which intro was online (manual_lane/step5_burn, through the receipt chain); anything the receipt does not say stops here, and so
+    does a package whose intro or subtitle style is no longer the channel's registered one (manual_lane/burn_look)."""
     items = [i for i in seal.get("items") or [] if isinstance(i, dict) and i.get("stem") == name]
     file_name = items[0].get("intro_receipt") if len(items) == 1 else None
     if not isinstance(file_name, str) or not file_name:
         raise Refused(REFUSED, f"封存清单里没有 {name} 的片头收据（items[].intro_receipt）：包里没有片头收据，不写半截的上传清单")
     receipt = read_json(package / file_name, "片头收据")
     try:
-        return intro_attestation.from_receipt(receipt, sha256(package / file_name))
-    except ValueError as exc:
+        attested = intro_attestation.from_receipt(receipt, sha256(package / file_name))
+        old_parts = burn_look.stale_parts(receipt)
+    except (ValueError, burn_look.LookUnreadable) as exc:
         raise Refused(REFUSED, f"{exc}：不写半截的上传清单") from exc
+    if old_parts:
+        raise Refused(GATE, burn_look.refusal(package, old_parts))
+    return attested
 
 
 def _record_audio_problem(record: object, *, allow_unverified_audio: bool) -> str | None:

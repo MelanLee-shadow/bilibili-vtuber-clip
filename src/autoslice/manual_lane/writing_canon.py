@@ -14,6 +14,8 @@ a writing.  `variants` may still hold such a second name, so a hit is rewritten 
 - a hit that differs from the canonical writing only in letter case is rewritten without asking;
 - every other hit is put to the model once per call (purpose `writing-canon`, prompts/writing_canon.md): is this the
   word, written another way (rewrite), or another name / another word (keep);
+- a name that stands in pieces (awa、awa for awawa) is written once before any of that, on every path that decides
+  subtitles (name_unsplit: step 3 here, step 4's labelled track, the review's write; step 8 refuses what is left);
 - every verdict is recorded in subs/writing_canon.json.  Step 3 writes the subtitle verdicts, step 6 adds the title's
   and the cover text's (a writing the subtitles already decided keeps that verdict), step 8 refuses a package whose
   final subtitles, speaker subtitles, title or cover text still hold a hit that has no `kept` verdict
@@ -32,11 +34,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
-from . import normalize
+from . import cue_renumber, name_unsplit, normalize
 from .name_match import PROPER_NOUNS
 from .runner import Ctx, StepOutcome
 from .srt_text import _json_from_text
-from .step_io import _ask_cpa, _cpa_ok, _fail, _log, _render
+from .step_io import _ask_cpa, _cpa_ok, _fail, _log, _render, linked_session
 
 if TYPE_CHECKING:
     from .stage_package import ReviewApplied
@@ -346,6 +348,52 @@ def process_line(conclusions: Sequence[Conclusion], *, note: str = "") -> str:
     return f"规范写法{note}：改 {n_changed} 处" + (f"（{listed}）" if listed else "") + f"，保留 {kept} 处"
 
 
+# ----- a name in pieces -----------------------------------------------------------------------------------------
+def _unsplit(clip_dir: Path, cues: Sequence[TrackCue], *, one_speaker: bool) -> name_unsplit.Result:
+    """name_unsplit on the cues of a clip: `one_speaker`: the session has one speaker, so every neighbour is the same one;
+    else two neighbours are one speaker when both carry the same label.  What a viewer wrote and she read out stays."""
+    def same(a: TrackCue, b: TrackCue) -> bool:
+        return one_speaker or (bool(a.get("speaker")) and a.get("speaker") == b.get("speaker"))
+
+    return name_unsplit.unsplit(cues, flat=lambda c: join_lines(str(c["text"])), same=same,
+                                protected=_copied_positions(clip_dir, cues), min_s=normalize.release_min_cue_s(),
+                                gap_max=normalize.release_contiguous_gap_s())
+
+
+def unsplit_track(clip_dir: Path, cues: Sequence[TrackCue], *, one_speaker: bool) -> name_unsplit.Result:
+    """The cues with every name that stands in pieces written once, a changed sentence laid out again within the limits
+    of the lane.  Raises WritingCanonFailed for a sentence that has no layout then."""
+    done = _unsplit(clip_dir, cues, one_speaker=one_speaker)
+    if not done.merges:
+        return done
+    shaped: list[TrackCue] = []
+    touched: list[bool] = []
+    starts: list[int] = []
+    for cue, changed in zip(done.cues, done.touched, strict=True):
+        starts.append(len(shaped))
+        try:
+            pieces = [cast("TrackCue", dict(cue, **piece)) for piece in normalize.shape_decided_cues([cue])] if changed else [cue]
+        except normalize.UnshapeableText as exc:
+            raise WritingCanonFailed(f"名字合回一个写法后排不进字幕的限制：{exc}") from exc
+        shaped.extend(pieces)
+        touched.extend([changed] * len(pieces))
+    for merge in done.merges:
+        merge.cue = starts[merge.cue - 1] + 1
+    return name_unsplit.Result(shaped, touched, done.merges)
+
+
+def release_shape(clip_dir: Path, cues: Sequence[TrackCue], *, one_speaker: bool
+                  ) -> tuple[list[TrackCue], list[normalize.LoneChar]]:
+    """normalize.release_shape after the names that stand in pieces are written once: the review's one call."""
+    return normalize.release_shape(unsplit_track(clip_dir, cues, one_speaker=one_speaker).cues, one_speaker=one_speaker)
+
+
+def labelled_shape(clip_dir: Path, cues: Sequence[TrackCue]) -> tuple[list[TrackCue], list[normalize.LoneChar]]:
+    """Step 4's cues, which now carry their speakers: names written once across the sentences of one speaker, no overlap,
+    no isolated character (normalize.join_lone_chars)."""
+    return normalize.join_lone_chars(normalize._sequence(unsplit_track(clip_dir, cues, one_speaker=False).cues))
+
+
 # ----- step 3 ---------------------------------------------------------------------------------------------------
 def _inherited(ctx: Ctx, cues: Sequence[str]) -> list[Conclusion]:
     """The verdicts of the clip this one was cut from (import/writing_canon.json), for the sentences this clip still
@@ -474,6 +522,17 @@ def settle_step3(ctx: Ctx, outcome: StepOutcome, *, verbatim: bool) -> StepOutco
         return outcome
     path = ctx.clip_dir / "subs/final.srt"
     cues = st.parse_blocks(path.read_text(encoding="utf-8"))
+    try:         # first of all, whatever path decided the subtitles (a verbatim push too: nothing here is asked)
+        pieced = unsplit_track(ctx.clip_dir, cues, one_speaker=not linked_session(ctx.session))
+    except WritingCanonFailed as exc:
+        return failed(exc, outcome.cpa, outcome.process)
+    if pieced.merges:
+        path.write_text(st.format_blocks(pieced.cues, labels=True), encoding="utf-8")
+        cue_renumber.follow(ctx.clip_dir, cues, pieced.cues, step3=True)       # a sentence left out: the records after it keep theirs
+        cues = pieced.cues
+    one_name = [Conclusion(where=SUBTITLE, cue=m.cue, row=m.name, written=m.written, canonical=m.canonical, verdict="rewritten",
+                           basis="mechanical", why=f"「{m.reading}」读出来是一个名字，写成一个写法", sentence=_flat(m.sentence))
+                for m in pieced.merges]
     joined = [join_lines(str(c["text"])) for c in cues]
     if verbatim:
         done = _inherited(ctx, joined)
@@ -505,6 +564,7 @@ def settle_step3(ctx: Ctx, outcome: StepOutcome, *, verbatim: bool) -> StepOutco
                 cues[n - 1]["text"] = "\n".join(lines)
             path.write_text(st.format_blocks(cues, labels=True), encoding="utf-8")
         outcome.cpa.extend(res.cpa)
+    done = [*one_name, *done]
     outcome.products["writing_canon"] = str(save(ctx.clip_dir, done))
     outcome.process.append(process_line(done, note=note))
     return outcome
@@ -547,19 +607,22 @@ def failed(exc: WritingCanonFailed, cpa_calls: Sequence[CpaEvent], process: Sequ
 # ----- step 8 ---------------------------------------------------------------------------------------------------
 def not_canonical(ctx: Ctx) -> str:
     """"" when the final subtitles, the speaker subtitles, the title and the cover text hold no hit that lacks a
-    `kept` verdict; else the places and writings, for WRITING_NOT_CANONICAL."""
+    `kept` verdict, or a name that stands in pieces (name_unsplit would still change the subtitles); else the places
+    and writings, for WRITING_NOT_CANONICAL."""
     from . import subtitle_track as st
 
     clip = ctx.clip_dir
     kept = Counter((c["where"], c["sentence"], c["written"]) for c in load(clip) if c["verdict"] == "kept")
     texts: list[tuple[str, str, str]] = []     # (place label, where, text)
+    left: list[str] = []
     for name in ("subs/final.srt", "speaker/speaker.srt"):
-        texts += [(f"{name} 句{n}", SUBTITLE, join_lines(str(c["text"])))
-                  for n, c in enumerate(st.parse_blocks((clip / name).read_text(encoding="utf-8")), 1)]
+        cues = st.parse_blocks((clip / name).read_text(encoding="utf-8"))
+        texts += [(f"{name} 句{n}", SUBTITLE, join_lines(str(c["text"]))) for n, c in enumerate(cues, 1)]
+        left += [f"{name} 句{m.first}：{m.written}（一个名字，应写成 {m.canonical}）"
+                 for m in _unsplit(clip, cues, one_speaker=not linked_session(ctx.session)).merges]
     texts.append(("标题", TITLE, (clip / "title/title.txt").read_text(encoding="utf-8").strip()))
     candidates = json.loads((clip / "title/candidates.json").read_text(encoding="utf-8"))
     texts += [(f"封面字第{n}行", COVER, str(t)) for n, t in enumerate(candidates.get("cover_lines") or [], 1)]
-    left: list[str] = []
     used: Counter[tuple[str, str, str, str]] = Counter()
     for place, where, text in texts:
         for hit in find(text):

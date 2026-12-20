@@ -24,7 +24,7 @@ from . import (
     speaker_inclip,
     speaker_v8,
     step4_other_voices as ov,
-    step4_presence, voice_kind,
+    step4_presence, voice_kind, writing_canon,
 )
 from .input_guard import optional_json
 from .lane_rules import rules
@@ -433,8 +433,8 @@ def _speaker_from_preds(ctx: Ctx, units: Sequence[speaker_v8.SpeakerChunk],
             else:
                 cut_track.append(cue)
         track = normalize.shape_cues(cut_track)
-    joined, lone = normalize.join_lone_chars(normalize._sequence(track))
-    if lone or cuts or moved or drops:
+    joined, lone = writing_canon.labelled_shape(ctx.clip_dir, track)    # a name in pieces is written once (name_unsplit), then the release shape
+    if joined != track or lone or cuts or moved or drops:
         st.write_track(ctx.clip_dir, joined, speakers=True)
     record_lone(ctx.clip_dir, lone, fresh=False)
     _record_interjections(ctx, decided, cues, left_out)

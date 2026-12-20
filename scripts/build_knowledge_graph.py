@@ -8,6 +8,9 @@ table back out of it.
 
 Table rows live in node.subtitle: node.subtitle.order is the row position; node.subtitle.table_aliases
 is the row's own alias list when it differs from node.aliases (the graph aliases are the full set).
+node.subtitle.reading (optional, two or more space-separated groups, e.g. "awa awa" for awawa) is how the name is
+spoken when that differs from how it is written; it passes through to the table, and name_unsplit reads it from the
+graph to write a name once when a transcript has it in pieces.
 """
 from __future__ import annotations
 

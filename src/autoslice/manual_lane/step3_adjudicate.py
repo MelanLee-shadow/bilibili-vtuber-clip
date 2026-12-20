@@ -18,6 +18,7 @@ from . import (
     channel,
     doubt_policy,
     mishearing,
+    name_unsplit,
     normalize,
     parallel,
     work_lookup,
@@ -72,6 +73,7 @@ def render_proper_nouns() -> str:
         f"- 规范词形：{n['canonical']}；读法/写法：{'、'.join(n['variants'])}；条件：{n['condition']}"
         + (f"；不要写成：{'、'.join(n['rejected_variants'])}" if n.get('rejected_variants') else '')
         + (f"；说明：{n['note']}" if n.get('note') else '')
+        + (f"；读音：{reading}（整个读音就是这一个名字）" if (reading := name_unsplit.reading_of(n['canonical'])) else '')
         if 'canonical' in n else
         f"- {n['role']}（正式写法）：{n['name']}（{n['note']}）" if n.get("note")
         else f"- 专名（正式写法）：{n['name']}（别称：{'、'.join(n['aliases'])}）"

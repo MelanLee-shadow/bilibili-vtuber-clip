@@ -18,6 +18,7 @@ from src.autoslice.burned_subtitles import burn_rule, burned_selection, uses_bur
 from src.autoslice.text.audience_text import assert_subtitle_cues
 
 from . import (
+    burn_look,
     channel,
     gates,
     normalize,
@@ -361,6 +362,11 @@ def step5_burn(ctx: Ctx) -> StepOutcome:
     verdict = gates.intro_gate(intro)
     if not verdict.ok:
         return _fail(verdict.reason_code, verdict.detail)
+    try:        # the look this clip was burned with, in the receipt the package seals (burn_look: the one definition of "current")
+        intro["subtitle_style"] = burn_look.style_identity()
+    except burn_look.LookUnreadable as exc:
+        return _fail("SUBTITLE_STYLE_UNREADABLE", str(exc))
+    _write_atomic(local_result, json.dumps(intro, ensure_ascii=False, indent=1))
     receipt = ctx.clip_dir / BURN_RULE_RECEIPT
     products = {"intro_result": str(local_result)}
     if snapshot:
