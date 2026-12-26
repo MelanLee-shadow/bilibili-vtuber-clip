@@ -22,10 +22,6 @@ AUDIT_SCHEMA_VERSION = "lidousha-review-package-audit.v2"
 AUDIT_POLICY_EPOCH = "2026-09-17.host-only-v4-package-binding.v7"
 
 
-def _text_len(text: str) -> int:
-    return sum(1 for ch in text if not ch.isspace())
-
-
 def _parse_srt_time(value: str) -> float:
     hms, ms = value.split(",", 1)
     h, m, s = hms.split(":")

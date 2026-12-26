@@ -33,7 +33,7 @@ def test_committed_song_grant_has_exact_human_authority():
     default = document["default_policy"]["song"]
     assert default["cap"] == 1
     assert default["authority"].startswith('频道主T21:42:45.772Z（逐字，')
-    assert "默认每天 5 条谈话切片、1 条歌切" in default["authority"]
+    assert "默认每天 1 条歌切（谈话切片的每日条数见配额资产，现为 3 条）" in default["authority"]
 
 
 @pytest.mark.parametrize("legacy", [False, True])
@@ -48,10 +48,10 @@ def test_talk_grants_and_legacy_v1_reading_remain_unchanged(tmp_path, legacy):
     for date, scope, cap, gate in [
         ("2026-08-07", "game", 10, 85),
         ("2026-08-08", "event", 15, 85),
-        ("2026-08-07", "event", 5, None),
-        ("2026-08-08", "game", 5, None),
-        ("2026-08-08", "talk", 5, None),
-        ("2026-10-21", "talk", 5, None),
+        ("2026-08-07", "event", 3, None),
+        ("2026-08-08", "game", 3, None),
+        ("2026-08-08", "talk", 3, None),
+        ("2026-10-21", "talk", 3, None),
     ]:
         grant = authority.resolve_quota_grant(date, scope, path=path)
         assert (grant.cap, grant.extra_slot_min_score) == (cap, gate)

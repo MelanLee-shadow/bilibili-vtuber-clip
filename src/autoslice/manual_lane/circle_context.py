@@ -1,11 +1,11 @@
-"""Step 6, after the main line is settled and before the title is written: look up the circle references it needs.
+"""The lookup of circle references (people, works, jokes) the subtitles and the title need but nothing the lane has explains.
 
-The merge (title_understanding) names the references the main line or the punchline depends on and neither the subtitles
-nor persona.md explain (`unexplained`).  The knowledge graph comes first (graph_context): a reference the graph knows,
-and whose background is already in the prompt, is not searched.  For each of the first three of the others the lane
-searches the web through the lookup adapter's Search Router (work_lookup.WebLookup, only when MANUAL_LANE_SEARCH_MCP_URL
-is configured), asks one model call (purpose `title-context`) to write the background from the results alone, and keeps
-only sources that really are among the results.  Every reference ends in one status and leaves a trace in title/context.json and in PROCESS:
+The knowledge graph comes first (graph_context): a reference the graph knows, and whose background is already in the
+prompt, is not searched.  For the others `look_up` (called by references.py, the one lookup of a reference whichever step
+asks) searches the web through the lookup adapter's Search Router (work_lookup.WebLookup, only when
+MANUAL_LANE_SEARCH_MCP_URL is configured) and Bilibili's own search, asks one model call (purpose `title-context`) to
+write the background from the results alone, and keeps only sources that really are among the results.  Every reference
+ends in one status:
 
 - FOUND: a note with at least one source;
 - NOT_FOUND: searched, and the results do not explain it; only after Bilibili's own search (the in-site layer, where
@@ -13,47 +13,37 @@ only sources that really are among the results.  Every reference ends in one sta
 - UNCONFIGURED: no web search entry is configured and Bilibili gave nothing;
 - FAILED ("查询失败"): the search or the model call failed, Bilibili's search included; absence is then not shown.
 
-No status stops the step.  The FOUND notes go to the title prompt (and the taste ranking) after the main line, as help
-to read references and jokes only; every fact of a title is still the subtitles'.
+No status stops the step.  The title chain itself searches nothing: it gives the writer the graph's background only; the
+FOUND notes of a lookup are help to read references and jokes only, every fact is still the subtitles'.
 """
 
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Sequence
 from typing import NotRequired, TYPE_CHECKING, Protocol, TypedDict, cast
-from urllib.parse import urlparse
 
 from src.autoslice.text import name_initials
-from src.autoslice.profile.channel_envelope import HOST_NAME, HOST_NAMES
+from src.autoslice.profile.channel_envelope import HOST_NAME
 
 from .adapters import AdapterNotConfigured
-from .graph_context import GraphContext, GraphRecord, named, process_line
 from .runner import Ctx
-from . import chat_window, references
-from .step_io import _local, _render, ask_json
+from .step_io import _render, ask_json
 
 if TYPE_CHECKING:
     from .state import CpaEvent
-    from .title_understanding import Merged, Unexplained
 
 PURPOSE = "title-context"
 CALL_ID = "title-context"
-MAX_TERMS = 3
 RESULTS_KEPT = 8
 SNIPPET_MAX = 300
 NEIGHBOURS = 2                      # subtitle sentences kept before and after a cue
 NOT_A_NAME = ("作品", "现成说法")      # the reader's kinds (reference_spot.md) that are not looked up as somebody's other name
 CUES_KEPT = 3                       # cues per reference whose neighbourhood goes to the model
-CLUE_KINDS = ("person", "group")    # the graph's kinds a clue name may be: who is named next to a reference
-CLUES_KEPT = 2                      # names that make one Bilibili query: a duet is found by its two members
-CHAT_WINDOW_S = 15.0                # the chat this close to a cue (either side) is read for names
-BILIBILI_QUERIES_MAX = 4            # per reference: the term, the reader's guess, the clue names, the term beside the host
+BILIBILI_QUERIES_MAX = 4            # per reference: the term, the reader's guess, the term beside the host
 SHAPE_REASON = "TITLE_CONTEXT_SHAPE"
 FOUND, NOT_FOUND, UNCONFIGURED, FAILED = "FOUND", "NOT_FOUND", "UNCONFIGURED", "FAILED"
 BILIBILI = "bilibili"
-BLOCK_HEAD = "圈内背景（自动检索，带出处；只用来看懂指代和梗，标题里的事实仍以字幕为准）"
 
 
 class Hit(TypedDict):
@@ -81,21 +71,8 @@ class TermContext(TypedDict):
     likely: NotRequired[str]      # what the reader of the draft guessed it stands for: a search lead, never a fact
     wording: NotRequired[str]     # FOUND: the reference's canonical writing, when the results give one (a saying, a title, a name)
     kind: NotRequired[str]
-    clues: NotRequired[list[str]]           # people the graph knows, named beside the term (subtitles, chat): a search lead, never a fact
     same_initials: NotRequired[list[str]]   # names the graph has whose pinyin first letters are the term's (name_initials)
     stage: NotRequired[str]       # the step that first asked for it (references.remember)
-
-
-class CircleContext(TypedDict):
-    terms: list[TermContext]
-    beyond_limit: list[str]       # references the merge named past the MAX_TERMS
-    call_id: str                  # the model call that wrote the notes ("" when none was made)
-    graph: GraphRecord            # what the knowledge graph gave this clip and which references it saved from the web
-
-
-class TermSummary(TypedDict):
-    term: str
-    status: str
 
 
 class ModelRow(TypedDict, total=False):
@@ -114,16 +91,6 @@ class Searcher(Protocol):
 
     def web(self, query: str, *, limit: int) -> object: ...
     def bilibili(self, query: str, *, limit: int) -> object: ...
-
-
-def _numbered(lines: str) -> dict[int, str]:
-    """The prompt's numbered subtitle lines by their number."""
-    found: dict[int, str] = {}
-    for line in lines.splitlines():
-        match = re.match(r"(\d+) ", line)
-        if match:
-            found[int(match.group(1))] = line
-    return found
 
 
 def _neighbourhood(numbered: dict[int, str], cues: Sequence[int]) -> list[str]:
@@ -156,14 +123,12 @@ def _not_found(item: TermContext, reason: str) -> None:
 
 
 def _search_bilibili(provider: Searcher, item: TermContext) -> list[Query]:
-    """The term asked of Bilibili's own search (newest uploads first): as written; as the reader guessed it; as the names
-    said beside it (the two people of a CP name, whom Bilibili finds by their names: a bare CP name is not indexed, so
-    「幽墨小轴」 gives nothing and 「礼墨 轴伊」 gives the duet); and beside the host (a duet or a clip of the host's is found by
-    the two names together; a bare phrase drowns in newer uploads).  At most BILIBILI_QUERIES_MAX queries: each is up to
-    three requests to an endpoint that rate limits, and three of the four are the same reference's one question
-    spelled differently.  A search that raises is recorded on its query."""
+    """The term asked of Bilibili's own search (newest uploads first): as written; as the reader guessed it; and beside the
+    host (a duet or a clip of the host's is found by the two names together; a bare phrase drowns in newer uploads).  At
+    most BILIBILI_QUERIES_MAX queries: each is up to three requests to an endpoint that rate limits, and they are the
+    same reference's one question spelled differently.  A search that raises is recorded on its query."""
     term, likely = item["term"], item.get("likely", "").strip()
-    wanted = [term, likely, " ".join(item.get("clues", [])[:CLUES_KEPT]), f"{term} {HOST_NAME}"]
+    wanted = [term, likely, f"{term} {HOST_NAME}"]
     out: list[Query] = []
     for text in list(dict.fromkeys(t for t in wanted if t))[:BILIBILI_QUERIES_MAX]:
         try:
@@ -297,100 +262,9 @@ def look_up(ctx: Ctx, terms: list[TermContext], numbered: dict[int, str], cpa_ca
     return _explain(ctx, pending, numbered, cpa_calls, call_id) if pending else ""
 
 
-def _seconds(line: str) -> float | None:
-    match = re.match(r"\d+ (\d+):(\d+(?:\.\d+)?) ", line)
-    return int(match[1]) * 60 + float(match[2]) if match else None
-
-
-def _chat(ctx: Ctx) -> list[tuple[float, str]]:
-    """The clip's chat as (second on the clip's clock, text); [] when the step wrote none (chat_window reads the file)."""
-    return chat_window.timed(ctx.clip_dir)
-
-
-def _clues(ctx: Ctx, entry: Unexplained, numbered: dict[int, str], graph: GraphContext) -> list[str]:
-    """The people the knowledge graph knows (a spelling of them, as written) that are named beside the reference: in the
-    subtitle lines around its cues, then in the chat within CHAT_WINDOW_S of them, nearest first; never the host.  Search
-    leads for a reference whose own name no index carries (a CP name is made of its two members' names)."""
-    if graph.graph is None:
-        return []
-    cues = [c for c in entry["cues"][:CUES_KEPT] if c in numbered]
-    times = [t for c in cues if (t := _seconds(numbered[c])) is not None]
-    texts = [re.sub(r"^\d+ \S+ (\[[^\]]*\] )?", "", line) for line in _neighbourhood(numbered, cues)]
-    texts += [text for _t, text in sorted(((min(abs(t - at) for at in times), text) for t, text in _chat(ctx)
-                                           if times and any(abs(t - at) <= CHAT_WINDOW_S for at in times)))]
-    found: dict[str, None] = {}
-    for text in texts:
-        for node, spelling in named(graph.graph, [text]):
-            if node.kind in CLUE_KINDS and node.status == "accepted" and spelling not in HOST_NAMES \
-                    and spelling != entry["term"].strip():
-                found.setdefault(spelling)
-    return list(found)
-
-
-def gather(ctx: Ctx, merged: Merged, lines: str, cpa_calls: list[CpaEvent], graph: GraphContext) -> CircleContext:
-    """Search and explain the merge's unexplained references that the graph does not cover, write title/context.json,
-    return the result.  `lines` is the numbered subtitles the title prompt carries (the cues in `unexplained` are its
-    numbers)."""
-    asked: list[Unexplained] = []
-    in_graph: list[str] = []
-    for entry in merged.get("unexplained", []):
-        if graph.covers(entry["term"]):
-            in_graph.append(entry["term"].strip())
-        elif all(entry["term"].strip() != other["term"].strip() for other in asked):
-            asked.append(entry)
-    known = references.load(ctx)
-    numbered = _numbered(lines)
-    terms = [known.get(e["term"].strip()) or TermContext(term=e["term"].strip(), cues=list(e["cues"]), why=e["why"], queries=[],
-                                                         status="", note="", sources=[], reason="",
-                                                         clues=_clues(ctx, e, numbered, graph),
-                                                         same_initials=graph.same_initials(e["term"])) for e in asked[:MAX_TERMS]]
-    call_id = look_up(ctx, [t for t in terms if not t["status"]], numbered, cpa_calls)
-    references.remember(ctx, terms, "title")
-    terms += [t for name, t in known.items() if t["status"] == FOUND and all(name != x["term"] for x in terms)]
-    found = CircleContext(terms=terms, beyond_limit=[e["term"] for e in asked[MAX_TERMS:]], call_id=call_id,
-                          graph=graph.record(list(dict.fromkeys(in_graph))))
-    _local(ctx, "title/context.json").write_text(json.dumps(found, ensure_ascii=False, indent=2), encoding="utf-8")
-    return found
-
-
-def empty(graph: GraphContext) -> CircleContext:
-    """No lookup: what the lean title chain carries in place of `gather` (it gives the writer the graph's background and
-    searches nothing, so no title/context.json and no model call)."""
-    return CircleContext(terms=[], beyond_limit=[], call_id="", graph=graph.record())
-
-
-def _domain(url: str) -> str:
-    return urlparse(url).hostname or url
-
-
-def block(found: CircleContext) -> str:
-    """The FOUND notes as one block that follows the main line in the title prompt; "" when none was found."""
-    rows = [f"- {t['term']}：{t['note']}" + (f"（规范写法：{t['wording']}）" if t.get("wording") else "")
-            + f"（出处：{'、'.join(dict.fromkeys(_domain(u) for u in t['sources']))}）"
-            for t in found["terms"] if t["status"] == FOUND]
-    return "\n".join([BLOCK_HEAD, *rows]) if rows else ""
-
-
 def _outcome(item: TermContext) -> str:
     if item["status"] == FOUND:
         return f"已查到（出处 {len(item['sources'])} 个）"
     if item["status"] == UNCONFIGURED:
         return "未检索（未配置检索入口）"
     return f"{'检索失败' if item['status'] == FAILED else '未查清'}（{item['reason']}）"
-
-
-def process_lines(found: CircleContext) -> list[str]:
-    """PROCESS: one line per reference with what became of it, or one line saying there was none to look up."""
-    head = [process_line(found["graph"])]
-    if not found["terms"]:
-        return [*head, "圈内背景：主线里没有需要另查的指称"]
-    out = [*head, *(f"圈内背景：{t['term']} → {_outcome(t)}" for t in found["terms"])]
-    if found["beyond_limit"]:
-        out.append(f"圈内背景：另有 {len(found['beyond_limit'])} 个指称超过上限 {MAX_TERMS}，未检索："
-                   + "、".join(found["beyond_limit"]))
-    return out
-
-
-def summary(found: CircleContext) -> list[TermSummary]:
-    """What title/candidates.json keeps of it: each reference and its status."""
-    return [TermSummary(term=t["term"], status=t["status"]) for t in found["terms"]]

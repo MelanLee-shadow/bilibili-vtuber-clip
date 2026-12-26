@@ -61,6 +61,7 @@ def _remote(records_by_label, scripts):
     text = srt(3, step=2.0).encode()
     remote.files[f"{RD}/asr/bcut.srt"] = text
     remote.files[f"{RD}/asr/jianying.srt"] = text
+    remote.files[f"{RD}/asr/local_xasr.srt"] = text
     return remote
 
 

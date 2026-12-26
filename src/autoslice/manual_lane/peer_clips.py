@@ -1,5 +1,5 @@
 """The other uploaders' clips of the same session, as step 0's duplicate check recorded them (dedup/result.json): the one
-reader of that record for the steps that learn from them (collab_guests.peer_titles: who a 【】 names; the lean title
+reader of that record for the steps that learn from them (collab_guests.peer_titles: who a 【】 names; the title
 reading: the angles the other clippers took)."""
 
 from __future__ import annotations

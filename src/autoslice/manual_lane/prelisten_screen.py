@@ -231,8 +231,11 @@ def prepare(ctx: Ctx, bcut: Sequence[SrtCue], jianying: Sequence[SrtCue], clip: 
     solo = speaker_v8.people(ctx.session) == 1 and participant_names(ctx.session, visual=True) == [channel.HOST]
     windows = _windows(bcut, jianying, cut_len) if solo else []
     if solo:
-        bwords = _timed_words(ctx, "bcut", bcut, path.with_name(f".bcut-{uuid.uuid4().hex}.json"))
-        jwords = _timed_words(ctx, "jianying", jianying, path.with_name(f".jianying-{uuid.uuid4().hex}.json"))
+        from .lane_rules import asr_roles
+
+        p1, p2 = asr_roles(ctx.clip_dir)
+        bwords = _timed_words(ctx, p1, bcut, path.with_name(f".{p1}-{uuid.uuid4().hex}.json"))
+        jwords = _timed_words(ctx, p2, jianying, path.with_name(f".{p2}-{uuid.uuid4().hex}.json"))
         if bwords and jwords:
             timed = _partial_windows(bcut, bwords, jwords, cut_len)
             timed_keys = {(tuple(w["cue_ids"]), _text(w["text"])) for w in timed}

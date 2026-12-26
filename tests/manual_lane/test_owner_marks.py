@@ -35,9 +35,10 @@ def test_a_marked_candidate_is_seated_whatever_its_score_and_the_quota():
     inside = td.entry("inside", "segX", 100, 300, level=4)
     song = dict(td.entry("song", "segY", 0, 500, kind="song"), owner_mark={"at_ms": 10})
     seating = ds.seat_day(td.DATE, [*strong, weak, inside, song], built=[])
-    assert [e["cid"] for e in seating.seated] == ["weak", "s0", "s1", "s2", "s3", "s4"]      # outside the five seats
+    assert [e["cid"] for e in seating.seated] == ["weak", "s0", "s1", "s2"]      # outside the three seats
     assert seating.seated[0]["seat_reason"] == ds.OWNER_MARK and seating.policy["owner_marked"] == 1
-    assert {r["cid"]: r["reason"] for r in seating.rejected} == {"inside": ds.OVERLAPS_SEATED, "song": ds.OWNER_MARK_NOT_TALK}
+    assert {r["cid"]: r["reason"] for r in seating.rejected} == {
+        "inside": ds.OVERLAPS_SEATED, "song": ds.OWNER_MARK_NOT_TALK, "s3": ds.QUOTA_FULL, "s4": ds.QUOTA_FULL}
     built = [{"cid": "old", "segment": "segX", "start_ms": 0, "end_ms": 600}]
     again = ds.seat_day(td.DATE, [weak], built)
     assert again.seated == [] and again.rejected[0]["reason"] == ds.OWNER_MARK_ALREADY_BUILT

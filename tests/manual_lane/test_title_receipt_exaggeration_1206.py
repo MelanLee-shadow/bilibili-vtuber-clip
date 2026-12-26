@@ -12,13 +12,10 @@ from __future__ import annotations
 import ast
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
-import pytest
-from fakes import ACCEPTED_JUDGE, JUDGE_PASS, FakeCpa, FakeRemote, is_judge, is_quality, judge_fail, make_ctx, srt
+from fakes import ACCEPTED_JUDGE, JUDGE_PASS, FakeCpa, FakeRemote, is_judge, judge_fail, make_ctx, srt
 
-from src.autoslice.manual_lane import review_cover, stage_package, step6_title, title_acceptance
-from src.autoslice.manual_lane import stage_impl as si
+from src.autoslice.manual_lane import step6_title, title_acceptance
 from src.autoslice.manual_lane.runner import StepOutcome
 
 SUPPORT = "第3句：她把积木全扫了"
@@ -32,7 +29,7 @@ class SupportAwareCpa(FakeCpa):
     every other call is FakeCpa's."""
 
     def ask(self, *, call_id, prompt_text, model, effort, remote_dir, **kw):
-        if not (is_judge(call_id) and not is_quality(call_id)):
+        if not (is_judge(call_id) and "-pair" not in call_id):
             return super().ask(call_id=call_id, prompt_text=prompt_text, model=model, effort=effort, remote_dir=remote_dir, **kw)
         with self._lock:
             self._rows.append((call_id, prompt_text))
@@ -81,13 +78,12 @@ def test_the_receipt_keeps_the_line_the_fact_judge_was_shown_and_gives_it_back_f
     assert title_acceptance.load_receipt(ctx.clip_dir).status == "corrupt"
 
 
-def test_no_claim_means_no_line_and_a_writing_only_judge_shows_none(tmp_path):
+def test_no_claim_means_no_line(tmp_path):
     cpa = FakeCpa([])
     ctx = _ctx(tmp_path, cpa)
     _track, lines, _srt = step6_title.title_inputs(ctx, ["李豆沙"])
     plain = step6_title.title_judge(ctx, "title-judge-a", lines, TITLE, ["", ""], [])
-    writing_only = step6_title.title_judge(ctx, "title-judge-b", lines, TITLE, ["", ""], [], facts=False, exaggeration_support=SUPPORT)
-    assert plain["exaggeration_support"] == "" and writing_only["exaggeration_support"] == ""
+    assert plain["exaggeration_support"] == ""
 
 
 def test_an_old_receipt_without_the_field_reads_as_no_line(tmp_path):
@@ -97,75 +93,13 @@ def test_an_old_receipt_without_the_field_reads_as_no_line(tmp_path):
     assert receipt is not None and title_acceptance.support_of_receipt(receipt, TITLE) == ""
 
 
-# ----- every re-judge of the receipt's title, in the ordinary path -------------------------------------------------------
-def _title_current(ctx):
+def test_current_title_reuses_the_receipts_support_line(tmp_path):
+    ctx = _ctx(tmp_path, SupportAwareCpa([]))
+    _first_pass(ctx)
     out = step6_title.title_current(ctx, [])
     assert not isinstance(out, StepOutcome), (out.reason, out.note)
-    assert title_acceptance.load_receipt(ctx.clip_dir).receipt["judge"]["overall"] == "PASS"
-
-
-def _review_cover_rejudge(ctx):
-    cpa_calls: list = []
-    got = review_cover._judge_kept_title(ctx, ["暴力女", "扫积木"], "1 0:00.00 [李豆沙] 句子", cpa_calls, [], 1)
-    assert isinstance(got, tuple) and got[1] == []          # no cover failure: the title's own verdict is the receipt's
-
-
-def _cover_text_repair(ctx):
-    mended = json.dumps({"cover_lines": ["暴力女", "扫积木"]}, ensure_ascii=False)
-    ctx.adapters.cpa.responses.append(mended)
-    got = step6_title._accepted_cover_text(ctx, ["李豆沙"], TITLE, ["元气李小妹", "给你摸摸耳朵"],
-                                           {"overall": "FAIL", "fail_reasons": ["封面字不对"]}, [], [],
-                                           exaggeration_support=title_acceptance.support_of_receipt(
-                                               title_acceptance.load_receipt(ctx.clip_dir).receipt, TITLE))
-    assert not isinstance(got, StepOutcome), (got.reason, got.note)
-
-
-def _cover_layout_feedback(ctx):
-    from test_cover_u608_flow import _intent
-
-    from src.autoslice.manual_lane.step6_cover_types import CoverRenderResult
-
-    ctx._cover_layout_intent = _intent("side-left")
-    ctx.adapters.cpa.responses.append(json.dumps({"cover_lines": ["不会饿死", "笑点"]}, ensure_ascii=False))
-    first = CoverRenderResult(False, reason=si.COVER_TEXT_TOO_LONG, note="封面字过长")
-    cover, _lines = step6_title._shortened_cover(ctx, first, ["这一行有十一个字那么长", "笑点"], lambda lines: CoverRenderResult(True), [], [])
-    assert cover.ok
-
-
-def _package_title_fix(ctx):
-    prepared: dict = {}
-    skipped: list[str] = []
-    again = stage_package._title_fix(ctx, TITLE, skipped, [], by="reviewer", reviewer="r", review_reason="首判", prepared=prepared)
-    assert again and not skipped, skipped
-
-
-def _prior_accepted_in_step_6(ctx):
-    cpa = ctx.adapters.cpa
-    cpa.responses.append(json.dumps({"candidates": [{"title_body": "她嘴硬说顶多买一点", "on_stage": ["李豆沙"], "landing": 1}],
-                                     "recommended": 0, "cover_lines": ["嘴硬", "买一点"]}, ensure_ascii=False))
-    picked = si.pick_title(ctx)
-    assert not isinstance(picked, StepOutcome), (picked.reason, picked.note)
-
-
-MEMBERS = [_title_current, _review_cover_rejudge, _cover_text_repair, _cover_layout_feedback, _package_title_fix, _prior_accepted_in_step_6]
-
-
-@pytest.fixture
-def shown(monkeypatch):
-    """The `exaggeration_support` each fact-judge prompt is built with (title_authority.judge_prompt is the one place it is).
-    A re-judge given the same line builds the same prompt, which the CPA seam answers from the first run, so the prompt
-    build is what shows what the judge was given."""
-    from src.autoslice.manual_lane import title_authority
-
-    seen: list[str] = []
-    real = title_authority.judge_prompt
-
-    def spy(*args, exaggeration_support="", **kw):
-        seen.append(exaggeration_support)
-        return real(*args, exaggeration_support=exaggeration_support, **kw)
-
-    monkeypatch.setattr(title_authority, "judge_prompt", spy)
-    return seen
+    judge = title_acceptance.load_receipt(ctx.clip_dir).receipt["judge"]
+    assert judge["overall"] == "PASS" and judge["exaggeration_support"] == SUPPORT
 
 
 # ----- the guard for members that do not exist yet ---------------------------------------------------------------------------
@@ -180,15 +114,14 @@ def _title_judge_calls() -> list[tuple[str, int, ast.Call]]:
     return found
 
 
-def test_every_title_judge_call_either_passes_a_line_or_asks_the_writing_judge_alone():
-    """A call that does not run from a candidate must hand the fact judge the receipt's line (`exaggeration_support=`); the only
-    exception is `facts=False`, which asks no fact judge.  A re-judge point added later that forgets it fails here."""
+def test_every_title_judge_call_passes_a_line():
+    """Every call hands the fact judge a line (`exaggeration_support=`): the candidate's, or for a re-judge the receipt's.
+    A re-judge point added later that forgets it fails here."""
     calls = _title_judge_calls()
     assert len(calls) >= 4, [(f, n) for f, n, _c in calls]       # step 6 (candidates, online recheck, title_current), the reviewer retitle, the blocks
     for name, line, call in calls:
-        keywords = {k.arg: k.value for k in call.keywords}
-        writing_alone = "facts" in keywords and isinstance(keywords["facts"], ast.Constant) and keywords["facts"].value is False
-        assert "exaggeration_support" in keywords or writing_alone, f"{name}:{line} judges a title without the receipt's support line"
+        keywords = {k.arg for k in call.keywords}
+        assert "exaggeration_support" in keywords, f"{name}:{line} judges a title without the receipt's support line"
 
 
 def test_the_fact_judges_prompt_is_built_only_inside_title_judge():

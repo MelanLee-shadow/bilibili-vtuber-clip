@@ -29,7 +29,7 @@ from . import doubt_policy, evidence_attach, lane_lines, mishearing, name_consis
 from .lane_rules import rules
 from .layout import layout
 from .recorder_events import evidence_texts
-from .runner import Ctx, StepOutcome
+from .runner import Ctx, StepOutcome, StepStopped
 from .srt_text import _context_lines
 from .step3_doubts import (
     decided_doubt,
@@ -368,9 +368,10 @@ def _level_records(ctx: Ctx, si: Any, det: _Detection, esc: _Escalation, lvl: st
     if kind == "none":
         return [], f"{lvl}{suffix}（不加新证人：CPA 先按已有的文字证据定，BCUT、剪映、整片 ASR、弹幕）：疑点 {len(windows)}"
     if kind == "asr":
-        recs: list[WindowAsrRecord] | None = si._asr_window_pass(ctx, f"C-{lvl}{suffix}", windows, slugs)
-        if recs is None:
-            return cast(StepOutcome, si._fail("ASR_WINDOW_TOOL_FAILED", f"{lvl} window ASR pass: remote tool failed", cpa=cpa_calls))
+        try:
+            recs: list[WindowAsrRecord] = si._asr_window_pass(ctx, f"C-{lvl}{suffix}", windows, slugs)
+        except StepStopped as exc:       # our own fault or the tool failing twice: the step stops, the CPA calls so far are kept
+            return cast(StepOutcome, si._fail(exc.reason, f"{lvl}: {exc}", cpa=cpa_calls))
         astats = dict(si.LAST_ASR_WINDOW_STATS)
         esc.asr_records = esc.asr_records + recs
         for prov, row in si.asr_window_billed(recs).items():

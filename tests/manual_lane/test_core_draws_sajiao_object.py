@@ -61,10 +61,11 @@ def test_the_guard_goes_red_on_the_retired_wording():
 
 
 def test_what_a_sajiao_candidate_is_owed_is_untouched():
-    """the channel's request撒娇也计入每日 5 条: the draw stays must-cut and takes a seat; only its
-    definition narrowed, so a candidate that is sajiao keeps its points, its must-cut and its seat."""
+    """维护者 (under 3-clip daily cap): sajiao temporarily drops must_cut/takes_seat floor and competes fairly on
+    its points and Title-First packaging; its compiles theme flag and fitted points (1.8) remain intact."""
     asset = cd.load()
     sajiao = next(d for d in asset["draws"] if d["key"] == "sajiao")
-    assert sajiao["must_cut"] is True and sajiao["takes_seat"] is True and sajiao["compiles"] is True and sajiao["points"] == 1.8
+    assert not sajiao.get("must_cut", False) and not sajiao.get("takes_seat", False)
+    assert sajiao["compiles"] is True and sajiao["points"] == 1.8
     drawn = {"core_draws": {"draws": ["sajiao"], "story": "self", "role": "party"}}
-    assert cd.must_cut(drawn) == ["sajiao"] and cd.takes_seat(drawn) is True and cd.points(drawn) == 1.8
+    assert cd.must_cut(drawn) == [] and cd.takes_seat(drawn) is False and cd.points(drawn) == 1.8

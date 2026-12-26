@@ -208,7 +208,7 @@ def test_step7_tool_uses_explicit_local_environment_and_binds_endpoint(local_hos
 def test_review_package_cli_emits_a_real_blocking_result(tmp_path):
     from scripts import audit_review_package as audit
 
-    assert audit._text_len("一 二") == 2 and audit._parse_srt_time("00:00:02,500") == 2.5
+    assert audit._parse_srt_time("00:00:02,500") == 2.5
     result = subprocess.run([sys.executable, audit.__file__, str(tmp_path), "--json"], capture_output=True, text=True)
     report = json.loads(result.stdout)
     assert result.returncode == 1 and report["passed"] is False and report["blocking_issue_count"] > 0

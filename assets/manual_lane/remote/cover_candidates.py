@@ -4,19 +4,13 @@ Step 6 cover candidates on OCI3 (70-cover, lidousha-title-cover skill section 6)
 feasible pictures, each rendered by the skill's render_cover.py and read once by CPA vision; the caller scores them
 with the repo's title_cover_candidates rules and keeps the best.
 - screenshot: the picked live frame (framed away from room UI, without local blurring).
-- emote: an official emote of the host (the repo's keyword pick, chosen by the caller) over the live frame, the
-  guest as a crop of the same frame (skill: stream_frame, cutout none), the audience's sticker when the story is about the audience.
-- cutout: the frame with its background removed by CPA images/edits (skill redraw_background "cutout" prompt); the
-  two figures found in it (alpha columns) as two layers over the live frame, the host's head and shoulders large;
-  two equal participants of a collaboration (job "peers", U158) stand the same size instead (peer_layers).
-- ai_sticker: a chibi sticker of this moment from a crop of the host (skill "sticker" prompt), with the guest's figure
-  from the cut-out (found by its alpha columns: a generated image does not keep the frame's positions).
-Image generation goes through the repo's CPA image-edit adapter (cover_generation._call_cpa_image_edit: the fallback chain of
-cover_image_models.DEFAULT_CANDIDATES, gpt-image-2.6-sunburst first, then gpt-image-2.5).  A generated image whose request (prompt and reference
-bytes) is unchanged is reused, not asked again; once the clip's picture budget is spent (job "layout_reuse_only"), the
-clip's own paid picture is used by its handle (job "kept_pictures", cover_kept: the step-6 rerun after a send-back keeps
-the frame it was drawn on), never drawn a second time.  Every paid request is listed in OUT/result.json "calls", and what
-produced each generated layer, with its file and sha256, in "generations".
+- emote: an official emote on the live frame, or the subject on a person-free crop for mood covers.
+  Guests are crops of the same frame, with the audience's sticker when the story is about the audience.
+- cutout: the host and guests from the frame, standing equally large for a collaboration (job "peers", U158).
+- ai_sticker: a chibi sticker drawn from the host's crop, with guests from the frame cut-out.
+cover_generation._call_cpa_image_edit uses cover_image_models.DEFAULT_CANDIDATES. Identical prompts and inputs reuse
+the output. After the clip spends its budget (layout_reuse_only), only the saved handle (kept_pictures) can be used.
+OUT/result.json lists paid requests in "calls", generated layers and their sha256 in "generations".
 Runs under the root wrapper that loads cpa.env (CPA_BASE_URL / CPA_API_KEY); the key is never printed or written.
 Composition: each route's candidate is made in the first composition template of the channel's table that fits
 (cover_compose.py; job "layouts", "template_history", "template_session_history"); OUT/result.json "layouts".
@@ -656,7 +650,7 @@ class Run:
         with Image.open(self.frame) as im:
             w, h = im.size
         question = crop_mod.HEAD_LOCATE.format(w=w, h=h, identity=self.job.get("identity", "以图中实际造型为准"))
-        if self.pack:
+        if self.pack or self.job.get("brief", {}).get("mood"):
             question += ' 在同一 JSON 中另给 game_screen（布尔）：截图主体是实际游戏画面才填 true。'
 
         def reading(answer):
@@ -664,11 +658,11 @@ class Run:
             doc = parse_verdict(answer) or {}
             game = self.game_screen or doc.get("game_screen") is True
             if face or (game and "host_face" in doc and doc["host_face"] is None):
-                return face, top, game
+                return face, top, game, doc.get("game_screen") is False
             return None
 
-        face, top, self.game_screen = found_by_most(self.job, "locate-screenshot-head", question,
-                                                    [(self.frame, w)], self.out, reading) or (None, None, False)
+        face, top, self.game_screen, self.non_game_frame = found_by_most(self.job, "locate-screenshot-head", question,
+                                                    [(self.frame, w)], self.out, reading) or (None, None, False, False)
         if (picked := side_shot.source_host_face(self.job)) and face and not side_shot._meets(face, picked):
             face, top = picked, None
         self._frame_head = side_shot.both_readings(self.job, face or picked), top
@@ -746,15 +740,20 @@ class Run:
             initial = [0, 0, im.width]
         if source_face is None and source.get("host_presence") != "absent":
             return self.fail("emote", "HOST_PRESENCE_UNVERIFIED")
+        painted = pack.painted_box(layer, cutout, None, renderer)
+        layout_text = self.column.text("emote", self.lines)
+        if solo and getattr(self, "non_game_frame", False):
+            subject = emote_layer.subject(self, source, emote, layer, painted, flush, hf, layout_text, place_face)
+            if subject:
+                self.specs.append(subject)
+                return
         crop = (side_shot.frame_window(source, initial, source_face, head_top, self.rules, self.guest_boxes,
                                        avoid_people=side_shot.others(job, self.guest_boxes))
-                if source_face else initial)
+                if source_face and head_top is not None else initial)
         visible = [frame_face(b, crop) for b in [source_face, *self.guest_boxes] if b]
         source.update(frame=frame, crop=crop)
         crop_mod.apply_crop(source, crop)
-        painted = pack.painted_box(layer, cutout, None, renderer)
         width, height = painted[2] - painted[0], painted[3] - painted[1]
-        layout_text = self.column.text("emote", self.lines)
         try:
             x, y, w, h = cover_compose.layouts.corner_emote(width, height, layout_text["layout"], visible,
                                                             side=False if job.get("fans_emote") else (flush == "R" if flush else None))
@@ -1028,17 +1027,38 @@ class Run:
         clock.route(route)
         plan = None
         with clock.phase("layout"):
-            style, ink = self.text_ink(spec)         # size line 1 before rendering, from where the face really sits
-            if spec.get("layout") == "top" and not spec.get("free_text_zones"):          # the strip above the face is sized here; other layouts by the renderer
+            if stack := job.get("stack"):
+                if not hasattr(getattr(self.renderer, "BLOCKS", None), "render_stack"):
+                    return dict(row, status="RENDER_FAILED", failure="COVER_RENDERER_OUTDATED: stack missing")
+                if spec.get("live_face_masks") or spec.get("unverified_face_masks"):
+                    return dict(row, status="RENDER_FAILED", failure="STACK_FACE_MASK_UNSUPPORTED")
+                spec.update(stack={k: v for k, v in stack.items() if k != "blocks"}, blocks=stack["blocks"],
+                            font_routing=job.get("font_routing", False), recent_font_ids=job.get("recent_font_ids") or [])
+                if spec.get("main_face"):
+                    spec["face"] = spec["main_face"]
+                for box in spec.get("unverified_face_regions") or []:
+                    spec.setdefault("keep", []).append(box)
+            else:
+                style, ink = self.text_ink(spec)
+            if not stack and spec.get("layout") == "top" and not spec.get("free_text_zones"):          # the strip above the face is sized here; other layouts by the renderer
                 plan = text_fit.plan_text(ink, len(spec["lines"]), spec["face"][1], style, self.rules)
                 text_fit.apply_plan(spec, plan)
         err = io.StringIO()
         try:
             with contextlib.redirect_stderr(err), clock.phase("render"):
-                img, rec, selection = self.renderer.render(spec, job["font"],
-                                                           recent_style_ids=job.get("recent_style_ids") or (),
-                                                           content_sha256=job.get("content_sha256"))
+                opts = dict(recent_style_ids=job.get("recent_style_ids") or (), content_sha256=job.get("content_sha256"))
+                if stack:
+                    img, rec, selection, laid = self.renderer.render_templated(spec, job["font"], **opts)
+                    if [(r["rows"], r["punch"]) for r in rec] != [(b["rows"], b["punch"]) for b in stack["blocks"]]:
+                        return dict(row, status="RENDER_FAILED", failure="STACK_TEXT_MISMATCH")
+                else:
+                    img, rec, selection = self.renderer.render(spec, job["font"], **opts)
         except SystemExit as exc:
+            if stack and str(exc).startswith("STACK_NO_ROOM:"):
+                row["capacity"] = cover_compose.cover_capacity.stack_capacity(
+                    self.renderer, self.rules, json.loads(str(exc).partition(":")[2]))
+            elif stack:
+                return dict(row, status="RENDER_FAILED", failure=str(exc))
             row.update(status="RENDER_FAILED", failure=f"RENDER_REFUSED: {exc}")
             return row
         if job.get("require_actual_layout") and not selection.get("actual_layout"):
@@ -1049,11 +1069,18 @@ class Run:
         except ValueError as exc:
             row.update(status="RENDER_FAILED", failure=f"PIXEL_AUDIT_FAILED: {exc}")
             return row
+        if stack:
+            spec.update(laid)
+            dx = selection["stack"]["pan"]
+            if dx and guest_measured:
+                for box in (guest_measured if isinstance(guest_measured[0], list) else [guest_measured]):
+                    box[0] += dx
+                    box[2] += dx
         base.save(os.path.join(self.images, f"{route}.pre-overlay.png"))
         mask.save(os.path.join(self.images, f"{route}.title-mask.png"))
         img.save(path)
         img.save(os.path.join(self.images, f"{route}.jpg"), quality=90)
-        punch = max(rec, key=lambda ln: ln["size"])      # the punchline: the largest line (a column's punch rows)
+        punch = rec[-1] if stack else max(rec, key=lambda ln: ln["size"])
         row.update(status="RENDERED", image=path, image_sha256=sha(path), punch_font_size=int(punch["size"]),
                    render=self.render_record(spec, rec, selection, guest_measured), render_s=round(time.monotonic() - started, 2),
                    punch_ink_h=int(punch["h"]), punch_floor_px=self.rules["punch_floor_px"], text_plan=plan,
@@ -1066,7 +1093,7 @@ class Run:
         face_box, face_note = measured_face(job, route, spec, host_ref, out, self.renderer)
         group_faces = (guest_measured if guest_measured and isinstance(guest_measured[0], list)
                        else [guest_measured] if guest_measured else [])
-        row.update(face_measured=face_box, face_method=face_note, host_face_origin=("live_cutout" if host_ref and host_ref.get("origin") == "live_cutout" else "live_frame" if host_ref and host_ref.get("src") == self.frame else "emote_no_live_host" if route == "emote" and host_ref else "unknown" if not host_ref else "source_picture"), host_face_reason=note,
+        row.update(face_measured=face_box, face_method=face_note, host_face_origin=(host_ref["origin"] if host_ref and host_ref.get("origin") else "live_frame" if host_ref and host_ref.get("src") == self.frame else "emote_no_live_host" if route == "emote" and host_ref else "unknown" if not host_ref else "source_picture"), host_face_reason=note,
                    guest_face_measured=group_faces[0] if group_faces else None)
         if len(group_faces) > 1:
             row["guest_faces_measured"] = group_faces
@@ -1088,7 +1115,8 @@ class Run:
     def render_record(self, spec, rec, selection, guest_measured):
         style = next((s for s in self.renderer.STYLES if s["style_id"] == selection.get("style_id")), {})
         composed = bool(spec.get("stickers"))
-        return {"measured_lines": [{k: int(ln[k]) for k in ("x", "y", "w", "h")} for ln in rec],
+        return {**({"stack_blocks": rec} if spec.get("stack") else {}),
+                "measured_lines": [{k: int(ln[k]) for k in ("x", "y", "w", "h")} for ln in rec],
                 "layout": (selection.get("actual_layout") or {}).get("text", rec[-1].get("layout")), "actual_layout": selection.get("actual_layout"), "style_id": selection.get("style_id"),
                 "template_id": (self.column.template or {}).get("template_id"),
                 "colors": [ln.get("color") for ln in rec], "sizes": [int(ln["size"]) for ln in rec],

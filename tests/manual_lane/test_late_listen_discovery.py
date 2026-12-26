@@ -75,6 +75,7 @@ def _scenario(tmp_path, monkeypatch, answers, *, fail_label=None, ladder="gemini
                         for i, value in enumerate(texts, 1)) + "\n")
     remote.files[f"{RD}/asr/bcut.srt"] = text.encode()
     remote.files[f"{RD}/asr/jianying.srt"] = text.encode()
+    remote.files[f"{RD}/asr/local_xasr.srt"] = text.encode()
     ctx = make_ctx(tmp_path, remote=remote, cpa=cpa, bcut_text=text, reviewer_labels=labels)
     return ctx, cpa, calls
 

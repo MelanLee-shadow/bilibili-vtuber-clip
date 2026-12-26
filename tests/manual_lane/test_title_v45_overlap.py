@@ -8,14 +8,13 @@ import os
 import shutil
 from pathlib import Path
 
-from fakes import QUALITY_PASS, FakeCpa, FakeRemote, make_ctx
+from fakes import FakeCpa, FakeRemote, make_ctx
 from src.autoslice.manual_lane import (
     channel,
     chat_window,
     cover_blocks,
     cover_guests,
     cover_thumb,
-    lane_rules,
     step6_title,
     title_authority,
     title_pair,
@@ -36,8 +35,8 @@ def test_pair_rules_single_source_of_truth_sentinel_wiring(monkeypatch):
 
     pline = title_understanding.pairing_prompt_line({"pairing": "互相解释", "topic_cues": [2], "answer_cues": [5]})
     assert pline.count(sentinel) == 1
-    q_prompt, _ = title_authority.quality_prompt("1 0:00.00 [主播甲] 测试", "【主播甲】测试标题", ["第一行", "第二行"], "互相解释")
-    assert q_prompt.count(sentinel) == 1
+    p_prompt, _ = title_authority.pair_prompt("1 0:00.00 [主播甲] 测试", "【主播甲】测试标题", ["第一行", "第二行"])
+    assert p_prompt.count(sentinel) == 1 and "互相解释" not in p_prompt      # the pair judge reads no pairing
 
     fake_without = type(real)(**{**real.__dict__, "pair_rules": ""})
     monkeypatch.setattr(title_authority, "load_title_editorial_method", lambda: fake_without)
@@ -45,7 +44,6 @@ def test_pair_rules_single_source_of_truth_sentinel_wiring(monkeypatch):
 
 
 def test_lean_lazy_isolated_pair_blind_read_skips_unreadable_pair_unjudged_without_cover_only_mend(tmp_path, monkeypatch):
-    monkeypatch.setattr(lane_rules, "title_chain", lambda: "lean")
     host = channel.HOST
     srt_text = (
         f"1\n00:00:00,000 --> 00:00:05,000\n"
@@ -82,10 +80,10 @@ def test_lean_lazy_isolated_pair_blind_read_skips_unreadable_pair_unjudged_witho
         },
     }, ensure_ascii=False)
     cbr_reject = json.dumps({
-        "readings": [{"index": 0, "understandable": False, "verdict": "REJECT", "why": "四个头衔无主语无动词"}]
+        "readings": [{"index": 0, "what": False, "fun": True, "fun_words": "反驳", "why": "四个头衔无主语无动词"}]
     }, ensure_ascii=False)
     cbr_pass = json.dumps({
-        "readings": [{"index": 0, "understandable": True, "verdict": "PASS", "why": "三行主谓场景完整秒懂"}]
+        "readings": [{"index": 0, "what": True, "fun": True, "fun_words": "反驳", "why": "三行主谓场景完整秒懂"}]
     }, ensure_ascii=False)
 
     cpa = FakeCpa([r0], cover_blind_read=[cbr_reject, cbr_pass])
@@ -129,20 +127,11 @@ def test_three_line_cover_auto_routes_to_blocks_and_verbatim_allows_two_plus_one
     assert cover_blocks.verbatim_problem(altered, lines) != ""
 
 
-def test_missing_carrier_is_dedicated_title_veto_and_not_misclassified_as_pair_only():
-    parsed = json.loads(QUALITY_PASS)
-    parsed["banned"]["missing_carrier"] = "三个人穿礼服同框（漏了周边载体，误读成现实典礼）"
-    parsed["overall"] = "FAIL"
-    verdict = title_authority.quality_verdict(parsed)
-    assert verdict["overall"] == "FAIL"
-    assert any("漏掉作品/周边/游戏载体导致误读为现实事件：" in r for r in verdict["fail_reasons"])
-    combined = {
-        "overall": "FAIL",
-        "runs": [{"overall": "PASS"}],
-        "quality": [verdict, verdict],
-        "pair": {"overall": "FAIL", "fail_reasons": ["题封分工不成立"]},
-    }
-    assert not title_pair.pair_only_failure(combined)
+def test_a_pair_failure_is_pair_only_when_the_fact_judge_passed_the_title():
+    pair_fail = {"overall": "FAIL", "fail_reasons": ["题封分工不成立"]}
+    assert title_pair.pair_only_failure({"overall": "FAIL", "runs": [{"overall": "PASS"}], "pair": pair_fail})
+    assert not title_pair.pair_only_failure({"overall": "FAIL", "runs": [{"overall": "FAIL"}], "pair": pair_fail})
+    assert not title_pair.pair_only_failure({"overall": "PASS", "runs": [{"overall": "PASS"}], "pair": pair_fail})
 
 
 def test_read_aloud_sc_attribution_bridges_adjacent_cues_and_blocks_short_echo(tmp_path):
@@ -259,19 +248,13 @@ def test_cover_blocks_accepts_uppercase_sc_prefix_and_dynamic_fans_name(tmp_path
     assert cover_guests._chat_prefix("kmx：冲呀") is None
 
 
-def test_near_copy_and_reordered_synonym_swap_caught_while_distinct_wording_passes():
+def test_only_a_word_for_word_repeat_is_caught_while_near_copies_and_distinct_wording_pass():
     names = [channel.HOST]
-    assert title_pair.cover_is_subset(
-        f"【{channel.HOST}】一块展板上面站了三个队长，这也叫双人纪念照啊？",
-        ["一块展板站仨队长", "这也算纪念照？"],
-        names,
-    ) is True
-    assert title_pair.cover_is_subset(
-        f"【{channel.HOST}】一块展板上面站了三个队长，这也叫双人纪念照啊？",
-        ["这也算纪念照？", "一块展板站仨队长"],
-        names,
-    ) is True
-    assert title_pair.cover_is_subset(
+    title = f"【{channel.HOST}】一块展板上面站了三个队长，这也叫双人纪念照啊？"
+    assert title_pair.cover_repeats_title(title, ["一块展板上面站了三个队长", "这也叫双人纪念照啊？"], names) is True
+    assert title_pair.cover_repeats_title(title, ["一块展板站仨队长", "这也算纪念照？"], names) is False
+    assert title_pair.cover_repeats_title(title, ["这也算纪念照？", "一块展板站仨队长"], names) is False
+    assert title_pair.cover_repeats_title(
         f"【{channel.HOST}】一块展板三套礼服，配角独站一边，这也叫双人纪念照？",
         ["展板上仨穿礼服", "偏有一个落单"],
         names,
@@ -294,7 +277,8 @@ def test_sc_and_danmaku_cover_prefix_causal_and_fail_closed_verification():
     assert title_pair.cover_chat_quote_problem(["SC：快停嘴！", "痛死啦！"], rows, cues=cues) == ""
     assert title_pair.cover_chat_quote_problem(["ＳＣ:不要咬团子呀", "偏要咬小团子"], rows, cues=cues) == ""
     assert "找不到" in title_pair.cover_chat_quote_problem(["SC：要咬团子呀"], rows, cues=cues)
-    assert "续行" in title_pair.cover_chat_quote_problem(["SC：快停嘴！", "要咬团子呀"], rows, cues=cues)
+    # only the prefixed line is checked against the chat (a line after it is the cover's own words)
+    assert title_pair.cover_chat_quote_problem(["SC：快停嘴！", "要咬团子呀"], rows, cues=cues) == ""
     assert "SC" in title_pair.cover_chat_quote_problem(["SC：给主播一拳"], rows, cues=cues)
     assert title_pair.cover_chat_quote_problem(["弹幕：给主播一拳"], rows, cues=cues) == ""
     cues_with_tail = [*cues, {"start_s": 180.0, "end_s": 182.0, "text": "下一段结尾句"}]
@@ -312,13 +296,16 @@ def test_secondary_line_severe_misread_fails_cover_readback_while_single_char_bl
     three_off = rb.compare(["团子就是一坨", "一口吞掉"], "一口吞掉", ["团子的手一抖", "一口吞掉"])
     assert three_off["pass"] is False and len(three_off["doubts"]) >= 2
     garbled = rb.compare(["配角也穿礼服", "连伴郎都不像"], "连伴郎都不像", ["美丽世界里的", "连伴郎都不像"])
-    assert garbled["pass"] is False and "副行" in garbled["reason"]
+    assert garbled["pass"] is False and "糊成别的话" in garbled["reason"]
 
 
 def test_shared_lane_prompts_contain_zero_leaked_channel_editorial_rules():
     banned = ("荒诞画面", "吐槽反问", "压实", "SC：", "报幕腔")
     for p in sorted((REPO / "assets/manual_lane/prompts").glob("*.md")):
         txt = p.read_text(encoding="utf-8")
+        # The standalone cover read identifies viewer messages by their actual attribution markers.
+        if p.name == "cover_blind_read.md":
+            txt = txt.replace("以「弹幕：」「SC：」开头的，是观众的留言。", "")
         assert not [w for w in banned if w in txt], f"{p.name} leaked channel rule words"
 
 
@@ -386,15 +373,14 @@ def test_prior_accepted_receipt_preserves_cover_mode_and_candidates_fallback(tmp
     receipt_clip = tmp_path / "with_receipt_mode"
     (receipt_clip / "title").mkdir(parents=True)
     pair_ok = {"title": "【主播甲】测试标题", "cover_lines": ["测试封面"], "overall": "PASS"}
-    judge_ok = {"overall": "PASS", "fail_reasons": [], "quality": [{"overall": "PASS"}], "cover": {"overall": "PASS", "fail_reasons": []}}
+    judge_ok = {"overall": "PASS", "fail_reasons": [], "cover": {"overall": "PASS", "fail_reasons": []}}
     title_acceptance.write(receipt_clip, "【主播甲】测试标题", "step6", judge_ok, cover_lines=["测试封面"], pair=pair_ok, cover_mode="giant")
     loaded = title_acceptance.load_receipt(receipt_clip)
     assert loaded.status == "ok" and loaded.receipt is not None and loaded.receipt["cover_mode"] == "giant"
 
-    chosen = {"title": "【主播甲】测试标题", "prior_accepted": True, "prior_cover": ["测试封面"], "cover_mode": "giant"}
-    parsed = {"cover_lines": ["别的"]}
-    title_pair.sync_chosen_cover(parsed, chosen)
-    assert parsed["cover_mode"] == "giant" and parsed["cover_lines"] == ["测试封面"]
+    chosen = {"title": "【主播甲】测试标题", "prior_accepted": True, "prior_cover": ["第一行", "第二行"], "cover_mode": "blocks"}
+    fields = title_pair.chosen_cover_fields(title_pair.cand_cover_lines(chosen), title_pair.cand_cover_mode(chosen))
+    assert fields == {"cover_lines": ["第一行", "第二行"], "cover_mode": "blocks"}      # the kept title's own layout
 
     bad_clip = tmp_path / "bad_mode"
     (bad_clip / "title").mkdir(parents=True)
@@ -491,9 +477,7 @@ def test_single_line_blocks_normalizes_to_giant_and_actual_template_separates_so
     cands = [{"title_body": "测试", "cover_mode": "blocks", "cover_lines": ["SC：别咬我呀"]}]
     title_pair.prepare_candidates_cover(cands, lambda xs: list(xs))
     assert cands[0]["cover_mode"] == "giant"
-    parsed = {"cover_lines": ["SC：别咬我呀"], "cover_mode": "blocks"}
-    title_pair.sync_chosen_cover(parsed, {"cover_mode": "blocks", "cover_lines": ["SC：别咬我呀"]})
-    assert parsed["cover_mode"] == "giant"
+    assert title_pair.chosen_cover_fields(["SC：别咬我呀"], "blocks")["cover_mode"] == "giant"
 
     # Solo blocks cover reports "blocks" in actual_template (does not consume solo line template "diagonal")
     solo_blk = {

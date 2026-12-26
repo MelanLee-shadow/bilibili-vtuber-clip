@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from fakes import (pair_pass, JUDGE_PASS, QUALITY_PASS, FakeCpa, FakeRemote, fake_cover, judge_fail, make_ctx, quality_fail, srt)
+from fakes import pair_fail, pair_pass, JUDGE_PASS, PAIR_PASS, FakeCpa, FakeRemote, fake_cover, judge_fail, make_ctx, srt
 from test_published_revision import _cover_push
 
 from src.autoslice.manual_lane import (cover_import, redo, step6_title, title_acceptance, title_fresh, title_verdicts,
@@ -203,8 +203,8 @@ def test_changed_subtitles_failing_judge_reject_prior_title_and_explain_in_proce
     assert any("未沿用" in line and "新字幕已不再支持原笑点" in line for line in second.process), second.process
 
 
-def test_writing_judge_failure_rejects_prior_title_and_explains_in_process(tmp_path):
-    """Writing judge failure on the earlier title also prevents keeping it and records the reason."""
+def test_pair_judge_failure_rejects_prior_title_and_explains_in_process(tmp_path):
+    """A pair judge failure on the earlier title also prevents keeping it and records the reason."""
     ctx, _cpa1, _ = _step6_ctx(tmp_path, [_answer(T1_BODY, COVER_1)])
     first = si.step6_title_cover(ctx)
     assert first.ok, first
@@ -213,15 +213,14 @@ def test_writing_judge_failure_rejects_prior_title_and_explains_in_process(tmp_p
     redo.redo_clip(task=tmp_path, cid="clip", start="title_cover", adapters_for=_no_adapters)
     (ctx.clip_dir / "subs/final.srt").write_text(srt(4), encoding="utf-8")
 
-    # Quality judge call 0 evaluates prior_cand (T1) -> fail; call 1 evaluates generated T2 -> pass.
+    # Pair judge call 0 evaluates prior_cand (T1) -> fail; call 1 evaluates generated T2 -> pass.
     ctx.adapters = Adapters(remote=ctx.adapters.remote,
-                            cpa=FakeCpa([_answer(T2_BODY, COVER_2)],
-                                        quality=[quality_fail("没有第四节要的那一下"), QUALITY_PASS]),
+                            cpa=FakeCpa([_answer(T2_BODY, COVER_2)], pair=[pair_fail(), PAIR_PASS]),
                             danmaku=ctx.adapters.danmaku)
     second = si.step6_title_cover(ctx)
     assert second.ok, second
     assert (ctx.clip_dir / "title/title.txt").read_text(encoding="utf-8").strip() == T2
-    assert any("未沿用" in line and "写法" in line for line in second.process), second.process
+    assert any("未沿用" in line and "题封成对" in line for line in second.process), second.process
 
 
 # ----- 3. Owner-rejected title is never chosen ----------------------------------------------------------------------
@@ -434,8 +433,6 @@ def test_persisted_fresh_title_vetoes_prior_title_and_keeps_flag_if_step_fails(t
     (json.dumps({"title": T1, "by": "step6",
                  "judge": {"overall": "PASS", "quality": [{"overall": "PASS"}],
                            "cover": {"overall": 123, "fail_reasons": []}}}), "cover_bad_overall_type"),
-    (json.dumps({"title": T1, "by": "step6",
-                 "judge": {"overall": "PASS", "quality": ["PASS"]}}), "quality_non_dict_item"),
 ])
 def test_invalid_receipt_shapes_never_crash_add_no_candidate_and_note_in_process(tmp_path, raw_content, label):
     """Finding 11: any corrupt or wrong-shape `title/accepted.json` (including nested `judge.cover` missing
@@ -666,9 +663,8 @@ def test_published_revision_clip_r2_reaches_online_title_when_generated_title_wa
     assert picked[0] == "【李豆沙】线上的原题"
 
 
-def test_owner_approved_title_with_post_canon_published_duplicate_matches_baseline(tmp_path, monkeypatch):
-    """Round 4 item 1 (probe 2): an owner-approved title whose writing-canon rewrite matches a published title must
-    keep baseline 424d20ba6 behavior instead of failing with `TITLE_NO_CANDIDATE`."""
+def test_owner_approved_title_is_not_rewritten_to_a_published_duplicate(tmp_path, monkeypatch):
+    """The owner-approved spelling is kept even when the alternate spelling matches a published title."""
     body = "母鸡卡半分钟后真的破防了"
 
     def _alias_yes(prompt: str) -> str:
@@ -683,7 +679,7 @@ def test_owner_approved_title_with_post_canon_published_duplicate_matches_baseli
     ctx, _, _ = _step6_ctx(tmp_path, [_answer(body, COVER_1)] * 4, writing_canon=_alias_yes)
     picked = step6_title._pick_title(ctx)
     assert not isinstance(picked, StepOutcome), picked
-    assert picked[0] == "【李豆沙】mujica半分钟后真的破防了"
+    assert picked[0] == f"【李豆沙】{body}"
 
 
 def test_redo_migrates_involved_from_candidates_json_into_old_format_receipt(tmp_path):

@@ -151,6 +151,7 @@ def test_witness_redo_from_boundary_cleans_remote_and_subtitles_from_new_transcr
             srt_bytes = _srt_text(prefix, count, step=2.0).encode("utf-8")
             remote.files[f"{RD}/asr/bcut.srt"] = srt_bytes
             remote.files[f"{RD}/asr/jianying.srt"] = srt_bytes
+            remote.files[f"{RD}/asr/local_xasr.srt"] = srt_bytes
             return RemoteResult(0, "ASR_OK\n", "")
         elif name.startswith("s3-listen"):
             remote.files[f"{RD}/listen/out/all.json"] = b"[]"
@@ -336,7 +337,8 @@ def test_redo_from_step3_leaves_remote_untouched_unlike_redo_from_cut(tmp_path):
     assert not (ctx_b.clip_dir / "asr").exists()
 
 
-def test_asr_reuse_for_legacy_unstamped_vs_stamped_and_recut_pending(tmp_path):
+def test_asr_reuse_for_legacy_unstamped_vs_stamped_and_recut_pending(tmp_path, monkeypatch):
+    monkeypatch.setenv("MANUAL_LANE_BCUT_ENABLED", "1")
     # Verify free_asr_body checks remote stamp and overwrites stale remote files before invoking free_asr_paced.py
     body, _timeout = si.free_asr_body("/r/clip", stamp={"source_name": "src.flv", "start_ms": 10_000, "end_ms": 80_000})
     rm_line = "rm -f /r/clip/asr/bcut.srt /r/clip/asr/bcut.json /r/clip/asr/jianying.srt /r/clip/asr/jianying.json"
@@ -352,6 +354,7 @@ def test_asr_reuse_for_legacy_unstamped_vs_stamped_and_recut_pending(tmp_path):
                 fresh = _srt_text("新识别", 3, step=2.0).encode("utf-8")
                 remote.files[f"{RD}/asr/bcut.srt"] = fresh
                 remote.files[f"{RD}/asr/jianying.srt"] = fresh
+                remote.files[f"{RD}/asr/local_xasr.srt"] = fresh
                 return RemoteResult(0, "ASR_OK\n", "")
             if name.startswith("s3-listen"):
                 remote.files[f"{RD}/listen/out/all.json"] = b"[]"
@@ -640,6 +643,7 @@ def test_failed_redo_cleanup_never_reuses_old_subtitles_and_step2_finishes_clean
             srt_bytes = _srt_text(prefix, count, step=2.0).encode("utf-8")
             remote.files[f"{RD}/asr/bcut.srt"] = srt_bytes
             remote.files[f"{RD}/asr/jianying.srt"] = srt_bytes
+            remote.files[f"{RD}/asr/local_xasr.srt"] = srt_bytes
             return RemoteResult(0, "ASR_OK\n", "")
         elif name.startswith("s3-listen"):
             remote.files[f"{RD}/listen/out/all.json"] = b"[]"
@@ -720,7 +724,8 @@ def test_failed_redo_cleanup_never_reuses_old_subtitles_and_step2_finishes_clean
     assert "recut_pending" not in ClipState.load(ctx.state.path).data
 
 
-def test_same_interval_asr_accumulates_across_rate_limited_attempts(tmp_path):
+def test_same_interval_asr_accumulates_across_rate_limited_attempts(tmp_path, monkeypatch):
+    monkeypatch.setenv("MANUAL_LANE_BCUT_ENABLED", "1")
     # Test both separate remote_dir (FakeRemote) and same-dir media host (real filesystem rm -f checks)
     for mode in ("remote", "same_dir"):
         task = tmp_path / mode
@@ -835,6 +840,7 @@ def test_failed_redo_cleanup_invalidates_fmr_source_review_and_reviewed_tags_bef
             srt_bytes = _srt_text(prefix, count, step=2.0).encode("utf-8")
             remote.files[f"{RD}/asr/bcut.srt"] = srt_bytes
             remote.files[f"{RD}/asr/jianying.srt"] = srt_bytes
+            remote.files[f"{RD}/asr/local_xasr.srt"] = srt_bytes
             return RemoteResult(0, "ASR_OK\n", "")
         elif name == "s4-speaker-v8":
             remote.files[f"{layout().speaker_v8_root}/clip/out/pred.json"] = json.dumps({"predictions": []}).encode()
@@ -1052,6 +1058,7 @@ def _setup_real_shell_asr_harness(tmp_path: Path, monkeypatch, *, remote_root: P
 
 
 def test_asr_remote_stamp_prevents_stale_transcript_after_upload_failure(tmp_path, monkeypatch):
+    monkeypatch.setenv("MANUAL_LANE_BCUT_ENABLED", "1")
     remote_root = tmp_path / "remote/clip"
     remote, control, calls_log, fail_put = _setup_real_shell_asr_harness(tmp_path, monkeypatch, remote_root=remote_root)
     ctx = make_ctx(tmp_path / "task", remote=remote, cpa=IdCpa(), remote_dir=str(remote_root))
@@ -1107,6 +1114,7 @@ def test_asr_remote_stamp_prevents_stale_transcript_after_upload_failure(tmp_pat
 
 
 def test_empty_zero_byte_asr_transcript_is_not_treated_as_present(tmp_path, monkeypatch):
+    monkeypatch.setenv("MANUAL_LANE_BCUT_ENABLED", "1")
     remote_root = tmp_path / "remote/clip"
     remote, control, calls_log, _fail_put = _setup_real_shell_asr_harness(tmp_path, monkeypatch, remote_root=remote_root)
     ctx = make_ctx(tmp_path / "task", remote=remote, cpa=IdCpa(), remote_dir=str(remote_root))

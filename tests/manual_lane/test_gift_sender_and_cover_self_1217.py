@@ -1,5 +1,5 @@
 """Tests for C1 (360s gift context horizon, gift sender repair, and gift/guard spelling evidence) and
-C2 (cover text standalone self-sufficiency gate across cover_blind_read and title quality judge)."""
+C2 (cover text standalone self-sufficiency gate across cover_blind_read and pair judge)."""
 
 from __future__ import annotations
 
@@ -9,11 +9,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from fakes import QUALITY_PASS, FakeCpa, FakeRemote, make_ctx, srt
+from fakes import FakeCpa, FakeRemote, make_ctx, srt
 from src.autoslice import chat_context_horizons, title_editorial_method
 from src.autoslice.manual_lane import (
     channel,
     cover_blind_read,
+    cover_blocks,
+    cover_guests,
     gift_names,
     name_consistency,
     recorder_events,
@@ -203,29 +205,18 @@ def test_spelling_evidence_exposes_gift_and_guard_rows_in_clip_chat_section_and_
 # ----- C2: cover text standalone self-sufficiency gate --------------------------------------------------------------
 def test_cover_self_sufficiency_rules_present_in_blind_read_and_editorial_method() -> None:
     c_blind = channel.prompt("cover_blind_read.md")
-    assert "哪里 / 没脖子" in c_blind
-    assert "熊也好累" in c_blind
-    assert "评价靶子" in c_blind
+    assert "what：" in c_blind and "fun：" in c_blind and "fun_words" in c_blind
+    assert "{glossary}" in c_blind and "{items}" in c_blind
 
     method = title_editorial_method.load_title_editorial_method()
-    assert "哪里 / 没脖子" in method.sections and ("熊猫哪里没脖子" in method.sections or "小熊哪里没脖子" in method.sections)
-    assert "熊也好累" in method.sections
     assert "哪里 / 没脖子" in method.pair_rules and "小熊哪里没脖子" in method.pair_rules and "熊也好累" in method.pair_rules
-    assert "哪里 / 没脖子" in method.quality_template and "division_holds" in method.quality_template
+    assert "哪里 / 没脖子" in method.pair_template and "division_holds" in method.pair_template     # the pair judge
 
 
-def test_quality_judge_pair_division_holds_vetoes_non_self_sufficient_cover_fragment(tmp_path: Path) -> None:
-    q_fail = json.loads(QUALITY_PASS)
-    q_fail["pair"] = {
-        "division_holds": False,
-        "order_ok": True,
-        "why": "封面「哪里 / 没脖子」遮住标题单看缺主语，看不出是谁没脖子，不独立自足",
-    }
-    q_fail["overall"] = "FAIL"
-    q_fail["fail_reasons"] = ["封面遮住标题单看缺主语（哪里 / 没脖子），须补明主语如熊猫哪里没脖子！"]
-    verdict = title_authority.quality_verdict(q_fail)
-    assert verdict["overall"] == "FAIL"
-    assert any("封面" in r or "成对" in r or "分工" in r for r in verdict["fail_reasons"])
+def test_the_pair_judge_and_the_cover_blind_read_send_a_non_self_sufficient_cover_fragment_back(tmp_path: Path) -> None:
+    verdict = title_authority.pair_verdict({"pair": {"division_holds": False, "order_ok": True,
+                                                     "why": "封面「哪里 / 没脖子」遮住标题单看缺主语"}})
+    assert verdict["division_holds"] is False
 
     # Also verify cover_blind_read lazy rejection sends non-self-sufficient cover fragment back to next round
     r0 = json.dumps(
@@ -247,11 +238,11 @@ def test_quality_judge_pair_division_holds_vetoes_non_self_sufficient_cover_frag
         ensure_ascii=False,
     )
     cbr_reject = json.dumps(
-        {"readings": [{"index": 0, "understandable": False, "verdict": "REJECT", "why": "单看不知谁没脖子，缺主语"}]},
+        {"readings": [{"index": 0, "what": False, "fun": True, "fun_words": "反驳", "why": "单看不知谁没脖子，缺主语"}]},
         ensure_ascii=False,
     )
     cbr_pass = json.dumps(
-        {"readings": [{"index": 0, "understandable": True, "verdict": "PASS", "why": "看得出熊猫反驳没脖子"}]},
+        {"readings": [{"index": 0, "what": True, "fun": True, "fun_words": "反驳", "why": "看得出熊猫反驳没脖子"}]},
         ensure_ascii=False,
     )
     cpa = FakeCpa([r0, r1], cover_blind_read=[cbr_reject, cbr_pass])
@@ -263,3 +254,29 @@ def test_quality_judge_pair_division_holds_vetoes_non_self_sufficient_cover_frag
     assert picked[1] == ["熊猫哪里没脖子！"]
     regen_prompts = [p for c, p in zip(cpa.calls, cpa.prompts) if c == "title-regen-1"]
     assert regen_prompts and "单看不知谁没脖子" in regen_prompts[0]
+
+
+def test_reading_sees_only_channel_identity_and_terms_in_the_cover():
+    text = cover_blind_read.glossary(["年度挚爱"])
+    assert "熊猫头" in text and "kmx" in text and "年度挚爱" in text
+    assert "脑袋会晕乎乎的" not in text
+    assert "脑袋会晕乎乎的" in cover_blind_read.glossary(["我有点脑袋晕乎乎"])
+
+
+def test_the_cover_alone_has_to_explain_both_the_event_and_the_appeal(tmp_path):
+    answer = {"index": 0, "what": True, "fun": False, "fun_words": "", "why": "只在打招呼"}
+    cpa = FakeCpa([], cover_blind_read=[json.dumps({"readings": [answer]})])
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
+    result, warn = cover_blind_read.read_one(ctx, "cover-blind-read-r0", ["你好"], [])
+    assert not warn and result["verdict"] == "REJECT" and result["why"] == answer["why"]
+    assert cover_blind_read.answer_problem({"readings": [dict(answer, fun="false")]})
+
+
+def test_cover_can_use_host_nickname_and_unclosed_opening_parenthesis():
+    quote = ["困困熊猫头：好困"]
+    assert cover_guests.attributed_lines([], {}, quote, ["李豆沙"], host_label="李豆沙") == quote
+    note = {"rows": ["（目移"], "zone": "head", "punch": False}
+    blocks = {"blocks": [note, {"rows": ["别看我"], "zone": "chest", "punch": True}]}
+    assert not cover_blocks.shape_problem(blocks)
+    note["rows"] = ["目移）"]
+    assert cover_blocks.shape_problem(blocks)

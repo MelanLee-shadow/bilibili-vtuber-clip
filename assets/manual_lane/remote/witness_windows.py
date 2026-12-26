@@ -20,6 +20,11 @@ of the excerpt did not hear it (provider_failure_class.asr_audio_check, 2026-12-
 (not cached, asked again on a later run), never OK or NO_SPEECH.  OUTDIR/result-<name>.json holds the
 records of this run; the last stdout line is `WITNESS_WINDOWS_DONE <n> {counts}`.
 
+A provider's client refusing what we handed it before any request (provider_failure_class.LOCAL_HANDOFF_REASONS: audio
+type, size, duration), or an error out of the call that is neither the client's nor the network's (recogniser_health.ours:
+TypeError, AttributeError ...), is our fault, not a recogniser that heard nothing: the records are still written, the last stdout
+line is `WITNESS_WINDOWS_HANDOFF_ERROR {json}` and the exit code is 3, so the lane stops the step.
+
 --reuse-only: never call a provider; only cached results are read, the rest are left missing.
 
 Run on OCI3 as root with moss.env / mai.env loaded by the caller's sudo wrapper (never read or printed here); the
@@ -115,16 +120,23 @@ def _pfc():
     return provider_failure_class
 
 
+def _recogniser_health():
+    _repo_on_path()
+    from src.autoslice.manual_lane import recogniser_health
+    return recogniser_health
+
+
 def call(name, mp3, duration_ms, hotwords):
     fn = _provider_fn(name)
     started = time.monotonic()
     try:
-        meta = fn(mp3, duration_ms=duration_ms, **_mai_hotwords().hotword_kwargs(name, hotwords))
+        meta = fn(Path(mp3), duration_ms=duration_ms, **_mai_hotwords().hotword_kwargs(name, hotwords))
     except Exception as exc:  # noqa: BLE001 - the module's own error type carries reason_code
         meta = getattr(exc, "metadata", None) or {}
         return {"status": "ERROR", "reason_code": getattr(exc, "reason_code", None) or type(exc).__name__,
                 "message": str(exc)[:200], "elapsed_s": round(time.monotonic() - started, 2),
-                "billed": billed(name, meta.get("raw_response")), "http_status": meta.get("http_status")}
+                "billed": billed(name, meta.get("raw_response")), "http_status": meta.get("http_status"),
+                **({"local_fault": True} if _recogniser_health().ours(exc) else {})}
     check = _pfc().asr_audio_check(name, meta.get("raw_response"), seconds=duration_ms / 1000)
     if check["verdict"] == _pfc().NOT_CONSUMED:
         return {"status": _pfc().AUDIO_NOT_CONSUMED, "reason_code": _pfc().AUDIO_NOT_CONSUMED, "audio_check": check,
@@ -182,6 +194,9 @@ def main(argv):
         records = list(pool.map(lambda job: run_one(job[0], job[1], cut, out, reuse_only, hotwords), jobs))
     name = Path(argv[1]).stem
     (out / f"result-{name}.json").write_text(json.dumps(records, ensure_ascii=False, indent=1), encoding="utf-8")
+    if line := _recogniser_health().handoff_line(records):    # our hand-over or our own error: not a recogniser that heard nothing
+        print(line, flush=True)
+        return 3
     counts = {"reused": sum(1 for r in records if r.get("reused"))}
     for r in records:
         if not r.get("reused"):

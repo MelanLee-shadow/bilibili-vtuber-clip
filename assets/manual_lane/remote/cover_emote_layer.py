@@ -14,11 +14,13 @@ dark pixels that the flood reaches within a few pixels are backdrop, light ones 
 given back), so the edge follows the outer side of the outline without the flood's square steps (2026-12-19: emote 20
 had square notches and backdrop slivers).  Light ground the redraw painted into the backdrop (07's white patch behind
 the lettering, 18's grey stripe) is backdrop too: white far from the figure and the original's mask by more than an
-outline's width.  A side where the figure runs into the
+outline's width.  A flat patch of the backdrop's own colour that the flood could not reach is backdrop too (`_islands`) -- but only where the original is not that colour there:
+a pure-black part of the figure itself (a skirt running into the frame, ringed by skin and outline) is black in the
+original too, and stays.  A side where the figure runs into the
 frame is put on the canvas edge by the layout when it is a real cut and the cover has no other layer beside it (flush_side), and
-faded out otherwise, instead of ending in a straight line inside the canvas (the bottom is left: the layouts stand the
-figure on the canvas's bottom edge).  The work is done once per (pictures, numbers, this code) and reused."""
+faded out otherwise, including a floating subject above bottom text.  The work is done once per (pictures, numbers, this code) and reused."""
 import hashlib
+import math
 import json
 import os
 from collections import Counter, deque
@@ -171,7 +173,77 @@ def _chosen_parts(mask, touching, deep=None, thick=None, min_frac=0.0, step=8):
     return ImageChops.darker(mask, keep.filter(ImageFilter.MaxFilter(3)).resize(mask.size, Image.NEAREST))
 
 
-def _edge(hd, small_alpha, flooded, palette, rules):
+def _islands(rgb, removed, original, rules):
+    """Backdrop the flood left in (L, 255 = backdrop): the connected patches of the backdrop's own flat colour (every
+    channel within `emote_island_tol` of the colour most of `removed` has) that touch the picture's frame, are at least
+    `emote_island_min_frac` of it, and are walled in by light pixels only (the outline, the paper): at least
+    `emote_island_light_frac` of the ring 5-6 pixels outside the patch (leaving out what is already backdrop) is light.  The flood cannot get into such a patch
+    through the sticker's outline, and the original's mask covers it where the redraw does not sit as the original did,
+    so neither the pocket rule nor the mask lets it go.  The figure's own ink is the same pure black but is never walled
+    in by light: one side of every line is the fill it outlines (the dark navy of an ear).  When `removed` is not mostly
+    one flat colour (a gradient backdrop) there is no backdrop colour to go by: nothing is taken.
+
+    A patch the figure itself is made of (a pure-black skirt that runs into the frame, outlined in white and skin) passes
+    all of that.  What tells it from backdrop is the original: the redraw painted the backdrop's colour where the original
+    had picture, so a patch is backdrop only when the original (`original`, RGBA at its own size) is not that colour
+    there: fewer than `emote_island_own_frac` of its pixels are opaque in the original and within `emote_island_orig_tol`
+    of the patch's colour in every channel."""
+    w, h = rgb.size
+    px, pr = rgb.load(), removed.load()
+    sample = [(x, y) for y in range(0, h, 4) for x in range(0, w, 4) if pr[x, y]]
+    seen = Counter(tuple(c >> 3 for c in px[x, y]) for x, y in sample)
+    result = Image.new("L", (w, h), 0)
+    if not seen:
+        return result
+    (key, count), = seen.most_common(1)
+    if count < len(sample) * rules["emote_island_flat_frac"]:
+        return result
+    members = [px[x, y] for x, y in sample if tuple(c >> 3 for c in px[x, y]) == key]
+    colour = [sum(m[i] for m in members) // len(members) for i in range(3)]
+    flat = Image.new("L", (w, h), 255)
+    for channel, level in zip(rgb.split(), colour):
+        near = ImageChops.difference(channel, Image.new("L", (w, h), level)).point(lambda v: 255 if v <= rules["emote_island_tol"] else 0)
+        flat = ImageChops.darker(flat, near)
+    left = bytearray(ImageChops.subtract(flat, removed).tobytes())
+    red, green, blue = rgb.split()
+    light = ImageChops.darker(red, ImageChops.darker(green, blue)).point(lambda v: 255 if v >= rules["emote_outline_min_level"] else 0)
+    rim, floor = rules["emote_island_rim_px"], rules["emote_island_min_frac"] * w * h
+    orig_tol = rules["emote_island_orig_tol"]
+    was = original.resize((w, h), Image.BILINEAR).load()
+    pres = result.load()
+    for start in [i for i, v in enumerate(left) if v]:
+        if not left[start]:
+            continue
+        patch, queue, left[start] = [], deque([start]), 0
+        while queue:
+            i = queue.popleft()
+            patch.append(i)
+            x, y = i % w, i // w
+            for n, ok in ((i - 1, x > 0), (i + 1, x < w - 1), (i - w, y > 0), (i + w, y < h - 1)):
+                if ok and left[n]:
+                    left[n] = 0
+                    queue.append(n)
+        if len(patch) < floor or not any(i % w < rim or i % w >= w - rim or i // w < rim or i // w >= h - rim for i in patch):
+            continue
+        mark = Image.new("L", (w, h), 0)
+        pm = mark.load()
+        for i in patch:
+            pm[i % w, i // w] = 255
+        ring = ImageChops.subtract(ImageChops.subtract(mark.filter(ImageFilter.MaxFilter(13)), mark.filter(ImageFilter.MaxFilter(9))), removed)
+        total = ring.histogram()[255]
+        if not (total and ImageChops.darker(ring, light).histogram()[255] >= total * rules["emote_island_light_frac"]):
+            continue
+        own = sum(1 for i in patch if was[i % w, i // w][3] >= 128
+                  and all(abs(a - b) <= orig_tol for a, b in zip(was[i % w, i // w], px[i % w, i // w])))
+        if own < len(patch) * rules["emote_island_own_frac"]:
+            for i in patch:
+                pres[i % w, i // w] = 255
+    # the patch's soft edge (the outline's anti-aliasing against the black) goes with it, the light outline itself does not
+    dark = ImageChops.darker(ImageChops.darker(red, green), blue).point(lambda v: 255 if v < rules["emote_edge_min_level"] else 0)
+    return ImageChops.darker(result.filter(ImageFilter.MaxFilter(7)), dark)
+
+
+def _edge(hd, original, flooded, palette, rules):
     """The cut-out's alpha at the picture's own size.  The flood only decides which parts are backdrop, at WORK pixels
     and through square filters; this puts its edge where the picture has it: the sticker's outline is the figure's
     outer edge, so the backdrop is every non-light pixel that touches the flood within a few pixels, and every light
@@ -203,7 +275,7 @@ def _edge(hd, small_alpha, flooded, palette, rules):
     for _ in range(reach):
         found = ImageChops.darker(found.filter(ImageFilter.MaxFilter(3)), free)
     figure_ink = ImageChops.subtract(dark, found)
-    held = ImageChops.lighter(figure_ink, small_alpha.resize((w, h), Image.LANCZOS).point(lambda v: 255 if v > 128 else 0))
+    held = ImageChops.lighter(figure_ink, original.getchannel("A").resize((w, h), Image.LANCZOS).point(lambda v: 255 if v > 128 else 0))
     width = w * rules["emote_outline_width_frac"]
     white = ImageChops.darker(red, ImageChops.darker(green, blue)).point(
         lambda v: 255 if v >= rules["emote_outline_min_level"] else 0)
@@ -223,10 +295,11 @@ def _edge(hd, small_alpha, flooded, palette, rules):
     ground = ImageChops.lighter(
         _chosen_parts(beyond(white), against, min_frac=rules["emote_ground_min_frac"]),
         _chosen_parts(stripe, against, beyond(plain, rules["emote_ground_deep_factor"]), solid))
-    return ImageChops.invert(ImageChops.lighter(ImageChops.lighter(found, ground), frame))
+    removed = ImageChops.lighter(ImageChops.lighter(found, ground), frame)
+    return ImageChops.invert(ImageChops.lighter(removed, _islands(rgb, removed, original, rules)))
 
 
-def backdrop_alpha(hd, small_alpha, rules):
+def backdrop_alpha(hd, original, rules):
     """The HD picture's alpha (L, hd's size): everything the backdrop flood does not reach.  Returns (alpha, facts);
     alpha is None when the picture has no backdrop to read or every flood ate into the figure.
 
@@ -237,7 +310,7 @@ def backdrop_alpha(hd, small_alpha, rules):
     all there is to go by where the backdrop itself is light."""
     w, h = hd.size
     rgb = hd.convert("RGB").resize((WORK, WORK), Image.LANCZOS)
-    inside = small_alpha.resize((WORK, WORK), Image.LANCZOS).point(lambda v: 255 if v > 128 else 0)
+    inside = original.getchannel("A").resize((WORK, WORK), Image.LANCZOS).point(lambda v: 255 if v > 128 else 0)
     grow = 2 * round(WORK * rules["emote_seed_margin_frac"]) + 1
     outside = inside.filter(ImageFilter.MaxFilter(grow)).point(lambda v: 255 - v)       # surely not the figure
     red, green, blue = rgb.split()
@@ -277,7 +350,7 @@ def backdrop_alpha(hd, small_alpha, rules):
             kept = 1 - alpha.histogram()[0] / (WORK * WORK)
             tried.append({"walled": walled, "share": share, "spread": spread, "figure_frac": round(kept, 3), "boxed": boxed})
             if kept >= was * rules["emote_keep_min_ratio"] and not boxed:
-                alpha = (alpha.resize((w, h), Image.LANCZOS) if light_ground else _edge(hd, small_alpha, flooded, palette, rules))
+                alpha = (alpha.resize((w, h), Image.LANCZOS) if light_ground else _edge(hd, original, flooded, palette, rules))
                 alpha = alpha.filter(ImageFilter.GaussianBlur(1.2)).point(lambda v: 0 if v < 70 else 255 if v > 190 else v)
                 return alpha, {"original_frac": round(was, 3), "tried": tried}
     return None, {"original_frac": round(was, 3), "tried": tried, "backdrop": "every flood ate into the figure or removed nothing"}
@@ -297,9 +370,8 @@ def faded(alpha, sides, rules):
     w, h = alpha.size
     ramp = Image.new("L", (w, h), 255)
     pr = ramp.load()
-    depth = {"L": round(w * rules["emote_fade_frac"]), "R": round(w * rules["emote_fade_frac"]), "T": round(h * rules["emote_fade_frac"])}
     for side in sides:
-        d = max(1, depth[side])
+        d = max(1, round((w if side in ("L", "R") else h) * rules["emote_fade_frac"]))
         for i in range(d):
             value = round(255 * i / d)
             if side in ("L", "R"):
@@ -307,8 +379,9 @@ def faded(alpha, sides, rules):
                 for y in range(h):
                     pr[x, y] = min(pr[x, y], value)
             else:
+                y = h - 1 - i if side == "B" else i
                 for x in range(w):
-                    pr[x, i] = min(pr[x, i], value)
+                    pr[x, y] = min(pr[x, y], value)
     return ImageChops.multiply(alpha, ramp)
 
 
@@ -322,10 +395,10 @@ def read(hd_path, mask_path, out_dir, rules):
         with open(out + ".json", encoding="utf-8") as fh:
             return out, dict(json.load(fh), reused=True)
     hd = Image.open(hd_path).convert("RGB")
-    small_alpha = Image.open(mask_path).convert("RGBA").getchannel("A")
-    alpha, facts = backdrop_alpha(hd, small_alpha, rules)
+    original = Image.open(mask_path).convert("RGBA")
+    alpha, facts = backdrop_alpha(hd, original, rules)
     if alpha is None:                    # no backdrop to read: the original's alpha, as before
-        alpha = small_alpha.resize(hd.size, Image.LANCZOS).filter(ImageFilter.GaussianBlur(1.2)).point(
+        alpha = original.getchannel("A").resize(hd.size, Image.LANCZOS).filter(ImageFilter.GaussianBlur(1.2)).point(
             lambda v: 0 if v < 70 else 255 if v > 190 else v)
     facts["cut_sides"] = cut_sides(alpha, rules)
     alpha.save(out + ".tmp.png")
@@ -343,7 +416,7 @@ def flush_side(sides, rules):
     return max(lateral, key=lambda side: lateral[side]) if lateral else None
 
 
-def layer_for(hd_path, mask_path, out_dir, rules, may_flush=False):
+def layer_for(hd_path, mask_path, out_dir, rules, may_flush=False, *, floating=False):
     """The emote as an RGBA picture of the HD picture's size, ready for the renderer's `alpha` cut-out: (path, side,
     facts).  `side` is the cut side the layout must put on the canvas edge (None: none, or `may_flush` is false because
     the cover has another layer beside it); every other cut side is faded."""
@@ -351,6 +424,8 @@ def layer_for(hd_path, mask_path, out_dir, rules, may_flush=False):
     sides = facts["cut_sides"]
     side = flush_side(sides, rules) if may_flush else None
     fade = sorted(s for s in sides if s != side)
+    if floating:
+        fade.append("B")   # a bottom-text template exposes the cut edge that otherwise meets the canvas
     out = alpha_path.replace("emote-alpha-", "emote-layer-")[:-4] + f"-fade{''.join(fade) or '0'}.png"
     if not os.path.exists(out):
         alpha = Image.open(alpha_path).convert("L")
@@ -359,3 +434,55 @@ def layer_for(hd_path, mask_path, out_dir, rules, may_flush=False):
         layer.save(out + ".tmp.png")
         os.replace(out + ".tmp.png", out)
     return out, side, facts
+
+
+def subject(run, source, emote, layer, painted, flush, face, text, place_face):
+    """Make a single official emote the subject. Measure its own face and reserve the whole drawing, lettering included."""
+    import cover_side
+    import cover_pack_guests as pack
+
+    layout = text["layout"]
+    if (not run.job.get("solo_host") or not run.job["brief"].get("mood") or run.game_screen or run.guest_boxes
+            or run.job.get("fans_emote") or run.job.get("peers") or run.job.get("needed_on_cover")
+            or layout not in ("left", "right", "top", "bottom") or (run.column.template or {}).get("_recrop")):
+        return None
+    sidebar = layout in ("left", "right")
+    if sidebar and flush and (flush == "R") != (layout == "left"):
+        return None
+    with Image.open(run.frame) as frame:
+        crop = cover_side.emote_window(run, source, *frame.size)
+    if not crop:
+        return None
+    if layout == "bottom":
+        layer, flush, _ = layer_for(emote["hd"], emote["mask"], run.out, run.rules, True, floating=True)
+        painted = pack.painted_box(layer, "alpha", None, run.renderer)
+    width, height = painted[2] - painted[0], painted[3] - painted[1]
+    if not (painted[0] <= face[0] < face[2] <= painted[2] and painted[1] <= face[1] < face[3] <= painted[3]):
+        return None
+    W, H = run.renderer.W, run.renderer.H
+    # Keep all the baked text. Use the measured face floor to leave the rest of the canvas for the title.
+    h = math.ceil(run.floor_px * height / (face[3] - face[1]))
+    if h > H or round(width * h / height) > W:
+        return None
+    w = round(width * h / height)
+    x = (W - w) // 2 if not sidebar and not flush else W - w if flush == "R" or layout == "left" else 0
+    y = 0 if layout == "bottom" else H - h
+    sticker = {"src": layer, "crop": painted, "cutout": "alpha", "x": x, "y": y, "h": h, "outline": 0}
+    measured = place_face(sticker, painted, face, run.renderer)
+    if measured[3] - measured[1] < run.floor_px:
+        return None
+    area = [x, y, x + w, y + h]
+    pad = run.renderer.TEXT_PIXEL_PAD
+    keep = [[max(0, x - pad), max(0, y - pad), min(W, x + w + pad), min(H, y + h + pad)]]
+    if sidebar:
+        # The renderer starts at the top of a free zone. Align short lines with the face so that
+        # the actual ink is beside the face rather than entirely above it.
+        start = measured[1] - (run.need_top() or H) // 2
+        if start > 0:
+            keep.append([0, 0, W, start])
+    spec = {"id": "emote", "frame": run.frame, "crop": crop, "stickers": [sticker], "subdue_frame": False,
+            "blur_src": [], "blur": [], "face": measured, "keep": keep, "emote_subject": area, "free_text_zones": True, **text}
+    run.plans["emote"] = {"mode": "subject", "crop": crop, "layer_xy": area[:2], "width": w, "layer_h": h, "face": measured}
+    ref = {"kind": "layer", "origin": "emote_subject", "src": layer, "crop": painted, "face": face}
+    note = f"官方表情包 {emote['id']}（{emote['label']}）作主体，背景取本片截图里没有人物的区域"
+    return "emote", spec, note, emote["id"], ref, None

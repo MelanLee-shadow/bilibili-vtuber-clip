@@ -10,6 +10,7 @@ from fakes import FakeCpa, FakeRemote, make_ctx
 from src.autoslice.manual_lane.runner import (
     Step,
     StepOutcome,
+    StepStopped,
     UploadNotAuthorized,
     check_upload_request,
     run_clip,
@@ -82,6 +83,28 @@ def test_a_crashing_step_is_a_tool_failure_with_a_trace_file(tmp_path):
     report = run_clip(ctx, [Step(1, "a", "crash", boom)])
     assert report.stopped_at == 1 and report.reason == "STEP_EXCEPTION:OSError"
     assert (ctx.clip_dir / "error-step1.txt").exists()
+
+
+def test_a_step_that_stops_itself_ends_with_its_own_reason_and_runs_again_next_round(tmp_path):
+    """StepStopped from any depth: the step ends with the reason it names (not STEP_EXCEPTION:<name>); nothing marks it DONE,
+    so the next run of the clip (the next auto round, auto_run.pending) runs it again."""
+    ctx = _ctx(tmp_path)
+    calls: list[str] = []
+
+    class ToolFailed(StepStopped):
+        reason = "ASR_WINDOW_TOOL_FAILED"
+
+    def stops_once(_ctx):
+        if len(calls) == 1:
+            raise ToolFailed("remote tool failed twice")
+        return _ok_with_product(_ctx, "a")
+
+    steps = [_step(1, "a", stops_once, calls)]
+    first = run_clip(ctx, steps)
+    assert first.stopped_at == 1 and first.reason == "ASR_WINDOW_TOOL_FAILED" and not (ctx.clip_dir / "error-step1.txt").exists()
+    assert ctx.state.step("a")["status"] == "STOPPED"
+    second = run_clip(ctx, steps)
+    assert calls == ["a", "a"] and second.passed == [1]
 
 
 def test_process_record_is_written_per_step(tmp_path):

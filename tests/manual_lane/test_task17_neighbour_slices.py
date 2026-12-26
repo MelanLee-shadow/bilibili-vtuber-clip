@@ -95,7 +95,7 @@ def test_step_3_shows_cpa_only_the_sentences_own_slice_of_a_whole_clip_segment(t
         return RemoteResult(0, "", "")
 
     remote = FakeRemote(on_script=script)
-    remote.files["/r/clip/asr/bcut.srt"] = remote.files["/r/clip/asr/jianying.srt"] = _srt(bcut).encode()
+    remote.files["/r/clip/asr/bcut.srt"] = remote.files["/r/clip/asr/jianying.srt"] = remote.files["/r/clip/asr/local_xasr.srt"] = _srt(bcut).encode()
     remote.files["/r/clip/witness/out/mai.json"] = json.dumps(
         {"status": "OK", "segments": [{"start_ms": int(WHOLE[0] * 1000), "end_ms": int(WHOLE[1] * 1000),
                                        "text": WHOLE[2]}]}, ensure_ascii=False).encode()

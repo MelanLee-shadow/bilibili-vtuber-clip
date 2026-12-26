@@ -49,7 +49,7 @@ import re
 import sys
 import types
 import unicodedata
-from collections import deque
+from collections import OrderedDict, deque
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont
@@ -518,6 +518,29 @@ def font_chain(path):
     second = latin_font(path)
     return [path] if os.path.abspath(second) == os.path.abspath(path) else [path, second]
 
+EMOJI_FONT = 'NotoEmoji-wght.ttf'
+EMOJI_SHA = 'de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551'
+
+def emoji_fallback(path, ch):
+    """Only replace a missing pictograph, never a CJK character, digit or letter."""
+    if not 0x1F000 <= ord(ch) <= 0x1FAFF:
+        return None
+    other = os.path.join(os.path.dirname(os.path.abspath(path)), EMOJI_FONT)
+    if (os.path.isfile(other) and GLYPHS.file_sha256(other) == EMOJI_SHA
+            and not GLYPHS.drawable(path, ch) and GLYPHS.drawable(other, ch)):
+        return other
+    return None
+
+def match_piece(path, alt, text, size):
+    if os.path.basename(alt) != EMOJI_FONT:
+        return GLYPHS.match(path, alt, text, size, _second_bold(path, alt))
+    # The emoji font has no 国. Match the actual picture to one CJK character.
+    ch = text[0]
+    box = font_at(path, size).getbbox('国', anchor='ls')
+    probe = font_at(alt, size).getbbox(ch, anchor='ls')
+    font = font_at(alt, max(1, round(size * (box[3]-box[1]) / (probe[3]-probe[1]))))
+    return font, max(1, size // 60), box[3] - font.getbbox(ch, anchor='ls')[3]
+
 _RUNS = {}
 
 def runs(path, text):
@@ -525,12 +548,23 @@ def runs(path, text):
     cover font (font None); the characters a reader doubted (spec "glyph_fonts") in the second font."""
     chain, slash, forced = tuple(font_chain(path)), slash_marks(text), COVER['forced']
     if (chain, text, slash, forced) not in _RUNS:
-        _RUNS[chain, text, slash, forced] = GLYPHS.split(text, list(chain), slash, forced)
+        pieces = []
+        for part, alt in GLYPHS.split(text, list(chain), slash, forced):
+            start = 0
+            for i, ch in enumerate(part):
+                if not alt and (other := emoji_fallback(path, ch)):
+                    if i > start:
+                        pieces.append((part[start:i], None))
+                    pieces.append((ch, other))
+                    start = i + 1
+            if start < len(part):
+                pieces.append((part[start:], alt))
+        _RUNS[chain, text, slash, forced] = pieces
     return _RUNS[chain, text, slash, forced]
 
 def second_font_used(path, texts):
     """Whether a word of the texts is drawn in a font other than the cover font."""
-    return any(font for text in texts for _t, font in runs(path, text))
+    return any(font == latin_font(path) for text in texts for _t, font in runs(path, text) if font)
 
 def glyph_report(path, texts):
     """GLYPHS.report for the texts under the fonts of `path`: {} when there is no word of Latin letters or digits."""
@@ -589,7 +623,7 @@ def zero_pieces(path, text, size):
             pieces[-1][2].append(mark)
         else:
             pieces.append([ch, alt, [mark]])
-    out = [(t, alt, tuple(mk), GLYPHS.match(path, alt, t, size, _second_bold(path, alt)) if alt else None) for t, alt, mk in pieces]
+    out = [(t, alt, tuple(mk), match_piece(path, alt, t, size) if alt else None) for t, alt, mk in pieces]
     _SETTLED[key] = out, records
     return _SETTLED[key]
 
@@ -629,7 +663,7 @@ def missing_glyphs(path, text):
                 if len(_GLYPH_MISSING) > 8192:
                     _GLYPH_MISSING.clear()
                 _GLYPH_MISSING[ck] = miss
-            if miss:
+            if miss and not emoji_fallback(path, c):
                 out.append(c)
         return out
     notdef = {m(''), m('\U0010fffd')}
@@ -675,10 +709,35 @@ def _fast_floodfill(image, xy, value):
     image.paste(Image.frombytes('L', (w, h), bytes(data)))
     return None
 
-_LINE_CACHE = contextvars.ContextVar('line_layer_cache', default=None)
+# Every render has one budget for both the straight and tilted RGBA images.
+# Count pixels, not entries: one trial of a long row can occupy tens of MiB.
+class LayerCache(OrderedDict):
+    def __init__(self, budget=64 * 1024**2):
+        super().__init__()
+        self.budget = budget
+        self.used = 0
+
+    def __setitem__(self, key, image):
+        size = 4 * image.width * image.height
+        if key in self:
+            old = self.pop(key)
+            self.used -= 4 * old.width * old.height
+        if size > self.budget:
+            return
+        while self.used + size > self.budget:
+            _, old = self.popitem(last=False)
+            self.used -= 4 * old.width * old.height
+        super().__setitem__(key, image)
+        self.used += size
+
+    def __getitem__(self, key):
+        value = super().__getitem__(key)
+        self.move_to_end(key)
+        return value
+
 
 def line_layer(path, text, size, colorway, stroke='white'):
-    cache = _LINE_CACHE.get()
+    cache = _LAYERS.get()
     if cache is not None:
         ckey = (path, tuple(font_chain(path)), tuple(sorted(COVER.items(), key=str)), text, size, colorway, stroke)
         if ckey in cache:
@@ -860,15 +919,46 @@ def subdued_frame(picture):
     return ImageEnhance.Brightness(picture).enhance(0.77).filter(ImageFilter.GaussianBlur(2))
 
 
+PAN_BLUR = 18                  # how far the strip a panned picture fills past its source edge is blurred (cover_blocks.pan_spec)
+PAN_FEATHER = 0.35             # the blur ramps in over this share of the filled strip from the seam, so no edge shows
+
+
+def filled_source(im, x0, w):
+    """The source widened by what a crop window past its left or right edge needs (spec "crop_fill": "mirror", cover_blocks
+    pan_spec): the strip is the picture mirrored at its edge (continuous at the seam), blurred more the further it is from
+    the seam.  (image, x0 in it)."""
+    left, right = max(0, -x0), max(0, x0 + w - im.width)
+    if not (left or right):
+        return im, x0
+    if left > im.width or right > im.width:
+        raise SystemExit(f'crop x {x0} (width {w}) is further past the source edge than its own width')
+    ext = Image.new('RGB', (im.width + left + right, im.height))
+    ext.paste(im, (left, 0))
+    ramp = Image.new('L', ext.size, 0)
+    draw = ImageDraw.Draw(ramp)
+    for width, at, seam in ((left, 0, left), (right, left + im.width, left + im.width)):
+        if not width:
+            continue
+        strip = im.crop((0, 0, width, im.height) if at == 0 else (im.width - width, 0, im.width, im.height))
+        ext.paste(strip.transpose(Image.FLIP_LEFT_RIGHT), (at, 0))
+        feather = max(1, round(width * PAN_FEATHER))
+        for x in range(at, at + width):
+            draw.line((x, 0, x, im.height), fill=min(255, round(255 * abs(x - seam) / feather)))
+    return Image.composite(ext.filter(ImageFilter.GaussianBlur(PAN_BLUR)), ext, ramp), x0 + left
+
+
 def background(spec):
     with Image.open(spec['frame']) as source:
         im = source.convert('RGB')
     x0, y0, w = spec.get('crop') or [0, 0, im.width]
     h = round(w * H / W)
+    src, crop = im, (x0, y0, w)
+    if spec.get('crop_fill') == 'mirror':
+        im, x0 = filled_source(im, x0, w)
     if x0 < 0 or y0 < 0 or x0 + w > im.width or y0 + h > im.height:
         raise SystemExit(f'crop {spec["crop"]} (height {h}) falls outside the {im.width}x{im.height} source')
     can = ImageEnhance.Color(im.crop((x0, y0, x0 + w, y0 + h)).resize((W, H), Image.LANCZOS)).enhance(spec.get('saturation', FRAME_SATURATION))
-    masks = [*spec.get('blur', []), *[_to_cover(b, (x0, y0, w)) for b in spec.get('blur_src', [])]]
+    masks = [*spec.get('blur', []), *[_to_cover(b, crop) for b in spec.get('blur_src', [])]]
     if masks:
         m = Image.new('L', (W, H), 0)
         for box in masks:
@@ -880,7 +970,7 @@ def background(spec):
     if spec.get('inset'):
         sx, sy, sw, sh = spec['inset']['src']
         dx, dy, dw = spec['inset']['dst']
-        face = im.crop((sx, sy, sx + sw, sy + sh)).resize((dw, round(dw * sh / sw)), Image.LANCZOS).convert('RGBA')
+        face = src.crop((sx, sy, sx + sw, sy + sh)).resize((dw, round(dw * sh / sw)), Image.LANCZOS).convert('RGBA')
         r = max(20, dw // 10)
         b = max(10, dw // 28)
         frame = Image.new('RGBA', (face.width + 2 * b, face.height + 2 * b), (0, 0, 0, 0))
@@ -941,9 +1031,11 @@ def tilted(font, text, size, colorway, stroke, tilt):
     if layers is None:
         return line_layer(font, text, size, colorway, stroke).rotate(tilt, resample=Image.BICUBIC, expand=True)
     key = (font, text, size, colorway, stroke, tilt)
-    if key not in layers:
-        layers[key] = line_layer(font, text, size, colorway, stroke).rotate(tilt, resample=Image.BICUBIC, expand=True)
-    return layers[key]
+    if key in layers:
+        return layers[key]
+    image = line_layer(font, text, size, colorway, stroke).rotate(tilt, resample=Image.BICUBIC, expand=True)
+    layers[key] = image
+    return image
 
 def _attempt(spec, lines, font, base_rgba, spec_bg, style):
     """Lay out and paint the cover with one style. Exits with SystemExit when that style does not fit."""
@@ -952,7 +1044,7 @@ def _attempt(spec, lines, font, base_rgba, spec_bg, style):
     stroke = style['stroke']
     punch = [i for i, ln in enumerate(lines) if ln.get('punch')] or [len(lines) - 1]     # the rows of the punchline
     colors = [_line_color(ln, i if len(lines) <= 2 else (len(style['colors']) - 1 if i in punch else 0), style) for i, ln in enumerate(lines)]
-    overridden = (['tilt'] if 'tilt' in spec else []) + [f'line{i}.{k}' for i, ln in enumerate(lines) for k in ('color', 'size') if k in ln]
+    overridden = (['tilt'] if 'tilt' in spec else []) + [f'line{i}.{k}' for i, ln in enumerate(lines) for k in ('color', 'size') if k in ln and not (k == 'size' and ln.get('auto_size'))]
     fx0, fy0, fx1, fy1 = spec['face']
     can = base_rgba.copy()
     def zone(layout):   # text area that keeps clear of the face and inside the feed-safe zone
@@ -965,6 +1057,29 @@ def _attempt(spec, lines, font, base_rgba, spec_bg, style):
         return (SAFE_X0 + TEXT_PIXEL_PAD, SAFE_X1 - TEXT_PIXEL_PAD, 30, fy0 - 10)
     def paint(i, size):
         return tilted(font, lines[i]['text'], size, colors[i], stroke, tilt)
+    def fit_box(i, size, width, height):
+        # Search the existing 6px ladder using actual ink, including tilt, outline and mixed fonts.
+        # Probe the smallest size first: a too-long row needs no larger trial images.
+        last = max(0, (size - 60 + 5) // 6)
+        def measure(j):
+            px = size - 6 * j
+            layer = paint(i, px)
+            return px, layer, layer.getbbox()
+        def fits(row):
+            a, b, c, d = row[2]
+            return c - a <= width and d - b <= height
+        best = measure(last)
+        if not fits(best):
+            return best
+        lo, hi = 0, last
+        while lo < hi:
+            mid = (lo + hi) // 2
+            trial = measure(mid)
+            if fits(trial):
+                hi, best = mid, trial
+            else:
+                lo = mid + 1
+        return best
     def plan(layout, bounds):
         x0, x1, y0, y1 = bounds
         if x1 - x0 < 300 or y1 - y0 < 150:
@@ -972,12 +1087,8 @@ def _attempt(spec, lines, font, base_rgba, spec_bg, style):
         n = len(lines)
         budget = y1 - y0
         def fit(i, size, max_h):
-            while True:
-                lay = paint(i, size)
-                ink = lay.getbbox()                                  # actual painted pixels (stroke included)
-                if (ink[2] - ink[0] <= x1 - x0 - (int(W * 0.03) if (n == 2 and i == 0) else 0) and ink[3] - ink[1] <= max_h) or size <= 60:
-                    return size, lay, ink
-                size -= 6
+            inset = int(W * 0.03) if n == 2 and i == 0 else 0
+            return fit_box(i, size, x1 - x0 - inset, max_h)
         if n > 2:   # Multiple display rows share the space above or beside the face.
             k = len(punch)
             share = [(0.58 if k < n else 1.0) / k if i in punch else 0.42 / (n - k) for i in range(n)]
@@ -1024,7 +1135,7 @@ def _attempt(spec, lines, font, base_rgba, spec_bg, style):
                 main = fit(idx, MIN_PUNCH, budget)
                 room = (budget - (main[2][3] - main[2][1]) - 3 * n) / (n - 1)
                 fitted = [main if i == idx else fit(i, ln.get('size') or SIZE[0], room) for i, ln in enumerate(lines)]
-        if n == 2 and not lines[0].get('size'):          # the context line stays subordinate yet legible at 180px feed size
+        if n == 2 and (not lines[0].get('size') or lines[0].get('auto_size')):  # the context line stays subordinate yet legible at 180px feed size
             want = max(108, int(fitted[1][0] * max(ratio, 0.68)))
             if fitted[0][0] > want:
                 fitted[0] = fit(0, want, budget * share[0])
@@ -1032,6 +1143,64 @@ def _attempt(spec, lines, font, base_rgba, spec_bg, style):
             big = min(fitted[i][0] for i in punch)
             small = min([fitted[i][0] for i in range(n) if i not in punch] + [max(80, int(big * ratio))])
             fitted = [fit(i, big if i in punch else small, budget * share[i]) for i in range(n)]
+        if (layout in ('top', 'bottom') and n == 2 and punch == [1]
+                and not any((ln.get('size') and not ln.get('auto_size')) or 'at' in ln for ln in lines)):
+            cur_p = fitted[1][0]
+            faces = [fc for fc in [spec.get('main_face') or spec.get('face'), *(spec.get('live_faces') or [])]
+                     if isinstance(fc, (list, tuple)) and len(fc) == 4]
+            emote_guard = spec.get('emote_box') if spec.get('fixed_corner') else spec.get('emote_subject')
+            hard_boxes = [b for b in [emote_guard, *(spec.get('unverified_face_regions') or [])]
+                          if isinstance(b, (list, tuple)) and len(b) == 4]
+            keep_boxes = [b for b in [spec.get('face'), *(spec.get('keep') or [])] if isinstance(b, (list, tuple)) and len(b) == 4]
+            s1 = SIZE[1]
+            while s1 > cur_p:
+                l1 = paint(1, s1)
+                b1 = l1.getbbox()
+                iw1, ih1 = b1[2] - b1[0], b1[3] - b1[1]
+                rem_w = (x1 - x0) - iw1 - 36
+                if ih1 <= int(budget * 0.88) and rem_w >= 240:
+                    px0, px1 = x0, x1 - iw1
+                    if layout == 'top':
+                        y1_lim = min(
+                            [y1, H - 38]
+                            + [int(fc[1]) - FACE.MARGIN - 38 for fc in faces
+                               if px1 - 16 < fc[2] + FACE.MARGIN and fc[0] - FACE.MARGIN < px1 + iw1 + 34]
+                        )
+                        p1_ok = y1_lim - ih1 >= y0
+                    else:
+                        y1_btm = min(y1, H - 38)
+                        p1_ok = y1_btm - ih1 >= max(y0, 12)
+                    if p1_ok:
+                        s0_cap = min(SIZE[0], max(120, int(s1 * max(ratio, 0.68))))
+                        f0 = fit_box(0, s0_cap, rem_w, int(budget * 0.78))
+                        iw0, ih0 = f0[2][2] - f0[2][0], f0[2][3] - f0[2][1]
+                        if f0[0] >= 120 and iw0 <= rem_w and ih0 <= int(budget * 0.78):
+                            stagger_y = min(36, max(14, ih0 // 4))
+                            if layout == 'top':
+                                py0 = y0
+                                py1 = min(y0 + stagger_y, y1_lim - ih1)
+                                valid_y = py1 >= y0 and py0 + ih0 + 38 <= H
+                            else:
+                                py1 = y1_btm - ih1
+                                y0_lim = max(
+                                    [y0, 12]
+                                    + [int(fc[3]) + FACE.MARGIN + 12 for fc in faces
+                                       if px0 - 16 < fc[2] + FACE.MARGIN and fc[0] - FACE.MARGIN < px0 + iw0 + 34]
+                                )
+                                py0 = max(y0_lim, min(py1, y1_btm - ih0) - stagger_y)
+                                valid_y = py1 >= y0 and py0 >= y0_lim and py0 + ih0 <= y1_btm
+                            envs = [(px0 - 16, py0 - 12, px0 + iw0 + 34, py0 + ih0 + 38),
+                                    (px1 - 16, py1 - 12, px1 + iw1 + 34, py1 + ih1 + 38)]
+                            inks = [(px0, py0, px0 + iw0, py0 + ih0), (px1, py1, px1 + iw1, py1 + ih1)]
+                            if (valid_y
+                                    and all(e[0] >= SAFE_X0 and e[2] <= SAFE_X1 and e[1] >= 0 and e[3] <= H for e in envs)
+                                    and not any(FACE.hits(e, FACE.pad(fc, FACE.MARGIN)) for e in envs for fc in faces)
+                                    and not any(FACE.hits(e, hb) for e in envs for hb in hard_boxes)
+                                    and not any(FACE.overlap_share(ib, kb) > FACE.BOX_SHARE for ib in inks for kb in keep_boxes)):
+                                pos = [(px0, py0), (px1, py1)]
+                                return {'layout': layout, 'zone': (x0, x1, y0, y1), 'fitted': [f0, (s1, l1, b1)],
+                                        'positions': pos, 'punch': s1}
+                s1 -= 6
         if sum(ink[3] - ink[1] for _, _, ink in fitted) > budget:
             return None
         return {'layout': layout, 'zone': (x0, x1, y0, y1), 'fitted': fitted, 'punch': min(fitted[i][0] for i in punch)}
@@ -1046,14 +1215,8 @@ def _attempt(spec, lines, font, base_rgba, spec_bg, style):
         for i, (x0_, x1_, y0_, y1_) in enumerate((za, zb)):
             ln = lines[i]
             size = ln.get('size') or (SIZE[0] if i == 0 else SIZE[1] + 20)
-            while True:
-                lay = tilted(font, ln['text'], size, colors[i], stroke, tilt)
-                ink = lay.getbbox()
-                if (ink[2] - ink[0] <= x1_ - x0_ and ink[3] - ink[1] <= y1_ - y0_) or size <= 60:
-                    break
-                size -= 6
-            out.append((size, lay, ink))
-        if not lines[0].get('size') and out[0][0] > max(108, int(out[1][0] * max(ratio, 0.68))):
+            out.append(fit_box(i, size, x1_ - x0_, y1_ - y0_))
+        if (not lines[0].get('size') or lines[0].get('auto_size')) and out[0][0] > max(108, int(out[1][0] * max(ratio, 0.68))):
             ln = lines[0]
             size = max(108, int(out[1][0] * max(ratio, 0.68)))
             lay = tilted(font, ln['text'], size, colors[0], stroke, tilt)
@@ -1190,7 +1353,12 @@ def _styled(spec, font, recent_style_ids, sha):
         recent_style_ids = ()
     else:
         table = TABLE
-    res, selection = select_style(table, sha, lambda style: _attempt(spec, lines, font, base, spec_bg, style), recent_style_ids)
+    token = _LAYERS.set({}) if _LAYERS.get() is None else None
+    try:
+        res, selection = select_style(table, sha, lambda style: _attempt(spec, lines, font, base, spec_bg, style), recent_style_ids)
+    finally:
+        if token is not None:
+            _LAYERS.reset(token)
     actual = actual_layout(spec, res['record'])
     requested = spec.get('layout', 'auto')
     if requested not in ('auto', actual['text']):
@@ -1283,17 +1451,18 @@ def template_spec(spec, template):
 def render_templated(spec, font, recent_style_ids=(), content_sha256=None, template_history=(), session_history=(), recent_font_ids=()):
     """_render_templated, with multi-font selection (`select_cover_font`), `font` / `font_id` / `font_sha256` recorded in
     both `record` and `selection`, and `selection['glyph']` reporting Latin/digit font resolution and lone-0 checks."""
+    if 'stack' in spec:
+        BLOCKS.check_stack(spec.get('blocks'))
+        spec = {**spec, 'lines': [], 'column_rows': []}
     set_cover(spec)
     sha = content_sha256 or (BLOCKS.content_sha256(spec) if spec.get('blocks') else (default_content_sha256(spec) if ROTATION else None))
     recent_fonts = tuple(recent_font_ids or spec.get('recent_font_ids') or ())
     font_meta = select_cover_font(spec, font, TABLE, sha, recent_fonts)
     chosen_font = font_meta['font']
-    token = _LAYERS.set({})
-    ltoken = _LINE_CACHE.set({})
+    token = _LAYERS.set(LayerCache())
     try:
         cover, record, selection, final = _render_templated(spec, chosen_font, recent_style_ids, content_sha256, template_history, session_history)
     finally:
-        _LINE_CACHE.reset(ltoken)
         _LAYERS.reset(token)
     for r in record:
         r['font'] = chosen_font
@@ -1313,9 +1482,16 @@ def render_templated(spec, font, recent_style_ids=(), content_sha256=None, templ
                 glyph['reason'] = '；'.join(['封面字里单独的「0」画不清：' + z['reason'] for z in bad] + ([glyph['reason']] if glyph.get('reason') else []))
         if glyph['status'] != 'OK':
             print(f'WARN {glyph["status"]}: {glyph["reason"]}', file=sys.stderr)
+    # Placement records need not repeat the text. Inspect the final display rows.
+    texts = ([line for block in final['blocks'] for line in block['rows']] if final.get('blocks')
+             else [ln['text'] for ln in final['lines']])
+    for line in texts:
+        for _, alt in runs(chosen_font, line):
+            if alt and os.path.basename(alt) == EMOJI_FONT:
+                selection['emoji_font_sha256'] = GLYPHS.file_sha256(alt)
     sec_font = latin_font(chosen_font)
     if os.path.isfile(sec_font) and (
-        second_font_used(chosen_font, [ln['text'] for ln in final['lines']])
+        second_font_used(chosen_font, texts)
         or any(z.get('font') == 'second' for z in selection.get('glyph', {}).get('zeros', []))
     ):
         selection['latin_font'] = sec_font
@@ -1325,7 +1501,8 @@ def render_templated(spec, font, recent_style_ids=(), content_sha256=None, templ
 def _render_templated(spec, font, recent_style_ids=(), content_sha256=None, template_history=(), session_history=()):
     """Return (cover RGB, record, selection, the spec as laid out)."""
     if spec.get('blocks'):      # blocks of text on the picture: cover_blocks.py lays them out (no template table, no strip)
-        return BLOCKS.render(types.SimpleNamespace(**globals()), spec, font, recent_style_ids, content_sha256)
+        draw = BLOCKS.render_stack if 'stack' in spec else BLOCKS.render
+        return draw(types.SimpleNamespace(**globals()), spec, font, recent_style_ids, content_sha256)
     sha = content_sha256 or default_content_sha256(spec)
     if spec.get('layout'):
         res, selection = _styled(spec, font, recent_style_ids, sha)

@@ -25,7 +25,7 @@ from .common import (FAILED, GATE, NOT_PUBLIC, QUOTA, REFUSED, Config, Publish, 
                      read_json, sha256, write_json)
 from .authority import FIRST_SCHEMA
 from src.autoslice.net.bilibili_member_api import QUOTA_FREQUENCY_CODE
-from src.autoslice.upload_description import without_source_line
+from src.autoslice.upload_description import foreign_urls, without_source_line
 
 SLEEP = time.sleep
 CLOCK = time.monotonic          # a test replaces these two
@@ -36,6 +36,7 @@ class Quota:
     max_posts: int
     window_s: int
     block_s: int
+    min_gap_s: int
 
     @classmethod
     def load(cls) -> Quota:
@@ -43,7 +44,7 @@ class Quota:
 
         try:
             doc = rules("upload")["quota"]
-            values = [doc[key] for key in ("max_posts", "window_s", "block_s")]
+            values = [doc[key] for key in ("max_posts", "window_s", "block_s", "min_gap_s")]
         except (KeyError, TypeError) as exc:
             raise Refused(REFUSED, f"lane_rules.json upload.quota 不完整：{exc}") from exc
         if any(type(value) is not int or value <= 0 for value in values):
@@ -60,11 +61,12 @@ def _row_epoch(value: Any) -> int:
 
 
 def _require_quota(rows: list[dict[str, Any]], limits: Quota, epoch: float) -> None:
-    """Refuse until both the post-count window and the 21566 block have expired."""
-    posts, rejections = [], []
+    """Refuse until the post-count window, the gap since the last first publication and the 21566 block have all expired."""
+    posts, rejections, last_post = [], [], None
     for row in rows:
         if row.get("event") == "posted":
             at = _row_epoch(row.get("at"))
+            last_post = at if last_post is None else max(last_post, at)
             if at + limits.window_s + 1 > epoch:
                 posts.append(at)
         elif row.get("event") == "not_posted" and row.get("quota"):
@@ -89,6 +91,9 @@ def _require_quota(rows: list[dict[str, Any]], limits: Quota, epoch: float) -> N
         # If already over the limit, wait for enough posts to leave, not just the first one.
         until = sorted(posts)[len(posts) - limits.max_posts] + limits.window_s + 1
         stops.append((until, f"本地账本的滚动窗口内已有 {len(posts)} 条首发，上限 {limits.max_posts}"))
+    if last_post is not None and last_post + limits.min_gap_s + 1 > epoch:
+        stops.append((last_post + limits.min_gap_s + 1, f"本地账本里上一条首发在 {int(epoch - last_post)} 秒前，"
+                                                         f"两条首发至少隔 {limits.min_gap_s} 秒"))
     if rejections:
         stops.append((max(rejections) + limits.block_s + 1, "B 站以 21566 投稿过于频繁拒绝过首发"))
     if stops:
@@ -128,6 +133,7 @@ def declared_type_problems(view: dict[str, Any], copyright: int) -> list[str]:
 
 TYPE_MISMATCH, TYPE_CLEARED = "declared_type_mismatch", "declared_type_cleared"
 STALE_POLICY = "清单的投稿类型不是现行规则"       # step10_run reads these words: it makes the manifest again
+STALE_DESCRIPTION = "清单的简介不是现行规则"       # likewise: a manifest made before the description lost its outside links
 
 
 def manifest_policy(doc: dict[str, Any]) -> dict[str, Any]:
@@ -238,9 +244,13 @@ def _preflight(manifest_path: Path, *, expect_sha256: str | None = None) -> Pref
     if policy != timing.archive_policy():
         raise Refused(GATE, f"{STALE_POLICY}：清单写的是 {policy}，现行规则 lane_rules.json upload.publish 是 "
                       f"{timing.archive_policy()}；没有投出。按现行规则重做清单（make-manifest）再投")
-    cover_rotation.check(manifest_path, doc, rows, entries)
+    if foreign := foreign_urls(doc["description"]):
+        raise Refused(GATE, f"{STALE_DESCRIPTION}：简介里有站外网址 {'、'.join(foreign)}；没有投出。按现行规则重做清单（make-manifest）再投")
+    # The wait comes before the cover check: a clip held back for the quota is judged against the clip that is then the last
+    # one published, which is only known when its turn comes (the same preflight runs again under the lock before it is sent).
     limits = Quota.load()
     _require_quota(rows, limits, time.time())
+    cover_rotation.check(manifest_path, doc, rows, entries)
     return Preflight(config, timing, doc, policy, digest, limits=limits)
 
 

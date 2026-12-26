@@ -127,12 +127,12 @@ def test_a_clip_whose_model_gave_no_answer_is_asked_again_every_round_and_listed
 
 
 def test_a_failed_call_the_step_went_on_without_does_not_make_a_stop_wait_for_the_provider(tmp_path):
-    """Review step 6 goes on when its taste ranking gets no answer (step_io.ask_json goes_on=True) and may
+    """Review step 6 goes on when a blind read gets no answer (step_io.ask_json goes_on=True) and may
     later stop for a reason of its own (no candidate passed both judges); that stop was read as the provider's doing,
     so the clip was run again every round and never listed as stuck."""
     clip(tmp_path, "unranked")
     def run(cid):
-        calls = [{"call_id": "title-pick-r0", "rc": 1, "tolerated": True}, {"call_id": "title-judge-r0-q1", "rc": 0}]
+        calls = [{"call_id": "title-blind-read-r0", "rc": 1, "tolerated": True}, {"call_id": "title-judge-r0-pair1", "rc": 0}]
         stop(tmp_path, cid, "title_cover", "TITLE_NOT_ACCEPTED", cpa=calls)
     rounds = [round_(tmp_path, run) for _ in range(4)]
     assert [calls for _, calls in rounds] == [[["unranked"]]] * 3 + [[]]
@@ -145,7 +145,7 @@ def test_a_clip_that_is_not_about_the_host_is_not_waiting_for_the_model_and_ends
     TITLE_NOT_ACCEPTED it is the clip's own stop, run again until STUCK_AFTER and then listed, never waiting_provider."""
     clip(tmp_path, "others")
     def run(cid):
-        calls = [{"call_id": c, "rc": 0} for c in ("title-read-1", "title-read-2", "title-merge")]
+        calls = [{"call_id": c, "rc": 0} for c in ("title-read-1",)]
         stop(tmp_path, cid, "title_cover", "NOT_ABOUT_HOST", cpa=calls)
     rounds = [round_(tmp_path, run) for _ in range(4)]
     assert [calls for _, calls in rounds] == [[["others"]]] * 3 + [[]]

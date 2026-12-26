@@ -3,48 +3,43 @@
 The channel owner found the biggest title error was a title not built on the clip's main line (a passing remark taken
 as the subject, a reference turned around).  So the title prompt is given a checked reading of the clip first:
 
-- two independent readings of the whole final subtitles (the same prompt, `run` 1 and 2, asked at once), each with
-  the main line, the landings (the few moments that could carry the title), who/what the easily confused references
-  mean, the side topics, and how the host figures in the main line (`host_role`, one of ROLES);
-- one merge that checks both readings against the subtitles, anchored on what the selection wrote when the clip was
-  chosen (clip_init.selection_notes: the hook, the detailed reason, the peaks), and settles where they differ.
+- one reading of the whole final subtitles (`understand`), with the main line, the landings (the few moments that
+  could carry the title, each with its layer), who/what the easily confused references mean, the side topics, and how
+  the host figures in the main line (`host_role`, one of ROLES), anchored on what the selection wrote when the clip was
+  chosen (clip_init.selection_notes: the hook, the detailed reason, the peaks).
 
 The landings are a group, not one punchline (the channel's request):
 on 11-23/24 the one punchline step 6 settled left every other good moment under "side topics", which the title prompt
 forbade, and the moment the selection had pointed at was never written (0 of 8 to 0 of 48 candidates).  Each moment the
 selection pointed at is a landing (`picked`), then the readers' own most unusual lines; side topics are only what has
-nothing to do with the main line.  All three prompts (reading, merge, title) see the selection's notes.
+nothing to do with the main line.  Both prompts (reading, title) see the selection's notes.
 
-A clip whose main line is other people's business, the host only chiming in (the merge says BYSTANDER and at least
-one reading said so too), is not the channel's clip: step 6 stops it as NOT_ABOUT_HOST before any title is written
-(`not_about_host`).  Selection cannot see who speaks (no speaker labels before step 4), so this is the first place the
+A clip whose main line is other people's business, the host only chiming in (the reading says BYSTANDER), is not the
+channel's clip: step 6 stops it as NOT_ABOUT_HOST before any title is written (`not_about_host`).  Selection cannot see who speaks (no speaker labels before step 4), so this is the first place the
 lane can tell.  selection is about the host herself; reaction clips (her reactions to someone else's video are the main
 line) and collab clips where she is one of the parties are not this case.  The reading rests on step 4's labels: the
 note carries her share of the lines, and when no line at all is labelled hers the stop is NO_HOST_LINES (step 4 is to
 be looked at), not a verdict on the content.
 
-No audio is read and no recognition is run; the selection's notes only say which event is the main line and which
-moments it chose, every fact is the subtitles'.  The result goes into title/candidates.json (`understanding`), a PROCESS line, and the title prompt
+No recognition is run; the selection's notes only say which event is the main line and which moments it chose, and
+optional de-bumpered prosody cues (`title_prosody`) describe only vocal delivery state, while every lexical fact is the
+subtitles'.  The result goes into title/candidates.json (`understanding`), a PROCESS line, and the title prompt
 (assets/manual_lane/prompts/title_mainline.md).
 
-Every reading prompt (the two readings and the merge of the long chain, the one reading of the lean chain) is given the same
-background, built in one place (`reading_background`): what the knowledge graph says of the words the subtitles and the
-chat use (people, relations, circle terms), what the chat said while the clip ran (chat_window, the chat selection reads), and
-for the lean chain the titles other clippers gave the stream.
+The reading prompt is given a background, built in one place (`reading_background`): what the knowledge graph says of the
+words the subtitles and the chat use (people, relations, circle terms), what the chat said while the clip ran
+(chat_window, the chat selection reads), de-bumpered prosody cues when clip audio is present, and the titles other clippers gave the stream.
 
-The lean chain (lane_rules title_chain) reads once (`understand_lean`): one reading at the merge's tier, no second reader and
-no merge, with what the two-reader chain looked up afterwards given up front instead: the knowledge graph's background of
-the people the subtitles name and the titles other clippers gave this stream, and each landing labelled with its layer
+The chain reads once (`understand`, purpose `title-merge`): one reading, each landing labelled with its layer
 (`layer`, the channel's 看点分层, 1 the highest), which the writer keeps in order and the judges are tried in.
 """
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple, NotRequired, TypedDict, cast
 
-from . import channel, channel_facts, chat_window, parallel, title_authority
+from . import channel, channel_facts, chat_window, graph_context, title_authority, title_prosody
 from .graph_context import GraphContext
 from .input_guard import optional_json
 from .clip_init import SelectionNotes, selection_notes
@@ -54,16 +49,15 @@ from .step_io import _ask_cpa, _cpa_ok, _fail, _log, _render
 
 if TYPE_CHECKING:
     from .state import CpaEvent
+    from .subtitle_track import TrackCue
 
 PERSONA = channel.asset("persona.md")
 COVER_SECTION = channel_facts.COVER_SECTION
-READ_RUNS = (1, 2)
-READ_PURPOSE = "title-read"
 MERGE_PURPOSE = "title-merge"
 SHAPE_REASON = "TITLE_UNDERSTANDING_SHAPE"
 NO_HOOK = "（无）"
 LANDINGS_MAX = 4
-PEER_TITLES_MAX = 12                # other clippers' titles of the stream shown to the lean reading
+PEER_TITLES_MAX = 12                # other clippers' titles of the stream shown to the reading
 GRAPH_INTRO = "知识图里的人物、关系和圈内梗义（人物性格、彼此关系、字幕和弹幕里出现的圈内词；只用来看懂指代和梗，事实以字幕为准）："
 PEERS_INTRO = "同场其他切片作者已发的切片标题（同一场直播；只作看点参考，不是本片内容，事实以本片字幕为准）："
 LEAD, PARTY, BYSTANDER = "主角", "参与", "旁观"     # how the host figures in the main line (the prompts' words)
@@ -80,9 +74,10 @@ class Landing(TypedDict):
     who: str                      # who says them, as the speaker label has it ("" without labels)
     cues: list[int]
     why: str                      # what is out of the ordinary in it
+    meme: NotRequired[str]       # verbatim phrase played as a meme, empty for literal use
     picked: NotRequired[bool]     # the selection pointed at this moment
     owner: NotRequired[bool]      # the channel owner said this is the clip's draw (title_verdicts.retitle)
-    layer: NotRequired[int]       # the lean reading's 看点 layer of this moment, 1 the highest (layer_of; invalid = none)
+    layer: NotRequired[int]       # the reading's 看点 layer of this moment, 1 the highest (layer_of; invalid = none)
 
 
 class ReadingBrief(TypedDict):
@@ -108,7 +103,8 @@ class Unexplained(TypedDict):
 
 
 class Merged(ReadingBrief):
-    """The merge's whole answer; the keys the title prompt is built from are required (merge_problem)."""
+    """The reading as the title prompt is built from it (what `understand` makes of the one answer): `who_is_who`
+    and `side_topics` are the keys the prompt needs."""
     who_is_who: list[Referent]
     side_topics: list[str]
     agree: NotRequired[object]        # whether the two readings agree (true/false)
@@ -138,7 +134,7 @@ def _filled(value: Any, key: str) -> bool:
 def layer_of(landing: Mapping[str, object]) -> int | None:
     """The landing's layer when it names one (a positive integer), else None.  `layer` is optional and never a shape
     error (reading_problem): a reading that gets it wrong still has its landings, and a reading with an unlabelled landing
-    is ordered as the deployed chain orders it (step6_title.on_picked_landing_first)."""
+    is ordered with the selection's landings first (title_writer.on_layer_first)."""
     value = landing.get("layer")
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
 
@@ -155,7 +151,8 @@ def _landing_ok(value: Any) -> bool:
 
 def reading_problem(value: Any) -> str:
     """Why a reading is not usable, or "": an object whose main_line is a non-empty string, whose landings are one or
-    more objects with a quote (non-empty), who, cues (integers) and why, and whose host_role is one of ROLES.  More than
+    more objects with a quote (non-empty), who, cues (integers) and why, a host_role in ROLES, and the lists of
+    referents and side topics the writer consumes.  More than
     LANDINGS_MAX landings is not a shape error: they come in priority order and `_capped` keeps the first ones."""
     if not isinstance(value, dict):
         return "not an object"
@@ -170,6 +167,13 @@ def reading_problem(value: Any) -> str:
         return f"pairing must be one of {'/'.join(PAIRINGS)}"
     if not (_cues_ok(value.get("topic_cues")) and _cues_ok(value.get("answer_cues"))):
         return "topic_cues and answer_cues must each be one or more subtitle numbers (integers)"
+    who = value.get("who_is_who")
+    if (not isinstance(who, list) or not all(isinstance(x, dict) and isinstance(x.get("term"), str)
+                                             and isinstance(x.get("means"), str) for x in who)):
+        return "who_is_who must be a list of objects with term and means"
+    side = value.get("side_topics")
+    if not isinstance(side, list) or not all(isinstance(x, str) for x in side):
+        return "side_topics must be a list of strings"
     if "unexplained" in value:
         unexp = value.get("unexplained")
         if (not isinstance(unexp, list) or not all(
@@ -212,8 +216,10 @@ def owner_landing(draw: str) -> list[Landing]:
 
 def selection_block(notes: SelectionNotes) -> str:
     """What the selection wrote of the clip, as the reading, merge and title prompts carry it.  It says which moments
-    were chosen; every fact of a title is still the subtitles'."""
-    if not (notes["hook"].strip() or notes["reason"].strip() or notes["peaks"]):
+    were chosen (and any Title-First pre-pitched hook); every fact of a title is still the subtitles'."""
+    pitch = notes.get("title_pitch")
+    has_pitch = isinstance(pitch, Mapping) and bool(str(pitch.get("title_body") or "").strip())
+    if not (notes["hook"].strip() or notes["reason"].strip() or notes["peaks"] or has_pitch):
         return "选片时写下的“为什么选这段”：" + NO_HOOK
     lines = ["选片时写下的“为什么选这段”（只用来确定选的是哪几下；人名和原话是转写稿的写法，会有错字和夸张，事实以字幕为准）：",
              f"- 一句话：{notes['hook'].strip() or NO_HOOK}"]
@@ -225,35 +231,26 @@ def selection_block(notes: SelectionNotes) -> str:
                   for n, p in enumerate(notes["peaks"], 1)]
     else:
         lines.append("- 选片没有单独列出“最该被看到的那几下”：上面两段里点到的每一拍（写着“必须保留”“落点”的）都算选片点出的。")
+    if has_pitch and isinstance(pitch, Mapping):
+        raw_cov = pitch.get("cover_lines")
+        cov = (
+            " / ".join(str(x).strip() for x in raw_cov if str(x).strip())
+            if isinstance(raw_cov, Sequence) and not isinstance(raw_cov, (str, bytes))
+            else ""
+        )
+        p_why = str(pitch.get("why") or "").strip()
+        lines.append(
+            "- 选片阶段预起题封方向（初版底稿上立住的点击钩子参考，可在此基础上按成品字幕精炼或写出更强并列候选；专名、引语与事实一律以成品字幕为准）："
+            f"标题「{str(pitch['title_body']).strip()}」"
+            + (f" ‖ 封面字「{cov}」" if cov else "")
+            + (f"（钩子：{p_why}）" if p_why else "")
+        )
     return "\n".join(lines)
 
 
 def _hooks_block() -> str:
     rules = title_authority.hook_rules()
     return ("编辑方法里讲“落点怎么找”的一节（原文；讲文件、截帧和封面的部分这里用不到）：\n" + rules) if rules else ""
-
-
-def merge_problem(value: Any) -> str:
-    """Why the merge is not usable, or "": a reading (main line, landings, host role), plus who_is_who (objects with
-    term and means) and side_topics (strings) the title prompt is written from.  `unexplained` may be missing; when present it is a list of objects
-    with a term (non-empty string), cues (integers) and why (string)."""
-    problem = reading_problem(value)
-    if problem:
-        return problem
-    who = value.get("who_is_who")
-    if (not isinstance(who, list) or not all(isinstance(x, dict) and isinstance(x.get("term"), str)
-                                             and isinstance(x.get("means"), str) for x in who)):
-        return "who_is_who must be a list of objects with term and means"
-    side = value.get("side_topics")
-    if not isinstance(side, list) or not all(isinstance(x, str) for x in side):
-        return "side_topics must be a list of strings"
-    unexplained = value.get("unexplained", [])
-    if (not isinstance(unexplained, list) or not all(
-            isinstance(x, dict) and _filled(x, "term") and isinstance(x.get("why"), str)
-            and isinstance(x.get("cues"), list)
-            and all(isinstance(c, int) and not isinstance(c, bool) for c in x["cues"]) for x in unexplained)):
-        return "unexplained must be a list of objects with term, cues (integers) and why"
-    return ""
 
 
 def _contract(problem: Callable[[Any], str]) -> Callable[[Any], str]:
@@ -305,76 +302,35 @@ def _read_inputs(ctx: Ctx, cpa_calls: list[CpaEvent]) -> _ReadInputs | StepOutco
     return _ReadInputs(persona, tiers, notes, selection, hooks)
 
 
-def understand(ctx: Ctx, lines: str, cpa_calls: list[CpaEvent], *, graph: GraphContext) -> Understanding | StepOutcome:
-    """Two readings of the clip and their merge.  `lines` is the numbered subtitles with speakers the title prompt
-    carries; `graph` what the knowledge graph says of the words they use (`reading_background`).  Returns the result, or the failed outcome (CPA_CALL_FAILED, CPA_RESPONSE_UNPARSEABLE,
-    TITLE_AUTHORITY_MISSING when persona.md cannot be read)."""
-    got = _read_inputs(ctx, cpa_calls)
-    if isinstance(got, StepOutcome):
-        return got
-    persona, tiers, notes, selection, hooks = got
-    background = reading_background(ctx, graph)
-    read_prompt = _render("title_understand.md", persona=persona, tiers=tiers, selection=selection, hooks=hooks,
-                          landings_max=str(LANDINGS_MAX), layer_rule="", layer_field="", background=background,
-                          context=lines)
-    records = parallel.run(
-        READ_RUNS, lambda run: _ask_cpa(ctx, f"title-read-{run}", read_prompt, run=run, purpose=READ_PURPOSE,
-                                        accepts=_contract(reading_problem), json_object=True),
-        provider="cpa")
-    readings: list[ReadingBrief] = []
-    for record in records:
-        reading = _answer(record, cpa_calls)
-        if isinstance(reading, StepOutcome):
-            return reading
-        readings.append(cast(ReadingBrief, reading))
-        _capped(readings[-1])
-    merge_prompt = _render("title_understand_merge.md", persona=persona, tiers=tiers, selection=selection, hooks=hooks,
-                           landings_max=str(LANDINGS_MAX),
-                           reading_a=json.dumps(readings[0], ensure_ascii=False, indent=1),
-                           reading_b=json.dumps(readings[1], ensure_ascii=False, indent=1),
-                           background=background, context=lines)
-    merged = _answer(_ask_cpa(ctx, "title-merge", merge_prompt, purpose=MERGE_PURPOSE,
-                              accepts=_contract(merge_problem), json_object=True), cpa_calls)
-    if isinstance(merged, StepOutcome):
-        return merged
-    done = cast(Merged, merged)
-    if dropped := _capped(done):
-        done["conflicts"] = [*(done.get("conflicts") or []), *dropped]
-    done["punchline"] = landings_line(done["landings"])
-    return {"readings": [{"main_line": r["main_line"], "landings": r["landings"],
-                          "punchline": landings_line(r["landings"]), "host_role": r["host_role"],
-                          "pairing": r["pairing"], "topic_cues": r["topic_cues"], "answer_cues": r["answer_cues"]}
-                         for r in readings],
-            "merged": done, "hook": notes["hook"], "selection": notes}
-
-
-def background_block(graph_block: str, chat_block: str, peers: Sequence[str]) -> str:
+def background_block(graph_block: str, chat_block: str, peers: Sequence[str], prosody_block: str = "") -> str:
     """What a reading is given before the subtitles: the knowledge graph's background of the words the subtitles and the chat
     use (the graph's own block, "" when it has none), what the chat said while the clip ran (`chat_window.reading_block`, ""
-    when there was none) and the titles the other clippers of this stream gave their clips (at most PEER_TITLES_MAX); ""
+    when there was none), optional de-bumpered prosody cues (`title_prosody.reading_block`, "" when unavailable) and the
+    titles the other clippers of this stream gave their clips (at most PEER_TITLES_MAX); ""
     when there is none of them, else ends with the blank line that separates it from the subtitles."""
-    parts = [f"{GRAPH_INTRO}\n{graph_block}" if graph_block else "", chat_block,
+    parts = [f"{GRAPH_INTRO}\n{graph_block}" if graph_block else "", chat_block, prosody_block,
              f"{PEERS_INTRO}\n" + "\n".join(f"- {t}" for t in peers[:PEER_TITLES_MAX]) if peers else ""]
     block = "\n\n".join(filter(None, parts))
     return block + "\n\n" if block else ""
 
 
 def reading_background(ctx: Ctx, graph: GraphContext, peers: Sequence[str] = ()) -> str:
-    """The one background every reading prompt of the title chain carries, long chain and lean chain alike (what each of
-    the three parts is: `background_block`, plus mechanically verified read-aloud SC/danmaku cue attributions)."""
+    """The one background the reading prompt of the title chain carries (`background_block`, mechanically verified
+    read-aloud SC/danmaku cue attributions, and de-bumpered prosody cues when clip audio is present)."""
     from . import subtitle_track
     cues = subtitle_track.read_track(ctx.clip_dir) if (ctx.clip_dir / 'subs/final.srt').is_file() else []
     chat_part = '\n\n'.join(filter(None, [chat_window.reading_block(ctx.clip_dir),
                                            chat_window.read_aloud_block(ctx.clip_dir, cues)]))
-    return background_block(graph.block(), chat_part, peers)
+    prosody_part = title_prosody.reading_block(title_prosody.for_clip(ctx, cues))
+    return background_block(graph.block(), chat_part, peers, prosody_part)
 
 
-def understand_lean(ctx: Ctx, lines: str, cpa_calls: list[CpaEvent], *, graph: GraphContext,
+def understand(ctx: Ctx, lines: str, cpa_calls: list[CpaEvent], *, graph: GraphContext,
                     peers: Sequence[str]) -> Understanding | StepOutcome:
-    """One reading of the clip (title-read-1, the merge's tier; no second reader, no merge) with the background given
-    first (`background_block`) and each landing asked for its layer (prompts/title_read_layer.md).  The result has the
-    shape `understand` gives (the one reading is both `merged` and the only `readings` entry; nothing is in conflict or
-    unexplained), so every consumer of it works unchanged.  Failures as `understand`."""
+    """One reading of the clip (title-read-1, purpose title-merge) with the background given first (`background_block`)
+    and each landing asked for its layer (prompts/title_read_layer.md).  The one reading is both `merged` and the only
+    `readings` entry (nothing is in conflict or unexplained).  Returns the result, or the failed outcome (CPA_CALL_FAILED,
+    CPA_RESPONSE_UNPARSEABLE, TITLE_AUTHORITY_MISSING when persona.md cannot be read)."""
     got = _read_inputs(ctx, cpa_calls)
     if isinstance(got, StepOutcome):
         return got
@@ -405,22 +361,19 @@ def host_lines(speakers: Sequence[str | None]) -> tuple[int, int]:
 
 
 def not_about_host(found: Understanding, speakers: Sequence[str | None]) -> tuple[str, str] | None:
-    """(stop reason, note) when the clip is not about the host, else None: the merge settled on BYSTANDER (the main
-    line is between others, the host only chimes in) and at least one reading said so too; a merge that overrules two
-    readings agreeing she is in the main line does not stop the clip.  `speakers` is each subtitle line's speaker label:
+    """(stop reason, note) when the clip is not about the host, else None: the reading settled on BYSTANDER (the main
+    line is between others, the host only chimes in).  `speakers` is each subtitle line's speaker label:
     her share goes into the note, and with no line labelled hers the reason is NO_HOST_LINES.  The note is also the
     stop's PROCESS line."""
     merged = found["merged"]
-    roles = [r["host_role"] for r in found["readings"]]
-    if merged["host_role"] != BYSTANDER or BYSTANDER not in roles:
+    if merged["host_role"] != BYSTANDER:
         return None
     mine, total = host_lines(speakers)
     why = str(merged.get("host_role_why") or "").strip().rstrip("。；")
     if mine == 0:
         return NO_HOST_LINES, (f"第 4 步没有把任何一句标成{channel.HOST}（0/{total} 句），读片按标签判她「{BYSTANDER}」；"
                                f"在她自己的直播里一句都不是她，先查第 4 步的说话人，不按内容下结论。第 6 步不写标题，这条不发")
-    return NOT_ABOUT_HOST, (f"本片主线不围绕{channel.HOST}：她在主线里是「{BYSTANDER}」（两份阅读：{'、'.join(roles)}；"
-                            f"合并：{BYSTANDER}；她的句子 {mine}/{total}）" + (f"——{why}" if why else "")
+    return NOT_ABOUT_HOST, (f"本片主线不围绕{channel.HOST}：她在主线里是「{BYSTANDER}」（她的句子 {mine}/{total}）" + (f"——{why}" if why else "")
                             + f"；本片主线：{merged['main_line'].strip().rstrip('。')}。第 6 步不写标题，这条不发")
 
 
@@ -429,9 +382,9 @@ def _joined(items: Sequence[str]) -> str:
 
 
 def pairing_prompt_line(merged: Mapping[str, Any] | None) -> str:
-    """The one line every prompt that writes or lays out the pair carries (title_pairing.md, then the pair rules,
-    title_pair_rules.md): the pairing the reading chose and the subtitle lines of its two halves.  A reading that chose none (`merged` None, or no pairing in it: an older state, an imported
-    title) shows `title_authority.UNMARKED_PAIRING`, as the writing judge's template does, and names no halves."""
+    """The line the prompts that lay out or review the pair carry (title_pairing.md, then the pair rules): the pairing the reading chose and the subtitle lines of its two halves.  A reading that chose none (`merged` None, or no pairing in it: an older state, an imported
+    title) shows `title_authority.UNMARKED_PAIRING` and names no halves.  The writer and the pair judge are not given it
+    : each pair states its own division (`pairing`), and the pair judge reads the words alone."""
     pairing = str((merged or {}).get("pairing") or "").strip()
     cues = {key: "、".join(map(str, (merged or {}).get(key) or [])) for key in ("topic_cues", "answer_cues")}
     halves = (f"；情境/实例锚点在字幕第 {cues['topic_cues']} 句，反差/笑点落点在第 {cues['answer_cues']} 句"
@@ -449,22 +402,42 @@ def _clip_merged(ctx: Ctx) -> Mapping[str, Any] | None:
     return (cands.get("understanding") or {}).get("merged") if isinstance(cands, dict) else None
 
 
-def clip_pairing(ctx: Ctx) -> str:
-    """The pairing the title chain recorded for this clip (title/candidates.json `understanding.merged`); "" when it has none."""
-    return str((_clip_merged(ctx) or {}).get("pairing") or "").strip()
-
-
 def clip_pairing_line(ctx: Ctx) -> str:
     """`pairing_prompt_line` of what the title chain recorded for this clip."""
     return pairing_prompt_line(_clip_merged(ctx))
 
 
+def played_terms(landings: Sequence[Landing], track: Sequence[TrackCue], context: GraphContext) -> set[str]:
+    """Match the same graph spelling in the interpretation, its quote and a cited cue, even for multi-cue readings."""
+    played = set()
+    for landing in landings:
+        phrase = landing.get("meme")
+        if not isinstance(phrase, str) or not phrase.strip():
+            continue
+        cited = [track[i - 1]["text"] for i in landing["cues"] if 1 <= i <= len(track)]
+        for term in context.mentioned:
+            if term.kind == "term" and term.status == "accepted":
+                if any(graph_context.spelling_in(term, phrase, landing["quote"], line) for line in cited):
+                    played.add(term.id)
+    return played
+
+
+def writer_background(ctx: Ctx, found: Understanding, canonical_names: str, track: list[TrackCue],
+                      graph: GraphContext) -> str:
+    """Combine the reading, verified read-alouds, prosody cues and graph context only at the writer boundary."""
+    played = played_terms(found["merged"]["landings"], track, graph)
+    prosody = title_prosody.writer_block(title_prosody.for_clip(ctx, track))
+    blocks = (mainline_block(found, canonical_names), chat_window.read_aloud_block(ctx.clip_dir, track),
+              prosody, graph.block(), graph_context.writer_term_links(graph, played, graph_context.clip_day(ctx)))
+    return "\n\n".join(filter(None, blocks))
+
+
 def mainline_block(found: Understanding, canonical_names: str) -> str:
-    """title_mainline.md filled: the block that ends the method text of every title round."""
+    """title_mainline.md filled: the reading's main line and landings, as the writer's prompt carries them."""
     merged = found["merged"]
     return _render("title_mainline.md", main_line=merged["main_line"],
                    landings="\n".join(f"  {n}. {landing_text(x)}" for n, x in enumerate(merged["landings"], 1)),
-                   selection=selection_block(found["selection"]), pairing_line=pairing_prompt_line(merged),
+                   selection=selection_block(found["selection"]),
                    who_is_who=_joined([f"{x['term']}＝{x['means']}" for x in merged["who_is_who"]]),
                    side_topics=_joined(merged["side_topics"]),
                    canonical_names=canonical_names).rstrip("\n")
@@ -484,4 +457,4 @@ def process_line(found: Understanding) -> str:
     merged = found["merged"]
     hook = _verdict(merged.get("hook_holds"), "成立", "不成立") if found["hook"].strip() else "无"
     return (f"本片主线：{merged['main_line'].strip()}"
-            f"（两份阅读{_verdict(merged.get('agree'), '一致', '不一致')}；选片理由{hook}）；{pairing_line(merged)}")
+            f"（选片理由{hook}）；{pairing_line(merged)}")

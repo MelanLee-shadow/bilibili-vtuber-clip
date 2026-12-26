@@ -7,6 +7,7 @@ The provider's own receipt says how much audio it took in (provider_failure_clas
 the production call path (listen_windows._cpa_generate -> cpa_gemini_client) with only the HTTP boundary faked: the
 answer without its audio is a STALL (asked once more, then 待听 on the same model), its receipt and ledger row say
 AUDIO_NOT_CONSUMED, a one-attempt draft may be asked again, and an OK record whose kept receipt says so is not reused."""
+import base64
 import hashlib
 import io
 import json
@@ -66,6 +67,19 @@ def ask(tmp_path, win, **how):
     state = {'exhausted': {}, 'lock': threading.Lock()}
     status = lw.one((dict(win), LEVEL), outdir=tmp_path, prompt_tpl=PROMPT, state=state, **how)[1]
     return status, json.loads((tmp_path / f"{win['win']}.38m.json").read_text())
+
+
+def test_the_audio_reaches_the_model_client_as_the_window_s_own_bytes_whatever_type_the_window_holds_it_in(tmp_path, gateway):
+    """The window's `mp3` is a str (it is read back from JSON); listen_windows hands the model clients a Path (`Path(mp3)` in
+    _cpa_generate) and the real cpa_gemini_client reads it.  Only the HTTP boundary is faked."""
+    usage, _ledger, seen = gateway
+    usage['now'] = HEARD_USAGE
+    win = window(tmp_path)
+    assert isinstance(win['mp3'], str)
+    status, record = ask(tmp_path, win, max_attempts=1)
+    assert status == 'OK' and record['lines'] and len(seen) == 1
+    parts = json.loads(seen[0].data)['contents'][0]['parts']
+    assert [p['inline_data']['data'] for p in parts if 'inline_data' in p] == [base64.b64encode(b'\xff\xf3fake-mp3-frames').decode()]
 
 
 def test_an_answer_without_its_audio_is_a_stall_not_heard(tmp_path, monkeypatch, gateway):

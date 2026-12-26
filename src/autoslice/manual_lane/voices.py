@@ -55,7 +55,9 @@ def others_heard(ctx: Ctx) -> Heard:
     elif not all(layout().speaker_v8.values()):
         heard = {"others": None, "basis": "没有配置声纹工作区，不判断片里有没有他人的声音", "share": None, "longest_run": None}
     else:
-        chunks, error = voice_chunks(ctx, parse_srt(_local(ctx, "asr/bcut.srt").read_text(encoding="utf-8")))
+        from .lane_rules import primary_asr_srt_path
+
+        chunks, error = voice_chunks(ctx, parse_srt(primary_asr_srt_path(ctx.clip_dir).read_text(encoding="utf-8")))
         if error or not chunks:
             heard = {"others": None, "basis": f"声纹分段没有结果（{error or '没有可判的分段'}），不判断片里有没有他人的声音",
                      "share": None, "longest_run": None}

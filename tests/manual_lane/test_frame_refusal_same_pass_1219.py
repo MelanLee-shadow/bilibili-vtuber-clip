@@ -257,3 +257,140 @@ def test_the_swap_does_not_stop_next_to_a_frame_it_left(near, expected):
 
     checked = [{"t": t, "verdict": "CLEAN"} for t in (12.0, 13.5, 20.0, 28.0)]
     assert cover_redo.alternate_frame([12.0, 13.5, 20.0, 28.0], [12.0], checked, near=near) == expected
+
+
+def test_three_line_blocks_overflow_on_full_solo_table_including_columns_skips_paid_tier(tmp_path, monkeypatch):
+    from src.autoslice.manual_lane.step6_cover_types import CoverRenderResult
+
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=FakeCpa([]))
+    (ctx.clip_dir / "subs").mkdir(parents=True, exist_ok=True)
+    (ctx.clip_dir / "subs/final.srt").write_text(srt(3), encoding="utf-8")
+    table = cover_layout_feedback.cover_layout_rotation.load_table(step6_cover.cover_layout_table())
+    facts = {"people": "solo", "lines": [], "column_rows": True, "fans_emote": False, "watching": False,
+             "small_game_host": True, "guest_line": False, "before_cover_text": True}
+    ordered, second, _ = cover_layout_feedback.cover_layout_rotation.order(table, facts, [], [], "a" * 64)
+    templates = ordered + second
+    assert any(t.get("rows") == "column" for t in templates) and any(t["template_id"] == "diagonal" for t in templates)
+    ctx._cover_layout_intent = {"templates": templates, "fresh_count": len(ordered), "tiers": {}, "index": 0, "table": table}
+    monkeypatch.setattr(cover_layout_feedback, "paid_last", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("paid_last must not run")))
+    col_cpa_calls = []
+    monkeypatch.setattr(cover_layout_feedback, "column_rows_for", lambda *a, **kw: col_cpa_calls.append(True) or (None, "COVER_TEXT_SHAPE"))
+
+    def render_for_current(_lines):
+        tpl = cover_layout_feedback.current(ctx._cover_layout_intent)
+        if tpl.get("rows") == "column":
+            return CoverRenderResult(
+                False, reason="COVER_RENDER_FAILED_RC23",
+                note=f"LAYOUT_TEXT_REFUSED: {tpl['template_id']}: 封面字没有拆成竖列的短行",
+                capacity=cover_layout_feedback.capacity(tpl, table),
+            )
+        return CoverRenderResult(
+            False, reason="COVER_RENDER_FAILED_RC23",
+            note="LAYOUT_TEXT_REFUSED: 多位置分块未排下（BLOCKS_NONE_QUALIFIED：没有一种排法能让每块都放到下限字号以上）",
+            capacity=None,
+        )
+
+    res, _ = cover_layout_feedback.settle(
+        ctx, render_for_current([]), ["第一行很长放不下", "第二行也很长放不下", "第三行还是放不下"],
+        render_for_current, [], [], SimpleNamespace(left=lambda: 0), title="标题",
+    )
+    assert res.reason == cover_layout_feedback.WORDS_DO_NOT_FIT
+    assert not col_cpa_calls  # 8+9+8 needs >=5 rows > column_rows_max=4: pruned deterministically without CPA call
+
+
+def test_single_line_and_two_line_nominal_overflows_on_full_solo_table_skip_paid_tier(tmp_path, monkeypatch):
+    from src.autoslice.manual_lane.step6_cover_types import CoverRenderResult
+
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=FakeCpa([]))
+    (ctx.clip_dir / "subs").mkdir(parents=True, exist_ok=True)
+    (ctx.clip_dir / "subs/final.srt").write_text(srt(3), encoding="utf-8")
+    table = cover_layout_feedback.cover_layout_rotation.load_table(step6_cover.cover_layout_table())
+    facts = {"people": "solo", "lines": [], "column_rows": True, "fans_emote": False, "watching": False,
+             "small_game_host": True, "guest_line": False, "before_cover_text": True}
+    ordered, second, _ = cover_layout_feedback.cover_layout_rotation.order(table, facts, [], [], "b" * 64)
+    templates = ordered + second
+    monkeypatch.setattr(cover_layout_feedback, "paid_last", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("paid_last must not run")))
+
+    # Case A: 1-line 17-char nominal overflow across all 7 templates (diagonal says '字数：要 2 行', column needs 5 rows > 4)
+    ctx._cover_layout_intent = {"templates": list(templates), "fresh_count": len(ordered), "tiers": {}, "index": 0, "table": table}
+
+    def render_1line(_lines):
+        tpl = cover_layout_feedback.current(ctx._cover_layout_intent)
+        cap = cover_layout_feedback.capacity(tpl, table)
+        if tpl["template_id"] == "diagonal":
+            return CoverRenderResult(False, reason="COVER_RENDER_FAILED_RC23",
+                                     note="LAYOUT_TEXT_REFUSED: diagonal: 字数：要 2 行，这张 1 行", capacity=cap)
+        if tpl.get("rows") == "column":
+            return CoverRenderResult(False, reason="COVER_RENDER_FAILED_RC23",
+                                     note=f"LAYOUT_TEXT_REFUSED: {tpl['template_id']}: 封面字没有拆成竖列的短行", capacity=cap)
+        return CoverRenderResult(False, reason="COVER_RENDER_FAILED_RC23",
+                                 note=f"LAYOUT_TEXT_REFUSED: {tpl['template_id']}: 字数：笑点行 17 字，超过 9", capacity=cap)
+
+    res1, _ = cover_layout_feedback.settle(
+        ctx, render_1line([]), ["这一行一共十七个字肯定放不下竖列也"],
+        render_1line, [], [], SimpleNamespace(left=lambda: 2),
+        title="标题", frame=SimpleNamespace(can_swap=lambda _b: True, boxes={"face": [[700, 300, 1100, 700]]}),
+    )
+    assert res1.reason == cover_layout_feedback.WORDS_DO_NOT_FIT
+
+    # Case B: 2-line 11-char nominal overflow alongside 1 HEAD_TOP frame refusal -> still skips paid_last!
+    two_tpls = [t for t in templates if t["template_id"] in ("top-two", "side-left")]
+    ctx._cover_layout_intent = {"templates": two_tpls, "fresh_count": 2, "tiers": {}, "index": 0, "table": table}
+    first_frame_refusal = CoverRenderResult(
+        False, reason="COVER_LAYOUT_INAPPLICABLE", note="LAYOUT_INAPPLICABLE: HEAD_TOP_UNMEASURED",
+        capacity=cover_layout_feedback.frame_refusal(),
+    )
+    second_nominal_overflow = CoverRenderResult(
+        False, reason="COVER_RENDER_FAILED_RC23",
+        note="LAYOUT_TEXT_REFUSED: side-left: 字数：笑点行 11 字，超过 9",
+        capacity=cover_layout_feedback.capacity(two_tpls[1], table),
+    )
+    res2, _ = cover_layout_feedback.settle(
+        ctx, first_frame_refusal, ["短句", "这一行超过九个字放不下"],
+        lambda _l: second_nominal_overflow, [], [], SimpleNamespace(left=lambda: 2),
+        title="标题", frame=SimpleNamespace(can_swap=lambda _b: True, boxes={"face": [[700, 300, 1100, 700]]}),
+    )
+    assert res2.reason == cover_layout_feedback.WORDS_DO_NOT_FIT
+    assert not cover_layout_feedback.by_frame(res2)
+
+
+def test_faceless_frame_is_order_independent_even_when_diagonal_precedes_host_presence_check(tmp_path, monkeypatch):
+    from src.autoslice.manual_lane.step6_cover_types import CoverRenderResult
+
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=FakeCpa([]))
+    (ctx.clip_dir / "subs").mkdir(parents=True, exist_ok=True)
+    (ctx.clip_dir / "subs/final.srt").write_text(srt(3), encoding="utf-8")
+    table = cover_layout_feedback.cover_layout_rotation.load_table(step6_cover.cover_layout_table())
+    diag_tpl = next(t for t in table["templates"] if t["template_id"] == "diagonal")
+    line_tpl = next(t for t in table["templates"] if t["template_id"] == "top-two")
+    col_tpl = next(t for t in table["templates"] if t.get("rows") == "column")
+    # diagonal runs FIRST (before boxes has 'face' key and before top-two emits HOST_PRESENCE_UNVERIFIED)
+    ctx._cover_layout_intent = {"templates": [diag_tpl, line_tpl, col_tpl], "fresh_count": 3, "tiers": {}, "index": 0, "table": table}
+    monkeypatch.setattr(cover_layout_feedback, "paid_last", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("paid_last must not run")))
+
+    def render_seq(_lines):
+        tpl = cover_layout_feedback.current(ctx._cover_layout_intent)
+        if tpl["template_id"] == "diagonal":
+            return CoverRenderResult(
+                False, reason="COVER_RENDER_FAILED_RC23",
+                note="LAYOUT_TEXT_REFUSED: diagonal: 字数：笑点行 8 字，超过 7",
+                capacity=cover_layout_feedback.capacity(diag_tpl, table),
+            )
+        if tpl.get("rows") == "column":
+            return CoverRenderResult(
+                False, reason="COVER_RENDER_FAILED_RC23",
+                note=f"LAYOUT_TEXT_REFUSED: {tpl['template_id']}: 封面字没有拆成竖列的短行",
+                capacity=cover_layout_feedback.capacity(col_tpl, table),
+            )
+        return CoverRenderResult(
+            False, reason="COVER_LAYOUT_INAPPLICABLE",
+            note="LAYOUT_INAPPLICABLE: top-two: HOST_PRESENCE_UNVERIFIED",
+            capacity=cover_layout_feedback.frame_refusal(),
+        )
+
+    res, _ = cover_layout_feedback.settle(
+        ctx, render_seq([]), ["第一行正常", "八个字笑点行正常"],
+        render_seq, [], [], SimpleNamespace(left=lambda: 2),
+        title="标题", frame=SimpleNamespace(can_swap=lambda _b: True, boxes=None),
+    )
+    assert cover_layout_feedback.by_frame(res) and res.note.startswith(cover_layout_feedback.FRAME_REFUSED)

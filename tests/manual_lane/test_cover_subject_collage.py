@@ -21,7 +21,7 @@ from test_cover_rotation_peers import TITLE as PEERS_TITLE
 from test_cover_rotation_peers import FRAME_HOST_FACE, LocalRemote, _clip_ctx, _picture, needs_renderer
 from test_published_revision import _step6
 
-from src.autoslice.manual_lane import cover_emote_pick, cover_pick, step6_title
+from src.autoslice.manual_lane import cover_emote_pick, cover_mood, cover_pick, step6_title
 from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane.adapters import RemoteResult
 from src.autoslice.manual_lane.cover_thumb import read_thumb
@@ -257,7 +257,7 @@ def test_the_judge_does_not_hold_an_official_emote_to_the_look_of_the_source_fra
 def _emote_ids():
     from src.autoslice.cover_emote import load_emote_library
 
-    return [e.id for e in load_emote_library().entries if e.use_when.strip() and not e.baked_text]
+    return [e.id for e in load_emote_library().entries if e.use_when.strip()]
 
 
 def _asked(monkeypatch, text, rc=0):
@@ -285,18 +285,32 @@ def test_the_emote_is_the_one_the_text_model_picks_from_the_library_descriptions
     assert calls[0][:2] == ("cover-emote", "cover-emote") and "适合" in calls[0][2] and "她破防了" in calls[0][2]
 
 
-def test_a_sticker_with_a_caption_baked_into_its_art_is_not_offered(tmp_path, monkeypatch):
-    # owner 表情包自带字一律在出图中省略.  The lane pastes the sticker as drawn (BV 1086800_trim's emote cover
-    # showed the sticker's own “抱抱” under the cover's lines), so such a sticker is left out of the choice
+def test_a_sticker_with_a_caption_baked_into_its_art_is_offered_with_that_caption(tmp_path, monkeypatch):
+    # the baked-in 「别走好吗」 is part of the sticker and can complement the cover line; so the model is
+    # shown the caption and decides, instead of the sticker being dropped before it looks
     from src.autoslice.cover_emote import load_emote_library
 
-    baked = [e.id for e in load_emote_library().entries if e.baked_text]
+    baked = {e.id: e.baked_text for e in load_emote_library().entries if e.baked_text}
     assert baked
-    calls = _asked(monkeypatch, json.dumps({"choices": [baked[0], _emote_ids()[0]], "reason": "意思对得上"}, ensure_ascii=False))
+    first = next(iter(baked))
+    calls = _asked(monkeypatch, json.dumps({"choices": [first], "reason": "互补"}, ensure_ascii=False))
     ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=FakeCpa([]))
     emote, pick, _ = cover_emote_pick.pick_emote(ctx, _plan(ctx), ["她破防了", "怎么搞"])
-    assert emote["id"] == _emote_ids()[0] and set(baked) <= set(pick["excluded"])
-    assert not any(f"\n{b} " in "\n" + calls[0][2] for b in baked)             # not even listed to the model
+    assert emote["id"] == first and not set(baked) & set(pick["excluded"])
+    lines = {line.split(" ", 1)[0]: line for line in calls[0][2].splitlines() if line[:2].isdigit()}
+    assert all(lines[i].endswith(f"；自带字：{text}") for i, text in baked.items())
+    assert not any("自带字" in line for i, line in lines.items() if i not in baked)       # no caption, nothing added
+    assert "自带的字" in calls[0][2]                                               # the prompt's rule for weighing them
+
+
+def test_a_baked_caption_sticker_among_the_last_five_is_still_excluded(tmp_path, monkeypatch):
+    from src.autoslice.cover_emote import load_emote_library
+
+    first = next(e.id for e in load_emote_library().entries if e.baked_text)
+    calls = _asked(monkeypatch, json.dumps({"choices": [first], "reason": "x"}))
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=FakeCpa([]))
+    emote, pick, _ = cover_emote_pick.pick_emote(ctx, _plan(ctx, last_five_main_emotes=[first]), ["甲"])
+    assert emote is None and first in pick["excluded"] and not any(line.startswith(f"{first} ") for line in calls[0][2].splitlines())
 
 
 def test_an_excluded_choice_is_skipped_for_the_next_and_none_left_means_no_emote(tmp_path, monkeypatch):
@@ -502,3 +516,156 @@ def test_a_rerun_of_step_6_reuses_the_pictures_already_paid_for_by_the_same_requ
     assert any("render" in r["phases_s"] and "layout" in r["phases_s"] for r in rows.values())
     assert si.step6_title_cover(ctx).ok
     assert paid == first, "the same route, the same input: nothing is drawn (or paid for) again"
+
+
+# ----- a cover that sells a mood (owner) --------------------------------------------------------------------------
+MOOD = "孤单落寞"
+
+
+def _with_mood(monkeypatch, mood):
+    import fakes
+
+    monkeypatch.setattr(fakes, "COVER_BRIEF", json.dumps({"quotes": [], "expression": "surprised", "action": "talking", "scene_needed": False,
+                                                         "scene_reason": "", "setting": "", "on_fans": False, "mood": mood}, ensure_ascii=False))
+
+
+def _chosen_of(tmp_path, monkeypatch, rows, *, mood, extra=None):
+    _asked(monkeypatch, json.dumps({"choices": [_emote_ids()[1]], "reason": "对得上"}, ensure_ascii=False))
+    _with_mood(monkeypatch, mood)
+    face = {"face_measured": [1300, 300, 1600, 650]}
+    ctx, _ = _ctx(tmp_path, rows=rows, extra={"screenshot": face, "emote": face, **(extra or {})})
+    out = si.step6_title_cover(ctx)
+    assert out.ok, (out.reason, out.note)
+    return _choose(ctx)["chosen"], _choose(ctx)
+
+
+def test_a_mood_cover_takes_the_sticker_that_shows_the_mood_when_no_screenshot_does(tmp_path, monkeypatch):
+    rows = [("screenshot", cover_verdict(hook=1)), ("emote", cover_verdict())]
+    assert _chosen_of(tmp_path / "a", monkeypatch, rows, mood=MOOD)[0] == "emote"
+    assert _chosen_of(tmp_path / "b", monkeypatch, rows, mood="")[0] == "screenshot"      # the same data without a mood: as before
+
+
+def test_mood_priority_does_not_mistake_layer_advice_for_a_veto_or_override_face_size(tmp_path, monkeypatch):
+    shows = [("screenshot", cover_verdict(hook=2)), ("emote", cover_verdict())]
+    assert _chosen_of(tmp_path / "a", monkeypatch, shows, mood=MOOD)[0] == "screenshot"
+    dirty = [("screenshot", cover_verdict(hook=1, clean=False)), ("emote", cover_verdict(clean=False))]
+    chosen, choose = _chosen_of(tmp_path / "b", monkeypatch, dirty, mood=MOOD)
+    emote = next(r for r in choose["rows"] if r["id"] == "emote")
+    assert "CPA_VETO:clean_layers" in emote["score"]["advice"] and chosen == "emote"
+    small = {"emote": {"face_measured": [1300, 300, 1400, 400]}}                         # 100 px: under the 25 % line
+    assert _chosen_of(tmp_path / "c", monkeypatch, [("screenshot", cover_verdict(hook=1)), ("emote", cover_verdict())],
+                      mood=MOOD, extra=small)[0] == "screenshot"
+    assert _chosen_of(tmp_path / "d", monkeypatch, [("screenshot", cover_verdict(hook=1)), ("emote", cover_verdict(hook=1))],
+                      mood=MOOD)[0] == "screenshot"                                      # a sticker that does not show it either
+
+
+def test_a_brief_without_a_mood_gets_none_and_never_a_default(tmp_path, monkeypatch):
+    import fakes
+
+    from src.autoslice.manual_lane import step6_cover
+
+    for n, answer in enumerate(({"quotes": []}, {"quotes": [], "mood": ""}, {"quotes": [], "mood": None}, {"quotes": [], "mood": "  "},
+                                {"quotes": [], "mood": f" {MOOD} "})):
+        monkeypatch.setattr(fakes, "COVER_BRIEF", json.dumps(answer))                    # what the cover-brief call answers
+        ctx = make_ctx(tmp_path / str(n), remote=FakeRemote(), cpa=FakeCpa([]))
+        brief = step6_cover._cover_brief(ctx, [], "标题", ["封面字"], ["李豆沙"])
+        assert "_failed" not in brief and brief["mood"] == (MOOD if n == 4 else "")
+
+
+def test_without_a_mood_the_emote_prompt_and_the_judge_question_are_the_bytes_they_were(tmp_path, monkeypatch):
+    import hashlib
+
+    from src.autoslice.manual_lane.step_io import _render
+
+    # the templates with their empty mood slot, rendered as they were without a mood field: sha256 of those renderings
+    emote = _render("cover_emote.md", lines="甲 / 乙", quotes="原话一 / 原话二", expression="happy", action="waving", mood_block="",
+                    entries="01 名：画面；适合：场景\n02 名二：画面二；适合：场景二；自带字：字")
+    judge = _render("cover_judge.md", title="标题", lines="甲 / 乙", participants='["甲", "乙"]', identity="身份", mood_clause="")
+    assert hashlib.sha256(emote.encode()).hexdigest() == "a6f2c4cae5faed3912fd4fd7044ba8d01facb6491445343ad7657013fc327a71"
+    assert hashlib.sha256(judge.encode()).hexdigest() == "cd9c9799c49e91f3d4d9b5ea84b0f0a22fba484ee255412560737d9cab538ecc"
+    # and the code fills the slots with nothing when the brief has no mood, with one line when it has
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=FakeCpa([]))
+    asked = []
+    for mood in (None, "", MOOD):
+        calls = _asked(monkeypatch, json.dumps({"choices": [], "reason": "x"}))
+        plan = _plan(ctx)
+        plan["brief"] = {"quotes": ["原话"], "expression": "e", "action": "a", **({} if mood is None else {"mood": mood})}
+        cover_emote_pick.pick_emote(ctx, plan, ["甲"])
+        asked.append((calls[0][2], cover_mood.mood_clause(plan)))
+    (none, none_clause), (empty, empty_clause), (with_mood, clause) = asked
+    assert none == empty and none_clause == empty_clause == "" and "这条题封要让人感受到的心情" not in none
+    added = next(line for line in with_mood.splitlines() if MOOD in line)
+    assert with_mood.replace("\n" + added, "") == none                                  # the mood adds that one line and nothing else
+    assert MOOD in clause and "hook_fit" in clause and "李豆沙" in clause
+
+
+def test_the_mood_reaches_the_judge_question_of_the_job_only_when_there_is_one(tmp_path, monkeypatch):
+    questions = {}
+    for mood in ("", MOOD):
+        _asked(monkeypatch, json.dumps({"choices": [_emote_ids()[1]], "reason": "对得上"}, ensure_ascii=False))
+        _with_mood(monkeypatch, mood)
+        ctx, remote = _ctx(tmp_path / ("m" if mood else "n"), rows=[("screenshot", cover_verdict()), ("emote", cover_verdict())])
+        assert si.step6_title_cover(ctx).ok
+        assert json.loads(remote.files[f"{RD}/cover/avoid.json"]).get("mood", "") == mood
+        questions[mood] = json.loads(remote.files[f"{RD}/cover/job.json"].decode("utf-8"))["judge_question"]
+    clause = next(line for line in questions[MOOD].splitlines() if "hook_fit：" in line)
+    assert MOOD in clause and MOOD not in questions[""]
+    assert questions[MOOD].replace(clause, next(line for line in questions[""].splitlines() if "hook_fit：" in line)) == questions[""]
+
+
+# ----- the order in pick_free: what a mood moves up, and what it does not -----------------------------------------------------
+def _cand(cid, route, H, *, face=400, clean=True, repeat=None, look=False):
+    return {"id": cid, "route": route, "face_status": "MEASURED", "face_source": "live_frame", "face_px": face, "host_face_px": face,
+            "repeat": repeat, "look_repeat": look, "on_action": False,
+            "score": {"status": "ELIGIBLE", "H": H, "total": 10 + H, "C": 2, "advice": [] if clean else ["CPA_VETO:clean_layers"]}}
+
+
+def _free_order(rows, mood):
+    """The ids pick_free tries, in the order it tries them (every thumbnail fails, so it walks the whole list), and the PROCESS."""
+    import types
+
+    from src.autoslice.manual_lane.step6_cover_round import pick_free
+
+    thumbs = {}
+
+    def thumb(cid, *_):
+        thumbs[cid] = {"status": "FAIL", "face_recognizable": True}
+        return thumbs[cid]
+    cv = types.SimpleNamespace(log=types.SimpleNamespace(rows=[dict(r) for r in rows]), ctx=types.SimpleNamespace(_cover_layout_intent={}),
+                               process=[], thumbs=thumbs, thumb=thumb, spec={}, plan={"brief": {"mood": mood}})
+    assert pick_free(cv, ["甲"], "id") is None
+    return list(thumbs), cv.process
+
+
+def test_a_sticker_that_repeats_the_last_covers_is_not_moved_up_by_the_mood():
+    for repeated in ({"repeat": "做法 emote 最近几张都用了"}, {"look": True}):
+        rows = [_cand("s", "screenshot", 1), _cand("e", "emote", 2, **repeated)]
+        order, process = _free_order(rows, MOOD)
+        assert order == _free_order(rows, "")[0] == ["s", "e"] and not process       # "no same cover twice in a row" stays first
+    assert _free_order([_cand("s", "screenshot", 1), _cand("e", "emote", 2)], MOOD)[0] == ["e", "s"]    # the same sticker, not a repeat
+
+
+def test_a_screenshot_that_could_not_win_by_itself_does_not_count_as_showing_the_mood():
+    from src.autoslice.manual_lane.step6_cover_round import floor_px
+
+    sticker = _cand("e", "emote", 2)
+    assert _free_order([_cand("s", "screenshot", 2, clean=False), sticker], MOOD)[0] == ["e", "s"]            # only screenshot flagged
+    assert _free_order([_cand("s", "screenshot", 2, face=floor_px() - 50), sticker], MOOD)[0] == ["e", "s"]    # face under the line
+    flagged = _cand("e", "emote", 2, clean=False)
+    assert _free_order([_cand("s", "screenshot", 1), flagged], MOOD)[0] == ["s", "e"]
+    assert _free_order([_cand("s", "screenshot", 2, clean=False), flagged], MOOD)[0] == ["s", "e"]
+    assert _free_order([_cand("s", "screenshot", 2), sticker], MOOD)[0] == ["s", "e"]                         # one that could: it stays first
+
+
+def test_two_stickers_that_both_qualify_keep_the_order_they_had_between_them():
+    rows = [_cand("s", "screenshot", 1), _cand("a", "emote", 2, face=300), _cand("b", "emote", 2, face=500)]
+    plain = _free_order(rows, "")[0]
+    order, _ = _free_order(rows, MOOD)
+    assert order[:2] == [i for i in plain if i != "s"] and order[2] == "s" and plain[0] == "s"
+
+
+def test_a_mood_that_moved_a_sticker_up_says_so_in_the_process_and_one_that_changed_nothing_does_not():
+    moved = _free_order([_cand("s", "screenshot", 1), _cand("e", "emote", 2)], MOOD)[1]
+    assert len(moved) == 1 and MOOD in moved[0] and "e" in moved[0]
+    assert _free_order([_cand("s", "screenshot", 2), _cand("e", "emote", 2)], MOOD)[1] == []
+    assert _free_order([_cand("s", "screenshot", 1), _cand("e", "emote", 2)], "")[1] == []

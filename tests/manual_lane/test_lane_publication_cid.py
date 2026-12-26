@@ -32,14 +32,14 @@ def test_the_successor_is_packaged_under_the_originals_publication_name_in_its_o
     assert sp.member_slug("other_clip") == "other-clip"
 
 
-def test_the_successor_gets_the_owners_chosen_title_of_the_original_and_is_kept_out_of_the_taste_texts(tmp_path, monkeypatch):
-    _asset(tmp_path, monkeypatch)
+def test_the_successor_gets_the_owners_chosen_title_of_the_original_and_is_kept_out_of_the_pairs_block(tmp_path, monkeypatch):
+    _asset(tmp_path, monkeypatch, approved_cover_text="原片的封面字", pair_note="原片的说明")
     verdicts = title_verdicts.load_verdicts()
-    assert verdicts.approved("clip_trim") == verdicts.approved("clip") == {"title_body": APPROVED, "evidence": EVIDENCE}
+    assert verdicts.approved("clip_trim") == verdicts.approved("clip") == {"title_body": APPROVED, "evidence": EVIDENCE,
+                                                                        "cover_text": "原片的封面字"}
     assert verdicts.approved("other") is None
     assert title_verdicts.excluded_cids("clip_trim") == frozenset({"clip", "clip_trim"}) == title_verdicts.excluded_cids("clip") | {"clip_trim"}
-    for text in (verdicts.liked_and_disliked("clip_trim"), verdicts.corpus("clip_trim")):
-        assert EVIDENCE not in text
+    assert "原片的封面字" not in verdicts.owner_pairs("clip_trim") and "原片的封面字" in verdicts.owner_pairs("other")
 
 
 def _registry(monkeypatch, *rows):

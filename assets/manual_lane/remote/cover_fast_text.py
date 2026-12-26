@@ -6,7 +6,7 @@ for the same pair again for every layout it tries, so one cover could spend minu
 refused cover).  Two changes, both exact:
 
 - `fast_floodfill` fills the same region by connected runs of equal bytes instead of pixels (4-connected, as PIL's);
-- `fast_renderer` makes `line_layer` remember each painted line (a copy is handed out; the cache is never drawn on).
+- `fast_renderer` retains only the last painted line across calls (a copy is handed out; the cache is never drawn on).
 
 Used only on the media host's copy of the renderer inside cover_candidates.py; the skill's file is not edited.
 """
@@ -68,14 +68,22 @@ def fast_renderer(renderer):
     if getattr(renderer.line_layer, "memoized", False):
         return renderer
     renderer.ImageDraw = _FastDraw()
-    paint, cache = renderer.line_layer, {}
+    paint = renderer.line_layer
+    last = (None, None)
 
     def line_layer(*args):
+        nonlocal last
+        previous, image = last
         key = (args, tuple(renderer.font_chain(args[0])) if args and hasattr(renderer, "font_chain") else (),    # the chain chooses a word's font
                tuple(sorted(getattr(renderer, "COVER", {}).items(), key=str)))      # and the cover's slash and second-font characters how it is drawn
-        if key not in cache:
-            cache[key] = paint(*args)
-        return cache[key].copy()
+        if key != previous:
+            painted = paint(*args)
+            # Never retain an oversized trial outside the renderer's per-render budget.
+            if painted.width * painted.height > 2 * 1024**2:
+                return painted
+            image = painted
+            last = key, painted
+        return image.copy()
     line_layer.memoized = True
     renderer.line_layer = line_layer
     return renderer

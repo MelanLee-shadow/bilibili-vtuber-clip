@@ -1,4 +1,4 @@
-"""Step 6 reads the knowledge graph before it goes to the web (graph_context, circle_context.gather).  The graphs here are
+"""Step 6 reads the knowledge graph (graph_context) and the subtitle lane reads it before it goes to the web.  The graphs here are
 small made-up ones written to a temporary directory (invented names, no real clip's subtitles); no model, no network."""
 
 from __future__ import annotations
@@ -10,11 +10,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fakes import MERGE, FakeCpa, FakeRemote, FakeSearch, make_ctx
+from fakes import FakeCpa, FakeRemote, FakeSearch, make_ctx
 
 from src.autoslice.combined_knowledge_graph import load_layers
 from src.autoslice.knowledge_graph import Edge, Graph, GraphError, Node, Source, dump_graph
-from src.autoslice.manual_lane import circle_context as cc
 from src.autoslice.manual_lane import graph_context as gc
 from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane.layout import layout
@@ -186,43 +185,10 @@ def test_an_unreadable_repository_graph_means_no_graph(tmp_path, monkeypatch):
     assert not context.covers("乙乙") and context.record()["mentioned"] == []
 
 
-# ----- graph first, then the web ---------------------------------------------------------------------------------
-def _gather(ctx, context, *terms, search=None):
-    ctx.adapters.lookup = search or FakeSearch(configured=True)
-    merged = dict(json.loads(MERGE), unexplained=[{"term": t, "cues": [1], "why": "x"} for t in terms])
-    return cc.gather(ctx, merged, "1 句子1\n", [], context)
-
-
-def test_a_reference_the_graph_knows_is_not_searched_and_an_unknown_one_still_is(repo, tmp_path):
-    ctx = _ctx(tmp_path)
-    context = gc.read(ctx, ["乙乙来了，还提到了丁大会"])
-    search = FakeSearch(configured=True)
-    found = _gather(ctx, context, "乙乙", "丁大会", "没人知道的词", search=search)
-    assert [t["term"] for t in found["terms"]] == ["丁大会", "没人知道的词"]
-    assert search.queries == [
-        "丁大会 李豆沙", "丁大会 虚拟主播", *["丁大会 别名 虚拟UP主"] * 2,
-        "没人知道的词 李豆沙", "没人知道的词 虚拟主播", *["没人知道的词 别名 虚拟UP主"] * 2,
-    ]
-    assert found["graph"]["skipped_search"] == ["乙乙"]       # accepted node skips search; candidate node is still searched
-
-
-def test_a_reference_in_the_graph_but_without_background_in_the_prompt_is_still_searched(repo, tmp_path):
-    ctx = _ctx(tmp_path)
-    context = gc.read(ctx, ["今天没有提到任何实体"])
-    search = FakeSearch(configured=True)
-    found = _gather(ctx, context, "乙乙", search=search)
-    assert [t["term"] for t in found["terms"]] == ["乙乙"] and len(search.calls) == 3
-    assert found["graph"]["skipped_search"] == []
-
-
 # ----- the record ------------------------------------------------------------------------------------------------
 def test_the_record_says_what_was_read_shown_and_saved(repo, tmp_path):
     ctx = _ctx(tmp_path)
-    context = gc.read(ctx, ["乙乙来了"])
-    found = _gather(ctx, context, "乙乙")
-    on_disk = json.loads((ctx.clip_dir / "title/context.json").read_text(encoding="utf-8"))
-    assert on_disk["graph"] == found["graph"]
-    record = on_disk["graph"]
+    record = gc.read(ctx, ["乙乙来了"]).record(["乙乙"])     # 乙乙 is a reference the graph covers: nothing searched for it
     assert (record["status"], record["reason"]) == ("combined", "")
     assert record["mentioned"] == [{"id": MEMBER.id, "status": "accepted"}]
     assert {"id": EVENT.id, "status": "candidate"} in record["in_prompt"]
@@ -233,9 +199,9 @@ def test_the_record_says_what_was_read_shown_and_saved(repo, tmp_path):
 
 def test_a_degraded_read_is_recorded_with_its_reason(repo, tmp_path):
     ctx = _ctx(tmp_path, runtime=None)
-    found = _gather(ctx, gc.read(ctx, ["乙乙来了"]))
-    assert found["graph"]["status"] == "repo_only" and "运行时候选图读不到" in found["graph"]["reason"]
-    assert "（运行时候选图读不到" in gc.process_line(found["graph"])
+    record = gc.read(ctx, ["乙乙来了"]).record()
+    assert record["status"] == "repo_only" and "运行时候选图读不到" in record["reason"]
+    assert "（运行时候选图读不到" in gc.process_line(record)
 
 
 # ----- step 6 end to end -----------------------------------------------------------------------------------------
@@ -260,15 +226,13 @@ def _pick(tmp_path, *, runtime=CANDIDATES):
     return ctx, cpa, si.pick_title(ctx)
 
 
-def test_the_graph_background_reaches_the_title_and_ranking_prompts_before_any_web_background(repo, tmp_path):
+def test_the_graph_background_reaches_the_title_prompts_before_any_web_background(repo, tmp_path):
     ctx, cpa, picked = _pick(tmp_path)
     assert not isinstance(picked, StepOutcome), picked
     assert cpa.title_prompts
     for prompt in cpa.title_prompts:
         assert gc.VERIFIED_HEAD in prompt and gc.CLUES_HEAD in prompt and "乙某隶属于甲团" in prompt
         assert prompt.index("## 本片主线") < prompt.index(gc.VERIFIED_HEAD) < prompt.index(gc.CLUES_HEAD)
-    pick = cpa.prompts[cpa.calls.index("title-pick-r0")]
-    assert gc.VERIFIED_HEAD in pick and gc.CLUES_HEAD in pick
     assert any(line.startswith("知识图：仓库图加运行时候选；本片提到 ") for line in picked[2])
 
 
@@ -276,7 +240,7 @@ def test_step_6_completes_without_the_runtime_graph_and_without_any_graph(repo, 
     ctx, cpa, picked = _pick(tmp_path / "a", runtime=None)
     assert not isinstance(picked, StepOutcome), picked
     assert gc.VERIFIED_HEAD in cpa.title_prompts[0] and gc.CLUES_HEAD not in cpa.title_prompts[0]
-    assert json.loads((ctx.clip_dir / "title/context.json").read_text(encoding="utf-8"))["graph"]["status"] == "repo_only"
+    assert any(line.startswith("知识图：") and "（运行时候选图读不到" in line for line in picked[2])
 
     empty = tmp_path / "empty"
     empty.mkdir()
@@ -284,8 +248,6 @@ def test_step_6_completes_without_the_runtime_graph_and_without_any_graph(repo, 
     ctx, cpa, picked = _pick(tmp_path / "b")
     assert not isinstance(picked, StepOutcome), picked
     assert gc.VERIFIED_HEAD not in cpa.title_prompts[0] and gc.CLUES_HEAD not in cpa.title_prompts[0]
-    record = json.loads((ctx.clip_dir / "title/context.json").read_text(encoding="utf-8"))["graph"]
-    assert record["status"] == "none" and "仓库图读不到" in record["reason"]
     assert any(line.startswith("知识图：没有用图") for line in picked[2])
 
 
@@ -621,3 +583,21 @@ def test_the_days_guest_names_stop_when_the_graph_or_the_registry_cannot_be_read
     monkeypatch.setattr(channel_envelope, "load_related_streamers", lambda: (_ for _ in ()).throw(PermissionError("x")))
     with pytest.raises(InputUnreadable, match="联动主播登记"):
         collab_guests.streamers(None)
+
+
+def test_writer_term_link_is_one_confirmed_step_in_the_recorded_direction():
+    from dataclasses import replace
+
+    a, b, c, d = (node(name, "term", summary="圈内用法") for name in ("甲句", "乙句", "丙句", "丁句"))
+    links = [replace(edge(a, "related_to", b), note="可以这样接话"),
+             replace(edge(b, "related_to", c), note="只接乙句"),
+             replace(edge(a, "related_to", d, status="candidate"), note="未经确认"),
+             replace(edge(a, "related_to", MEMBER), note="相关的人")]
+    graph = Graph([a, b, c, d, MEMBER], links)
+    context = gc.background(graph, [a])
+    text = gc.writer_term_links(context, {a.id}, None)
+    assert "可以这样接话" in text
+    assert all(word not in text for word in ("只接乙句", "未经确认", "相关的人"))
+    assert not gc.writer_term_links(context, {b.id}, None)
+    assert not gc.writer_term_links(gc.background(graph, [c]), {c.id}, None)
+    assert not gc.writer_term_links(gc.GraphContext(gc.NONE, "unavailable"), {a.id}, None)

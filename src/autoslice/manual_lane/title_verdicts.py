@@ -2,18 +2,18 @@
 
 assets/lidousha/title_owner_verdicts.v1.json holds, for every clip the owner went through, the clip's main line, each
 candidate title he was shown with the grade he gave it (`grade` 2 很不错 / 1 还可以 / 0 一般 / -1 差 / -2 尤其差, null when
-he did not mention it) and his own words.  He adds each new batch to the same file, so the next clip is written and
-ranked against more of his taste.  Two pieces of text are rendered from it, both always without the current clip
-(`exclude_cid`, and its source clip when the current one is a trimmed successor `<cid>_trim`; the successor is the same
-manuscript, so it also takes the verdict the owner gave the source clip):
-
-- `liked_and_disliked`: what he accepted, and what he rejected with his words, for the title prompt;
-- `corpus`: clip by clip, for the ranking prompt (title_pick).
+he did not mention it) and his own words. The owner’s examples for the writer exclude the current clip and its
+lineage, including earlier versions of a trimmed manuscript.
 
 On the current manuscript itself, what he graded bad is read by why he refused it (`refused`, U608 行政 on
 676950, whose four titles he called 「写得都不太好」 while praising the topic): a moment he refused as such (「这句话根本
 不是笑点」) is not written on again, by the title or the cover text alike (`refused_lines`); a title he faulted for its
-writing leaves the moment open and goes to the writer and the title polish as what to write better (`writing_feedback`).
+writing leaves the moment open.
+
+A clip whose title he wrote himself (`approved_title_body`) may also carry the cover text he wrote for it
+(`approved_cover_text`, one whole sentence; how it breaks into lines is the cover image's) and a note on how the two go
+together (`pair_note`).  Step 6 takes his words as they are (`approved`); the pairs he wrote whole are shown to the writer
+of every other clip (`owner_pairs`, the current clip's own pair left out).
 
 A missing or malformed file stops the step (AuthorityError): a title is not written without the taste it was to follow.
 The file carries his private words and is not part of the public export.
@@ -65,6 +65,8 @@ class VerdictClip(TypedDict):
     candidates: list[VerdictCandidate]
     approved_title_body: NotRequired[str]
     approved_evidence: NotRequired[str]
+    approved_cover_text: NotRequired[str]    # the cover text he wrote for his title (one whole sentence)
+    pair_note: NotRequired[str]              # how his title and cover text go together, for the writer of other clips
     retitle_evidence: NotRequired[str]       # he asked for a new title without writing one (his words)
 
 
@@ -125,6 +127,7 @@ def refused_lines(cid: str, texts: Sequence[str], subtitles: str, names: Sequenc
 class ApprovedTitle(TypedDict):
     title_body: str
     evidence: str
+    cover_text: NotRequired[str]     # the cover text he wrote with it, when he did
 
 
 class Retitle(TypedDict):
@@ -194,6 +197,13 @@ def _clip(raw: object, index: int) -> VerdictClip:
             raise AuthorityError(f"title_owner_verdicts.v1.json: {where} needs both a non-empty approved_title_body "
                                  f"and the approved_evidence (his words)")
         clip["approved_title_body"], clip["approved_evidence"] = body, evidence
+    if "approved_cover_text" in raw or "pair_note" in raw:
+        if "approved_title_body" not in clip:
+            raise AuthorityError(f"title_owner_verdicts.v1.json: {where} has a cover text or pair note but no approved_title_body")
+        cover, note = _text(raw, "approved_cover_text", where), _text(raw, "pair_note", where)
+        if not cover.strip() or not note.strip():
+            raise AuthorityError(f"title_owner_verdicts.v1.json: {where} needs both a non-empty approved_cover_text and pair_note")
+        clip["approved_cover_text"], clip["pair_note"] = cover, note
     if "retitle_evidence" in raw:
         clip["retitle_evidence"] = _text(raw, "retitle_evidence", where)
         if not clip["retitle_evidence"].strip():
@@ -221,8 +231,18 @@ class OwnerVerdicts:
         with his words; None when he has not."""
         for clip in self.clips:
             if clip["cid"] == publication_cid(cid) and "approved_title_body" in clip:
-                return {"title_body": clip["approved_title_body"].strip(), "evidence": clip["approved_evidence"]}
+                found: ApprovedTitle = {"title_body": clip["approved_title_body"].strip(), "evidence": clip["approved_evidence"]}
+                if "approved_cover_text" in clip:
+                    found["cover_text"] = clip["approved_cover_text"].strip()
+                return found
         return None
+
+    def owner_pairs(self, exclude_cid: str) -> str:
+        """The title-and-cover pairs he wrote himself, with his note on each, for the writer's prompt
+        (prompts/title_owner_pairs.md); the current clip's own pair (and its lineage's) left out.  "" when there are none."""
+        rows = [f"- 标题：{c['approved_title_body'].strip()}｜封面字：{c['approved_cover_text'].strip()}｜{c['pair_note'].strip()}"
+                for c in self.others(exclude_cid) if "approved_cover_text" in c]
+        return _render("title_owner_pairs.md", pairs="\n".join(rows)).strip() if rows else ""
 
     def retitle(self, cid: str) -> Retitle | None:
         """His words asking for a new title on this manuscript, with what he says the clip is about (main_line,
@@ -258,16 +278,6 @@ class OwnerVerdicts:
         kept += [clip["approved_title_body"]] if "approved_title_body" in clip else []
         return [c for c in clip["candidates"] if c.get("refused") == REFUSED_MOMENT], kept
 
-    def writing_feedback(self, cid: str) -> str:
-        """The titles of this manuscript he graded bad for how they are written, with his words: what the writer and
-        the polish are to write better on the same moments (prompts/title_owner_writing.md); "" when there are none."""
-        clip = self._manuscript(cid)
-        bodies = [c["title_body"].strip() for c in clip["candidates"] if c.get("refused") == REFUSED_WRITING] if clip else []
-        if clip is None or not bodies:
-            return ""
-        return _render("title_owner_writing.md", titles="\n".join(f"- {b}" for b in bodies),
-                       words=clip["owner_comment"]).strip()
-
     def rejected_body(self, cid: str, keys: Callable[[str], set[str]], title: str) -> str | None:
         """The title body he graded bad (either reason) for this clip or any clip in its lineage that `title` is, by the
         caller's spelling `keys`; None otherwise.  The very wording he refused is not offered to him again."""
@@ -295,42 +305,6 @@ class OwnerVerdicts:
         cues = [text_overlap.key(t) for t in cue_texts]
         return [t for k in self._graded(cid)[1] if (t := self._landing(k, cues, names, (), beat=False))]
 
-    def liked_and_disliked(self, exclude_cid: str) -> str:
-        """Two lists: the candidates he accepted, and the ones he rejected with his words about the clip."""
-        good: list[str] = []
-        bad: list[str] = []
-        for clip in self.others(exclude_cid):
-            graded = [(c["title_body"].strip(), c["grade"]) for c in clip["candidates"]]
-            good += [f"- {body}" for body, grade in graded if grade is not None and grade >= LIKED_MIN]
-            rejected = [body for body, grade in graded if grade is not None and grade <= DISLIKED_MAX]
-            if rejected:
-                bad.append(f"- {'／'.join(rejected)}　他的原话：{clip['owner_comment']}")
-        return ("他认可的（很不错／还可以）：\n" + "\n".join(good) + "\n\n他判差的（差／尤其差），以及他说的毛病：\n"
-                + "\n".join(bad))
-
-    def corpus(self, exclude_cid: str) -> str:
-        """Clip by clip: what the clip is about, each candidate with his label, then his words."""
-        blocks = []
-        for clip in self.others(exclude_cid):
-            lines = [f"### 片 {clip['no']}", f"这段讲的是：{clip['main_line']}"]
-            lines += [f"- {c['title_body'].strip()} → {c['label']}" for c in clip["candidates"]]
-            lines.append(f"他的原话：{clip['owner_comment']}")
-            blocks.append("\n".join(lines))
-        return "\n\n".join(blocks)
-
-    def title_block(self, exclude_cid: str) -> str:
-        """The section the title prompt carries after the main-line block (prompts/title_owner_verdicts.md), and when the
-        owner has picked this clip's title body, the sentence that says so (prompts/title_approved.md).  The taste texts
-        above never hold the clip itself; what he said about the writing of this clip's own titles follows them
-        (`writing_feedback`)."""
-        block = _render("title_owner_verdicts.md", owner_verdicts=self.liked_and_disliked(exclude_cid)).strip()
-        if writing := self.writing_feedback(exclude_cid):
-            block += "\n\n" + writing
-        approved = self.approved(exclude_cid)
-        if approved is None:
-            return block
-        return block + "\n\n" + _render("title_approved.md", approved_title_body=approved["title_body"]).strip()
-
 
 def required(load: Callable[[], OwnerVerdicts] | None = None) -> OwnerVerdicts:
     """load_verdicts (or `load`) for a check that rests on them (the owner's pick, a moment he refused, his reading): an
@@ -355,11 +329,3 @@ def load_verdicts() -> OwnerVerdicts:
     if not isinstance(clips, list):
         raise AuthorityError("title_owner_verdicts.v1.json: clips is not a list")
     return OwnerVerdicts(tuple(_clip(c, i) for i, c in enumerate(clips)), source)
-
-
-def liked_and_disliked(exclude_cid: str) -> str:
-    return load_verdicts().liked_and_disliked(exclude_cid)
-
-
-def corpus(exclude_cid: str) -> str:
-    return load_verdicts().corpus(exclude_cid)

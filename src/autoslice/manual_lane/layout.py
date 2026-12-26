@@ -96,6 +96,7 @@ class Layout:
     #                                    optional: unset = the archive root of the recorder topology (ops/recording)
     production_work_root: str = ""     # the profile's own work_root, whatever this run's work_root is: where a recorded
     #                                    clip directory of a production task lies (rebase_to_work_root)
+    xasr_model_dir: str = ""           # optional local X-ASR-zh-en INT8 model directory on the media host
 
     @property
     def cover_skill_name(self) -> str:
@@ -279,6 +280,7 @@ def load_layout(environ: Mapping[str, str] | None = None, *, path: Path | None =
                   recordings_direct_host=str(env.get(ENV_PREFIX + "RECORDINGS_DIRECT_HOST")
                                              or doc.get("recordings_direct_host") or ""),
                   archive_root=str(env.get(ENV_PREFIX + "ARCHIVE_ROOT") or doc.get("archive_root") or ""),
+                  xasr_model_dir=str(env.get(ENV_PREFIX + "XASR_MODEL_DIR") or doc.get("xasr_model_dir") or ""),
                   room_id=str(env.get(ENV_PREFIX + "ROOM_ID") or _room_id(env)),
                   speaker_v8={k: str(env.get(f"{ENV_PREFIX}SPEAKER_V8_{k.upper()}")
                                      or cast("Mapping[str, JsonValue]", doc.get("speaker_v8") or {}).get(k) or "")
@@ -378,3 +380,9 @@ def unbind_task_work_root() -> None:
 def bound_task_dir() -> str | None:
     """The task directory of this process's command (where a record's source is named); None before a command is bound."""
     return _task_dir
+
+
+def production_task_dir() -> str:
+    """Production's task directory on the media host (`<profile work_root>/lane/task`): where the lane service keeps its clip states
+    and records, and what the slice monitor reads; a sandbox's task directory is another one, whatever AUTOSLICE_BASE is."""
+    return f"{layout().production_work_root}/{LANE_DIR}/{PRODUCTION_TASK}"

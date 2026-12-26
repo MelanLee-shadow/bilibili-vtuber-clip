@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from fakes import ACCEPTED_JUDGE, quality_fail
+from fakes import ACCEPTED_JUDGE, judge_fail
 from test_fmr_calls import Recorder, _patch, _prepared
 
 from src.autoslice.manual_lane import package_guards, title_acceptance, title_authority, title_history
@@ -182,10 +182,13 @@ def test_a_stretch_the_origin_decided_to_leave_without_a_line_goes_with_the_trim
 
 
 def test_a_trim_whose_origin_has_no_dictation_stops_step_8_naming_the_missing_file(tmp_path, monkeypatch):
+    from src.autoslice.manual_lane.lane_rules import resolve_asr_plan
+
     ctx = _trim(tmp_path, None)
     _patch(monkeypatch, Recorder())
     out = sp.step8_package(ctx)
-    assert not out.ok and out.reason == "SPEECH_CHECK_INPUT_MISSING" and "clips/x/asr/bcut.srt" in out.note
+    primary = resolve_asr_plan().step3_primary
+    assert not out.ok and out.reason == "SPEECH_CHECK_INPUT_MISSING" and f"clips/x/asr/{primary}.srt" in out.note
 
 
 def test_with_a_dictation_file_process_has_no_such_line(tmp_path, monkeypatch):
@@ -397,16 +400,21 @@ def test_a_title_changed_after_it_was_judged_stops_step_8(tmp_path, monkeypatch)
 
 
 @pytest.mark.parametrize("judge", [
-    {"overall": "FAIL", "fail_reasons": ["写法（第四节）：流水账"], "runs": [], "quality": []},
-    {"overall": "PASS", "fail_reasons": [], "runs": [{"overall": "PASS"}], "quality": []},          # no writing judge
-    {"overall": "PASS", "fail_reasons": [], "runs": [{"overall": "PASS"}],
-     "quality": [{"overall": "PASS"}, {"overall": "FAIL", "fail_reasons": ["流水账"]}]},
+    {"overall": "FAIL", "fail_reasons": ["编造：字幕里没有"], "runs": [{"overall": "FAIL"}]},
+    {"overall": "FAIL", "fail_reasons": ["编造：字幕里没有"], "runs": []},
 ])
-def test_a_title_the_judges_did_not_both_pass_stops_step_8(tmp_path, monkeypatch, judge):
+def test_a_title_the_fact_judge_did_not_pass_stops_step_8(tmp_path, monkeypatch, judge):
     ctx = _clip(tmp_path, FINAL, [])
     title_acceptance.write(ctx.clip_dir, "【李豆沙】标题", "step6", judge)
     out, rec = _title_refused(ctx, monkeypatch)
     assert out.reason == "TITLE_NOT_ACCEPTED" and rec.calls == []
+
+
+def test_a_title_the_fact_judge_passed_passes_the_title_guard(tmp_path):
+    ctx = _clip(tmp_path, FINAL, [])
+    title_acceptance.write(ctx.clip_dir, "【李豆沙】标题", "step6",
+                           {"overall": "PASS", "fail_reasons": [], "runs": [{"overall": "PASS"}]})
+    assert title_acceptance.problem(ctx.clip_dir) == ""
 
 
 def test_the_owners_own_title_and_an_accepted_title_pass_the_title_guard(tmp_path):
@@ -428,13 +436,13 @@ def _judged_by_older_skill(ctx, by="step6"):
     title_acceptance.write(ctx.clip_dir, "【李豆沙】标题", by, {**ACCEPTED_JUDGE, "authorities": OLDER_SKILL})
 
 
-def test_a_title_judged_by_an_older_skill_is_judged_again_and_goes_on_when_both_judges_pass(tmp_path, monkeypatch):
+def test_a_title_judged_by_an_older_skill_is_judged_again_and_goes_on_when_the_fact_judge_passes(tmp_path, monkeypatch):
     ctx = _clip(tmp_path, FINAL, [])
     _judged_by_older_skill(ctx)
     out, rec = _title_refused(ctx, monkeypatch)
     assert out.ok, out.note
     asked = [c for c in ctx.adapters.cpa.calls if "current-title-judge" in c]
-    assert sorted(asked) == ["current-title-judge-1", "current-title-judge-q1", "current-title-judge-q2"]
+    assert sorted(asked) == ["current-title-judge-1", "current-title-judge-pair1", "current-title-judge-pair2"]
     receipt = json.loads((ctx.clip_dir / title_acceptance.RECEIPT).read_text(encoding="utf-8"))
     assert receipt["by"] == "step6" and receipt["judge"]["authorities"] == title_authority.judge_authorities()
     assert any("按现行技能重判" in line for line in out.process) and len(out.cpa) == 3
@@ -443,7 +451,7 @@ def test_a_title_judged_by_an_older_skill_is_judged_again_and_goes_on_when_both_
 def test_a_title_the_current_skill_fails_stops_step_8_before_anything_is_built(tmp_path, monkeypatch):
     ctx = _clip(tmp_path, FINAL, [])
     _judged_by_older_skill(ctx)
-    ctx.adapters.cpa.quality = [quality_fail("流水账")]
+    ctx.adapters.cpa.judge = [judge_fail("编造")] * 3
     out, rec = _title_refused(ctx, monkeypatch)
     assert not out.ok and out.reason == "TITLE_NOT_ACCEPTED"
     assert "另一版标题技能" in out.note and "从第 6 步重做" in out.note
@@ -461,27 +469,15 @@ def test_a_title_judged_by_the_current_skill_or_the_owners_own_is_not_judged_aga
     assert out.ok and not [c for c in owner.adapters.cpa.calls if "title-judge" in c]
 
 
-def test_a_kept_published_title_is_judged_again_by_the_writing_judge_alone(tmp_path, monkeypatch):
+def test_a_kept_published_title_is_not_judged_again_when_the_skill_changes(tmp_path, monkeypatch):
+    """60-title: a revision changes its title only by the owner's word, and the writing judge that re-read a kept
+    published title is retired : an `online` receipt is not judged again and goes on as it is."""
     ctx = _clip(tmp_path, FINAL, [])
     _judged_by_older_skill(ctx, by="online")
     out, _rec = _title_refused(ctx, monkeypatch)
     assert out.ok, out.note
-    assert sorted(c for c in ctx.adapters.cpa.calls if "title-judge" in c) == ["current-title-judge-q1", "current-title-judge-q2"]
+    assert [c for c in ctx.adapters.cpa.calls if "title-judge" in c] == []
     assert json.loads((ctx.clip_dir / title_acceptance.RECEIPT).read_text(encoding="utf-8"))["by"] == "online"
-
-
-def test_a_kept_published_title_the_current_skill_fails_stays_with_the_objection(tmp_path, monkeypatch):
-    """60-title: a revision changes its title only by the owner's word, so a skill change does not send it back to step 6
-    (which would only keep it again): the receipt becomes online_kept with the writing judge's reasons."""
-    ctx = _clip(tmp_path, FINAL, [])
-    _judged_by_older_skill(ctx, by="online")
-    ctx.adapters.cpa.quality = [quality_fail("流水账")]
-    out, _rec = _title_refused(ctx, monkeypatch)
-    assert out.ok, out.note
-    receipt = json.loads((ctx.clip_dir / title_acceptance.RECEIPT).read_text(encoding="utf-8"))
-    assert receipt["by"] == "online_kept" and any("流水账" in why for why in receipt["objections"])
-    assert title_acceptance.objections(ctx.clip_dir) == receipt["objections"]
-    assert any("照样沿用、不换题" in line for line in out.process)
 
 
 # ----- ENTITY_UNSETTLED -------------------------------------------------------------------------------------------------

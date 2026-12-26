@@ -1,8 +1,9 @@
-"""The prompts that write, mend or lay out the cover words carry the pairing the reading chose (the title prompt already does).
+"""The prompts that mend or lay out the cover words carry the pairing the reading chose; the writer's prompt and the pair
+judge do not (each pair states its own division, and the pair judge reads the words alone).
 
 The skill's cover rules (section 五) and the cover prompts state rules that differ by pair type (互相解释 / 各自成立); without the
 pairing in the prompt the writer cannot tell which applies.  Every one of those prompts shows the same line
-(title_understanding.pairing_prompt_line, the line title_mainline.md uses), read from what the title chain recorded for the clip
+(title_understanding.pairing_prompt_line), read from what the title chain recorded for the clip
 (title/candidates.json `understanding.merged`); a clip with no recorded pairing shows the judge template's 「（未标明）」.  Fakes only."""
 from __future__ import annotations
 
@@ -12,8 +13,7 @@ from pathlib import Path
 import pytest
 from fakes import FakeCpa, FakeRemote, make_ctx, srt
 
-from src.autoslice.manual_lane import cover_blocks, cover_layout_feedback, review_cover, step6_title, title_authority, title_understanding
-from src.autoslice.manual_lane.cover_text_repair import accepted_cover_text
+from src.autoslice.manual_lane import cover_blocks, cover_layout_feedback, review_cover, title_authority, title_understanding
 
 REPO = Path(__file__).resolve().parents[2]
 TITLE = "【李豆沙】演绿茶约萱师傅？"
@@ -97,8 +97,8 @@ def test_a_clip_with_no_title_record_at_all_shows_the_unmarked_pairing(tmp_path)
     assert title_understanding.clip_pairing_line(ctx) == _expected(None, None, None)
 
 
-def test_the_title_prompt_and_the_cover_prompts_show_one_line():
+def test_the_writers_mainline_block_shows_no_pairing():
     merged = {"pairing": MUTUAL, "topic_cues": [3], "answer_cues": [4, 5]}
-    assert title_understanding.pairing_prompt_line(merged) in title_understanding._render(
-        "title_mainline.md", main_line="m", landings="l", selection="s", pairing_line=title_understanding.pairing_prompt_line(merged),
-        who_is_who="w", side_topics="s", canonical_names="c")
+    rendered = title_understanding._render("title_mainline.md", main_line="m", landings="l", selection="s",
+                                           who_is_who="w", side_topics="s", canonical_names="c")
+    assert title_understanding.pairing_prompt_line(merged).splitlines()[0] not in rendered and MUTUAL not in rendered

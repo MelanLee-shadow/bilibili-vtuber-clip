@@ -9,6 +9,7 @@ the only gates, and they are not reimplemented."""
 
 from __future__ import annotations
 
+import os
 import shlex
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -78,15 +79,32 @@ def _q(value: object) -> str:
     return shlex.quote(str(value))
 
 
-def _tool_at(out: Path, tool: Sequence[str], args: Sequence[object], redirect: str, *, read_only: bool = False) -> str:
+def _tool_at(
+    out: Path,
+    tool: Sequence[str],
+    args: Sequence[object],
+    redirect: str,
+    *,
+    read_only: bool = False,
+    extra_env: Sequence[str] = (),
+) -> str:
     script, *lead = tool
-    cmd = (f"cd {_q(REMOTE_REPO)} && env {PROFILE_ENV} "
+    env_prefix = " ".join([PROFILE_ENV, *extra_env]).strip()
+    cmd = (f"cd {_q(REMOTE_REPO)} && env {env_prefix} "
            f"{shlex.join([REMOTE_PY, '-B', f'scripts/{script}', *lead, *map(str, args)])} {redirect}")
     return root_script(cmd.replace("'", "'\\''"), env=(), owned=None if read_only else str(out), recursive=not read_only)
 
 
-def _tool(job: Job, tool: Sequence[str], args: Sequence[object], redirect: str, *, read_only: bool = False) -> str:
-    return _tool_at(job.out, tool, args, redirect, read_only=read_only)
+def _tool(
+    job: Job,
+    tool: Sequence[str],
+    args: Sequence[object],
+    redirect: str,
+    *,
+    read_only: bool = False,
+    extra_env: Sequence[str] = (),
+) -> str:
+    return _tool_at(job.out, tool, args, redirect, read_only=read_only, extra_env=extra_env)
 
 
 def _log(job: Job, name: str) -> str:
@@ -96,13 +114,22 @@ def _log(job: Job, name: str) -> str:
 def recheck(job: Job, package: Path, result: Path, *, manifest_sha256: str, max_seconds: float, max_age_seconds: float) -> str:
     """90-publish 发布准入: the external duplicate check once more right before a first publication, on the final subtitles, with
     this host's upload account as our own uploader; its exit 3 is a complete duplicate (blocked)."""
+    from .lane_rules import resolve_asr_plan
+
     work = package.parent
+    asr_plan = resolve_asr_plan()
+    audio_provider = ",".join(asr_plan.discover_chain)
+    extra_env = [f"MANUAL_LANE_BCUT_ENABLED={'1' if asr_plan.bcut_enabled else '0'}"]
+    xasr_dir = os.environ.get("FREE_ASR_XASR_MODEL_DIR") or layout().xasr_model_dir
+    if xasr_dir:
+        extra_env.append(f"FREE_ASR_XASR_MODEL_DIR={_q(xasr_dir)}")
     return (f"mkdir -p {_q(work / 'evidence')} {_q(work / 'audio')}\n"
             + _tool(job, ("check_external_duplicate_clips.py",),
                     ["--package", package, "--output", result, "--evidence-dir", work / "evidence", "--audio-work-dir",
-                     work / "audio", "--asr-cache-dir", layout().external_asr_cache_dir, "--upload-account", "required", "--progress", work / "progress.json",
+                     work / "audio", "--asr-cache-dir", layout().external_asr_cache_dir, "--audio-provider", audio_provider,
+                     "--upload-account", "required", "--progress", work / "progress.json",
                      "--manifest-sha256", manifest_sha256, "--max-seconds", f"{max_seconds:g}",
-                     "--max-age-seconds", f"{max_age_seconds:g}"], _log(job, "dedup-final.log")))
+                     "--max-age-seconds", f"{max_age_seconds:g}"], _log(job, "dedup-final.log"), extra_env=extra_env))
 
 
 def audit(job: Job) -> str:

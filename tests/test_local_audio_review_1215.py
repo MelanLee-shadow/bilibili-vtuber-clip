@@ -471,6 +471,7 @@ def test_external_handmade_single_provider_failover_and_dual_unavailable_review_
             raise fac.AsrThrottled("HTTP 412")
         return jy_payload
 
+    monkeypatch.setenv("MANUAL_LANE_BCUT_ENABLED", "1")
     monkeypatch.setattr(fac, "transcribe", transcribe)
     assert checks.a4_audio_witness(real)["status"] == "PASS"
     assert checks.a4b_jianying(real)["status"] == "SKIPPED_DISABLED"

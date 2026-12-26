@@ -158,10 +158,12 @@ def _final_cue_of(clip_dir: Path, doubts: list[dict[str, Any]]) -> dict[int, str
     """{number of a subtitle in the step's subs/final.srt: id of the doubt row whose recogniser cue it overlaps most in time}
     (the stages' records number sentences as that file does, the doubt table as the recogniser's cues; a stage that
     rewrote a sentence's words cannot be followed by its text)."""
+    from .lane_rules import primary_asr_srt_path
+
     path = clip_dir / "subs/final.srt"
     try:
         cues = subtitle_track.parse_blocks(path.read_text(encoding="utf-8"))
-        bcut = parse_srt((clip_dir / "asr/bcut.srt").read_text(encoding="utf-8"))
+        bcut = parse_srt(primary_asr_srt_path(clip_dir).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     ids = {int(d["cue_id"]): str(d["id"]) for d in doubts if d.get("id") and d.get("cue_id") is not None}
@@ -205,14 +207,17 @@ def stage_changes(clip_dir: Path, doubts: list[dict[str, Any]]) -> list[dict[str
 
 # ---------------------------------------------------------------- one history per doubt row
 def _free_readings(clip_dir: Path) -> Any:
-    """{cue id: {"bcut", "jianying"}} cut the way step 3 cuts them: the bcut cue's own text, the jianying words attached to it."""
+    """{cue id: {primary, secondary}} cut the way step 3 cuts them: primary cue's own text, secondary words attached to it."""
+    from .lane_rules import asr_roles
+
+    p1, p2 = asr_roles(clip_dir)
     try:
-        bcut = parse_srt((clip_dir / "asr/bcut.srt").read_text(encoding="utf-8"))
-        jianying = parse_srt((clip_dir / "asr/jianying.srt").read_text(encoding="utf-8"))
+        primary = parse_srt((clip_dir / f"asr/{p1}.srt").read_text(encoding="utf-8"))
+        secondary = parse_srt((clip_dir / f"asr/{p2}.srt").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    jy = evidence_attach.attach_asr(bcut, evidence_attach.segments_from_srt_cues(jianying), source="jianying")
-    return {c["id"]: {"bcut": c["text"], "jianying": jy.text(c["id"])} for c in bcut}
+    sec = evidence_attach.attach_asr(primary, evidence_attach.segments_from_srt_cues(secondary), source=p2)
+    return {c["id"]: {p1: c["text"], p2: sec.text(c["id"])} for c in primary}
 
 
 def _cue_of(did: str) -> int | None:
@@ -326,6 +331,6 @@ def error_stage(history: dict[str, Any], pipeline: str, owner: str, *, heard_tru
         return "never-doubted"
     if not _heard(history):
         return "first-round"
-    texts = [t for t in [s["text"] for b in blocks for s in b["listeners"] if s["ok"]] + [str((history.get("free") or {}).get(k) or "") for k in ("bcut", "jianying")] if t]
+    texts = [t for t in [s["text"] for b in blocks for s in b["listeners"] if s["ok"]] + [str(v or "") for v in (history.get("free") or {}).values()] if t]
     right = [t for t in texts if _same(t, owner)]
     return "no-source-right" if not right else "context-all-sources-right" if len(right) == len(texts) else "context-some-sources-right"

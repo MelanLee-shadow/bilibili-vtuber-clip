@@ -100,8 +100,12 @@ def name_table(name: str) -> Path:
 
 def prompt_fields() -> dict[str, str]:
     doc = text()
+    fans = str(doc["fans_name"]).strip()
     glossary = str(doc.get("blind_read_glossary") or "").strip()
-    return {"host": HOST, "fans_name": str(doc["fans_name"]), "channel_entities": str(doc["channel_entities"]).rstrip("\n"),
+    return {"host": HOST, "fans_name": str(doc["fans_name"]),
+            "fans_blind_note": f"，也知道 {fans} 是{HOST}粉丝名" if fans else "",
+            "fans_quote_example": f"「{fans}」" if fans else "",
+            "channel_entities": str(doc["channel_entities"]).rstrip("\n"),
             "listen_name_examples": str(doc["listen_name_examples"]),
             "cover_expression_rule": str(doc["cover_expression_rule"]),
             "blind_read_glossary": f"；本频道固定谐音/梗词：{glossary}" if glossary else ""}
@@ -127,7 +131,7 @@ def prompt(name: str) -> str:
 
 def prompt_section(name: str, start: str, end: str) -> str:
     """The part of `prompt(name)` from the line `start` up to (not including) `end`, stripped: one prompt's rules that
-    another prompt carries as they are (title_polish.md's 润色原则 in the lean title writer).  A prompt that lost either
+    another prompt carries as they are.  A prompt that lost either
     marker is an error, not an empty section."""
     text = prompt(name)
     if text.count(start) != 1 or text.count(end) != 1 or text.index(start) > text.index(end):

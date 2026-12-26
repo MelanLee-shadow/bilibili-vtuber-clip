@@ -38,12 +38,17 @@ def _drawn(cid, segment, start, end, draws, *, story="self", role="party", under
     return clip
 
 
+def _asset_with_seated_sajiao():
+    real = cd.load()
+    return dict(real, draws=[dict(d, must_cut=True, takes_seat=True) if d["key"] == "sajiao" else d for d in real["draws"]])
+
+
 def test_the_default_channel_has_its_draws_and_the_views_order_them():
     asset = cd.load()
     points = {d["key"]: d["points"] for d in asset["draws"]}
     assert set(points) == {"collab", "relation", "new_look", "yuri", "mishap", "sajiao"}, "her own CP is relation (no cp)"
-    assert {d["key"] for d in asset["draws"] if d.get("must_cut")} == {"collab", "sajiao"}
-    assert {d["key"] for d in asset["draws"] if d.get("takes_seat")} == {"sajiao"}     # 撒娇也计入每日 5 条
+    assert {d["key"] for d in asset["draws"] if d.get("must_cut")} == {"collab"}
+    assert {d["key"] for d in asset["draws"] if d.get("takes_seat")} == set()     # sajiao competes fairly
     assert min(points.values()) >= 0 and asset["audience_points_per_level"] > 0      # a draw is never a penalty
 
 
@@ -92,14 +97,25 @@ def test_a_candidate_holding_a_danmaku_burst_is_ranked_up_but_not_lifted_over_th
     assert cd.content(hot) == cd.content(flat) < cd.content(upset) < cd.content(hot) + bonus < cd.content(cp)
     assert cd.burst_points(hot) == bonus and cd.burst_points(flat) == 0 and cd.content(low) + bonus >= cd.floor() > cd.content(low)
     seating = ds.seat_day(DATE, [flat, upset, hot, cp, low], built=[])
-    assert [e["cid"] for e in seating.seated] == ["cp", "hot", "upset", "flat"]
-    assert {r["cid"]: r["reason"] for r in seating.rejected} == {"low": ds.BELOW_MIN_CONTENT}
+    assert [e["cid"] for e in seating.seated] == ["cp", "hot", "upset"]
+    assert {r["cid"]: r["reason"] for r in seating.rejected} == {"low": ds.BELOW_MIN_CONTENT, "flat": ds.QUOTA_FULL}
 
 
-def test_must_cut_draws_need_only_the_basic_quality_gate_and_a_collab_takes_no_seat():
-    """11-14 replay: 「变矮求抱抱」 (sajiao, effective 65.75) is a clip 维护者 wants made; only the basic gate holds it back.
-    撒娇也计入每日 5 条: with the five seats all built, the collab is still made, the sajiao clip is not."""
-    built = [{"cid": f"b{n}", "segment": "segZ", "start_ms": n * 1000, "end_ms": n * 1000 + 500} for n in range(5)]
+def test_sajiao_competes_fairly_without_must_cut_floor_by_default():
+    """维护者: under 3 seats/day, sajiao has no must-cut floor and competes on content points alongside others."""
+    built = [{"cid": f"b{n}", "segment": "segZ", "start_ms": n * 1000, "end_ms": n * 1000 + 500} for n in range(2)]
+    cute = _drawn("cute", "segA", 0, 500, ["sajiao"], level=3)     # 1.8 + 6.9 = 8.7 pts
+    strong = _drawn("strong", "segB", 0, 500, ["mishap"], level=3) # 3.7 + 6.9 = 10.6 pts
+    seating = ds.seat_day(DATE, [cute, strong], built=built)
+    assert [e["cid"] for e in seating.seated] == ["strong"]
+    assert [(r["cid"], r["reason"]) for r in seating.rejected] == [("cute", ds.QUOTA_FULL)]
+
+
+def test_must_cut_draws_need_only_the_basic_quality_gate_and_a_collab_takes_no_seat(monkeypatch):
+    """Mechanism test for `takes_seat` must-cut draws alongside seat-free `collab`."""
+    asset = _asset_with_seated_sajiao()
+    monkeypatch.setattr(cd, "load", lambda: asset)
+    built = [{"cid": f"b{n}", "segment": "segZ", "start_ms": n * 1000, "end_ms": n * 1000 + 500} for n in range(3)]
     cute = _drawn("cute", "segA", 0, 500, ["sajiao"], level=4, floor=False)
     guest = _drawn("guest", "segB", 0, 500, ["collab"], story="person")
     both = _drawn("both", "segF", 0, 500, ["collab", "sajiao"], story="person", level=4, floor=False)   # a collab: no seat
@@ -114,20 +130,24 @@ def test_must_cut_draws_need_only_the_basic_quality_gate_and_a_collab_takes_no_s
     assert cd.takes_seat(cute) and not cd.takes_seat(both) and not cd.takes_seat(guest) and not cd.takes_seat(other)
 
 
-def test_sajiao_clips_take_seats_first_and_the_best_content_points_win_when_they_outnumber_them():
-    """The 11-15 replay had four sajiao clips (effective 58-62.5) besides the day's four: they now share the five seats.
-    Sajiao goes ahead of higher-scored ordinary candidates; past five, the content points (draws + audience) pick."""
+def test_sajiao_clips_take_seats_first_and_the_best_content_points_win_when_they_outnumber_them(monkeypatch):
+    """Mechanism test when a channel configures a `takes_seat` must-cut draw."""
+    asset = _asset_with_seated_sajiao()
+    monkeypatch.setattr(cd, "load", lambda: asset)
     cute = [_drawn(f"cute{n}", f"seg{n}", 0, 500, ["sajiao"], level=n % 5, floor=False) for n in range(6)]
     strong = _drawn("strong", "segX", 0, 500, [], level=4)
     seating = ds.seat_day(DATE, [strong, *cute], built=[])
-    assert [e["cid"] for e in seating.seated] == ["cute4", "cute3", "cute2", "cute1", "cute0"]
-    assert all(e["seat_reason"] == ds.MUST_CUT for e in seating.seated) and seating.policy["must_cut_seated"] == 5
-    assert {r["cid"]: r["reason"] for r in seating.rejected} == {"cute5": ds.QUOTA_FULL, "strong": ds.QUOTA_FULL}
+    assert [e["cid"] for e in seating.seated] == ["cute4", "cute3", "cute2"]
+    assert all(e["seat_reason"] == ds.MUST_CUT for e in seating.seated) and seating.policy["must_cut_seated"] == 3
+    assert {r["cid"]: r["reason"] for r in seating.rejected} == {
+        "cute1": ds.QUOTA_FULL, "cute0": ds.QUOTA_FULL, "cute5": ds.QUOTA_FULL, "strong": ds.QUOTA_FULL}
     two = ds.seat_day(DATE, [strong, cute[0], cute[1]], built=[])
     assert [e["cid"] for e in two.seated] == ["cute1", "cute0", "strong"]          # they go first, the rest still fill
 
 
-def test_a_must_cut_candidate_over_a_built_clip_is_not_made_twice():
+def test_a_must_cut_candidate_over_a_built_clip_is_not_made_twice(monkeypatch):
+    asset = _asset_with_seated_sajiao()
+    monkeypatch.setattr(cd, "load", lambda: asset)
     built = [{"cid": "b0", "segment": "segA", "start_ms": 0, "end_ms": 500}]
     seating = ds.seat_day(DATE, [_drawn("cute", "segA", 100, 400, ["sajiao"])], built=built)
     assert seating.seated == [] and seating.rejected[0]["reason"] == ds.OVERLAPS_SEATED
@@ -324,12 +344,14 @@ def test_the_points_order_the_seats_whatever_the_story_and_a_good_game_still_pas
     gag = _drawn("gag", "segE", 0, 500, ["mishap"], story="gag")
     seating = ds.seat_day(DATE, [flat, game, upset, cp, gag], built=[])
     assert cd.content(cp) > cd.content(gag) > cd.content(upset) > cd.content(game) >= cd.floor() > cd.content(flat)
-    assert [e["cid"] for e in seating.seated] == ["cp", "gag", "upset", "game"]
-    assert {r["cid"]: r["reason"] for r in seating.rejected} == {"flat": ds.BELOW_MIN_CONTENT}
+    assert [e["cid"] for e in seating.seated] == ["cp", "gag", "upset"]
+    assert {r["cid"]: r["reason"] for r in seating.rejected} == {"flat": ds.BELOW_MIN_CONTENT, "game": ds.QUOTA_FULL}
 
 
-def test_the_evenings_candidates_on_one_matter_take_one_seat_together():
+def test_the_evenings_candidates_on_one_matter_take_one_seat_together(monkeypatch):
     """维护者, of two clips on who is whose pet made twenty minutes apart: the channel's request"""
+    asset = _asset_with_seated_sajiao()
+    monkeypatch.setattr(cd, "load", lambda: asset)
     first = _drawn("pet_2241", "seg2230", 676950, 759940, ["relation"], story="gag", level=4)
     again = _drawn("pet_2303", "seg2300", 192270, 422230, ["sajiao"], story="gag", level=3)
     other = _drawn("other", "seg2300", 900000, 990000, ["relation"], level=2)
@@ -347,7 +369,7 @@ def test_the_evenings_candidates_on_one_matter_take_one_seat_together():
         {"cid": "pet_2303", "segment": "seg2300", "start_ms": 192270, "end_ms": 422230}]}]
     late = _drawn("late", "seg2230", 700000, 720000, ["relation"])
     later = ds.seat_day(DATE, [again, other, first, late], built=built)
-    assert [e["cid"] for e in later.seated] == ["other"] and later.policy["free_seats"] == 4
+    assert [e["cid"] for e in later.seated] == ["other"] and later.policy["free_seats"] == 2
     assert {r["cid"]: r["reason"] for r in later.rejected} == {"late": ds.OVERLAPS_SEATED}
     # a clip is at most ten minutes: a member that no longer fits is not joined, and not made on its own either
     long = _drawn("pet_2330", "seg2330", 0, 400_000, ["relation"], story="gag", level=2)
@@ -374,10 +396,12 @@ def test_members_that_share_lines_count_their_shared_stretch_once_toward_ten_min
     assert "not made" in next(r["detail"] for r in capped.rejected if r["cid"] == "yumo_far")
 
 
-def test_a_lead_that_is_not_seated_leaves_its_topic_to_the_next_member():
+def test_a_lead_that_is_not_seated_leaves_its_topic_to_the_next_member(monkeypatch):
     """A topic's members give up their seats to its lead only when the lead is seated: a lead that overlaps a built clip
     must not take a must-cut member down with it, recorded as 「made as one clip」.  A must-cut that takes no seat leads
     before one that does, so the joined clip of a collab and a sajiao clip takes no seat."""
+    asset = _asset_with_seated_sajiao()
+    monkeypatch.setattr(cd, "load", lambda: asset)
     built = [{"cid": "b0", "segment": "segA", "start_ms": 0, "end_ms": 400}]
     first = _drawn("first", "segA", 0, 500, ["collab"], story="person", role="party", level=4)
     second = _drawn("second", "segB", 0, 500, ["collab"], story="person", role="party", level=3)

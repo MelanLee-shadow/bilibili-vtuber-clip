@@ -76,6 +76,7 @@ def _ctx(tmp_path, monkeypatch, bcut_text, row):
     data = bcut_text.encode()
     remote.files["/r/clip/asr/bcut.srt"] = data
     remote.files["/r/clip/asr/jianying.srt"] = data
+    remote.files["/r/clip/asr/local_xasr.srt"] = data
     return make_ctx(tmp_path, remote=remote, cpa=_Cpa(row), bcut_text=bcut_text)
 
 

@@ -128,6 +128,7 @@ def run_clip(tmp_path, rows, cpa: StepCpa, *, hook="", danmaku=()):
     remote = FakeRemote(on_script=script)
     remote.files["/r/clip/asr/bcut.srt"] = text
     remote.files["/r/clip/asr/jianying.srt"] = text
+    remote.files["/r/clip/asr/local_xasr.srt"] = text
     ctx = make_ctx(tmp_path, remote=remote, cpa=cpa, bcut_text=_srt(rows))
     ctx.state.data["clip"]["hook"] = hook
     if danmaku:

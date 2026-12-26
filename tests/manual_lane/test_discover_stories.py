@@ -262,6 +262,7 @@ def _assert_seated_group_joined(tmp_path, monkeypatch, second_suffix: str) -> No
     adapters, remote, cpa = _adapters(tmp_path, [])
     lead, late = "semantictalk_192270_422230_11242300", "semantictalk_676950_759940_11242230"
     remote.files[f"{ROOT}/{lead}_m/compilation/asr/bcut.srt"] = _srt(_cues(12, step=2.0, length=1.8)).encode()
+    remote.files[f"{ROOT}/{lead}_m/compilation/asr/jianying.srt"] = _srt(_cues(12, step=2.0, length=1.8)).encode()
     members = []
     for cid, name, first, last in ((late, "22966160_20261124-22-30-04", 5, 8), (lead, "22966160_20261124-23-00-08", 12, 14)):
         directory = tmp_path / "discover" / name
@@ -318,6 +319,7 @@ def test_members_that_share_lines_are_joined_as_one_piece_and_keep_their_key_mom
     name, early, late = "22966160_20261202-13-00-46", "semantictalk_778490_1021210_12021300", "semantictalk_926880_1175880_12021300"
     remote_bcut = f"{ROOT}/{late}_m/compilation/asr/bcut.srt"
     _remote.files[remote_bcut] = _srt(_cues(12, step=2.5, length=2.3)).encode()      # the cues reach the 29.5 s the fake media measures
+    _remote.files[f"{ROOT}/{late}_m/compilation/asr/jianying.srt"] = _remote.files[remote_bcut]
     directory = tmp_path / "discover" / name
     directory.mkdir(parents=True)
     (directory / "bcut.srt").write_text(_srt(_cues(40)), encoding="utf-8")

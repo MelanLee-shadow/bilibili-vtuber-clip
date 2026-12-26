@@ -177,16 +177,14 @@ class _Agent:
 
     def word_rows(self):
         if self.words is None:
-            path = self.ctx.clip_dir / 'asr/jianying.json'
-            self.words = pe.word_times(json.loads(path.read_text(encoding='utf-8'))) if path.exists() else []
+            from .lane_rules import resolve_asr_plan
+            self.words = next((r for p in resolve_asr_plan().word_time_preference if (q := self.ctx.clip_dir / f"asr/{p}.json").exists() and (r := pe.word_times(json.loads(q.read_text(encoding="utf-8"))))), [])
         return self.words
 
     def other_recognisers(self, window):
-        """Window recognition by MAI/MOSS (no CPA tokens; failure is a result, not a refusal)."""
+        """Window recognition by MAI/MOSS (no CPA tokens; a provider failing is a result, not a refusal; a tool that cannot run stops the step)."""
         with _clip_lock(self.ctx, 'witness'):
             records = _asr_window_pass(self.ctx, window['win'], [window], ('mai', 'moss'), stats_out={})
-        if records is None:
-            return [{'status': 'TOOL_FAILED'}]
         return [{'recogniser': r.get('provider'), 'status': r.get('status'),
                  'text': ''.join(str(seg.get('text') or '') for seg in r.get('segments') or []),
                  **({'error': str(r.get('error'))[:200]} if r.get('status') != 'OK' and r.get('error') else {})}

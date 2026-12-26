@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
 from .. import provider_failure_class as pfc
+from . import recogniser_health
 from . import channel, suspend
 from . import text_overlap
 from . import (
@@ -125,6 +126,8 @@ class WindowAsrRecord(TypedDict, total=False):
     provider: str
     status: str
     segments: list[WindowAsrSegment]
+    reason_code: str | None
+    message: str
     reused: bool
     excerpt_ms: int
     billed: dict[str, JsonValue]
@@ -632,6 +635,8 @@ def _asr_witnesses(ctx: Ctx) -> tuple[dict[str, list[evidence_attach.WitnessLine
                                         f"{duration_ms} {','.join(names)}"),
                           env=WITNESS_ENV, optional=True, owned=f"{rd}/witness/out", recursive=True))
     res = _run_remote(ctx, "s3-witness", body, timeout=3600)
+    if res.rc != 0 and (found := recogniser_health.find_handoff(res.stdout)):
+        raise RecogniserHandoffError("whole-clip ASR witnesses", found)
     for name in names:
         try:
             local = _local(ctx, f"witness/{name}.json")
@@ -650,6 +655,7 @@ def _asr_witnesses(ctx: Ctx) -> tuple[dict[str, list[evidence_attach.WitnessLine
         else:
             status[name] = {"status": "UNAVAILABLE", "reason_code": doc.get("reason_code"),
                             "message": str(doc.get("message", ""))[:160]}
+    note_recognisers(ctx, ((n, status[n]["status"], status[n].get("reason_code")) for n in names))
     return lines, status
 
 
@@ -667,20 +673,23 @@ def witness_status_line(status: Mapping[str, WitnessStatus]) -> str:
     return "整片 ASR 证人：" + "；".join(parts)
 
 
+ASR_WINDOW_TRIES, ASR_WINDOW_RETRY_WAIT_S = 2, 30.0     # the window tool's own failure is tried again once, after this wait
 LAST_ASR_WINDOW_STATS: dict[str, int] = {}   # the most recent window ASR pass: requested, reused, new, statuses
 
 
 from .context_hotwords import dynamic_mai_hotwords as dynamic_mai_hotwords
+from .recogniser_witness import AsrWindowToolFailed, RecogniserHandoffError, note as note_recognisers
 
 
 def _asr_window_pass(ctx: Ctx, label: str, windows: Sequence[ListeningWindow], providers: Sequence[str],
                      *, stats_out: dict[str, int] | None = None,
                      extra_hotwords: Sequence[str] | None = None
-                     ) -> list[WindowAsrRecord] | None:
+                     ) -> list[WindowAsrRecord]:
     """One window-level ASR pass (witness_windows.py): each doubt window re-recognised by MAI / MOSS, the same window
     the Gemini listening uses.  Cached on OCI3 by (provider, excerpt bytes); MANUAL_LANE_REUSE_ONLY=1 reads the cache
-    only.  Returns this pass's records, or None when the remote tool itself failed.  A provider failing on a window is
-    a record, not a failure.
+    only.  Returns this pass's records.  A provider failing on a window is a record, not a failure.  Our own fault (the client
+    refused what we handed it, or our code raised: RecogniserHandoffError) and the tool itself failing twice (AsrWindowToolFailed)
+    stop the step; the clip is run again by the next round.
 
     TASK-31: one call for all providers, as before.  The pass is one tool call over (window, provider) jobs, which the
     tool runs 4 at a time in its own pool (witness_windows.py WORKERS); its excerpt cache lives under one OUTDIR, so
@@ -704,17 +713,26 @@ def _asr_window_pass(ctx: Ctx, label: str, windows: Sequence[ListeningWindow], p
             + root_script(remote_python(f"{rd}/witness/witness_windows.py {rd}/witness/win/windows-{label}.json "
                                         f"{rd}/cut/cut.mp4 {rd}/witness/win {','.join(providers)}{reuse_flag}{extra_flag}"),
                           env=WITNESS_ENV, optional=True, owned=f"{rd}/witness/win", recursive=True))
-    res = _run_remote(ctx, f"s3-asrwin-{label}", body, timeout=5400)
-    done = next((ln for ln in reversed(res.stdout.splitlines()) if ln.startswith("WITNESS_WINDOWS_DONE")), "")
+    for attempt in range(ASR_WINDOW_TRIES):
+        if attempt:
+            time.sleep(ASR_WINDOW_RETRY_WAIT_S)
+        res = _run_remote(ctx, f"s3-asrwin-{label}", body, timeout=5400)
+        if res.rc != 0 and (found := recogniser_health.find_handoff(res.stdout)):
+            raise RecogniserHandoffError(f"window ASR pass {label}", found)
+        done = next((ln for ln in reversed(res.stdout.splitlines()) if ln.startswith("WITNESS_WINDOWS_DONE")), "")
+        if res.rc == 0 and done:
+            break
+    else:       # the tool failing by itself: asked once more at once (finished windows are cached on the host), then the step stops
+        raise AsrWindowToolFailed(label, res.rc, (res.stdout + res.stderr)[-200:])
     m = re.search(r"(\{.*\})\s*$", done)
     stats = {"requested": len(windows) * len(providers), **(json.loads(m.group(1)) if m else {})}
     (LAST_ASR_WINDOW_STATS if stats_out is None else stats_out).clear()
     (LAST_ASR_WINDOW_STATS if stats_out is None else stats_out).update(stats)
-    if res.rc != 0 or not done:
-        return None
     local = _local(ctx, f"witness/result-windows-{label}.json")
     ctx.adapters.remote.get(f"{rd}/witness/win/result-windows-{label}.json", local)
-    return cast(list[WindowAsrRecord], json.loads(local.read_text(encoding="utf-8")))
+    records = cast(list[WindowAsrRecord], json.loads(local.read_text(encoding="utf-8")))
+    note_recognisers(ctx, ((r["provider"], r["status"], r.get("reason_code")) for r in records))
+    return records
 
 
 def _asr_window_lines(records: Sequence[WindowAsrRecord], windows: Mapping[str, ListeningWindow],

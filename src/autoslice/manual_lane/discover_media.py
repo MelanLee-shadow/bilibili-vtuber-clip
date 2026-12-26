@@ -626,8 +626,12 @@ def _xml_current(prior: Prepared | None, segment: Segment, xml: Path) -> bool:
 def _fetch_subtitles(remote: Remote, segment: Segment, directory: Path, fp: str) -> None:
     """The audio track and its BCUT subtitles on the media host (kept there under the recording's fingerprint `fp`), then the subtitles
     beside the task."""
-    from .step3_subtitles import FREE_ASR_TOOL, free_asr_body
+    from .lane_rules import resolve_asr_plan
+    from .step3_subtitles import FREE_ASR_TOOL, _xasr_channel_hotwords, free_asr_body
 
+    plan = resolve_asr_plan()
+    chain_spec = ",".join(plan.discover_chain)
+    slot_name = plan.discover_chain[0]
     rd = remote_dir_of(segment)
     with slot(HOST_ENCODE):               # the audio is a host CPU job: the gate steps 2 and 5 take
         made = remote.run_script(name=f"disc-audio-{segment.name}", timeout=AUDIO_TIMEOUT_S,
@@ -635,17 +639,25 @@ def _fetch_subtitles(remote: Remote, segment: Segment, directory: Path, fp: str)
     if made.rc != 0 or "AUDIO_" not in made.stdout:
         raise DiscoverError("AUDIO_FAILED", f"rc={made.rc} {made.stdout[-200:]} {made.stderr[-300:]}")
     remote.put(FREE_ASR_TOOL, f"{rd}/tools/free_asr_paced.py")
-    asr_body, timeout = free_asr_body(rd, media=f"{rd}/audio.mp3", providers=("bcut,jianying",))
+    hw_remote: str | None = None
+    if "local_xasr" in plan.discover_chain:
+        hw = _xasr_channel_hotwords()
+        if hw:
+            local_hw = directory / "xasr_hotwords.txt"
+            local_hw.write_text("\n".join(hw) + "\n", encoding="utf-8")
+            hw_remote = f"{rd}/tools/hotwords.txt"
+            remote.put(local_hw, hw_remote)
+    asr_body, timeout = free_asr_body(rd, media=f"{rd}/audio.mp3", providers=(chain_spec,), hotwords_path=hw_remote)
     done = f"{rd}/asr/asr.fp"      # the recognition of this very audio is kept: a fetch that failed after it is not paid twice
-    body = (f'if [ "$(cat {done} 2>/dev/null)" = {fp} ] && [ -s {rd}/asr/bcut.srt ]; then echo ASR_OK; exit 0; fi\n'
-            f"rm -rf {rd}/asr\n{asr_body}if [ -s {rd}/asr/bcut.srt ]; then printf %s {fp} > {done}; fi\n")
+    body = (f'if [ "$(cat {done} 2>/dev/null)" = {fp} ] && [ -s {rd}/asr/{slot_name}.srt ]; then echo ASR_OK; exit 0; fi\n'
+            f"rm -rf {rd}/asr\n{asr_body}if [ -s {rd}/asr/{slot_name}.srt ]; then printf %s {fp} > {done}; fi\n")
     res = remote.run_script(name=f"disc-asr-{segment.name}", body=body, timeout=timeout)
     if "ASR_OK" not in res.stdout:
-        if "FREE_ASR bcut OK" in res.stdout:      # the recogniser answered and found nothing to write: nobody speaks
+        if f"FREE_ASR {slot_name} OK" in res.stdout:      # the recogniser answered and found nothing to write: nobody speaks
             raise DiscoverError(NO_SPEECH, "the recogniser answered with no subtitles")
         raise DiscoverError("ASR_MISSING_SOURCE", f"rc={res.rc} {res.stdout[-200:]} {res.stderr[-300:]}")
-    remote.get(f"{rd}/asr/bcut.srt", directory / "bcut.srt")
-    remote.get(f"{rd}/asr/bcut.json", directory / "bcut.json")
+    remote.get(f"{rd}/asr/{slot_name}.srt", directory / "bcut.srt")
+    remote.get(f"{rd}/asr/{slot_name}.json", directory / "bcut.json")
 
 
 def _fetch_xml(remote: Remote, segment: Segment, directory: Path) -> None:

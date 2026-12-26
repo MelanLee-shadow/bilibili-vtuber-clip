@@ -35,6 +35,7 @@ class ProvenanceCpa(IdCpa):
 @pytest.mark.usefixtures("legacy_linked_step3")
 @pytest.mark.parametrize("mode", ["C", "A", "full"])
 def test_diarized_witness_reaches_default_adjudication_without_extra_listening(tmp_path, monkeypatch, mode):
+    monkeypatch.setenv("MANUAL_LANE_BCUT_ENABLED", "1")
     monkeypatch.setenv("MANUAL_LANE_ADJUDICATE_MODE", mode)
     monkeypatch.delenv("MANUAL_LANE_TWO_SPEAKER_DOUBTS", raising=False)
     monkeypatch.setenv("MANUAL_LANE_WHOLE_WITNESS", "moss")

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from src.autoslice.manual_lane import receipt_chain
-from src.autoslice.upload_description import with_source_line, without_source_line
+from src.autoslice.upload_description import with_live_attribution, with_source_line, without_source_line
 from src.autoslice.publication_authority_store import same_binding, same_file
 
 from . import authority, bili, manifest, registry
@@ -57,9 +57,10 @@ def stored_description(description: str, archive: dict[str, Any]) -> str:
     """The package's description as Bilibili stores it for the live `archive`: an archive published as a repost (what the
     pipeline posted before) keeps its source as the first line, where an edit must send it back; one published without a
     declared type has no source and no such line.  The package's own text is taken without that line either way (a
-    package written for a repost carries it)."""
+    package written for a repost carries it).  The archive also keeps the attribution line it was published with (the
+    package's is the current wording; what is online is not rewritten,)."""
     source = str(archive.get("source") or "") if archive.get("copyright") == 2 else ""
-    return with_source_line(without_source_line(description), source)
+    return with_source_line(with_live_attribution(without_source_line(description), str(archive.get("desc") or "")), source)
 
 
 def plan(kind: str, *, manifest_path: Path, bvid: str, out: Path, journal: Path, preserve_tags: bool,

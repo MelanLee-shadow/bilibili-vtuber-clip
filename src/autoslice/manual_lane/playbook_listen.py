@@ -225,8 +225,6 @@ def window_mai(agent, window) -> list[dict]:
     from . import playbook_step3 as pb
     with pb._clip_lock(ctx, 'witness'):
         records = pb._asr_window_pass(ctx, window['win'], [window], ('mai',), stats_out={})
-    if not records:
-        return []
     return [{'recogniser': 'mai', 'status': 'OK',
              'text': ''.join(str(seg.get('text') or '') for seg in r.get('segments') or [])}
             for r in records if r.get('provider') == 'mai' and r.get('status') == 'OK']

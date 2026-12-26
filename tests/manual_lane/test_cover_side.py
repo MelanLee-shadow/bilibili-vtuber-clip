@@ -165,6 +165,7 @@ def _row(route, total, *, repeat=False):
 class _Cover:
     def __init__(self, rows, failing=()):
         self.log, self.thumbs, self.failing = SimpleNamespace(rows=rows), {}, set(failing)
+        self.plan = {"brief": {}}
 
     def thumb(self, cid, lines, identity):
         self.thumbs[cid] = {"status": "FAIL" if cid in self.failing else "PASS"}
@@ -262,3 +263,40 @@ def test_missing_bar_uses_channel_layout_only_when_the_frame_matches(tmp_path):
     image.save(frame)
     spec = side.read_frame_spec(job)
     assert spec["avoid_src"] == spec["room_bars_src"] == room["bars"] and spec["blur_src"] == []
+
+
+@pytest.mark.parametrize("clear, winner", [(True, "emote"), (False, "screenshot")])
+def test_failed_mood_thumbnail_tries_one_restyle_then_keeps_the_screenshot(tmp_path, clear, winner):
+    from src.autoslice.manual_lane.step6_cover_round import Cover, RetryBudget, pick_free
+    plan = {"brief": {"mood": "孤单"}, "stack": {"owner_words": True, "blocks": [{"rows": ["别走"], "punch": True}]}}
+    job = {"stack": plan["stack"], "emote": {"id": "01"}}
+    (tmp_path / "cover/cand").mkdir(parents=True)
+    (tmp_path / "cover/job-emote.json").write_text(json.dumps(job))
+    cv = Cover(SimpleNamespace(clip_dir=tmp_path), job, {}, plan, ["emote", "screenshot"], [], RetryBudget(3), "")
+    frame, emote = _row("screenshot", 10), _row("emote", 11)
+    frame["status"] = emote["status"] = "RENDERED"
+    frame["score"]["H"], emote["score"]["H"] = 1, 2
+    emote["render"] = {"style_id": "pink"}
+    cv.runs = [SimpleNamespace(routes=["emote"], rows=[emote], name="emote", note="")]
+    cv.log.add_round(1, 5., cv.routes, [frame, emote], [])
+    reads = []
+
+    def make(next_job, routes, hooks, tag):
+        assert next_job["emote"] == job["emote"] and routes == ["emote"] and tag == "-r2"
+        assert next_job["stack"] == dict(plan["stack"], unreadable_styles=["pink"])
+        return [], [dict(emote, render={"style_id": "dark"})], []
+
+    def thumb(cid, *_):
+        success = cid == "screenshot" or (bool(reads) and clear)
+        reads.append(cid)
+        cv.thumbs[cid] = {"status": "PASS" if success else "FAIL", "punch_legible": bool(success)}
+        return cv.thumbs[cid]
+
+    cv.thumb, cv.make, cv.score = thumb, make, lambda rows, t: rows
+    result = pick_free(cv, ["别走"], "id")
+    assert result.chosen == winner
+    assert result.thumbs["emote-r1"]["status"] == "FAIL"
+    assert cv.log.rounds[0]["candidates"][1]["id"] == "emote-r1"
+    assert cv.log.rounds[1]["candidates"][0]["id"] == "emote"
+    assert cv.budget.used == 1 and reads == ["emote", "emote"] + ([] if clear else ["screenshot"])
+    assert cv.thumbs["emote-r1"]["status"] == "FAIL"

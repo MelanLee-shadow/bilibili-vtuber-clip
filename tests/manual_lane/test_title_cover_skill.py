@@ -1,5 +1,5 @@
 """Step 6 per the lidousha-title-cover skill: the title names the participants on stage, the deterministic checks veto
-only what a machine can decide (how the title is written is the writing judge's), the cover frame is chosen away from
+only what a machine can decide (the writing method belongs to the writer), the cover frame is chosen away from
 unrelated pages, and the danmaku strip is blurred."""
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ def test_a_named_guest_must_also_be_in_the_prefix():
 
 def test_how_a_title_is_written_is_the_judges_and_no_check_vetoes_it():
     """11-23/24: of 440 candidates 113 fell on the writer's own swap test and 37 on a first person.  What the writer
-    says of its candidate, her name beside 我, and a guest's 我 are the writing judge's (skill 八.4) to weigh."""
+    says of its candidate, her name beside 我, and a guest's 我 are for the writer to weigh."""
     assert si.title_checks(_cand("【李豆沙】她半分钟后真的破防了", ["李豆沙"], holds=True, person=""), NAMES, srt(3))["ok"]
     hers = "【李豆沙×雾深Girimi】不可以在跟李豆沙说话的时候走神，我会生气的"          # her own words: her name and 我
     assert si.title_checks(_cand(hers, ["李豆沙", "雾深Girimi"]), NAMES, srt(3))["ok"]
@@ -143,7 +143,7 @@ def test_the_title_prompt_carries_the_participant_list(tmp_path):
 
 def test_the_first_candidate_that_fails_a_check_is_skipped_and_the_reasons_are_recorded(tmp_path):
     ctx, _, _ = _title_ctx(tmp_path, [
-        _cand("【李豆沙】她和弹幕吵起来了", ["李豆沙", "雾深Girimi"]),
+        {**_cand("【李豆沙】她和弹幕吵起来了", ["李豆沙"]), "involved": ["雾深Girimi"]},     # leaves out who it needs
         _cand("【李豆沙×雾深Girimi】越长大越讨厌看有规矩的，她说雾深Girimi也一样", ["李豆沙", "雾深Girimi"]),
     ])
     out = si.step6_title_cover(ctx)
@@ -176,3 +176,10 @@ def test_without_a_clean_frame_the_default_moment_is_kept_and_recorded(tmp_path)
                                 frames={"chosen": None, "checked": [{"t": 1.0, "verdict": "NOT_CLEAN"}]})
     out = si.step6_title_cover(ctx)
     assert out.ok and any("保持" in line and "记录" in line for line in out.process)
+
+
+def test_involved_accepts_a_registered_nickname_but_the_prefix_still_needs_a_full_name():
+    cand = dict(_cand("【李豆沙】今天跟瓜咪一起玩", ["李豆沙"]), involved=["礼墨Sumi"])
+    names = ["李豆沙", "礼墨Sumi"]
+    assert "involved_named" not in si.title_checks(cand, names, srt(3))["failed"]
+    assert "prefix_names" in si.title_checks(dict(cand, on_stage=names), names, srt(3))["failed"]

@@ -272,7 +272,7 @@ def test_entry_whole_clip_tool_passes_the_channel_list_to_the_call_and_the_recor
     seen = {}
     monkeypatch.setattr(asr.subprocess, "run", lambda *a, **k: (tmp_path / "out" / "audio.mp3").write_bytes(b"x"))
     monkeypatch.setattr(asr, "provider_call", lambda name, hotwords: seen.setdefault("call", (name, hotwords)))
-    monkeypatch.setattr(asr, "record", lambda name, call, audio, outdir, ms, sha, hotwords: seen.setdefault("record", hotwords))
+    monkeypatch.setattr(asr, "record", lambda name, call, audio, outdir, ms, sha, hotwords: seen.setdefault("record", hotwords) and {})
     (tmp_path / "out").mkdir()
     asr.main(["witness_asr.py", str(tmp_path / "cut.mp4"), str(tmp_path / "out"), "1000", "mai"])
     assert seen["call"] == ("mai", tuple(PHRASES)) and seen["record"] == tuple(PHRASES)

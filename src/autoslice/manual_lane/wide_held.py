@@ -145,7 +145,8 @@ def prepare(ctx: Ctx, held: Sequence[ReviewDoubt], numbers: dict[str, list[int]]
 
 
 def step3_bcut(ctx: Ctx) -> dict[int, SrtCue]:
-    path = ctx.clip_dir / "asr/bcut.srt"
+    from .lane_rules import primary_asr_srt_path
+    path = primary_asr_srt_path(ctx.clip_dir)
     if not path.exists():
         return {}
     from .srt_text import parse_srt
@@ -174,8 +175,6 @@ def collect(ctx: Ctx, wide: WideProgress, held_ids: list[str], number: int) -> t
     def asr() -> AsrResult:
         stats: dict[str, int] = {}
         records = step3_evidence._asr_window_pass(ctx, "wide-held-1", windows, ("mai", "moss"), stats_out=stats)
-        if records is None:
-            raise WideListeningError("ASR_WINDOW_TOOL_FAILED", "wide held window ASR")
         return {"records": records, "stats": stats}
 
     def listen(slug: str, label: str) -> ListenResult:
@@ -220,7 +219,7 @@ def collect(ctx: Ctx, wide: WideProgress, held_ids: list[str], number: int) -> t
             if listen_rec.get("status") == "OK" and any(str(line_row.get("text") or "").strip() for line_row in lines):
                 audio_ids.add(target["id"])
             readings.append({"channel": listen_rec.get("slug"), "status": listen_rec.get("status"),
-                             "lines": lines, "error": listen_rec.get("error", "")})
+                             "lines": lines, "error": str(listen_rec.get("error", ""))})
         blocks.append({"id": target["id"], "window_s": win["audio"], "target_s": target["target_s"],
                        "readings": readings})
         if "self_reference" in target:

@@ -52,6 +52,7 @@ def _run(tmp_path, monkeypatch, guest, mode="C"):
     remote = FakeRemote(script)
     remote.files[f"{RD}/asr/bcut.srt"] = _srt(CUES).encode()
     remote.files[f"{RD}/asr/jianying.srt"] = _srt(CUES).encode()
+    remote.files[f"{RD}/asr/local_xasr.srt"] = _srt(CUES).encode()
     segments = [{"start_ms": int(a * 1000), "end_ms": int(b * 1000), "text": t, "speaker": "main"}
                 for a, b, t in CUES]
     segments += [{"start_ms": a, "end_ms": b, "text": EXTRA, "speaker": "guest"} for a, b in guest]

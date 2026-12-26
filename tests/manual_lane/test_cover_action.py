@@ -169,3 +169,38 @@ def test_even_a_signature_move_needs_a_measured_face_for_the_screenshot(tmp_path
 def test_without_the_move_a_frame_without_her_face_is_not_made(tmp_path):
     made = _screenshot_route(tmp_path, {"on_action": False, "host_box": [777, 479, 1213, 1080]})
     assert made.failed == [{"id": "screenshot", "route": "screenshot", "failure": "HOST_FACE_NOT_FOUND"}]
+
+
+def test_mood_sheet_choice_needs_a_face_and_falls_back_to_the_next_expression(monkeypatch, tmp_path):
+    from src.autoslice.manual_lane import step6_cover
+
+    pf = _load()
+    mood = "困得睁不开眼"
+    monkeypatch.setenv("CPA_BASE_URL", "https://cpa.invalid/v1")
+    monkeypatch.setenv("CPA_API_KEY", "test-only")
+    monkeypatch.setattr(pf, "duration", lambda cut: 60)
+    monkeypatch.setattr(pf, "video_size", lambda cut: (1920, 1080))
+    monkeypatch.setattr(pf, "sheet", lambda cut, times, path: "sheet")
+    monkeypatch.setattr(pf, "extract", lambda cut, t, path: f"img-{t}")
+    monkeypatch.setattr(pf, "face_hash", lambda path, box: "0" * 64)
+    monkeypatch.setattr(pf, "frame_read_workers", lambda: 1)
+    answers = _replies({"sheet": ['{"cell":2,"what":"闭眼"}', '{"cell":1,"what":"打呵欠"}', '{"cell":2}'],
+                        "img-41.0": ["CLEAN", NOFACE],
+                        "img-3.0": ["CLEAN", FACE, '{"face":[[800,300,1200,670]],"person":[],"guest":[],"danmaku":[]}']})
+    questions = []
+
+    def ask(base, key, image, question, **kwargs):
+        if image == "sheet":
+            questions.append(question)
+        return answers(base, key, image, question, **kwargs)
+
+    monkeypatch.setattr(pf, "ask", ask)
+    out, avoid = tmp_path / "out.json", tmp_path / "avoid.json"
+    avoid.write_text(json.dumps({"mood": mood}))
+    pf.main(["pick_frame.py", "cut.mp4", str(tmp_path / "f"), str(out), "11.0", str(avoid)])
+    doc = json.loads(out.read_text())
+    assert len(questions) == 3 and all(mood in q and "头顶" in q for q in questions)
+    assert doc["chosen"] == 3 and doc["action"]["t"] is None and doc["base"]["face"]
+    assert doc["question"] == step6_cover._reading_key(mood=mood) != step6_cover._reading_key()
+    assert doc["question"] != step6_cover._reading_key(mood="雀跃")
+    assert "闭眼" in step6_cover._frame_choice(doc, 11.0, [11.0])[1]

@@ -59,6 +59,7 @@ def test_a_linked_clip_joins_its_lone_character_after_step_4_labels_the_lines(tm
     text = srt(35).replace("\n句子12\n", "\n对\n").encode()   # the fake cut is 70 s long
     remote.files["/r/clip/asr/bcut.srt"] = text
     remote.files["/r/clip/asr/jianying.srt"] = text
+    remote.files["/r/clip/asr/local_xasr.srt"] = text
     cpa = ScriptedCpa({"boundary": BOUNDARY, "title": [TITLE], "review": [_review(verdict="PASS")]})
     ctx = make_ctx(tmp_path, remote=remote, cpa=cpa)
     report = run_clip(ctx, STEPS)

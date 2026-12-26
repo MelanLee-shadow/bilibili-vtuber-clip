@@ -198,7 +198,8 @@ def _material(ctx: Ctx, marks: Sequence[subtitle_track.TrackCue] = ()) -> _Mater
     if len(speaker) != len(final) or any(abs(a["start_s"] - b["start_s"]) > 1e-3 for a, b in zip(final, speaker, strict=True)):
         raise _Failed(f"speaker/speaker.srt ({len(speaker)} cues) does not match subs/final.srt ({len(final)} cues)")
     doubts = json.loads((ctx.clip_dir / "subs/doubts.json").read_text(encoding="utf-8"))
-    bcut_path = ctx.clip_dir / "asr/bcut.srt"
+    from .lane_rules import primary_asr_srt_path
+    bcut_path = primary_asr_srt_path(ctx.clip_dir)
     bcut = parse_srt(bcut_path.read_text(encoding="utf-8")) if bcut_path.is_file() else []
     length_s = (clip["end_ms"] - clip["start_ms"]) / 1000
     if not marks:

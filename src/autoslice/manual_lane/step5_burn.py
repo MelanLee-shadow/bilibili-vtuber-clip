@@ -119,7 +119,9 @@ def _burned_lines(ctx: Ctx, *, rule: dict[str, Any] | None = None) -> Path:
     original = parse_srt(speaker.read_text(encoding="utf-8"))
     original_text = {c["id"]: c["text"] for c in original}
     kept = burned_selection(original, rule, host=speaker_v8.HOST, guest=speaker_v8.GUEST_LABEL)
-    tracks = [parse_srt(path.read_text(encoding="utf-8")) for name in ("jianying", "bcut")
+    from .lane_rules import asr_roles
+
+    tracks = [parse_srt(path.read_text(encoding="utf-8")) for name in asr_roles(ctx.clip_dir)
               if (path := ctx.clip_dir / f"asr/{name}.srt").exists()]
     reach = float(rules("other_voices")["own_time_reach_s"])
     spans = [(float(c["start_s"]), float(c["end_s"])) for c in kept]

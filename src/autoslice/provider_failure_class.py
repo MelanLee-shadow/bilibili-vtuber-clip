@@ -257,6 +257,11 @@ CONSUMED, NOT_CONSUMED, UNDETERMINED = "consumed", "not_consumed", "undetermined
 GEMINI_AUDIO_TOKENS_PER_S, RESPONSES_AUDIO_TOKENS_PER_S = 32.0, 20.0
 MIN_HEARD_FRACTION, TOTAL_MIN_SECONDS = 0.25, 3.0
 
+# The ASR clients refuse what they were handed (audio type, size, duration) before reading a key or opening a connection: that is our
+# hand-over being wrong, not a recogniser that heard nothing (witness_windows prints LOCAL_HANDOFF_MARKER, exits non-zero, the step stops).
+LOCAL_HANDOFF_REASONS = frozenset({"MAI_AUDIO_INVALID", "MAI_AUDIO_TOO_LARGE", "MAI_DURATION_INVALID", "MOSS_AUDIO_INVALID", "MOSS_DURATION_INVALID"})
+LOCAL_HANDOFF_MARKER = "WITNESS_WINDOWS_HANDOFF_ERROR"
+
 
 def prompt_modalities(usage: object) -> dict[str, int] | None:
     """{modality: prompt tokens} of a Gemini usageMetadata's promptTokensDetails; None when the receipt has none."""
@@ -724,9 +729,9 @@ def apply_models_override(
         if isinstance(out.get("effort"), Mapping):
             effort = dict(out["effort"])  # type: ignore[arg-type]
             if isinstance(effort.get("purposes"), Mapping):
-                purposes = {}
+                purposes = {}  # The deployment override also moves readers pinned to their own model.
                 for k, v in effort["purposes"].items():  # type: ignore[attr-defined]
-                    if isinstance(v, Mapping) and v.get("model") == old_text:
+                    if isinstance(v, Mapping) and v.get("model"):
                         purposes[k] = {**v, "model": text_m}
                     else:
                         purposes[k] = v

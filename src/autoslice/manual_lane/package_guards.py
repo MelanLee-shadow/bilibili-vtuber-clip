@@ -119,9 +119,9 @@ def record_left_out(clip_dir: Path, decided: list[dict], by: str) -> list[dict]:
     holds in it outside those lines is not speech by itself (under MIN_SPOKEN_CHARS): a gap that also holds speech nobody
     decided on still stops step 8.  Returns the decided gaps; no dictation (asr/bcut.srt): nothing is recorded (step 8 does
     not look either)."""
-    dictation_file = clip_dir / "asr/bcut.srt"
-    if not dictation_file.is_file():
-        dictation_file = clip_dir / "asr/jianying.srt"
+    from .lane_rules import primary_asr_srt_path
+
+    dictation_file = primary_asr_srt_path(clip_dir)
     if not dictation_file.is_file():
         return []
     final = subtitle_track.parse_blocks((clip_dir / "subs/final.srt").read_text(encoding="utf-8"))
@@ -174,9 +174,9 @@ def inherited(clip_dir: Path, clip: Mapping[str, Any]) -> Inherited | None:
     origin = str(manifest["origin"]["cid"])
     task = clip_dir.parent.parent
     state = task / "state" / f"{origin}.json"
-    asr = task / "clips" / origin / "asr/bcut.srt"
-    if not asr.is_file() and (alt_asr := task / "clips" / origin / "asr/jianying.srt").is_file():
-        asr = alt_asr
+    from .lane_rules import primary_asr_srt_path
+
+    asr = primary_asr_srt_path(task / "clips" / origin)
     for path in (state, asr):
         if not path.is_file():
             raise ValueError(f"片中剪除的原片 {origin} 缺 {path.relative_to(task)}")
@@ -282,9 +282,9 @@ def check(ctx: Ctx, old_package: Path) -> tuple[StepOutcome | None, list[str]]:
 
     if why := entity_settle.unsettled(ctx):
         return _fail(entity_settle.UNSETTLED, why), []
-    dictation_file = ctx.clip_dir / "asr/bcut.srt"
-    if not dictation_file.is_file() and (alt_dictation := ctx.clip_dir / "asr/jianying.srt").is_file():
-        dictation_file = alt_dictation
+    from .lane_rules import primary_asr_srt_path
+
+    dictation_file = primary_asr_srt_path(ctx.clip_dir)
     decided: list[Gap] = []
     if dictation_file.is_file():
         dictation = parse_srt(dictation_file.read_text(encoding="utf-8"))

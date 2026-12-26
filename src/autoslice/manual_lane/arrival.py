@@ -105,7 +105,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
-from . import source_read, text_overlap
+from . import lane_rules, source_read, text_overlap
 from .adapters import PROFILE_ENV, REMOTE_PY, REMOTE_REPO
 from .input_guard import InputUnreadable, optional_json
 from .doubt_policy import FILLERS
@@ -235,7 +235,7 @@ PART_MIN_LETTERS = 2        # each part of a line cut between two people holds t
 WINDOW_MIN_MS = 200         # what the neighbours' words leave of a line's window is used when at least this long
 SWITCH_GAP_MS = 50          # two lines meet when the second starts within this of the first one's end
 SWITCH_MIN_MOVE_MS = 100    # ... and their boundary is moved when the first speaker stops at least this much later
-RECOGNISERS = ("bcut", "jianying")      # step 3's whole-clip recognitions, letter (BCUT) / word (jianying) times: asr/<name>.json
+RECOGNISERS = ("bcut", "jianying", "local_xasr")  # step 3's whole-clip recognitions, letter/word times: asr/<name>.json
 
 
 class TextSpan(MillisecondSpan):
@@ -730,7 +730,7 @@ def clip_letters(ctx: Ctx) -> tuple[dict[str, list[list[str | int]]], list[str]]
     out: dict[str, list[list[str | int]]] = {}
     why: list[str] = []
     dirs = _recognition_dirs(ctx)
-    for name in RECOGNISERS:
+    for name in lane_rules.asr_roles(ctx.clip_dir):
         local, srt = _local(ctx, f"asr/{name}.json"), ctx.clip_dir / f"asr/{name}.srt"
         for kept, remote in dirs:
             if local.exists():
@@ -798,7 +798,7 @@ def _found_line(evidence: Evidence, host: str, guests: Sequence[str], kinds: Seq
 
 def _words_line(letters: Mapping[str, object], why: Sequence[str]) -> str:
     """What the PROCESS line says of the words' times."""
-    names = {"bcut": "必剪逐字", "jianying": "剪映逐词"}
+    names = {"bcut": "必剪逐字", "jianying": "剪映逐词", "local_xasr": "本地X-ASR逐词"}
     if not letters:
         return f"；没有字的时间（{'；'.join(why)}），每句按它的整段时间里谁占八成以上（旧办法）"
     return (f"；每句按它的字落在谁说话的时间里定（字的时间：{'、'.join(names.get(n, n) for n in letters)}"

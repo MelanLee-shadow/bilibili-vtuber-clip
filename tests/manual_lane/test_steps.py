@@ -827,7 +827,8 @@ def _subs_remote(records, *, listen_fail=False, jianying_text=None):
     remote = FakeRemote(on_script=script)
     text = srt(3, step=2.0).encode()
     remote.files[f"{RD}/asr/bcut.srt"] = text
-    remote.files[f"{RD}/asr/jianying.srt"] = jianying_text.encode() if jianying_text else text
+    remote.files[f"{RD}/asr/jianying.srt"] = text
+    remote.files[f"{RD}/asr/local_xasr.srt"] = jianying_text.encode() if jianying_text else text
     return remote
 
 
@@ -995,8 +996,8 @@ def test_title_all_candidates_breaking_reviewers_title_rule_are_regenerated_then
     (ctx.clip_dir / "subs" / "final.srt").write_text(srt(3), encoding="utf-8")
     out = si.step6_title_cover(ctx)
     # two regenerations, then the step stops: no title is chosen by score (skill 八.4; until 11-24 the best was taken)
-    # regen-2 and polish-r1/r2 prompts match earlier rounds: answered from the CPA cache (COST-07)
-    assert ctx.adapters.cpa.calls == [*UNDERSTANDING_CALLS, "title", "title-polish-r0", "title-regen-1"]
+    # the regen-2 prompt matches an earlier round: answered from the CPA cache (COST-07)
+    assert ctx.adapters.cpa.calls == [*UNDERSTANDING_CALLS, "title", "title-regen-1"]
     assert out.reason == "TITLE_NOT_ACCEPTED" and not (ctx.clip_dir / "title" / "title.txt").exists()
     cands_doc = json.loads((ctx.clip_dir / "title" / "candidates.json").read_text(encoding="utf-8"))
     assert cands_doc["forced"] is True and "禁词" in "\n".join(out.process)
@@ -1035,6 +1036,7 @@ def test_a_filler_answer_with_no_reading_goes_to_cpa_and_can_keep_its_current_te
     remote = _subs_remote(records)
     remote.files[f"{RD}/asr/bcut.srt"] = filler
     remote.files[f"{RD}/asr/jianying.srt"] = filler
+    remote.files[f"{RD}/asr/local_xasr.srt"] = filler
     answer = {"id": "d002", "state": "KEEP", "final_text": "嗯", "confidence": "高", "affects_meaning": False}
     ctx = make_ctx(tmp_path, remote=remote, cpa=IdCpa([answer]), bcut_text=filler.decode("utf-8"))
     out = si.step3_subtitles(ctx)

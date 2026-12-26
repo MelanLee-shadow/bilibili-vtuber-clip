@@ -22,7 +22,7 @@ class JudgeInputs:
 
     def request(self, ctx, call, ask):
         call_id, prompt, run, parser = call
-        role = "写法判官" if call_id.rsplit("-", 1)[-1].startswith("q") else "事实判官"
+        role = "事实判官"          # the one judge that goes through here (the pair judge asks on its own)
         inputs = (prompt, _cpa_settings_of("title-judge"))
         with self.lock:
             previous = self.last.get(role)

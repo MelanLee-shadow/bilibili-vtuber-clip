@@ -34,6 +34,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
+from src.autoslice.subtitle_display_limits import display_width
+
 from . import cue_renumber, name_unsplit, normalize
 from .name_match import PROPER_NOUNS
 from .runner import Ctx, StepOutcome
@@ -49,8 +51,8 @@ PURPOSE = "writing-canon"
 FILE = "subs/writing_canon.json"
 SCHEMA = "writing-canon.v1"
 CONTEXT = 2                       # sentences shown before and after the one holding the hit
-SUBTITLE, TITLE, COVER, APPROVED = "subtitle", "title", "cover", "approved_title"
-KNOWN_WHERE = (SUBTITLE, APPROVED)    # verdicts a title or cover text takes over instead of asking again
+SUBTITLE, TITLE, COVER = "subtitle", "title", "cover"
+KNOWN_WHERE = (SUBTITLE,)    # verdicts a title or cover text takes over instead of asking again
 
 
 class _RawRow(TypedDict, total=False):
@@ -72,13 +74,13 @@ class _Answer(TypedDict, total=False):
 
 class Conclusion(TypedDict):
     """The verdict on one hit, as stored in subs/writing_canon.json."""
-    where: str            # subtitle | title | cover | approved_title (the owner's picked title body)
+    where: str            # subtitle | title | cover
     cue: int | None       # final.srt number (subtitle), cover line number (cover); None for a title
     row: str              # the table row
     written: str          # the writing found
     canonical: str
     verdict: str          # rewritten | kept
-    basis: str            # mechanical (the surface canon) | case_only | model
+    basis: str            # mechanical (the surface canon) | case_only | model | owner
     why: str
     sentence: str         # the text as it stands after this step (the check matches kept verdicts on it)
     reused: NotRequired[bool]            # taken over from an earlier verdict on the same writing
@@ -233,7 +235,7 @@ def _prompt_rows(units: Sequence[Unit], pending: Sequence[_Pending]) -> str:
         unit = units[item["unit"]]
         group = [u for u in units if u.where == unit.where]
         at = group.index(unit)
-        out.append({"id": number, "位置": {SUBTITLE: "字幕句", TITLE: "标题", COVER: "封面字", APPROVED: "标题正文"}[unit.where]
+        out.append({"id": number, "位置": {SUBTITLE: "字幕句", TITLE: "标题", COVER: "封面字"}[unit.where]
                     + (f" {unit.number}" if unit.number is not None else ""),
                     "前两句": [_flat(u.text) for u in group[max(0, at - CONTEXT):at]],
                     "这一句": _flat(unit.text),
@@ -262,18 +264,19 @@ def _ask(ctx: Ctx, call_id: str, units: Sequence[Unit], pending: Sequence[_Pendi
 
 def resolve(ctx: Ctx, units: Sequence[Unit], *, call_id: str, known: Sequence[Conclusion] = (),
             reviewed_hits: frozenset[tuple[int, int]] = frozenset(),
-            read_aloud_hits: frozenset[tuple[int, int]] = frozenset()) -> Resolved:
+            read_aloud_hits: frozenset[tuple[int, int]] = frozenset(),
+            owner_words: frozenset[str] = frozenset()) -> Resolved:
     """Every hit of every unit settled: case-only hits and hits whose writing `known` already decided (one verdict for
     the writing, no disagreement) without a call, the rest in one call. Reviewed or confirmed read-aloud hits retain
     their sentence-specific choice. Raises WritingCanonFailed when the call fails or its answer never fits."""
     taken: dict[tuple[str, str], set[str]] = {}
-    reusable = [c for c in known if c["basis"] not in {"review", "read_aloud_copy"}]
+    reusable = [c for c in known if c["basis"] not in {"review", "read_aloud_copy", "owner"}]
     for c in reusable:
         taken.setdefault((c["row"], c["written"]), set()).add(c["verdict"])
     prior = {(c["row"], c["written"]): c for c in reusable}
     hits = [find(u.text) for u in units]
     pending = [_Pending(unit=i, hit=h) for i, found in enumerate(hits) for h in found
-               if (i, h.start) not in reviewed_hits | read_aloud_hits and not h.case_only
+               if units[i].where not in owner_words and (i, h.start) not in reviewed_hits | read_aloud_hits and not h.case_only
                and len(taken.get((h.row, h.written), ())) != 1]
     answers: dict[int, tuple[bool, str]] = {}
     cpa: list[CpaEvent] = []
@@ -286,7 +289,9 @@ def resolve(ctx: Ctx, units: Sequence[Unit], *, call_id: str, known: Sequence[Co
     for i, unit in enumerate(units):
         text = unit.text
         for hit in reversed(hits[i]):
-            if (i, hit.start) in read_aloud_hits:
+            if unit.where in owner_words:
+                verdict, basis, why, reused = "kept", "owner", "频道主定稿，逐字保留", False
+            elif (i, hit.start) in read_aloud_hits:
                 verdict, basis, why, reused = "kept", "read_aloud_copy", "念读按原记录照抄", False
             elif hit.case_only:
                 verdict, basis, why, reused = "rewritten", "case_only", "只差大小写", False
@@ -336,7 +341,7 @@ def _replace(clip_dir: Path, wheres: set[str], new: Sequence[Conclusion]) -> Non
 
 def process_line(conclusions: Sequence[Conclusion], *, note: str = "") -> str:
     """PROCESS: `规范写法：改 N 处（原写法→规范形 及句号），保留 M 处`."""
-    label = {SUBTITLE: "句", COVER: "封面第", TITLE: "标题", APPROVED: "选定标题"}
+    label = {SUBTITLE: "句", COVER: "封面第", TITLE: "标题"}
     changed: dict[str, list[str]] = {}
     for c in conclusions:
         if c["verdict"] == "rewritten":
@@ -417,7 +422,7 @@ def _wrap(text: str, number: int) -> list[str]:
     audit = normalize._audit()
     max_lines, max_chars = audit.DEFAULT_MAX_VISUAL_LINES, audit.DEFAULT_MAX_VISUAL_LINE_CHARS
     lines = normalize.wrap_lines(text, max_lines, max_chars)
-    if len(lines) > max_lines or any(len(line) > max_chars for line in lines):
+    if len(lines) > max_lines or any(display_width(line) > max_chars for line in lines):
         raise WritingCanonFailed(f"句{number} 改成规范写法后放不进 {max_lines} 行 × {max_chars} 字：{text}")
     return lines
 
@@ -571,25 +576,21 @@ def settle_step3(ctx: Ctx, outcome: StepOutcome, *, verbatim: bool) -> StepOutco
 
 
 # ----- step 6 ---------------------------------------------------------------------------------------------------
-def _settle_units(ctx: Ctx, units: Sequence[Unit], call_id: str, cpa_calls: list[CpaEvent]) -> Resolved:
+def _settle_units(ctx: Ctx, units: Sequence[Unit], call_id: str, cpa_calls: list[CpaEvent], *,
+                  owner_words: frozenset[str] = frozenset()) -> Resolved:
     known = [c for c in load(ctx.clip_dir) if c["where"] in KNOWN_WHERE]
-    res = resolve(ctx, units, call_id=call_id, known=known)
+    res = resolve(ctx, units, call_id=call_id, known=known, owner_words=owner_words)
     cpa_calls.extend(res.cpa)
     _replace(ctx.clip_dir, {u.where for u in units}, res.conclusions)
     return res
 
 
-def settle_approved(ctx: Ctx, body: str, cpa_calls: list[CpaEvent]) -> str:
-    """The title body the owner picked, written canonically."""
-    return _settle_units(ctx, [Unit(APPROVED, None, body)], "writing-canon-approved", cpa_calls).texts[0]
-
-
-def settle_title_cover(ctx: Ctx, title: str, cover_lines: Sequence[str], cpa_calls: list[CpaEvent]
-                       ) -> tuple[str, list[str], str]:
-    """The adopted title and cover text written canonically (a writing the subtitles already decided keeps that
-    verdict).  Returns (title, cover lines, PROCESS line).  Raises WritingCanonFailed."""
+def settle_title_cover(ctx: Ctx, title: str, cover_lines: Sequence[str], cpa_calls: list[CpaEvent], *,
+                       owner_title: bool = False, owner_cover: bool = False) -> tuple[str, list[str], str]:
+    """Record owner-decided wording exactly, and canonicalize only the generated parts."""
+    fixed = frozenset(key for key, owned in ((TITLE, owner_title), (COVER, owner_cover)) if owned)
     res = _settle_units(ctx, [Unit(TITLE, None, title), *(Unit(COVER, n, t) for n, t in enumerate(cover_lines, 1))],
-                        "writing-canon-title", cpa_calls)
+                        "writing-canon-title", cpa_calls, owner_words=fixed)
     return res.texts[0], res.texts[1:], process_line(res.conclusions, note="（标题与封面字）")
 
 

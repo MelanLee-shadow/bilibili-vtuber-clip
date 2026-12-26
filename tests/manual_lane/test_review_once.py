@@ -15,7 +15,7 @@ import subprocess
 from itertools import pairwise
 
 import pytest
-from fakes import UNDERSTANDING_CALLS, FakeCpa, FakeRemote, is_quality, make_ctx, quality_fail, serial_order
+from fakes import UNDERSTANDING_CALLS, FakeCpa, FakeRemote, make_ctx, serial_order
 from test_pipeline_fake_e2e import ScriptedCpa, _fake_fmr, _remote
 
 from src.autoslice.manual_lane import doubt_policy, normalize, speaker_v8
@@ -84,7 +84,7 @@ def test_a_subtitle_fix_is_adopted_once_and_only_burn_tags_and_package_are_rebui
     ctx, remote, report = _run(tmp_path, monkeypatch, cpa)
     assert report.stopped_at is None, (report.stopped_at, report.reason)
     assert report.rewinds == SUBS_REWIND
-    assert _nonadj(cpa) == ["boundary", *UNDERSTANDING_CALLS, "title", "title-judge-r0-1", "title-judge-r0-q1", "title-judge-r0-q2", "cover-blind-read-r0", "cover-spoiler-read-1", "cover-brief", "cover-emote", "review"]          # the review and the title are asked once
+    assert _nonadj(cpa) == ["boundary", *UNDERSTANDING_CALLS, "title", "title-blind-read-r0", "cover-blind-read-r0", "title-judge-r0-1", "title-judge-r0-pair1", "title-judge-r0-pair2", "cover-spoiler-read-1", "cover-brief", "cover-emote", "review"]          # the review and the title are asked once
     names = [n for n, _ in remote.scripts]
     assert names.count("s4-speaker-v8") == 1 and names.count("s5-burn") == 2 and names.count("s7-tags") == 2
     assert _cues(ctx, "subs/final.srt")[1]["text"] == "改后的句子"
@@ -631,6 +631,7 @@ def test_a_join_repeat_is_sent_to_the_adjudicator_and_its_words_stay(tmp_path, m
     remote = FakeRemote(on_script=script)
     remote.files[f"{RD}/asr/bcut.srt"] = srt_rows(rows).encode()
     remote.files[f"{RD}/asr/jianying.srt"] = srt_rows(rows).encode()
+    remote.files[f"{RD}/asr/local_xasr.srt"] = srt_rows(rows).encode()
     ctx = make_ctx(tmp_path, remote=remote, cpa=ReviewCpa(), bcut_text=srt_rows(rows))
     assert si.step3_subtitles(ctx).ok
     doubts = {d["cue_id"]: d for d in json.loads((ctx.clip_dir / "subs/doubts.json").read_text(encoding="utf-8"))}

@@ -1,7 +1,8 @@
 """TASK-25: step 6 and step 9 write and review titles and cover text from the authorities themselves (the
-lidousha-title-cover skill, assets/lidousha/title_style.md and 维护者's hand-set title corpus), not from rules of the
-lane's own; every prompt names the authorities' sha256, the skill's judge (references/judge-prompt.md) accepts a title
-before it is used, and quotes are checked against the final subtitles with their speakers.
+lidousha-title-cover skill: its references/writer-prompt.md is the one definition of how to write), not
+from rules of the lane's own; every title record names the authorities' sha256, the skill's judges
+(references/judge-prompt.md, references/pair-judge-prompt.md) accept a title before it is used, and quotes are checked
+against the final subtitles with their speakers.
 
 Every case goes through the ordinary path (step 6 or step 9 on fakes) and imports only names the code before TASK-25
 already had, so the same checks run against that code (T/title25 old-tree run) and fail there."""
@@ -24,12 +25,10 @@ from src.autoslice.manual_lane.runner import StepOutcome
 from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane import stage_package as sp
 from src.autoslice.manual_lane.adapters import RemoteResult
-from src.autoslice import title_editorial_method, title_policy
+from src.autoslice import title_editorial_method
 
 RD = "/r/clip"
 REPO = layout_mod.REPO_ROOT
-STYLE = REPO / "assets/lidousha/title_style.md"
-CORPUS = REPO / "assets/lidousha/manual_title_overrides.v1.json"
 SESSION = {"recording_date": "2026-10-24", "speaker_mode": "uniform_host", "enablement_evidence": None,
            "participants": [["李豆沙", "小李"], ["雾深Girimi", "雾深"]], "own_uploader_mids": [1]}
 GOOD = "【李豆沙】她半分钟后真的破防了"
@@ -62,14 +61,19 @@ def fresh_layout():
     layout_mod.layout.cache_clear()
 
 
-def _cand(title, *, person="她越长大越讨厌看那种有规矩的"):
-    return {"title": title, "on_stage": ["李豆沙"], "punchline_person": person,
-            "swap_check": {"holds_with_other_host": False, "reason": "换主播不成立"}}
+def _cand(title):
+    return {"sells": "事", "landing": 1, "pairing": "x", "title_body": title.removeprefix("【李豆沙】"),
+            "cover_lines": ["破防了", "半分钟就崩"], "on_stage": ["李豆沙"], "involved": [], "support": "", "why": "x"}
 
 
 def _answer(*titles):
-    return json.dumps({"candidates": [_cand(t) for t in titles], "recommended": 0, "cover_lines": ["破防了", "半分钟就崩"]},
-                      ensure_ascii=False)
+    return json.dumps({"candidates": [_cand(t) for t in titles], "order": list(range(len(titles)))}, ensure_ascii=False)
+
+
+def _writer_body(skill):
+    """writer-prompt.md after its first `---`, without its `## 输出` section (read here, independent of the code)."""
+    body = (skill / "references/writer-prompt.md").read_text(encoding="utf-8").split("\n---\n", 1)[1]
+    return [ln for ln in body.split("\n## 输出\n", 1)[0].splitlines() if ln.strip()]
 
 
 def _ctx(tmp_path, answers, *, judge=(), speaker=None):
@@ -99,40 +103,27 @@ def _pick(tmp_path, answers, *, judge=(), speaker=None):
 
 
 # ----- the prompt carries the authorities, with their hashes -------------------------------------------------
-def test_the_title_prompt_carries_the_skill_the_style_note_and_the_corpus_with_their_sha256(tmp_path, fresh_layout):
+def test_the_title_prompt_carries_the_writer_body_and_the_record_names_the_authorities_sha256(tmp_path, fresh_layout):
     skill = _skill()
     ctx, cpa, _ = _pick(tmp_path, [_answer(GOOD)])
     prompt = cpa.title_prompts[0]
-    for path in (skill / "SKILL.md", skill / "references/examples.md", STYLE, CORPUS):
-        assert _sha(path) in prompt, path
-    # the skill's judge is its own template, sent as written; the record names the files it was built from
+    assert all(line in prompt for line in _writer_body(skill))          # writer-prompt.md, verbatim
+    # the skill's judges are their own templates, sent as written; the record names the files they were built from
     judge = cpa.prompts[cpa.calls.index("title-judge-r0-1")]
     template = (skill / "references/judge-prompt.md").read_text(encoding="utf-8").split("\n---\n", 1)[1]
     assert template.strip().splitlines()[0] in judge and "@@" not in judge
-    chosen = json.loads((ctx.clip_dir / "title/candidates.json").read_text(encoding="utf-8"))["chosen"]
-    assert {a["sha256"] for a in chosen["judge"]["authorities"]} == {
+    record = json.loads((ctx.clip_dir / "title/candidates.json").read_text(encoding="utf-8"))
+    assert {a["sha256"] for a in record["chosen"]["judge"]["authorities"]} == {
         _sha(skill / "SKILL.md"), _sha(skill / "references/judge-prompt.md"),
-        _sha(skill / "references/quality-judge-prompt.md")}
-    # the writing judge (skill 八.4) is its own template too, with section 四 verbatim in its rules slot
-    writing = cpa.prompts[cpa.calls.index("title-judge-r0-q1")]
-    q_template = (skill / "references/quality-judge-prompt.md").read_text(encoding="utf-8").split("\n---\n", 1)[1]
-    assert q_template.strip().splitlines()[0] in writing and "@@" not in writing
-    assert all(line in writing for line in _section(skill / "SKILL.md", "## 四、", "## 五、"))
-    assert not any(line in writing for line in _section(skill / "SKILL.md", "## 五、", "### 题封成对") if len(line) > 12)
-    assert all(line in writing for line in _section(skill / "SKILL.md", "### 题封成对", "## 六、")[1:] if line.strip())
-    for line in _section(skill / "SKILL.md", "## 四、", "## 五、") + _section(skill / "SKILL.md", "## 五、", "## 六、"):
-        assert line in prompt                                      # the skill's title and cover-text sections, verbatim
-    assert all(line in prompt for line in _section(STYLE, "## 标题", "## "))
-    corpus_doc = json.loads(CORPUS.read_text("utf-8"))
-    all_rows = [*corpus_doc["overrides"], *(r.get("append_to_entries", r) for r in corpus_doc.get("entries", []))]
-    own_bodies = [str(r["title"]).strip() for r in all_rows if (r.get("style_authorship") or {}).get("kind") == "reviewer_written"]
-    legacy_bodies = [str(r["title"]).strip() for r in corpus_doc["overrides"] if (r.get("style_authorship") or {}).get("kind") != "reviewer_written"]
-    examples_txt = (skill / "references/examples.md").read_text("utf-8")
-    corpus_block = prompt.split("### title_style.md", 1)[1]
-    assert "### 维护者 认可的参考标题" not in prompt
-    assert own_bodies and all(b in corpus_block for b in own_bodies)
-    assert legacy_bodies and all(b not in corpus_block for b in legacy_bodies)
-    assert all(b not in prompt for b in legacy_bodies if b not in examples_txt)
+        _sha(skill / "references/pair-judge-prompt.md")}
+    assert {a["sha256"] for a in record["authorities"]} >= {_sha(skill / "SKILL.md"),
+                                                            _sha(skill / "references/writer-prompt.md")}
+    # the pair judge (skill 五 题封成对) is its own template too, with that section verbatim in its rules slot
+    pair = cpa.prompts[cpa.calls.index("title-judge-r0-pair1")]
+    p_template = (skill / "references/pair-judge-prompt.md").read_text(encoding="utf-8").split("\n---\n", 1)[1]
+    assert p_template.strip().splitlines()[0] in pair and "@@" not in pair
+    assert all(line in pair for line in _section(skill / "SKILL.md", "### 题封成对", "## 六、") if line.strip())
+    assert not any(line in pair for line in _section(skill / "SKILL.md", "## 四、", "## 五、") if len(line) > 12)
 
 
 def _projection_of(skill, output):
@@ -142,8 +133,8 @@ def _projection_of(skill, output):
     return output
 
 
-def _skill_copy(original, destination, names=("SKILL.md", "references/examples.md", "references/judge-prompt.md",
-                                              "references/quality-judge-prompt.md")):
+def _skill_copy(original, destination, names=("SKILL.md", "references/writer-prompt.md", "references/judge-prompt.md",
+                                              "references/pair-judge-prompt.md", "references/exaggeration-boundary.md")):
     for name in names:
         target = destination / name
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -155,67 +146,43 @@ def test_editing_the_skill_changes_what_the_prompt_carries_and_its_hash_once_the
         tmp_path, monkeypatch, fresh_layout):
     original = _skill()
     copy = _skill_copy(original, tmp_path / "skill")
-    text = (copy / "SKILL.md").read_text(encoding="utf-8")
+    text = (copy / "references/writer-prompt.md").read_text(encoding="utf-8")
     marker = "TASK-25 守卫：这一行只在测试的 skill 副本里"
-    i = text.index("## 五、")
-    (copy / "SKILL.md").write_text(text[:i] + marker + "\n\n" + text[i:], encoding="utf-8")
+    i = text.index("\n## 封面字")
+    (copy / "references/writer-prompt.md").write_text(text[:i] + "\n" + marker + "\n" + text[i:], encoding="utf-8")
     monkeypatch.setattr(title_editorial_method, "TITLE_EDITORIAL_METHOD", _projection_of(copy, tmp_path / "method.json"))
-    _, cpa, _ = _pick(tmp_path / "clip", [_answer(GOOD)])
-    assert marker in cpa.title_prompts[0] and _sha(copy / "SKILL.md") in cpa.title_prompts[0]
-    assert _sha(original / "SKILL.md") not in cpa.title_prompts[0]
-
-
-def test_fresh_skill_source_reaches_manual_and_ordinary_offline_requests(tmp_path, monkeypatch, fresh_layout):
-    original = _skill()
-    skill = _skill_copy(original, tmp_path / "skill")
-    skill_file = skill / "SKILL.md"
-    text = skill_file.read_text(encoding="utf-8")
-    marker = "TASK-69 新编辑成员：从同一来源进入两个请求"
-    text = text.replace("## 五、", marker + "\n\n## 五、", 1)
-    skill_file.write_text(text, encoding="utf-8")
-    example = "TASK-69 新示例成员：只作为写法参照"
-    with (skill / "references/examples.md").open("a", encoding="utf-8") as out:
-        out.write("\n" + example + "\n")
-
-    monkeypatch.setattr(title_editorial_method, "TITLE_EDITORIAL_METHOD", _projection_of(skill, tmp_path / "method.json"))
-    _, cpa, _ = _pick(tmp_path / "clip", [_answer(GOOD)])
-    ordinary = title_policy.build_automatic_talk_title_prompt(
-        selection_hook="", transcript_sample="", important_ip_prompt="", clip_context_prompt="",
-        persona_asset="", style_asset="", final_transcript=srt(3),
-    )
-    sent = [ordinary]  # Offline fake transport.
-    for prompt in (cpa.title_prompts[0], sent[0]):
-        assert marker in prompt and example in prompt
-        assert _sha(skill_file) in prompt and _sha(skill / "references/examples.md") in prompt
+    ctx, cpa, _ = _pick(tmp_path / "clip", [_answer(GOOD)])
+    assert marker in cpa.title_prompts[0] and marker not in (original / "references/writer-prompt.md").read_text("utf-8")
+    shas = {a["sha256"] for a in json.loads((ctx.clip_dir / "title/candidates.json").read_text("utf-8"))["authorities"]}
+    assert _sha(copy / "references/writer-prompt.md") in shas and _sha(original / "references/writer-prompt.md") not in shas
 
 
 def test_the_title_step_reads_the_skill_text_from_the_projection_not_the_skill_directory(tmp_path, monkeypatch,
                                                                                            fresh_layout):
     """On a machine without the skill directory (the remote host) every skill text of the title step still comes, and
-    is the same, as the projection's: title_method, cover_text_rules, review_rules, judge_prompt."""
+    is the same, as the projection's: the writer body, cover_text_rules, review_rules, judge_prompt, pair_prompt."""
     monkeypatch.setenv("MANUAL_LANE_COVER_SKILL_SCRIPTS", str(tmp_path / "no-such-skill" / "scripts"))
     layout_mod.layout.cache_clear()
     assert not (tmp_path / "no-such-skill").exists()
     method = title_editorial_method.load_title_editorial_method()
     authority = title_authority
-    assert authority.title_method().text.count(title_editorial_method.format_title_editorial_method(method)) == 1
     rules, rules_source = authority.cover_text_rules()
-    assert rules == title_editorial_method.cover_text(method) and rules.startswith("## 五、")
-    assert method.sections.endswith(rules) and rules_source.sha256 == method.sources[0].sha256
+    assert rules == title_editorial_method.cover_text(method) and rules.startswith("## 封面字")
+    assert rules in method.writer and rules_source.sha256 == method.sources[1].sha256
     review, review_sources = authority.review_rules()
-    assert method.sections in review and method.judge_rules in review and method.sources[0].sha256 in review
-    assert [s.sha256 for s in review_sources] == [method.sources[0].sha256]
+    assert method.writer in review and authority.fact_rules(method) in review and method.sources[0].sha256 in review
+    assert [s.sha256 for s in review_sources] == [method.sources[1].sha256, method.sources[0].sha256]
     judge, judge_sources = authority.judge_prompt("1 0:00.00 [李豆沙] 句子", "【李豆沙】标题", ["封面一", "封面二"])
-    assert method.judge_rules in judge and "@@" not in judge and "标题：【李豆沙】标题" in judge
+    assert authority.fact_rules(method) in judge and "@@" not in judge and "标题：【李豆沙】标题" in judge
     assert judge.startswith(method.judge_template.split("@@")[0])
     assert [s.sha256 for s in judge_sources] == [method.sources[0].sha256, method.judge_source.sha256]
-    writing, writing_sources = authority.quality_prompt("1 0:00.00 [李豆沙] 句子", "【李豆沙】标题")
-    assert title_editorial_method.title_rules(method) in writing and "@@" not in writing and "正文：标题" in writing
-    assert [s.sha256 for s in writing_sources] == [method.sources[0].sha256, method.quality_source.sha256]
+    pair, pair_sources = authority.pair_prompt("1 0:00.00 [李豆沙] 句子", "【李豆沙】标题", ["封面一"])
+    assert method.pair_rules in pair and "@@" not in pair
+    assert [s.sha256 for s in pair_sources] == [method.sources[0].sha256, method.pair_source.sha256]
     ctx, cpa, _ = _pick(tmp_path / "clip", [_answer(GOOD)])
     chosen = json.loads((ctx.clip_dir / "title/candidates.json").read_text(encoding="utf-8"))
     assert {a["sha256"] for a in chosen["authorities"]} >= {s.sha256 for s in method.sources}
-    assert method.sections in cpa.title_prompts[0]
+    assert title_editorial_method.writer_rules(method) in cpa.title_prompts[0]
 
 
 @pytest.mark.parametrize("broken", ["missing", "malformed"])
@@ -289,8 +256,8 @@ def test_the_review_prompt_carries_the_skills_title_rules_and_hash(tmp_path, mon
     skill = _skill()
     ctx, cpa = _package(tmp_path, monkeypatch, _review())
     sp.step9_review(ctx)
-    assert _sha(skill / "SKILL.md") in cpa.prompts[0]
-    assert all(line in cpa.prompts[0] for line in _section(skill / "SKILL.md", "## 四、", "## 五、"))
+    assert _sha(skill / "SKILL.md") in cpa.prompts[0] and _sha(skill / "references/writer-prompt.md") in cpa.prompts[0]
+    assert all(line in cpa.prompts[0] for line in _writer_body(skill))
 
 
 @pytest.mark.parametrize("module", ["step6_title", "title_authority", "stage_package"])

@@ -10,6 +10,7 @@
   "cover_skill_scripts": "skills/title-cover/scripts",
   "search_mcp_url": "http://search-router.example:3310/mcp",
   "recordings_direct_root": "/home/user/manual-work/recordings-direct",
+  "xasr_model_dir": "/home/user/manual-work/assets/asr-models/x-asr-zh-en-int8",
   "speaker_v8": {
     "_doc": "The frozen v8 speaker workspace (TASK-5 item 8): its code and classifier, the CAM++ venv, model copy and scorer. Frozen artefacts under the registered production root (preflight refuses a path outside it), placed and checked by scripts/provision_oci3_speaker_env.sh from this block: code_dir is the root, python/model/score sit at venv/bin/python, model/campp, score_oci3.py below it.",
     "code_dir": "/opt/bilive/speaker-env/v8",

@@ -84,7 +84,7 @@ def test_the_lane_names_no_channel() -> None:
 def test_a_prompt_gets_the_channel_from_the_profile() -> None:
     fields = channel.prompt_fields()
     assert fields["host"] == channel.profile().display_name
-    for name in ("boundary.md", "title.md", "cover_judge.md", "subtitle_playbook_rules.md", "listen_blind.md"):
+    for name in ("boundary.md", "title_inputs.md", "cover_judge.md", "subtitle_playbook_rules.md", "listen_blind.md"):
         text = channel.prompt(name)
         assert all("{" + key + "}" not in text for key in fields), name
     assert channel.profile().display_name in channel.prompt("boundary.md")

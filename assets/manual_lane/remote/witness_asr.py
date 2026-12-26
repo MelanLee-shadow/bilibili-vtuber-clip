@@ -14,6 +14,11 @@ OUTDIR/<provider>.json with either
 or
   {"status": "UNAVAILABLE", "reason_code": "...", "message": "..."}  (no endpoint or keys).
 
+A provider's client refusing what we handed it before any request (provider_failure_class.LOCAL_HANDOFF_REASONS), or an error
+out of the call that is neither the client's nor the network's (recogniser_health.ours), is our fault: both providers are still
+recorded, then the last stdout line is `WITNESS_WINDOWS_HANDOFF_ERROR {json}` (the one marker, recogniser_health.handoff_line)
+and the exit code is 3, so the lane stops the step instead of reading UNAVAILABLE as "that recogniser heard nothing".
+
 One call per provider and cut: an OK result, or an UNAVAILABLE result from a completed HTTP 2xx response, is reused
 when input_sha256 (the extracted audio) and model match; an UNAVAILABLE result also needs adapter_sha256 (the provider
 module's source hash) to match, so a parser fix re-reads the cut instead of trusting the old verdict.  A reply whose billed
@@ -75,6 +80,10 @@ def billed(name, raw):
 
 def _mai_hotwords():
     return importlib.import_module("src.autoslice.mai_hotwords")
+
+
+def _recogniser_health():
+    return importlib.import_module("src.autoslice.manual_lane.recogniser_health")
 
 
 def provider_call(name, hotwords):
@@ -148,6 +157,8 @@ def record(name, call, audio, outdir, duration_ms, input_sha, hotwords):
         result = {"status": "UNAVAILABLE", "reason_code": getattr(exc, "reason_code", None) or type(exc).__name__,
                   "message": str(exc)[:200], "input_sha256": input_sha, "model": model, "adapter_sha256": adapter, "billed": billed(name, meta.get("raw_response")),
                   "elapsed_s": round(time.monotonic() - started, 2), "http_status": meta.get("http_status")}
+        if _recogniser_health().ours(exc):      # neither the client's error nor the network's: our code (main exits non-zero)
+            result["local_fault"] = True
     result["hotwords_sha256"] = identity
     dest.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     print(name, result["status"], result.get("reason_code", ""), result.get("segment_count", ""), flush=True)
@@ -166,9 +177,11 @@ def main(argv):
     if os.environ[REPO_ENV] not in sys.path:     # once per process, not once per call
         sys.path.insert(0, os.environ[REPO_ENV])
     hotwords = _mai_hotwords().channel_hotwords(Path(os.environ[REPO_ENV]))
-    for name in ("moss", "mai"):
-        if name in providers:
-            record(name, provider_call(name, hotwords), audio, outdir, duration_ms, input_sha, hotwords)
+    results = [{**record(name, provider_call(name, hotwords), audio, outdir, duration_ms, input_sha, hotwords), "provider": name}
+               for name in ("moss", "mai") if name in providers]
+    if line := _recogniser_health().handoff_line(results):    # the client refused what we handed it, or our own error: not "heard nothing"
+        print(line, flush=True)
+        return 3
     print("WITNESS_DONE")
     return 0
 

@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
 from src.autoslice.profile.channel_envelope import parse_talk_title
 
-from . import text_overlap
+from . import channel, text_overlap, title_names
 from .config import unknown_participant
 from .layout import REPO_ROOT, layout
 
@@ -152,7 +152,6 @@ def host_layer(name: str, recent: Sequence[str] = ()) -> GuestLayer | None:
 def _chat_prefix(line: str) -> tuple[str, str] | None:
     """Canonical viewer/chat prefix `(tag, quote)` for `SC：台词` / `弹幕：台词` / `{fans_name}：台词` cover lines, or None."""
     import unicodedata
-    from . import channel
 
     head, colon, words = line.replace(":", "：").partition("：")
     if not colon or not words.strip():
@@ -170,7 +169,9 @@ def _named(line: str, names: Sequence[str]) -> str | None:
     """The speaker a cover line names itself (「名字：原话」, 70-cover), when that name is a participant."""
     written = line.replace(":", "：")
     head = written.split("：", 1)[0].strip() if "：" in written else ""
-    return next((n for n in names if len(head) >= 2 and (head in n or n in head)), None)
+    if names and title_names.host_label(head, names[0]):
+        return names[0]
+    return next((n for n in names[1:] if len(head) >= 2 and (head in n or n in head)), None)
 
 
 def line_speakers(track: Sequence[Mapping[str, object]], known: Mapping[int, str], cover_lines: Sequence[str],

@@ -1,6 +1,7 @@
-"""The writing half of the title/cover pair: the writer is told the pairing the reading chose and states how the pair is
-divided, the writing judge reads the cover words beside the title and vetoes a pair whose division does not hold or whose
-order is wrong, and the block step only lays out.  Fakes only: no model, no network."""
+"""The writing half of the title/cover pair : the writer writes each pair with its own division (`pairing`),
+the pair judge (skill 五 「题封成对」, references/pair-judge-prompt.md) reads the cover words beside the title -- never the
+pairing the reading chose -- and vetoes a pair whose division does not hold or whose order is wrong, and the block step
+only lays out.  Fakes only: no model, no network."""
 
 from __future__ import annotations
 
@@ -8,93 +9,76 @@ import json
 from pathlib import Path
 
 import pytest
-from test_title_keep import COVER_1, T1_BODY, _answer, _step6_ctx
+from test_title_keep import T1_BODY, _answer, _step6_ctx
 
-from src.autoslice.manual_lane import step6_title, title_acceptance, title_authority, title_understanding
+from src.autoslice.manual_lane import step6_title, title_acceptance, title_authority
 from src.autoslice.manual_lane.runner import StepOutcome
 
 PROMPTS = Path(__file__).resolve().parents[2] / "assets/manual_lane/prompts"
 PAIR_OK = {"division_holds": True, "order_ok": True, "why": ""}
 
 
-def _quality(**pair):
-    return {"named": {"ok": True, "why": ""}, "mishap": {"ok": True, "words": "x", "why": ""},
-            "last_clause": {"text": "x", "whose": "host", "evidence": "3"},
-            "banned": {k: "" for k in title_authority.quality_shape(
-                title_authority.load_title_editorial_method().quality_template).banned},
-            "pronouns": [], "setup": {"ok": True, "why": ""}, "open": {"ok": True, "why": ""},
-            "swap": {"holds_with_other_host": False, "why": ""}, "pair": {**PAIR_OK, **pair}, "overall": "PASS",
-            "fail_reasons": []}
-
-
 # ----- the judge ------------------------------------------------------------------------------------------------
-def test_the_writing_judge_reads_the_cover_words_and_the_pairing_beside_the_title():
-    text, _ = title_authority.quality_prompt("1 0:00.00 [李豆沙] 一句", "【李豆沙】标题正文", ["封面甲", "封面乙"], "互相解释")
-    assert "封面字：封面甲 / 封面乙" in text and "读片定的题封配合：互相解释" in text and "@@" not in text
-    bare, _ = title_authority.quality_prompt("1 0:00.00 [李豆沙] 一句", "【李豆沙】标题正文")
-    assert "封面字：（无封面字）" in bare and "读片定的题封配合：（未标明）" in bare
-
-
-def test_the_template_asks_for_the_pair_item_and_the_judge_answer_is_checked_against_it():
-    template = title_authority.load_title_editorial_method().quality_template
-    assert title_authority.quality_shape(template).pair
-    assert title_authority.quality_verdict(_quality())["overall"] == "PASS"
-
-
-@pytest.mark.parametrize("pair,reason", [({"division_holds": False}, "题封分工不成立"),
-                                         ({"order_ok": False}, "题封顺序泄底"),
-                                         ({"division_holds": None}, "题封分工不成立")])
-def test_a_pair_whose_division_or_order_does_not_hold_is_failed_by_the_writing_judge(pair, reason):
-    verdict = title_authority.quality_verdict(_quality(**pair))
-    assert verdict["overall"] == "FAIL" and any(reason in r for r in verdict["fail_reasons"])
-
-
-def test_a_writing_judge_answer_without_the_pair_item_is_not_a_pass():
-    answer = _quality()
-    del answer["pair"]
-    verdict = title_authority.quality_verdict(answer)
-    assert verdict["overall"] == "FAIL" and any("没有判题封分工" in r for r in verdict["fail_reasons"])
-
-
-def test_a_template_that_does_not_ask_for_the_pair_is_not_held_to_it(monkeypatch):
-    """Another channel's template without the item is judged as before."""
+def test_the_pair_judge_reads_the_cover_words_beside_the_title_and_the_pair_rules():
+    text, sources = title_authority.pair_prompt("1 0:00.00 [李豆沙] 一句", "【李豆沙】标题正文", ["封面甲", "封面乙"])
     editorial = title_authority.load_title_editorial_method()
-    template = "\n".join(line.replace('"pair":{"division_holds":true,"order_ok":true,"why":""},', "")
-                         for line in editorial.quality_template.splitlines())
-    monkeypatch.setattr(title_authority, "load_title_editorial_method",
-                        lambda: type(editorial)(**{**editorial.__dict__, "quality_template": template}))
-    answer = _quality()
-    del answer["pair"]
-    assert not title_authority.quality_shape(template).pair
-    assert title_authority.quality_verdict(answer)["overall"] == "PASS"
+    assert "封面甲 / 封面乙" in text and "标题正文" in text and editorial.pair_rules.strip() in text and "@@" not in text
+    assert sources == (editorial.sources[0], editorial.pair_source)
+    bare, _ = title_authority.pair_prompt("1 0:00.00 [李豆沙] 一句", "【李豆沙】标题正文", [])
+    assert "（无封面字）" in bare
+
+
+def test_the_pair_rules_are_the_skills_section_verbatim():
+    from src.autoslice import title_editorial_method as tem
+
+    root = Path(__file__).resolve().parents[2]
+    for channel in ("huali", "sumi", "sumire"):
+        skill = (root / "assets" / channel / "title_method/SKILL.md").read_text(encoding="utf-8")
+        section = skill.split(tem.SKILL_PAIR_SECTION[0], 1)[1].split(tem.SKILL_PAIR_SECTION[1], 1)[0].strip()
+        deployed = json.loads((root / "assets" / channel / "title_editorial_method.json").read_text(encoding="utf-8"))
+        assert section and deployed["pair_rules"].strip() in skill and deployed["pair_rules"].strip() in section
+
+
+@pytest.mark.parametrize("pair,reason", [({"division_holds": False}, "division_holds"),
+                                         ({"order_ok": False}, "order_ok")])
+def test_a_pair_whose_division_or_order_does_not_hold_is_failed(pair, reason):
+    verdict = title_authority.pair_verdict({"pair": {**PAIR_OK, **pair}})
+    assert verdict[reason] is False and title_authority.PAIR_REASONS[reason]
+
+
+@pytest.mark.parametrize("answer", [{}, {"pair": {"division_holds": None, "order_ok": True}}, {"pair": "PASS"}])
+def test_a_pair_judge_answer_without_both_items_is_no_verdict(answer):
+    with pytest.raises(title_authority.UnreadableVerdict):
+        title_authority.pair_verdict(answer)
 
 
 # ----- the writer -----------------------------------------------------------------------------------------------
-def test_the_writer_is_told_the_pairing_and_its_halves_and_states_the_division(tmp_path):
-    pair = {"title_carries": "回答", "cover_carries": "话题", "loudest_on": "标题"}
-    answer = json.dumps({"candidates": [{"title_body": T1_BODY, "on_stage": ["李豆沙"], "landing": 1}], "recommended": 0,
-                         "pair": pair, "cover_lines": ["半分钟能怎样", "破防了"]}, ensure_ascii=False)
+def test_the_writer_is_not_told_the_readings_pairing_and_states_each_pairs_division(tmp_path):
+    answer = json.dumps({"candidates": [{"sells": "事", "landing": 1, "pairing": "封面演、标题给第二样东西",
+                                         "title_body": T1_BODY, "cover_lines": ["半分钟能怎样", "破防了"],
+                                         "on_stage": ["李豆沙"], "involved": [], "support": "", "why": "x"}],
+                         "order": [0]}, ensure_ascii=False)
     ctx, cpa, _ = _step6_ctx(tmp_path, [answer])
     picked = step6_title._pick_title(ctx)
     assert not isinstance(picked, StepOutcome), picked
     prompt = cpa.title_prompts[0]
-    assert "题封配合（读片定的，标题和封面字是一对，两边各自完整自足）：互相解释；情境/实例锚点在字幕第 3 句，反差/笑点落点在第 5 句" in prompt
-    assert "顶层 pair 写明分工" in prompt and '"pair": {"title_carries"' in prompt
-    assert json.loads((ctx.clip_dir / "title/candidates.json").read_text(encoding="utf-8"))["pair"] == pair
+    assert "题封配合（读片定的" not in prompt and "互相解释" not in prompt
+    saved = json.loads((ctx.clip_dir / "title/candidates.json").read_text(encoding="utf-8"))
+    assert saved["chosen"]["pairing"] == "封面演、标题给第二样东西"
 
 
-def test_the_judge_of_a_round_is_given_the_cover_and_the_pairing(tmp_path, monkeypatch):
+def test_the_judge_of_a_round_is_given_the_cover_and_no_pairing(tmp_path, monkeypatch):
     seen = []
-    real = title_authority.quality_prompt
+    real = title_authority.pair_prompt
 
-    def spy(track_lines, title, cover_lines=(), pairing=""):
-        seen.append((list(cover_lines), pairing))
-        return real(track_lines, title, cover_lines, pairing)
+    def spy(track_lines, title, cover_lines):
+        seen.append(list(cover_lines))
+        return real(track_lines, title, cover_lines)
 
-    monkeypatch.setattr(title_authority, "quality_prompt", spy)
+    monkeypatch.setattr(title_authority, "pair_prompt", spy)
     ctx, _cpa, _ = _step6_ctx(tmp_path, [_answer(T1_BODY, ["半分钟能怎样", "破防了"])])
     assert not isinstance(step6_title._pick_title(ctx), StepOutcome)
-    assert seen and all(pairing == title_understanding.MUTUAL and cover == ["半分钟能怎样", "破防了"] for cover, pairing in seen)
+    assert seen and all(cover == ["半分钟能怎样", "破防了"] for cover in seen)
 
 
 def test_a_receipt_records_the_pair_contract_it_was_written_under(tmp_path):
@@ -102,6 +86,7 @@ def test_a_receipt_records_the_pair_contract_it_was_written_under(tmp_path):
     assert not isinstance(step6_title._pick_title(ctx), StepOutcome)
     receipt = json.loads((ctx.clip_dir / title_acceptance.RECEIPT).read_text(encoding="utf-8"))
     assert receipt["pair_rules"] == title_acceptance.PAIR_RULES == 3
+    assert receipt["pair"]["overall"] == "PASS" and "pairing" not in receipt["pair"]
 
 
 # ----- the block step only lays out -----------------------------------------------------------------------------

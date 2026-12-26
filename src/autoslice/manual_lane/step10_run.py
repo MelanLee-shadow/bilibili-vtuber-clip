@@ -9,8 +9,8 @@ Waiting is part of the step.  `run` answers 6 (still in progress): the same comm
 `upload.wait.poll_interval_s`, at most `max_polls` times; then the step stops at UPLOAD_WAITING_LIVE and the next `run` only
 polls on (the plan is never made again).  An upload refused for quota (8) stops at UPLOAD_WAITING_QUOTA with the earliest time to
 retry; one refused because another upload holds the tool's lock is run again after the interval (UPLOAD_WAITING_LOCK when the polls
-are used up).  A manifest the tool refuses as made under an earlier archive policy (its type is no longer the rule's, nothing
-sent) stops at UPLOAD_MANIFEST_STALE and the next `run` makes and verifies the manifest again.  A human first-publication run
+are used up).  A manifest the tool refuses as made under an earlier rule (its type is no longer the rule's, or its description has an
+address outside Bilibili; nothing sent) stops at UPLOAD_MANIFEST_STALE and the next `run` makes and verifies the manifest again.  A human first-publication run
 records a release bound to the verified manifest; a paused automatic continuation whose manifest or seal has changed stops at
 UPLOAD_RELEASE_STALE for renewed human review and release.  Any other unexpected return code fails the step with the tool's own words.  Progress is kept in upload/upload_state.json:
 the phases done, the commands run with their return codes and times, the road, and the package seal it was started for.
@@ -79,6 +79,8 @@ RECHECK_INCOMPLETE = "UPLOAD_RECHECK_INCOMPLETE"
 MANIFEST_STALE = "UPLOAD_MANIFEST_STALE"
 RELEASE_STALE = "UPLOAD_RELEASE_STALE"
 STALE_POLICY = "清单的投稿类型不是现行规则"    # lane_publish.first.STALE_POLICY: refused before anything was sent
+STALE_DESCRIPTION = "清单的简介不是现行规则"    # lane_publish.first.STALE_DESCRIPTION: likewise
+STALE_WORDS = (STALE_POLICY, STALE_DESCRIPTION)
 STALE_DIGEST = "清单已不是放行/核验时的那份"
 
 _sleep = time.sleep         # a test replaces these two
@@ -453,7 +455,7 @@ class _Run:
         self._save()
         if self.ctx.continue_released:
             _stale_release()
-        stop(MANIFEST_STALE, f"上传清单是按旧的投稿类型做的，没有投出：{words}；下次 run 按现行规则重做清单再投")
+        stop(MANIFEST_STALE, f"上传清单是按旧规则（投稿类型或简介）做的，没有投出：{words}；下次 run 按现行规则重做清单再投")
 
     def _upload(self) -> None:
         job, state = self.job, self.state
@@ -475,7 +477,7 @@ class _Run:
                         state["quota_retry_epoch"] = float(until.group(1))
                         self._save()
                         stop(WAITING_QUOTA, f"账号首发配额不足：{words[-300:]}；可重试的最早时间 {_at(state['quota_retry_epoch'])}")
-                    if rc == 3 and STALE_POLICY in words:
+                    if rc == 3 and any(w in words for w in STALE_WORDS):
                         self._stale_manifest(words)
                     if rc != 0:
                         stop(COMMAND_FAILED, f"quota 返回码 {rc}（预期 0 或 8）：{words}")
@@ -490,7 +492,7 @@ class _Run:
                 rc, words = self._send(job)
                 if rc == 3 and self.ctx.continue_released and STALE_DIGEST in words:
                     _stale_release()
-                if rc == 3 and STALE_POLICY in words:
+                if rc == 3 and any(w in words for w in STALE_WORDS):
                     self._stale_manifest(words)
                 if rc == 7 and resumes:
                     stop(WAITING_LIVE, f"已投出、还没公开（多半在审核）：{words[-300:]}；下次 run 再发同一条 upload，从账本里的 BV 接着核对")

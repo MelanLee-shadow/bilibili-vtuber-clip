@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 import json
 
-from fakes import MERGE, FakeRemote, FakeSearch, make_ctx
+from fakes import FakeRemote, FakeSearch, make_ctx
 
 from src.autoslice.manual_lane import circle_context as cc
 from src.autoslice.manual_lane import graph_context, references
@@ -63,24 +63,6 @@ def test_the_draft_is_read_once_and_what_is_found_goes_to_the_subtitle_agent_as_
     changed = [dict(c, text=c["text"] + "啊") for c in DRAFT]                   # another draft is another reading
     references.for_subtitles(ctx, changed)
     assert len(cpa.calls) > 2
-
-
-def test_the_title_step_does_not_search_again_what_the_subtitle_step_looked_up(tmp_path):
-    cpa = Cpa()
-    ctx = _ctx(tmp_path, cpa)
-    references.for_subtitles(ctx, DRAFT)
-    searched = len(ctx.adapters.lookup.calls)
-    merged = dict(json.loads(MERGE), unexplained=[{"term": "某某联盟", "cues": [3], "why": "笑点靠它"},
-                                                 {"term": "新的指称", "cues": [1], "why": "没解释"}])
-    cpa.known["新的指称"] = ("一个新企划。", "")
-    found = cc.gather(ctx, merged, "1 大家好\n2 " + HEARD + "\n3 某某联盟又开会了", [], graph_context.read(ctx, []))
-    asked = [q for q, _ in ctx.adapters.lookup.calls[searched:]]
-    assert asked and all(q.startswith("新的指称") for q in asked)                # only the reference nobody had looked up
-    by_term = {t["term"]: t for t in found["terms"]}
-    assert by_term["某某联盟"]["status"] == cc.NOT_FOUND and by_term["新的指称"]["status"] == cc.FOUND
-    assert by_term[HEARD]["status"] == cc.FOUND                                 # what the subtitle step found comes along
-    assert f"（规范写法：{SAYING}）" in cc.block(found)
-    assert references.load(ctx)["新的指称"]["stage"] == references.TITLE
 
 
 def test_nothing_here_stops_the_step(tmp_path):
@@ -519,3 +501,27 @@ def test_step3_references_do_not_take_a_meaning_line_as_spelling_authority(tmp_p
     monkeypatch.setattr(circle_context, "look_up", lambda _ctx, asked, *_a, **_k: looked.extend(t["term"] for t in asked))
     refs = references.for_subtitles(ctx, [{"id": 27, "start": 0.0, "end": 1.0, "text": "谢谢天蓝青钢镚"}])
     assert "知识图已有：钢镚" not in refs["line"] and looked == ["钢镚"]
+
+
+def test_step3_reference_spotter_sees_concurrent_danmaku_when_present(tmp_path):
+    from src.autoslice.manual_lane import chat_window
+
+    seen_prompts: list[str] = []
+
+    class RecordingSpotCpa(Cpa):
+        def ask(self, *, call_id, prompt_text, model, effort, remote_dir, max_output_tokens=None, json_object=False, source=None):
+            if call_id == references.SPOT_CALL:
+                seen_prompts.append(prompt_text)
+            return super().ask(call_id=call_id, prompt_text=prompt_text, model=model, effort=effort,
+                               remote_dir=remote_dir, max_output_tokens=max_output_tokens, json_object=json_object, source=source)
+
+    ctx = _ctx(tmp_path, RecordingSpotCpa(spot=[]))
+    (ctx.clip_dir / "danmaku").mkdir(parents=True, exist_ok=True)
+    (ctx.clip_dir / "danmaku/lines.json").write_text(
+        json.dumps([{"t_s": 5.0, "text": "懂了，苹果=大果"}, {"t_s": 12.0, "text": "听说圣诞节就要吃一个大果"}], ensure_ascii=False),
+        encoding="utf-8",
+    )
+    references.for_subtitles(ctx, [{"id": 1, "start_s": 0.0, "end_s": 3.0, "text": "《Bad Apple!!》，坏大果。"}])
+    assert len(seen_prompts) == 1
+    assert chat_window.READING_HEAD in seen_prompts[0]
+    assert "听说圣诞节就要吃一个大果" in seen_prompts[0]

@@ -1,7 +1,7 @@
 """Step 6 cover: scoring on the measured face, ranking all routes together, and the thumbnail-checked choice.
 
 All routes' candidates are compared at once. The 25 % reference reads the live host's face carried through the actual
-crop. An emote supplies that face only when the host is explicitly absent from the frame. An unmeasured legacy candidate
+crop. An emote supplies that face as the sole subject of a mood cover or when the live host is confirmed absent. An unmeasured legacy candidate
 keeps the judge's reading, marked `judge`, and ranks behind candidates whose host face was measured.
 
 Ranking puts the live host ahead of the confirmed-absence emote exception; faces under the reference line follow larger
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 FRAME_W, FRAME_H = 1920, 1080
 # the measured facts the remote tool leaves on a row, carried into the scored row and choose.json unchanged
-ROW_FACTS = ("punch_ink_h", "punch_floor_px", "punch_below_floor", "text_plan", "crop_plan", "render_s", "phases_s", "background",
+ROW_FACTS = ("image_sha256", "punch_ink_h", "punch_floor_px", "punch_below_floor", "text_plan", "crop_plan", "render_s", "phases_s", "background",
              "cover_layout", "cover_layout_note", "pixel_audit", "host_face_origin", "host_face_reason", "render")
 
 
@@ -37,7 +37,7 @@ def actual_template(chosen: Mapping[str, object]) -> str | None:
     text, rows = actual.get("text"), actual.get("rows")
     if not isinstance(text, str):
         return None
-    if not is_blocks and text in ("left", "right") and rows in ("lines", "column"):
+    if not is_blocks and text in ("left", "right") and rows in ("lines", "column", "stack"):
         return f"{'column' if rows == 'column' else 'side'}-{text}"
     if rows != "lines":
         return None

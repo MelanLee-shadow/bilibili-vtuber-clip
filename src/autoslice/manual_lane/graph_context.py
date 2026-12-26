@@ -203,17 +203,18 @@ def _spelled(surface: str, text: str, least: int, common: set[str]) -> bool:
     return re.search(rf"(?<![A-Za-z0-9]){re.escape(surface)}(?![A-Za-z0-9])", text, re.ASCII | re.IGNORECASE) is not None
 
 
-def _spelling_in(text: str) -> Callable[[Node], str | None]:
+def _spelling_in(text: str, *also_in: str) -> Callable[[Node], str | None]:
     """The spelling of a node that stands in `text` (detection's exclusions, `_spelled`), or None."""
     cfg = rules("detection")
     least = int(cfg.get("latin_min_letters") or 1)
     common = {w.lower() for w in cfg.get("latin_common_words") or []}
-    return lambda n: next((s for s in dict.fromkeys(n.surfaces()) if _spelled(s, text, least, common)), None)
+    return lambda n: next((s for s in dict.fromkeys(n.surfaces())
+                           if _spelled(s, text, least, common) and all(s in t and _spelled(s, t, least, common) for t in also_in)), None)
 
 
-def spelling_in(node: Node, text: str) -> str | None:
-    """The spelling of `node` that stands in `text` (detection's exclusions), or None: `named` for one node and one text."""
-    return _spelling_in(text)(node)
+def spelling_in(node: Node, text: str, *also_in: str) -> str | None:
+    """Find a spelling present in text and verbatim in each additional source, trying every alias."""
+    return _spelling_in(text, *also_in)(node)
 
 
 def named(graph: Graph, texts: Iterable[str]) -> list[tuple[Node, str]]:
@@ -357,6 +358,25 @@ def background(graph: Graph, nodes: Sequence[Node], on: dt.date | None = None, s
                                  for e, hub, o in links])[:CLUES_PER_ENTITY])
     clue_lines = _ranked(clue_raw)[:CLUES_PER_CLIP]
     return GraphContext(COMBINED, "", graph, tuple(nodes), tuple([*accepted_lines, *_ranked(stream_raw), *clue_lines]))
+
+
+def writer_term_links(context: GraphContext, played: set[str], on: dt.date | None) -> str:
+    """Outgoing, confirmed term connections for the writer only. Never expand the reading or blind glossary."""
+    graph = context.graph
+    if graph is None:
+        return ""
+    around = CrawlWindow.around(on) if on else None
+    rows = []
+    for term in context.mentioned:
+        if term.id not in played or term.kind != "term" or term.status != "accepted":
+            continue
+        for edge, other in graph.neighbors(term.id, types=("related_to",)):
+            if edge.from_id != term.id or other.kind != "term" or not edge.note:
+                continue
+            if not _placed(edge.valid, around) or not _placed(other.valid, around):
+                continue
+            rows.append(f"{term.names['display']} → {other.names['display']}：{edge.note}")
+    return _section("读片认出的梗可以这样联想（仅供看片人接话，不能当作本片台词或事实，不合语境就不用）", rows)
 
 
 def clip_day(ctx: Ctx) -> dt.date | None:

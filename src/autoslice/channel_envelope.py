@@ -25,7 +25,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 
-from .profile.channel_envelope import ENVELOPE_OPENER as ENVELOPE_OPENER, _TALK_PREFIX as _TALK_PREFIX, HOST_NAMES as HOST_NAMES, EnvelopeError as EnvelopeError, RelatedStreamer as RelatedStreamer, render_talk_title_prefix as render_talk_title_prefix, parse_talk_title as parse_talk_title, render_talk_title as render_talk_title, resolve_partners as resolve_partners, talk_envelope_violations as talk_envelope_violations  # noqa: F401
+from .profile.channel_envelope import ENVELOPE_OPENER as ENVELOPE_OPENER, _TALK_PREFIX as _TALK_PREFIX, HOST_NAMES as HOST_NAMES, EnvelopeError as EnvelopeError, RelatedStreamer as RelatedStreamer, parse_talk_title as parse_talk_title, render_talk_title as render_talk_title, resolve_partners as resolve_partners, talk_envelope_violations as talk_envelope_violations  # noqa: F401
 
 
 RELATED_STREAMER_LABEL = "相关主播："

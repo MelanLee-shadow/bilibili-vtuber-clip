@@ -206,14 +206,6 @@ def current(intent):
     return intent["templates"][intent["index"]] if intent["index"] < len(intent["templates"]) else None
 
 
-def writer_instruction(ctx):
-    intent = getattr(ctx, "_cover_layout_intent", None)
-    template = current(intent) if intent else None
-    return ("\n\n## 本片先定的封面构图\n" + describe(template, intent["table"])
-            + "上述行数仅约束 cover_mode=\"giant\"（1–2 行单区大字）；若需写 3 行封面（如上二下一分位置摆放）或 2–3 拍现场交锋，直接选 cover_mode=\"blocks\" 在 cover_lines 写 2–3 行（每行≤9字），系统自动分块排到画面不同位置。"
-            if template else "")
-
-
 def free_failure(cover, rows):
     """A text/layout refusal goes back before starting any paid picture route."""
     from .step6_cover_types import CoverRenderResult
@@ -236,7 +228,7 @@ def free_failure(cover, rows):
     note = "；".join(text or geometry)
     cover.process.append(f"所定构图未通过：{note}")
     measured = [row["capacity"] for row in rows if row.get("capacity")]
-    best = max(measured, key=lambda item: item.get("zone_limits", {}).get("punch_chars", -1), default=None)
+    best = max(measured, key=lambda item: (bool(item.get("stack_refusal")), item.get("zone_limits", {}).get("punch_chars", -1)), default=None)
     refusals = [row for row in rows if str(row.get("failure") or "").startswith(("LAYOUT_TEXT_REFUSED:", "LAYOUT_INAPPLICABLE:"))]
     frame = [row for row in refusals if _capacity_tool().refused_by_frame(row.get("capacity"), row.get("cause"))]
     words = [row for row in refusals if row not in frame and str(row["failure"]).startswith("LAYOUT_TEXT_REFUSED:")]
@@ -426,16 +418,44 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title, fram
     from .step6_cover_types import CoverRenderResult
     from .step6_title import title_inputs
 
+    from . import text_overlap
+
     intent = ctx._cover_layout_intent
     _track, numbered, _subtitles = title_inputs(ctx, participant_names(ctx.session))
-    failures, kinds = [], []
-    punch_soft, face_soft, too_long = [], [], []
+    failures: list[str] = []
+    entries: list[tuple[int, object, object, bool]] = []
+    punch_soft, face_soft = [], []
     unreadable_last = None
+    col_split_impossible_why: str = ""
     retry_reasons = ("COVER_RENDER_FAILED_RC23", "COVER_LAYOUT_INAPPLICABLE", "COVER_TEXT_UNREADABLE")
 
-    def refuse(note, cover):
-        failures.append(note)
-        kinds.append(FRAME if by_frame(cover) else "words" if cover.reason == "COVER_RENDER_FAILED_RC23" else "other")
+    def frame_lacks_face_so_far() -> bool:
+        boxes = getattr(frame, "boxes", None) if frame is not None else None
+        return (
+            any("HOST_PRESENCE_UNVERIFIED" in f or "HOST_FACE_NOT_FOUND" in f for f in failures)
+            or (isinstance(boxes, dict) and "face" in boxes and not boxes["face"])
+        )
+
+    def min_column_rows_needed() -> tuple[int, int]:
+        cov_rules = rules("cover")
+        row_cap = int(cov_rules.get("column_rows_max", 4))
+        c_max = max(1, int(cov_rules.get("column_context_row_max_chars", 8)))
+        p_max = max(1, int(cov_rules.get("column_punch_row_max_chars", 4)))
+        if not lines:
+            return 0, row_cap
+        c_len = len(text_overlap.letters("".join(lines[:-1])))
+        p_len = len(text_overlap.letters(lines[-1]))
+        needed = (-(-c_len // c_max) if lines[:-1] else 0) + max(1, -(-p_len // p_max))
+        return needed, row_cap
+
+    def record_refusal(note: str, cov: object, cap_obj: object = None, *, col_failed: bool = False, replace: bool = False) -> None:
+        idx = int(intent.get("index", 0))
+        if replace and failures:
+            failures[-1] = note
+            entries[-1] = (idx, cov, cap_obj, col_failed)
+        else:
+            failures.append(note)
+            entries.append((idx, cov, cap_obj, col_failed))
 
     def remember_soft(reason, *, paid=False):
         here = (intent["index"], list(lines), intent.get("column_rows"), None)
@@ -470,7 +490,12 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title, fram
             return cover, lines
         reason = cover.note or cover.reason
         remember_soft(reason)
-        refuse(f"{template['template_id']}：{reason}", cover)
+        measured = (
+            (cover.capacity or capacity(template, intent["table"]))
+            if cover.reason == "COVER_RENDER_FAILED_RC23" and not by_frame(cover)
+            else cover.capacity
+        )
+        record_refusal(f"{template['template_id']}：{reason}", cover, measured)
         process.append(f"构图 {template['template_id']} 未通过：{reason}")
         if "GUEST_FACE_UNVERIFIED" in reason and budget.left() > 0 and not intent.get("guest_face_lookup_used"):
             attempt = budget.spend()
@@ -491,33 +516,49 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title, fram
                 return cover, lines
             reason = cover.note or cover.reason
             remember_soft(reason)
-            refuse(f"{template['template_id']} 量脸后：{reason}", cover)
+            measured = (
+                (cover.capacity or capacity(template, intent["table"]))
+                if cover.reason == "COVER_RENDER_FAILED_RC23" and not by_frame(cover)
+                else cover.capacity
+            )
+            record_refusal(f"{template['template_id']} 量脸后：{reason}", cover, measured, replace=True)
             process.append(f"构图 {template['template_id']} 量脸后仍未通过：{reason}")
         if cover.reason == "COVER_RENDER_FAILED_RC23" and not by_frame(cover):
             measured = cover.capacity or capacity(template, intent["table"])
-            if template.get("rows") == "column" and not intent.get("column_rows"):
-                # line breaks only, on the same frame: no frame-retry budget (admin 12-12); once per column template of the pass
-                attempt = intent["column_splits"] = intent.get("column_splits", 0) + 1
-                rows, why = column_rows_for(ctx, f"cover-column-rows-{attempt}", title=title, lines=lines, context=numbered,
-                                            template=template, table=intent["table"], cpa_calls=cpa_calls, cap=measured)
-                if rows:
-                    intent["column_rows"] = rows
-                    process.append(f"构图 {template['template_id']}：封面字拆成竖列短行（字不改）")
-                    cover = render(lines)
-                    cpa_calls.extend(cover.cpa)
-                    process.extend(cover.process)
-                    if cover.ok:
-                        return finish(cover)
-                    if cover.reason not in retry_reasons:
-                        return cover, lines
-                    reason = cover.note or cover.reason
-                    remember_soft(reason)
-                    refuse(f"{template['template_id']} 拆竖列后：{reason}", cover)
+            if template.get("rows") == "column" and not intent.get("column_rows") and not frame_lacks_face_so_far():
+                needed_rows, max_col_rows = min_column_rows_needed()
+                if needed_rows > max_col_rows:
+                    why_col = f"竖列最少需拆成 {needed_rows} 行，超过上限 {max_col_rows} 行"
+                    process.append(f"构图 {template['template_id']} 拆竖列短行没成：{why_col}")
+                    record_refusal(f"{template['template_id']}：{reason}（{why_col}）", cover, measured, col_failed=True, replace=True)
+                elif col_split_impossible_why:
+                    process.append(f"构图 {template['template_id']} 拆竖列短行没成：{col_split_impossible_why}")
+                    record_refusal(f"{template['template_id']}：{reason}（{col_split_impossible_why}）", cover, measured, col_failed=True, replace=True)
                 else:
-                    process.append(f"构图 {template['template_id']} 拆竖列短行没成：{why}")
-                intent["column_rows"] = None
-            if cover.reason == "COVER_RENDER_FAILED_RC23" and not by_frame(cover) and "没有拆成竖列的短行" not in (cover.note or ""):
-                too_long.append(measured)
+                    # line breaks only, on the same frame: no frame-retry budget (admin 12-12); once per column template of the pass
+                    attempt = intent["column_splits"] = intent.get("column_splits", 0) + 1
+                    rows, why = column_rows_for(ctx, f"cover-column-rows-{attempt}", title=title, lines=lines, context=numbered,
+                                                template=template, table=intent["table"], cpa_calls=cpa_calls, cap=measured)
+                    if rows:
+                        intent["column_rows"] = rows
+                        process.append(f"构图 {template['template_id']}：封面字拆成竖列短行（字不改）")
+                        cover = render(lines)
+                        cpa_calls.extend(cover.cpa)
+                        process.extend(cover.process)
+                        if cover.ok:
+                            return finish(cover)
+                        if cover.reason not in retry_reasons:
+                            return cover, lines
+                        reason = cover.note or cover.reason
+                        remember_soft(reason)
+                        measured = cover.capacity or measured
+                        record_refusal(f"{template['template_id']} 拆竖列后：{reason}", cover, measured, replace=True)
+                    else:
+                        process.append(f"构图 {template['template_id']} 拆竖列短行没成：{why}")
+                        if why != "写手不可用":
+                            col_split_impossible_why = why
+                            record_refusal(f"{template['template_id']}：{reason}（{why}）", cover, measured, col_failed=True, replace=True)
+                    intent["column_rows"] = None
         intent["index"] += 1
         if next_template := current(intent):
             tid = next_template["template_id"]
@@ -546,14 +587,51 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title, fram
             return cover, lines                 # not the layout (an unreadable thumbnail, a failed call): as in the loop
         reason = cover.note or cover.reason
         remember_soft(reason)
-        refuse(f"优选字号以下的候选复渲未达优选：{reason}", cover)
+        record_refusal(f"优选字号以下的候选复渲未达优选：{reason}", cover, cover.capacity)
         intent["accept_soft"] = False
+
+    faceless_final = frame_lacks_face_so_far()
+    kinds: list[str] = []
+    too_long = []
+    paid_blocked: list[bool] = []
+    all_templates = list(intent.get("templates") or ())
+    for t_idx, cov_obj, cap_obj, col_failed in entries:
+        cnote = str(getattr(cov_obj, "note", "") or "")
+        c_cap = getattr(cov_obj, "capacity", None) or {}
+        tpl = all_templates[t_idx] if 0 <= t_idx < len(all_templates) else {}
+        ap = tpl.get("applies") or {}
+        nominal_impossible_on_paid = len(lines) <= 2 and (
+            tpl.get("rows") == "column"
+            or ("lines" in ap and len(lines) != int(ap["lines"]))
+            or ("max_lines" in ap and len(lines) > int(ap["max_lines"]))
+            or (bool(lines) and len(lines[-1]) > int(ap.get("max_punch_chars", 9)))
+            or (len(lines) > 1 and len(lines[0]) > int(ap.get("max_first_chars", 9)))
+        )
+        if by_frame(cov_obj):  # type: ignore[no-untyped-call]
+            kinds.append(FRAME)
+            paid_blocked.append(nominal_impossible_on_paid)
+        elif getattr(cov_obj, "reason", None) == "COVER_RENDER_FAILED_RC23":
+            if "字数：要 " in cnote or ("没有拆成竖列的短行" in cnote and not col_failed):
+                kinds.append("shape")
+                paid_blocked.append(True)
+            elif faceless_final and not c_cap.get("zone_limits"):
+                kinds.append("shape")
+                paid_blocked.append(True)
+            else:
+                kinds.append("words")
+                paid_blocked.append(True)
+                if cap_obj is not None:
+                    too_long.append(cap_obj)
+        else:
+            kinds.append("other")
+            paid_blocked.append(nominal_impossible_on_paid)
+
     frame_only = FRAME in kinds and "words" not in kinds and not face_soft and unreadable_last is None
     if frame_only and frame is not None and frame.can_swap(budget):     # the frame, not the words: another frame before any paid picture
         note = f"{FRAME_REFUSED}所试各构图都是对这一帧的拒绝，不改字，换帧重排（{'；'.join(failures)[:600]}）"
         process.append(note)
         return CoverRenderResult(False, reason="COVER_LAYOUTS_EXHAUSTED", note=note, capacity=frame_refusal()), lines
-    if too_long and len(too_long) == len(failures):      # only the words' length refused: the writer, before any paid picture
+    if too_long and not face_soft and unreadable_last is None and all(paid_blocked):  # no composition can hold these words even on Tier 3
         return _too_long(too_long, lines, failures, process)
     if unreadable_last is None and (cover := paid_last(ctx, render, lines, cpa_calls, process, failures, remember_soft=remember_soft)):
         if cover.ok:
@@ -580,7 +658,9 @@ def settle(ctx, cover, lines, render, cpa_calls, process, budget, *, title, fram
             unreadable_last = cover
         if cover.reason not in retry_reasons:
             return cover, lines
-        refuse(f"{template['template_id']} 小脸候选复渲失败：{cover.note or cover.reason}", cover)
+        record_refusal(f"{template['template_id']} 小脸候选复渲失败：{cover.note or cover.reason}", cover, cover.capacity)
+        if cover.reason == "COVER_RENDER_FAILED_RC23" and not by_frame(cover) and not faceless_final:
+            too_long.append(cover.capacity or capacity(template, intent["table"]))
         process.append(failures[-1])
     if too_long:     # the words are longer than every composition holds on this frame: the writer writes them again
         return _too_long(too_long, lines, failures, process)
@@ -618,7 +698,7 @@ def settle_frames(ctx, first, lines, render, cpa_calls, process, budget, *, titl
 def _too_long(too_long, lines, failures, process):
     from .step6_cover_types import CoverRenderResult
 
-    best = max(too_long, key=lambda cap: cap.get("zone_limits", {}).get("punch_chars", -1))
+    best = max(too_long, key=lambda cap: (cap.get("zone_limits", {}).get("punch_chars", -1), cap.get("punch_max", -1)))
     note = (f"封面字「{' / '.join(lines)}」在这一帧的各构图里都放不下（{'；'.join(failures)[:600]}）；"
             f"能放下的最大容量：{_capacity_tool().describe(best)}")
     process.append(note)

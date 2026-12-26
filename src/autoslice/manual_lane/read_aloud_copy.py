@@ -428,11 +428,13 @@ def process_line(found: Sequence[Copy]) -> str:
 
 
 def heard_over(clip_dir: Path, cues: Sequence[Mapping[str, object]]) -> list[list[str]]:
-    """For each sentence, what the recognisers (asr/bcut.srt, asr/jianying.srt) wrote over its time."""
+    """For each sentence, what the recognisers (primary/secondary asr/<provider>.srt) wrote over its time."""
     from . import subtitle_track as st
+    from .lane_rules import asr_roles
 
+    names = dict.fromkeys((*asr_roles(clip_dir), "bcut", "jianying", "local_xasr"))
     asr = [st.parse_blocks(p.read_text(encoding="utf-8"))
-           for p in (clip_dir / "asr/bcut.srt", clip_dir / "asr/jianying.srt") if p.is_file()]
+           for name in names if (p := clip_dir / f"asr/{name}.srt").is_file()]
     return [[str(seg["text"]) for track in asr for seg in track
              if float(str(seg["start_s"])) < float(str(c["end_s"])) and float(str(seg["end_s"])) > float(str(c["start_s"]))]
             for c in cues]

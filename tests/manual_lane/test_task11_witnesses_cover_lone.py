@@ -87,7 +87,7 @@ def test_step_3_names_every_whole_clip_witness_and_why_one_is_missing(tmp_path, 
 
     remote = FakeRemote(on_script=script)
     text = srt(3, step=2.0).encode()
-    remote.files["/r/clip/asr/bcut.srt"] = remote.files["/r/clip/asr/jianying.srt"] = text
+    remote.files["/r/clip/asr/bcut.srt"] = remote.files["/r/clip/asr/jianying.srt"] = remote.files["/r/clip/asr/local_xasr.srt"] = text
     ctx = make_ctx(tmp_path, remote=remote, cpa=Cpa(), bcut_text=srt(3, step=2.0))
     out = si.step3_subtitles(ctx)
     line = next(p for p in out.process if p.startswith("整片 ASR 证人"))
@@ -236,7 +236,7 @@ def _ladder_ctx(tmp_path, monkeypatch, ladder, rows):
 
     remote = FakeRemote(on_script=script)
     text = srt(3, step=2.0).encode()
-    remote.files["/r/clip/asr/bcut.srt"] = remote.files["/r/clip/asr/jianying.srt"] = text
+    remote.files["/r/clip/asr/bcut.srt"] = remote.files["/r/clip/asr/jianying.srt"] = remote.files["/r/clip/asr/local_xasr.srt"] = text
     cpa = Cpa()
     return make_ctx(tmp_path, remote=remote, cpa=cpa, bcut_text=srt(3, step=2.0)), calls, cpa
 

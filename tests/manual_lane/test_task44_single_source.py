@@ -143,7 +143,7 @@ def test_ordinary_subtitle_path_exposes_single_family_evidence_without_false_cor
             return super().ask(**kw)
 
     remote = FakeRemote(script)
-    for source in ("bcut", "jianying"):
+    for source in ("bcut", "jianying", "local_xasr"):
         remote.files[f"{RD}/asr/{source}.srt"] = _srt([(0, 3, MAIN)]).encode()
     remote.files[f"{RD}/witness/out/mai.json"] = json.dumps({"status": "OK", "segments": [
         {"start_ms": 0, "end_ms": 3000, "text": MAIN, "speaker": "main"},

@@ -14,7 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from . import cover_glyph_redraw, cover_guests, cover_kept, cover_redo, cover_stage
+from . import cover_fold, cover_glyph_redraw, cover_guests, cover_kept, cover_redo, cover_stage
 from .adapters import remote_python, root_script
 from .cover_emote_pick import pick_emote
 from .cover_pick import below_floor, candidate_record, choose_checked, rank, source_host_box
@@ -53,6 +53,7 @@ from .written_cover_review import cover_record
 if TYPE_CHECKING:
     from src.autoslice.base.cpa_gemini_client import JsonValue
 
+    from .step6_cover_types import CoverStack
     from .runner import Ctx
     from .state import CpaEvent
     from .step6_cover_fallback import FallbackResult
@@ -89,21 +90,23 @@ class Cover:
     thumbs: dict[str, ThumbVerdict] = field(default_factory=dict)   # thumbnail verdicts by candidate id (each read once)
     redo_docs: dict[str, dict[str, Any]] = field(default_factory=dict)   # a redo frame's path -> its frame record (cover_kept)
 
+    _thumb_cache: dict[tuple[str, tuple[str, ...], str | None, str | None], ThumbVerdict] = field(default_factory=dict, init=False)
+
     def __post_init__(self) -> None:
         if not self.stages:
             self.stages.append(list(self.routes))
 
     def thumb(self, cid: str, cover_lines: Sequence[str], identity: str, punch_line: str | None = None) -> ThumbVerdict:
-        cache = getattr(self, "_thumb_cache", None)
-        if cache is None:
-            cache = self._thumb_cache = {}
+        cache = self._thumb_cache
         row = next((r for r in self.log.rows if r.get("id") == cid), None) or {}
-        sha_ = cast("str | None", row.get("image_sha256"))
+        if (stack := self.job.get("stack")) and row and (row.get("spec") or {}).get("stack"):
+            cover_lines, punch_line = cover_fold.displayed(cast("CoverStack", stack)["blocks"])
+        sha_ = row.get("image_sha256")
         key = (cid, tuple(cover_lines), sha_, punch_line)
         if key not in cache:
             if cid in self.thumbs and key == (cid, tuple(cover_lines), None, None):
                 return self.thumbs[cid]
-            def check(expect):
+            def check(expect: str | None) -> ThumbVerdict:
                 return _thumb(self.ctx, cid, rules("cover")["thumb_width_px"], cover_lines, identity, self.calls,
                               job=self.job, expect_sha=expect, punch_line=punch_line)
             # a Chinese character copied as another on a line-template candidate: drawn again in the second font, read again
@@ -142,12 +145,16 @@ class Cover:
                 if row.get("route") == "screenshot" and source and job.get("frame") == self.job.get("frame"):
                     self.job["source_host_face"] = source
                     self.job["source_host_face_frame"] = self.job["frame"]
+                if row.get("status") == "RENDERED" and (stack := job.get("stack")):
+                    spec = row.get("spec") or {}
+                    if not spec.get("stack") or spec.get("blocks") != stack["blocks"]:
+                        row["status"], row["failure"] = "FAILED", "COVER_RENDERER_OUTDATED: folded words missing or changed"
                 fallback = str((row.get("cover_layout") or {}).get("fallback") or "")
                 target = job.get("layout_target")
                 if row.get("status") == "RENDERED" and (
                         "recent_repeat_forced" in fallback or "adjacent_repeat_forced" in fallback
                         or (target and (row.get("render") or {}).get("template_id") != target)):
-                    row.update(status="FAILED", failure="COVER_LAYOUT_TARGET_MISMATCH_OR_FORCED_REPEAT")
+                    row["status"], row["failure"] = "FAILED", "COVER_LAYOUT_TARGET_MISMATCH_OR_FORCED_REPEAT"
                     self.process.append(f"封面构图失败：{row['id']} 与所定构图不符或强制重复近期构图")
         from .cover_layout_feedback import remember_generated_picture
         remember_generated_picture(self.ctx, self.calls)
@@ -185,9 +192,31 @@ class Cover:
         for row in rows:
             if row.get("cover_layout_note"):
                 self.process.append(f"{row['id']} {row['cover_layout_note']}")
-            if row.get("host_face_origin") in ("emote_no_live_host", "unknown"):
+            if row.get("host_face_origin") in ("emote_no_live_host", "emote_subject", "unknown"):
                 self.process.append(f"{row['id']} 主体脸来源：{row.get('host_face_reason')}")
         return rows
+
+    def restyle(self, row: CoverCandidate, style: str) -> None:
+        """Replace only the unreadable free route. Keep its failed receipt and every other candidate."""
+        route, cid = row["route"], row["id"]
+        previous = next(run for run in reversed(self.runs) if route in run.routes and run.rows)
+        job = json.loads((self.ctx.clip_dir / f"cover/job-{previous.name}.json").read_text())
+        job["stack"]["unreadable_styles"] = [style]
+        prior, frame_t = self.log.made[cid]
+        number = len(self.log.rounds) + 1
+        old, = self.log.supersede(self.ctx.clip_dir / "cover/cand", [route])
+        original = next(r for r in self.log.rounds if r["round"] == prior)
+        for entry in cast("list[dict[str, object]]", original["candidates"]):
+            if entry["id"] == cid:
+                entry["id"] = old
+        self.thumbs[old] = self.thumbs.pop(cid)
+        self.process.append(f"{cid} 原样式 {style} 盲读未过：{self.thumbs[old].get('reason')}。"
+                            "保留原文、分行和素材，免费换一次深色或双层描边再读。")
+        self.budget.spend()
+        _, raw, infeasible = self.make(job, [route], {}, tag=f"-r{number}")
+        self.log.add_round(number, frame_t, [route], self.score(raw, frame_t), raw,
+                           infeasible=infeasible, restyled=old)
+        raise_if_vision_unavailable("\n".join(r.note for r in self.runs))
 
     def redo(self) -> None:
         """While nothing is eligible and a route failed on its material, make those routes again (cover_redo), each round
@@ -398,7 +427,7 @@ def _face_retry(cv: Cover, ranked: Sequence[CoverCandidate], *, paid: bool = Fal
                                         process=cv.process))
 
 
-def pick_free(cv: Cover, cover_lines: Sequence[str], identity: str) -> Picked | None:
+def pick_free(cv: Cover, cover_lines: Sequence[str], identity: str, *, restyled: bool = False) -> Picked | None:
     """The free stage's choice: the first eligible free candidate whose thumbnail passes, or None (then one picture is
     generated, cover_stages; U138: 免费合格即选，都不合格才生 1 张).  A candidate that repeats the covers before it
     (step6_cover.cover_repeats: a composition template of the last covers, the route the last covers all used; 70-cover-layout
@@ -406,8 +435,9 @@ def pick_free(cv: Cover, cover_lines: Sequence[str], identity: str) -> Picked | 
     stream already has (the channel's request); among those a picture from the stream goes
     before a library sticker (the channel's request).  A repeat still passes when nothing else does: it is no
     reason to generate a picture.  An eligible candidate whose thumbnail fails does not end the free stage."""
-    ranked = rank(cv.log.rows, repeats=lambda r: bool(r.get("repeat") or r.get("look_repeat")),
+    ranked = rank(cv.log.current() if restyled else cv.log.rows, repeats=lambda r: bool(r.get("repeat") or r.get("look_repeat")),
                   target_px=round(rules("cover")["face_target_frac"] * 1080), floor_px=floor_px())
+    ranked = [row for row in ranked if not cover_fold.awaiting_owner(row)]
     intent = getattr(getattr(cv, "ctx", None), "_cover_layout_intent", None) or {}
     if intent.get("soft_paid") or (intent.get("allow_paid_after_refusal") and ranked
                                   and all(below_floor(row, floor_px()) for row in ranked)):
@@ -425,12 +455,44 @@ def pick_free(cv: Cover, cover_lines: Sequence[str], identity: str) -> Picked | 
         raise LayoutRetry(CoverRenderResult(False, reason="COVER_TEXT_UNREADABLE", note="所有小脸软候选缩略图的字都无法读清",
                                             cpa=cv.calls, process=cv.process))
     matching_emote = any(r.get("route") == "emote" and r["score"].get("H") == 2 for r in ranked)
-    ranked.sort(key=lambda r: (r.get("face_source") == "emote_no_live_host", below_floor(r, floor_px()), -(r.get("host_face_px") or r.get("face_px") or 0) if below_floor(r, floor_px()) else 0,
-                               r.get("route") == "screenshot" and matching_emote and r["score"].get("H") == 0,
-                               bool(r.get("repeat")), bool(r.get("look_repeat")), r.get("route") == "emote"))
+    # A cover that sells a mood (the brief's `mood`) goes to a sticker that shows it when no
+    # screenshot does.  "Shows it" is one standard for both kinds: hook_fit 2 and a face not under the
+    # reference line (a screenshot that fails any of these would lose the ranking by itself, so it does not count).  A sticker
+    # that repeats the last covers' way of making or look (`repeat`, `look_repeat`) does not move up: "no same cover twice in
+    # a row" ranks first, as before.  Anything else, and every cover with no mood, ranks as before.
+    mood = str((cv.plan.get("brief") or {}).get("mood") or "").strip()
+
+    # The judge flags room UI on the whole picture. Only a difference between candidates is informative.
+    def clean(r: CoverCandidate) -> bool:
+        return "CPA_VETO:clean_layers" not in (r["score"].get("advice") or ())
+
+    prefer_clean = bool(mood) and any(clean(r) and not below_floor(r, floor_px()) for r in ranked)
+
+    def shows(r: CoverCandidate) -> bool:
+        return r["score"].get("H") == 2 and not below_floor(r, floor_px()) and (not prefer_clean or clean(r))
+    screenshot_shows = any(r.get("route") == "screenshot" and shows(r) for r in ranked)
+
+    def mood_first(r: CoverCandidate) -> bool:
+        return (bool(mood) and not screenshot_shows and r.get("route") == "emote" and shows(r)
+                and not r.get("repeat") and not r.get("look_repeat"))
+
+    def order(r: CoverCandidate) -> tuple[bool, bool, int, bool, bool, bool, bool]:
+        return (r.get("face_source") == "emote_no_live_host", below_floor(r, floor_px()), -(r.get("host_face_px") or r.get("face_px") or 0) if below_floor(r, floor_px()) else 0,
+                r.get("route") == "screenshot" and matching_emote and r["score"].get("H") == 0,
+                bool(r.get("repeat")), bool(r.get("look_repeat")), r.get("route") == "emote")
+    as_before = [r["id"] for r in sorted(ranked, key=order)]
+    ranked.sort(key=lambda r: (not mood_first(r), *order(r)))
+    if [r["id"] for r in ranked] != as_before:
+        cv.process.append(f"这条题封卖的是「{mood}」这种心情，截图没有一张表现得出，{'、'.join(r['id'] for r in ranked if mood_first(r))} 表现得出，"
+                          "表情包排在截图前面")
     is_game = bool((getattr(cv, "spec", None) or {}).get("game_screen"))
     for position, row in enumerate(ranked):
         tv = cv.thumb(row["id"], cover_lines, identity)
+        if (not restyled and tv["status"] == "FAIL" and tv.get("punch_legible") is False
+                and (cv.plan.get("stack") or {}).get("owner_words") and cv.budget.left() > 0
+                and row.get("route") in ("emote", "screenshot") and (style := (row.get("render") or {}).get("style_id"))):
+            cv.restyle(row, style)
+            return pick_free(cv, cover_lines, identity, restyled=True)
         face_ok = is_game or row.get("face_source") == "emote_no_live_host" or tv.get("face_recognizable") is not False
         if tv["status"] != "FAIL" and face_ok:
             lead = f"免费候选排第 {position + 1} 的 {row['id']}" if position else f"免费候选中排最前的 {row['id']}"
@@ -438,7 +500,8 @@ def pick_free(cv: Cover, cover_lines: Sequence[str], identity: str) -> Picked | 
                 lead += f"（{row['repeat']}；没有不重复的免费候选合格，不为换样子出 AI 图）"
             skipped = f"；前 {position} 名缩略图未过" if position else ""
             return Picked(row["id"], f"{lead}（{row['score']['total']} 分）缩略图{cv.thumbs[row['id']]['status']}{skipped}",
-                          {r["id"]: cv.thumbs[r["id"]] for r in ranked[:position + 1]}, None, None)
+                          dict(cv.thumbs) if restyled else {r["id"]: cv.thumbs[r["id"]] for r in ranked[:position + 1]},
+                          None, None)
     return None
 
 
@@ -508,6 +571,8 @@ def blocks_cover(cv: Cover | Rechoice, winner: Mapping[str, object], cover_lines
     from .cover_blocks import Outcome, try_blocks
     from .step6_title import cover_text_problems, title_inputs
 
+    if (winner.get("spec") or {}).get("stack"):
+        return Outcome(reason="已按定稿逐组折行", process=["封面字已在候选图上逐组折行，沿用盲读核对过的原图"])
     if not title:
         return Outcome(reason="没有标题，块文字无从核对")
     track, subtitles, srt_text = title_inputs(cv.ctx, names)

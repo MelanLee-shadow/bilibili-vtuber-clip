@@ -213,7 +213,7 @@ def test_a_majority_release_would_refuse_leaves_the_leads_own_rows(tmp_path, mon
     def into_a_long_title(runs):
         rows, record = real(runs)
         rows = copy.deepcopy(rows)
-        rows[0]["final_text"] = "《LoveLive! Sunshine!!》吗？"
+        rows[0]["final_text"] = "《LoveLive! Sunshine!! Aqours》吗？"
         return rows, record
 
     monkeypatch.setattr(pb.playbook_vote, "merge", into_a_long_title)

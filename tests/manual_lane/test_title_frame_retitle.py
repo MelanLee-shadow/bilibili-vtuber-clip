@@ -10,7 +10,7 @@ from functools import cache
 from pathlib import Path
 
 import pytest
-from fakes import pair_pass, ACCEPTED_JUDGE, FakeCpa, FakeRemote, fake_title_skill, judge_fail, make_ctx, pin_fake_host, quality_fail, srt
+from fakes import (pair_fail, pair_pass, ACCEPTED_JUDGE, FakeCpa, FakeRemote, fake_title_skill, judge_fail, make_ctx, pin_fake_host, srt)
 from test_pipeline_fake_e2e import ScriptedCpa
 from test_review_once import BOUNDARY, TITLE, TITLE_REWIND, _package, _review, _run, _srt
 from test_title_approved import _answer, _asset, _cand, _record, _run as _run_title
@@ -278,7 +278,7 @@ def test_canonicalization_cannot_introduce_a_frame_after_candidate_checks(tmp_pa
     from src.autoslice.manual_lane import writing_canon
 
     _asset(tmp_path, monkeypatch, approved=False)
-    monkeypatch.setattr(writing_canon, "settle_title_cover", lambda ctx, title, cover, calls:
+    monkeypatch.setattr(writing_canon, "settle_title_cover", lambda ctx, title, cover, calls, **kwargs:
                         ("【李豆沙】李豆沙“句子1真的结束了”", cover, "规范化测试"))
     ctx, _cpa, result = _run_title(tmp_path, [_answer(_cand("她半分钟后真的破防了"))])
     assert isinstance(result, StepOutcome) and result.reason == title_acceptance.NOT_ACCEPTED
@@ -317,43 +317,43 @@ def test_online_frame_is_an_objection_and_keeps_the_title(tmp_path, monkeypatch,
     assert step6_title.NAME_QUOTE_REASON in note and title_acceptance.problem(ctx.clip_dir) == ""
 
 
-def test_an_online_frame_still_checks_the_stale_receipts_cover(tmp_path, monkeypatch):
+def test_an_online_frame_is_kept_with_its_objection_and_no_judge(tmp_path, monkeypatch):
+    """A published title a revision keeps is not judged (title_acceptance UNJUDGED,): a frame the mechanical
+    check finds is recorded with it (`online_kept`), and no judge is asked."""
     ctx, _cpa, _calls = _package(tmp_path, monkeypatch, _review(), final=srt(3), doubts=[])
     title = "【李豆沙】李豆沙“句子1真的结束了”"
     (ctx.clip_dir / "title/title.txt").write_text(title + "\n", encoding="utf-8")
     title_acceptance.write(ctx.clip_dir, title, "online", ACCEPTED_JUDGE)
     assert "name_quote_frame" in step6_title.title_checks({"title": title, "on_stage": ["李豆沙"]},
                                                           ["李豆沙"], srt(3))["failed"]
-    bad = {**ACCEPTED_JUDGE, "cover": {"overall": "FAIL", "fail_reasons": ["封面不符"]}}
-    monkeypatch.setattr(step6_title, "cover_lines_on_cover", lambda ctx: ["封面字"])
-    monkeypatch.setattr(step6_title, "title_judge", lambda *a, **k: bad)
+    monkeypatch.setattr(step6_title, "title_judge", lambda *a, **k: pytest.fail("a kept published title is not judged"))
     result = step6_title.title_current(ctx, [])
-    assert isinstance(result, StepOutcome) and not result.ok and "封面不符" in result.note
-    assert title_acceptance.accepted(ctx.clip_dir)["by"] == "online"
+    assert isinstance(result, str) and "照样沿用" in result
+    receipt = title_acceptance.accepted(ctx.clip_dir)
+    assert receipt["by"] == "online_kept" and step6_title.NAME_QUOTE_REASON in receipt["objections"]
 
 
 def test_channel_projections_and_review_and_writer_receive_the_rule(tmp_path, monkeypatch):
     root = Path(__file__).resolve().parents[2]
-    rule = "不用「名字“原话”」"
+    rule = "「名字＋引号里的原话」这种署名框"
     for channel in ("huali", "sumi", "sumire"):
-        source = root / "assets" / channel / "title_method/SKILL.md"
+        source = root / "assets" / channel / "title_method/references/writer-prompt.md"
         method = json.loads((root / "assets" / channel / "title_editorial_method.json").read_text(encoding="utf-8"))
-        assert rule in source.read_text(encoding="utf-8") and rule in method["sections"]
-        assert "不要建议加这种署名" in method["quality_template"]
-    template = (root / "docs/oss/assets/_template/title_method/SKILL.md").read_text(encoding="utf-8")
+        assert rule in source.read_text(encoding="utf-8") and rule in method["writer"]
+    template = (root / "docs/oss/assets/_template/title_method/references/writer-prompt.md").read_text(encoding="utf-8")
     assert rule in template and "李豆沙" not in template
 
     # Project a changed section 四 and feed the actual writer and review prompt builders.
     skill = fake_title_skill(tmp_path, monkeypatch)
     changed_line = ("判断时只问一句：**标题的最后一个分句是谁的话？** 是她的，或片里别人冲她说的，可以；"
                     "是编辑的点评或反问，作废。「名字“原话”」这种署名框不用，李豆沙“……”、礼墨“……”、队友“……”都算")
-    path = skill / "SKILL.md"
+    path = skill / "references/writer-prompt.md"
     text = path.read_text(encoding="utf-8").replace("标题依据本片事实。", "标题依据本片事实。\n" + changed_line)
     path.write_text(text, encoding="utf-8")
     projection = tmp_path / "title_editorial_method.json"
     projection.write_text(json.dumps(title_editorial_method.projection_data(
         title_editorial_method.extract_title_editorial_method(skill)), ensure_ascii=False), encoding="utf-8")
-    assert changed_line in title_authority.title_method().text
+    assert changed_line in title_authority.load_title_editorial_method().writer
     _asset(tmp_path, monkeypatch, approved=False)
     _writer_ctx, writer, _result = _run_title(tmp_path / "writer", [_answer(_cand("她半分钟后真的破防了"))])
     assert changed_line in writer.title_prompts[0]
@@ -461,7 +461,7 @@ def test_reviewer_title_passes_both_judges_then_rebuilds_and_reviews_again(tmp_p
     assert receipt["by"] == "reviewer" and receipt["reviewer"] == "审核甲" and receipt["review_reason"] == "更清楚"
     assert receipt["retitle_evidence"] == "换个新标题"
     assert receipt["title"] == "【李豆沙】她半分钟后真的破防了"
-    assert receipt["judge"]["overall"] == "PASS" and len(receipt["judge"]["quality"]) == 2
+    assert receipt["judge"]["overall"] == "PASS" and receipt["pair"]["overall"] == "PASS"
     title_prompts = [p for call, p in cpa._rows if call.startswith("retitle-")]
     assert len(title_prompts) == 3 and any("破防了" in p and "半分钟" in p for p in title_prompts)
     new_state = ClipState.load(ctx.state.path)
@@ -492,7 +492,7 @@ def test_reviewer_title_supplies_the_imported_covers_actual_lines(tmp_path, monk
     data["cover_lines"] = ["导入的第一行", "导入的第二行"]
     candidates.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     assert _retitle(tmp_path, "【李豆沙】她半分钟后真的破防了") == 0
-    prompts = [p for call, p in cpa._rows if call.startswith("retitle-") and "-q" not in call]
+    prompts = [p for call, p in cpa._rows if call.startswith("retitle-") and "-pair" not in call]
     assert len(prompts) == 1 and all("导入的第一行" in p and "导入的第二行" in p for p in prompts)
     receipt = title_acceptance.accepted(ctx.clip_dir)
     assert receipt["by"] == "reviewer" and "cover" not in receipt["judge"]
@@ -508,7 +508,7 @@ def test_reviewer_judge_keeps_call_records_in_the_clips_ordinary_directory(tmp_p
                 remote.files[f"{kwargs['remote_dir']}/cpa/{kwargs['call_id']}.out.json"] = b"temporary"
             return super().ask(**kwargs)
 
-    cpa = RemoteWritingCpa([], quality=[] if passes else [quality_fail("写法不符")])
+    cpa = RemoteWritingCpa([], pair=[] if passes else [pair_fail()])
     monkeypatch.setattr(cli, "_ctx", lambda task, cid, **kwargs: replace(
         ctx, state=ClipState.load(ctx.state.path), adapters=replace(ctx.adapters, cpa=cpa)))
     before = dict(remote.files)
@@ -534,14 +534,14 @@ def test_retitle_same_local_and_remote_directory_never_cleans_it(tmp_path, monke
     assert not any(name.startswith("retitle-clean-") for name, _ in remote.scripts)
 
 
-@pytest.mark.parametrize("reason_kind", ["frame", "banned", "publish", "fact", "writing", "cover"])
+@pytest.mark.parametrize("reason_kind", ["frame", "banned", "publish", "fact", "pair", "cover"])
 def test_reviewer_refusal_leaves_original_files_unchanged(tmp_path, monkeypatch, ready, capsys, reason_kind):
     ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
-    if reason_kind in {"fact", "writing", "cover"}:
+    if reason_kind in {"fact", "pair", "cover"}:
         from fakes import cover_fail
         cpa = FakeCpa([], judge=[judge_fail("事实不符")] if reason_kind == "fact" else
                       [cover_fail("封面不符")] if reason_kind == "cover" else [],
-                      quality=[quality_fail("写法不符")] if reason_kind == "writing" else [])
+                      pair=[pair_fail()] if reason_kind == "pair" else [])
         monkeypatch.setattr(cli, "_ctx", lambda task, cid, **kwargs: replace(
             ctx, state=ClipState.load(ctx.state.path), adapters=replace(ctx.adapters, cpa=cpa)))
     titles = {"frame": "李豆沙“句子1真的结束了”", "banned": "她直接变成一颗星星",
@@ -550,7 +550,7 @@ def test_reviewer_refusal_leaves_original_files_unchanged(tmp_path, monkeypatch,
     assert _retitle(tmp_path, titles.get(reason_kind, "她半分钟后真的破防了")) == 2
     output = capsys.readouterr().out
     expected = {"frame": "name_quote_frame", "banned": "title breaks", "publish": "talk_title_prefix_missing",
-                "fact": "事实不符", "writing": "写法不符", "cover": "封面不符"}
+                "fact": "事实不符", "pair": "题封成对", "cover": "封面不符"}
     assert expected[reason_kind] in output
     _assert_refusal_unchanged(tmp_path, before)
 
@@ -640,7 +640,7 @@ def test_reviewer_receipt_must_remain_judged_and_have_attribution(tmp_path):
     title_acceptance.write(tmp_path, title, "reviewer", ACCEPTED_JUDGE, reviewer="审核甲", review_reason="更清楚")
     assert title_acceptance.problem(tmp_path) == ""
     receipt = json.loads((tmp_path / title_acceptance.RECEIPT).read_text(encoding="utf-8"))
-    receipt["judge"]["quality"] = [{"overall": "FAIL"}]
+    receipt["judge"]["overall"] = "FAIL"
     (tmp_path / title_acceptance.RECEIPT).write_text(json.dumps(receipt), encoding="utf-8")
     assert title_acceptance.problem(tmp_path)
     del receipt["review_reason"]
@@ -873,7 +873,7 @@ def test_retitle_requires_finished_step6_and_nonblank_cover(tmp_path, monkeypatc
 def test_retitle_records_judge_calls_and_process_for_success_and_refusal(tmp_path, monkeypatch, ready, passed):
     ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     if not passed:
-        cpa = FakeCpa([], quality=[quality_fail("写法不符")])
+        cpa = FakeCpa([], pair=[pair_fail()])
         monkeypatch.setattr(cli, "_ctx", lambda task, cid, **kwargs: replace(
             ctx, state=ClipState.load(ctx.state.path), adapters=replace(ctx.adapters, cpa=cpa)))
     before = ClipState.load(ctx.state.path).cpa_call_count()
@@ -882,7 +882,7 @@ def test_retitle_records_judge_calls_and_process_for_success_and_refusal(tmp_pat
     assert after.cpa_call_count() == before + 3
     process = (ctx.clip_dir / "PROCESS.md").read_text(encoding="utf-8")
     assert all(text in process for text in ("审核甲", "更清楚", "半分钟后她破防了", "她半分钟后真的破防了"))
-    assert "PASS" in process if passed else "写法不符" in process
+    assert "PASS" in process if passed else "题封成对" in process
 
 
 @pytest.mark.parametrize("phase", ["receipt_rename", "title_rename", "forget_review", "audit"])
@@ -1113,7 +1113,7 @@ def test_reviewer_rerun_does_not_attribute_a_canonicalized_different_title(tmp_p
     path.write_text(old + "\n", encoding="utf-8")
     title_acceptance.write(ctx.clip_dir, old, "reviewer", ACCEPTED_JUDGE, reviewer="审核甲", review_reason="更清楚",
                            cover_lines=["破防了", "半分钟就崩"], pair=pair_pass(old, ["破防了", "半分钟就崩"] or ()))
-    monkeypatch.setattr(writing_canon, "settle_title_cover", lambda _ctx, _title, cover, _calls:
+    monkeypatch.setattr(writing_canon, "settle_title_cover", lambda _ctx, _title, cover, _calls, **kwargs:
                         ("【李豆沙】这一段她越讲越心虚了", cover, "规范化要求"))
     result = si.pick_title(ctx)
     assert not isinstance(result, StepOutcome), result
@@ -1164,7 +1164,7 @@ def test_retitle_uses_the_clips_original_judge_and_remote(tmp_path, monkeypatch,
 
     ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
     remote = LocalRemote(scripts_dir=ctx.remote_dir + "/steps")
-    fake = FakeCpa([], quality=[] if passed else [quality_fail("写法不符")])
+    fake = FakeCpa([], pair=[] if passed else [pair_fail()])
     observed = []
 
     def ask(self, **kwargs):
@@ -1362,7 +1362,7 @@ def test_retitle_first_judge_failure_records_all_calls_in_state_and_process(tmp_
     _assert_refusal_unchanged(tmp_path, before)
     attempt = ClipState.load(ctx.state.path).data["retitle_attempts"][-1]
     calls = attempt["cpa"]
-    assert len(calls) == 3 and calls[0]["rc"] == 1
+    assert len(calls) == 1 and calls[0]["rc"] == 1          # the fact judge failed: no pair judge after it
     assert attempt["proposed"] == "她半分钟后真的破防了" and "offline first failure" in attempt["outcome"]
     process = (ctx.clip_dir / "PROCESS.md").read_text(encoding="utf-8")
     assert all(call["call_id"] in process for call in calls)

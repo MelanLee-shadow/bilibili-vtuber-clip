@@ -1,5 +1,4 @@
-"""Every reading of the title chain (the lean chain's title-read-1; the long chain's title-read-1, title-read-2 and the
-merge) is given the same background, built in one place (title_understanding.reading_background): the knowledge graph's
+"""The reading of the title chain (title-read-1) is given its background, built in one place (title_understanding.reading_background): the knowledge graph's
 meaning of the circle words the subtitles and the chat use, and what the chat said while the clip ran.  The chat is a
 signal of why a moment is a draw, never a source of words: the writer and the title/cover quotes stay with the final
 subtitles.
@@ -12,11 +11,10 @@ import json
 from pathlib import Path
 
 import pytest
-
-from fakes import FakeCpa, FakeRemote, make_ctx
+from fakes import READING, FakeCpa, FakeRemote, make_ctx
 
 from src.autoslice import title_quote_check
-from src.autoslice.manual_lane import graph_context, lane_rules, name_consistency, title_understanding
+from src.autoslice.manual_lane import graph_context, name_consistency, title_understanding
 from src.autoslice.manual_lane import stage_impl as si
 
 SENTINEL = "BACKGROUND-ONE-DEFINITION"
@@ -44,25 +42,20 @@ def _reading_prompts(cpa):
     return {c: p for c, p in zip(cpa.calls, cpa.prompts, strict=True) if c.startswith(("title-read", "title-merge"))}
 
 
-@pytest.mark.parametrize("chain,expected", [("lean", ["title-read-1"]),
-                                            ("full", ["title-read-1", "title-read-2", "title-merge"])])
-def test_every_reading_call_takes_its_background_from_the_one_definition(tmp_path, monkeypatch, chain, expected):
-    monkeypatch.setattr(lane_rules, "title_chain", lambda: chain)
+def test_the_reading_call_takes_its_background_from_the_one_definition(tmp_path, monkeypatch):
     monkeypatch.setattr(title_understanding, "reading_background", lambda ctx, graph, peers=(): f"{SENTINEL}\n\n")
     cpa = FakeCpa([json.dumps({"candidates": [{"title_body": "她把O看成了0", "on_stage": ["李豆沙"], "landing": 1}],
                                "recommended": 0, "cover_lines": ["看成0", "甩锅"]}, ensure_ascii=False)] * 4)
     si.pick_title(_clip(tmp_path, cpa))
     prompts = _reading_prompts(cpa)
-    assert list(prompts) == expected
+    assert list(prompts) == ["title-read-1"]
     for call, prompt in prompts.items():
         assert f"{SENTINEL}\n\n全片字幕（序号 时间 [说话人] 文字）：" in prompt, call
 
 
-@pytest.mark.parametrize("chain", ["lean", "full"])
-def test_the_readings_get_the_circle_meaning_and_the_chat_of_the_same_stretch(tmp_path, monkeypatch, chain):
+def test_the_reading_gets_the_circle_meaning_and_the_chat_of_the_same_stretch(tmp_path):
     from src.autoslice.manual_lane import chat_window
 
-    monkeypatch.setattr(lane_rules, "title_chain", lambda: chain)
     cpa = FakeCpa([json.dumps({"candidates": [{"title_body": "她把O看成了0", "on_stage": ["李豆沙"], "landing": 1}],
                                "recommended": 0, "cover_lines": ["看成0", "甩锅"]}, ensure_ascii=False)] * 4)
     si.pick_title(_clip(tmp_path, cpa))
@@ -78,10 +71,9 @@ def test_the_readings_get_the_circle_meaning_and_the_chat_of_the_same_stretch(tm
     assert cpa.title_prompts and not any("这是0吗？" in t or "直播间只认0" in t for t in cpa.title_prompts)
 
 
-def test_a_clip_without_chat_gets_the_graph_part_only(tmp_path, monkeypatch):
+def test_a_clip_without_chat_gets_the_graph_part_only(tmp_path):
     from src.autoslice.manual_lane import chat_window
 
-    monkeypatch.setattr(lane_rules, "title_chain", lambda: "full")
     cpa = FakeCpa([json.dumps({"candidates": [{"title_body": "她把O看成了0", "on_stage": ["李豆沙"], "landing": 1}],
                                "recommended": 0, "cover_lines": ["看成0", "甩锅"]}, ensure_ascii=False)] * 4)
     ctx = _clip(tmp_path, cpa)
@@ -133,3 +125,44 @@ def test_a_bare_zero_is_named_alone_not_inside_a_number():
     names = lambda text: [n.id for n in graph_context.mentions(graph, [text])]
     assert names("按0键开始") == ["term:0/1"] and names("你对0太敏感了") == ["term:0/1"]
     assert names("2020年10点0.5倍") == [] and names("第0.4秒") == []
+
+
+@pytest.mark.parametrize(("phrase", "cue", "expect_link"), [
+    ("脑袋晕乎乎", 2, True), ("你要是不管小李的话 / 小李就会脑袋晕乎乎", 2, True),
+    ("脑袋会晕乎乎的 / 小李就会脑袋晕乎乎", 2, True),
+    ("小李就会脑袋晕乎乎 / 脑袋会晕乎乎的", 2, True),
+    ("脑袋会晕乎乎的", 2, False),
+    ("", 2, False), ("脑袋晕乎乎", 1, False), ("脑袋晕乎乎", 0, False),
+    ("脑袋晕乎乎", 3, False), ("晕乎乎", 2, False),
+])
+def test_only_the_writer_gets_a_reply_for_a_meme_played_in_the_cited_subtitle(tmp_path, phrase, cue, expect_link):
+    from src.autoslice.manual_lane import cover_blind_read
+
+    words = "小李就会脑袋晕乎乎"
+    reading = json.loads(READING)
+    reading["landings"] = [dict(quote="你要是不管小李的话\n" + words, who="李豆沙", cues=[cue], meme=phrase, why="撒娇")]
+    answer = {"candidates": [dict(title_body="你不能不管小李的呀", on_stage=["李豆沙"], landing=1)],
+              "recommended": 0, "cover_lines": [words]}
+    cpa = FakeCpa([json.dumps(answer, ensure_ascii=False)], readings=json.dumps(reading, ensure_ascii=False))
+    ctx = _clip(tmp_path, cpa)
+    (ctx.clip_dir / "subs/final.srt").write_text(_srt(["你要是不管小李的话", words]), encoding="utf-8")
+    si.pick_title(ctx)
+    read = _reading_prompts(cpa)["title-read-1"]
+    write = cpa.title_prompts[0]
+    reply = "深呼吸，头晕是正常的"
+    assert "脑袋会晕乎乎的" in read and "脑袋会晕乎乎的" in write
+    assert reply not in read and reply not in cover_blind_read.glossary([words])
+    assert (reply in write) is expect_link
+    for kind in ("cover-blind-read", "title-blind-read"):
+        blind = [p for call, p in zip(cpa.calls, cpa.prompts, strict=True) if call.startswith(kind)]
+        assert blind and all(reply not in prompt for prompt in blind)
+
+
+def test_meme_variations_are_meanings_without_turning_ordinary_words_into_proper_names():
+    graph = graph_context.load_repo().graph
+    terms = {"term:坏大果", "term:我很可爱，请给我钱", "term:深呼吸，头晕是正常的"}
+    played = ["《Bad Apple!!》，坏大果。", "我很可爱，把你的吃的都给我", "深呼吸头晕是正常的"]
+    plain = ["唱《Bad Apple!!》", "我在吃苹果", "我很可爱", "先深呼吸", "把钱给我"]
+    assert {n.id for n in graph_context.meant(graph, played)} >= terms
+    assert terms.isdisjoint(n.id for n in graph_context.meant(graph, plain))
+    assert terms.isdisjoint(n.id for n in graph_context.mentions(graph, played))

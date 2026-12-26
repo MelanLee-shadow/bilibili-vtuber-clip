@@ -1,6 +1,5 @@
 """Step 6 cover: frame selection, candidate rendering, scoring and choice."""
 from __future__ import annotations
-from . import cover_fonts
 import hashlib
 import json
 import re
@@ -9,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
-from . import cover_blocks, cover_frame_reuse, cover_kept, cover_stage, text_overlap
+from . import cover_blocks, cover_fold, cover_fonts, cover_frame_reuse, cover_kept, cover_mood, cover_stage, text_overlap
 from .. import cover_layout_rotation, cover_style_rotation
 from ..cover_style_rotation import REPO_TABLE as COVER_STYLE_TABLE
 from .adapters import REMOTE_REPO, remote_python, root_script
@@ -94,8 +93,7 @@ def skill_install_advice() -> str:
     return (f"先装新版 {lane.cover_skill_name} 技能：装到 profile 配的 cover_skill_scripts {lane.cover_skill_configured}"
             f"（现在解析到 {root}，{installed}）；{pinned}")
 COVER_FONT_REMOTE = layout().cover_font   # the cover font on the media host
-# The skill renderer draws a Latin word the cover font lacks a glyph of, a lone 0 whose slash does not read and a doubted character in
-# this font (glyph_twins.choose; admin 12-12), found beside the cover font; the channel's committed copy (OFL) is sent there with every cover.
+# The renderer looks for both the alternate letter font and Noto Emoji beside the cover font.
 COVER_LATIN_FONT = channel.asset("fonts/ZCOOLKuaiLe-Regular.ttf")
 COVER_FACE_BOX = [560, 150, 1360, 850]
 
@@ -123,8 +121,7 @@ def cover_line(text: object) -> str:
 
 
 def cover_lines_overflow(lines: Sequence[str]) -> str:
-    """Empty when every line is within its limit (the last line is the punchline), else the sentence that says which line
-    is too long and by how much: the same words feed the title rewrite and the cover-text shortening."""
+    """Which display lines exceed the renderer's per-line caps, if any."""
     first, punch = cover_line_limits()
     limits = [first] * (len(lines) - 1) + [punch]
     over = [f"「{ln}」{len(ln)} 字，{'笑点行' if i == len(lines) - 1 else '第一行' if i == 0 else f'第 {i + 1} 行'}最多 {limit} 字"
@@ -289,10 +286,8 @@ def _valid_boxes(raw: JsonValue, frame_size: tuple[int, int] = (COVER_FRAME_W, C
 
 
 def _pick_cover_frame(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
-                      cut_len: float) -> tuple[float, str, dict[str, list[list[int]] | None] | None]:
-    """Among frames near the cover moment, the first one CPA vision judges free of unrelated pages (CLEAN) that does not
-    repeat the base frame of a cover this stream already has (base_avoid; when all do, the first of them, recorded),
-    and the danmaku and person boxes read from that frame.  Falls back to the default moment and says so."""
+                      cut_len: float, *, mood: str = "") -> tuple[float, str, dict[str, list[list[int]] | None] | None]:
+    """Choose a clean, non-repeated frame by expression or signature move, then by proximity to the cover line."""
     from .config import participant_names
 
     t0 = _cover_frame_time(cues, cover_lines, cut_len, clip_peaks(ctx, cut_len))
@@ -307,7 +302,8 @@ def _pick_cover_frame(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[st
     vision_model, _fb_model, _fb_effort = vision_models()
     try:   # the same frames asked the same question on the primary vision model already: nothing is asked again
         earlier = json.loads(local.read_text(encoding="utf-8"))
-        reuse = (earlier.get("times") == times and earlier.get("question") in (_reading_key(), _reading_key(True)) and "chosen" in earlier
+        keys = (_reading_key(mood=mood),) if mood else (_reading_key(), _reading_key(True))
+        reuse = (earlier.get("times") == times and earlier.get("question") in keys and "chosen" in earlier
                  and earlier.get("avoid") == avoid and earlier.get("model") in (None, vision_model)
                  and not (earlier.get("question") == _reading_key(True) and any(b[3] - b[1] < rules("cover")["face_floor_frac"] * _doc_frame_size(earlier)[1] for b in (_checked_box_list((earlier.get("boxes") or {}).get("face"), _doc_frame_size(earlier)) or [])))
                  and ("far_times" not in earlier or earlier["far_times"] == far_times)   # a record of before the far search stays usable
@@ -320,7 +316,7 @@ def _pick_cover_frame(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[st
         return cover_kept.passed(ctx, _frame_choice(earlier if reuse else kept["doc"], t0, times, reused=True if reuse else kept["note"]))
     put_pick_frame(ctx, f"{rd}/cover")
     local_avoid = _local(ctx, "cover/avoid.json")
-    local_avoid.write_text(json.dumps(avoid, ensure_ascii=False, indent=1), encoding="utf-8")
+    local_avoid.write_text(json.dumps({**avoid, "mood": mood} if mood else avoid, ensure_ascii=False, indent=1), encoding="utf-8")
     ctx.adapters.remote.put(local_avoid, f"{rd}/cover/avoid.json")
     far_arg = "" if far_times is None else " " + (",".join(str(t) for t in far_times) or '""')
     body = (f"mkdir -p {rd}/cover/frames\n"
@@ -337,7 +333,7 @@ def _pick_cover_frame(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[st
         return cover_kept.passed(ctx, (t0, f"封面帧探测不可用，保持 {t0:.2f}s，弹幕框用本场固定位置", None))
     return cover_kept.passed(ctx, _frame_choice(doc, t0, times))
 
-def _reading_key(legacy: bool = False) -> str:
+def _reading_key(legacy: bool = False, *, mood: str = "") -> str:
     """pick_frame.py's questions, read from the tool itself (a reading made with other questions is not reused)."""
     import importlib.abc
     import importlib.machinery
@@ -347,11 +343,11 @@ def _reading_key(legacy: bool = False) -> str:
                 importlib.util.spec_from_file_location("manual_lane_pick_frame", REMOTE_TOOLS / "pick_frame.py"))
     module = importlib.util.module_from_spec(spec)
     cast(importlib.abc.Loader, spec.loader).exec_module(module)
-    return cast(str, module.LEGACY_READING_KEY if legacy else module.READING_KEY)
+    return cast(str, module.LEGACY_READING_KEY if legacy else module.reading_key(mood))
 
 def _frame_choice(doc: FrameDocument, t0: float, times: Sequence[float], *, reused: bool | str = False
                   ) -> tuple[float, str, dict[str, list[list[int]] | None] | None]:
-    tail = (_action_note(doc) + _repeat_note(doc) + cover_kept.refused_note(doc)
+    tail = ((cover_mood.frame_note(doc) if doc.get("mood") else _action_note(doc)) + _repeat_note(doc) + cover_kept.refused_note(doc)
             + (reused if isinstance(reused, str) else "（沿用旧协议的同批选帧判读，未再调用）" if reused and doc.get("question") == _reading_key(True) else "（沿用上次同一批候选帧的判读，未再调用）" if reused else ""))
     if host_search := doc.get("host_face_search"):
         tail += f"；主播换帧 {host_search.get('status')}：{host_search.get('reason')}；候选 {host_search.get('candidates', [])}"
@@ -364,6 +360,7 @@ def _frame_choice(doc: FrameDocument, t0: float, times: Sequence[float], *, reus
         fs = _doc_frame_size(doc)
         boxes: dict[str, list[list[int]] | None] | None = cover_stage.stage_boxes({       # measured on the frame, carried to its 16:9 stage
             "danmaku": _valid_boxes(cast("JsonValue", raw_boxes.get("danmaku")), fs),
+            **({"incomplete_ui": None} if "incomplete_ui" in raw_boxes or raw_boxes.get("danmaku") is None else {}),
             "face": _checked_box_list(raw_boxes.get("face"), fs),
             "person": _checked_box_list(raw_boxes.get("person"), fs),
             "guest": _checked_box_list(raw_boxes.get("guest"), fs), **({"guest_faces": _checked_box_list(raw_boxes.get("guest_faces"), fs)} if "guest_faces" in raw_boxes else {}),
@@ -472,11 +469,12 @@ def _cover_brief(ctx: Ctx, cues: Sequence[SrtCue], title: str, cover_lines: Sequ
         return {"_cpa": _log(record), "_failed": "CPA_RESPONSE_UNPARSEABLE", "_detail": record["file"]}
     if not isinstance(brief, dict):
         return {"_cpa": _log(record), "_failed": "CPA_RESPONSE_UNPARSEABLE", "_detail": record["file"]}
-    out = {k: brief.get(k) for k in ("quotes", "expression", "action", "on_fans",
+    out = {k: brief.get(k) for k in ("quotes", "expression", "action", "mood", "on_fans",
                                      "column_rows")}
     out["quotes"] = [str(q) for q in out.get("quotes") or [] if str(q).strip()]
     out["expression"] = str(out.get("expression") or "").strip() or "the emotion of the cover line"
     out["action"] = str(out.get("action") or "").strip() or "talking to the camera"
+    out["mood"] = str(out.get("mood") or "").strip()     # no default: empty means the cover sells an event, not a mood
     out["on_fans"] = out.get("on_fans") is True
     out["_cpa"] = _log(record)
     return cast(CoverBrief, out)
@@ -726,7 +724,7 @@ def _scored_rows(result_rows: Sequence[CoverCandidate], plan: CoverPlan
                    "final_path": f"{row['id']}.jpg", "face_status": cast(str, view["face_status"]),
                    "face_source": cast("str | None", view["face_source"]), "face_px": cast("int | None", view["face_px"]),
                    "face_frac": cast("float | None", view["face_frac"]), "host_face_px": cast("int | None", view["host_face_px"])}
-        current.update({k: row[k] for k in ROW_FACTS if k in row})      # type: ignore[typeddict-item]
+        current.update(cast(CoverCandidate, {k: v for k, v in row.items() if k in ROW_FACTS}))
         current["guest_face_measured"] = row.get("guest_face_measured")
         if "guest_faces_measured" in row:
             current["guest_faces_measured"] = row["guest_faces_measured"]
@@ -802,7 +800,8 @@ def source_guest_state(boxes: Mapping[str, list[list[int]] | None] | None,
     persons = _checked_box_list(boxes.get("person"), frame_size) if isinstance(boxes, Mapping) else None
     guests = _checked_box_list(boxes.get("guest"), frame_size) if isinstance(boxes, Mapping) else None
     unknown = bool(pack_mode and (boxes is None or guests is None or persons is None))
-    return {"source_person_boxes": cast("JsonValue", persons or []),
+    return {"solo_host": len(names) == 1 and guests == [] and len(persons or []) == 1 and "incomplete_ui" not in (boxes or {}),
+            "source_person_boxes": cast("JsonValue", persons or []),
             "source_guest_boxes": cast("JsonValue", guests or []),
             "source_guest_boxes_unknown": unknown}
 
@@ -819,12 +818,11 @@ def _cover_job(ctx: Ctx, cover_lines: Sequence[str], plan: CoverPlan,
     guests = [] if roster and roster["source"] == "pack" else [list(b) for b in ((boxes or {}).get("guest") or [])]
     host_side, _ = cover_host_side(plan, boxes)
     cover_rules = {k: v for k, v in rules("cover").items() if not (k.startswith("_") or k.endswith("_source") or k == "source")}
-    # the column templates' rows: the brief's rows when they are these lines (cover_column.rows_of); which template a
-    # candidate is made in is the media-host tool's (cover_layout_rotation through the channel's table)
-    rows = cover_column.rows_of(cover_lines, (getattr(ctx, "_cover_layout_intent", {}) or {}).get("column_rows") or (plan.get("brief") or {}).get("column_rows"), rules("cover"))
+    rows = None if plan.get("stack") else cover_column.rows_of(cover_lines, (getattr(ctx, "_cover_layout_intent", {}) or {}).get("column_rows") or (plan.get("brief") or {}).get("column_rows"), rules("cover"))
     rotation = plan.get("rotation") or {}
     host_name = names[0] if names else channel.HOST
-    return {"guest_assets": cast("JsonValue", (roster.get("layers") if roster else None) or []),
+    return {**({"stack": cast("JsonValue", plan["stack"])} if plan.get("stack") else {}),
+            "guest_assets": cast("JsonValue", (roster.get("layers") if roster else None) or []),
             "host_asset": cast("JsonValue", cover_guests.host_layer(host_name) if (roster and roster.get("source") == "pack") else None),
             **source_guest_state(boxes, roster, names),
             "needed_on_cover": cast("JsonValue", (roster.get("required") if roster else None) or []),
@@ -848,8 +846,7 @@ def _cover_job(ctx: Ctx, cover_lines: Sequence[str], plan: CoverPlan,
             "session_compositions": list((plan.get("rotation") or {}).get("session_compositions") or []),
             "peers": bool((plan.get("peers") or {}).get("peers")),
             "peer_names": list((plan.get("peers") or {}).get("names") or []), "host_side": host_side, "identity": identity,
-            "judge_question": _render("cover_judge.md", title=title, lines=" / ".join(cover_lines),
-                                      participants=json.dumps(list(names), ensure_ascii=False), identity=identity)}
+            "judge_question": cover_mood.judge_question(title, cover_lines, names, identity, plan)}
 
 
 def frame_ui_spec(boxes, blur=(), *, frame_size=(1920, 1080)):
@@ -919,6 +916,7 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
                           (COVER_ROTATION, "cover/cover_style_rotation.py"), (COVER_CANDIDATES_TOOL, "cover/cover_candidates.py"),
                           (cover_layout_table(), "cover/layouts.json"), (COVER_LAYOUT_ROTATION, "cover/cover_layout_rotation.py"),
                           (COVER_LATIN_FONT, f"cover/fonts/{COVER_LATIN_FONT.name}"),
+                          (REMOTE_TOOLS.parent / "fonts/NotoEmoji-wght.ttf", "cover/fonts/NotoEmoji-wght.ttf"),
                           *((REMOTE_TOOLS / m, f"cover/{m}") for m in ("pick_frame.py", "cover_host_frame_search.py", "frame_reads.py", "prefetch.py", "cover_vision.py", "agy_cli.py", "cover_face_crop.py", "cover_text_fit.py", "cover_layout.py", "cover_clock.py", "cover_fast_text.py", "veto.py", "cover_confirm.py", "cover_emote_layer.py", "cover_dead_panel.py", "cover_side.py", "cover_over_host.py", "cover_pack_guests.py", "cover_split.py", "cover_collab_layouts.py", "cover_pixel_audit.py", "cover_capacity.py", "cover_compose.py", "cover_blocks_run.py", "cover_stage.py"))):
         ctx.adapters.remote.put(local, f"{rd}/{remote}")
     prep = _run_remote(ctx, "s6-cover-frame",
@@ -957,6 +955,8 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
         thumb_started = time.monotonic()
         picked = pick_free(cv, cover_lines, identity)
         thumb_s += time.monotonic() - thumb_started
+        if picked is None and (plan.get("stack") or {}).get("owner_words"):
+            return cover_fold.owner_review(cv, cover_lines, identity)
         if picked is None:              # no free candidate passes: one generated picture (U138)
             limit_generated_picture(ctx, job)
             cv.routes = [*free, *paid]

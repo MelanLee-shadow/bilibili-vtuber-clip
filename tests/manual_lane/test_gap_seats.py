@@ -155,14 +155,14 @@ def test_a_released_seat_goes_to_the_best_queued_candidate_and_the_released_one_
     pool = [_entry(f"c{n}", f"seg{n % 3}", n * 1000, n * 1000 + 500, level=4 - n // 2) for n in range(8)]
     full = ds.seat_day(DATE, pool, built=[])
     queued = [r["cid"] for r in full.rejected if r["reason"] == ds.QUOTA_FULL]
-    assert len(full.seated) == 5 and len(queued) == 3
+    assert len(full.seated) == 3 and len(queued) == 5
     built = [{"cid": e["cid"], "segment": e["source"]["name"], "start_ms": e["start_ms"], "end_ms": e["end_ms"]} for e in full.seated]
     held = ds.seat_day(DATE, pool, built)
     assert held.seated == [] and held.policy["free_seats"] == 0 and "released" not in held.policy
     gone = built[1]["cid"]
     refill = ds.seat_day(DATE, pool, _plain(built, **{gone: {"released": "DECLINED"}}))
     assert [e["cid"] for e in refill.seated] == [queued[0]]                    # the best of the queued ones, by the same rank
-    assert refill.policy["free_seats"] == 1 and refill.policy["released"] == {gone: "DECLINED"} and refill.policy["cap"] == 5
+    assert refill.policy["free_seats"] == 1 and refill.policy["released"] == {gone: "DECLINED"} and refill.policy["cap"] == 3
     assert gone not in [e["cid"] for e in refill.seated] and gone not in [r["cid"] for r in refill.rejected]
     other = built[2]["cid"]
     both = ds.seat_day(DATE, pool, _plain(built, **{gone: {"released": "DECLINED"}, other: {"released": "UNDECIDABLE"}}))
@@ -207,12 +207,12 @@ def test_a_finished_day_is_seated_again_when_a_clip_of_it_will_never_be_publishe
     day = dv.load_ledger(task)["days"][DATE]
     first = [b["cid"] for b in day["built"]]
     queued = [r["cid"] for r in day["selection"]["rejected"] if r["reason"] == ds.QUOTA_FULL]
-    assert day["status"] == dv.COMPLETE and len(first) == 5 and len(queued) == 3
+    assert day["status"] == dv.COMPLETE and len(first) == 3 and len(queued) == 5
     _end(task, first[0])                                           # another uploader covers it: 判定不做, not published, ever
     report = discover_again()
     day = dv.load_ledger(task)["days"][DATE]
     assert day["status"] == dv.COMPLETE and [b["cid"] for b in day["built"]] == first + [queued[0]]
-    assert day["selection"]["policy"]["released"] == {first[0]: "DECLINED"} and day["selection"]["policy"]["cap"] == 5
+    assert day["selection"]["policy"]["released"] == {first[0]: "DECLINED"} and day["selection"]["policy"]["cap"] == 3
     assert (task / "state" / f"{queued[0]}.json").is_file() and report.days[0]["seated"] == 1
     assert any("让出席位" in line and first[0] in line for line in dv.ledger_lines(task))
     stamps = {p.name: p.stat().st_mtime_ns for p in (task / "state").iterdir()}
@@ -233,7 +233,7 @@ def test_a_clip_kept_back_for_now_keeps_its_seat_and_one_kept_back_for_good_give
     hold.write_text("行政 2026-12-07 裁定：源件是碎片拼接，召回按现行规则没提这段。不再处理本片。\n", encoding="utf-8")
     discover_again()
     built = [b["cid"] for b in dv.load_ledger(task)["days"][DATE]["built"]]
-    assert built[:5] == first and len(built) == 6
+    assert built[:3] == first and len(built) == 4
     assert dv.load_ledger(task)["days"][DATE]["selection"]["policy"]["released"] == {first[1]: "HELD_FOR_GOOD"}
 
 
@@ -259,7 +259,7 @@ def test_a_round_seats_a_day_again_before_reclaiming_anything_when_a_clip_gave_i
     (task / "discover").mkdir(parents=True)
     (task / "discover" / "ledger.json").write_text(json.dumps({"schema": dv.LEDGER_SCHEMA, "days": {DATE: {
         "status": dv.COMPLETE, "built": [{"cid": "mine", "segment": "s", "start_ms": 0, "end_ms": 1000}],
-        "selection": {"policy": {"cap": 5}}}}}))
+        "selection": {"policy": {"cap": 3}}}}}))
     clip(task, "mine")
     discovered = []
 
@@ -304,7 +304,7 @@ def test_only_the_recent_days_are_seated_again_by_themselves(tmp_path):
     (task / "discover").mkdir(parents=True)
     old, recent = "2026-11-09", "2026-11-13"
     built = lambda cid: [{"cid": cid, "segment": "s", "start_ms": 0, "end_ms": 1000}]
-    day = lambda cid: {"status": dv.COMPLETE, "built": built(cid), "selection": {"policy": {"cap": 5}}}
+    day = lambda cid: {"status": dv.COMPLETE, "built": built(cid), "selection": {"policy": {"cap": 3}}}
     (task / "discover" / "ledger.json").write_text(json.dumps({"schema": dv.LEDGER_SCHEMA, "days": {
         old: day("gone_old"), "2026-11-10": day("x"), "2026-11-12": day("y"), recent: day("gone_new")}}))
     for cid in ("gone_old", "gone_new"):

@@ -18,7 +18,8 @@ another frame finds nothing alike, 2026-11-25 calibration).
 Before that, the whole cut is looked at for the host's signature move (owner 2026-11-14: a clip that has a classic
 action, such as squatting down holding her head when shy, takes its screenshot there): frames every ACTION_STEP_S
 seconds are tiled into numbered sheets and each sheet is asked once; when several sheets have one, one more question
-picks among them.  That frame is the first candidate.
+picks among them. When AVOID.json includes a mood, these sheets instead nominate matching expressions.
+They require a visible face, even for the first choice.
 
 OUT.json = {"chosen": seconds or null, "action": {"t", "what"} or {"t": null, "why"}, "checked": [{t, verdict, text}], "calls": [{kind, t, model, rc, elapsed_s, usage}], "boxes": {"danmaku": [[x0,y0,x1,y1]...],
 "person": [[...]...], "face": [[...]...], "guest": [[...]...]} or null}.  A box read that fails leaves boxes null; the caller then uses the fixed layout.
@@ -165,7 +166,6 @@ FACE_COVERED_FRAC = 0.1
 FAR_FRAMES_MAX = 6
 # Ordinary cached choices can still use the old protocol; only the current key claims the stronger identity read.
 LEGACY_READING_KEY = "\n".join((LEGACY_BOX_QUESTION, ACTION_QUESTION, ACTION_PICK, LEGACY_FACE_QUESTION))
-READING_KEY = "\n".join((BOX_QUESTION, ACTION_QUESTION, ACTION_PICK, FACE_QUESTION))
 
 
 def duration(cut):
@@ -215,8 +215,26 @@ def read_cell(text, count):
     return None, ""
 
 
-def find_action(cut, frame_dir, base, key):
-    """{"t": seconds, "what": description} of the host's signature move in the cut, or {"t": None, "why": ...}."""
+def sheet_questions(mood):
+    if not mood:
+        return ACTION_QUESTION, ACTION_PICK
+    question = (f"这段直播切片的封面要让人一眼感受到主播{HOST}的心情或状态：{mood}。每格左上角是编号。"
+                f"{HOST_IDENTITY_RULE}哪一格她自己的表情最能表现这种状态？看眼睛、嘴和姿势，普通静止表情也可以。"
+                "脸看不清、头顶或下巴出画、只有大动作但表情不对的格子都不要选。"
+                '只输出 JSON {"cell": 编号, "what": "能看出的表情和姿势"}；没有合适的格子输出 {"cell": null}。')
+    return question, question
+
+
+def reading_key(mood):
+    return "\n".join((BOX_QUESTION, *sheet_questions(mood), FACE_QUESTION))
+
+
+READING_KEY = reading_key("")
+
+
+def find_action(cut, frame_dir, base, key, mood=""):
+    """{"t": seconds, "what": description} of the matching expression or signature move, or {"t": None, "why": ...}."""
+    question, pick = sheet_questions(mood)
     length = duration(cut)
     grid = [round(ACTION_STEP_S / 2 + i * ACTION_STEP_S, 3) for i in range(int(length // ACTION_STEP_S))]
     per = ACTION_CELLS[0] * ACTION_CELLS[1]
@@ -224,16 +242,18 @@ def find_action(cut, frame_dir, base, key):
     def read_sheet(n):
         times = grid[n:n + per]
         image = sheet(cut, times, os.path.join(frame_dir, f"action-{n // per}.jpg"))
-        cell, what = read_cell(ask(base, key, image, ACTION_QUESTION, max_tokens=120, kind="action", t=times[0]), len(times))
+        cell, what = read_cell(ask(base, key, image, question, max_tokens=120, kind="action", t=times[0]), len(times))
         return (times[cell - 1], what) if cell else None
     from prefetch import parallel_map      # every sheet is asked whatever the others show: the first alone, then up to `workers`
     found = [f for f in parallel_map(read_sheet, range(0, len(grid), per), frame_read_workers()) if f]
     if not found:
-        return {"t": None, "why": f"{len(grid)} 帧里没有标志性动作"}
+        return {"t": None, "why": f"{len(grid)} 帧里没有相符表情" if mood else f"{len(grid)} 帧里没有标志性动作"}
     t, what = found[0]
     if len(found) > 1:
         image = sheet(cut, [f[0] for f in found], os.path.join(frame_dir, "action-pick.jpg"))
-        cell, _ = read_cell(ask(base, key, image, ACTION_PICK, max_tokens=120, kind="action-pick"), len(found))
+        cell, _ = read_cell(ask(base, key, image, pick, max_tokens=120, kind="action-pick"), len(found))
+        if mood and cell is None:
+            return {"t": None, "why": "复选未确认相符表情"}
         t, what = found[(cell or 1) - 1]
     # the frame of the sheet the move was seen in is kept as it is: asked again about frames half a second apart, the
     # model took her standing up from the squat as "the most complete" (1305990, 2026-11-14)
@@ -546,6 +566,9 @@ def read_boxes(text, frame_size=(BOX_VIEW_W, BOX_VIEW_H)):
         val = raw.get(key)
         out[key] = ([c for b in val if (c := to_source_box(b, src_w, src_h)) is not None]
                     if isinstance(val, list) else [])
+        if key == "danmaku" and (not isinstance(val, list) or len(out[key]) != len(val)):
+            # Keep partial UI readings for ordinary crops, but they cannot prove an empty background.
+            out["incomplete_ui"] = None
     return out
 
 
@@ -697,12 +720,21 @@ def main(argv):
     if not base_url or not key:
         raise SystemExit("CPA_BASE_URL / CPA_API_KEY not set (load cpa.env first)")
     os.makedirs(frame_dir, exist_ok=True)
+    mood = avoid.pop("mood", "")
     try:
-        action = find_action(cut, frame_dir, base_url, key)
+        action = find_action(cut, frame_dir, base_url, key, mood) if mood else find_action(cut, frame_dir, base_url, key)
     except (subprocess.CalledProcessError, urllib.error.URLError, OSError, ValueError) as exc:
-        action = {"t": None, "why": f"找动作失败：{type(exc).__name__}"}
-    if action.get("t") is not None:     # the move's own frame first, then the frames around the cover line
-        times = [action["t"], *[t for t in times if abs(t - action["t"]) >= 0.01]]
+        action = {"t": None, "why": f"选图失败：{type(exc).__name__}"}
+    if action.get("t") is not None:
+        # For expressions try the other sheet winners before unrelated near frames. Unlike a signature
+        # move, every expression must pass the ordinary face check and same-stream comparison.
+        preferred = [action["t"]]
+        if mood:
+            preferred.extend(r["t"] for r in action["seen"] if r["t"] != action["t"])
+        times = [*preferred, *[t for t in times if all(abs(t - p) >= 0.01 for p in preferred)]]
+    expression = {"mood": mood, "expression": action} if mood else {}
+    if mood:
+        action = {"t": None}
     checked, chosen, boxes, image = [], None, None, None     # image: none yet when every frame fails to extract
     first_clean = None           # (t, image) of the first clean frame: taken when no clean frame shows her face
     first_repeat = None          # (t, image, face, dhash) of the first frame showing her face that repeats a cover
@@ -785,9 +817,9 @@ def main(argv):
         extra["host_face_search"] = host_search_receipt(host_search, chosen, boxes, checked, frame_size, ops=globals())
     with open(out_json, "w", encoding="utf-8") as fh:
         json.dump({"chosen": chosen, "checked": checked, "boxes": boxes, "frame_size": list(frame_size),
-                   "calls": CALLS, "times": asked, "question": READING_KEY,
+                   "calls": CALLS, "times": asked, "question": reading_key(mood),
                    "model": CALLS[-1]["model"] if CALLS else MODEL,
-                   "action": action, "looked_at": times, "avoid": avoid, "base": base, **extra},
+                   "action": action, **expression, "looked_at": times, "avoid": avoid, "base": base, **extra},
                   fh, ensure_ascii=False, indent=1)
     print(f"{out_json}: chosen={chosen} action={action.get('t')} checked={len(checked)} boxes={'yes' if boxes else 'no'}")
     return 0

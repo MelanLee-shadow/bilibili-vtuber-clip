@@ -144,17 +144,6 @@ def _reference_seeds_in_a_temporary_place(_new_isolated_dir, monkeypatch):
     monkeypatch.setattr(references, "seeds_path", lambda: place)
 
 
-@pytest.fixture(autouse=True)
-def _full_title_chain_by_default(monkeypatch):
-    """The shipped rules run the lean title chain (lane_rules title_pipeline.chain); the suite's scripted CPA answers the full
-    chain's calls (two readings, a merge, polish, pick, both judges), so it runs that chain unless a test asks for the lean one
-    (test_title_lean_chain.py sets title_chain itself)."""
-    from src.autoslice.manual_lane import lane_rules
-
-    monkeypatch.setattr(lane_rules, "title_chain", lambda: "full")
-
-
-
 @pytest.fixture
 def legacy_linked_step3(monkeypatch):
     """Pins the legacy batch-adjudication path (modes A/B/C/full) for a linked clip whatever the shipped switch says, and always

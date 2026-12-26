@@ -1,11 +1,12 @@
-"""Step 6 distinguishes literal new bodies from legacy complete titles."""
+"""Step 6 renders the writer's title body (references/writer-prompt.md 输出: `title_body`, never a complete title) into the
+channel envelope, and checks it."""
 
 from __future__ import annotations
 
 import json
 
 import pytest
-from fakes import FakeCpa, FakeRemote, is_quality, judge_fail, make_ctx, srt
+from fakes import FakeCpa, FakeRemote, judge_fail, make_ctx, srt
 
 from src.autoslice import channel_envelope
 from src.autoslice.profile import channel_envelope as envelope_home
@@ -19,14 +20,16 @@ GUEST = "雾深Girimi"
 BODY = "她听完那个故事突然停住了"
 
 
-def _candidate(field, text, on_stage):
-    return {field: text, "on_stage": on_stage, "punchline_person": "她听完故事的反应",
-            "swap_check": {"holds_with_other_host": False, "reason": "换主播不成立"}}
+COVER = ["突然停住", "她怔住了"]
+
+
+def _candidate(field, text, on_stage, cover=COVER):
+    return {field: text, "on_stage": on_stage, "cover_lines": list(cover), "sells": "事", "landing": 1,
+            "pairing": "x", "involved": [], "support": "", "why": "她听完故事的反应"}
 
 
 def _answer(*candidates):
-    return json.dumps({"candidates": list(candidates), "recommended": 0, "cover_lines": ["突然停住", "她怔住了"]},
-                      ensure_ascii=False)
+    return json.dumps({"candidates": list(candidates), "order": list(range(len(candidates)))}, ensure_ascii=False)
 
 
 def _pick(tmp_path, participants, answers, *, judge=(), speaker=None):
@@ -64,27 +67,17 @@ def test_explicit_body_reaches_judge_and_persisted_title_unchanged(
     assert (ctx.clip_dir / "title/title.txt").read_text(encoding="utf-8") == expected + "\n"
     assert (ctx.clip_dir / "cpa/title.completion.txt").read_text(encoding="utf-8") == response
     judge_prompts = [p for call, p in zip(cpa.calls, cpa.prompts, strict=True)
-                     if "title-judge" in call and not is_quality(call)]
+                     if "title-judge" in call and "-pair" not in call]
     assert len(judge_prompts) == 1 and all(f"标题：{expected}" in p for p in judge_prompts)
-    writing = [p for call, p in zip(cpa.calls, cpa.prompts, strict=True) if is_quality(call)]   # skill 八.4
-    assert len(writing) == 2 and all(f"正文：{parse_talk_title(expected).body}" in p for p in writing)
+    pair = [p for call, p in zip(cpa.calls, cpa.prompts, strict=True) if "-pair" in call]
+    assert len(pair) == 2 and all(parse_talk_title(expected).body in p for p in pair)
     assert "title-regen-1" not in cpa.calls
 
 
-def test_legacy_complete_title_is_checked_without_rerendering(tmp_path):
-    complete = render_talk_title(BODY, (GUEST,))
-    response = _answer(_candidate("title", complete, [HOST, GUEST]))
-    ctx, _, picked = _pick(tmp_path, [HOST, GUEST], [response])
-    assert not isinstance(picked, StepOutcome), picked
-    data = json.loads((ctx.clip_dir / "title/candidates.json").read_text(encoding="utf-8"))
-    assert data["chosen"]["accepted"] and data["chosen"]["title"] == complete == picked[0]
-
-
 def test_anonymous_speaker_is_a_role_not_a_partner_and_bad_cover_is_regenerated(tmp_path):
-    bad = json.loads(_answer(_candidate("title", "【李豆沙×连线】" + BODY, [HOST, "连线"])))
-    bad["cover_lines"] = ["连线：听我说", "她停住了"]
+    bad = _answer(_candidate("title_body", "连线说完" + BODY, [HOST, "连线"], cover=["连线：听我说", "她停住了"]))
     good = _answer(_candidate("title_body", BODY, [HOST]))
-    ctx, cpa, picked = _pick(tmp_path, [HOST, "连线"], [json.dumps(bad, ensure_ascii=False), good])
+    ctx, cpa, picked = _pick(tmp_path, [HOST, "连线"], [bad, good])
     assert not isinstance(picked, StepOutcome), picked
     assert picked[0] == render_talk_title(BODY)
     assert "title-regen-1" in cpa.calls
@@ -160,40 +153,6 @@ def test_title_prompt_projects_anonymous_speaker_as_a_role_without_changing_subt
     assert (ctx.clip_dir / 'speaker/speaker.srt').read_text(encoding='utf-8') == speaker
 
 
-def test_legacy_guest_order_is_preserved_when_on_stage_lists_the_same_people_in_another_order(tmp_path):
-    guests = ["礼墨Sumi", "奈奈莉娅"]
-    complete = render_talk_title(BODY, guests)
-    response = _answer(_candidate("title", complete, [HOST, guests[1], guests[0], guests[1]]))
-    ctx, cpa, picked = _pick(tmp_path, [HOST, *guests], [response] * 3)
-    assert not isinstance(picked, StepOutcome), picked
-    data = json.loads((ctx.clip_dir / "title/candidates.json").read_text(encoding="utf-8"))
-    assert not data["forced"] and data["chosen"]["checks"]["ok"] and data["chosen"]["accepted"]
-    assert data["chosen"]["title"] == picked[0] == complete
-    assert (ctx.clip_dir / "title/title.txt").read_text(encoding="utf-8") == complete + "\n"
-    assert not any("title-regen" in call for call in cpa.calls)
-
-
-@pytest.mark.parametrize("body", [BODY, "", None])
-def test_dual_representation_is_an_explicit_rejection(tmp_path, body):
-    candidate = _candidate("title_body", body, [HOST])
-    candidate["title"] = render_talk_title(BODY)
-    ctx, cpa, result = _pick(tmp_path, [HOST], [_answer(candidate)])
-    assert isinstance(result, StepOutcome) and not result.ok
-    assert result.reason == "CPA_RESPONSE_UNPARSEABLE" and "title_body" in result.note and "title" in result.note
-    assert not any("title-judge" in call for call in cpa.calls)
-    assert not (ctx.clip_dir / "title/title.txt").exists()
-
-
-def test_legacy_bare_title_is_not_reinterpreted_as_a_new_body(tmp_path):
-    response = _answer(_candidate("title", BODY, [HOST]))
-    ctx, cpa, picked = _pick(tmp_path, [HOST], [response] * 3)
-    assert isinstance(picked, StepOutcome) and picked.reason == "TITLE_NOT_ACCEPTED", picked   # no forced choice
-    data = json.loads((ctx.clip_dir / "title/candidates.json").read_text(encoding="utf-8"))
-    assert data["forced"] and not data["chosen"]["accepted"] and data["chosen"]["title"] == BODY
-    assert "prefix" in data["chosen"]["checks"]["failed"]
-    assert not any("title-judge" in call for call in cpa.calls)
-
-
 def test_body_canon_is_applied_before_rendering_and_raw_answer_is_retained(tmp_path):
     body = "kimo熊来了她突然听得停住了"
     normalized, hits = normalize.canon_text(body)
@@ -206,9 +165,6 @@ def test_body_canon_is_applied_before_rendering_and_raw_answer_is_retained(tmp_p
 
 
 @pytest.mark.parametrize(("participants", "bad", "failed", "reason"), [
-    ([HOST], _candidate("title", "【李豆沙×】" + BODY, [HOST]), "publish_gate", "talk_title_prefix_missing"),
-    ([HOST, GUEST], _candidate("title", render_talk_title(BODY), [HOST, GUEST]), "prefix_names", "前缀未写出场者"),
-    ([HOST, GUEST], _candidate("title", render_talk_title(BODY, (GUEST,)), [HOST]), "prefix_names", "前缀未写出场者"),
     ([HOST], _candidate("title_body", BODY, []), "on_stage_known", "on_stage 为空"),
     ([HOST], _candidate("title_body", BODY, [HOST, "未知参与者"]), "on_stage_known", "出场者不在参与者名单"),
     ([HOST, "未登记嘉宾"], _candidate("title_body", BODY, [HOST, "未登记嘉宾"]), "publish_gate",

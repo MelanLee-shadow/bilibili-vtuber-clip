@@ -414,8 +414,13 @@ def _check_interval_stamp(
 ) -> None:
     stamp_path = clip_dir / "asr/interval.json"
     if not stamp_path.is_file():
+        from .lane_rules import asr_roles
+
         # Match the legacy pair exception in step3_subtitles._fetch_free_asr.
-        if allow_legacy_unstamped and all(_load_nonempty_srt(clip_dir / f"asr/{p}.srt") for p in ("bcut", "jianying")):
+        if allow_legacy_unstamped and (
+            all(_load_nonempty_srt(clip_dir / f"asr/{p}.srt") for p in ("bcut", "jianying"))
+            or all(_load_nonempty_srt(clip_dir / f"asr/{p}.srt") for p in asr_roles(clip_dir))
+        ):
             return
         raise LocalAudioVerificationError("UPSTREAM_ASR_STAMP_MISSING", f"missing {stamp_path}")
     try:
@@ -508,15 +513,17 @@ def resolve_bound_upstream_asr(
                     f"piece source={ps}..{pe} compiled={cs}..{ce} invalid against origin {ox_start}..{ox_end}",
                 )
             prev_compiled = ce
+        from .lane_rules import asr_roles
+
         chosen_provider = ""
         origin_cues: list[SrtCue] | None = None
-        for prov in ("bcut", "jianying"):
+        for prov in dict.fromkeys((*asr_roles(origin_dir), "jianying", "bcut", "local_xasr")):
             origin_cues = _load_nonempty_srt(origin_dir / f"asr/{prov}.srt")
             if origin_cues is not None:
                 chosen_provider = prov
                 break
         if origin_cues is None:
-            raise LocalAudioVerificationError("TRIM_ORIGIN_ASR_MISSING", f"origin {origin_cid} has neither bcut.srt nor jianying.srt")
+            raise LocalAudioVerificationError("TRIM_ORIGIN_ASR_MISSING", f"origin {origin_cid} has no upstream ASR srt")
         windows = [
             (
                 (int(p["source_start_ms"]) - ox_start) / 1000.0,
@@ -550,9 +557,11 @@ def resolve_bound_upstream_asr(
             },
         )
 
+    from .lane_rules import asr_roles
+
     chosen_provider = ""
     cues: list[SrtCue] | None = None
-    for prov in ("bcut", "jianying"):
+    for prov in dict.fromkeys((*asr_roles(ctx.clip_dir), "jianying", "bcut", "local_xasr")):
         srt_path = ctx.clip_dir / f"asr/{prov}.srt"
         cues = _load_nonempty_srt(srt_path)
         if cues is not None:

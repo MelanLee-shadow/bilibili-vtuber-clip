@@ -1,5 +1,5 @@
-"""Step 6C: zero-context blind read (`title_blind_read.md`), supporting both isolated 1-card pair reads (`lean` chain)
-and round-level reads without duplicating `ask_json` call sites."""
+"""Step 6C: the zero-context blind read of one candidate card (`title_blind_read.md`): the title chain's isolated 1-card
+pair read (`read_card_one`, asked by cover_blind_read)."""
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -19,15 +19,6 @@ class BlindReadItem(TypedDict):
     spoiled: bool
     verdict: str                               # PASS | DOWNRANK | REJECT
     why: str
-
-
-class BlindReadCall(TypedDict):
-    call_id: str
-    fell_back: bool
-    reason: str
-    passed: int
-    downranked: int
-    rejected: int
 
 
 def blind_read_answer_problem(value: object, n: int) -> str:
@@ -96,41 +87,3 @@ def read_card_one(
     if reason or not isinstance(answer, dict):
         return None, f"卡片零上下文盲读未做成（{reason or 'no answer'}），按原候选继续"
     return _normalize_blind_reading(answer["readings"][0]), ""
-
-
-def read_round(
-    ctx: Ctx,
-    call_id: str,
-    *,
-    candidates: Sequence[Mapping[str, Any]],
-    passing_indices: Sequence[int],
-    cpa_calls: list[CpaEvent],
-) -> tuple[dict[int, BlindReadItem], BlindReadCall]:
-    """Step 6C zero-context blind read (`title_blind_read.md`).  Passes ONLY the numbered prefix+title strings."""
-    numbered = "\n".join(f"{k} {candidates[i]['title']}" for k, i in enumerate(passing_indices))
-    n = len(passing_indices)
-    answer, reason = _ask_blind(ctx, call_id, numbered, n, cpa_calls)
-    if reason or not isinstance(answer, dict):
-        return {}, {"call_id": call_id, "fell_back": True, "reason": reason or "no answer",
-                    "passed": 0, "downranked": 0, "rejected": 0}
-    readings: dict[int, BlindReadItem] = {}
-    passed = downranked = rejected = 0
-    for item in answer["readings"]:
-        orig_i = passing_indices[int(item["index"])]
-        norm = _normalize_blind_reading(item)
-        readings[orig_i] = norm
-        if norm["verdict"] == "REJECT":
-            rejected += 1
-        elif norm["verdict"] == "DOWNRANK":
-            downranked += 1
-        else:
-            passed += 1
-    return readings, {"call_id": call_id, "fell_back": False, "reason": "",
-                      "passed": passed, "downranked": downranked, "rejected": rejected}
-
-
-def process_line(call: BlindReadCall, round_no: int) -> str:
-    if call["fell_back"]:
-        return f"零上下文路人盲读未做成（{call['reason']}），按原候选继续排序（第 {round_no + 1} 轮）"
-    return (f"零上下文路人盲读（Step 6C，第 {round_no + 1} 轮）："
-            f"通过 {call['passed']} 条、悬念建议 {call['downranked']} 条、看不懂淘汰 {call['rejected']} 条")

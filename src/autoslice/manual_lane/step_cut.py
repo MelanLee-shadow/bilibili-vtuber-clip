@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+import shlex
 from collections.abc import Mapping, MutableMapping, Sequence
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
@@ -188,11 +189,28 @@ def _boundary_prompt(
     shown: Sequence[SrtCue] | None = None,
 ) -> str:
     context_cues = shown if shown is not None else _boundary_shown(cues, start_cue, end_cue)
+    pitch = clip.get("title_pitch")
+    title_anchor = ""
+    if isinstance(pitch, Mapping) and str(pitch.get("title_body") or "").strip():
+        raw_cov = pitch.get("cover_lines")
+        cov = (
+            " / ".join(str(x).strip() for x in raw_cov if str(x).strip())
+            if isinstance(raw_cov, Sequence) and not isinstance(raw_cov, (str, bytes))
+            else ""
+        )
+        why = str(pitch.get("why") or "").strip()
+        title_anchor = (
+            f"\n- 预起题封锚点（本片为兑现这张题封钩子而选：起止须包住其前因与收束，包袱收束后不拖入无关日常尾巴）："
+            f"标题「{str(pitch['title_body']).strip()}」"
+            + (f" ‖ 封面「{cov}」" if cov else "")
+            + (f"（钩子：{why}）" if why else "")
+        )
     return _render(
         "boundary.md",
         start_cue=str(start_cue),
         end_cue=str(end_cue),
         hook=clip["hook"],
+        title_anchor=title_anchor,
         peaks=_peak_lines(peaks),
         feedback=(f"\n{feedback}\n" if feedback else ""),
         context=_context_lines(context_cues),
@@ -613,8 +631,15 @@ def step0_dedupe(ctx: Ctx) -> StepOutcome:
     # file is root's (11-20: run as the lane's user it could not open it and every clip of the night stopped here).
     no_asr = (os.environ.get("AUTOSLICE_DEDUPE_NO_AUDIO_ASR") == "1" or session.get("dedupe_audio_asr") is False)
     pace_dir = layout().free_asr_state_dir
-    asr_flag = "--no-audio-asr " if no_asr else ""
-    cmd = (f"cd {REMOTE_REPO} && env {PROFILE_ENV} FREE_ASR_COOLDOWN_DIR={pace_dir} FREE_ASR_SERIAL_LOCK_DIR={pace_dir} "
+    from .lane_rules import resolve_asr_plan
+    asr_plan = resolve_asr_plan()
+    audio_provider = ",".join(asr_plan.discover_chain)
+    asr_flag = "--no-audio-asr " if no_asr else f"--audio-provider {shlex.quote(audio_provider)} "
+    bcut_env = f"MANUAL_LANE_BCUT_ENABLED={'1' if asr_plan.bcut_enabled else '0'} "
+    xasr_dir = os.environ.get("FREE_ASR_XASR_MODEL_DIR") or layout().xasr_model_dir
+    xasr_env = f"FREE_ASR_XASR_MODEL_DIR={shlex.quote(xasr_dir)} " if xasr_dir else ""
+    cmd = (f"cd {REMOTE_REPO} && env {PROFILE_ENV} {bcut_env}{xasr_env}"
+           f"FREE_ASR_COOLDOWN_DIR={pace_dir} FREE_ASR_SERIAL_LOCK_DIR={pace_dir} "
            f"{REMOTE_PY} -B scripts/check_external_duplicate_clips.py "
            f"--package {rd}/dedup/package.json --output {rd}/dedup/result.json "
            f"--evidence-dir {rd}/dedup/evidence --audio-work-dir {rd}/dedup/audio --upload-account if-configured "

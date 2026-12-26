@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from fakes import JUDGE_PASS, QUALITY_PASS, FakeRemote, make_ctx
+from fakes import JUDGE_PASS, FakeRemote, make_ctx
 import pytest
 from test_suspend import Lane, new_clip
 
@@ -35,8 +35,7 @@ class Relay:
         base = {"call_id": call_id, "model": model, "effort": effort, "stream": True, "attempts": 1, "budget_attempts": 1,
                 "usage": None, "http_log": []}
         if model == SOL and self.sol_up:
-            text = QUALITY_PASS if "-q" in call_id else JUDGE_PASS
-            return {**base, "rc": 0, "complete": True, "reason": None, "elapsed_s": 4.0, "response_text": text,
+            return {**base, "rc": 0, "complete": True, "reason": None, "elapsed_s": 4.0, "response_text": JUDGE_PASS,
                     "stderr_tail": ""}
         return {**base, "rc": 1, "complete": False, "reason": "HTTP 403", "elapsed_s": self.recorded["elapsed_s"],
                 "response_text": "", "stderr_tail": "CPA_NOT_COMPLETE HTTP 403\n" + self.recorded["stderr_tail"].splitlines()[-1]}
@@ -59,7 +58,7 @@ def test_a_judge_refused_on_neon_and_hydrogen_is_answered_by_sol_in_the_same_cal
     by_call: dict[str, list[str]] = {}
     for call_id, model in relay.calls:
         by_call.setdefault(call_id.removesuffix("--fallback"), []).append(model)
-    assert set(by_call) == {"title-judge-r0-1", "title-judge-r0-q1", "title-judge-r0-q2"}
+    assert set(by_call) == {"title-judge-r0-1"}          # the fact judge alone: no pair is asked here
     assert all(models == ["gemini-4-neon", "gemini-4-hydrogen", SOL] for models in by_call.values()), by_call
     assert all(c["model"] == SOL and c["fallback_from"] == "gemini-4-neon" and c["rc"] == 0 for c in calls)
     assert all("再改用 gpt-6.2-sol" in c["fallback_note"] for c in calls)

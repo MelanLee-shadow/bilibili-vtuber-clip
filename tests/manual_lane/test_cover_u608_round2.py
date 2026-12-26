@@ -90,6 +90,7 @@ class _Cover:
         self.log, self.thumbs = SimpleNamespace(rows=rows), {}
         self.ctx = SimpleNamespace(_cover_layout_intent=intent) if intent is not None else SimpleNamespace()
         self.calls, self.process = [], []
+        self.plan = {"brief": {}}
 
     def thumb(self, cid, lines, identity):
         self.thumbs[cid] = {"status": "PASS"}

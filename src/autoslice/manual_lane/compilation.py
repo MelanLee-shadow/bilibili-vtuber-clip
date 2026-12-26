@@ -668,16 +668,26 @@ def compile_session(*, task: Path, cid: str, theme: str, session: SessionConfig,
 
     # 3. the joined media's BCUT is the "original BCUT" of the virtual recording (BCUT only: jianying has no consumer
     # before step 3, which recognises the cut with both providers as for any clip)
-    from .step3_subtitles import FREE_ASR_TOOL, free_asr_body
+    from .lane_rules import resolve_asr_plan
+    from .step3_subtitles import FREE_ASR_TOOL, _xasr_channel_hotwords, free_asr_body
 
     bcut_local = work / "virtual.bcut.srt"
     if not bcut_local.exists():
+        plan = resolve_asr_plan()
+        chain_spec = ",".join(plan.discover_chain)
+        slot_name = plan.discover_chain[0]
         remote.put(FREE_ASR_TOOL, f"{remote_dir}/{WORK_DIR}/tools/free_asr_paced.py")
-        body, timeout = free_asr_body(f"{remote_dir}/{WORK_DIR}", media=virtual_path, providers=("bcut,jianying",))
+        hw_remote: str | None = None
+        if "local_xasr" in plan.discover_chain and (hw := _xasr_channel_hotwords()):
+            local_hw = work / "xasr_hotwords.txt"
+            local_hw.write_text("\n".join(hw) + "\n", encoding="utf-8")
+            hw_remote = f"{remote_dir}/{WORK_DIR}/tools/hotwords.txt"
+            remote.put(local_hw, hw_remote)
+        body, timeout = free_asr_body(f"{remote_dir}/{WORK_DIR}", media=virtual_path, providers=(chain_spec,), hotwords_path=hw_remote)
         res = remote.run_script(name="compile-asr", body=body, timeout=timeout)
         if "ASR_OK" not in res.stdout:
             raise CompilationError("ASR_MISSING_SOURCE", f"rc={res.rc} stdout={res.stdout[-200:]} stderr={res.stderr[-300:]}")
-        remote.get(f"{remote_dir}/{WORK_DIR}/asr/bcut.srt", bcut_local)
+        remote.get(f"{remote_dir}/{WORK_DIR}/asr/{slot_name}.srt", bcut_local)
     virtual_cues = parse_srt(bcut_local.read_text(encoding="utf-8"))
     if not virtual_cues:
         raise CompilationError("COMPILATION_ASR_EMPTY", f"{bcut_local} has no cues")

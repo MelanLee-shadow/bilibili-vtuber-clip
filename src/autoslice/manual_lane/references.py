@@ -8,12 +8,12 @@ step, where a misheard name or saying does the damage, had none.
 - the store: <clip>/context/references.json, one record per reference as it is written in the text (circle_context's
   TermContext, with the step that first asked).  Whoever needs a reference reads the store first; only what is not
   there is looked up, and the answer goes back into the store.
-- the subtitle step (`for_subtitles`): one model call reads the recognisers' draft and names the references the draft
-  itself does not explain, with its guess of what each stands for (a search lead, never a fact); the knowledge graph
-  answers what it knows, the others are looked up; what was found goes to the subtitle agent as leads to check against
-  the sound.  Made once per draft: the runs of the agent after the first read the store.
-- the title step (circle_context.gather) asks for the references its reading needs: those the store holds are not
-  searched again, and what the subtitle step found comes along into the title prompt.
+- the subtitle step (`for_subtitles`): one model call reads the recognisers' draft alongside the clip's concurrent
+  danmaku summary (when `danmaku/lines.json` is present) and names the references the draft itself does not explain,
+  with its guess of what each stands for (a search lead, never a fact); the knowledge graph answers what it knows, the
+  others are looked up; what was found goes to the subtitle agent as leads to check against the sound.  Made once per
+  draft: the runs of the agent after the first read the store.
+- the title step looks nothing up : the circle background it reads is the knowledge graph's (graph_context).
 
 - the news crawler (scripts/crawl_news_events.py, daily) is the other half: its candidate graph is read here before
   anything is searched (graph_context), and the circle references the clips had to look up are offered to it as
@@ -30,7 +30,7 @@ from pathlib import Path
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
-from . import channel_facts
+from . import channel_facts, chat_window
 from .lane_rules import rules
 from .layout import layout
 from .runner import Ctx
@@ -46,7 +46,7 @@ STORE = "context/references.json"
 SCHEMA_VERSION = "references.v3"
 SPOT_CALL = "reference-spot"
 LOOKUP_CALL = "reference-context"
-SUBTITLES, TITLE = "subtitles", "title"
+SUBTITLES = "subtitles"
 
 
 class SubtitleReferences(TypedDict):
@@ -138,7 +138,11 @@ def _spot_problem(value: object) -> str:
 def _spot(ctx: Ctx, numbered: dict[int, str], cpa_calls: list[CpaEvent]) -> tuple[list[dict[str, Any]], str]:
     """(the references the draft makes, why there are none): one model call."""
     most = int(rules("references")["spot_max_terms"])
-    prompt = _render("reference_spot.md", persona=channel_facts.spoken(), max_terms=str(most), lines="\n".join(numbered.values()))
+    cdir = getattr(ctx, "clip_dir", None)
+    chat_raw = chat_window.reading_block(cdir) if isinstance(cdir, Path) else ""
+    chat_section = f"\n{chat_raw}\n" if chat_raw else ""
+    prompt = _render("reference_spot.md", persona=channel_facts.spoken(), max_terms=str(most),
+                     chat=chat_section, lines="\n".join(numbered.values()))
     try:
         answer, reason = ask_json(ctx, SPOT_CALL, prompt, purpose=SPOT_CALL, shape="REFERENCE_SPOT_SHAPE", cpa_calls=cpa_calls,
                                   goes_on=True, json_object=True,
@@ -156,10 +160,13 @@ def _spot(ctx: Ctx, numbered: dict[int, str], cpa_calls: list[CpaEvent]) -> tupl
 
 
 def _leads(found: Sequence[TermContext]) -> list[dict[str, Any]]:
-    from .circle_context import FOUND, _domain
+    from urllib.parse import urlparse
+
+    from .circle_context import FOUND
 
     return [{"heard": t["term"], "cues": t["cues"], "is": t["note"], "wording": t.get("wording", ""),
-             "sources": list(dict.fromkeys(_domain(u) for u in t["sources"]))} for t in found if t["status"] == FOUND]
+             "sources": list(dict.fromkeys(urlparse(u).hostname or u for u in t["sources"]))}
+            for t in found if t["status"] == FOUND]
 
 
 def _graph_clue(graph: Any, row: dict[str, Any], name: str) -> dict[str, Any]:

@@ -132,7 +132,8 @@ def test_the_scorer_still_treats_both_spellings_alike():
 
 
 def test_a_run_longer_than_a_line_is_broken_rather_than_stopping_the_clip():
-    # a viewer's hyphenated Latin name of 18 letters after two characters : no break keeps the name whole
+    # a viewer's hyphenated Latin name of 18 letters after two characters : no break kept the name whole
+    # when a line was counted in characters; by display width  it fits one line, the run of 41 still does not
     from src.autoslice import subtitle_display_limits as audit
     from src.autoslice.manual_lane import normalize as nz
 
@@ -140,9 +141,9 @@ def test_a_run_longer_than_a_line_is_broken_rather_than_stopping_the_clip():
     for text in ("谢谢SAVIOR-IN-THE-DARK的灯牌", "谢谢" + "A" * (2 * longest + 5) + "的灯牌"):
         pieces = nz.split_cue(text, 0.0, 3.5, audit)
         lines = [line for piece in pieces for line in piece["text"].split("\n")]
-        assert "".join(lines) == text and all(len(line) <= longest for line in lines)
+        assert "".join(lines) == text and all(audit.display_width(line) <= longest for line in lines)
         assert all(len(piece["text"].split("\n")) <= audit.DEFAULT_MAX_VISUAL_LINES for piece in pieces)
-    assert [p["text"] for p in nz.split_cue("谢谢SAVIOR-IN-THE-DARK的灯牌", 0.0, 3.5, audit)] == ["谢谢SAVIOR-IN-\nTHE-DARK的灯牌"]
+    assert [p["text"] for p in nz.split_cue("谢谢SAVIOR-IN-THE-DARK的灯牌", 0.0, 3.5, audit)] == ["谢谢SAVIOR-IN-THE-DARK\n的灯牌"]
     # a text that has a break under full protection keeps it: the name stays whole
     assert [p["text"] for p in nz.split_cue("今天谢谢小A同学送的大灯牌真的非常感谢", 0.0, 3.5, audit)][0].count("小A") == 1
 

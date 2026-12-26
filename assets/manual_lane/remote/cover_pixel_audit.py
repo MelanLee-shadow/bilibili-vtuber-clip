@@ -23,6 +23,13 @@ def _used_font(rows, font):
     return font
 
 
+def _check_emote(spec, mask):
+    """Protect even lettering baked into an official subject outside its face box."""
+    box = spec["emote_box"] if spec.get("fixed_corner") else spec.get("emote_subject")
+    if box and mask.crop(tuple(box)).getbbox():
+        raise ValueError("PIXEL_AUDIT_TEXT_ON_EMOTE")
+
+
 def audit(renderer, spec, rows, font, result):
     """Return the background, full glyph/shadow mask and a receipt, or refuse inconsistent or unsafe pixels.  What the text
     may cover of a face is the skill's one definition (renderer.FACE, face_zones.py): the host's eyes and nose never, her whole
@@ -57,6 +64,7 @@ def audit(renderer, spec, rows, font, result):
             canvas.alpha_composite(shadow, (x + 9, y + 13))
             canvas.alpha_composite(glyph, (x, y))
     mask = text_layer.getchannel("A")
+    _check_emote(spec, mask)
     box = mask.getbbox()
     if not box or box[0] < renderer.SAFE_X0 or box[2] > renderer.SAFE_X1:
         raise ValueError("PIXEL_AUDIT_OUTSIDE_SAFE_ZONE")
@@ -115,14 +123,17 @@ def _audit_blocks(renderer, spec, rows, font, result):
     width, height = renderer.W, renderer.H
     if result.size != (width, height) or not rows:
         raise ValueError("PIXEL_AUDIT_INPUT_MISMATCH")
+    if rows[0].get("pan"):
+        spec = renderer.BLOCKS.replay_spec(spec, rows[0]["pan"])
     rebuilt, mask = renderer.BLOCKS.replay(renderer, font, spec, rows)
+    _check_emote(spec, mask)
     box = mask.getbbox()
     bx0, bx1 = getattr(renderer.BLOCKS, 'BLOCKS_SAFE_X0', renderer.SAFE_X0), getattr(renderer.BLOCKS, 'BLOCKS_SAFE_X1', renderer.SAFE_X1)
     if not box or box[0] < bx0 or box[2] > bx1:
         raise ValueError("PIXEL_AUDIT_OUTSIDE_SAFE_ZONE")
     if ImageChops.difference(rebuilt.convert("RGB"), result.convert("RGB")).getbbox() is not None:
         raise ValueError("PIXEL_AUDIT_RECOMPOSITION_MISMATCH")
-    guests = [g["face"] for g in spec.get("block_guests") or []] or list(spec.get("live_faces") or [])
+    guests = [g["face"] for g in spec.get("block_guests") or []] + list(spec.get("live_faces") or [])
     faces = renderer.FACE.audit(mask, spec["face"], guests, lower_ok=bool(rows[0].get("lower_ok")))
     if not faces["ok"]:
         raise ValueError("PIXEL_AUDIT_TEXT_ON_FACE: " + json.dumps(faces))

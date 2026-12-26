@@ -23,8 +23,8 @@ def _candidates(monkeypatch):
     return module
 
 
-@pytest.mark.parametrize("host_side", ["left", "right"])
-def test_emote_measures_the_live_host_even_when_a_screen_person_is_larger(tmp_path, monkeypatch, host_side):
+@pytest.mark.parametrize("host_side, top", [("left", 680), ("right", 680), ("right", None)])
+def test_emote_measures_the_live_host_even_when_a_screen_person_is_larger(tmp_path, monkeypatch, host_side, top):
     cc = _candidates(monkeypatch)
     spec = importlib.util.spec_from_file_location("subject_real_renderer", step6_cover.COVER_RENDERER)
     renderer = importlib.util.module_from_spec(spec)
@@ -39,12 +39,16 @@ def test_emote_measures_the_live_host_even_when_a_screen_person_is_larger(tmp_pa
                                   "blur_src": [screen], "host_presence": "unknown"}), encoding="utf-8")
     monkeypatch.setattr(cc.emote_layer, "layer_for", lambda *_: (str(layer), None, None))
     monkeypatch.setattr(cc, "host_face", lambda *_a, **_k: [40, 40, 145, 110])
-    monkeypatch.setattr(cc.side_shot, "frame_window", lambda _s, crop, *_a, **_k: crop)
+    def frame_window(_s, crop, *_a, **_k):
+        assert top is not None, "without a measured head top the live frame must not be enlarged"
+        return crop
+
+    monkeypatch.setattr(cc.side_shot, "frame_window", frame_window)
     job = {"frame": str(frame), "screenshot_spec": str(source), "fans_emote": None}
     run = SimpleNamespace(job=job, out=str(tmp_path), frame=str(frame), guest_box=None, guest_boxes=[], renderer=renderer,
                           rules=rules("cover"), floor_px=270, lines=[{"text": "情况"}, {"text": "笑点"}],
                           column=SimpleNamespace(text=lambda _route, lines: {"layout": "left", "lines": lines}),
-                          head=lambda: (face, 680), specs=[], plans={})
+                          head=lambda: (face, top), specs=[], plans={})
     cc.Run.emote(run, {"id": "01", "label": "开心", "hd": str(layer), "mask": str(layer)})
     route, made, note, _, host_ref, _ = run.specs[0]
     measured, _ = cc.measured_face(job, route, made, host_ref, str(tmp_path), renderer)

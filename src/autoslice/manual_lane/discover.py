@@ -47,17 +47,9 @@ from ops.recording.recording_continuity import Continuity
 from src.autoslice.danmaku_evidence import SessionDensity
 
 from . import (
-    compilation,
-    core_draws,
-    discover_beats,
-    discover_coverage,
-    discover_guests,
-    discover_lead_in,
-    discover_topics,
-    discover_voices,
-    replay_rescue_state,
-    short_queue,
-    terminal,
+    compilation, core_draws, discover_beats, discover_coverage, discover_guests,
+    discover_lead_in, discover_title_pitch, discover_topics, discover_voices,
+    replay_rescue_state, short_queue, terminal,
 )
 from .adapters import Adapters, Remote
 from .clip_init import clip_from_entry, create_clip_state, entry_source_name, selection_entry
@@ -122,8 +114,8 @@ LEDGER_SCHEMA = "manual-lane.discover-ledger.v1"
 RECALL_PURPOSE = "discover-recall"
 _CLUE_NAMES = {"bursts": "弹幕突发区", "beats": "看点线索"}
 _CLUE_FAILURES = {"bursts": (BURST_REASK_FAILED, BURSTS_UNACCOUNTED), "beats": (BEAT_REASK_FAILED, BEATS_UNACCOUNTED)}
-TOPICS_CALL_FAILED = "TOPICS_CALL_FAILED"
-LEAD_IN_CALL_FAILED = "LEAD_IN_CALL_FAILED"
+TOPICS_CALL_FAILED, LEAD_IN_CALL_FAILED = "TOPICS_CALL_FAILED", "LEAD_IN_CALL_FAILED"
+TITLE_PITCH_CALL_FAILED = discover_title_pitch.TITLE_PITCH_CALL_FAILED
 PHASE_FAILED = "FAILED"                          # a discover phase record's status when its model call or tool raised
 JOINED_SUFFIX = "_m"                             # the clip id of candidates joined on one matter: the leading one's, plus this
 COMPLETE, PARTIAL, NO_CONTENT, NO_ARCHIVE_DIR = "COMPLETE", "PARTIAL", "NO_CONTENT", "NO_ARCHIVE_DIR"
@@ -365,6 +357,7 @@ def _build_joined(task: Path, session: SessionConfig, adapters: Adapters, entry:
                 seen["why"] = "；".join(w for w in (seen.get("why"), peak["why"]) if w)
     doc["input_pool"][0].update(peaks=list(moments.values()), topic_theme=entry["topic_theme"],
                                 joined_from=[m["cid"] for m in members],
+                                **({"title_pitch": entry["title_pitch"]} if entry.get("title_pitch") else {}),
                                 **({"owner_mark": entry["owner_mark"]} if entry.get("owner_mark") else {}))
     write_json(selection, doc)
     clip = clip_from_entry(selection_entry(selection, cid), cid=cid, recording_date=session.recording_date, bcut_srt=bcut,
@@ -490,6 +483,15 @@ def _process_day(task: Path, adapters: Adapters, inv: DayInventory, day: dict[st
                 day["built"] = list(built.values())
                 day["status"] = PARTIAL
                 return failures + settled
+        disc_remote = f"{layout().session_root(date)}/discover"
+        ask_pitch = _ask_in(root_of(task) / date, date, disc_remote, adapters, call="title-pitch", purpose=discover_title_pitch.PITCH_PURPOSE)
+        ask_blind = _ask_in(root_of(task) / date, date, disc_remote, adapters, call="title-blind", purpose=discover_title_pitch.BLIND_PURPOSE)
+        day["title_pitches"] = discover_title_pitch.run_day_pitches(date, pool_entries, root_of(task) / date, ask_pitch=ask_pitch, ask_blind=ask_blind, say=say)
+        if day["title_pitches"]["status"] == TITLE_PITCH_CALL_FAILED:
+            failures.append({"date": date, "segment": "", "code": TITLE_PITCH_CALL_FAILED, "detail": str(day["title_pitches"].get("detail") or "")})
+            day["selection"] = {"policy": {"held": TITLE_PITCH_CALL_FAILED}, "pool": len(pool_entries), "seated": [], "rejected": [], **beat_funnel}
+            day["built"], day["status"] = list(built.values()), PARTIAL
+            return failures + settled
     released = released_seats(task, list(built.values()))
     already = [dict(b, released=released[b["cid"]]) if b["cid"] in released else b for b in built.values()]
     if directories and not (root_of(task) / date / "participants.json").exists():

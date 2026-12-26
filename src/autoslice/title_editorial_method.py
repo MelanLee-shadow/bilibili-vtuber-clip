@@ -10,16 +10,18 @@ from pathlib import Path
 from typing import NotRequired, TypedDict
 
 SKILL_FILE = "SKILL.md"
-EXAMPLES_FILE = "references/examples.md"
-JUDGE_FILE = "references/judge-prompt.md"
-QUALITY_FILE = "references/quality-judge-prompt.md"     # section 八 item 4: how the title is written (section 四)
+WRITER_FILE = "references/writer-prompt.md"   # how the title and the cover text are written: the writer's prompt body
+JUDGE_FILE = "references/judge-prompt.md"     # section 八 item 3: the fact judge
+PAIR_FILE = "references/pair-judge-prompt.md"  # section 五 题封成对: the pair judge
 EXAGGERATION_FILE = "references/exaggeration-boundary.md"   # where exaggeration may be used; a method may have none
-SKILL_TITLE_SECTIONS = (("## 四、", "## 五、"), ("## 五、", "## 六、"))
 SKILL_HOOK_SECTION = ("## 三、", "## 四、")     # finding the landings, before the title is written; a method may have none
-SKILL_PAIR_SECTION = ("### 题封成对", "## 六、")  # single source of truth for title-cover pairing; a method may have none
+SKILL_PAIR_SECTION = ("### 题封成对", "## 六、")  # single source of truth for title-cover pairing
 JUDGE_RULES_START = "3. **意思**"
 JUDGE_RULES_LAST = "**判官守则**"
 JUDGE_TEMPLATE_SLOT = "@@RULES@@"
+PAIR_TEMPLATE_SLOT = "@@PAIR_RULES@@"
+WRITER_OUTPUT_HEADING = "## 输出"      # the writer body's last section: the answer's shape, placed last in the prompt
+WRITER_COVER_HEADING = "## 封面字"     # the writer body's section on the cover text
 EXAGGERATION_HEADING = "=== 夸张的边界 ==="   # heads the boundary in the fact judge's prompt (the template's @@EXAGGERATION@@)
 
 
@@ -45,16 +47,15 @@ class SourceRecord(TypedDict):
 
 class ProjectionData(TypedDict):
     hooks: str
-    sections: str
+    writer: str
     judge_rules: str
-    examples: str
+    pair_rules: str
     sources: list[SourceRecord]
     judge_template: str
     judge_source: SourceRecord
-    quality_template: str
-    quality_source: SourceRecord
+    pair_template: str
+    pair_source: SourceRecord
     exaggeration: NotRequired[str]    # references/exaggeration-boundary.md; absent when the method has none
-    pair_rules: NotRequired[str]      # SKILL.md ### 题封成对; absent when the method has none
 
 
 @dataclass(frozen=True)
@@ -102,105 +103,102 @@ def judge_rules(skill_text: str) -> str:
     return "\n".join(lines[i:j + 1]).strip()
 
 
-def judge_template(judge_file_text: str, name: str = "judge-prompt.md") -> str:
-    """A judge's template: the file after its first `---` line, which must carry @@RULES@@ (judge-prompt.md, the fact
-    judge of section 八 item 3; quality-judge-prompt.md, the writing judge of item 4)."""
+def judge_template(judge_file_text: str, name: str = "judge-prompt.md", slot: str = JUDGE_TEMPLATE_SLOT) -> str:
+    """A judge's template: the file after its first `---` line, which must carry its rule slot (judge-prompt.md, the
+    fact judge of section 八 item 3: @@RULES@@; pair-judge-prompt.md, the pair judge of section 五: @@PAIR_RULES@@)."""
     parts = judge_file_text.split("\n---\n", 1)
-    if len(parts) != 2 or JUDGE_TEMPLATE_SLOT not in parts[1]:
-        raise AuthorityError(f"{name}: template after '---' with {JUDGE_TEMPLATE_SLOT} not found")
+    if len(parts) != 2 or slot not in parts[1]:
+        raise AuthorityError(f"{name}: template after '---' with {slot} not found")
     return parts[1].strip()
+
+
+def writer_body(writer_file_text: str, name: str = "writer-prompt.md") -> str:
+    """The writer's prompt body: writer-prompt.md after its first `---` line, a `# ` heading first and its
+    `## 输出` section (the answer's shape) last."""
+    parts = writer_file_text.split("\n---\n", 1)
+    body = parts[1].strip() if len(parts) == 2 else ""
+    if not body.startswith("# ") or f"\n{WRITER_OUTPUT_HEADING}\n" not in body or f"\n{WRITER_COVER_HEADING}" not in body:
+        raise AuthorityError(f"{name}: body after '---' with a '# ' heading, {WRITER_COVER_HEADING} and {WRITER_OUTPUT_HEADING} "
+                             "not found")
+    return body
 
 
 @dataclass(frozen=True)
 class EditorialMethod:
     hooks: str                    # skill section 三 (finding the landings); "" when the method has no such section
-    sections: str                 # skill sections 四 and 五, joined by a blank line
-    judge_rules: str
-    examples: str
-    sources: tuple[Source, Source]    # the files the ordinary title prompt carries: SKILL.md, examples.md
+    writer: str                   # references/writer-prompt.md after `---`: how the title and the cover text are written
+    judge_rules: str              # skill section 八 item 3 (the fact judge's rule text)
+    pair_rules: str               # SKILL.md ### 题封成对 body (the pair judge's rule text)
+    sources: tuple[Source, Source]    # the files the writer's prompt carries: SKILL.md, writer-prompt.md
     judge_template: str           # references/judge-prompt.md after `---`
     judge_source: Source          # judge-prompt.md, recorded with the judge's prompt but not part of `sources`
-    quality_template: str         # references/quality-judge-prompt.md after `---`: section 四 judged (八 item 4)
-    quality_source: Source
+    pair_template: str            # references/pair-judge-prompt.md after `---`
+    pair_source: Source
     exaggeration: str = ""        # references/exaggeration-boundary.md: where an exaggerated name may be used; "" when none
-    pair_rules: str = ""          # SKILL.md ### 题封成对 body; "" when the channel method has no pair section
 
 
-def title_rules(method: EditorialMethod) -> str:
-    """Skill section 四 (titles) alone: the head of `sections`, what the writing judge is given verbatim."""
-    head, found, _ = method.sections.partition("\n\n" + SKILL_TITLE_SECTIONS[1][0])
-    if not found:
-        raise AuthorityError("title editorial method: section 五 not found in sections")
-    return head.strip()
+def writer_rules(method: EditorialMethod) -> str:
+    """The writer body without its `## 输出` section: how to write, as the prompts that do not write a pair read it."""
+    return method.writer.partition(f"\n{WRITER_OUTPUT_HEADING}\n")[0].strip()
+
+
+def writer_output(method: EditorialMethod) -> str:
+    """The writer body's `## 输出` section, the last part of the writer's prompt."""
+    return WRITER_OUTPUT_HEADING + "\n" + method.writer.partition(f"\n{WRITER_OUTPUT_HEADING}\n")[2].strip()
 
 
 def cover_text(method: EditorialMethod) -> str:
-    """Skill section 五 (cover text) alone: the tail of `sections`."""
-    marker = "\n\n" + SKILL_TITLE_SECTIONS[1][0]
-    _, found, tail = method.sections.partition(marker)
-    if not found:
-        raise AuthorityError("title editorial method: section 五 not found in sections")
-    return (SKILL_TITLE_SECTIONS[1][0] + tail).strip()
+    """The writer body's cover-text section (`## 封面字…` up to the next `## `)."""
+    lines = method.writer.splitlines()
+    i = next((n for n, ln in enumerate(lines) if ln.startswith(WRITER_COVER_HEADING)), None)
+    if i is None:
+        raise AuthorityError(f"writer-prompt.md: section {WRITER_COVER_HEADING!r} not found")
+    j = next((n for n in range(i + 1, len(lines)) if lines[n].startswith("## ")), len(lines))
+    return "\n".join(lines[i:j]).strip()
 
 
 def extract_title_editorial_method(root: Path) -> EditorialMethod:
     """Read the same source sections and byte hashes used by the manual lane; sources are named after the directory."""
     name = root.resolve().name
     skill, s_skill = _read(f"{name}/{SKILL_FILE}", root / SKILL_FILE)
-    examples, s_examples = _read(f"{name}/{EXAMPLES_FILE}", root / EXAMPLES_FILE)
+    writer, s_writer = _read(f"{name}/{WRITER_FILE}", root / WRITER_FILE)
     judge, s_judge = _read(f"{name}/{JUDGE_FILE}", root / JUDGE_FILE)
-    quality, s_quality = _read(f"{name}/{QUALITY_FILE}", root / QUALITY_FILE)
+    pair, s_pair = _read(f"{name}/{PAIR_FILE}", root / PAIR_FILE)
     boundary_path = root / EXAGGERATION_FILE
     exaggeration = _read(f"{name}/{EXAGGERATION_FILE}", boundary_path)[0].strip() if boundary_path.exists() else ""
     has_hooks = any(line.startswith(SKILL_HOOK_SECTION[0]) for line in skill.splitlines())
-    has_pair = any(line.strip() == SKILL_PAIR_SECTION[0] for line in skill.splitlines())
-    raw_pair = _between(skill, *SKILL_PAIR_SECTION, where="SKILL.md") if has_pair else ""
-    pair_body = "\n".join(raw_pair.splitlines()[1:]).strip() if raw_pair else ""
+    raw_pair = _between(skill, *SKILL_PAIR_SECTION, where="SKILL.md")
+    pair_body = "\n".join(raw_pair.splitlines()[1:]).strip()
+    if not pair_body:
+        raise AuthorityError("SKILL.md: ### 题封成对 is empty")
     return EditorialMethod(
         hooks=_between(skill, *SKILL_HOOK_SECTION, where="SKILL.md") if has_hooks else "",
-        sections="\n\n".join(_between(skill, a, b, where="SKILL.md") for a, b in SKILL_TITLE_SECTIONS),
+        writer=writer_body(writer),
         judge_rules=judge_rules(skill),
-        examples=examples.strip(),
-        sources=(s_skill, s_examples),
+        pair_rules=pair_body,
+        sources=(s_skill, s_writer),
         judge_template=judge_template(judge),
         judge_source=s_judge,
-        quality_template=judge_template(quality, "quality-judge-prompt.md"),
-        quality_source=s_quality,
+        pair_template=judge_template(pair, "pair-judge-prompt.md", PAIR_TEMPLATE_SLOT),
+        pair_source=s_pair,
         exaggeration=exaggeration,
-        pair_rules=pair_body,
     )
-
-
-def format_title_editorial_method(method: EditorialMethod) -> str:
-    name = method.sources[0].name.split('/', 1)[0]
-    return "\n\n".join([
-        *([f"### {name} skill 第三节（落点怎么找）\n" + method.hooks] if method.hooks else []),
-        f"### {name} skill 第四、五节\n" + method.sections,
-        "### skill 第八节第 3 条（事实核与修辞的判法，标题写完后会按它验收）\n" + method.judge_rules,
-        *(["### 夸张的边界（references/exaggeration-boundary.md；用了夸张叫法的候选要在 exaggeration_support 里写出字幕里的支撑句）\n"
-           + method.exaggeration] if method.exaggeration else []),
-        "### skill 示范写法（references/examples.md）\n" + method.examples,
-    ])
 
 
 def projection_data(method: EditorialMethod) -> ProjectionData:
     """Make a portable, deterministic projection with source filenames and byte hashes."""
     sources: list[SourceRecord] = [
         {"name": source.name, "path": path, "sha256": source.sha256}
-        for source, path in zip(method.sources, (SKILL_FILE, EXAMPLES_FILE), strict=True)
+        for source, path in zip(method.sources, (SKILL_FILE, WRITER_FILE), strict=True)
     ]
-    judge_source: SourceRecord = {"name": method.judge_source.name, "path": JUDGE_FILE,
-                                  "sha256": method.judge_source.sha256}
-    quality_source: SourceRecord = {"name": method.quality_source.name, "path": QUALITY_FILE,
-                                    "sha256": method.quality_source.sha256}
     data: ProjectionData = {
-        "hooks": method.hooks, "sections": method.sections, "judge_rules": method.judge_rules, "examples": method.examples,
-        "sources": sources, "judge_template": method.judge_template, "judge_source": judge_source,
-        "quality_template": method.quality_template, "quality_source": quality_source}
+        "hooks": method.hooks, "writer": method.writer, "judge_rules": method.judge_rules, "pair_rules": method.pair_rules,
+        "sources": sources, "judge_template": method.judge_template,
+        "judge_source": {"name": method.judge_source.name, "path": JUDGE_FILE, "sha256": method.judge_source.sha256},
+        "pair_template": method.pair_template,
+        "pair_source": {"name": method.pair_source.name, "path": PAIR_FILE, "sha256": method.pair_source.sha256}}
     if method.exaggeration:
         data["exaggeration"] = method.exaggeration
-    if method.pair_rules:
-        data["pair_rules"] = method.pair_rules
     return data
 
 
@@ -223,33 +221,32 @@ def load_title_editorial_method() -> EditorialMethod:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise AuthorityError(f"title editorial method unreadable: {path}: {exc}") from exc
-    keys = {"hooks", "sections", "judge_rules", "examples", "sources", "judge_template", "judge_source",
-            "quality_template", "quality_source"}
-    if not isinstance(payload, dict) or set(payload) - {"exaggeration", "pair_rules"} != keys:
+    keys = {"hooks", "writer", "judge_rules", "pair_rules", "sources", "judge_template", "judge_source", "pair_template",
+            "pair_source"}
+    if not isinstance(payload, dict) or set(payload) - {"exaggeration"} != keys:
         raise AuthorityError(f"title editorial method malformed: {path}: expected {', '.join(sorted(keys))}")
     exaggeration = payload.get("exaggeration", "")
     if not isinstance(exaggeration, str) or ("exaggeration" in payload and not exaggeration.strip()):
         raise AuthorityError(f"title editorial method malformed: {path}: exaggeration must be non-empty text when present")
-    pair_rules = payload.get("pair_rules", "")
-    if not isinstance(pair_rules, str) or ("pair_rules" in payload and not pair_rules.strip()):
-        raise AuthorityError(f"title editorial method malformed: {path}: pair_rules must be non-empty text when present")
-    sections, rules, examples, template, quality = (payload[key] for key in ("sections", "judge_rules", "examples",
-                                                                              "judge_template", "quality_template"))
+    writer, rules, pair_rules, template, pair_template = (payload[key] for key in (
+        "writer", "judge_rules", "pair_rules", "judge_template", "pair_template"))
     hooks = payload["hooks"]
-    if (not all(isinstance(value, str) and value.strip() for value in (sections, rules, examples, template, quality))
+    if (not all(isinstance(value, str) and value.strip() for value in (writer, rules, pair_rules, template, pair_template))
             or not isinstance(hooks, str) or (hooks and not hooks.startswith(SKILL_HOOK_SECTION[0]))
-            or not sections.startswith(SKILL_TITLE_SECTIONS[0][0])
-            or f"\n\n{SKILL_TITLE_SECTIONS[1][0]}" not in sections
             or not rules.startswith(JUDGE_RULES_START) or JUDGE_RULES_LAST not in rules
-            or JUDGE_TEMPLATE_SLOT not in template or JUDGE_TEMPLATE_SLOT not in quality):
+            or JUDGE_TEMPLATE_SLOT not in template or PAIR_TEMPLATE_SLOT not in pair_template):
         raise AuthorityError(f"title editorial method malformed: {path}: missing required editorial text")
+    try:
+        writer_body("\n---\n" + writer)
+    except AuthorityError as exc:
+        raise AuthorityError(f"title editorial method malformed: {path}: writer: {exc}") from exc
     raw_sources = payload["sources"]
     if not isinstance(raw_sources, list) or len(raw_sources) != 2:
         raise AuthorityError(f"title editorial method malformed: {path}: invalid sources")
     first = _source_record(raw_sources[0], None, SKILL_FILE, path)
     skill = first.name.split("/", 1)[0]
-    second = _source_record(raw_sources[1], skill, EXAMPLES_FILE, path)
+    second = _source_record(raw_sources[1], skill, WRITER_FILE, path)
     judge_source = _source_record(payload["judge_source"], skill, JUDGE_FILE, path)
-    quality_source = _source_record(payload["quality_source"], skill, QUALITY_FILE, path)
-    return EditorialMethod(hooks, sections, rules, examples, (first, second), template, judge_source, quality,
-                           quality_source, exaggeration.strip(), pair_rules.strip())
+    pair_source = _source_record(payload["pair_source"], skill, PAIR_FILE, path)
+    return EditorialMethod(hooks, writer.strip(), rules, pair_rules.strip(), (first, second), template, judge_source,
+                           pair_template, pair_source, exaggeration.strip())

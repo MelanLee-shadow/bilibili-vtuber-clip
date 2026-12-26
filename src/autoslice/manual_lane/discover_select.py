@@ -27,7 +27,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict
+from typing import Any, NotRequired, TypedDict, cast
 
 from src.autoslice.danmaku_evidence import (
     BURST_HINT_AFTER_MS,
@@ -48,7 +48,7 @@ from src.autoslice.selection_scorecard import (
 )
 from src.autoslice.talk_quota_authority import resolve_quota_grant
 
-from . import clip_init, core_draws, discover_aids, discover_beats, discover_overlap, discover_voices
+from . import clip_init, core_draws, discover_aids, discover_beats, discover_overlap, discover_title_pitch, discover_voices
 from .discover_media import DiscoverError, Prepared, is_date, recall_read_at, write_json
 from .gates import CLIP_MAX_SECONDS
 from .lane_rules import rules
@@ -62,9 +62,8 @@ _SLUG_MAX = 41                                   # stage_package.member_slug: th
 Selector = Callable[..., tuple[list[Any], dict[str, Any]]]
 
 # why a candidate was not seated (the ledger's `reason`)
-NOT_TALK = "NOT_TALK"
-BELOW_MIN_CONFIDENCE = "BELOW_MIN_CONFIDENCE"
-BELOW_MIN_CONTENT = "BELOW_MIN_CONTENT"
+NOT_TALK, BELOW_MIN_CONFIDENCE = "NOT_TALK", "BELOW_MIN_CONFIDENCE"
+BELOW_MIN_CONTENT, TITLE_NOT_COMPELLING = "BELOW_MIN_CONTENT", "TITLE_NOT_COMPELLING"
 ADMISSION_HOLD = "ADMISSION_HOLD"
 OVERLAPS_SEATED = "OVERLAPS_SEATED"
 QUOTA_FULL = "QUOTA_FULL"
@@ -593,21 +592,17 @@ def quality(entry: Mapping[str, Any]) -> float:
     return float(entry["selection_scorecard"]["effective_score"])
 
 
-def _rank(entry: Mapping[str, Any]) -> tuple[bool, float, float, float, str]:
-    """Among the candidates past the gates: Tier 3 (unreadable / generic) last, then the content points (core draws
-    + audience interest, fitted on the channel's views) plus the burst points of one holding a danmaku burst
-    (core_draws.burst_points), then the effective score, then confidence."""
+def _rank(entry: Mapping[str, Any]) -> tuple[bool, int, int, float, float, float, str]:
+    """Tier 3 last, then Title-First blind-feed tournament rank, content + burst points, effective score, confidence."""
     tier, _, confidence, cid = selection_rank_key(entry)
-    return tier >= 3, -(core_draws.content(entry) + core_draws.burst_points(entry)), -quality(entry), confidence, cid
+    pts = core_draws.content(entry) + core_draws.burst_points(entry) + discover_title_pitch.pitch_points(cast(Any, entry))
+    return tier >= 3, *discover_title_pitch.seat_rank_tuple(cast(Any, entry)), -pts, -quality(entry), confidence, cid
 
 
 def _admitted(pool: Sequence[Mapping[str, Any]], done: set[str], lowest: float,
               reject: Callable[..., None]) -> list[Mapping[str, Any]]:
-    """The candidates that may take a seat at all.  The basic quality gate decides only whether a clip can be watched --
-    talk, confident enough, admitted by the production admission (watchable, distinctive, producible, with cue evidence)
-    -- and passes or fails; it gives no points (the channel's request).  A seat of the day's quota then needs the content floor of the channel's draws asset: the cap is a
-    ceiling, not a number to fill (the channel's request).  A must-cut draw (collab, sajiao:
-    「撒娇是我想要的片段，这个一定要放」) needs only the basic gate."""
+    """Basic quality gate first; ordinary seats then require content floor (or dual-witness Title-First rescue) and a
+    compelling pre-pitched title (`TITLE_NOT_COMPELLING`).  Must-cut draws (`collab`, `sajiao`) need only the basic gate."""
     eligible, least = [], core_draws.floor()
     for entry in pool:
         if entry["cid"] in done:
@@ -621,9 +616,11 @@ def _admitted(pool: Sequence[Mapping[str, Any]], done: set[str], lowest: float,
             reject(entry, ADMISSION_HOLD, f"{admission.get('reason_code')}: {admission.get('reason', '')}"[:200])
         elif (closed := core_draws.gate(entry)) is not None:      # a channel with stories: its two gates, and the key moment
             reject(entry, *closed)
-        elif least is not None and core_draws.content(entry) < least and not core_draws.must_cut(entry):
+        elif least is not None and core_draws.content(entry) < least and not core_draws.must_cut(entry) and not discover_title_pitch.rescues_content_floor(cast(Any, entry)):
             reject(entry, BELOW_MIN_CONTENT, f"content points {core_draws.content(entry)}, lowest {least} "
                                              f"(effective_score {quality(entry)} does not count)")
+        elif not core_draws.must_cut(entry) and (uncompelling := discover_title_pitch.gate(cast(Any, entry), cast(Any, pool))) is not None:
+            reject(entry, *uncompelling)
         else:
             eligible.append(entry)
     return eligible
@@ -708,7 +705,7 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
     if not is_date(date):
         raise DiscoverError("BAD_DATE", f"{date!r} is not YYYY-MM-DD")
     cfg = rules("discover")
-    grant = resolve_quota_grant(date, "talk", default_cap=int(cfg["base_talk_seats"]))
+    grant = resolve_quota_grant(date, "talk")
     live = [b for b in built if not b.get("released")]         # the clips that can still be published hold the seats
     slots = max(0, grant.cap - len(live))
     policy: dict[str, Any] = {"scope": "talk", "cap": grant.cap, "extra_slot_min_score": grant.extra_slot_min_score,
@@ -769,8 +766,8 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
     policy["must_cut_seated"] = len(seated) - owner_seats
 
     def extra_seat_ok(entry: Mapping[str, Any]) -> bool:
-        gate = grant.extra_slot_min_score          # seats past base_talk_seats exist only where a dated authority made them
-        if gate is None or len(live) + len(seated) - owner_seats + 1 <= int(cfg["base_talk_seats"]):
+        gate = grant.extra_slot_min_score          # seats past the base seats (grant.base_cap) exist only where a dated authority made them
+        if gate is None or len(live) + len(seated) - owner_seats + 1 <= grant.base_cap:
             return True
         return bool(selection_scorecard_is_valid(entry.get("selection_scorecard")) and quality(entry) >= gate)
 
@@ -779,11 +776,12 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
         taken.extend(_spans(entry))
         per_segment[_span(entry)[0]] += 1
 
+    pitched = any(isinstance(e.get("title_pitch"), Mapping) for e in pool)
     deferred = []
     for entry in ranked:
         if _overlaps(entry, taken):
             reject(entry, OVERLAPS_SEATED, "overlaps a seated or built candidate of the same recording")
-        elif len(seated) - owner_seats < slots and per_segment[_span(entry)[0]] < int(cfg["per_segment_soft_cap"]) and extra_seat_ok(entry):
+        elif len(seated) - owner_seats < slots and (pitched or per_segment[_span(entry)[0]] < int(cfg["per_segment_soft_cap"])) and extra_seat_ok(entry):
             seat(entry)
         else:
             deferred.append(entry)

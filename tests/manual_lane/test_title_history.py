@@ -3,7 +3,7 @@ import json
 
 import pytest
 from fakes import FakeCpa, FakeRemote, fake_title_skill, make_ctx, srt
-from src.autoslice.manual_lane import step6_title, title_authority, title_batch_lock, title_history
+from src.autoslice.manual_lane import step6_title, title_batch_lock, title_history
 from src.autoslice.manual_lane.input_guard import InputUnreadable
 from src.autoslice.manual_lane.runner import StepOutcome
 from src.autoslice.manual_lane.adapters import RemoteResult
@@ -27,15 +27,8 @@ def context(tmp_path, cid, body):
     return ctx,cpa
 
 
-def test_ordinary_requests_label_corpus_and_observe_prior_choices(tmp_path,monkeypatch):
+def test_ordinary_requests_observe_prior_choices(tmp_path,monkeypatch):
     fake_title_skill(tmp_path,monkeypatch)
-    rows=[{'candidate_id':'own','title':'证据齐全的亲写示例',
-           'style_authorship':{'kind':'reviewer_written','evidence':'verbatim author evidence'}},
-          {'candidate_id':'accepted','title':'批准采用但并非亲写示例'},
-          {'candidate_id':'fresh','title':'未来新增但没有作者证据'}]
-    corpus=tmp_path/'corpus.json'
-    corpus.write_text(json.dumps({'overrides':rows}))
-    monkeypatch.setattr(title_authority,'TITLE_CORPUS',corpus)
     monkeypatch.setattr(title_history,'load_publication_registry',lambda:{'entries':[
         {'candidate_id':'p1','status':'published','bvid':'BV1','recording_date':'2026-11-01',
          'title':'【李豆沙】熊猫头又把话说反了'},
@@ -44,11 +37,8 @@ def test_ordinary_requests_label_corpus_and_observe_prior_choices(tmp_path,monke
     first,cpa=context(tmp_path,'first','小李半分钟后真的嘴硬了')
     assert not isinstance(step6_title.pick_title(first),StepOutcome)
     prompt=cpa.title_prompts[0]
-    own=prompt.split('### 维护者 亲写标题',1)[1].split('### 发布硬门',1)[0]
-    assert '证据齐全的亲写示例' in own
-    assert '### 维护者 认可的参考标题' not in prompt
-    assert '批准采用但并非亲写示例' not in prompt and '未来新增但没有作者证据' not in prompt
-    history=prompt.split('## 最近标题的称呼',1)[1].split('## 本流水线的输入',1)[0]
+    assert '### 维护者 亲写标题' not in prompt     # the hand-written corpus is no part of the writer's prompt
+    history=prompt.split('## 最近标题的称呼',1)[1].split('\n## ',1)[0]
     assert '- 熊猫头' in history and '又把话说反了' not in history and '禁止把搁置件当已发' not in history
     second,cpa=context(tmp_path,'unseen','熊猫头半分钟后真的嘴硬了')
     assert not isinstance(step6_title.pick_title(second),StepOutcome)
@@ -111,17 +101,6 @@ def test_projection_omits_held_and_current_candidate_and_checks_all_published(mo
     assert not title_history.duplicate_title('【李豆沙】另一个标题', tuple(titles))
 
 
-def test_claiming_authorship_without_evidence_stops_before_provider(tmp_path,monkeypatch):
-    fake_title_skill(tmp_path,monkeypatch)
-    corpus=tmp_path/'corpus.json'
-    corpus.write_text(json.dumps({'overrides':[{'title':'虚假署名','style_authorship':{'kind':'reviewer_written'}}]}))
-    monkeypatch.setattr(title_authority,'TITLE_CORPUS',corpus)
-    ctx,cpa=context(tmp_path,'control','小李半分钟后真的嘴硬了')
-    result=step6_title.pick_title(ctx)
-    assert isinstance(result,StepOutcome) and result.reason=='TITLE_AUTHORITY_MISSING'
-    assert not cpa.prompts
-
-
 @pytest.mark.parametrize('title,names',[
     ('【李豆沙】不用写名也可以',()),
     ('【李豆沙】礼豆沙这次的CP名怎么这么长',()),
@@ -156,7 +135,7 @@ def test_a_title_that_opens_like_one_the_batch_already_has_is_written_again(tmp_
     first_round = [c for c in record['candidates'] if c['round'] == 0]
     assert first_round and all('batch_opener' in c['checks']['failed'] for c in first_round)
     assert record['chosen']['title'] == '【李豆沙】抢一个破石头抢崩溃了' and record['chosen']['checks']['ok']
-    assert '本片不要用和它们一样的开头' in cpa.title_prompts[0]
+    assert '本片不要用和它们一样的开头' not in cpa.title_prompts[0]      # the check says it, in the rewrite's feedback
 
 
 def test_titles_that_open_differently_or_too_short_to_tell_pass_the_opener_check():

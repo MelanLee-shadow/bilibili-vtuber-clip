@@ -1,12 +1,14 @@
 """Recognize a displayed sentence that continues into the next cue while the host speaks over it."""
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Sequence
 from itertools import groupby
 from pathlib import Path
 
 from . import text_overlap
+from .lane_rules import resolve_asr_plan
 from .srt_text import SrtCue, parse_srt
 from .step4_other_voices import FrameReading
 
@@ -34,11 +36,30 @@ def _same_band(a: list[float], b: list[float]) -> bool:
             and (abs(a[0]-b[0]) <= .025 or abs((a[0]+a[2]) - (b[0]+b[2])) <= .07))
 
 
+def _asr_pair_in_dir(asr_dir: Path) -> tuple[str, str]:
+    roles_path = asr_dir / "roles.json"
+    if roles_path.is_file():
+        try:
+            doc = json.loads(roles_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            doc = None
+        if isinstance(doc, dict):
+            p1, p2 = str(doc.get("primary") or "").strip(), str(doc.get("secondary") or "").strip()
+            if p1 and p2 and p1 != p2:
+                return (p1, p2)
+    p1_cfg, p2_cfg = resolve_asr_plan().step3_pair
+    if (asr_dir / f"{p1_cfg}.srt").is_file() and (asr_dir / f"{p2_cfg}.srt").is_file():
+        return (p1_cfg, p2_cfg)
+    if (asr_dir / "bcut.srt").is_file() and (asr_dir / "jianying.srt").is_file():
+        return ("bcut", "jianying")
+    return (p1_cfg, p2_cfg)
+
+
 def _next_speech(asr_dir: Path, following: str, original: str, start: float, end: float) -> bool:
     # A distinctive four-character run of the *other* utterance must be
     # independently audible before its cue starts, on both recognisers' clocks.
     fragments = {following[i:i+4] for i in range(len(following)-3) if following[i:i+4] not in original}
-    for name in ("jianying", "bcut"):
+    for name in _asr_pair_in_dir(asr_dir):
         path = asr_dir / f"{name}.srt"
         if not fragments or not path.is_file():
             return False

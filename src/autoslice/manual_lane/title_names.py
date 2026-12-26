@@ -20,6 +20,9 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import TypedDict
 
+from src.autoslice.knowledge.knowledge_graph import Graph
+
+from . import graph_context
 from .name_match import PROPER_NOUNS
 
 NO_NAMES = "按字幕里的写法"
@@ -120,6 +123,35 @@ def canonical_names(subtitle_text: str, participants: Iterable[str]) -> Canonica
         chosen.append(by_canonical.get(name) or NameEntry(name, ()))
         seen.add(name)
     return CanonicalNames(tuple(chosen))
+
+
+@lru_cache(maxsize=1)
+def channel_graph() -> Graph | None:
+    """Only stable, repository names may identify people outside the clip's context."""
+    return graph_context.load_repo().graph
+
+
+@lru_cache(maxsize=256)
+def spellings(name: str) -> tuple[str, ...]:
+    """The accepted names of a single person. Ambiguous nicknames do not identify them."""
+    graph = channel_graph()
+    people = [n for n in graph.referents(name) if n.kind == "person"] if graph else []
+    if graph is None or len(people) != 1:
+        return (name,)
+    return tuple(s for s in graph.names_of(people[0].id) if len(graph.referents(s)) == 1)
+
+
+def named_in(name: str, text: str) -> bool:
+    """A person mentioned in the body may go by a registered name. The prefix still needs the full name."""
+    for spelling in spellings(name):
+        before, after = _ascii_edges(spelling)
+        if re.search(before + re.escape(spelling) + after, text, re.IGNORECASE):
+            return True
+    return False
+
+
+def host_label(label: str, host: str) -> bool:
+    return bool(label and host and label.strip().casefold().endswith(tuple(s.casefold() for s in spellings(host))))
 
 
 def prefix_repeat(partners: Sequence[str], body: str) -> bool:

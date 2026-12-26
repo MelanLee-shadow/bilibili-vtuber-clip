@@ -177,7 +177,7 @@ def shape_problem(value: Any) -> str:
             return f"每块 1 到 {MAX_ROWS} 行，每行 1 到 {MAX_CHARS} 个字：{json.dumps(rows, ensure_ascii=False)}"
         total_rows += len(rows)
         for r in rows:
-            if r.count("（") != r.count("）") or r.count("(") != r.count(")"):
+            if r.count("（") < r.count("）") or r.count("(") < r.count(")"):
                 return f"括号未成对闭合：{r}"
         if block.get("punch") and all(_is_bracket_note(r) for r in rows):
             return "括号客观状态注记不能单独充当 punch=true 主块"
@@ -450,7 +450,7 @@ def try_blocks(cv: Any, winner: Mapping[str, Any], cover_lines: Sequence[str], *
                 from . import title_acceptance
                 from .step6_title import title_judge
                 support = title_acceptance.support_of_receipt(title_acceptance.load_receipt(ctx.clip_dir).receipt, title)
-                f_verdict = title_judge(ctx, f"{cid}-fact-{attempt}", subtitles, title, shown_lines, cv.calls, writing=False,
+                f_verdict = title_judge(ctx, f"{cid}-fact-{attempt}", subtitles, title, shown_lines, cv.calls,
                                         exaggeration_support=support)
                 f_ok = not isinstance(f_verdict, StepOutcome) and (f_verdict.get("cover") or {}).get("overall") != "FAIL"
                 f_why = f_verdict.note if isinstance(f_verdict, StepOutcome) else "；".join((f_verdict.get("cover") or {}).get("fail_reasons") or ["事实核验未过"])

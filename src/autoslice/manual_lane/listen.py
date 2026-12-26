@@ -150,7 +150,7 @@ def _final_text_at(final_cues: Sequence[TimedText], cue: TimedText) -> str:
     return " ".join(texts).strip()
 
 
-_SOURCE_NAME = {"asr:jianying": "剪映", "asr:mai": "MAI", "asr:moss": "MOSS", "gemini": "Gemini"}
+_SOURCE_NAME = {"asr:jianying": "剪映", "asr:local_xasr": "本地X-ASR", "asr:mai": "MAI", "asr:moss": "MOSS", "gemini": "Gemini"}
 
 
 def _collapsed(text: str) -> str:
@@ -241,8 +241,10 @@ def build_items(*, cid: str, doubts: Sequence[FinalDoubt], bcut_cues: Sequence[S
 def clip_queue(*, cid: str, state_data: QueueState, clip_dir: Path,
                include: Iterable[str] = (), dev_low_confidence: bool = False) -> QueuePlan | None:
     """Queue plan for one clip, or None when the clip has no stage-3 doubts on disk yet."""
+    from .lane_rules import primary_asr_srt_path
+
     subs = clip_dir / "subs"
-    bcut_path = clip_dir / "asr" / "bcut.srt"
+    bcut_path = primary_asr_srt_path(clip_dir)
     if not (subs / "doubts.json").exists() or not (subs / "final.srt").exists() or not bcut_path.exists():
         return None
     clip = state_data["clip"]
@@ -512,8 +514,10 @@ def import_labels(task_dir: Path, export_path: Path) -> LabelImportResult:
             if doubt is None or doubt.get("current") != row["current"]:
                 raise ListenError(f"{cid}:{row['doubt_id']} no longer matches doubts.json "
                                   "(current text changed); rebuild the queue and listen again")
+            from .lane_rules import primary_asr_srt_path
+
             # the label's absolute anchor must still hold in the clip's current subtitles (same rule as the stage gate)
-            bcut_path = task_dir / "clips" / cid / "asr" / "bcut.srt"
+            bcut_path = primary_asr_srt_path(task_dir / "clips" / cid)
             if not bcut_path.exists():
                 raise ListenError(f"{cid}: no ASR subtitles on disk to anchor the label")
             clip_start_s = float(ClipState.load(state_path).data["clip"]["start_ms"]) / 1000

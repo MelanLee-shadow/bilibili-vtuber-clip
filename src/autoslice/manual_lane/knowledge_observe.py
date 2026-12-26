@@ -138,8 +138,9 @@ def harvest_mishearings(ctx: Ctx, g: Graph) -> list[dict[str, Any]]:
     doubts = _sealed_rows(ctx)
     if not doubts:
         return []
+    from .lane_rules import primary_asr_srt_path
     from .srt_text import parse_srt
-    bcut = ctx.clip_dir / "asr/bcut.srt"
+    bcut = primary_asr_srt_path(ctx.clip_dir)
     context = answer_context.Context(parse_srt(bcut.read_text(encoding="utf-8")) if bcut.is_file() else [], chat_window.rows(ctx.clip_dir))
     targets: list[tuple[str, str]] = []
     for node in g.nodes.values():

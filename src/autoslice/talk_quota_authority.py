@@ -32,9 +32,10 @@ from src.autoslice.channel_profile import load_channel_profile as _load_channel_
 
 QUOTA_AUTHORITY_SCHEMA = "lidousha-talk-quota-policy-authority.v1"
 PROFILE_ASSET_KEY = "talk_quota_policy_authority"
-# 基础席位数（= runner.MAX_TALK_PICKS）。1..5 席从不看分数门；把 cap 抬到 5 以上
-# 就是在开「额外席位」，必须同时给出分数门——否则 cap=20/门=null 等于无限放宽。
-BASE_TALK_PICK_CAP = 5
+# 基础席位数：资产缺失或读不了时的代码缺省，与资产 default_policy.cap 同值（测试核对）。
+# 1..基础席从不看分数门；把 cap 抬到基础席以上就是在开「额外席位」，必须同时给出分数门——
+# 否则 cap=20/门=null 等于无限放宽。
+BASE_TALK_PICK_CAP = 3
 # Safe fallback for missing/invalid authority; the asset carries its provenance.
 BASE_SONG_PICK_CAP = 1
 SCOPES = frozenset({"game", "event", "talk", "song"})
@@ -53,6 +54,7 @@ class TalkQuotaGrant:
     cap: int
     extra_slot_min_score: float | None
     source: str
+    base_cap: int       # the seats that never face the score gate: the dated entry's own base_seats, else the default policy's cap
 
 
 def _default_authority_path() -> Path | None:
@@ -105,16 +107,27 @@ def _policy_body(
             raise TalkQuotaAuthorityError(f"{label} song quota cannot have a score gate")
         return cap, gate
     if cap > BASE_TALK_PICK_CAP and gate is None:
-        # 普通日仍是 5 条，没有分数门= 普通日没有额外席，不是额外席位门=0。
+        # 普通日的基础席没有分数门（当时是 5 席，现为 3 席）= 普通日没有额外席，不是额外席位门=0。
         raise TalkQuotaAuthorityError(f"{label} grants extra slots without a score gate")
     return cap, gate
+
+
+def _base_seats(value: object, *, label: str, scope: str, cap: int) -> int | None:
+    """A dated entry's own count of seats that never face the score gate (and 08-08 were granted on top of a
+    5-seat day and keep that: the gate starts at seat 6 whatever the ordinary day's count is now).  Absent: the ordinary
+    day's count, from the default policy."""
+    if value is None:
+        return None
+    if scope == "song" or isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= cap:
+        raise TalkQuotaAuthorityError(f"{label} base_seats invalid")
+    return value
 
 
 def _default_policy_body(payload: Mapping[str, object]) -> tuple[int, float | None]:
     """The document default may only ever be the base seats, never a widening.
 
     A dateless knob that can widen the whole library is the disease this asset
-    exists to cure; ``default_policy`` carries 普通日仍是 5 条，没有分数门as authority for the code default, and nothing more.
+    exists to cure; ``default_policy`` carries the base seat count as authority for the code default, and nothing more.
     """
 
     cap, gate = _policy_body(payload, label="default_policy")
@@ -178,7 +191,8 @@ def validate_talk_quota_policy_authority(payload: object) -> dict:
                 f"quota authority duplicate {recording_date}/{scope}"
             )
         seen_scopes.add(key)
-        _policy_body(row, label=entry_id, scope=scope)
+        cap, _gate_value = _policy_body(row, label=entry_id, scope=scope)
+        _base_seats(row.get("base_seats"), label=entry_id, scope=scope, cap=cap)
         _authority_text(row.get("authority"), label=entry_id)
     return dict(payload)
 
@@ -220,22 +234,23 @@ def resolve_quota_grant(
     try:
         document = load_talk_quota_policy_authority(path)
     except TalkQuotaAuthorityError:
-        return TalkQuotaGrant(default_cap, None, "default:authority_invalid")
+        return TalkQuotaGrant(default_cap, None, "default:authority_invalid", default_cap)
     if document is None:
-        return TalkQuotaGrant(default_cap, None, "default:authority_absent")
+        return TalkQuotaGrant(default_cap, None, "default:authority_absent", default_cap)
+    default_body = _default_song_policy_body if scope == "song" else _default_policy_body
+    base_cap = min(default_cap, default_body(document["default_policy"])[0])
     if recording_date is not None and _DATE_RX.fullmatch(str(recording_date)):
         for row in document["entries"]:
             if row["recording_date"] == recording_date and row["scope"] == scope:
                 cap, gate = _policy_body(row, label=str(row["entry_id"]), scope=scope)
-                return TalkQuotaGrant(cap, gate, f"asset:{row['entry_id']}")
+                own = _base_seats(row.get("base_seats"), label=str(row["entry_id"]), scope=scope, cap=cap)
+                return TalkQuotaGrant(cap, gate, f"asset:{row['entry_id']}", own or base_cap)
     # 无该日期条目 → 代码默认与文档默认里更紧的那个，额外席位一律没有。
     # 文档默认只是这条默认的授权出处，不是能悄悄放宽全库的旋钮。
     if scope == "song":
-        document_cap, _gate_unused = _default_song_policy_body(document["default_policy"])
         source = (
             "asset:default_policy.song"
             if "song" in document["default_policy"] else "default:legacy_song_policy"
         )
-        return TalkQuotaGrant(min(default_cap, document_cap), None, source)
-    document_cap, _gate_unused = _default_policy_body(document["default_policy"])
-    return TalkQuotaGrant(min(default_cap, document_cap), None, "asset:default_policy")
+        return TalkQuotaGrant(base_cap, None, source, base_cap)
+    return TalkQuotaGrant(base_cap, None, "asset:default_policy", base_cap)

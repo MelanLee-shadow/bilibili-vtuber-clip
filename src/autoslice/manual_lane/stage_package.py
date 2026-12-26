@@ -25,7 +25,7 @@ from .written_cover_review import optional_json_object, written_cover_review
 from .compilation import MemberPiece
 from .config import participant_description, participant_names, placeholder_as_person
 from .layout import layout
-from .runner import Ctx, StepOutcome
+from .runner import Ctx, StepOutcome, StepStopped
 from .review_owner import cue_number as _cue_number
 from .review_owner import subtitle_edits as _subtitle_edits
 from .review_reach import ReviewApplied, ReviewCounts, ReviewRecord
@@ -268,7 +268,7 @@ def _missing(paths: dict[str, Path]) -> list[str]:
 
 
 def _bcut(ctx: Ctx) -> list[SrtCue]:
-    path = ctx.clip_dir / "asr/bcut.srt"
+    path = __import__("src.autoslice.manual_lane.lane_rules", fromlist=["primary_asr_srt_path"]).primary_asr_srt_path(ctx.clip_dir)
     return parse_srt(path.read_text(encoding="utf-8")) if path.exists() else []
 
 
@@ -716,13 +716,13 @@ def _title_fix(ctx: Ctx, title: str, skipped: list[str], cpa_calls: list[CpaEven
     _track, lines, _srt = title_inputs(ctx, names)
     checks = checks_on(ctx, canon_title)
     if not checks["ok"]:
-        skipped.append("review title fails step 6's title checks " + str(checks["failed"]) + "："
-                       + "；".join(checks["reasons"])[:300])
+        skipped.append(f"review title fails step 6's title checks {checks['failed']}：" + "；".join(checks["reasons"])[:300])
         return False
     cover = cover_override if cover_override is not None else cover_lines_on_cover(ctx)
     imported = cover_import.imported_cover(ctx)
     shown_lines = imported["lines"] if imported is not None else (cover or [])
-    judged = title_judge(ctx, call_id, lines, canon_title, shown_lines, cpa_calls, exaggeration_support=title_acceptance.support_of_receipt(receipt, canon_title))
+    judged = title_judge(ctx, call_id, lines, canon_title, shown_lines, cpa_calls, pair=True,
+                         exaggeration_support=title_acceptance.support_of_receipt(receipt, canon_title))
     if isinstance(judged, StepOutcome):
         skipped.append(f"review title not judged (CPA call failed): {judged.note}"[:200])
         return False
@@ -1296,7 +1296,7 @@ def _finish_or_wide(ctx: Ctx, record: ReviewRecord, process: list[str]) -> StepO
         try:
             held_ids = wide_held.active_ids(row["held_ids"], held)
             addition, counts, audio_ids = wide_held.collect(ctx, wide, held_ids, number)
-        except wide_held.WideListeningError as exc:
+        except (wide_held.WideListeningError, StepStopped) as exc:
             return _fail(exc.reason, str(exc), cpa=record["cpa"])
         call_id = f"review-wide-held-{number}"
         target_key = f"wide_held_ids_{number}"

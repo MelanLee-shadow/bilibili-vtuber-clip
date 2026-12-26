@@ -49,19 +49,17 @@ def srt(n: int = 40, step: float = 2.0) -> str:
     return "\n\n".join(blocks) + "\n"
 
 
-# The JSON line of lidousha's writing-judge template (what quality_shape reads: the endings and the banned styles).
-QUALITY_JSON_LINE = ('{"named":{"ok":true,"why":""},"mishap":{"ok":true,"words":"","why":""},"last_clause":{"text":"",'
-                     '"whose":"host|to_host|material|others|editor","evidence":""},"banned":{"editor_comment":"",'
-                     '"editor_question":"","person_switch":"","trailing_other_quote":"","flow_list":"","catalog":"","missing_carrier":""},'
-                     '"pronouns":[],"setup":{"ok":true,"why":""},"open":{"ok":true,"why":""},'
-                     '"swap":{"holds_with_other_host":false,"why":""},"overall":"PASS|FAIL","fail_reasons":[]}')
+# The writer's answer line (references/writer-prompt.md 输出) and the pair judge's (references/pair-judge-prompt.md).
+WRITER_JSON_LINE = ('{"candidates": [{"sells": "事", "landing": 1, "pairing": "封面演、标题给第二样东西", "title_body": "标题正文", '
+                    '"cover_lines": ["一行一拍"], "on_stage": ["正式名"], "involved": [], "support": "", "why": "x"}], "order": [0]}')
+PAIR_JSON_LINE = '{"pair":{"division_holds":true,"order_ok":true,"why":""}}'
 
 
 def fake_title_skill(tmp_path: Path, monkeypatch) -> Path:
     """Synthetic files for tests of title/history/review plumbing, not editorial quality.
 
-    Supplies SKILL.md sections 四 (标题), 五 (封面文案), 六 (end marker), 八.3 (意思 through 判官守则),
-    references/examples.md and the references/judge-prompt.md template, builds the deployed projection from them
+    Supplies SKILL.md sections 五 (its 题封成对), 六 (end marker), 八.3 (意思 through 判官守则), the writer's prompt
+    (references/writer-prompt.md) and the two judge templates, builds the deployed projection from them
     (scripts/build_title_editorial_method.py's own functions) and points the loader at it.  The real authority
     readers, prompt builders, hard gates and judge calls still run.
     """
@@ -71,21 +69,24 @@ def fake_title_skill(tmp_path: Path, monkeypatch) -> Path:
     (root / "references").mkdir(parents=True)
     (root / "SKILL.md").write_text(
         "# Synthetic title-cover skill for tests\n"
-        "## 四、标题\n标题依据本片事实。\n"
-        "## 五、封面文案\n封面字依据本片事实。\n"
+        "## 四、标题\n见 references/writer-prompt.md。\n"
+        "## 五、版式与成对\n### 题封成对\n标题和封面字各管一半，谁也不说穿谁。\n"
         "## 六、画面\n"
         "## 八、验收\n"
         "3. **意思**：核对事实核与修辞。\n"
         "**判官守则**：不编造事实。\n", encoding="utf-8",
     )
-    (root / "references/examples.md").write_text("# 测试示范\n- 测试标题只作风格占位。\n", encoding="utf-8")
+    (root / "references/writer-prompt.md").write_text(
+        "# 写稿正文（测试）\n\n---\n# 测试频道的标题和封面字\n标题依据本片事实。\n"
+        "## 封面字\n封面字依据本片事实。\n## 输出\n只输出一个 JSON 对象：\n" + WRITER_JSON_LINE + "\n", encoding="utf-8",
+    )
     (root / "references/judge-prompt.md").write_text(
         "# Synthetic judge template\n\n---\n"
         "@@RULES@@\n@@SUBTITLE@@\n@@PREFIX@@@@TITLE@@\n@@COVER1@@\n@@COVER2@@\n", encoding="utf-8",
     )
-    (root / "references/quality-judge-prompt.md").write_text(
-        "# Synthetic writing-judge template\n\n---\n写法判官\n@@RULES@@\n@@SUBTITLE@@\n@@PREFIX@@@@TITLE@@\n"
-        + QUALITY_JSON_LINE + "\n", encoding="utf-8",
+    (root / "references/pair-judge-prompt.md").write_text(
+        "# Synthetic pair-judge template\n\n---\n成对判官\n@@PAIR_RULES@@\n@@SUBTITLE@@\n@@PREFIX@@@@TITLE@@\n@@COVER@@\n"
+        + PAIR_JSON_LINE + "\n", encoding="utf-8",
     )
     projection = tmp_path / "title_editorial_method.json"
     projection.write_text(json.dumps(title_editorial_method.projection_data(
@@ -158,6 +159,11 @@ class FakeRemote:
             return self.on_script(name, body, self)
         if name.endswith("recordings-leftovers"):      # the round's look at the direct recordings directory (auto_run.reclaim_recordings): nothing there
             return RemoteResult(0, "SWEEP_OK\n", "")
+        if name.startswith("s3-asrwin-") and self.rc == 0:      # the window ASR tool ran and no provider gave a record (a pass that did not run stops step 3)
+            rd = re.match(r"mkdir -p (\S+)/witness/win\n", body)[1]
+            with self._lock:
+                self.files[f"{rd}/witness/win/result-windows-{name.removeprefix('s3-asrwin-')}.json"] = b"[]"
+            return RemoteResult(0, 'WITNESS_WINDOWS_DONE 0 {"reused": 0}\n', "")
         return RemoteResult(self.rc, "", "")
 
     def sha256(self, remote_path):
@@ -186,45 +192,30 @@ JUDGE_PASS = json.dumps({"title_overall": "PASS", "title_hit_rule": "none", "tit
                         ensure_ascii=False)
 
 
-# The writing judge's answer (references/quality-judge-prompt.md output shape), PASS unless a test scripts its own.
-QUALITY_PASS = json.dumps({"named": {"ok": True, "why": ""}, "mishap": {"ok": True, "words": "嘴硬", "why": ""},
-                           "last_clause": {"text": "x", "whose": "host", "evidence": "3 [李豆沙]"},
-                           "banned": {"editor_comment": "", "editor_question": "", "person_switch": "",
-                                      "trailing_other_quote": "", "flow_list": "", "catalog": "", "missing_carrier": ""},
-                           "pronouns": [], "setup": {"ok": True, "why": ""}, "open": {"ok": True, "why": ""},
-                           "swap": {"holds_with_other_host": False, "why": ""},
-                           "pair": {"division_holds": True, "order_ok": True, "why": ""}, "overall": "PASS", "fail_reasons": []},
-                          ensure_ascii=False)
+# The pair judge's answer (references/pair-judge-prompt.md output shape), PASS unless a test scripts its own.
+PAIR_PASS = json.dumps({"pair": {"division_holds": True, "order_ok": True, "why": ""}}, ensure_ascii=False)
 
 
-def quality_fail(*reasons, flow_list: str = "问完……接出……"):
-    """A writing judge's FAIL: the answer says PASS-shaped items except a 流水账 hit, and the reasons given."""
-    answer = json.loads(QUALITY_PASS)
-    answer["banned"]["flow_list"] = flow_list
-    answer.update(overall="FAIL", fail_reasons=list(reasons) or ["流水账"])
-    return json.dumps(answer, ensure_ascii=False)
+def pair_fail(division_holds: bool = False, order_ok: bool = True, why: str = "fake") -> str:
+    """The pair judge's answer refusing the pair."""
+    return json.dumps({"pair": {"division_holds": division_holds, "order_ok": order_ok, "why": why}}, ensure_ascii=False)
 
 
-# The clip-understanding answers (title_understand.md / title_understand_merge.md output shape).
+# The clip-understanding answer (title_understand.md output shape): the one reading step 6 asks before the first title.
 LANDINGS = [{"quote": "我才不买呢，顶多买一点", "who": "李豆沙", "cues": [3], "why": "她先嘴硬，接着自己拆台", "picked": True},
             {"quote": "那你知道我在直播还给我打电话", "who": "李豆沙", "cues": [5], "why": "她反过来问对方", "picked": False}]
 PAIRED = {"pairing": "互相解释", "topic_cues": [3], "answer_cues": [5]}     # the reading's pairing and its two halves' lines
-READING = json.dumps({"main_line": "李豆沙讲了她的主线", "landings": LANDINGS, "who_is_who": [], "side_topics": [],
-                      "host_role": "主角", **PAIRED}, ensure_ascii=False)
-MERGE = json.dumps({"agree": True, "main_line": "李豆沙讲了她的主线", "landings": LANDINGS,
-                    "who_is_who": [{"term": "它", "means": "她的小号", "cues": [2]}],
-                    "side_topics": ["顺带聊了晚饭"], "hook_holds": True, "conflicts": [], "host_role": "主角", **PAIRED},
-                   ensure_ascii=False)
+READING = json.dumps({"main_line": "李豆沙讲了她的主线", "landings": LANDINGS,
+                      "who_is_who": [{"term": "它", "means": "她的小号", "cues": [2]}],
+                      "side_topics": ["顺带聊了晚饭"], "host_role": "主角", **PAIRED}, ensure_ascii=False)
 
 
-UNDERSTANDING_CALLS = ["title-read-1", "title-read-2", "title-merge"]   # what step 6 asks before the first title
+UNDERSTANDING_CALLS = ["title-read-1"]   # what step 6 asks before the first title
 
 
 def understanding_answer(call_id: str) -> str | None:
-    """The scripted answer of a clip-understanding call (title-read-N, title-merge), None for any other call."""
-    if call_id.startswith("title-read-"):
-        return READING
-    return MERGE if call_id == "title-merge" else None
+    """The scripted answer of the clip-understanding call (title-read-1), None for any other call."""
+    return READING if call_id == "title-read-1" else None
 
 
 def context_answer(prompt_text: str, found=None) -> str:
@@ -276,45 +267,47 @@ class FakeSearch:
         return [query for query, _limit in self.calls]
 
 
-def pick_answer(order, grades=None, *, whys=None):
-    """A title-pick answer (prompts/title_pick.md output shape): `order` as given, `grades[i]` the grade predicted for
-    candidate i (every one 还可以 by default)."""
-    n = len(order)
-    return json.dumps({"order": list(order), "predicted": [
-        {"index": i, "grade": (grades or {}).get(i, "还可以"), "why": (whys or {}).get(i, "x")} for i in range(n)]},
-        ensure_ascii=False)
+def ranked(answer: str, order) -> str:
+    """A writer answer (references/writer-prompt.md 输出 shape) with its own order: `order` the candidates (positions in
+    its candidates) from the one the owner most likely accepts."""
+    body = json.loads(answer)
+    body["order"] = list(order)
+    return json.dumps(body, ensure_ascii=False)
 
 
-def default_pick_answer(prompt_text: str) -> str:
-    """The ranking a test that does not care about it gets: the candidates in their original order, all 还可以."""
-    block = re.search(r"候选（序号从 0 起[^\n]*：\n(.*?)(?:\n\n|\Z)", prompt_text, re.S).group(1)
-    return pick_answer(range(len(re.findall(r"(?m)^\d+ ", block))))
+def writer_answer(text: str | None) -> str | None:
+    """A scripted writer answer in the 输出 shape of references/writer-prompt.md.  Many fixtures still give the shape
+    before (`title` with its prefix, one top-level `cover_lines`, `recommended`); the fakes hand the lane the
+    same candidates in the current shape: `title_body` without the prefix, each candidate with its own `cover_lines`
+    (the top-level ones when it has none), `order` from `recommended`.  An answer already in the current shape, or one that
+    is no JSON object, is passed through as it is."""
+    try:
+        body = json.loads(text) if text else None
+    except ValueError:
+        return text
+    if not isinstance(body, dict) or not isinstance(body.get("candidates"), list) or "order" in body:
+        return text
+    cands = body["candidates"]
+    top_cover = body.pop("cover_lines", None)
+    for cand in cands:
+        if not isinstance(cand, dict):
+            return text
+        if "title" in cand and "title_body" not in cand and isinstance(cand["title"], str):
+            cand["title_body"] = re.sub(r"^【[^】]*】", "", cand.pop("title"))
+        if "cover_lines" not in cand and top_cover is not None:
+            cand["cover_lines"] = top_cover
+    first = body.pop("recommended", 0)
+    first = first if isinstance(first, int) and not isinstance(first, bool) and 0 <= first < len(cands) else 0
+    body["order"] = [first, *(i for i in range(len(cands)) if i != first)]
+    return json.dumps(body, ensure_ascii=False)
 
 
-def is_pick(call_id: str) -> bool:
-    return call_id.startswith("title-pick")
-
-
-def is_polish(call_id: str) -> bool:
-    return call_id.startswith("title-polish")
+def is_writer(call_id: str) -> bool:
+    return call_id == "title" or call_id.startswith("title-regen-")
 
 
 def is_blind_read(call_id: str) -> bool:
     return call_id.startswith("title-blind-read")
-
-
-def default_polish_answer(prompt_text: str) -> str:
-    """Identity polish for tests that do not script Step 6B: returns every candidate body unchanged."""
-    block = prompt_text.split("待润色候选（序号从 0 起；若原句已经干净有力可直接原样保留）：\n", 1)[1].split("\n\n全片字幕", 1)[0]
-    rows = []
-    for line in block.splitlines():
-        m = re.match(r"^(\d+)\s+(.+)$", line.strip())
-        if not m:
-            continue
-        idx = int(m.group(1))
-        body = re.sub(r"（母型：[^）]+）$", "", m.group(2)).strip()
-        rows.append({"index": idx, "title_body": body, "changed": False, "notes": "保留原句"})
-    return json.dumps({"polished": rows}, ensure_ascii=False)
 
 
 def default_blind_read_answer(prompt_text: str) -> str:
@@ -336,7 +329,7 @@ def is_cover_blind_read(call_id: str) -> bool:
 def default_cover_blind_read_answer(prompt_text: str) -> str:
     """All-PASS cover blind read for tests that do not script it (prompts/cover_blind_read.md)."""
     block = prompt_text.split("## 候选封面文案（序号从 0 起）\n", 1)[1].split("\n\n## 输出", 1)[0]
-    rows = [{"index": int(m.group(1)), "understandable": True, "verdict": "PASS", "why": "路人看得懂"}
+    rows = [{"index": int(m.group(1)), "what": True, "fun": True, "fun_words": "反驳", "why": "路人看得懂"}
             for line in block.splitlines() if (m := re.match(r"^(\d+)\s+(.+)$", line.strip()))]
     return json.dumps({"readings": rows}, ensure_ascii=False)
 
@@ -408,8 +401,7 @@ def is_judge(call_id: str) -> bool:
     return "title-judge" in call_id
 
 
-_QUALITY_RUN = re.compile(r"-q\d+$")
-_PAIR_RUN = re.compile(r"-pair\d+$")      # title_pair_judge: the writing judge asked for its pair item alone
+_PAIR_RUN = re.compile(r"-pair\d+$")      # title_pair_judge: the pair judge's runs
 
 
 def is_pair(call_id: str) -> bool:
@@ -417,7 +409,7 @@ def is_pair(call_id: str) -> bool:
 
 
 ACCEPTED_JUDGE = {"overall": "PASS", "fail_reasons": [], "runs": [{"overall": "PASS", "fail_reasons": []}],
-                  "quality": [{"overall": "PASS", "fail_reasons": []}], "cover": {"overall": "PASS", "fail_reasons": []},
+                  "cover": {"overall": "PASS", "fail_reasons": []},
                   "authorities": []}
 
 
@@ -432,7 +424,7 @@ def accept_title(clip_dir, title: str, by: str = "step6") -> None:
 
 def pair_pass(title: str, cover_lines=()) -> dict:
     """The pair verdict a receipt carries for words judged as one pair (title_pair_judge): PASS, naming those words."""
-    return {"title": title.strip(), "cover_lines": [str(x).strip() for x in cover_lines], "pairing": "", "overall": "PASS",
+    return {"title": title.strip(), "cover_lines": [str(x).strip() for x in cover_lines], "overall": "PASS",
             "fail_reasons": [], "runs": []}
 
 
@@ -444,14 +436,9 @@ def write_title(clip_dir, title: str, by: str = "step6") -> None:
     accept_title(clip_dir, title, by)
 
 
-def is_quality(call_id: str) -> bool:
-    """A run of the writing judge (title_judge asks `<call>-q1`, `-q2` beside the fact judge's `<call>-1`, `-2`)."""
-    return is_judge(call_id) and bool(_QUALITY_RUN.search(call_id))
-
-
 def judge_pass(call_id: str) -> str:
-    """The passing answer of whichever judge `call_id` is a run of (the fact judge's or the writing judge's shape)."""
-    return QUALITY_PASS if is_quality(call_id) else JUDGE_PASS
+    """The passing answer of whichever judge `call_id` is a run of (the fact judge's or the pair judge's shape)."""
+    return PAIR_PASS if is_pair(call_id) else JUDGE_PASS
 
 
 def cover_verdict(people=("李豆沙", "雾深Girimi"), *, hook=2, face=(1300, 300, 1600, 650), clean=True):
@@ -475,13 +462,12 @@ def _jpeg() -> bytes:
 
 _JPEG = _jpeg()
 
-_POSITION_TAIL = re.compile(r"-([dq])?(\d+)$")
-_QUALITY_AFTER = 1000      # title_judge asks the fact runs, then the writing runs (`-q1`, `-q2`), in one pass
+_POSITION_TAIL = re.compile(r"-(d|pair)?(\d+)$")
 
 
 def _family(call_id: str) -> str:
     """The family of one call id: its text without the trailing position (`title-judge-r0-2` -> `title-judge-r0`,
-    `title-judge-r0-q1` -> `title-judge-r0`, `concat-d005` -> `concat`, `adjudicate-p1-3` -> `adjudicate-p1`)."""
+    `title-judge-r0-pair1` -> `title-judge-r0`, `concat-d005` -> `concat`, `adjudicate-p1-3` -> `adjudicate-p1`)."""
     return _POSITION_TAIL.sub("", call_id)
 
 
@@ -489,7 +475,7 @@ def _position(call_id: str) -> int:
     match = _POSITION_TAIL.search(call_id)
     if not match:
         return 0
-    return int(match.group(2)) + (_QUALITY_AFTER if match.group(1) == "q" else 0)
+    return int(match.group(2)) + (1000 if match.group(1) == "pair" else 0)    # the pair runs follow the fact runs
 
 
 def serial_order(call_ids: list[str]) -> list[str]:
@@ -508,8 +494,12 @@ def _parallel_key(rows: list[tuple[str, str]]) -> list[tuple[str, str]]:
     first: dict[str, int] = {}
     for index, (call_id, _prompt) in enumerate(rows):
         first.setdefault(_family(call_id), index)
+    for family in list(first):      # the title blind read and the cover blind read of one round are asked at once: title first
+        twin = family.replace("cover-blind-read", "title-blind-read", 1)
+        if family.startswith("cover-blind-read") and twin in first:
+            first[family] = first[twin] + 0.5
 
-    def key(row: tuple[str, str]) -> tuple[int, int]:
+    def key(row: tuple[str, str]) -> tuple[float, int]:
         return (first[_family(row[0])], _position(row[0]))
     return sorted(rows, key=key)
 
@@ -522,21 +512,18 @@ class FakeCpa:
     title judge's runs of ONE judge call (`title-judge-r0-1`, `-2`) are asked concurrently; they share that call's
     scripted verdict, and the next judge call in the round takes the next one."""
 
-    def __init__(self, responses, *, judge=(), delay: tuple[float, float] = (0.0, 0.0), readings=None, merges=None,
-                 pick=(), polish=(), blind_read=(), cover_blind_read=(), writing_canon=None, context=None, quality=(), spoiler=()):
+    def __init__(self, responses, *, judge=(), delay: tuple[float, float] = (0.0, 0.0), readings=None,
+                 blind_read=(), cover_blind_read=(), writing_canon=None, context=None, pair=(), spoiler=()):
         self.responses = list(responses)
         self.writing_canon = writing_canon   # a callable(prompt) -> answer text; every hit "not the same word" if None
-        self.pick = list(pick)            # one ranking answer per title-pick call; the original order after they run out
-        self.polish = list(polish)        # one polish answer per title-polish call; identity polish after they run out
         self.blind_read = list(blind_read)  # one blind-read answer per title-blind-read call; all-PASS after they run out
         self.cover_blind_read = list(cover_blind_read)  # one answer per cover-blind-read call; all-PASS after they run out
         self.spoiler = list(spoiler)      # one answer per cover-spoiler-read call; "not spoiled" after they run out
-        self.readings = readings if readings is not None else READING   # a text, or {run: text}
-        self.merges = list(merges) if merges is not None else [MERGE]   # one per ask; the last repeats
+        self.readings = readings if readings is not None else READING   # the title-read-1 answer
         self.context = context            # the title-context answer: a text or a callable(prompt) -> text (None text = a failed call); all found false if unset
         self.judge = list(judge)          # one verdict per judge call (its runs share it); JUDGE_PASS after they run out
-        self.quality = list(quality)      # the same for the writing judge's runs (-q1, -q2); QUALITY_PASS after
-        self._quality_taken: dict[str, str] = {}
+        self.pair = list(pair)            # one answer per pair-judge call (its runs share it); PAIR_PASS after
+        self._pair_taken: dict[str, str] = {}
         self._rows: list[tuple[str, str]] = []
         self.meter = InFlight(delay)
         self._lock = threading.Lock()
@@ -556,19 +543,17 @@ class FakeCpa:
         return [prompt for call_id, prompt in _parallel_key(self._rows)
                 if call_id == "title" or call_id.startswith("title-regen-")]
 
-    def _quality_answer(self, call_id: str) -> str:
-        group = _QUALITY_RUN.sub("", call_id)          # title-judge-r0-q1 and -q2 are one writing-judge call
+    def _pair_answer(self, call_id: str) -> str:
+        group = _PAIR_RUN.sub("", call_id)          # title-judge-r0-pair1 and -pair2 are one pair-judge call
         with self._lock:
-            if group not in self._quality_taken:
-                index = len(self._quality_taken)
-                self._quality_taken[group] = self.quality[index] if index < len(self.quality) else QUALITY_PASS
-            return self._quality_taken[group]
+            if group not in self._pair_taken:
+                index = len(self._pair_taken)
+                self._pair_taken[group] = self.pair[index] if index < len(self.pair) else PAIR_PASS
+            return self._pair_taken[group]
 
     def _judge_answer(self, call_id: str) -> str:
         if is_pair(call_id):
-            return QUALITY_PASS              # the pair item passes unless a test scripts the writing judge's pair runs itself
-        if is_quality(call_id):
-            return self._quality_answer(call_id)
+            return self._pair_answer(call_id)
         group = _family(call_id)          # title-judge-r0-1 and -2 are one judge call
         with self._lock:
             if group not in self._judge_taken:
@@ -581,9 +566,6 @@ class FakeCpa:
         with self.meter:
             if is_judge(call_id):
                 text = self._judge_answer(call_id)
-            elif is_polish(call_id):
-                with self._lock:
-                    text = self.polish.pop(0) if self.polish else None if down else default_polish_answer(prompt_text)
             elif is_blind_read(call_id):
                 with self._lock:
                     text = (self.blind_read.pop(0) if self.blind_read else None if down
@@ -592,9 +574,6 @@ class FakeCpa:
                 with self._lock:
                     text = (self.cover_blind_read.pop(0) if self.cover_blind_read else None if down
                             else default_cover_blind_read_answer(prompt_text))
-            elif is_pick(call_id):
-                with self._lock:
-                    text = self.pick.pop(0) if self.pick else None if down else default_pick_answer(prompt_text)
             elif call_id.startswith("cover-spoiler-read"):
                 with self._lock:
                     text = self.spoiler.pop(0) if self.spoiler else None if down else SPOILER_NONE
@@ -603,14 +582,10 @@ class FakeCpa:
             elif is_writing_canon(call_id):
                 text = self.writing_canon(prompt_text) if callable(self.writing_canon) else writing_canon_answer(prompt_text)
             elif call_id.startswith("title-read-"):
-                run = int(re.match(r"title-read-(\d+)", call_id).group(1))
-                text = self.readings[run] if isinstance(self.readings, dict) else self.readings
+                text = self.readings or None       # "" scripts a failed call
             elif call_id.startswith("title-context"):
                 text = context_answer(prompt_text) if self.context is None else (
                     self.context(prompt_text) if callable(self.context) else self.context)
-            elif call_id.startswith("title-merge"):
-                with self._lock:
-                    text = self.merges.pop(0) if len(self.merges) > 1 else self.merges[0]
             elif call_id.startswith("cover-layout-mend") and (not self.responses or '"candidates"' in str(self.responses[0])):
                 text = fake_layout_mend(prompt_text)
             elif call_id.startswith("cover-column-rows-") and (not self.responses or '"cover_lines"' not in str(self.responses[0])):
@@ -631,6 +606,8 @@ class FakeCpa:
                 with self._lock:
                     text = (COVER_BRIEF if call_id == "cover-brief" else COVER_EMOTE if call_id == "cover-emote"
                             else None if down and not self.responses else self.responses.pop(0))
+                if is_writer(call_id):
+                    text = writer_answer(text)
         with self._lock:
             self._rows.append((call_id, prompt_text))
         if text is None:

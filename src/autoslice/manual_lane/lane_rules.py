@@ -4,15 +4,59 @@ the generator).  One reader: rules(section) returns that section as a dict; MANU
 
 from __future__ import annotations
 
+import functools
+import importlib
+import inspect
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypeAlias, TypedDict, cast, overload
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias, TypedDict, TypeVar, cast, overload
 
 if TYPE_CHECKING:
     from src.autoslice.cpa_gemini_client import JsonValue
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def _mk_contract(pred: Callable[..., bool], check_result: bool) -> Callable[[_F], _F]:
+    def _dec(fn: _F) -> _F:
+        sig = inspect.signature(fn)
+        pnames = set(inspect.signature(pred).parameters)
+
+        @functools.wraps(fn)
+        def _wrap(*a: Any, **k: Any) -> Any:
+            bound = sig.bind(*a, **k)
+            bound.apply_defaults()
+            if not check_result and not pred(**{x: bound.arguments[x] for x in pnames if x in bound.arguments}):
+                raise AssertionError(f"precondition failed in {fn.__name__}")
+            res = fn(*a, **k)
+            if check_result:
+                env = {**bound.arguments, "result": res}
+                if not pred(**{x: env[x] for x in pnames if x in env}):
+                    raise AssertionError(f"postcondition failed in {fn.__name__}")
+            return res
+
+        return cast(_F, _wrap)
+    return _dec
+
+
+def require(pred: Callable[..., bool], *_a: Any, **_k: Any) -> Callable[[_F], _F]:
+    return _mk_contract(pred, False)
+
+
+def ensure(pred: Callable[..., bool], *_a: Any, **_k: Any) -> Callable[[_F], _F]:
+    return _mk_contract(pred, True)
+
+
+if not TYPE_CHECKING:
+    try:
+        _icontract = importlib.import_module("icontract")
+        ensure, require = _icontract.ensure, _icontract.require
+    except ImportError:
+        pass
 
 RULES_FILE = Path(__file__).resolve().parents[3] / "assets" / "manual_lane" / "lane_rules.json"
 SCHEMA = "manual-lane.rules.v1"
@@ -21,6 +65,56 @@ SCHEMA = "manual-lane.rules.v1"
 class _RuleMetadata(TypedDict, total=False):
     _doc: str
     source: str
+
+
+class LocalXasrRules(TypedDict, total=False):
+    model_dir: str
+    encoder: str
+    decoder: str
+    joiner: str
+    tokens: str
+    bpe_vocab: str
+    modeling_unit: str
+    decoding_method: str
+    num_threads: int
+    hotwords_score: float
+    chunk_min_s: float
+    chunk_max_s: float
+    chunk_hard_max_s: float
+    valley_window_ms: int
+    valley_stride_ms: int
+    overlap_s: float
+    silence_dbfs: float
+    lag_ms: int
+    max_token_char_ms: int
+    min_token_cap_ms: int
+
+
+class AsrRules(_RuleMetadata, total=False):
+    bcut_enabled: bool
+    discover_chain: list[str]
+    discover_chain_with_bcut: list[str]
+    step3_primary: str
+    step3_secondary: str
+    step3_primary_with_bcut: str
+    step3_secondary_with_bcut: str
+    silence_dropping_only_providers: list[str]
+    word_time_preference: list[str]
+    local_xasr: LocalXasrRules
+
+
+@dataclass(frozen=True)
+class AsrPlan:
+    bcut_enabled: bool
+    discover_chain: tuple[str, ...]
+    step3_primary: str
+    step3_secondary: str
+    silence_dropping_only: frozenset[str]
+    word_time_preference: tuple[str, ...]
+
+    @property
+    def step3_pair(self) -> tuple[str, str]:
+        return (self.step3_primary, self.step3_secondary)
 
 
 class DetectionRules(_RuleMetadata, total=False):
@@ -137,10 +231,6 @@ class CpaRules(_RuleMetadata, total=False):
 
 
 class TitlePipelineRules(_RuleMetadata, total=False):
-    chain: str                # "lean" or "full" (title_chain); missing = "full"
-    polish_enabled: bool
-    polish_min_candidates: int
-    blind_read_enabled: bool
     pure_gemini: bool
     gemini_models: dict[str, EffortPurpose]
 
@@ -279,7 +369,6 @@ class DiscoverRules(_RuleMetadata, total=False):
     recall_max_candidates: int
     min_confidence: float
     per_segment_soft_cap: int
-    base_talk_seats: int
 
 
 if TYPE_CHECKING:
@@ -308,6 +397,41 @@ def _load(path: str) -> dict[str, JsonValue]:
     return _load_cached(path, str(ov) if ov is not None else "", mtime_ns)
 
 
+PURPOSE_SETTINGS = ("model", "effort", "max_output_tokens")
+
+
+def resolve_purposes(purposes: Mapping[str, EffortPurpose]) -> dict[str, EffortPurpose]:
+    """`effort.purposes` with every `same_as` entry taking the settings (model, effort, max_output_tokens) of the purpose it
+    names, and keeping its own reason and source (the resolved entry is a plain one: no `same_as`, so a resolved section written back
+    to a rules file is still valid and resolves to itself).  A purpose that does the same job as another is written as that reference,
+    so the job's model and tier have one definition.  A reference to an entry that is not there, a loop of references, or an
+    entry that also writes settings of its own is an error, raised here, whoever reads the section."""
+    resolved: dict[str, EffortPurpose] = {}
+
+    def settle(name: str, trail: tuple[str, ...]) -> EffortPurpose:
+        if name in trail:
+            raise ValueError("effort.purposes same_as loops: " + " -> ".join((*trail[trail.index(name):], name)))
+        if name not in resolved:
+            entry = purposes[name] or {}
+            target = entry.get("same_as")
+            if target is None:
+                resolved[name] = entry
+            else:
+                if target not in purposes:
+                    raise ValueError(f"effort.purposes.{name}.same_as names {target!r}, which is not a purpose")
+                own = [key for key in PURPOSE_SETTINGS if key in entry]
+                if own:
+                    raise ValueError(f"effort.purposes.{name} has same_as and its own {own}: the settings are {target}'s alone")
+                base = settle(target, (*trail, name))
+                resolved[name] = cast(EffortPurpose, {**{key: base[key] for key in PURPOSE_SETTINGS if key in base},
+                                                      **{key: value for key, value in entry.items() if key != "same_as"}})
+        return resolved[name]
+
+    return {name: settle(name, ()) for name in purposes}
+
+
+@overload
+def rules(section: Literal["asr"]) -> AsrRules: ...
 @overload
 def rules(section: Literal["detection"]) -> DetectionRules: ...
 @overload
@@ -356,41 +480,6 @@ def rules(section: Literal["audio_under_subtitle"]) -> AudioUnderSubtitleRules: 
 def rules(section: Literal["discover"]) -> DiscoverRules: ...
 @overload
 def rules(section: str) -> RuleSection: ...
-
-
-PURPOSE_SETTINGS = ("model", "effort", "max_output_tokens")
-
-
-def resolve_purposes(purposes: Mapping[str, EffortPurpose]) -> dict[str, EffortPurpose]:
-    """`effort.purposes` with every `same_as` entry taking the settings (model, effort, max_output_tokens) of the purpose it
-    names, and keeping its own reason and source (the resolved entry is a plain one: no `same_as`, so a resolved section written back
-    to a rules file is still valid and resolves to itself).  A purpose that does the same job as another is written as that reference,
-    so the job's model and tier have one definition.  A reference to an entry that is not there, a loop of references, or an
-    entry that also writes settings of its own is an error, raised here, whoever reads the section."""
-    resolved: dict[str, EffortPurpose] = {}
-
-    def settle(name: str, trail: tuple[str, ...]) -> EffortPurpose:
-        if name in trail:
-            raise ValueError("effort.purposes same_as loops: " + " -> ".join((*trail[trail.index(name):], name)))
-        if name not in resolved:
-            entry = purposes[name] or {}
-            target = entry.get("same_as")
-            if target is None:
-                resolved[name] = entry
-            else:
-                if target not in purposes:
-                    raise ValueError(f"effort.purposes.{name}.same_as names {target!r}, which is not a purpose")
-                own = [key for key in PURPOSE_SETTINGS if key in entry]
-                if own:
-                    raise ValueError(f"effort.purposes.{name} has same_as and its own {own}: the settings are {target}'s alone")
-                base = settle(target, (*trail, name))
-                resolved[name] = cast(EffortPurpose, {**{key: base[key] for key in PURPOSE_SETTINGS if key in base},
-                                                      **{key: value for key, value in entry.items() if key != "same_as"}})
-        return resolved[name]
-
-    return {name: settle(name, ()) for name in purposes}
-
-
 def rules(section: str) -> RuleSection:
     raw = dict(cast("Mapping[str, JsonValue]", _load(os.environ.get("MANUAL_LANE_RULES") or str(RULES_FILE))[section]))
     if section == "effort" and isinstance(raw.get("purposes"), dict):     # the one place `same_as` is read: every reader sees values
@@ -415,23 +504,167 @@ def speaker_inclip_rules() -> SpeakerInclipRules | None:
     return config if config["enabled"] else None
 
 
-def title_pipeline_rules() -> TitlePipelineRules:
-    """Step 6 title enhancement chain config (6B polish, 6C blind read, pure Gemini mode)."""
-    try:
-        return rules("title_pipeline")
-    except KeyError:
-        return {}
+_DEFAULT_ASR_RULES: AsrRules = {
+    "bcut_enabled": False,
+    "discover_chain": ["jianying", "local_xasr"],
+    "discover_chain_with_bcut": ["bcut", "jianying", "local_xasr"],
+    "step3_primary": "jianying",
+    "step3_secondary": "local_xasr",
+    "step3_primary_with_bcut": "bcut",
+    "step3_secondary_with_bcut": "jianying",
+    "silence_dropping_only_providers": ["volc2"],
+    "word_time_preference": ["jianying", "bcut", "local_xasr"],
+}
 
 
-TITLE_CHAINS = ("lean", "full")
+def _dedup_providers(items: str | list[str] | tuple[str, ...] | None) -> list[str]:
+    out: list[str] = []
+    if isinstance(items, str):
+        raw_items: list[str] = [p.strip() for p in items.split(",")]
+    elif isinstance(items, (list, tuple)):
+        raw_items = [str(x) for x in items]
+    else:
+        return out
+    for item in raw_items:
+        name = item.strip()
+        if name and name not in out:
+            out.append(name)
+    return out
 
 
-def title_chain() -> str:
-    """Which title chain step 6 runs (`title_pipeline.chain`): "lean" (one reading with the background and the landings'
-    layers given up front, the writer answering polish and the owner-taste pick itself, blind read, fact judge) or "full"
-    (two readings and a merge, the circle lookup, separate polish and pick calls, both judges).  A rules file without the
-    key runs "full" (the chain it was written for); any other value is an error, not a default."""
-    chain = title_pipeline_rules().get("chain", "full")
-    if chain not in TITLE_CHAINS:
-        raise ValueError(f"title_pipeline.chain must be one of {'/'.join(TITLE_CHAINS)}, not {chain!r}")
-    return chain
+def _parse_bool_env(val: str | None) -> bool | None:
+    if val is None:
+        return None
+    low = val.strip().lower()
+    if low in {"1", "true", "yes", "on"}:
+        return True
+    if low in {"0", "false", "no", "off"}:
+        return False
+    return None
+
+
+@ensure(lambda result: result.step3_primary != result.step3_secondary)
+@ensure(lambda result: result.step3_primary not in result.silence_dropping_only)
+@ensure(lambda result: result.bcut_enabled or (
+    "bcut" not in result.discover_chain and "bcut" not in (result.step3_primary, result.step3_secondary)
+))
+def resolve_asr_plan(
+    asr_rules: AsrRules | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> AsrPlan:
+    """Single source of truth for discover/compilation and Step 3 rough ASR provider routing."""
+    if asr_rules is not None:
+        cfg: AsrRules = asr_rules
+    else:
+        try:
+            cfg = rules("asr")
+        except KeyError:
+            cfg = _DEFAULT_ASR_RULES
+    env = os.environ if environ is None else environ
+
+    bcut_override = _parse_bool_env(env.get("MANUAL_LANE_BCUT_ENABLED"))
+    bcut_enabled = bool(cfg.get("bcut_enabled", False)) if bcut_override is None else bcut_override
+
+    silence_dropping = frozenset(
+        _dedup_providers(cfg.get("silence_dropping_only_providers") or ("volc2",))
+    )
+
+    def _allowed(p: str) -> bool:
+        return bool(p) and (bcut_enabled or p != "bcut")
+
+    def_chain = ("bcut", "jianying", "local_xasr") if bcut_enabled else ("jianying", "local_xasr")
+    env_chain = (env.get("MANUAL_LANE_DISCOVER_ASR_CHAIN") or "").strip()
+    if env_chain:
+        raw_chain = _dedup_providers(env_chain)
+    elif bcut_enabled and cfg.get("discover_chain_with_bcut"):
+        raw_chain = _dedup_providers(cfg.get("discover_chain_with_bcut"))
+    elif cfg.get("discover_chain"):
+        raw_chain = _dedup_providers(cfg.get("discover_chain"))
+    else:
+        raw_chain = list(def_chain)
+    chain = tuple(p for p in raw_chain if _allowed(p)) or def_chain
+
+    def_prim = "bcut" if bcut_enabled else "jianying"
+    env_prim = (env.get("MANUAL_LANE_STEP3_PRIMARY_ASR") or "").strip()
+    if env_prim:
+        raw_prim = env_prim
+    elif bcut_enabled and cfg.get("step3_primary_with_bcut"):
+        raw_prim = str(cfg.get("step3_primary_with_bcut") or "").strip()
+    else:
+        raw_prim = str(cfg.get("step3_primary") or "").strip()
+    if raw_prim and _allowed(raw_prim) and raw_prim not in silence_dropping:
+        prim = raw_prim
+    else:
+        prim = def_prim if def_prim not in silence_dropping else "jianying"
+
+    def_sec = "local_xasr" if prim == "jianying" else "jianying"
+    env_sec = (env.get("MANUAL_LANE_STEP3_SECONDARY_ASR") or "").strip()
+    if env_sec:
+        raw_sec = env_sec
+    elif bcut_enabled and cfg.get("step3_secondary_with_bcut"):
+        raw_sec = str(cfg.get("step3_secondary_with_bcut") or "").strip()
+    else:
+        raw_sec = str(cfg.get("step3_secondary") or "").strip()
+    sec = raw_sec if (raw_sec and _allowed(raw_sec) and raw_sec != prim) else def_sec
+
+    word_pref = tuple(_dedup_providers(cfg.get("word_time_preference") or ("jianying", "bcut", "local_xasr")))
+    if not word_pref:
+        word_pref = ("jianying", "bcut", "local_xasr")
+
+    return AsrPlan(
+        bcut_enabled=bcut_enabled,
+        discover_chain=chain,
+        step3_primary=prim,
+        step3_secondary=sec,
+        silence_dropping_only=silence_dropping,
+        word_time_preference=word_pref,
+    )
+
+
+def asr_roles(clip_dir: Path | None = None) -> tuple[str, str]:
+    """Resolve the (primary, secondary) rough ASR provider pair for `clip_dir`.
+
+    1. Reads locked `clip_dir/asr/roles.json` when present and valid.
+    2. Checks configured `resolve_asr_plan().step3_pair` on disk.
+    3. Falls back to legacy `("bcut", "jianying")` when legacy `.srt` files exist without `roles.json`.
+    """
+    if clip_dir is not None:
+        roles_path = clip_dir / "asr" / "roles.json"
+        if roles_path.is_file():
+            try:
+                doc = json.loads(roles_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                doc = None
+            if isinstance(doc, dict):
+                p1 = str(doc.get("primary") or "").strip()
+                p2 = str(doc.get("secondary") or "").strip()
+                if p1 and p2 and p1 != p2:
+                    return (p1, p2)
+    p1_cfg, p2_cfg = resolve_asr_plan().step3_pair
+    if clip_dir is not None:
+        asr_dir = clip_dir / "asr"
+        if (asr_dir / f"{p1_cfg}.srt").is_file() and (asr_dir / f"{p2_cfg}.srt").is_file():
+            return (p1_cfg, p2_cfg)
+        has_bcut = (asr_dir / "bcut.srt").is_file()
+        has_jy = (asr_dir / "jianying.srt").is_file()
+        if has_bcut and has_jy:
+            return ("bcut", "jianying")
+        if has_bcut and not (asr_dir / f"{p1_cfg}.srt").is_file():
+            return ("bcut", "jianying")
+    return (p1_cfg, p2_cfg)
+
+
+def primary_asr_srt_path(clip_dir: Path) -> Path:
+    """Return the primary rough-ASR `.srt` path for `clip_dir` (roles.json / legacy-aware, always returns a Path)."""
+    p1, p2 = asr_roles(clip_dir)
+    candidates = tuple(dict.fromkeys((p1, "bcut", "jianying", "local_xasr", p2)))
+    for name in candidates:
+        path = clip_dir / "asr" / f"{name}.srt"
+        if path.is_file() and path.stat().st_size > 0:
+            return path
+    for name in candidates:
+        path = clip_dir / "asr" / f"{name}.srt"
+        if path.is_file():
+            return path
+    return clip_dir / "asr" / f"{p1}.srt"

@@ -703,6 +703,7 @@ def test_words_the_parts_moved_to_a_neighbour_are_not_lost_when_the_release_shap
 
 # semantictalk_298620_487180_11242159, cut down: the lead run wrote a title in 《》 of 21 characters; a
 # subtitle line holds 18 and a bracketed title is never cut, so writing final.srt threw ValueError and step 3 stopped
+# (lengthened a line is measured in display width now, and that title fits one line)
 TITLED = '1\n00:00:00,000 --> 00:00:02,000\n你们知道吗\n\n2\n00:00:02,000 --> 00:00:04,000\nLoveLive Sunshine吗\n'
 
 
@@ -712,7 +713,7 @@ def titled_rows(text):
 
 
 def test_a_title_longer_than_a_line_is_sent_back_with_its_sentence_and_why(tmp_path, monkeypatch):
-    titled, plain = titled_rows('《LoveLive! Sunshine!!》吗？'), titled_rows('LoveLive! Sunshine!!吗？')
+    titled, plain = titled_rows('《LoveLive! Sunshine!! Aqours》吗？'), titled_rows('LoveLive! Sunshine!! Aqours吗？')
     cpa = AgentCpa([], answers=[{'action': 'plan', 'doubts': [], 'tools': []}, {'action': 'draft', 'rows': titled},
                                 {'action': 'final', 'self_check': 'checked', 'rows': titled},
                                 {'action': 'final', 'self_check': 'the title without its brackets', 'rows': plain}])
@@ -721,14 +722,14 @@ def test_a_title_longer_than_a_line_is_sent_back_with_its_sentence_and_why(tmp_p
     outcome = step._step3_body(ctx)
     assert outcome.ok and len(cpa.calls) == 4
     told = [e['unfit'] for e in trace_of(ctx)['events'] if e.get('unfit')]
-    assert [[(t['id'], t['text']) for t in unfit] for unfit in told] == [[('d002', '《LoveLive! Sunshine!!》吗？')]]
-    assert '《LoveLive! Sunshine!!》' in told[0][0]['why'] and pb.UNFIT_NOTE in cpa.prompts[3]
-    assert 'LoveLive!\nSunshine!!吗？' in (ctx.clip_dir / 'subs/final.srt').read_text()
+    assert [[(t['id'], t['text']) for t in unfit] for unfit in told] == [[('d002', '《LoveLive! Sunshine!! Aqours》吗？')]]
+    assert '《LoveLive! Sunshine!! Aqours》' in told[0][0]['why'] and pb.UNFIT_NOTE in cpa.prompts[3]
+    assert 'LoveLive! Sunshine!!\nAqours吗？' in (ctx.clip_dir / 'subs/final.srt').read_text()
 
 
 def test_rows_release_keeps_refusing_stop_at_the_call_cap_by_name(tmp_path, monkeypatch):
     monkeypatch.setattr(pb, 'MAX_TEXT_CALLS', 4)
-    titled = titled_rows('《LoveLive! Sunshine!!》吗？')
+    titled = titled_rows('《LoveLive! Sunshine!! Aqours》吗？')
     cpa = AgentCpa([], answers=[{'action': 'plan', 'doubts': [], 'tools': []}, {'action': 'draft', 'rows': titled},
                                 {'action': 'final', 'self_check': 'checked', 'rows': titled},
                                 {'action': 'final', 'self_check': 'checked again', 'rows': titled}])

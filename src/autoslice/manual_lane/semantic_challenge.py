@@ -209,7 +209,8 @@ def settle_step3(
     raw_es: JsonValue = json.loads(es_path.read_text(encoding="utf-8")) if es_path.is_file() else None
     es_record: JsonObject | None = raw_es if isinstance(raw_es, dict) else None
 
-    bcut_srt_path = ctx.clip_dir / "asr/bcut.srt"
+    from .lane_rules import primary_asr_srt_path
+    bcut_srt_path = primary_asr_srt_path(ctx.clip_dir)
     bcut_cues = parse_srt(bcut_srt_path.read_text(encoding="utf-8")) if bcut_srt_path.is_file() else []
     clip = step_io._clip(ctx)
     doubt_to_finals = st.doubt_finals(cast("Sequence[DoubtTime]", doubts), cues, bcut_cues, int(clip.get("start_ms") or 0))

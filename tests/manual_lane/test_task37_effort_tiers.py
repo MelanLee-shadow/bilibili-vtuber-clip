@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 from fakes import (COVER_BRIEF, COVER_EMOTE, JUDGE_PASS, SPOILER_NONE, UNDERSTANDING_CALLS, FakeCpa, FakeRemote, cover_verdict,
-                   default_cover_blind_read_answer, fake_cover, is_cover_blind_read, is_judge, judge_pass, make_ctx,
+                   default_blind_read_answer, default_cover_blind_read_answer, fake_cover, is_blind_read, is_cover_blind_read, is_judge, judge_pass, make_ctx,
                    rules_with, srt, understanding_answer)
 
 from src.autoslice.manual_lane import stage_impl as si
@@ -45,7 +45,11 @@ def test_every_registered_purpose_names_a_tier_and_says_why():
     for name, entry in purposes.items():
         assert entry["effort"] in TIERS, f"{name}: {entry['effort']} is not a tier"
         assert str(entry.get("reason") or "").strip(), f"{name}: no reason"
-        assert "U168" in str(entry.get("source") or ""), f"{name}: no U168 source"
+        if name in {"title", "title-merge", "cover-blind-read", "cover-fold"}:
+            guide = "70-cover-layout" if name == "cover-fold" else "60-title"
+            assert entry["source"] == f"docs/pipeline/{guide}.md"
+        else:
+            assert "U168" in str(entry.get("source") or ""), f"{name}: no U168 source"
 
 
 def test_the_registry_covers_every_call_site_by_purpose():
@@ -53,14 +57,14 @@ def test_the_registry_covers_every_call_site_by_purpose():
     per-sentence adjudication keep the tier TASK-6 was measured at."""
     purposes = _purposes()
     expected = {"boundary": "high", "adjudicate": "medium", "concat-check": "low", "speaker-review": "high",
-                "title": "medium", "title-read": "medium", "title-merge": "high", "title-judge": "high",
+                "title": "medium", "title-merge": "high", "title-judge": "high",
                 "cover-brief": "medium", "cover-emote": "medium", "cover-text": "low", "review": "high", "review-c": "high",
                 "import-meaning": "low"}
     assert {name: purposes[name]["effort"] for name in expected} == expected
 
 
 @pytest.mark.parametrize("purpose", ["boundary", "adjudicate", "concat-check", "speaker-review", "title",
-                                     "title-read", "title-merge", "title-judge", "cover-brief", "cover-emote", "cover-text", "review", "review-c",
+                                     "title-merge", "title-judge", "cover-brief", "cover-emote", "cover-text", "review", "review-c",
                                      "import-meaning"])
 def test_each_registered_purpose_resolves_to_its_own_tier(purpose, monkeypatch):
     monkeypatch.setenv("MANUAL_LANE_TITLE_PURE_GEMINI", "0")
@@ -245,9 +249,8 @@ def test_step6_records_the_title_chain_and_cover_brief_tiers(tmp_path):
     assert out.ok, out.note
     reg = {k: v["effort"] for k, v in _purposes().items()}     # the ordinary path: the registered tiers (pure_gemini is off)
     assert tiers["title"] == reg["title"] == "medium"
-    assert tiers["title-read-1"] == tiers["title-read-2"] == reg["title-read"]
-    assert tiers["title-merge"] == reg["title-merge"]
-    assert tiers["title-judge-r0-1"] == tiers["title-judge-r0-q1"] == tiers["title-judge-r0-q2"] == reg["title-judge"]
+    assert tiers["title-read-1"] == reg["title-merge"]      # the one reading is asked under the title-merge purpose
+    assert tiers["title-judge-r0-1"] == tiers["title-judge-r0-pair1"] == tiers["title-judge-r0-pair2"] == reg["title-judge"]
     assert tiers["cover-brief"] == "medium"           # the cover brief is a generation, not a check
     recorded = {c["call_id"]: c.get("effort") for c in out.cpa}
     assert recorded["title"] == "medium" and recorded["title-judge-r0-1"] == reg["title-judge"]
@@ -298,6 +301,8 @@ class JitterCpa:
             text = COVER_EMOTE
         elif is_cover_blind_read(call_id):
             text = default_cover_blind_read_answer(prompt_text)
+        elif is_blind_read(call_id):
+            text = default_blind_read_answer(prompt_text)
         elif call_id.startswith("cover-spoiler-read"):
             text = SPOILER_NONE
         elif is_judge(call_id):
@@ -308,10 +313,10 @@ class JitterCpa:
                 "response_text": text, "stderr_tail": ""}
 
 
-TITLE = json.dumps({"candidates": [{"title": "【李豆沙】半分钟后她破防了", "on_stage": ["李豆沙"],
-                                    "punchline_person": "她破防了",
-                                    "swap_check": {"holds_with_other_host": False, "reason": "测试"}}],
-                    "recommended": 0, "cover_lines": ["破防了", "半分钟就崩"]}, ensure_ascii=False)
+TITLE = json.dumps({"candidates": [{"sells": "事", "landing": 1, "pairing": "x", "title_body": "半分钟后她破防了",
+                                    "cover_lines": ["破防了", "半分钟就崩"], "on_stage": ["李豆沙"], "involved": [],
+                                    "support": "", "why": "她破防了"}],
+                    "order": [0]}, ensure_ascii=False)
 
 
 def _title_ctx(tmp_path, cpa):
@@ -342,8 +347,8 @@ def test_the_e2e_fake_log_is_in_input_order_50_runs_in_a_row(tmp_path):
             return super().ask(call_id=call_id, prompt_text=prompt_text, model=model, effort=effort,
                                remote_dir=remote_dir)
 
-    want = [*UNDERSTANDING_CALLS, "title", "title-judge-r0-1", "title-judge-r0-q1",
-            "title-judge-r0-q2", "cover-blind-read-r0", "cover-spoiler-read-1", "cover-brief", "cover-emote"]
+    want = [*UNDERSTANDING_CALLS, "title", "title-blind-read-r0", "cover-blind-read-r0", "title-judge-r0-1",
+            "title-judge-r0-pair1", "title-judge-r0-pair2", "cover-spoiler-read-1", "cover-brief", "cover-emote"]
     seen = set()
     for i in range(50):
         cpa = JitterCpa({"title": TITLE})
@@ -364,5 +369,5 @@ def test_the_lane_record_list_is_in_input_order_50_runs_in_a_row(tmp_path):
         out = si.step6_title_cover(ctx)
         assert out.ok, out.note
         seen.add(tuple(c["call_id"] for c in out.cpa if c["call_id"].startswith("title")))
-    assert seen == {(*UNDERSTANDING_CALLS, "title", "title-judge-r0-1", "title-judge-r0-q1",
-                     "title-judge-r0-q2")}, f"record order varied: {seen}"
+    assert seen == {(*UNDERSTANDING_CALLS, "title", "title-blind-read-r0", "title-judge-r0-1", "title-judge-r0-pair1",
+                     "title-judge-r0-pair2")}, f"record order varied: {seen}"

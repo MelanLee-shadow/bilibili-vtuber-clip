@@ -42,6 +42,14 @@ class UploadNotAuthorized(RuntimeError):
     """Raised when --upload is requested without an 维护者 authorization quote."""
 
 
+class StepStopped(Exception):
+    """A step that cannot go on and knows why: raised from any depth, it ends the step with `reason` (not the crash
+    boundary's STEP_EXCEPTION:<name>), so it reads like a failure the step returned.  Not a RuntimeError/ValueError/OSError, so
+    no caller's narrower `except` takes it for a failed lookup.  The clip is run again by the next round (auto_run.pending)."""
+
+    reason = "STEP_STOPPED"
+
+
 @dataclass
 class StepOutcome:
     ok: bool
@@ -187,6 +195,8 @@ def _execute(ctx: Ctx, step: Step, gate: str | None) -> StepOutcome:
         outcome = suspend.outcome(ctx, step.key, wait.cause, wait.detail, not_before=wait.not_before)
     except InputUnreadable as exc:             # a check's input could not be read: the step stops, naming it
         outcome = StepOutcome(False, reason=INPUT_UNREADABLE, note=str(exc))
+    except StepStopped as exc:                 # the step stopped itself from below its own return (e.g. a tool pass it cannot do without)
+        outcome = StepOutcome(False, reason=exc.reason, note=str(exc))
     except Exception as exc:  # noqa: BLE001 - the runner's crash boundary: any crash of a step is a tool
         # failure, recorded with its traceback, and the clip stops there (never swallowed)
         ctx.clip_dir.mkdir(parents=True, exist_ok=True)

@@ -171,7 +171,7 @@ def must_cut(entry: Mapping[str, Any], asset: Mapping[str, Any] | None = None) -
 
 
 def takes_seat(entry: Mapping[str, Any], asset: Mapping[str, Any] | None = None) -> bool:
-    """Whether a must-cut candidate takes one of the day's seats (撒娇也计入每日 5 条): yes when every
+    """Whether a must-cut candidate takes one of the day's seats (撒娇也计入每日条数: a seat of the day, three since): yes when every
     must-cut draw on it is marked `takes_seat`; a candidate with any seat-free must-cut draw (a collab) takes none."""
     asset = load() if asset is None else asset
     keys = must_cut(entry, asset)

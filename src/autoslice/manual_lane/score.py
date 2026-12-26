@@ -348,7 +348,7 @@ def clip_sources(clip_dir: Path) -> dict[str, list[TimedText]]:
     """The whole-clip readings of a clip ({source: [{start_s, end_s, text}]}, cut-relative): BCUT and jianying
     (asr/*.srt) and the whole-clip MAI / MOSS witnesses (witness/*.json, status OK).  Missing files are skipped."""
     out: dict[str, list[TimedText]] = {}
-    for name in ("bcut", "jianying"):
+    for name in ("bcut", "jianying", "local_xasr"):
         path = clip_dir / "asr" / f"{name}.srt"
         if path.exists():
             out[name] = [{"start_s": c["start"] / 1000, "end_s": c["end"] / 1000, "text": c["text"]}

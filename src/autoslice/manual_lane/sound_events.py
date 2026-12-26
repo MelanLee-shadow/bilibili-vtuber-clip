@@ -82,7 +82,7 @@ JUMP_DB = 10.0          # plan B3's starting point; on the 11 measured clips 6, 
 JUMP_AROUND_S = 2.0
 JUMP_PEAK_S = 0.5
 BLANK_PAD_S = 0.2
-DICTATIONS = ("bcut", "jianying")
+DICTATIONS = ("bcut", "jianying", "local_xasr")
 GAME_NEAR_S = 1.0       # a sound this close to a line a hearing placed in the game is not told apart from it
 WHO_MIN_SHARE = 2 / 3
 TEXT, LOUD, CHAT = "识别稿", "响度", "弹幕"
@@ -96,8 +96,8 @@ _MARKS = re.compile(r"[\s，。！？、；：,.!?;:…~～\-—（）()「」�
 # what a viewer writes when a sound got to them; emotes are written [<name>_<face>]
 REACTION = re.compile(r"哈{3,}|h{3,}|2333|笑死|笑麻|笑疯|绷不住|蚌埠|好吵|吵死|耳朵|耳膜|吓死|吓到|吓我|吓一跳|尖叫|怪叫|鬼叫|"
                       r"鸡叫|破音|变声|\[[^\]]*_(?:大笑|哈哈哈?|被吓到|吓飞|吓到|震惊)\]", re.IGNORECASE)
-RECOGNISERS = (("bcut", "asr/bcut.srt"), ("jianying", "asr/jianying.srt"), ("mai", "witness/mai.json"),
-               ("moss", "witness/moss.json"))
+RECOGNISERS = (("bcut", "asr/bcut.srt"), ("jianying", "asr/jianying.srt"), ("local_xasr", "asr/local_xasr.srt"),
+               ("mai", "witness/mai.json"), ("moss", "witness/moss.json"))
 
 
 class Candidate(TypedDict):

@@ -30,6 +30,7 @@ class FrameCall(TypedDict, total=False):
 
 
 class FrameAction(TypedDict, total=False):
+    seen: list[FrameAction]
     t: float | None
     what: str
     why: str
@@ -51,6 +52,8 @@ class BaseAvoid(TypedDict):
 
 class FrameDocument(TypedDict, total=False):
     action: FrameAction
+    mood: str
+    expression: FrameAction
     times: list[float]
     far_times: list[float]
     far_search: dict[str, int | float | None]
@@ -71,6 +74,7 @@ class CoverBrief(TypedDict, total=False):
     quotes: list[str]
     expression: str
     action: str
+    mood: str                   # the mood this title and cover sell, in a Chinese phrase; empty when they sell an event, a contrast or a joke
     on_fans: bool
     column_rows: JsonValue      # the cover lines broken into a column's rows, as the brief proposed them
     _cpa: CpaEvent
@@ -103,7 +107,29 @@ class CoverEmote(TypedDict, total=False):
     mask: str
 
 
+class FoldBlock(TypedDict):
+    rows: list[str]
+    punch: bool
+
+
+class CoverStack(TypedDict):
+    unreadable_styles: NotRequired[list[str]]
+    owner_words: bool
+    blocks: list[FoldBlock]
+
+
+class StackReview(TypedDict, total=False):
+    status: str
+    below_floor: list[str]
+    refusal: dict[str, JsonValue]
+
+
+class CoverStyleSelection(TypedDict, total=False):
+    stack: StackReview
+
+
 class CoverRender(TypedDict, total=False):
+    style_selection: CoverStyleSelection
     style_id: str | None
     layout: str | None
     host_side: str | None
@@ -141,6 +167,7 @@ class Generation(TypedDict, total=False):
 
 
 class CoverCandidate(TypedDict, total=False):
+    image_sha256: str
     spec: dict[str, JsonValue]
     id: str
     route: str
@@ -296,12 +323,14 @@ class CoverAction(TypedDict):
 
 
 class CoverPlan(TypedDict, total=False):
+    stack: CoverStack
     recent: RecentCovers
     emote: CoverEmote | None
     fans_emote: CoverEmote | None
     line: str
     participants: list[str]
     brief: CoverBrief
+    full_cover_lines: list[str] | None
     layout_target: str | None
     layout_accept_soft: bool
     locate_missing_guest_faces: bool

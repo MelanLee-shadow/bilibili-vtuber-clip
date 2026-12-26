@@ -9,6 +9,7 @@ import pytest
 
 from src.autoslice.manual_lane import normalize as nz
 from src.autoslice.manual_lane import subtitle_track
+from src.autoslice.subtitle_display_limits import display_width
 from src.autoslice.subtitle_validation import validate_srt_text
 
 
@@ -51,7 +52,7 @@ def test_unseen_sentences_wrap_at_word_and_protected_boundaries(text, protected)
     shaped = nz.split_cue(text, 0.0, 4.0, nz._audit())
     lines = [line for cue in shaped for line in cue["text"].splitlines()]
     assert "".join(lines) == text
-    assert all(_nonspace(line) <= nz._audit().DEFAULT_MAX_VISUAL_LINE_CHARS for line in lines)
+    assert all(display_width(line) <= nz._audit().DEFAULT_MAX_VISUAL_LINE_CHARS for line in lines)
     for word in protected:
         assert any(word in line for line in lines), (word, lines)
 

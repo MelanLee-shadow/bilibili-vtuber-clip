@@ -181,7 +181,7 @@ def _v8_predictions(ctx: Ctx) -> tuple[Sequence[speaker_v8.SpeakerChunk], Mappin
         return [], {}, speaker_v8.NO_WORKSPACE
     rd = ctx.remote_dir
     cid = ctx.state.data["clip"]["cid"]
-    bcut = parse_srt(_local(ctx, "asr/bcut.srt").read_text(encoding="utf-8"))
+    bcut = parse_srt(lane_rules.primary_asr_srt_path(ctx.clip_dir).read_text(encoding="utf-8"))
     try:
         env = session_voices.v8_env(ctx)     # the frozen v8, or the session's classifier (switch rule)
     except session_voices.SessionVoicesError as exc:

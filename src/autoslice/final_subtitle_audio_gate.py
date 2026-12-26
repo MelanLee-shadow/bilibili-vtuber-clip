@@ -38,11 +38,11 @@ from src.autoslice.subtitle_audio_masked import masked_writings_of, normalized a
 
 GATE_SCHEMA_VERSION = "final-subtitle-audio-gate.v1"
 PROVENANCE_SCHEMA_VERSION = "subtitle-audio-correspondence-provenance.v1"
-JIANYING_PROVIDER_NAME = "jianying"
+JIANYING_PROVIDER_NAME, XASR_PROVIDER_NAME = "jianying", "local_xasr"
 LOCAL_BCUT_PROVIDER_NAME = "local_pcm_upstream_bcut"
-LOCAL_JIANYING_PROVIDER_NAME = "local_pcm_upstream_jianying"
-LOCAL_PROVIDERS = frozenset({LOCAL_BCUT_PROVIDER_NAME, LOCAL_JIANYING_PROVIDER_NAME})
-ALLOWED_PROVIDERS = frozenset({PROVIDER_NAME, JIANYING_PROVIDER_NAME, *LOCAL_PROVIDERS})
+LOCAL_JIANYING_PROVIDER_NAME, LOCAL_XASR_PROVIDER_NAME = "local_pcm_upstream_jianying", "local_pcm_upstream_local_xasr"
+LOCAL_PROVIDERS = frozenset({LOCAL_BCUT_PROVIDER_NAME, LOCAL_JIANYING_PROVIDER_NAME, LOCAL_XASR_PROVIDER_NAME})
+ALLOWED_PROVIDERS = frozenset({PROVIDER_NAME, JIANYING_PROVIDER_NAME, XASR_PROVIDER_NAME, *LOCAL_PROVIDERS})
 VERIFICATION_LOCAL_PCM_UPSTREAM = "local_pcm_and_upstream_asr"
 VERIFICATION_ONLINE_FALLBACK = "online_asr_fallback"
 VERIFICATION_DUAL_UNAVAILABLE = "dual_provider_unavailable"
@@ -853,7 +853,7 @@ def build_unavailable_audio_correspondence(
         "candidate_id": _safe_candidate_id(candidate_id),
         "output_dir": str(output_dir),
         "provider": "none",
-        "verification_mode": (VERIFICATION_DUAL_UNAVAILABLE if set(providers_attempted) == {"bcut", "jianying"}
+        "verification_mode": (VERIFICATION_DUAL_UNAVAILABLE if len(set(providers_attempted)) >= 2
                               else "provider_unavailable"),
         "status": UNAVAILABLE_STATUS,
         "timing_status": UNVERIFIED_TIMING_STATUS,

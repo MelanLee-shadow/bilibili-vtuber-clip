@@ -1,37 +1,73 @@
 """The deterministic half of the title/cover pair contract (60-title, 70-cover; SKILL.md section 5 `题封成对`).
 
-One candidate is one `(title, cover)` pair written by step 6's writer (`cover_mode` in `{"giant", "blocks"}` and
-`cover_lines` of 1-3 lines, inherited verbatim by polished variants `polish_of`).  Downstream steps only lay out the
+One candidate is one `(title, cover)` pair written by step 6's writer (`cover_lines` of 1-3 lines, one beat a line; the
+layout's `cover_mode` follows from them: one or two beats `giant`, three `blocks`).  Downstream steps only lay out the
 accepted `cover_lines` and send the whole pair back (`cover_rewind`) on any failure; nothing rewrites `cover_lines`
 behind the writer's back."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
-import json
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING, Any
+from typing import Any
 import unicodedata
 
 from src.autoslice.profile.channel_envelope import ENVELOPE_OPENER, parse_talk_title
 
-from . import channel, writing_canon
+from . import channel, title_names, writing_canon
 
-if TYPE_CHECKING:
-    from .runner import Ctx
-
-RULE = "cover_subset"
-STOP = "PAIR_COVER_SUBSET"
+RULE = "cover_repeats_title"
+STOP = "PAIR_COVER_REPEATS_TITLE"
 CHAT_QUOTE_RULE = "cover_chat_quote"
+EDITOR_MOLD_RULE = "editor_narrator_mold"
 COVER_MODES = ("giant", "blocks")
-REASON = "封面字与标题按字序高度重合（纯删字、只换一两个同义字或两拍倒序照搬）"
-NEAR_COPY_MIN_CHARS = 6
-NEAR_COPY_NUM = 4          # 4 / 5 = 0.80 ordered-character LCS threshold
-NEAR_COPY_DEN = 5
+REASON = "封面字与标题正文逐字完全相同：两边要尽量分开写（各抓一拍，或同一看点换话各写一遍）；只有一个笑点、实在分不开时可以有重合，但不能完全一样"
 _ATTRIBUTION = re.compile(r"^\s*([^：:]{1,24})[：:]")
 _BRACKET_ATTRIBUTION = re.compile(r"^\s*\[([^\[\]]{1,24})\]\s*")
 _PREFIX_LIKE = (ENVELOPE_OPENER, "[", "［", "〔", "(", "（")
+_QUOTED_SPAN_RE = re.compile(r"“[^”]*”|\"[^\"]*\"|「[^」]*」|『[^』]*』")
+_FAKE_BAIT_RE = re.compile(
+    r"到底[^，,。？！?!]{0,14}(?:了个啥|干了啥|说了啥|做了啥|是个啥|什么关系|啥关系)"
+    r"|(?:这个|那个|这种)(?:回馈|回应|操作|举动|做法)(?:一下|一波|可以|不可以|行吗|行不行|算不算|怎么了|有问题|[，,。？！?!]|$)"
+)
+_EDITOR_CLICHE_RE = re.compile(
+    r"(?:最想[^，,。？！?!]{0,10}|最在意[^，,。？！?!]{0,8}|最关心[^，,。？！?!]{0,8})(?:居然是|竟然是)"
+    r"|才[^，,。？！?!]{1,10}[，,]\s*第[二三四五六七八九十两\d]+[句次秒天口遍]就(?:开始)?"
+    r"|得有多[^，,。？！?!]{1,12}啊[，,]"
+)
+_THIRD_PERSON_ZENME_TAIL_RE = re.compile(
+    r"[，,]\s*怎么(?!是\d|这么)"
+    r"(?:"
+    r"[^？?！!]{1,28}(?:了[啊呀吗呢]?|成了[^？?！!]{1,10}|混上)"
+    r"|(?:还|就|又|连|一问|还没|刚)[^？?！!]{1,28}"
+    r")[？?！!]$"
+)
+
+
+def editor_mold_problem(title: str, cover_lines: Sequence[str] = ()) -> str:
+    """Reject unambiguous 3rd-person editor commentator clichés and fake-suspense pronoun bait on generated pairs."""
+    envelope = parse_talk_title(title)
+    body = (envelope.body if envelope is not None else title).strip()
+    unquoted = _QUOTED_SPAN_RE.sub("", body)
+    cov_unquoted = _QUOTED_SPAN_RE.sub("", " / ".join(str(x).strip() for x in cover_lines if str(x).strip()))
+    if hit := (_FAKE_BAIT_RE.search(unquoted) or _FAKE_BAIT_RE.search(cov_unquoted)):
+        return (
+            f"命中卖假关子模具「{hit.group(0)}」：正面核心动作或梗点必须直球写出来，"
+            "禁止用「到底…了个啥／到底什么关系／这个回馈」把关键事实藏成代词让读者猜谜"
+        )
+    if hit := _EDITOR_CLICHE_RE.search(unquoted):
+        return (
+            f"命中场外小编解说腔「{hit.group(0)}」：请改用主播第一人称现场口吻直接演出来，"
+            "或用直播间老熟人冷面短吐槽，禁用「才…第X句就开始／最想…的居然是／得有多…啊」"
+        )
+    if "我" not in unquoted and "咱" not in unquoted:
+        if hit := _THIRD_PERSON_ZENME_TAIL_RE.search(unquoted):
+            return (
+                f"命中场外第三人称小编反问模具「{hit.group(0)}」：禁止站在场外替观众发问「…，怎么（还/就/一问）…了？」，"
+                "请直接钻进主播第一人称嘴里把嘴硬、暴言或当面质问说出来"
+            )
+    return ""
 
 
 def _norm_prefix(tag: str) -> str:
@@ -45,7 +81,8 @@ def _chat_attr() -> set[str]:
 
 def _known_prefix(tag: str, names: Sequence[str]) -> bool:
     folded = _norm_prefix(tag)
-    return tag.strip() in names or folded in {_norm_prefix(n) for n in names if n} or folded in _chat_attr()
+    return (folded in {_norm_prefix(n) for n in names if n} or folded in _chat_attr()
+            or bool(names and title_names.host_label(tag, names[0])))
 
 
 def _bare(text: str) -> str:
@@ -61,39 +98,14 @@ def _without_attribution(line: str, names: Sequence[str]) -> str:
     return line[found.end():] if found and _known_prefix(found.group(1), names) else line
 
 
-def _inside(line: str, title: str) -> bool:
-    rest = iter(title)
-    return all(ch in rest for ch in line)
-
-
-def _lcs_len(a: str, b: str) -> int:
-    dp = [0] * (len(b) + 1)
-    for ca in a:
-        prev = 0
-        for j, cb in enumerate(b, 1):
-            cur = dp[j]
-            dp[j] = prev + 1 if ca == cb else (dp[j - 1] if dp[j - 1] > dp[j] else dp[j])
-            prev = cur
-    return dp[-1]
-
-
-def cover_is_subset(title: str, cover_lines: Sequence[str], names: Sequence[str]) -> bool:
-    """Whether every cover line (after attribution, punctuation and canonical proper-name spelling) is a deletion
-    subsequence of the title body, OR the whole cover (>=6 word chars) shares >=80% ordered characters with the title
-    body, OR every line individually shares >=80% ordered characters with the title body (catching reordered near-copies)."""
+def cover_repeats_title(title: str, cover_lines: Sequence[str], names: Sequence[str]) -> bool:
+    """Whether the whole cover, after attribution, punctuation and canonical proper-name spelling are taken off, is the
+    title body word for word.  Overlap short of that is allowed (owner the writer separates the two sides
+    where it can, and a clip with a single laugh may not be separable); only an identical cover fails."""
     envelope = parse_talk_title(title)
     body = _bare(envelope.body if envelope is not None else title)
     lines = [bare for line in cover_lines if (bare := _bare(_without_attribution(line, names)))]
-    if not lines or not body:
-        return False
-    if all(_inside(line, body) for line in lines):
-        return True
-    joined = "".join(lines)
-    if len(joined) < NEAR_COPY_MIN_CHARS:
-        return False
-    if _lcs_len(joined, body) * NEAR_COPY_DEN >= len(joined) * NEAR_COPY_NUM:
-        return True
-    return all(_lcs_len(line, body) * NEAR_COPY_DEN >= len(line) * NEAR_COPY_NUM for line in lines)
+    return bool(lines and body) and "".join(lines) == body
 
 
 def _chat_clauses(text: str) -> str:
@@ -126,9 +138,8 @@ def cover_chat_quote_problem(
     - When `cues` is given, only records causally aligned as read-aloud (`row['t_s'] <= cue['start_s']` via
       `chat_window.read_aloud_records`, or sent before a matching cue that reads >=4 equal chars of the record) qualify,
       blocking viewer echo repeats sent after the host spoke;
-    - Prefix `SC` (including `ＳＣ`) requires `type == 'sc'`; `弹幕` requires non-SC comment;
-    - An unprefixed line immediately following an `SC：`/`弹幕：` line must either continue that same record's words or
-      be grounded in the host's own spoken cues (when `cues` is provided)."""
+    - Prefix `SC` (including `ＳＣ`) requires `type == 'sc'`; `弹幕` requires non-SC comment.
+    Only the prefixed line itself is the record's words: the lines after it are the cover's own ."""
     prefixed_indices: list[tuple[int, str, str, str]] = []
     for i, raw_line in enumerate(cover_lines):
         m = _ATTRIBUTION.match(str(raw_line))
@@ -143,7 +154,6 @@ def cover_chat_quote_problem(
         return "本片缺少弹幕/SC原记录，封面不得使用 SC：/弹幕：署名"
 
     eligible_rows: list[Mapping[str, Any]]
-    own_cues_text = ""
     if cues:
         from . import chat_window, read_aloud_copy
 
@@ -162,9 +172,6 @@ def cover_chat_quote_problem(
                     if causal and read_aloud_copy.reading(c_txt, str(r.get("text") or "")):
                         aligned_ids.add(id(r))
                         eligible_rows.append(r)
-        own_cues_text = " ".join(
-            str(c["text"]) for idx, c in enumerate(cues, 1) if idx not in aligned
-        )
     else:
         eligible_rows = [
             r for r in chat_rows
@@ -176,31 +183,10 @@ def cover_chat_quote_problem(
         if not _bare(raw_body):
             return f"封面「{cover_lines[i]}」冒号后没有台词内容"
         want_sc = tag == "sc"
-        matched_recs = [
-            row for row in eligible_rows
-            if (str(row.get("type") or "") == "sc") == want_sc
-            and _subseq_keeps_negation(raw_body, str(row.get("text") or ""))
-        ]
-        if not matched_recs:
+        if not any((str(row.get("type") or "") == "sc") == want_sc
+                   and _subseq_keeps_negation(raw_body, str(row.get("text") or "")) for row in eligible_rows):
             kind_label = "SC（醒目留言）" if want_sc else "普通弹幕"
             return f"封面「{cover_lines[i]}」署为 {raw_tag}，但在本片早于念读句的 {kind_label} 原记录里找不到这句原话子序列"
-        # Check any immediately following unprefixed continuation line(s)
-        combined = raw_body
-        for j in range(i + 1, len(cover_lines)):
-            nxt = str(cover_lines[j])
-            if _ATTRIBUTION.match(nxt) or _BRACKET_ATTRIBUTION.match(nxt):
-                break
-            if not _bare(nxt):
-                continue
-            cand_combined = f"{combined} {nxt}"
-            cont_recs = [r for r in matched_recs if _subseq_keeps_negation(cand_combined, str(r.get("text") or ""))]
-            if cont_recs:
-                matched_recs = cont_recs
-                combined = cand_combined
-                continue
-            if own_cues_text and _subseq_keeps_negation(nxt, own_cues_text):
-                continue
-            return f"封面续行「{nxt}」既不在同一条 {raw_tag} 原记录里，也不是主播回应原话的子序列"
     return ""
 
 
@@ -235,7 +221,8 @@ def blind_rejected(cand: Mapping[str, Any]) -> bool:
 def other_landing(chosen: Mapping[str, Any], round_: Mapping[str, Any]) -> list[str]:
     if has_inline_cover(chosen):
         return []
-    recommended = (round_.get("parsed") or {}).get("recommended")
+    order = (round_.get("parsed") or {}).get("order") or ()
+    recommended = order[0] if order else None
     candidates = round_.get("candidates") or ()
     if not isinstance(recommended, int) or isinstance(recommended, bool) or not 0 <= recommended < len(candidates):
         return []
@@ -260,32 +247,26 @@ def cand_cover_lines(cand: Mapping[str, Any], fallback_cover: Sequence[str] = ()
     return inline if inline else list(fallback_cover)
 
 
+def mode_of(lines: Sequence[str]) -> str:
+    """The layout of a cover of these lines, by their count as the cover step has always routed a cover without a mode:
+    three lines are blocks, one or two lines one giant band."""
+    return "blocks" if len(lines) >= 3 else "giant"
+
+
 def prepare_candidates_cover(
     candidates: Sequence[MutableMapping[str, Any]],
     normalize_lines: Callable[[Sequence[str]], list[str]],
 ) -> None:
-    """Normalize inline `cover_mode` and `cover_lines` on raw candidates before evaluation."""
+    """Normalize the inline `cover_lines` of raw candidates before evaluation and set the `cover_mode` they make."""
     for cand in candidates:
         if cand.get("prior_accepted"):
             continue
-        mode = cand_cover_mode(cand)
-        if mode is not None:
-            cand["cover_mode"] = mode
-        else:
-            cand.pop("cover_mode", None)
-        normed: list[str] = []
-        if raw_lines := _clean_str_list(cand.get("cover_lines")):
-            normed = [s for s in normalize_lines(raw_lines) if s]
-            if normed:
-                cand["cover_lines"] = normed
-            else:
-                cand.pop("cover_lines", None)
+        normed = [s for s in normalize_lines(raw) if s] if (raw := _clean_str_list(cand.get("cover_lines"))) else []
+        if normed:
+            cand["cover_lines"], cand["cover_mode"] = normed, mode_of(normed)
         else:
             cand.pop("cover_lines", None)
-        if len(normed) >= 3 and mode != "blocks":
-            cand["cover_mode"] = "blocks"
-        elif len(normed) == 1 and mode == "blocks":
-            cand["cover_mode"] = "giant"
+            cand.pop("cover_mode", None)
 
 
 def detach_inline_cover(cand: MutableMapping[str, Any]) -> None:
@@ -293,42 +274,13 @@ def detach_inline_cover(cand: MutableMapping[str, Any]) -> None:
         cand["cover_lines"] = list(cand["cover_lines"])
 
 
-def inherit_polish_covers(candidates: Sequence[MutableMapping[str, Any]]) -> None:
-    """Guarantee every `polish_of` candidate inherits its draft's inline `cover_mode` and `cover_lines`."""
-    for cand in candidates:
-        src_idx = cand.get("polish_of")
-        if isinstance(src_idx, int) and not isinstance(src_idx, bool) and 0 <= src_idx < len(candidates):
-            draft = candidates[src_idx]
-            for key in ("cover_mode", "cover_lines"):
-                if key in draft and key not in cand:
-                    val = draft[key]
-                    cand[key] = list(val) if isinstance(val, list) else val
-
-
-def sync_chosen_cover(parsed_answer: MutableMapping[str, Any], chosen: Mapping[str, Any]) -> list[str]:
-    """Sync the chosen candidate's inline `cover_lines` and `cover_mode` back to `parsed_answer`."""
-    fb = _clean_str_list(parsed_answer.get("cover_lines"))
-    lines = cand_cover_lines(chosen, fb)
-    mode = cand_cover_mode(chosen)
-    if len(lines) >= 3:
-        mode = "blocks"
-    elif len(lines) == 1 and mode == "blocks":
-        mode = "giant"
-    parsed_answer["cover_lines"] = list(lines)
-    if mode is not None:
-        parsed_answer["cover_mode"] = mode
-    else:
-        parsed_answer.pop("cover_mode", None)
-    return list(lines)
-
-
-def chosen_cover_fields(parsed_answer: Mapping[str, Any], cover_lines: Sequence[str]) -> dict[str, Any]:
-    """Top-level cover fields written to `title/candidates.json`."""
-    mode = parsed_answer.get("cover_mode")
-    out: dict[str, Any] = {"cover_lines": list(cover_lines)}
-    if isinstance(mode, str) and mode in COVER_MODES:
-        out["cover_mode"] = mode
-    return out
+def chosen_cover_fields(cover_lines: Sequence[str], mode: str | None = None) -> dict[str, Any]:
+    """Top-level cover fields written to `title/candidates.json`: the cover lines that go out and their layout -- the
+    chosen candidate's own (`mode`: a kept title's receipt records the layout it went out with) or the one the lines
+    make; one line is always one giant band (a single line has no blocks to spread)."""
+    if not cover_lines:
+        return {"cover_lines": []}
+    return {"cover_lines": list(cover_lines), "cover_mode": mode if mode in COVER_MODES and len(cover_lines) > 1 else mode_of(cover_lines)}
 
 
 def apply(
@@ -343,19 +295,26 @@ def apply(
     check_chat_quotes: bool = False,
     max_chat_t_s: float | None = None,
 ) -> None:
-    """Fail the candidate's checks when its cover lines are a deletion/near-copy subset of its title, or when
-    `check_chat_quotes` (or `chat_rows is not None`) is active and an `SC：台词` / `弹幕：台词` line is unverified."""
+    """Fail the candidate's checks when its cover lines repeat its title word for word, hit an editor-narrator cliché /
+    fake-suspense pronoun mold, or carry an unverified `SC：台词` / `弹幕：台词` line."""
     if owned or cand.get("prior_accepted"):
         return
     detach_inline_cover(cand)
     title = str(cand["title"])
     lines = cand_cover_lines(cand, cover_lines)
-    if cover_is_subset(title, lines, names):
+    if cover_repeats_title(title, lines, names):
         checks = cand["checks"]
         if RULE not in checks["failed"]:
             checks["ok"] = False
             checks["failed"].append(RULE)
             checks["reasons"].append(REASON)
+            checks["score"] -= 1
+    if mold_err := editor_mold_problem(title, lines):
+        checks = cand["checks"]
+        if EDITOR_MOLD_RULE not in checks["failed"]:
+            checks["ok"] = False
+            checks["failed"].append(EDITOR_MOLD_RULE)
+            checks["reasons"].append(mold_err)
             checks["score"] -= 1
     if check_chat_quotes or chat_rows is not None:
         if chat_err := cover_chat_quote_problem(lines, chat_rows, cues=cues, clip_dir=clip_dir, max_t_s=max_chat_t_s):
@@ -377,65 +336,78 @@ def apply_for_ctx(cand: dict, cover_lines: Sequence[str], names: Sequence[str], 
     apply(cand, cover_lines, names, owned=owned, chat_rows=rows, cues=track, clip_dir=cdir, check_chat_quotes=True)
 
 
-def clip_merged_pairing(ctx: Ctx) -> str:
-    path = ctx.clip_dir / "title/candidates.json"
-    if not path.is_file():
-        return ""
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return ""
-    merged = ((doc.get("understanding") or {}).get("merged") or {}) if isinstance(doc, Mapping) else {}
-    return str(merged.get("pairing") or "").strip() if isinstance(merged, Mapping) else ""
+def forbid_prior_title(want_fresh: bool, fresh_request: str) -> bool:
+    """Explicit `redo --fresh-title` forbids repeating the prior title; an internal `pair-sent-back-*` cover/pair rewind
+    busts cache and skips `prior_accepted` injection without banning a good title body."""
+    return want_fresh and not fresh_request.startswith("pair-sent-back-")
+
+
+def stage_lines_for_blocks(lines: Sequence[str], applies: Mapping[str, int | bool | Sequence[str]]) -> list[str]:
+    """Bounded framing placeholder lines for `cover_candidates.py` when `must_blocks` is True (`try_blocks` later lays out
+    the full verbatim `lines`), satisfying fixed-line templates (`diagonal` requires 2 lines with <=7-char punch)."""
+    if len(lines) < 2:
+        return list(lines)
+    max_l_raw, f_raw, p_raw = applies.get("max_lines", 2), applies.get("max_first_chars", 99), applies.get("max_punch_chars", 99)
+    max_l = max_l_raw if isinstance(max_l_raw, int) and not isinstance(max_l_raw, bool) else 2
+    f_cap = f_raw if isinstance(f_raw, int) and not isinstance(f_raw, bool) else 99
+    p_cap = p_raw if isinstance(p_raw, int) and not isinstance(p_raw, bool) else 99
+    can_two = applies.get("lines") == 2 or (applies.get("lines") is None and max_l >= 2)
+    if len(lines) == 2 and can_two and len(lines[0]) <= f_cap and len(lines[-1]) <= p_cap:
+        return list(lines)
+    if applies.get("lines") == 2:
+        return [lines[0][:min(f_cap, 9)], lines[-1][:min(p_cap, 7)]]
+    return [lines[-1][:min(p_cap, 9)]]
+
+
+def cover_fact_only_failure(judged: object) -> bool:
+    """The title passed fact+pair judges, and only the inline cover lines failed the fact judge."""
+    if not isinstance(judged, Mapping) or judged.get("overall") != "PASS":
+        return False
+    cov = judged.get("cover")
+    return isinstance(cov, Mapping) and cov.get("overall") == "FAIL"
 
 
 def pair_only_failure(judged: object) -> bool:
+    """The judges failed this pair on the pair alone: the fact judge passed the title and the pair judge did not."""
     if not isinstance(judged, Mapping) or judged.get("overall") != "FAIL":
         return False
-    runs = judged.get("runs") or ()
-    if runs and sum(1 for r in runs if isinstance(r, Mapping) and r.get("overall") == "PASS") * 2 <= len(runs):
-        return False
-    pair = judged.get("pair")
-    if not (isinstance(pair, Mapping) and pair.get("overall") == "FAIL"):
-        return False
-    from . import title_authority
-
-    non_pair = (title_authority.QUALITY_ITEM["open"], "最后一个分句「",
-                *(f"{v}：" for v in title_authority.QUALITY_BANNED.values()),
-                "看不出指谁", "换成别的主播照样成立", "写法判官没有")
-    quality = [r for r in (judged.get("quality") or ()) if isinstance(r, Mapping)]
-    title_clean = sum(1 for r in quality if not any(m in str(x) for x in (r.get("fail_reasons") or ()) for m in non_pair))
-    return not quality or title_clean * 2 > len(quality)
+    pair, runs = judged.get("pair"), judged.get("runs") or ()
+    return (isinstance(pair, Mapping) and pair.get("overall") == "FAIL"
+            and sum(1 for r in runs if isinstance(r, Mapping) and r.get("overall") == "PASS") * 2 > len(runs))
 
 
 def pair_fail_note(judged: object) -> str:
+    if cover_fact_only_failure(judged):
+        return "（标题正文已过关，仅配对封面未过事实核对：可保留该标题正文，重配不把假设写成既成事实的封面字）"
     return "（标题正文已过关，仅配对封面未过可读性/新意分工：可保留该标题正文，重配围绕同一事件、带具体原话或看点的封面字）" if pair_only_failure(judged) else ""
 
 
-def iter_round_tries(candidates: Sequence[Any], order: Sequence[int], *, skip: bool, approved: bool,
-                     any_blind_ok: bool, predicted_bad_fn: Callable[[Any], bool], limit: int,
+def iter_round_tries(candidates: Sequence[Any], order: Sequence[int], *, approved: bool, any_blind_ok: bool, limit: int,
                      fallback_cover: Sequence[str]) -> Any:
-    """Yield `(k, cand, mark_failed)` up to `limit` generated judge dispatches, skipping twins sharing a pair-failed cover."""
-    bad_covers: set[tuple[int, tuple[str, ...]]] = set()
+    """Yield `(k, cand, mark_failed)` up to `limit` generated judge dispatches, skipping twins sharing a pair-failed cover.
+    Zero-context blind-read rejections (`mark(None)`) do not consume a judge dispatch slot, allowing automatic same-round
+    fallback to self-contained candidates on later landings."""
+    bad_covers: set[tuple[str, ...]] = set()
     priors = [(-1, c) for c in candidates if c.get("prior_accepted") and c["checks"]["ok"]]
-    gens = [] if skip else [
+    gens = [
         (i, candidates[i]) for i in order
         if not candidates[i].get("prior_accepted") and candidates[i]["checks"]["ok"]
         and (not approved or candidates[i].get("owner_approved"))
         and (not any_blind_ok or (candidates[i].get("blind_read") or {}).get("verdict") != "REJECT")
-        and not predicted_bad_fn(candidates[i].get("pick"))
     ]
     k = gen_n = 0
     for idx, cand in [*priors, *gens]:
-        fam = cand.get("polish_of")
-        key = (fam if isinstance(fam, int) and not isinstance(fam, bool) else idx, tuple(cand_cover_lines(cand, fallback_cover)))
+        key = tuple(cand_cover_lines(cand, fallback_cover))
         if idx >= 0 and (gen_n >= limit or key in bad_covers):
             continue
 
-        def mark(judged: object, _idx: int = idx, _cand: Any = cand, _key: tuple[int, tuple[str, ...]] = key) -> None:
-            if _idx >= 0 and (pair_only_failure(judged) or cover_unreadable(_cand)):
-                bad_covers.add(_key)
+        def mark(judged: object, _idx: int = idx, _cand: Any = cand, _key: tuple[str, ...] = key) -> None:
+            nonlocal gen_n
+            if _idx >= 0:
+                if judged is not None:
+                    gen_n += 1
+                if pair_only_failure(judged) or cover_fact_only_failure(judged) or cover_unreadable(_cand):
+                    bad_covers.add(_key)
 
         yield k, cand, mark
         k += 1
-        gen_n += idx >= 0

@@ -42,11 +42,15 @@ QUOTE = "完整故事仍不足 60 秒的必切片进合集队列，当晚同题�
 
 
 def _theme(entry: Mapping[str, Any], asset: Mapping[str, Any] | None) -> tuple[str | None, list[str]]:
-    """(the draw the piece is grouped by, its must-cut draws): its first must-cut draw that is a theme (`compiles`), None
+    """(the draw the piece is grouped by, its must-cut draws): its first draw that is a theme (`compiles`), None
     when it has none.  A must-cut seat carries the draws it was seated for (discover_select writes `must_cut`; labels of
-    an older asset version would read differently now); a clip seated for an owner's mark has none: read from its labels."""
-    draws = list(entry.get("must_cut") or ()) if entry.get("seat_reason") == MUST_CUT else core_draws.must_cut(entry, asset)
+    an older asset version would read differently now); a clip seated for an owner's mark or trim queue reads its labels."""
     themes = {d["key"] for d in (asset or {}).get("draws", []) if d.get("compiles")}
+    if entry.get("seat_reason") == MUST_CUT:
+        draws = list(entry.get("must_cut") or ())
+    else:
+        labelled = (entry.get("core_draws") or {}).get("draws") if isinstance(entry.get("core_draws"), Mapping) else ()
+        draws = core_draws.must_cut(entry, asset) or [str(k) for k in (labelled or ()) if str(k) in themes]
     return next((k for k in draws if k in themes), None), draws
 
 

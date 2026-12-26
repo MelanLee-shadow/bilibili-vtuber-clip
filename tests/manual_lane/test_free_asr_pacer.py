@@ -199,10 +199,12 @@ def test_a_rate_limit_then_an_answer_is_ok(tmp_path):
 
 
 def test_the_step_sends_the_profile_pacing_and_waits_long_enough_for_the_cooldowns():
+    from src.autoslice.manual_lane.lane_rules import resolve_asr_plan
+
     pace = lay.layout().free_asr
     body, timeout = free_asr_body("/r/c")
     assert (f"{pace.min_interval_s:g} {pace.rate_limit_cooldown_s:g} {pace.attempts} {pace.rate_limit_attempts} "
-            + " ".join(FREE_ASR_PROVIDERS)) in body
+            + " ".join(resolve_asr_plan().step3_pair)) in body
     assert lay.layout().free_asr_state_dir in body
     assert timeout >= pace.rate_limit_attempts * pace.rate_limit_cooldown_s
     # conservative defaults (U152): at least a minute between calls, a long cooldown, few rate-limited tries
@@ -294,8 +296,8 @@ def test_discover_and_compilation_asr_bodies_use_bcut_jianying_fallback_chain():
     assert "test -s /r/disc/asr/bcut.srt; then echo ASR_OK;" in body
     dm_src = (lay.REPO_ROOT / "src/autoslice/manual_lane/discover_media.py").read_text(encoding="utf-8")
     comp_src = (lay.REPO_ROOT / "src/autoslice/manual_lane/compilation.py").read_text(encoding="utf-8")
-    assert 'providers=("bcut,jianying",)' in dm_src
-    assert 'providers=("bcut,jianying",)' in comp_src
+    assert "resolve_asr_plan()" in dm_src
+    assert "resolve_asr_plan()" in comp_src
 
 
 def test_capcut_span_clamping_respects_probed_media_ceiling():

@@ -15,14 +15,14 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
 from .layout import layout
 from .publication_id import lineage
 from .srt_text import parse_srt
-from .state import ClipState, StateError, bcut_source_zero_ms, clip_run_lock, sha256_file
+from .state import ClipState, StateError, TitlePitchInfo, bcut_source_zero_ms, clip_run_lock, sha256_file
 
 if TYPE_CHECKING:
     from src.autoslice.base.cpa_gemini_client import JsonValue
@@ -65,6 +65,7 @@ class SelectionEntry(TypedDict):
     owner_mark: NotRequired[JsonValue]   # discover_select: the owner's mark in the chat this candidate was seated for
     peaks: NotRequired[JsonValue]        # core_draws.label: the candidate's key moments [{quote, who, at_ms, why}], at_ms on
                                          # the recording's clock (a joined clip: on the joined clock); the title step's landing
+    title_pitch: NotRequired[TitlePitchInfo]  # discover_title_pitch: pre-pitched title+cover card & tightening anchor
     seat_bounds: NotRequired[dict[str, int]]  # discover_overlap: outer ms walls against seated neighbours on the same recording
 
 
@@ -121,18 +122,34 @@ class SelectionNotes(TypedDict):
     hook: str
     reason: str
     peaks: list[Peak]
+    title_pitch: NotRequired[TitlePitchInfo]
 
 
 def selection_notes(clip: ClipInfo) -> SelectionNotes:
-    """What the selection wrote down about a clip, for the title step: the hook, the detailed reason and the peaks, as
-    `clip_from_entry` stored them.  A state made before the reason was stored (no `selection_reason` key, revisions of
-    such a clip too) reads it from its selection file (clip_entry); it has no peaks."""
+    """What the selection wrote down about a clip, for the title step: the hook, the detailed reason, the peaks, and any
+    pre-pitched Title-First card (`title_pitch`), as `clip_from_entry` stored them.  A state made before the reason was
+    stored (no `selection_reason` key, revisions of such a clip too) reads it from its selection file (clip_entry)."""
+    entry: SelectionEntry | None = None
     reason = clip.get("selection_reason")
     if reason is None:
         entry = clip_entry(clip)
         reason = entry_reason(entry) if entry else ""
-    return {"hook": str(clip.get("hook") or ""), "reason": str(reason or ""),
-            "peaks": cast("list[Peak]", list(clip.get("peaks") or []))}
+    pitch = clip.get("title_pitch")
+    if pitch is None and entry is None and clip.get("selection_file"):
+        try:
+            entry = clip_entry(clip)
+        except StateError:
+            entry = None
+    if pitch is None and entry is not None:
+        pitch = entry.get("title_pitch")
+    notes: SelectionNotes = {
+        "hook": str(clip.get("hook") or ""),
+        "reason": str(reason or ""),
+        "peaks": cast("list[Peak]", list(clip.get("peaks") or [])),
+    }
+    if isinstance(pitch, Mapping) and str(pitch.get("title_body") or "").strip():
+        notes["title_pitch"] = cast(TitlePitchInfo, dict(pitch))
+    return notes
 
 
 def entry_source_name(entry: SelectionEntry) -> str:
@@ -208,6 +225,7 @@ def clip_from_entry(entry: SelectionEntry, *, cid: str, recording_date: str, bcu
         "hook": str(entry.get("hook", "")),
         "selection_reason": entry_reason(entry),
         **({"peaks": entry["peaks"]} if entry.get("peaks") else {}),
+        **({"title_pitch": dict(entry["title_pitch"])} if isinstance(entry.get("title_pitch"), Mapping) else {}),
         **({"seat_bounds": dict(entry["seat_bounds"])} if entry.get("seat_bounds") else {}),
         "mac_bcut_srt": str(bcut_srt),
         "bcut_source_zero_ms": bcut_source_zero_ms,

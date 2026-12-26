@@ -52,6 +52,7 @@ class TwoCpa(IdCpa):
 @pytest.mark.usefixtures("legacy_linked_step3")
 def test_with_the_switch_on_a_two_speaker_sentence_is_heard_per_speaker_and_split_into_two_lines(
         tmp_path, monkeypatch):
+    monkeypatch.setenv("MANUAL_LANE_BCUT_ENABLED", "1")
     monkeypatch.setenv("MANUAL_LANE_ADJUDICATE_MODE", "C")
     monkeypatch.setenv("MANUAL_LANE_TWO_SPEAKER_DOUBTS", "1")
     two = {"win": "S-C002", "model": si.M38["name"], "slug": "38m", "status": "OK",
@@ -76,6 +77,7 @@ def test_with_the_switch_on_a_two_speaker_sentence_is_heard_per_speaker_and_spli
 
 
 def test_a_sentence_with_one_voice_is_not_a_two_speaker_doubt(tmp_path, monkeypatch):
+    monkeypatch.setenv("MANUAL_LANE_BCUT_ENABLED", "1")
     monkeypatch.setenv("MANUAL_LANE_ADJUDICATE_MODE", "C")
     scripts: list[str] = []
     ctx = make_ctx(tmp_path, remote=_remote_with_chunks({}, {}, scripts), cpa=ReviewCpa(), bcut_text=_srt(BCUT))
@@ -131,6 +133,7 @@ def test_step4_uses_the_chunk_voiceprint_from_step3_without_another_remote_run(t
 # legacy path: the per-chunk voiceprint doubt belongs to the legacy step 3 (the playbook leaves speakers to step 4)
 @pytest.mark.usefixtures("legacy_linked_step3")
 def test_by_default_the_voiceprint_is_recorded_but_does_not_open_a_doubt(tmp_path, monkeypatch):
+    monkeypatch.setenv("MANUAL_LANE_BCUT_ENABLED", "1")
     monkeypatch.setenv("MANUAL_LANE_ADJUDICATE_MODE", "C")
     monkeypatch.delenv("MANUAL_LANE_TWO_SPEAKER_DOUBTS", raising=False)
     scripts: list[str] = []

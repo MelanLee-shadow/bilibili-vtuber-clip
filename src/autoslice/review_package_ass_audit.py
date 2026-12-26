@@ -17,6 +17,7 @@ from typing import Any, Mapping
 from src.autoslice.burned_subtitles import burned_selection, uses_burned_cues
 from src.autoslice.channel_profile import LABEL_RE, load_channel_profile
 from src.autoslice.speaker_label_display import speaker_display
+from src.autoslice.subtitle_display_limits import display_width
 from src.autoslice.subtitle_rendering import ASS_SAFE_DISPLAY_CHARS, PERSON_STYLE_PREFIX, _layout_cue_sequence_for_display
 
 
@@ -409,13 +410,13 @@ def _visual_issues(
                 )
             )
         for line in visual_lines:
-            length = sum(1 for char in line if not char.isspace())
-            if length > max_visual_line_chars:
+            width = display_width(line)
+            if width > max_visual_line_chars:
                 issues.append(
                     ReviewPackageAssIssue(
                         "SUBTITLE_ASS_LINE_TOO_LONG",
                         path,
-                        f"dialogue {index} line length {length}: {line}",
+                        f"dialogue {index} line width {width:g}: {line}",
                     )
                 )
     return issues

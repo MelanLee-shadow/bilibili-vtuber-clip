@@ -24,6 +24,7 @@ def test_a_filler_answer_with_no_witness_is_sent_to_cpa_in_full_mode(tmp_path):
     ctx, cpa = _subs_ctx(tmp_path, [], [])
     ctx.adapters.remote.files["/r/clip/asr/bcut.srt"] = filler
     ctx.adapters.remote.files["/r/clip/asr/jianying.srt"] = filler
+    ctx.adapters.remote.files["/r/clip/asr/local_xasr.srt"] = filler
     out = si.step3_subtitles(ctx)
     assert out.ok, out.note
     assert "嗯" in (ctx.clip_dir / "subs" / "final.srt").read_text(encoding="utf-8")
@@ -37,6 +38,7 @@ def test_a_laughter_only_cue_is_not_subtitled(tmp_path):
     ctx, _ = _subs_ctx(tmp_path, [], [])
     ctx.adapters.remote.files["/r/clip/asr/bcut.srt"] = laugh
     ctx.adapters.remote.files["/r/clip/asr/jianying.srt"] = laugh
+    ctx.adapters.remote.files["/r/clip/asr/local_xasr.srt"] = laugh
     assert si.step3_subtitles(ctx).ok
     assert "哈哈" not in (ctx.clip_dir / "subs" / "final.srt").read_text(encoding="utf-8")
 

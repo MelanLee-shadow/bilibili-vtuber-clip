@@ -237,6 +237,25 @@ def _canvas_region(box, crop):
             math.ceil((box[2] - x) * scale), math.ceil((box[3] - y) * scale)]
 
 
+def emote_window(run, source, width, height):
+    """Widest 16:9 patch of the same live frame with no person, face or room graphic. No cross-clip background."""
+    job = run.job
+    state, face, region = checked_live_host(run, source, width, height)
+    if (state != "present" or not face or not source.get("host_faces_src") or not job.get("source_person_boxes")
+            or job.get("source_guest_boxes") != [] or job.get("source_guest_boxes_unknown")
+            or not any(_meets(face, person) for person in job["source_person_boxes"])):
+        return None
+    exclude = [region, *job["source_person_boxes"], *(source.get("face_src") or []),
+               *(source.get("avoid_src") or []), *(source.get("room_bars_src") or [])]
+    windows = []
+    for left, top, right, bottom in crop_mod.clean_rects(None, exclude, width, height):
+        w = min(right - left, (bottom - top) * FRAME_W // FRAME_H)
+        if w >= run.rules["thumb_width_px"]:
+            h = round(w * FRAME_H / FRAME_W)
+            windows.append([(left + right - w) // 2, (top + bottom - h) // 2, w])
+    return max(windows, key=lambda crop: crop[2], default=None)
+
+
 def protect_live_background(run, spec, *, source=None):
     """Apply the no-blur contract to the actual crop of a live frame before it is painted."""
     if spec.get("frame") != run.frame:
@@ -251,6 +270,10 @@ def protect_live_background(run, spec, *, source=None):
     if state == "absent":
         return
     spec["subdue_frame"] = False
+    if spec.get("emote_subject") and crop == emote_window(run, source, width, height):
+        # The live host is still present in the source. Only this exact, verified crop omits her.
+        protection.update(state="outside", source_face=face)
+        return
     masks = _canvas_blur(spec, crop)
     if face:
         protection["source_face"], protection["face"] = face, crop_mod.frame_face(face, crop)
@@ -355,7 +378,7 @@ def prepare_background(run, route, spec, guests, *, vision=None):
     if route != "screenshot" and template.get("_recrop") and live and job.get("screenshot_spec"):
         faces = [*(source.get("face_src") or []), *([located] if located else [])]
         face = located or (faces[0] if faces else None)
-        if face:
+        if face and (route != "emote" or head[1] is not None):
             with Image.open(frame) as image:
                 width, height = image.size
             head_top = head[1] if len(head) > 1 and head[1] is not None else 0
@@ -439,6 +462,8 @@ def background_face_error(frame, spec, route=None):
     protection = spec.get("live_host_blur")
     if route == "cutout" and spec.get("frame") == frame and not (protection or {}).get("source_face"):
         return "HOST_SOURCE_FACE_UNVERIFIED"
+    if spec.get("emote_subject") and (protection or {}).get("state") != "outside":
+        return "EMOTE_BACKGROUND_UNVERIFIED"
     if not protection or protection["state"] == "absent":
         return ""
     shown = _face_shown(protection)

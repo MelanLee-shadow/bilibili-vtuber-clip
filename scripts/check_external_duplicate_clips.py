@@ -19,7 +19,25 @@ from src.autoslice.external_duplicate_check import (
 from src.autoslice.timely_term_crawler import BoundedHttpClient
 
 
-def main() -> int:
+def _validate_audio_provider(raw: str) -> str:
+    value = raw.strip()
+    if value == 'auto':
+        return 'auto'
+    from scripts import free_asr_client as fac
+    parts = [p.strip() for p in value.split(',') if p.strip()]
+    if not parts:
+        raise argparse.ArgumentTypeError("empty --audio-provider value")
+    unknown = [p for p in parts if p not in fac.PROVIDERS]
+    if unknown:
+        allowed = ', '.join(sorted(fac.PROVIDERS))
+        raise argparse.ArgumentTypeError(
+            f"unknown audio provider(s): {', '.join(unknown)} "
+            f"(expected 'auto' or comma-separated subset of: {allowed})"
+        )
+    return ','.join(parts)
+
+
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--package', type=Path, required=True, help='JSON: candidate_id, recording_date, participants [[streamer aliases],[guest aliases]], source_intervals [{recording,start_seconds,end_seconds}], duration_seconds, srt (relative to JSON), own_uploader_mids, subtitle_stage (final/source_preview), optional search_terms [source-grounded topic terms for undated titles]; at most 8 queries total')
     parser.add_argument('--output', type=Path, required=True)
@@ -33,11 +51,16 @@ def main() -> int:
     parser.add_argument('--audio-work-dir', type=Path, help='Temporary public audio directory; audio is deleted after transcription')
     parser.add_argument('--asr-cache-dir', type=Path, help='Transcripts of external audio kept by (bvid, cid, audio SHA-256); read before any recogniser is asked')
     parser.add_argument('--no-audio-asr', action='store_true', help='Disable public audio ASR fallback')
-    parser.add_argument('--audio-provider', default='jianying,bcut', choices=('auto', 'jianying,bcut', 'jianying', 'bcut'),
-                        help='ASR provider order for external clips lacking public subtitles (default: jianying,bcut)')
+    parser.add_argument('--audio-provider', default='auto', type=_validate_audio_provider,
+                        help='ASR provider order for external clips lacking public subtitles (default: auto, respects bcut_enabled)')
     parser.add_argument('--upload-account', choices=('required', 'if-configured'),
                         help="Add this host's upload account (lane_publish.json, its login) to own_uploader_mids; "
                              "if-configured skips it on a host without an uploader")
+    return parser
+
+
+def main() -> int:
+    parser = _build_parser()
     args = parser.parse_args()
     if not 1 <= args.max_requests <= 200:
         parser.error('--max-requests must be 1..200')

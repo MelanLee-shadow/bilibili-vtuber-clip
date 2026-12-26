@@ -164,6 +164,7 @@ def _adapters(tmp_path, responses, *, xml_by_stem=None):
     remote = FakeRemote()
     _fake_media(remote)
     remote.files[f"{ROOT}/comp/compilation/asr/bcut.srt"] = _virtual_bcut().encode()
+    remote.files[f"{ROOT}/comp/compilation/asr/jianying.srt"] = _virtual_bcut().encode()
 
     class Danmaku:
         def __init__(self):
@@ -205,6 +206,7 @@ def test_compile_session_cuts_two_recordings_and_writes_the_joined_clock(tmp_pat
     adapters, remote, cpa = _adapters(tmp_path, [_answer((2, 5, 8), (1, 12, 14))])
     # the entry's remote paths are fixed by the cid; the BCUT of the joined media sits where the ASR tool leaves it
     remote.files[f"{ROOT}/comp/compilation/asr/bcut.srt"] = _virtual_bcut().encode()
+    remote.files[f"{ROOT}/comp/compilation/asr/jianying.srt"] = _virtual_bcut().encode()
     result = _run_compile(tmp_path, adapters)
     assert result.compilation and result.manifest is not None
     pieces = result.manifest["pieces"]

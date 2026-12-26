@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -20,7 +19,7 @@ from test_review_once import _package, _review, _srt
 from src.autoslice.finished_media_review import checks
 from src.autoslice.manual_lane import channel, compilation
 from src.autoslice.manual_lane import stage_package as sp
-from src.autoslice.manual_lane import step6_cover, step6_title
+from src.autoslice.manual_lane import step6_cover, step6_title, title_writer
 from src.autoslice.manual_lane.adapters import RemoteResult
 from src.autoslice.manual_lane.step_cut import step0_dedupe, step1_boundary
 
@@ -164,7 +163,6 @@ def test_step6_passes_compilation_facts_to_both_prompts_and_preserves_ordinary_b
     manifest["pieces"][1]["why"] = "选段理由丁"
     if is_compilation:
         (ctx.clip_dir / "compilation.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
-    monkeypatch.setattr(step6_title.title_authority, "title_method", lambda **_: SimpleNamespace(text="METHOD"))
     names = ["李豆沙"]
     step6_title._title_rounds(ctx, names, [])
     step6_cover._cover_brief(ctx, [], "测试标题", ["测试封面"], names)
@@ -176,32 +174,18 @@ def test_step6_passes_compilation_facts_to_both_prompts_and_preserves_ordinary_b
                 assert fact in prompt
     else:
         prompt_dir = Path(step6_title.__file__).resolve().parents[3] / "assets/manual_lane/prompts"
-        old_title = (prompt_dir / "title.md").read_text().replace("{compilation_context}", "")
         old_cover = (prompt_dir / "cover_brief.md").read_text().replace("{compilation_context}", "")
-        # title.md changed on purpose four times: first by the exaggeration boundary (6e0669e1f) the candidate gets an `exaggeration_support`
-        # field (its bullet and its slot in the JSON example; c973059d1302ea30dc15d50f06bafaef592d2b8fb35faa5889b02781ebc9e39a), and
-        # by the owner's /11 rulings (titles may exaggerate actions) the field's bullet and its JSON slot also name a
-        # dramatised motive for an immediate mishap (dd5c543afe2ae4491fa427fea969749eced57cc92639d53bd75ee703db4d6809), and
-        # by the title/cover pair design  the writer states the division of the pair (`pair`, its paragraph and its slot in the
-        # JSON example), and by the reviewed pair wording  the second cover line is the cover's big-text line, not a punch line.
-        # Only those lines differ; the compilation-free bytes of the rest are what this pin holds.
-        assert hashlib.sha256(old_title.encode()).hexdigest() == "281a43919fbf40e364288d0cb73250ced236536f69ddb2b3511eadbbf4291333"
-        assert hashlib.sha256(old_cover.encode()).hexdigest() == "3415dd38c1d69470494ad8cd01965c4f2b2432035f3ae392ec56ea96715b9358"
-        old_title, old_cover = channel.fill(old_title), channel.fill(old_cover)     # the channel's names come from the profile
+        assert hashlib.sha256(old_cover.encode()).hexdigest() == "2976fc0990c737eda999dcbdd2b43edc8165b36665ac1828f86087ac7aee561a"
+        old_cover = channel.fill(old_cover)     # the channel's names come from the profile
         track, lines, _ = step6_title.title_inputs(ctx, names)
-        expected_title = old_title
-        for key, value in (("context", lines), ("participants", "、".join(names)), ("feedback", ""),
-                           ("speaker_note", step6_title._speaker_note(track, names)), ("method", "METHOD"),
-                           ("punch_max", "9"), ("first_max", "9")):      # the cover text limits (lane_rules cover)
-            expected_title = expected_title.replace("{" + key + "}", value)
+        # the writer's prompt carries the lane's inputs as title_inputs.md fills them, with no compilation context
+        inputs = title_writer.inputs_block(participants=names, speaker_note=step6_title._speaker_note(track, names),
+                                           compilation_context="")
+        assert inputs in title_prompt and "不能只讲其中一段" not in title_prompt and "主题甲" not in title_prompt
         expected_cover = old_cover
         for key, value in (("title", "测试标题"), ("lines", "测试封面"), ("participants", "、".join(names)),
                            ("context", ""), ("rows_max", "4"), ("punch_row_max", "4"), ("context_row_max", "8")):   # lane_rules cover
             expected_cover = expected_cover.replace("{" + key + "}", value)
-        # TASK-96 adds batch naming context after METHOD; the ordinary facts/interface remain byte-identical.
-        start = title_prompt.index("\n\n## 最近标题的称呼")
-        end = title_prompt.index("\n\n## 本流水线的输入", start)
-        assert (title_prompt[:start] + title_prompt[end:]).encode() == expected_title.encode()
         assert cover_prompt.encode() == expected_cover.encode()
 
 
@@ -335,7 +319,6 @@ def test_dedupe_member_and_wide_windows_of_a_trim_clip_follow_its_pieces(tmp_pat
 
 def test_title_cover_and_both_reviews_of_a_trim_clip_equal_those_of_an_ordinary_clip(tmp_path, monkeypatch):
     fake_title_skill(tmp_path, monkeypatch)
-    monkeypatch.setattr(step6_title.title_authority, "title_method", lambda **_: SimpleNamespace(text="METHOD"))
     prompts = {}
     for label in ("ordinary", "trim"):
         cpa = FakeCpa([None])

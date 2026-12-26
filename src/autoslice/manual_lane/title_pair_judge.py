@@ -1,13 +1,14 @@
 """The verdict that a title and its cover words were judged as one pair, and the gate that holds a receipt to it.
 
-The pair rules (title_pair_rules.md, the one text every prompt that writes or lays out the pair carries after the pairing
-line) are judged by the writing judge's `pair` item (skill 八.4: the division holds, and neither side gives away what the
-other leaves open).  `judge` asks the writing judge for the exact words a title verdict is about and reads nothing but the
-pair item: step6_title.title_judge asks it on every chain once the fact judge passes, used whenever standalone pair re-verification (`writing=False` or `sealed`) runs; when the full writing judge runs (`writing=True`, including `lean`), `attach` folds its `pair` item directly.
+The pair rules (skill section 五 题封成对, the projection's `pair_rules`) are judged by the pair judge
+(references/pair-judge-prompt.md: the division holds, and neither side gives away what the other leaves open).  It reads
+the final subtitles and the exact words, and nothing the reading chose about how the two should go together: it judges
+by the pair rules alone.  step6_title.title_judge asks it once the fact judge passes (`attach`), and step 6 asks it again
+before it seals words a canonical rewrite changed after the judge (`sealed`).
 
 The verdict is the receipt's own field `pair` (title/accepted.json), beside `judge` and not inside it: a verdict inside
-`judge` could be carried by a later write to words it never saw.  `{"title", "cover_lines", "pairing", "overall",
-"fail_reasons", "runs"}`: it names the words it judged.
+`judge` could be carried by a later write to words it never saw.  `{"title", "cover_lines", "overall", "fail_reasons",
+"runs"}`: it names the words it judged.
 
 `gate` is title_acceptance.write's check: a receipt that a writer seals (`PAIR_JUDGED_BY`) with a judge, and whose title or
 cover lines differ from the receipt it replaces, must carry a PASS `pair` naming exactly those words; else `PairNotJudged`
@@ -22,7 +23,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from . import title_authority, title_understanding
+from . import title_authority
 from .step_io import _fail
 
 if TYPE_CHECKING:
@@ -39,38 +40,27 @@ def _cover(lines: Sequence[str] | None) -> list[str]:
     return [str(x).strip() for x in (lines or ()) if isinstance(x, str) and x.strip()]
 
 
-def _item(parsed: object) -> dict[str, bool]:
-    """The pair item of one writing-judge answer, or UnreadableVerdict: an answer with none is no verdict, never a pass."""
-    item = title_authority.pair_item(parsed)
-    if item is None:
-        raise title_authority.UnreadableVerdict("写法判官回包没有 pair 项（题封分工和顺序）")
-    return item
-
-
-def judge(ctx: Ctx, call_id: str, track_lines: str, title: str, cover_lines: Sequence[str], cpa_calls: list[Any], *,
-          pairing: str | None = None) -> dict[str, Any] | StepOutcome:
-    """The pair verdict on `title` with `cover_lines`, asked of the writing judge (QUALITY_RUNS runs, a third when they differ; the
-    full chain's writing-judge prompt, but calls of its own: the chain's votes are not the pair's, and the CPA answer cache still
-    spares a repeat) and read for its pair item alone.  PASS when more than half of the runs answered both pair questions yes.
-    The failed outcome when CPA cannot be reached or an answer has no pair item (no verdict is never a pass)."""
+def judge(ctx: Ctx, call_id: str, track_lines: str, title: str, cover_lines: Sequence[str], cpa_calls: list[Any]
+          ) -> dict[str, Any] | StepOutcome:
+    """The pair verdict on `title` with `cover_lines`: the pair judge asked PAIR_RUNS times, a third time when they
+    differ.  PASS when more than half of the runs answered both pair questions yes.  The failed outcome when CPA cannot
+    be reached or an answer has no pair item (no verdict is never a pass)."""
     from . import parallel
     from .step_io import _ask_cpa, _cpa_ok, _json_from_text, _log
 
     from . import chat_window as _cw, subtitle_track as _st
 
-    title_authority.check_quality_template()
-    pairing = title_understanding.clip_pairing(ctx) if pairing is None else pairing
     cdir = getattr(ctx, "clip_dir", None)
     if isinstance(cdir, Path) and (cdir / "subs/final.srt").is_file() and _cw.READ_ALOUD_HEAD not in track_lines:
         if _ra := _cw.read_aloud_block(cdir, _st.read_track(cdir)):
             track_lines = f"{track_lines}\n\n{_ra}"
-    prompt, _sources = title_authority.quality_prompt(track_lines, title, cover_lines, pairing)
+    prompt, _sources = title_authority.pair_prompt(track_lines, title, cover_lines)
     runs: list[dict[str, bool]] = []
-    for batch in (range(1, title_authority.QUALITY_RUNS + 1), None):
+    for batch in (range(1, title_authority.PAIR_RUNS + 1), None):
         if batch is None:      # the runs differ: a third decides
             if len({r["division_holds"] and r["order_ok"] for r in runs}) < 2:
                 break
-            batch = range(title_authority.QUALITY_RUNS + 1, title_authority.QUALITY_RUNS + 2)
+            batch = range(title_authority.PAIR_RUNS + 1, title_authority.PAIR_RUNS + 2)
         asks = [(f"{call_id}-pair{n}", prompt, n) for n in batch]
         observed: dict[str, Any] = {}
 
@@ -86,37 +76,25 @@ def judge(ctx: Ctx, call_id: str, track_lines: str, title: str, cover_lines: Seq
             if not _cpa_ok(record):
                 return _fail("CPA_CALL_FAILED", f"{a[0]}: {record.get('stderr_tail', '')}", cpa=cpa_calls)
             try:
-                runs.append(_item(_json_from_text(record["response_text"])))
+                runs.append(title_authority.pair_verdict(_json_from_text(record["response_text"])))
             except ValueError as exc:
                 return _fail("PAIR_NOT_JUDGED", f"{a[0]}: {exc}：题封没有成对判，不封存", cpa=cpa_calls)
     passed = sum(1 for r in runs if r["division_holds"] and r["order_ok"]) * 2 > len(runs)
     why = [] if passed else list(dict.fromkeys(title_authority.PAIR_REASONS[k] for r in runs for k in title_authority.PAIR_REASONS if not r[k]))
-    return {"title": title.strip(), "cover_lines": _cover(cover_lines), "pairing": pairing,
-            "overall": "PASS" if passed else "FAIL", "fail_reasons": why, "runs": runs}
-
-
-def from_quality(title: str, cover_lines: Sequence[str], pairing: str, quality: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """The pair verdict carried by the full writing judge's runs on these words (title_authority.quality_verdict names a
-    failed pair item by its PAIR_REASONS line): PASS when more than half of the runs failed neither pair question."""
-    runs = [{k: title_authority.PAIR_REASONS[k] not in (r.get("fail_reasons") or ()) for k in title_authority.PAIR_REASONS}
-            for r in quality]
-    passed = sum(1 for r in runs if all(r.values())) * 2 > len(runs)
-    why = [] if passed else list(dict.fromkeys(title_authority.PAIR_REASONS[k] for r in runs for k in r if not r[k]))
-    return {"title": title.strip(), "cover_lines": _cover(cover_lines), "pairing": pairing,
+    return {"title": title.strip(), "cover_lines": _cover(cover_lines),
             "overall": "PASS" if passed else "FAIL", "fail_reasons": why, "runs": runs}
 
 
 def settle(ctx: Ctx, call_id: str, track_lines: str, title: str, cover_lines: Sequence[str], names: Sequence[str],
-           cpa_calls: list[Any], *, pairing: str | None = None) -> dict[str, Any] | StepOutcome:
-    """The pair verdict for words about to go out: a cover that is the title cut down fails without a call (title_pair, the
+           cpa_calls: list[Any]) -> dict[str, Any] | StepOutcome:
+    """The pair verdict for words about to go out: a cover identical to the title fails without a call (title_pair, the
     deterministic half of the pair rules), else `judge`."""
     from . import title_pair
 
-    if title_pair.cover_is_subset(title, cover_lines, names):
+    if title_pair.cover_repeats_title(title, cover_lines, names):
         return {"title": title.strip(), "cover_lines": _cover(cover_lines),
-                "pairing": title_understanding.clip_pairing(ctx) if pairing is None else pairing,
                 "overall": "FAIL", "fail_reasons": [title_pair.REASON], "runs": []}
-    return judge(ctx, call_id, track_lines, title, cover_lines, cpa_calls, pairing=pairing)
+    return judge(ctx, call_id, track_lines, title, cover_lines, cpa_calls)
 
 
 def matches(pair: object, title: str, cover_lines: Sequence[str] | None) -> bool:
@@ -154,24 +132,14 @@ def needs_pair(receipt_path: Path, title: str, cover_lines: Sequence[str] | None
 
 
 def attach(ctx: Ctx, judged: dict[str, Any], call_id: str, track_lines: str, title: str, cover_lines: Sequence[str],
-           cpa_calls: list[Any], *, pairing: str, quality: Sequence[Mapping[str, Any]], facts: bool) -> StepOutcome | None:
-    """Put the pair verdict on a title judge's verdict (`judged["pair"]`, folded into its overall): from the full writing
-    judge's runs when it ran (`quality`), else asked here once the fact judge passed; the failed outcome when it cannot be
-    asked.  No cover lines, nothing to judge as a pair."""
+           cpa_calls: list[Any]) -> StepOutcome | None:
+    """Put the pair verdict on a title judge's verdict (`judged["pair"]`, folded into its overall), asked once the fact
+    judge passed; the failed outcome when it cannot be asked.  No cover lines, nothing to judge as a pair."""
     from .config import participant_names
 
-    if not title_authority.has_pair_judge():
+    if not (cover_lines and judged["overall"] == "PASS"):
         return None
-    if quality and cover_lines and facts:
-        pair = from_quality(title, cover_lines, pairing, quality)
-        judged["pair"] = pair
-        if pair["overall"] != "PASS":
-            judged["overall"] = "FAIL"
-            judged["fail_reasons"] = list(dict.fromkeys([*judged["fail_reasons"], *("题封成对：" + x for x in pair["fail_reasons"])]))
-        return None
-    if not (facts and cover_lines and judged["overall"] == "PASS"):
-        return None
-    pair = settle(ctx, call_id, track_lines, title, cover_lines, participant_names(ctx.session), cpa_calls, pairing=pairing)
+    pair = settle(ctx, call_id, track_lines, title, cover_lines, participant_names(ctx.session), cpa_calls)
     if not isinstance(pair, dict):
         return pair
     judged["pair"] = pair
@@ -185,10 +153,10 @@ def sealed(ctx: Ctx, names: Sequence[str], title: str, cover_lines: Sequence[str
            cpa_calls: list[Any], process: list[str]) -> tuple[dict[str, Any] | None, Any] | StepOutcome:
     """(pair, judge without it) for the words step 6 seals: the verdict its judge gave when it was judged on exactly these
     words, else (the canonical writing changed a character after the judge) one asked now; the stop when it fails or cannot
-    be judged (the way a cover that is the title cut down is not sealed, title_pair.STOP).  No judge: no pair."""
+    be judged (the way a cover identical to the title is not sealed, title_pair.STOP).  No judge: no pair."""
     from .step6_title import title_inputs
 
-    if not isinstance(judge, Mapping) or not _cover(cover_lines) or not title_authority.has_pair_judge():
+    if not isinstance(judge, Mapping) or not _cover(cover_lines):
         return None, judge
     judge = dict(judge)
     judged = judge.pop("pair", None)
@@ -204,8 +172,6 @@ def sealed(ctx: Ctx, names: Sequence[str], title: str, cover_lines: Sequence[str
 def gate(receipt_path: Path, title: str, cover_lines: Sequence[str] | None, by: str, judge_: Mapping[str, object] | None,
          pair: object) -> None:
     """Raise PairNotJudged unless this receipt write may go ahead (module docstring)."""
-    if not title_authority.has_pair_judge():
-        return
     if needs_pair(receipt_path, title, cover_lines, by, judge_) and not matches(pair, title, cover_lines):
         raise PairNotJudged(f"标题「{title.strip()}」和封面字 {_cover(cover_lines)} 没有一份判在这两样上的题封成对判（pair）：不封存，"
                             "按题封成对规则判过再写 title/accepted.json")

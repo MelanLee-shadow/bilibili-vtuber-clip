@@ -2,8 +2,9 @@
 read off the emote list's "适合" column against what the cover line says).
 
 One text-model call reads each emote's description and "适合" from the emote library manifest next to the cover lines and
-the story's expression and action, and ranks the ones that fit.  The recent-cover rules are unchanged: an emote among
-the last five main emotes, or already the main emote of this source session, is never used.  The model's first choice
+the story's expression and action, and ranks the ones that fit.  A sticker's own baked-in caption is listed with it, so
+the model weighs that text against the cover's lines.  The recent-cover rules are unchanged: an emote among the last
+five main emotes, or already the main emote of this source session, is never used.  The model's first choice
 that is not excluded is taken; none left (or none given) means no emote candidate.  When the call or the manifest is
 unusable the repo's keyword pick (`cover_plan`) stands and the record says so."""
 
@@ -39,7 +40,14 @@ def _emote(library: EmoteLibrary, entry: EmoteEntry) -> CoverEmote:
 
 
 def _entry_line(entry: EmoteEntry) -> str:
-    return f"{entry.id} {entry.label}：{entry.description}；适合：{entry.use_when}"
+    line = f"{entry.id} {entry.label}：{entry.description}；适合：{entry.use_when}"
+    return f"{line}；自带字：{entry.baked_text}" if entry.baked_text else line
+
+
+def _mood_block(mood: str) -> str:
+    """The line that asks for the sticker showing the mood this cover sells; empty without a mood, so the prompt stays what it was."""
+    return (f"\n这条题封要让人感受到的心情：{mood}。优先选画面本身就表现出这种心情的那张；没有一张表现得出，就照上面的句意来选。"
+            if mood else "")
 
 
 def pick_emote(ctx: Ctx, plan: CoverPlan, cover_lines: Sequence[str]) -> tuple[CoverEmote | None, EmotePick, list[CpaEvent]]:
@@ -49,10 +57,10 @@ def pick_emote(ctx: Ctx, plan: CoverPlan, cover_lines: Sequence[str]) -> tuple[C
 
     recent = plan["recent"]
     library = load_emote_library()
-    # the lane pastes the sticker as it is drawn, so one with a caption baked into the art would show that caption
-    # beside the cover's own lines (owner 表情包自带字一律在出图中省略): such a sticker is not offered
-    baked = {e.id for e in library.entries if e.baked_text} if library else set()
-    excluded = sorted(set(recent["last_five_main_emotes"]) | set(recent["source_session_main_emotes"]) | baked)
+    # the lane pastes the sticker as it is drawn, so a caption baked into the art is read on the cover beside the cover's
+    # own lines.  A sticker with such a caption is still offered, the caption listed with it (`_entry_line`), and the
+    # model decides: the same mood without repeating the cover lines complements them, a clash or repeat is not chosen
+    excluded = sorted(set(recent["last_five_main_emotes"]) | set(recent["source_session_main_emotes"]))
     fallback = plan.get("emote")
     if fallback and fallback["id"] in excluded:
         fallback = None
@@ -63,6 +71,7 @@ def pick_emote(ctx: Ctx, plan: CoverPlan, cover_lines: Sequence[str]) -> tuple[C
     brief = plan.get("brief") or {}
     prompt = _render("cover_emote.md", lines=" / ".join(cover_lines), quotes=" / ".join(brief.get("quotes") or []) or "（无）",
                      expression=str(brief.get("expression") or ""), action=str(brief.get("action") or ""),
+                     mood_block=_mood_block(str(brief.get("mood") or "").strip()),
                      entries="\n".join(_entry_line(e) for e in entries))
     record = _ask_cpa(ctx, "cover-emote", prompt, purpose="cover-emote", json_object=True)
     calls = [_log(record)]

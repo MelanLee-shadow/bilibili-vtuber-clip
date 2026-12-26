@@ -1,5 +1,5 @@
 """The channel owner's verdicts on candidate titles (assets/lidousha/title_owner_verdicts.v1.json, title_verdicts): the
-asset's shape, the two texts rendered from it without the clip being written, and what the title prompt carries of it.
+asset's shape, the pairs he wrote himself rendered without the clip being written, and what the title prompt carries of it.
 Every case runs on fakes: no model, no network."""
 
 from __future__ import annotations
@@ -35,12 +35,19 @@ def _write(path, clips, **top):
     return path
 
 
+def _paired(clip, letter):
+    """The clip with his own pair: the title body he picked and the cover text he wrote for it, with his note."""
+    return {**clip, "approved_title_body": f"{letter}好标题", "approved_evidence": "频道主选定",
+            "approved_cover_text": f"{letter}的封面字", "pair_note": f"{letter}的说明"}
+
+
 @pytest.fixture
 def small(tmp_path, monkeypatch):
     path = _write(tmp_path / "verdicts.json", [
-        _clip(1, "alpha", ["甲好标题", "甲差标题"], "甲的原话"),
-        _clip(2, "beta", ["乙好标题", "乙差标题"], "乙的原话"),
-        _clip(3, "beta_trim", ["丙好标题", "丙差标题"], "丙的原话")])
+        _paired(_clip(1, "alpha", ["甲好标题", "甲差标题"], "甲的原话"), "甲"),
+        _paired(_clip(2, "beta", ["乙好标题", "乙差标题"], "乙的原话"), "乙"),
+        _paired(_clip(3, "beta_trim", ["丙好标题", "丙差标题"], "丙的原话"), "丙"),
+        _clip(4, "gamma", ["丁好标题", "丁差标题"], "丁的原话")])
     monkeypatch.setattr(title_verdicts, "VERDICTS", path)
     return path
 
@@ -107,25 +114,15 @@ def test_a_missing_or_unreadable_asset_is_an_authority_error(tmp_path, monkeypat
         title_verdicts.load_verdicts()
 
 
-def test_a_grade_of_none_is_neither_liked_nor_disliked_but_its_label_is_in_the_corpus(tmp_path, monkeypatch):
-    path = _write(tmp_path / "v.json", [_clip(1, "alpha", ["没提到的标题", "好标题"], "原话", grades=(None, 1))])
-    monkeypatch.setattr(title_verdicts, "VERDICTS", path)
-    liked = title_verdicts.liked_and_disliked("elsewhere")
-    assert "- 好标题" in liked and "没提到的标题" not in liked
-    assert "- 没提到的标题 → （没提到）" in title_verdicts.corpus("elsewhere")
-
-
-# ----- the two texts, and the clip left out -----------------------------------------------------------------------
-def test_liked_and_disliked_lists_the_accepted_and_the_rejected_with_his_words(small):
-    text = title_verdicts.liked_and_disliked("elsewhere")
-    liked, disliked = text.split("\n\n他判差的（差／尤其差），以及他说的毛病：\n")
-    assert liked == "他认可的（很不错／还可以）：\n- 甲好标题\n- 乙好标题\n- 丙好标题"
-    assert disliked == "- 甲差标题　他的原话：甲的原话\n- 乙差标题　他的原话：乙的原话\n- 丙差标题　他的原话：丙的原话"
-
-
-def test_corpus_is_clip_by_clip_with_labels_and_his_words(small):
-    assert title_verdicts.corpus("elsewhere").split("\n\n")[0] == (
-        "### 片 1\n这段讲的是：片1的主线\n- 甲好标题 → 还可以\n- 甲差标题 → 差\n他的原话：甲的原话")
+# ----- his own pairs, and the clip left out ------------------------------------------------------------------
+def test_his_pairs_are_listed_with_his_note_and_a_clip_without_a_pair_adds_nothing(small):
+    text = title_verdicts.load_verdicts().owner_pairs("elsewhere")
+    assert text.splitlines() == [
+        "### 频道主亲手写的几对题封（2026-12；学他怎么配、怎么写，不搬内容；都不是本片）",
+        "- 标题：甲好标题｜封面字：甲的封面字｜甲的说明",
+        "- 标题：乙好标题｜封面字：乙的封面字｜乙的说明",
+        "- 标题：丙好标题｜封面字：丙的封面字｜丙的说明"]
+    assert "丁" not in text
 
 
 @pytest.mark.parametrize("cid,gone,kept", [
@@ -134,10 +131,29 @@ def test_corpus_is_clip_by_clip_with_labels_and_his_words(small):
     ("beta_trim", ["乙", "丙"], ["甲"]),             # a trimmed successor leaves its source clip out as well
     ("alpha_trim", ["甲"], ["乙", "丙"]),
 ])
-def test_both_texts_leave_out_the_current_clip_and_its_trim_source(small, cid, gone, kept):
-    for text in (title_verdicts.liked_and_disliked(cid), title_verdicts.corpus(cid)):
-        assert not any(g in text for g in gone), (cid, text)
-        assert all(k in text for k in kept), (cid, text)
+def test_the_pairs_leave_out_the_current_clip_and_its_trim_source(small, cid, gone, kept):
+    text = title_verdicts.load_verdicts().owner_pairs(cid)
+    assert not any(g in text for g in gone), (cid, text)
+    assert all(k in text for k in kept), (cid, text)
+
+
+def test_no_pairs_no_block(tmp_path, monkeypatch):
+    monkeypatch.setattr(title_verdicts, "VERDICTS", _write(tmp_path / "v.json", [_clip(1, "alpha", ["甲", "乙"], "原话")]))
+    assert title_verdicts.load_verdicts().owner_pairs("other") == ""
+
+
+@pytest.mark.parametrize("damage,fragment", [
+    (lambda c: c.pop("pair_note"), "pair_note"),
+    (lambda c: c.pop("approved_cover_text"), "approved_cover_text"),
+    (lambda c: c.update(pair_note="  "), "pair_note"),
+    (lambda c: c.pop("approved_title_body"), "approved_title_body"),
+])
+def test_a_pair_needs_his_title_his_cover_and_his_note(tmp_path, monkeypatch, damage, fragment):
+    clip = _paired(_clip(1, "alpha", ["甲好标题", "甲差标题"], "原话"), "甲")
+    damage(clip)
+    monkeypatch.setattr(title_verdicts, "VERDICTS", _write(tmp_path / "v.json", [clip]))
+    with pytest.raises(AuthorityError, match=fragment):
+        title_verdicts.load_verdicts()
 
 
 def test_only_the_exact_cid_is_excluded():
@@ -151,15 +167,16 @@ def test_only_the_exact_cid_is_excluded():
     assert title_verdicts.excluded_cids("a_trim_b") == {"a_trim_b"}       # not an ending: another clip
 
 
-def test_the_real_asset_texts_leave_out_the_clip_asked_about():
+def test_the_real_asset_pairs_leave_out_the_clip_asked_about():
     _private_content()
     verdicts = title_verdicts.load_verdicts()
-    clip = verdicts.clips[12]
-    liked, corpus = verdicts.liked_and_disliked(clip["cid"]), verdicts.corpus(clip["cid"])
-    for text in (liked, corpus):
-        assert clip["owner_comment"] not in text
-        assert not any(c["title_body"].strip() in text for c in clip["candidates"])
-    assert corpus.count("### 片 ") == len(verdicts.clips) - 1
+    paired = [c for c in verdicts.clips if "approved_cover_text" in c]
+    assert len(paired) >= 9
+    clip = paired[0]
+    text = verdicts.owner_pairs(clip["cid"])
+    assert clip["approved_cover_text"].strip() not in text and clip["pair_note"].strip() not in text
+    assert all(c["approved_cover_text"].strip() in text for c in paired
+               if not title_verdicts.excluded_cids(clip["cid"]) & {c["cid"]} and c["cid"] != clip["cid"])
 
 
 # ----- what step 6 does with it ----------------------------------------------------------------------------------
@@ -169,8 +186,8 @@ def _cand(body):
 
 
 def _answer(*cands):
-    return json.dumps({"candidates": list(cands), "recommended": 0, "cover_lines": ["破防了", "半分钟就崩"]},
-                      ensure_ascii=False)
+    return json.dumps({"candidates": [{**c, "cover_lines": ["破防了", "半分钟就崩"]} for c in cands],
+                       "order": list(range(len(cands)))}, ensure_ascii=False)
 
 
 def _pick(tmp_path, *, cid="clip", **options):
@@ -182,28 +199,18 @@ def _pick(tmp_path, *, cid="clip", **options):
     return ctx, cpa, si.pick_title(ctx)
 
 
-def test_the_title_prompt_carries_his_verdicts_after_the_main_line_block_but_not_the_current_clips(tmp_path):
+def test_the_title_prompt_carries_his_pairs_but_not_the_current_clips(tmp_path):
     _private_content()
-    clip = title_verdicts.load_verdicts().clips[12]
-    other = next(c for c in title_verdicts.load_verdicts().clips
-                 if c is not clip and any(x["grade"] is not None and x["grade"] <= -1 for x in c["candidates"]))
-    _ctx, cpa, picked = _pick(tmp_path, cid=clip["cid"])
+    paired = [c for c in title_verdicts.load_verdicts().clips if "approved_cover_text" in c]
+    clip, other = paired[0], paired[-1]
+    _ctx, cpa, picked = _pick(tmp_path, cid=clip["cid"] + "_other")      # not his clip: the writer writes
     assert not isinstance(picked, StepOutcome), picked
     prompt = cpa.title_prompts[0]
-    heading = "## 频道主逐条评过的候选（体会口味用；只学取舍，不照抄句式，不搬内容）"
+    heading = "### 频道主亲手写的几对题封"
     assert prompt.count(heading) == 1
-    assert prompt.index("## 本片主线和落点（已由两次独立阅读核对") < prompt.index(heading) < prompt.index("## 本流水线的输入")
-    assert "他认可的（很不错／还可以）：" in prompt and "他判差的（差／尤其差），以及他说的毛病：" in prompt
-    assert other["owner_comment"] in prompt                      # the others' words are there
-    taste = prompt[prompt.index(heading):prompt.index("## 频道主看过本片之前的标题")]
-    assert clip["owner_comment"] not in taste                     # the taste lists leave the clip out
-    assert not any(c["title_body"].strip() in taste for c in clip["candidates"])
-    # what he faulted in the writing of this clip's own titles goes to the writer, never what he liked (U608 行政 12-03)
-    own = prompt[prompt.index("## 频道主看过本片之前的标题"):]
-    assert clip["owner_comment"] in own
-    assert [c["title_body"].strip() in own for c in clip["candidates"]] == [c.get("refused") == "writing"
-                                                                             for c in clip["candidates"]]
-    assert any(c.get("refused") == "writing" for c in clip["candidates"])
+    assert prompt.index("## 发布前代码会查的几条") < prompt.index(heading) < prompt.index("## 本流水线的输入")
+    assert other["approved_cover_text"].strip() in prompt and other["pair_note"].strip() in prompt
+    assert "他认可的" not in prompt and "他判差的" not in prompt      # the graded lists are gone
 
 
 def test_every_title_round_carries_the_verdicts(tmp_path):
@@ -214,7 +221,8 @@ def test_every_title_round_carries_the_verdicts(tmp_path):
     (ctx.clip_dir / "subs/final.srt").write_text(srt(3), encoding="utf-8")
     assert not isinstance(si.pick_title(ctx), StepOutcome)
     assert len(cpa.title_prompts) == 2
-    assert all("## 频道主逐条评过的候选" in p for p in cpa.title_prompts)
+    assert all(p.count("### 频道主亲手写的几对题封") == (1 if title_verdicts.load_verdicts().owner_pairs("clip") else 0)
+               for p in cpa.title_prompts)
 
 
 def test_the_assets_hash_is_recorded_with_the_authorities(tmp_path):
@@ -254,3 +262,25 @@ def test_an_empty_retitle_request_is_an_authority_error(tmp_path, monkeypatch):
     monkeypatch.setattr(title_verdicts, "VERDICTS", path)
     with pytest.raises(AuthorityError, match="retitle_evidence is empty"):
         title_verdicts.load_verdicts()
+
+
+def test_claiming_owner_approval_without_evidence_stops_before_provider(small, tmp_path):
+    data = json.loads(small.read_text())
+    data["clips"][0].pop("approved_evidence")
+    small.write_text(json.dumps(data))
+    cpa = FakeCpa([])
+    ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
+    (ctx.clip_dir / "subs").mkdir(parents=True, exist_ok=True)
+    (ctx.clip_dir / "subs/final.srt").write_text(srt(3), encoding="utf-8")
+    result = si.pick_title(ctx)
+    assert isinstance(result, StepOutcome) and result.reason == "TITLE_AUTHORITY_MISSING"
+    assert "approved_evidence" in result.note and not cpa.prompts
+
+
+def test_ungraded_title_is_neither_kept_nor_rejected(small):
+    _write(small, [_clip(1, "alpha", ["甲", "乙"], "原话", grades=(None, -1))])
+    verdicts = title_verdicts.load_verdicts()
+    assert verdicts.clips[0]["candidates"][0]["label"] == "（没提到）"
+    assert verdicts._graded("alpha") == ([], [])
+    assert verdicts.rejected_body("alpha", lambda body: {body}, "甲") is None
+    assert verdicts.rejected_body("alpha", lambda body: {body}, "乙") == "乙"

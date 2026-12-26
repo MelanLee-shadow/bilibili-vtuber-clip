@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from assets.manual_lane.remote import listen_windows as lw, witness_windows as ww
-from src.autoslice import window_excerpt
+from src.autoslice import mai_transcription, moss_transcription, provider_failure_class as pfc, window_excerpt
 from src.autoslice.mai_transcription import MAI_MODEL
 from src.autoslice.moss_transcription import MOSS_MODEL
 
@@ -81,12 +81,13 @@ class Providers:
     def __init__(self, ffmpeg, wait_s=WAIT, interleave=True):
         self.ffmpeg, self.wait_s, self.seen, self.lock, self.first = ffmpeg, wait_s, [], threading.Lock(), interleave
 
-    def arrive(self, mp3):
+    def arrive(self, mp3, read=None):
+        """`read`: what the receiving client does with the audio argument; by default it is a path that is read."""
         with self.lock:
             first, self.first = self.first, False
         if first:
             self.ffmpeg.second_emptied.wait(self.wait_s)
-        data = Path(mp3).read_bytes()
+        data = read(mp3) if read else Path(mp3).read_bytes()
         self.ffmpeg.first_read.set()
         with self.lock:
             self.seen.append(data)
@@ -108,9 +109,17 @@ def witness(monkeypatch):
     monkeypatch.setenv(ww.REPO_ENV, str(ROOT))
 
 
+def client_reader(name):
+    """What the real client does with its audio argument before anything else: its own _read_audio, which takes bytes or
+    a Path and refuses everything else.  A stand-in provider has to go through it, never wrap the type itself."""
+    if name == "mai":
+        return lambda audio: mai_transcription._read_audio(audio)[0]
+    return moss_transcription._read_audio
+
+
 def provider_fn(providers, name):
     def call(mp3, duration_ms, **_kw):
-        data = providers.arrive(mp3)
+        data = providers.arrive(mp3, read=client_reader(name))
         billed = {"durationMilliseconds": duration_ms} if name == "mai" else {"usage": {"input_audio_seconds": duration_ms / 1000}}
         return {"status": "OK", "http_status": 200, "raw_response": billed,
                 "native_segments": [{"start_ms": 0, "end_ms": 500, "text": data.decode("latin-1")}]}
@@ -162,7 +171,7 @@ def test_two_cuts_of_one_window_at_once_never_hand_a_reader_an_emptied_file(tmp_
 
     def unlucky(name):
         def call(mp3, duration_ms, **_kw):
-            providers.arrive(mp3)
+            providers.arrive(mp3, read=client_reader(name))
             raise RuntimeError("answer not kept")
         return call
     monkeypatch.setattr(ww, "_provider_fn", unlucky)
@@ -242,6 +251,318 @@ def test_the_witness_record_fields_and_cache_names_are_unchanged_and_a_good_cach
     assert (new["win"], new["provider"], new["audio_sha256"], new["excerpt_ms"], new["hotwords_sha256"]) == (
         "W-new", "moss", sha(audio_of(10.0)), 3000, None)
     assert (out / "cache" / f"moss-{MOSS_MODEL}-{sha(audio_of(10.0))}.json").exists()
+
+
+# ----- the real clients, stubbed only where the request leaves the process -------------------------------------------
+class Wire:
+    """`urllib.request.build_opener` (the one place both clients send from): records each request and answers it."""
+
+    def __init__(self, status=200):
+        self.requests, self.status, self.failure = [], status, None
+
+    def __call__(self, *_handlers):
+        wire = self
+
+        class Opener:
+            def open(self, request, *, timeout):
+                wire.requests.append(request)
+                if wire.failure is not None:
+                    raise wire.failure
+                return Response(request, wire.status)
+        return Opener()
+
+
+class Response:
+    def __init__(self, request, status):
+        self.status = status
+        if "azure" in request.full_url:
+            word = {"text": "你好呀", "offsetMilliseconds": 100, "durationMilliseconds": 900}
+            body = {"durationMilliseconds": 3000, "combinedPhrases": [{"text": "你好呀"}],
+                    "phrases": [{"offsetMilliseconds": 100, "durationMilliseconds": 900, "text": "你好呀", "words": [word]}]}
+        else:
+            body = {"duration": 3.0, "segments": [{"start": 0.1, "end": 1.0, "text": "你好呀", "speaker": "S01"}]}
+        self.content = json.dumps(body).encode()
+
+    def getcode(self):
+        return self.status
+
+    def read(self):
+        return self.content
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def wire(monkeypatch):
+    for name in ("AUTOSLICE_FINAL_REVIEW_RUNTIME_ROOT", "AUTOSLICE_BASE", "AUTOSLICE_MAI_API_KEY_FILE",
+                 "AUTOSLICE_MOSS_API_KEY_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AZURE_ENDPOINT", "https://resource.services.ai.azure.com/api/projects/demo")
+    monkeypatch.setenv("AZURE_API_KEY", "test-key-not-real")
+    monkeypatch.setenv("AUTOSLICE_MOSS_API_KEY", "test-key-not-real")
+    stub = Wire()
+    monkeypatch.setattr(mai_transcription.urllib.request, "build_opener", stub)
+    return stub
+
+
+def run_main(tmp_path, providers, windows=({"win": "W-1", "audio": [10.0, 13.0]},)):
+    tmp_path.mkdir(exist_ok=True)
+    windows_file = tmp_path / "windows.json"
+    windows_file.write_text(json.dumps(list(windows)), encoding="utf-8")
+    out = tmp_path / "out"
+    return ww.main(["witness_windows.py", str(windows_file), "cut.mp4", str(out), providers]), out
+
+
+def test_the_real_clients_are_sent_the_cut_audio_through_witness_windows(tmp_path, witness, fake_ffmpeg, wire):
+    """The failure of the window's file was handed over as a str, the real clients refused it before any
+    request, and every record was an ERROR.  Only the network is stubbed; transcribe_mai_evidence and
+    transcribe_moss_evidence are the real ones."""
+    fake_ffmpeg()
+    status, out = run_main(tmp_path, "mai,moss")
+    assert status == 0
+    assert len(wire.requests) == 2 and all(audio_of(10.0) in r.data for r in wire.requests), "a request did not carry the cut audio"
+    records = results(out)
+    assert sorted((r["provider"], r["status"]) for r in records) == [("mai", "OK"), ("moss", "OK")], records
+    assert all(r["audio_sha256"] == sha(audio_of(10.0)) and r["segments"][0]["text"] == "你好呀" for r in records)
+
+
+def test_no_key_is_an_error_record_and_the_pass_goes_on(tmp_path, witness, fake_ffmpeg, wire, monkeypatch, capsys):
+    """A provider the user did not configure (the public version may have neither) is not a fault of ours."""
+    for name in ("AZURE_API_KEY", "AUTOSLICE_MOSS_API_KEY"):
+        monkeypatch.delenv(name)
+    fake_ffmpeg()
+    status, out = run_main(tmp_path, "mai,moss")
+    assert status == 0 and not wire.requests
+    assert sorted((r["provider"], r["status"], r["reason_code"]) for r in results(out)) == [
+        ("mai", "ERROR", "MAI_API_KEY_MISSING"), ("moss", "ERROR", "MOSS_API_KEY_MISSING")]
+    assert "WITNESS_WINDOWS_DONE 2" in capsys.readouterr().out
+
+
+def test_a_server_error_is_an_error_record_and_the_pass_goes_on(tmp_path, witness, fake_ffmpeg, wire, capsys):
+    wire.status = 503
+    fake_ffmpeg()
+    status, out = run_main(tmp_path, "mai,moss")
+    assert status == 0 and len(wire.requests) == 2
+    assert {r["status"] for r in results(out)} == {"ERROR"}
+    assert "WITNESS_WINDOWS_DONE 2" in capsys.readouterr().out
+
+
+# ----- our own hand-over wrong: the pass stops and says why -----------------------------------------------------------
+def test_a_client_refusing_our_hand_over_stops_the_pass_with_the_reason(tmp_path, witness, fake_ffmpeg, wire, monkeypatch, capsys):
+    """The fault again, as a class: whatever our code hands the real clients that they refuse before any request
+    (here a str, as then) is not "the recogniser heard nothing"; the tool exits non-zero and names it."""
+    real = ww._provider_fn
+    monkeypatch.setattr(ww, "_provider_fn", lambda name: (lambda audio, **kw: real(name)(str(audio), **kw)))
+    fake_ffmpeg()
+    status, out = run_main(tmp_path, "mai,moss")
+    shown = capsys.readouterr().out
+    assert status == 3 and not wire.requests
+    marker = next(ln for ln in shown.splitlines() if ln.startswith(pfc.LOCAL_HANDOFF_MARKER + " "))
+    assert json.loads(marker.split(" ", 1)[1])["reason_code"] in pfc.LOCAL_HANDOFF_REASONS and "WITNESS_WINDOWS_DONE" not in shown
+    assert sorted((r["provider"], r["reason_code"]) for r in results(out)) == [("mai", "MAI_AUDIO_INVALID"), ("moss", "MOSS_AUDIO_INVALID")]
+
+
+def test_a_duration_the_clients_refuse_stops_the_pass_too(tmp_path, witness, fake_ffmpeg, wire, capsys):
+    fake_ffmpeg()
+    status, _out = run_main(tmp_path, "mai,moss", windows=({"win": "W-1", "audio": [13.0, 10.0]},))
+    assert status == 3 and not wire.requests and pfc.LOCAL_HANDOFF_MARKER in capsys.readouterr().out
+
+
+def test_every_hand_over_reason_is_one_the_clients_raise():
+    """The set lives in provider_failure_class; a client that renamed a code would silently take its gate away."""
+    for code in pfc.LOCAL_HANDOFF_REASONS:
+        module = mai_transcription if code.startswith("MAI_") else moss_transcription
+        assert f'"{code}"' in Path(module.__file__).read_text(encoding="utf-8"), code
+
+
+class _Remote:
+    """The media host's window ASR tool: it answers each run with the next (rc, stdout) it was given (the last one again
+    after that) and, when it finishes, leaves `records` where the lane fetches them."""
+
+    def __init__(self, *runs, records=()):
+        self.runs, self.records, self.calls = list(runs), list(records), 0
+
+    def put(self, *_a):
+        pass
+
+    def get(self, _remote, local):
+        Path(local).write_text(json.dumps(self.records), encoding="utf-8")
+
+    def run_script(self, **_kw):
+        from src.autoslice.manual_lane.adapters import RemoteResult
+        rc, stdout = self.runs[min(self.calls, len(self.runs) - 1)]
+        self.calls += 1
+        return RemoteResult(rc, stdout, "")
+
+
+DONE = (0, 'WITNESS_WINDOWS_DONE 2 {"reused": 0}\n')
+TOOL_DOWN = (1, "ssh: connection reset\n")
+
+
+def _pass(tmp_path, remote):
+    from types import SimpleNamespace
+    from src.autoslice.manual_lane import step3_evidence
+    ctx = SimpleNamespace(remote_dir="/r", clip_dir=tmp_path, adapters=SimpleNamespace(remote=remote))
+    window = {"win": "W-1", "audio": [10.0, 13.0], "cue_ids": [1]}
+    return ctx, step3_evidence._asr_window_pass(ctx, "t", [window], ("mai", "moss"), stats_out={}, extra_hotwords=())
+
+
+@pytest.fixture
+def waits(monkeypatch):
+    """The wait between the window tool's two tries, recorded and not slept."""
+    from src.autoslice.manual_lane import step3_evidence
+    seen = []
+    monkeypatch.setattr(step3_evidence.time, "sleep", seen.append)
+    return seen
+
+
+def test_the_lane_stops_the_step_on_a_hand_over_error(tmp_path, waits):
+    """A local handoff error must stop the step with its own reason code."""
+    from src.autoslice.manual_lane import step3_evidence
+    marker = pfc.LOCAL_HANDOFF_MARKER + ' ' + json.dumps({"reason_code": "MAI_AUDIO_INVALID", "message": "MAI audio input must be bytes or a path",
+                                                          "records": 2, "wins": ["W-1"]})
+    remote = _Remote((3, marker + "\n"))
+    with pytest.raises(step3_evidence.RecogniserHandoffError, match="MAI_AUDIO_INVALID: MAI audio input must be bytes or a path") as caught:
+        _pass(tmp_path, remote)
+    assert caught.value.reason == "RECOGNISER_HANDOFF_ERROR" and remote.calls == 1 and not waits    # our fault: not asked again
+
+
+def test_the_window_tool_failing_by_itself_is_run_once_more_and_then_stops_the_step(tmp_path, waits):
+    """A second failure must stop the caller, never return None."""
+    from src.autoslice.manual_lane import step3_evidence
+    remote = _Remote(TOOL_DOWN)
+    with pytest.raises(step3_evidence.AsrWindowToolFailed, match="failed twice") as caught:
+        _pass(tmp_path, remote)
+    assert caught.value.reason == "ASR_WINDOW_TOOL_FAILED" and remote.calls == 2
+    assert waits == [step3_evidence.ASR_WINDOW_RETRY_WAIT_S]
+
+
+def test_a_window_tool_that_failed_once_and_then_finished_gives_its_records(tmp_path, waits):
+    rows = [{"win": "W-1", "provider": "mai", "status": "OK"}]
+    remote = _Remote(TOOL_DOWN, DONE, records=rows)
+    _ctx, records = _pass(tmp_path, remote)
+    assert records == rows and remote.calls == 2 and len(waits) == 1
+
+
+def test_a_tool_that_exits_zero_without_its_done_line_did_not_finish(tmp_path, waits):
+    from src.autoslice.manual_lane import step3_evidence
+    with pytest.raises(step3_evidence.AsrWindowToolFailed):
+        _pass(tmp_path, _Remote((0, "")))
+
+
+def test_every_caller_of_the_window_pass_ends_the_step_the_same_way(tmp_path, monkeypatch):
+    """Before: variant_c and wide_held stopped, playbook_step3.other_recognisers handed the model a TOOL_FAILED row and went on,
+    playbook_listen.window_mai returned an empty list.  The one definition is in _asr_window_pass: the exception goes through all four."""
+    from types import SimpleNamespace
+    from src.autoslice.manual_lane import playbook_listen, playbook_step3, step3_evidence, step_io, variant_c
+    stop = step3_evidence.AsrWindowToolFailed("x", 1, "down")
+
+    def failing(*_a, **_kw):
+        raise stop
+    monkeypatch.setattr(step3_evidence, "_asr_window_pass", failing)
+    monkeypatch.setattr(playbook_step3, "_asr_window_pass", failing)
+    ctx = SimpleNamespace(clip_dir=tmp_path)
+    window = {"win": "W", "audio": [0.0, 1.0], "cue_ids": [1]}
+    with pytest.raises(step3_evidence.AsrWindowToolFailed):
+        playbook_step3._Agent.other_recognisers(SimpleNamespace(ctx=ctx), window)
+    agent = SimpleNamespace(ctx=ctx, other_recognisers=lambda w: [], others={})
+    with pytest.raises(step3_evidence.AsrWindowToolFailed):
+        playbook_listen.window_mai(agent, window)
+    si = SimpleNamespace(_asr_window_pass=failing, _fail=step_io._fail)
+    out = variant_c._level_records(ctx, si, None, None, "L1", "asr", ("mai",), [window], {}, None, [])
+    assert not out.ok and out.reason == "ASR_WINDOW_TOOL_FAILED"
+
+
+# ----- whose fault: our hand-over, our own error, or the provider's side --------------------------------------------------
+def test_an_error_that_is_ours_stops_the_pass_but_every_network_failure_the_clients_wrap_does_not(tmp_path, witness, fake_ffmpeg, wire, capsys):
+    """Both clients wrap whatever the request raised (URLError, timeout, reset, protocol error, anything) in their own error
+    type with *_TRANSPORT_ERROR or *_TIMEOUT: records, rc 0."""
+    import http.client
+    import urllib.error
+    fake_ffmpeg()
+    for failure in (urllib.error.URLError("no route"), TimeoutError(), ConnectionResetError(), http.client.RemoteDisconnected("gone"), ValueError("odd")):
+        wire.failure = failure
+        status, out = run_main(tmp_path / type(failure).__name__, "mai,moss")
+        assert status == 0, failure
+        assert {r["reason_code"] for r in results(out)} <= {"MAI_TRANSPORT_ERROR", "MOSS_TRANSPORT_ERROR", "MAI_TIMEOUT", "MOSS_TIMEOUT"}, failure
+    capsys.readouterr()
+
+
+def test_our_own_error_out_of_the_client_call_stops_the_pass(tmp_path, witness, fake_ffmpeg, wire, monkeypatch, capsys):
+    """A local KeyError cannot count as a completed provider call."""
+    real = ww._provider_fn
+
+    def clumsy(name):
+        def call(audio, **kw):
+            real(name)(audio, **kw)
+            return {}["no such field"]       # our code reading a field the client never returns
+        return call
+    monkeypatch.setattr(ww, "_provider_fn", clumsy)
+    fake_ffmpeg()
+    status, out = run_main(tmp_path, "mai,moss")
+    shown = capsys.readouterr().out
+    assert status == 3 and "WITNESS_WINDOWS_DONE" not in shown
+    assert {(r["reason_code"], r["local_fault"]) for r in results(out)} == {("KeyError", True)}
+
+
+# ----- the whole-clip recognisers (witness_asr.py) -----------------------------------------------------------------------
+@pytest.fixture
+def whole_clip(monkeypatch, tmp_path, wire):
+    from assets.manual_lane.remote import witness_asr as wa
+
+    def ffmpeg(argv, check=False, **_kw):
+        Path(argv[-1]).write_bytes(audio_of(0.0))
+    monkeypatch.setattr(wa.subprocess, "run", ffmpeg)
+    monkeypatch.setenv(wa.REPO_ENV, str(ROOT))
+    return wa, lambda providers="moss,mai": wa.main(["witness_asr.py", "cut.mp4", str(tmp_path / "out"), "3000", providers])
+
+
+def test_the_whole_clip_recognisers_get_the_audio_and_a_missing_key_goes_on(whole_clip, wire, monkeypatch, tmp_path, capsys):
+    """The real clients, OK from both; then no keys: UNAVAILABLE, rc 0, WITNESS_DONE."""
+    _wa, main = whole_clip
+    assert main() == 0 and len(wire.requests) == 2 and all(audio_of(0.0) in r.data for r in wire.requests)
+    for name in ("AZURE_API_KEY", "AUTOSLICE_MOSS_API_KEY"):
+        monkeypatch.delenv(name)
+    (tmp_path / "out" / "mai.json").unlink()
+    (tmp_path / "out" / "moss.json").unlink()
+    assert main() == 0 and "WITNESS_DONE" in capsys.readouterr().out
+    assert json.loads((tmp_path / "out" / "mai.json").read_text())["reason_code"] == "MAI_API_KEY_MISSING"
+
+
+def test_the_whole_clip_recognisers_stop_the_pass_on_our_hand_over_error(whole_clip, wire, monkeypatch, capsys):
+    """Invalid local audio must stop the pass before a completed or silent result is recorded."""
+    wa, main = whole_clip
+    real = wa.provider_call
+    monkeypatch.setattr(wa, "provider_call", lambda name, hotwords: (lambda audio, duration_ms: real(name, hotwords)(str(audio), duration_ms)))
+    assert main() == 3
+    shown = capsys.readouterr().out
+    assert pfc.LOCAL_HANDOFF_MARKER in shown and "WITNESS_DONE" not in shown and not wire.requests
+
+
+def test_the_lane_stops_step_3_when_the_whole_clip_tool_reports_our_hand_over_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("MANUAL_LANE_WHOLE_WITNESS", "mai,moss")
+    from types import SimpleNamespace
+    from src.autoslice.manual_lane import step3_evidence
+    marker = pfc.LOCAL_HANDOFF_MARKER + ' ' + json.dumps({"reason_code": "MAI_AUDIO_INVALID", "message": "m", "records": 1, "wins": ["mai"]})
+    ctx = SimpleNamespace(remote_dir="/r", clip_dir=tmp_path, adapters=SimpleNamespace(remote=_Remote((3, marker))),
+                          state=SimpleNamespace(data={"clip": {"start_ms": 0, "end_ms": 3000}}), session=None)
+    with pytest.raises(step3_evidence.RecogniserHandoffError, match="whole-clip ASR witnesses: MAI_AUDIO_INVALID"):
+        step3_evidence._asr_witnesses(ctx)
+
+
+# ----- a source that was asked and never heard is visible -----------------------------------------------------------------
+def test_tally_counts_only_what_was_asked_and_heard():
+    from src.autoslice.manual_lane import recogniser_health as rh
+    health = {}
+    for provider, status, reason in [("mai", "ERROR", "MAI_HTTP_ERROR"), ("mai", "ERROR", "MAI_TIMEOUT"), ("mai", "ERROR", "MAI_HTTP_ERROR"),
+                                     ("moss", "ERROR", "MOSS_API_KEY_MISSING"), ("moss", "ERROR", "EXCERPT_EMPTY"), ("moss", "MISSING", None)]:
+        rh.tally(health, provider, status, reason)
+    assert health == {"mai": {"requested": 3, "ok": 0, "reasons": {"MAI_HTTP_ERROR": 2, "MAI_TIMEOUT": 1}}}
+    assert list(rh.silent(health)) == ["mai"] and "MAI 请求 3 次" in rh.process_line(health)
+    rh.tally(health, "mai", "NO_SPEECH", None)                  # one answer, even of silence, and it is a source that heard
+    rh.tally(health, "moss", "UNAVAILABLE", "MOSS_NO_SPEECH")   # the whole-clip tool's spelling of the same
+    assert rh.silent(health) == {} and rh.process_line(health) is None
 
 
 # ----- the shared cut -------------------------------------------------------------------------------------------------

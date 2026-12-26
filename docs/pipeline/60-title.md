@@ -5,7 +5,7 @@
 ## 1. 成对写作与双判官筛选
 
 - **编辑方法与频道风格**：通用母型、留白尺度与判官规则存放在 `assets/<id>/title_method/`，修改后运行 `AUTOSLICE_PROFILE=<id> .venv/bin/python scripts/build_title_editorial_method.py` 生成 `title_editorial_method.json`；频道专属用词与禁词在 `assets/<id>/title_style.md` 与 `title_policy.json` 配置。
-- **原话与聊天记录核对**：带引号的句子由 `skills/title-cover/` 中的 `check_quotes.py` 按同一说话人相邻字幕做保序子序列与否定词核验；封面字不得是标题删字照搬（`cover_is_subset`），标注 `SC：台词` 或 `弹幕：台词` 时必须能在主播开口前的当场聊天记录中找到原文。
+- **原话与聊天记录核对**：带引号的句子由 `skills/title-cover/` 中的 `check_quotes.py` 按同一说话人相邻字幕做保序子序列与否定词核验；封面字不得与标题正文逐字完全相同（`cover_repeats_title`；有重合但不完全相同的放行，写手仍尽量把两边分开），标注 `SC：台词` 或 `弹幕：台词` 时必须能在主播开口前的当场聊天记录中找到原文。
 - **双判官与盲读**：候选依次经过事实判官（核查说话人归属、否定反转、捏造事实与虚实语境混淆）、写法判官以及零上下文观众盲读排序，最后通过 `src/autoslice/title_policy.py` 的长度、前缀与违禁词发布门。
 
 ## 2. 修订标题

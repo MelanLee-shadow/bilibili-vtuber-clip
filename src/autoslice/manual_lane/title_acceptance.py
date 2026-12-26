@@ -1,11 +1,12 @@
 """The receipt that a clip's title passed the skill's acceptance judges, and step 8's check of it.
 
 Every writer of title/title.txt that sends a title out writes `title/accepted.json` with it: step 6's pick (`step6`), a
-revision keeping the published title it re-judged (`online`; `online_kept` when the recheck or a judge found against it:
-the title stays and their reasons are kept as `objections`, since only the owner gives a published manuscript another
-title), the review's rewrite (`review`), or the channel owner's own title (`owner`, which no judge overrules).  Step 8 refuses a title that has no receipt, whose receipt names another title,
-or whose judges did not both pass (the fact judge, skill 八.3, and the writing judge, 八.4: `writing_passed`).  A writer added later that
-forgets the receipt stops at step 8 instead of publishing an unjudged title.  A receipt whose judges read another version
+revision keeping the published title (`online`, kept as it is, no judge asked; `online_kept` when the recheck found
+against it: the title stays and the reasons are kept as `objections`, since only the owner gives a published manuscript
+another title), the review's rewrite (`review`), or the channel owner's own title (`owner`, which no judge overrules).
+Step 8 refuses a title that has no receipt, whose receipt names another title, or whose judges did not pass (the fact
+judge, skill 八.3, on the title and its cover text, and the pair judge, skill 五 题封成对, in the receipt's own `pair`).
+A writer added later that forgets the receipt stops at step 8 instead of publishing an unjudged title.  A receipt whose judges read another version
 of the skill (`stale`) is judged again by the current one at step 8 and before step 10 sends anything
 (step6_title.title_current); a title the current skill fails stops there, except a kept published title, which
 becomes `online_kept`.  The objections of an `online_kept` title are shown by the clip's status and recorded by step 10
@@ -21,11 +22,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import lane_rules
-
 RECEIPT = "title/accepted.json"
 BY = ("step6", "online", "online_kept", "review", "reviewer", "owner")
-UNJUDGED = ("owner", "online_kept")      # no judge's verdict decides these: not judged again, not refused for one
+UNJUDGED = ("owner", "online", "online_kept")      # no judge's verdict decides these: not judged again, not refused for one
 NOT_ACCEPTED = "TITLE_NOT_ACCEPTED"
 FRESH_TITLE_KEY = "fresh_title"
 # the version of the title/cover pair contract a receipt's title was written under; a title written under another one is
@@ -64,7 +63,7 @@ def _judge_shape_error(judge: dict[str, object]) -> str:
             return f"{RECEIPT} 的 judge.cover.overall 无效（{c_overall!r}）"
         if not _str_list(cover.get("fail_reasons")):
             return f"{RECEIPT} 的 judge.cover.fail_reasons 必须是字符串列表"
-    for field in ("runs", "quality"):
+    for field in ("runs",):
         rows = judge.get(field)
         if rows is not None:
             if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
@@ -82,9 +81,6 @@ def _judge_shape_error(judge: dict[str, object]) -> str:
     fallback_models = judge.get("fallback_models")
     if fallback_models is not None and not _str_list(fallback_models):
         return f"{RECEIPT} 的 judge.fallback_models 必须是字符串列表"
-    advice = judge.get("advice")
-    if advice is not None and not _str_list(advice):
-        return f"{RECEIPT} 的 judge.advice 必须是字符串列表"
     support = judge.get("exaggeration_support")
     if support is not None and not isinstance(support, str):
         return f"{RECEIPT} 的 judge.exaggeration_support 必须是字符串"
@@ -200,7 +196,7 @@ def load_receipt(clip_dir: Path) -> ReceiptLoad:
     retitle_ev = raw.get("retitle_evidence")
     if retitle_ev is not None and not isinstance(retitle_ev, str):
         return ReceiptLoad(None, "corrupt", f"{RECEIPT} 的 retitle_evidence 必须是字符串，实际为 {type(retitle_ev).__name__}")
-    if by == "owner":
+    if by in ("owner", "online"):
         return ReceiptLoad(raw, "ok", "")
     if by == "online_kept":
         objs = raw.get("objections")
@@ -214,11 +210,6 @@ def load_receipt(clip_dir: Path) -> ReceiptLoad:
     cover = judge.get("cover")
     if isinstance(cover, dict) and cover.get("overall") != "PASS":
         return ReceiptLoad(None, "unaccepted", f"{RECEIPT} 的封面字未通过事实判官")
-    quality = judge.get("quality")
-    if not isinstance(quality, list):
-        return ReceiptLoad(None, "corrupt", f"{RECEIPT} 的 judge.quality 必须是列表")
-    if writing_required(quality) and not writing_passed(quality):
-        return ReceiptLoad(None, "unaccepted", f"{RECEIPT} 未通过写法判官")
     return ReceiptLoad(raw, "ok", "")
 
 
@@ -237,21 +228,8 @@ def objections(clip_dir: Path) -> list[str]:
     return [x for x in raw if isinstance(x, str)] if isinstance(raw, list) else []
 
 
-def writing_passed(quality: Sequence[object]) -> bool:
-    """The writing judge's runs pass the title: more than half of them say PASS (two runs: both; a third is asked when
-    the two differ, step6_title.title_judge).  No run is no pass."""
-    return sum(1 for r in quality if isinstance(r, Mapping) and r.get("overall") == "PASS") * 2 > len(quality)
-
-
-def writing_required(quality: Sequence[object]) -> bool:
-    """Whether the receipt needs the writing judge's pass: always under the "full" title chain; under "lean" (lane_rules
-    title_chain) that judge is no part of the chain, so a receipt with no writing run is complete, while one that has runs
-    still has to pass them."""
-    return bool(quality) or lane_rules.title_chain() == "full"
-
-
 def stale(clip_dir: Path, current: Sequence[Mapping[str, object]]) -> dict[str, object] | None:
-    """The receipt, when its judges read other files than `current` (the skill and its two judge prompts as they are
+    """The receipt, when its judges read other files than `current` (the skill and its judge prompts as they are
     now: title_authority.judge_authorities); None when it was judged by the current skill, is UNJUDGED, or
     there is no readable receipt (problem() reports that).  Owner (U471): a title goes out only if it follows
     the skill — the skill as it is when the title goes out, not the one it was judged by before the skill changed
@@ -303,7 +281,7 @@ def problem(clip_dir: Path, *, title: str | None = None) -> str:
     if isinstance(judge, dict):
         if shape_err := _judge_shape_error(judge):
             return shape_err
-    if receipt["by"] == "owner":
+    if receipt["by"] in ("owner", "online"):
         return ""
     if receipt["by"] == "online_kept":      # kept because it is online; what the judges found goes with it
         objections = receipt.get("objections")
@@ -313,7 +291,4 @@ def problem(clip_dir: Path, *, title: str | None = None) -> str:
     cover = judge.get("cover")
     if isinstance(cover, dict) and cover.get("overall") != "PASS":
         return f"标题「{title}」的封面字没过事实判官（skill 第八节第 3 条）：从第 6 步重做"
-    quality = judge.get("quality")
-    if not isinstance(quality, list) or (writing_required(quality) and not writing_passed(quality)):
-        return f"标题「{title}」没过写法判官（skill 第八节第 4 条，按第四节验收）：从第 6 步重做"
     return ""

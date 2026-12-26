@@ -181,7 +181,7 @@ def capacity(renderer, table, template, rules, spec=None, recent_style_ids=()):
 
 # The window codes of cover_layout_rotation.window: the picture cannot be framed (no face box, no measured head top, or the
 # protected pixels fill more than one window), whatever the words are.
-FRAME_CAUSES = ("FACE_EMPTY", "HEAD_TOP_UNMEASURED", "KEEPS_OUTSIDE")
+FRAME_CAUSES = ("FACE_EMPTY", "HEAD_TOP_UNMEASURED", "KEEPS_OUTSIDE", "HOST_PRESENCE_UNVERIFIED")
 
 
 def frame_cause(why):
@@ -196,7 +196,20 @@ def refused_by_frame(cap, cause=None):
     return cause in FRAME_CAUSES or bool(cap) and cap.get("fits") is False
 
 
+def stack_capacity(renderer, rules, refusal):
+    """The renderer measures the actual panned zone; the original template's single-line limit does not apply."""
+    room = refusal["room"]
+    floor = renderer.MIN_PUNCH
+    limits = {"punch_chars": room[f"chars_{floor}px"], "rows": room[f"rows_{floor}px"]}
+    return {"stack_refusal": refusal, "zone_limits": limits, "zones": [room["zone"]],
+            "fits": limits["punch_chars"] >= rules["layout_min_punch_chars"] and limits["rows"] >= 1}
+
+
 def describe(item):
+    if refusal := item.get("stack_refusal"):
+        room, limits = refusal["room"], item["zone_limits"]
+        return (f"人物侧面字区宽 {room['width_px']}px、高 {room['height_px']}px，"
+                f"约能放 {limits['rows']} 行，笑点行约 {limits['punch_chars']} 字。")
     message = (f"构图 {item['template_id']}（文字位置 {item['text']}，{item['rows']}）；"
                f"封面语义行数 {item['semantic_lines']}，第一行最多 {item['first_max']} 字，"
                f"笑点行最多 {item['punch_max']} 字；字形硬下限 {item['font_min_px']}px，"

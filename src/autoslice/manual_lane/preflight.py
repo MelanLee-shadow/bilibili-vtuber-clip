@@ -53,7 +53,9 @@ def local_checks(report: Report) -> bool:
     from src.autoslice.title_editorial_method import load_title_editorial_method
     from src.autoslice.upload_tag_policy import load_selected_upload_tag_policy
 
-    from . import title_authority, title_verdicts
+    from src.autoslice.title_policy import gate_section
+
+    from . import title_verdicts
     from .subtitle_shape import word_boundaries
 
     report.tried("系统 ICU 库 libicu（Debian/Ubuntu/WSL 请安装发行版的 libicu 运行库）", "第 3 步分词",
@@ -76,8 +78,7 @@ def local_checks(report: Report) -> bool:
     report.tried("投稿标签规则 upload_tag_policy.json", "选片和第 7 步", load_selected_upload_tag_policy)
     _host_name_in_base_tags(report, load_selected_upload_tag_policy)
     report.tried("标题方法 title_editorial_method.json", "第 6 步", load_title_editorial_method)
-    report.tried("title_style.md 的「## 标题」「## 封面文案」两节", "第 6 步",
-                 lambda: title_authority._style_sections(title_authority.TITLE_STYLE.read_text(encoding="utf-8")))
+    report.tried("发布前代码会查的几条（title_policy.json）", "第 6 步", gate_section)
     report.tried("频道主对标题的评语 title_owner_verdicts.v1.json（可以是空列表）", "第 6 步", title_verdicts.load_verdicts)
     _models_override_check(report)
     _thinly_measured_numbers(report)

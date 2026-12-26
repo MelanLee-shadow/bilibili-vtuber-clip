@@ -63,9 +63,9 @@ def test_a_character_copied_as_another_is_a_doubt_and_one_left_out_of_the_punchl
     assert readback.compare(LINES, LINES[1], ["别的字"])["doubts"] == []           # a copy of something else makes no doubts
     assert readback.compare(["把I键看成l键"], "把I键看成l键", ["把l键看成l键"])["doubts"] == [["I", "l"]]   # as written, not folded
     assert readback.compare(["SC求饶"], "SC求饶", ["sc求饶"])["pass"] is True                            # case is not a misreading
-    # only the punchline makes doubts: a first line is about 7 px tall at 180 px (12-12 replays: 胡 copied as 甜 there, right at full size)
+    # a misread within the tolerance (one per 8 characters) passes and makes no doubt (12-12 replays: 胡 copied as 甜 at 180 px)
     first = readback.compare(["美胡站旁边", "纯花童好吧！"], "纯花童好吧！", ["美甜站旁边", "纯花童好吧！"])
-    assert first["pass"] is True and first["doubts"] == [] and first["small"] == [["胡", "甜"]] and "小字行抄错不算" in first["reason"]
+    assert first["pass"] is True and first["doubts"] == [] and first["small"] == [["胡", "甜"]] and "在容错内" in first["reason"]
     # trailing character misread on the punchline (213850: 照? read as 吗?) is a doubt -> second-font redraw, not unread
     tail_misread = readback.compare(["立牌换成婚纱款", "算三人结婚照？"], "算三人结婚照？", ["豆版狼人写诗机", "算三人结婚吗？"])
     assert tail_misread["doubts"] == [["照", "吗"]] and tail_misread["unread"] == []

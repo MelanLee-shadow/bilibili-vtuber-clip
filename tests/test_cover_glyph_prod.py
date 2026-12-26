@@ -185,3 +185,23 @@ def test_the_media_hosts_glyph_op_asks_the_same_one_definition_which_zero_is_sla
     assert results["lone"]["zero_slash"] is True and "settled" not in results["lone"]["doubts"][0]
     assert results["lone"]["doubts"][0]["gap"] is not None            # measured with the slash, not exempt (1f0f6e5 answered DISTINCT without a number)
     assert results["number"]["zero_slash"] is False and "settled" not in results["number"]["doubts"][0]
+
+
+def test_stack_uses_verified_emoji_only_for_missing_pictures(tmp_path, renderer):
+    font = tmp_path / MAIN.name
+    font.write_bytes(MAIN.read_bytes())
+    emoji = tmp_path / LACKS.name
+    assert renderer.missing_glyphs(str(font), "😮") == ["😮"]
+    emoji.write_bytes(SECOND.read_bytes())
+    assert renderer.missing_glyphs(str(font), "😮") == ["😮"]
+    emoji.write_bytes(LACKS.read_bytes())
+    line = "😮哦，结束了"
+    assert renderer.missing_glyphs(str(font), line) == []
+    assert renderer.runs(str(font), line) == [("😮", str(emoji)), (line[1:], None)]
+    spec = dict(spec_of(tmp_path), stack={"owner_words": True},
+                blocks=[{"rows": [line], "punch": True}])
+    image, rows, selection, laid = renderer.render_templated(spec, str(font))
+    assert selection["emoji_font_sha256"] == sha(emoji)
+    assert rows[0]["rows"] == [line] and selection["stack"]["punch_px"] >= 120
+    replay, _ = renderer.BLOCKS.replay(renderer, str(font), laid, rows)
+    assert replay.convert("RGB").tobytes() == image.tobytes()

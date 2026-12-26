@@ -15,6 +15,7 @@ from typing import Any
 from src.autoslice.base.audio_receipt import audio_correspondence_publish_verdict
 from src.autoslice.manual_lane import burn_look, intro_attestation
 from src.autoslice.unresolved_findings_gate import lane_unresolved_findings_problem
+from src.autoslice.upload_description import foreign_urls, with_current_attribution
 from src.autoslice.upload_tag_policy import apply_tag_policy
 
 from . import authority, cover_rotation
@@ -123,6 +124,13 @@ def make(*, video: Path, cover: Path, package_audit: Path, title: str, tags: str
     if doc["candidate_id"] != name:
         raise Refused(GATE, f"封存清单的 candidate_id「{doc['candidate_id']}」不是包名「{name}」")
     if final_human_review is None:
+        # A new archive's description: the current attribution line (a package sealed under the older wording is posted with
+        # the current one; its sealed bytes stay as they are) and no address outside Bilibili.  This is the one place a new
+        # archive's description is made; the upload re-reads it (first.py).
+        doc["description"] = with_current_attribution(doc["description"])
+        if foreign := foreign_urls(doc["description"]):
+            raise Refused(GATE, f"新稿简介里有站外网址：{'、'.join(foreign)}（简介不放外链，只留 B 站域名）；"
+                                "改包里的简介来源（频道简介资产或 description_extra）后重新封包")
         raw_tags = [t.strip() for t in (tags or "").split(",")] if (tags or "").strip() else []
         if not raw_tags:
             raise Refused(REFUSED, "首发要有标签（--tags）")

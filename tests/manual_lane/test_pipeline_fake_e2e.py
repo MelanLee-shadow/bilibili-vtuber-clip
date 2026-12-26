@@ -9,11 +9,10 @@ import subprocess
 import threading
 from pathlib import Path
 
-from fakes import fmr_check_wrote
-from fakes import (default_cover_blind_read_answer, is_cover_blind_read, COVER_BRIEF, COVER_EMOTE, JUDGE_PASS, SPOILER_NONE, judge_pass, UNDERSTANDING_CALLS, FakeRemote, IdCpa, fake_cover, is_judge, make_ctx,
+from fakes import fmr_check_wrote, is_writer, writer_answer
+from fakes import (default_blind_read_answer, default_cover_blind_read_answer, is_blind_read, is_cover_blind_read, COVER_BRIEF, COVER_EMOTE, SPOILER_NONE, judge_pass, UNDERSTANDING_CALLS, FakeRemote, IdCpa, fake_cover, is_judge, make_ctx,
                    serial_order, srt, understanding_answer)
 
-from src.autoslice.manual_lane import stage_impl as si
 from src.autoslice.manual_lane import stage_package as sp
 from src.autoslice.manual_lane.adapters import RemoteResult
 from src.autoslice.manual_lane.runner import run_clip
@@ -51,6 +50,9 @@ class ScriptedCpa:
         if is_cover_blind_read(call_id):
             return {"call_id": call_id, "model": model, "effort": effort, "rc": 0, "elapsed_s": 0.1,
                     "response_text": default_cover_blind_read_answer(prompt_text), "stderr_tail": ""}
+        if is_blind_read(call_id):    # step 6's blind read of a title card
+            return {"call_id": call_id, "model": model, "effort": effort, "rc": 0, "elapsed_s": 0.1,
+                    "response_text": default_blind_read_answer(prompt_text), "stderr_tail": ""}
         if call_id.startswith("cover-spoiler-read"):     # step 6's cover spoiler reading: nothing given away
             return {"call_id": call_id, "model": model, "effort": effort, "rc": 0, "elapsed_s": 0.1,
                     "response_text": SPOILER_NONE, "stderr_tail": ""}
@@ -66,6 +68,8 @@ class ScriptedCpa:
         answer = self.answers[key]
         if isinstance(answer, list):          # a role asked several times answers in order
             answer = answer.pop(0)
+        if is_writer(call_id):
+            answer = writer_answer(answer)
         return {"call_id": call_id, "model": model, "effort": effort, "rc": 0, "elapsed_s": 0.1,
                 "response_text": answer, "stderr_tail": ""}
 
@@ -105,6 +109,7 @@ def _remote(dedupe=None):
     remote.files[f"{RD}/asr/bcut.srt"] = text
     remote.files[f"{RD}/cut/cut.mp4"] = b"cut"
     remote.files[f"{RD}/asr/jianying.srt"] = text
+    remote.files[f"{RD}/asr/local_xasr.srt"] = text
     return remote
 
 
@@ -132,7 +137,7 @@ def test_steps_1_to_9_run_in_order_on_fakes_and_step_10_stays_behind_the_switch(
     assert report.stopped_at is None, (report.stopped_at, report.reason)
     assert report.passed == [1, 0, 2, 3, 4, 5, 6, 7, 8, 9]
     assert report.halted_before_upload is True
-    assert [c for c in cpa.calls if not c.startswith(("adjudicate", "agent"))] == ["boundary", *UNDERSTANDING_CALLS, "title", "title-judge-r0-1", "title-judge-r0-q1", "title-judge-r0-q2", "cover-blind-read-r0", "cover-spoiler-read-1", "cover-brief", "cover-emote", "review"]
+    assert [c for c in cpa.calls if not c.startswith(("adjudicate", "agent"))] == ["boundary", *UNDERSTANDING_CALLS, "title", "title-blind-read-r0", "cover-blind-read-r0", "title-judge-r0-1", "title-judge-r0-pair1", "title-judge-r0-pair2", "cover-spoiler-read-1", "cover-brief", "cover-emote", "review"]
     assert (ctx.clip_dir / "pkg" / "clip.member.json").exists()
     assert (ctx.clip_dir / "pkg" / "REVIEW.md").read_text(encoding="utf-8").startswith("复审通过。\n\n## 流水线采用记录")
     process = (ctx.clip_dir / "PROCESS.md").read_text(encoding="utf-8")
@@ -141,7 +146,7 @@ def test_steps_1_to_9_run_in_order_on_fakes_and_step_10_stays_behind_the_switch(
 
     again = run_clip(ctx, STEPS)
     assert again.passed == [] and again.stopped_at is None and len(again.reused) == 10
-    assert [c for c in cpa.calls if not c.startswith(("adjudicate", "agent"))] == ["boundary", *UNDERSTANDING_CALLS, "title", "title-judge-r0-1", "title-judge-r0-q1", "title-judge-r0-q2", "cover-blind-read-r0", "cover-spoiler-read-1", "cover-brief", "cover-emote", "review"]   # nothing re-asked
+    assert [c for c in cpa.calls if not c.startswith(("adjudicate", "agent"))] == ["boundary", *UNDERSTANDING_CALLS, "title", "title-blind-read-r0", "cover-blind-read-r0", "title-judge-r0-1", "title-judge-r0-pair1", "title-judge-r0-pair2", "cover-spoiler-read-1", "cover-brief", "cover-emote", "review"]   # nothing re-asked
 
 
 def _covering(total, covered, unmatched_seconds, *, runs=True, **video):

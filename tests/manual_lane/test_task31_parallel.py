@@ -255,8 +255,8 @@ def test_the_title_judge_runs_are_asked_at_once(tmp_path, monkeypatch):
     out = si.step6_title_cover(ctx)
     assert out.ok, out.note
     assert [c for c in cpa.calls if c.startswith("title-judge")] == ["title-judge-r0-1",
-                                                                      "title-judge-r0-q1", "title-judge-r0-q2"]
-    assert cpa.meter.peak > 1                            # the judge runs (facts and writing) were open at the same time
+                                                                      "title-judge-r0-pair1", "title-judge-r0-pair2"]
+    assert cpa.meter.peak > 1                            # the pair judge runs were open at the same time
 
 
 # ----- helpers ----------------------------------------------------------------------------------------------------
@@ -274,5 +274,6 @@ def _subs_ctx(tmp_path, records, rows, *, delay=(0.0, 0.0), cues: int = 3):
     text = srt(cues, step=2.0).encode()
     remote.files[f"{RD}/asr/bcut.srt"] = text
     remote.files[f"{RD}/asr/jianying.srt"] = text
+    remote.files[f"{RD}/asr/local_xasr.srt"] = text
     ctx = make_ctx(tmp_path, remote=remote, cpa=cpa, bcut_text=srt(cues, step=2.0))
     return ctx, cpa

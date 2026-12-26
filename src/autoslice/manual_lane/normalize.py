@@ -14,11 +14,12 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping, Sequence
-from itertools import chain
+from itertools import accumulate, chain
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
 from src.autoslice import subtitle_display_limits
+from src.autoslice.subtitle_display_limits import display_width
 from src.autoslice.subtitle_validation import _LEADING_PUNCT_RE
 from src.autoslice.surface_canon import canonicalize_expected_value_surfaces
 from src.autoslice.text.surface_canon import (
@@ -289,9 +290,10 @@ def numeral_cues(cues: Sequence[TrackCue]) -> tuple[list[TrackCue], list[NumberH
 _BREAK_CHARS = "，。！？、,.!?…；;：: "
 
 
-def _split_point(text: str, target: int, anchors: frozenset[int] = frozenset(), level: int = 0) -> int:
-    """Index near `target` at a word boundary, preferring a source-sentence boundary (`anchors`: indices of `text`),
-    then a nearby pause.  `level`: how much of the word protection is given up (subtitle_shape.legal_breaks)."""
+def _split_point(text: str, target: float, anchors: frozenset[int] = frozenset(), level: int = 0) -> int:
+    """Index whose prefix is nearest `target` in display width, at a word boundary, preferring a source-sentence
+    boundary (`anchors`: indices of `text`), then a pause within 4 of it.  `level`: how much of the word protection is
+    given up (subtitle_shape.legal_breaks)."""
     def allowed(i: int) -> bool:
         following = text[i:].lstrip()
         return bool(text[:i].strip()) and bool(following) and not _LEADING_PUNCT_RE.match(following)
@@ -299,20 +301,20 @@ def _split_point(text: str, target: int, anchors: frozenset[int] = frozenset(), 
     legal = [i for i in legal_breaks(text, level) if allowed(i)]
     if not legal:
         raise ValueError("subtitle has no legal word boundary")
-    pauses = [i for i in legal if text[i - 1] in _BREAK_CHARS and abs(i - target) <= 4]
-    return min([i for i in legal if i in anchors] or pauses or legal, key=lambda i: (abs(i - target), i))
+    reach = list(accumulate(display_width(ch) for ch in text))          # reach[i - 1]: width of text[:i]
+    pauses = [i for i in legal if text[i - 1] in _BREAK_CHARS and abs(reach[i - 1] - target) <= 4]
+    return min([i for i in legal if i in anchors] or pauses or legal, key=lambda i: (abs(reach[i - 1] - target), i))
 
 
 def _chunks(text: str, parts: int, anchors: frozenset[int] = frozenset(), level: int = 0) -> list[str]:
-    """Split text into `parts` pieces of roughly equal visible length.  `anchors`: visible offsets of `text` where a
-    source sentence begins; a cut there is preferred."""
+    """Split text into `parts` pieces of roughly equal display width.  `anchors`: visible-character offsets of `text`
+    where a source sentence begins (the source segments count characters); a cut there is preferred."""
     pieces: list[str] = []
     rest = text
     for left in range(parts, 1, -1):
-        target = math.ceil(text_len(rest) / left)
         done = text_len(text) - text_len(rest)
         here = frozenset(_index_for_visible(rest, a - done) for a in anchors if a > done)
-        cut = _split_point(rest, _index_for_visible(rest, target), here, level)
+        cut = _split_point(rest, math.ceil(display_width(rest) / left), here, level)
         pieces.append(rest[:cut].strip())
         rest = rest[cut:].strip()
     pieces.append(rest)
@@ -330,9 +332,9 @@ def _index_for_visible(text: str, visible: int) -> int:
 
 
 def wrap_lines(text: str, max_lines: int, max_chars: int, level: int = 0) -> list[str]:
-    """Lines for one piece, each within max_chars visible characters.  Caller guarantees the piece fits."""
+    """Lines for one piece, each within max_chars of display width.  Caller guarantees the piece fits."""
     text = text.strip()
-    if len(text) <= max_chars:
+    if display_width(text) <= max_chars:
         return [text]
     lines = _chunks(text, max_lines, level=level)
     return lines
@@ -353,7 +355,7 @@ def _fit_pieces(text: str, need: int, min_need: int, max_need: int, audit: Subti
         except ValueError:
             continue
         if all(len(lines) <= audit.DEFAULT_MAX_VISUAL_LINES
-               and all(len(line) <= audit.DEFAULT_MAX_VISUAL_LINE_CHARS for line in lines)
+               and all(display_width(line) <= audit.DEFAULT_MAX_VISUAL_LINE_CHARS for line in lines)
                and not any(_LEADING_PUNCT_RE.match(line) for line in lines[1:])
                for lines in wrapped):
             return pieces, wrapped
@@ -394,7 +396,7 @@ def split_cue(text: str, start_s: float, end_s: float, audit: SubtitleAudit,
     the sources' own times there, so no cut time is interpolated across two sources."""
     cap_chars = audit.DEFAULT_MAX_VISUAL_LINES * audit.DEFAULT_MAX_VISUAL_LINE_CHARS
     duration = end_s - start_s
-    min_need = max(math.ceil(text_len(text) / cap_chars), 1)
+    min_need = max(math.ceil(display_width(text) / cap_chars), 1)
     max_need = max(1, text_len(text))
     need = min(max(min_need, math.ceil(duration / audit.LONG_STATIC_CUE_SECONDS)), max_need)
     clock = _source_clock(text, start_s, end_s, segments)
@@ -431,7 +433,7 @@ def shape_decided_cues(cues: Sequence[TimedText]) -> list[TimedText]:
     shaped: list[TimedText] = []
     for cue in cues:
         text = cue['text']
-        if '\n' not in text and len(text) <= audit.DEFAULT_MAX_VISUAL_LINE_CHARS:
+        if '\n' not in text and display_width(text) <= audit.DEFAULT_MAX_VISUAL_LINE_CHARS:
             shaped.append(cue)
             continue
         pieces = split_cue(' '.join(text.split()), cue['start_s'], cue['end_s'], audit,

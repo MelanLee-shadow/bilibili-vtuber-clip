@@ -57,9 +57,9 @@ def test_without_a_draws_asset_the_effective_score_is_no_floor():
     """维护者: the basic quality gate passes or fails; the floor is on the content points, which a channel
     without a draws asset does not have (before 11-18 every seat needed effective score 75)."""
     pool = [entry("high", "segA", 0, 500, level=4), *(entry(f"low{n}", "segB", n * 1000, n * 1000 + 500, level=4, floor=False)
-                                                       for n in range(4))]
+                                                       for n in range(2))]
     seating = ds.seat_day(DATE, pool, built=[])
-    assert [e["cid"] for e in seating.seated][0] == "high" and len(seating.seated) == 5 and seating.rejected == []
+    assert [e["cid"] for e in seating.seated][0] == "high" and len(seating.seated) == 3 and seating.rejected == []
 
 
 def test_clip_id_carries_the_recording_start_and_fits_the_package_slug():
@@ -70,14 +70,26 @@ def test_clip_id_carries_the_recording_start_and_fits_the_package_slug():
         ds.lane_cid("semantictalk_" + "9" * 30, "22966160_20261109-21-49-17")
 
 
+def test_an_ordinary_day_has_three_seats_and_they_go_to_the_best_content_points():
+    """five candidates in five recordings, three seats, the three best take them."""
+    pool = [entry(f"c{level}", f"seg{level}", 0, 500, level=level) for level in (1, 4, 2, 3, 0)]
+    seating = ds.seat_day(DATE, pool, built=[])
+    assert seating.policy["cap"] == 3 and seating.policy["free_seats"] == 3
+    assert [e["cid"] for e in seating.seated] == ["c4", "c3", "c2"]
+    assert [(r["cid"], r["reason"]) for r in seating.rejected] == [("c1", ds.QUOTA_FULL), ("c0", ds.QUOTA_FULL)]
+
+
 def test_seats_go_by_rank_then_the_soft_limit_per_recording_is_refilled():
     pool = [entry(f"a{n}", "segA", n * 1000, n * 1000 + 500, level=4) for n in range(4)]        # four strong ones in one recording
     pool += [entry("b0", "segB", 0, 500, level=2), entry("b1", "segB", 1000, 1500, level=1)]
     seating = ds.seat_day(DATE, pool, built=[])
-    assert seating.policy["cap"] == 5 and seating.policy["free_seats"] == 5
-    # two of segA first (soft limit), then segB's two, then the slack goes back to segA's third
-    assert [e["cid"] for e in seating.seated] == ["a0", "a1", "b0", "b1", "a2"]
-    assert [(r["cid"], r["reason"]) for r in seating.rejected] == [("a3", ds.QUOTA_FULL)]
+    # two of segA first (soft limit), the last seat goes to segB's best rather than segA's third
+    assert [e["cid"] for e in seating.seated] == ["a0", "a1", "b0"]
+    assert [(r["cid"], r["reason"]) for r in seating.rejected] == [("a2", ds.QUOTA_FULL), ("a3", ds.QUOTA_FULL), ("b1", ds.QUOTA_FULL)]
+    # nobody else to give the third seat to: the slack goes back to segA's third
+    alone = ds.seat_day(DATE, pool[:4], built=[])
+    assert [e["cid"] for e in alone.seated] == ["a0", "a1", "a2"]
+    assert [(r["cid"], r["reason"]) for r in alone.rejected] == [("a3", ds.QUOTA_FULL)]
 
 
 def test_candidates_that_cannot_be_seated_keep_the_reason():
@@ -92,12 +104,23 @@ def test_candidates_that_cannot_be_seated_keep_the_reason():
 
 
 def test_clips_already_built_keep_their_seats_and_are_not_seated_again():
-    built = [{"cid": f"old{n}", "segment": "segA", "start_ms": n * 1000, "end_ms": n * 1000 + 500} for n in range(4)]
+    built = [{"cid": f"old{n}", "segment": "segA", "start_ms": n * 1000, "end_ms": n * 1000 + 500} for n in range(2)]
     pool = [entry("old0", "segA", 0, 500), entry("new1", "segB", 0, 500, level=4), entry("new2", "segB", 1000, 1500),
             entry("clash", "segA", 1200, 1400, level=4)]
     seating = ds.seat_day(DATE, pool, built)
     assert seating.policy["free_seats"] == 1 and [e["cid"] for e in seating.seated] == ["new1"]
     assert {r["cid"]: r["reason"] for r in seating.rejected} == {"clash": ds.OVERLAPS_SEATED, "new2": ds.QUOTA_FULL}
+
+
+@pytest.mark.parametrize("made", [4, 5])
+def test_a_day_that_made_four_or_five_clips_before_the_three_seat_rule_keeps_them_and_gets_no_new_ones(made):
+    """The days made under five seats are seated again under three: no error, no clip given up, nothing new."""
+    built = [{"cid": f"old{n}", "segment": "segA", "start_ms": n * 1000, "end_ms": n * 1000 + 500} for n in range(made)]
+    pool = [*(entry(f"old{n}", "segA", n * 1000, n * 1000 + 500) for n in range(made)),
+            entry("late", "segB", 0, 500, level=4), entry("later", "segC", 0, 500)]
+    seating = ds.seat_day(DATE, pool, built)
+    assert seating.seated == [] and seating.policy["free_seats"] == 0 and seating.policy["built"] == made
+    assert {r["cid"]: r["reason"] for r in seating.rejected} == {"late": ds.QUOTA_FULL, "later": ds.QUOTA_FULL}
 
 
 
@@ -112,8 +135,8 @@ def test_the_bursts_of_a_day_go_as_far_as_their_candidates_and_their_points_say_
             dict(entry("hot", "segH", 1000, 1500, level=1), bursts=["B1"]),
             dict(entry("song", "segH", 2000, 2500, kind="song"), bursts=["B3"])]
     seating = ds.seat_day(DATE, pool, built=[])
-    assert sorted(e["cid"] for e in seating.seated) == ["a0", "a1", "a2", "a4", "hot"]
-    assert ds.burst_swaps(DATE, pool, [], seating) == {"in": ["hot"], "out": ["a3"]}
+    assert sorted(e["cid"] for e in seating.seated) == ["a0", "a4", "hot"]
+    assert ds.burst_swaps(DATE, pool, [], seating) == {"in": ["a4", "hot"], "out": ["a1", "a2"]}
     held = {"disposition": ds.BURST_IN_CANDIDATE, "start_ms": 0, "end_ms": 30_000, "count": 9}
     segments = [{"name": "segH", "bursts": [dict(held, id="B1"), dict(held, id="B2", disposition=ds.BURST_NOT_SELECTED, reason="打卡刷屏"),
                                             dict(held, id="B3"), dict(held, id="B4"), dict(held, id="B5"),
@@ -165,11 +188,12 @@ class Host:
         if name.startswith("disc-asr-"):
             self.asr_calls.append(segment)
             if segment in self.failing:
-                return RemoteResult(1, "FREE_ASR bcut FAILED\nASR_MISSING\n", "")
+                return RemoteResult(1, "FREE_ASR jianying FAILED\nASR_MISSING\n", "")
             if segment.endswith("23-59-05"):
-                return RemoteResult(0, "FREE_ASR bcut OK\nASR_MISSING\n", "")
+                return RemoteResult(0, "FREE_ASR jianying OK\nASR_MISSING\n", "")
             remote.files[f"{rd}/asr/bcut.srt"], remote.files[f"{rd}/asr/bcut.json"] = SRT.encode(), b"{}"
-            return RemoteResult(0, "FREE_ASR bcut OK\nASR_OK\n", "")
+            remote.files[f"{rd}/asr/jianying.srt"], remote.files[f"{rd}/asr/jianying.json"] = SRT.encode(), b"{}"
+            return RemoteResult(0, "FREE_ASR jianying OK\nASR_OK\n", "")
         if name.startswith("disc-xml-"):
             remote.files[f"{rd}/source.xml"] = b"<i></i>"
             return RemoteResult(0, "", "")
@@ -372,9 +396,8 @@ def test_a_day_of_recordings_becomes_clip_states_and_a_ledger(tmp_path):
     assert {s["name"][-8:]: s["status"] for s in day["segments"]} == {
         "21-00-51": "STUB_SKIPPED", "21-00-52": "SELECTED", "21-30-00": "SELECTED", "23-59-05": "NO_SPEECH"}
     assert day["status"] == dv.COMPLETE                     # a recording nobody speaks in is finished, not a failure
-    assert sorted(day["selection"]["seated"]) == [
-        "semantictalk_2000_5000_11092100", "semantictalk_2000_5000_11092130",
-        "semantictalk_5000_7000_11092100", "semantictalk_5000_7000_11092130"]
+    assert sorted(day["selection"]["seated"]) == [      # four candidates, the day's three seats
+        "semantictalk_2000_5000_11092100", "semantictalk_2000_5000_11092130", "semantictalk_5000_7000_11092100"]
     state = json.loads((tmp_path / "task/state/semantictalk_2000_5000_11092130.json").read_text())
     clip = state["clip"]
     assert (clip["source_name"], clip["start_ms"], clip["end_ms"], clip["start_cue"], clip["end_cue"]) == (
@@ -393,7 +416,7 @@ def test_running_again_recognises_nothing_twice_and_builds_nothing_twice(tmp_pat
     report = run(tmp_path, host, dates=[DATE])
     assert [s for s in host.asr_calls if not s.endswith("23-59-05")] == spoken          # kept subtitles are not made again
     assert sorted((tmp_path / "task/state").iterdir()) == states and [p.stat().st_mtime_ns for p in states] == stamps
-    assert report.days[0]["built"] == 4 and report.days[0]["seated"] == 0
+    assert report.days[0]["built"] == 3 and report.days[0]["seated"] == 0
 
 
 def test_a_danmaku_burst_is_against_the_days_baseline_and_one_nobody_accounts_for_is_the_recordings_failure(tmp_path):
@@ -420,7 +443,7 @@ def test_a_danmaku_burst_is_against_the_days_baseline_and_one_nobody_accounts_fo
     bursts = {s["name"][-8:]: s.get("bursts") for s in day["segments"] if s["status"] == "SELECTED"}
     assert bursts["21-00-52"] is None and [(b["id"], b["baseline"], b["disposition"]) for b in bursts["21-30-00"]] == [
         ("B1", 1.0, ds.BURST_UNANSWERED)]
-    assert day["status"] == dv.COMPLETE and len(day["built"]) == 4
+    assert day["status"] == dv.COMPLETE and len(day["built"]) == 3        # the day's three seats
     assert any("21-30-00 弹幕突发区没交代 B1" in line for line in dv.ledger_lines(tmp_path / "task"))
 
 
@@ -485,7 +508,7 @@ def test_a_burst_whose_second_question_fails_keeps_the_recordings_candidates_and
     report = dv.discover(task=tmp_path / "task", adapters=adapters, selector=asking, dates=[DATE])
     assert [(f["segment"][-8:], f["code"]) for f in report.failures] == [("21-30-00", ds.BURST_REASK_FAILED)]
     day = dv.load_ledger(tmp_path / "task")["days"][DATE]
-    assert day["status"] == dv.PARTIAL and len(day["built"]) == 4          # both recordings' candidates were seated
+    assert day["status"] == dv.PARTIAL and len(day["built"]) == 3          # the day's three seats were taken from both recordings' candidates
     down[0] = False
     report = dv.discover(task=tmp_path / "task", adapters=adapters, selector=asking, dates=[DATE])
     assert [(f["segment"][-8:], f["code"]) for f in report.failures] == [("21-30-00", ds.BURSTS_UNACCOUNTED)]
@@ -500,7 +523,7 @@ def test_a_failed_recording_leaves_the_day_partial_and_the_others_go_on(tmp_path
     day = dv.load_ledger(tmp_path / "task")["days"][DATE]
     assert day["status"] == dv.PARTIAL and len(day["built"]) == 2
     host.failing.clear()
-    assert run(tmp_path, host, dates=[DATE]).days[0]["status"] == dv.COMPLETE and len(list((tmp_path / "task/state").iterdir())) == 4
+    assert run(tmp_path, host, dates=[DATE]).days[0]["status"] == dv.COMPLETE and len(list((tmp_path / "task/state").iterdir())) == 3
 
 
 def test_a_room_never_recorded_is_said_and_a_wrong_recordings_root_stops(tmp_path):
@@ -563,7 +586,7 @@ def test_a_day_whose_danmaku_came_before_its_recordings_waits_for_them_and_a_lat
     assert not report.failures and "录像缺口" in "\n".join(dv.ledger_lines(tmp_path / "task"))
     assert not run(tmp_path, Host(now=written + 31 * hours, written=written, arrived=shell)).days
     report = run(tmp_path, Host(now=written + 32 * hours, written=written))            # they came after all
-    assert [d["status"] for d in report.days] == [dv.COMPLETE] and len(list((tmp_path / "task/state").iterdir())) == 4
+    assert [d["status"] for d in report.days] == [dv.COMPLETE] and len(list((tmp_path / "task/state").iterdir())) == 3
 
 
 

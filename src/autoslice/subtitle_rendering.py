@@ -10,6 +10,7 @@ from typing import Mapping, Sequence
 
 from src.autoslice.review_evidence import SourceCue
 from src.autoslice.speaker_label_display import speaker_display
+from src.autoslice.subtitle_display_limits import display_width
 from src.autoslice.term_lexicon import load_discovered_term_lexicon, normalize_text
 from src.autoslice.subtitle_validation import _blocks as _srt_blocks
 
@@ -201,6 +202,8 @@ ASS_MIN_SUBCUE_MS = 700
 # 24 full-width glyphs * 72 px = 1728px, inside the unchanged 1800px content
 # width (1920 - 2*60 margins), including outline. Do not let libass re-wrap
 # a planned word at arbitrary glyph boundaries. 28 remains the audit ceiling.
+# Measured in display width (subtitle_display_limits.display_width), whose
+# half-width weights are derived so that a line of width 24 stays inside it.
 ASS_SAFE_DISPLAY_CHARS = 24
 ASS_MAX_JOIN_GAP_MS = 120
 ASS_MAX_JOIN_DURATION_MS = 6000
@@ -272,7 +275,7 @@ def _small_boundary_shift(left: str, right: str, *, max_chars: int = ASS_SAFE_DI
             cut == seam
             or cut not in allowed
             or not 1 <= lexical <= 2
-            or max(len(new_left), len(new_right)) > max_chars
+            or max(display_width(new_left), display_width(new_right)) > max_chars
             or not new_left.strip(punctuation)
             or not new_right.strip(punctuation)
             or new_right[0] in closing
@@ -345,9 +348,9 @@ def _layout_cue_sequence_for_display(
 
 def _safe_long_segments(segment: str, max_chars: int) -> list[str]:
     result: list[str] = []
-    while len(segment) > max_chars:
+    while display_width(segment) > max_chars:
         allowed = _display_breaks(segment, max_chars)
-        valid = [i for i in range(1, max_chars + 1) if i in allowed]
+        valid = [i for i in range(1, len(segment)) if i in allowed and display_width(segment[:i]) <= max_chars]
         if not valid:
             raise ValueError("an indivisible subtitle word exceeds display width")
         cut = valid[-1]
@@ -381,7 +384,7 @@ def _pack_segments(segments: Sequence[str], max_chars: int) -> list[str]:
     chunks: list[str] = []
     current = ""
     for segment in segments:
-        if current and len(current) + len(segment) > max_chars:
+        if current and display_width(current) + display_width(segment) > max_chars:
             chunks.append(current.rstrip())
             current = segment.lstrip()
         else:
@@ -404,7 +407,7 @@ def _layout_cue_for_display(start_ms: int, end_ms: int, text: str, *,
     if len(physical_lines) > 1:
         if len(physical_lines) > ASS_MAX_VISUAL_LINES or any(not line for line in physical_lines):
             raise ValueError("subtitle physical line contract is invalid")
-        if any(len(line) > max_chars for line in physical_lines):
+        if any(display_width(line) > max_chars for line in physical_lines):
             raise ValueError("subtitle physical line exceeds the safe display width")
         return [(start_ms, end_ms, r"\N".join(physical_lines))]
 
@@ -434,18 +437,19 @@ def _layout_cue_for_display(start_ms: int, end_ms: int, text: str, *,
 def _wrap_ass_text(text: str, *, max_chars: int = ASS_MAX_CHARS_PER_LINE) -> str:
     line = " ".join(text.replace("\r", "\n").split())
     max_chars = min(max_chars, ASS_SAFE_DISPLAY_CHARS)
-    if len(line) <= max_chars:
+    if display_width(line) <= max_chars:
         return line
     allowed = _display_breaks(line, max_chars)
     valid = [
         i
         for i in range(1, len(line))
-        if i <= max_chars and len(line) - i <= max_chars and i in allowed
+        if display_width(line[:i]) <= max_chars and display_width(line[i:]) <= max_chars and i in allowed
     ]
     if not valid:
         raise ValueError("subtitle cannot fit two lines without splitting a protected word")
     natural = [i for i in valid if line[i - 1] in _TEXT_BREAK_STRONG + _TEXT_BREAK_WEAK]
-    cut = min(natural or valid, key=lambda i: abs(i - len(line) / 2))
+    half = display_width(line) / 2
+    cut = min(natural or valid, key=lambda i: abs(display_width(line[:i]) - half))
     return line[:cut].rstrip() + r"\N" + line[cut:].lstrip()
 
 

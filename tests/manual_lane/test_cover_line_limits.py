@@ -1,8 +1,4 @@
-"""The cover text length is held where the cover text is written (step 6, 70-cover), not found out at the renderer.
-
-The most characters a line may have come from lane_rules `cover` and are the skill renderer's own per-line cap (skill
-section 5, render_cover.py's _check_lines): the writer's prompt states them, a line over them is mended in the title half
-(only that line), and a text within them is never shortened for the layout."""
+"""The writer supplies semantic beats. The old short-text layouts retain their per-row display limits."""
 
 from __future__ import annotations
 
@@ -47,8 +43,15 @@ def test_a_text_within_the_caps_is_not_rewritten(tmp_path):
                                                          for c in cpa.calls)
 
 
-def test_the_title_prompt_states_the_caps_before_anything_is_written(tmp_path):
+def test_the_title_prompt_leaves_the_length_to_the_writer_prompt(tmp_path):
     ctx, cpa, _ = _ctx(tmp_path, [_answer(["情境", "七个字的笑点行"])], frames={"chosen": None, "checked": []})
     assert si.step6_title_cover(ctx).ok
-    assert f"封面的大字行" in cpa.title_prompts[0] and f"），最多 {PUNCH} 个字" in cpa.title_prompts[0]
-    assert f"第一行最多 {COVER['first_line_max_chars']} 个字" in cpa.title_prompts[0]
+    assert "封面的大字行" not in cpa.title_prompts[0] and f"第一行最多 {COVER['first_line_max_chars']} 个字" not in cpa.title_prompts[0]
+
+
+def test_long_beats_reach_layout_without_a_character_budget(tmp_path):
+    lines = ["我想把刚刚没说完的那句话说清楚" * 3, "然后我就忘了刚才想说什么了"]
+    ctx, cpa, _ = _ctx(tmp_path, [_answer(lines)], frames={"chosen": None, "checked": []})
+    result = si.pick_title(ctx)
+    assert result[1] == lines
+    assert len(cpa.title_prompts) == 1

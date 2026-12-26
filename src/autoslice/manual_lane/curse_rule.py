@@ -230,11 +230,15 @@ class ClipEvidence:
         from .srt_text import parse_srt
         from .step3_evidence import _whole_clip_sources
 
+        from .lane_rules import asr_roles
+
         self.dir = clip_dir
+        self.primary_name, self.secondary_name = asr_roles(clip_dir)
+        p1_path, p2_path = clip_dir / f"asr/{self.primary_name}.srt", clip_dir / f"asr/{self.secondary_name}.srt"
         # a clip with no recogniser files has no readings: nothing then objects, and nothing can support a softened form either
-        self.bcut = parse_srt((clip_dir / "asr/bcut.srt").read_text(encoding="utf-8")) if (clip_dir / "asr/bcut.srt").exists() else []
-        jianying = parse_srt((clip_dir / "asr/jianying.srt").read_text(encoding="utf-8")) if (clip_dir / "asr/jianying.srt").exists() else []
-        self.jy = attach_asr(self.bcut, segments_from_srt_cues(jianying), source="jianying")
+        self.bcut = parse_srt(p1_path.read_text(encoding="utf-8")) if p1_path.exists() else []
+        jianying = parse_srt(p2_path.read_text(encoding="utf-8")) if p2_path.exists() else []
+        self.jy = attach_asr(self.bcut, segments_from_srt_cues(jianying), source=self.secondary_name)
         self.lines: dict[str, list[Any]] = {}
         for name in ("mai", "moss"):
             path = clip_dir / f"witness/{name}.json"
@@ -279,10 +283,10 @@ class ClipEvidence:
         cue = self.bcut[index]
         prev = self.bcut[index - 1] if index else None
         nxt = self.bcut[index + 1] if index + 1 < len(self.bcut) else None
-        out = {"bcut": str(cue["text"])}
+        out = {self.primary_name: str(cue["text"])}
         jy_text = self.jy.text(cue_id)
         if jy_text:
-            out["jianying"] = overlap_join.trim_reading(jy_text, cue, prev, nxt, self.sources)[0]
+            out[self.secondary_name] = overlap_join.trim_reading(jy_text, cue, prev, nxt, self.sources)[0]
         out.update(_trimmed_readings(cue, self.lines, prev, nxt, self.sources))
         return {s: t for s, t in out.items() if t}
 
@@ -370,7 +374,7 @@ def _single_source(line: str, cue: subtitle_track.TrackCue, ev: ClipEvidence, ev
                 if confirms(txt):
                     sources[src] = txt
     heard = {s for s, t in sources.items() if confirms(t)}
-    if heard in ({"bcut"}, {"jianying"}):
+    if len(heard) == 1 and heard <= {"bcut", "jianying", "local_xasr"}:
         return Verdict("hold", word, f"合句边缘的「{word}」仅有 {next(iter(heard))} 识别，须复听确认")
     return None
 

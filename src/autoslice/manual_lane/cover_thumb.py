@@ -2,7 +2,7 @@
 
 The chosen picture is shrunk to `cover.thumb_width_px` on the media host and a CPA vision reading says whether the host's
 face is still recognisable and copies the big words without being told them (213850: every reader that was handed the words
-read them back); the punchline is legible when the copy holds every punchline character as itself and no character copied as another
+read them back); the whole picture, punchline group and each display row are checked against the copy
 (the media host's cover_readback.compare).  A reading that says no is asked twice more there
 and an axis fails only when most readings fail it (the tool's `settle`): one reading of a borderline picture must not
 send a usable free candidate away.  A tool or answer problem is `UNJUDGED` (recorded, never blocking).

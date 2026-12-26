@@ -182,7 +182,9 @@ def remote_python(args: str, *, python: str = REMOTE_PY) -> str:
     MANUAL_LANE_REMOTE_REPO (the tools name no host path); the interpreter runs without writing bytecode.  The tool
     works for the channel this process works for (PROFILE_ENV): without it a tool on the media host reads the default
     profile, and another channel's clip got the example channel's tags ."""
-    return f"{PROFILE_ENV} MANUAL_LANE_REMOTE_REPO={shlex.quote(REMOTE_REPO)} {shlex.quote(python)} -B {args}"
+    bcut_env_val = os.environ.get("MANUAL_LANE_BCUT_ENABLED")
+    bcut_env = f"MANUAL_LANE_BCUT_ENABLED={shlex.quote(bcut_env_val)} " if bcut_env_val is not None else ""
+    return f"{PROFILE_ENV} {bcut_env}MANUAL_LANE_REMOTE_REPO={shlex.quote(REMOTE_REPO)} {shlex.quote(python)} -B {args}"
 
 
 STOP_WAIT_MARGIN_S = 1.0    # a controller that stops a script waits the grace period plus this for the watchdog to finish
@@ -218,7 +220,8 @@ def root_watchdog_prefix() -> str:
 # inside the subshell, and no name of one is listed.
 ROOT_ENV_PASSTHROUGH = tuple(f"MANUAL_LANE_{name}" for name in (
     "AGY_FIRST", "AGY_BIN", "AGY_STATE_DIR", "AGY_BRAIN_DIR", "AGY_CONCURRENCY", "VISION_MODEL", "FALLBACK_MODEL", "SUBTITLE_HYBRID",
-    "TITLE_PURE_GEMINI", "RULES", "MODELS_FILE", "CHANNEL_WINDOW_DIR"))
+    "TITLE_PURE_GEMINI", "RULES", "MODELS_FILE", "CHANNEL_WINDOW_DIR",
+    "BCUT_ENABLED", "DISCOVER_ASR_CHAIN", "STEP3_PRIMARY_ASR", "STEP3_SECONDARY_ASR"))
 
 
 def _root_env_exports() -> str:

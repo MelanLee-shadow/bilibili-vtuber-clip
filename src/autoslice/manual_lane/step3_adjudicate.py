@@ -104,7 +104,7 @@ def _clip_hint_readings(ctx: Ctx) -> list[str]:
                 if key in value:
                     collect(value[key])
 
-    for name in ("asr/bcut.srt", "asr/jianying.srt"):
+    for name in ("asr/bcut.srt", "asr/jianying.srt", "asr/local_xasr.srt"):
         path = ctx.clip_dir / name
         if path.exists():
             texts.extend(str(c["text"]) for c in parse_srt(path.read_text(encoding="utf-8")))

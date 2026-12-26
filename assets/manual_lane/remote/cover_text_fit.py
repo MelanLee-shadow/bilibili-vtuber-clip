@@ -90,4 +90,5 @@ def apply_plan(spec, plan):
     template's and is not changed here."""
     if plan["first_px"] is not None and not spec["lines"][0].get("size"):
         spec["lines"][0]["size"] = plan["first_px"]
+        spec["lines"][0]["auto_size"] = True
     return spec

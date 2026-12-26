@@ -23,6 +23,7 @@ def test_uploader_fixed_public_description_has_no_internal_markers():
     tree = ast.parse((ROOT / "src/autoslice/upload_description.py").read_text())
     values = {}
     wanted = {
+        "ATTRIBUTION_HEAD",
         "PROJECT_ATTRIBUTION_LINE",
         "SUBMISSION_DESCRIPTION",
         "EXPECTED_SOURCE",

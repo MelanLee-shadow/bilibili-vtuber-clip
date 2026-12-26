@@ -187,7 +187,9 @@ def test_interrupted_adoption_reuses_all_requests_and_rebuilds_once(tmp_path, mo
 
 def test_failed_window_tool_preserves_failure_and_does_not_ask_cpa(tmp_path, monkeypatch):
     ctx, steps, cpa, _, _ = _runner(tmp_path, monkeypatch, _focused(affects=True))
-    monkeypatch.setattr(evidence, "_asr_window_pass", lambda *_args, **_kwargs: None)
+    def tool_failed(*_args, **_kwargs):
+        raise evidence.AsrWindowToolFailed("wide-held-1", 1, "")     # what _asr_window_pass raises after its second try
+    monkeypatch.setattr(evidence, "_asr_window_pass", tool_failed)
     report = run_clip(ctx, steps)
     assert report.stopped_at == 9 and report.reason == "ASR_WINDOW_TOOL_FAILED"
     assert cpa.calls == ["review"] and doubt_policy.is_hold(_row(ctx))

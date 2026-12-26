@@ -139,21 +139,20 @@ def _checked_boxes(boxes, src_w, src_h):
 
 
 def clean_rects(face, exclude_boxes, src_w=FRAME_W, src_h=FRAME_H):
-    """Maximal axis-aligned rectangles inside [0, 0, src_w, src_h] holding `face` and disjoint from `exclude_boxes`.
+    """Maximal axis-aligned rectangles inside [0, 0, src_w, src_h] disjoint from `exclude_boxes`.
+    If `face` is supplied, keep only rectangles holding it. None finds empty background for an official emote.
 
     Returns rectangles sorted largest-area first (then wider first), or [] when any exclusion box overlaps `face`.
     """
-    fx0, fy0, fx1, fy1 = (int(round(v)) for v in face)
-    if fx0 >= fx1 or fy0 >= fy1 or fx0 < 0 or fy0 < 0 or fx1 > src_w or fy1 > src_h:
-        return []
+    if face is not None:
+        fx0, fy0, fx1, fy1 = (int(round(v)) for v in face)
+        if fx0 >= fx1 or fy0 >= fy1 or fx0 < 0 or fy0 < 0 or fx1 > src_w or fy1 > src_h:
+            return []
     if not exclude_boxes:
         return [[0, 0, src_w, src_h]]
     excludes = _checked_boxes(list(exclude_boxes), src_w, src_h)
     if excludes is None:
         return []
-    for bx0, by0, bx1, by1 in excludes:
-        if bx0 < fx1 and bx1 > fx0 and by0 < fy1 and by1 > fy0:
-            return []
     rects = [[0, 0, src_w, src_h]]
     for bx0, by0, bx1, by1 in excludes:
         next_rects = []
@@ -161,13 +160,13 @@ def clean_rects(face, exclude_boxes, src_w=FRAME_W, src_h=FRAME_H):
             if not (bx0 < rx1 and bx1 > rx0 and by0 < ry1 and by1 > ry0):
                 next_rects.append([rx0, ry0, rx1, ry1])
                 continue
-            if bx1 <= fx0:
+            if face is None or bx1 <= fx0:
                 next_rects.append([max(rx0, bx1), ry0, rx1, ry1])
-            if bx0 >= fx1:
+            if face is None or bx0 >= fx1:
                 next_rects.append([rx0, ry0, min(rx1, bx0), ry1])
-            if by1 <= fy0:
+            if face is None or by1 <= fy0:
                 next_rects.append([rx0, max(ry0, by1), rx1, ry1])
-            if by0 >= fy1:
+            if face is None or by0 >= fy1:
                 next_rects.append([rx0, ry0, rx1, min(ry1, by0)])
         unique = []
         for cand in next_rects:

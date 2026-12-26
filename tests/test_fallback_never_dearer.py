@@ -34,7 +34,7 @@ ALLOWED_DEARER = {
                            'marked 待听 and the clip is suspended (provider_failure_class / manual_lane.suspend).'),
 }
 # every purpose the lane asks on Hydrogen as its primary model; each is a use that does not listen to audio
-NON_LISTENING_HYDROGEN_USES = {'cover-spoiler-read', 'title-blind-read', 'cover-text'}      # only under title_pipeline.pure_gemini (U764)
+NON_LISTENING_HYDROGEN_USES = {'cover-spoiler-read', 'title-blind-read', 'cover-blind-read', 'cover-text'}      # only under title_pipeline.pure_gemini (U764)
 
 
 def _wire(name: str) -> str:

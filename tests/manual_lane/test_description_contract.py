@@ -25,7 +25,7 @@ def test_description_is_the_uploader_rendering_with_reviewed_partner_lines():
     text = sp.description_text(REVIEWED_TITLE)
     assert text == description_for_title(REVIEWED_TITLE)
     # a new archive is posted without a declared type, so no repost source leads its description
-    assert text.startswith("本切片由 bilibili-vtuber-clip 项目提供：")
+    assert text.splitlines()[0] == "本切片由 bilibili-vtuber-clip 项目提供，介绍视频：BV1gomoz7EcC（av117800450398239）"   # no outside link
     assert description_for_title(REVIEWED_TITLE, source="https://live.bilibili.com/") == "https://live.bilibili.com/\n" + text
     assert description_for_title(REVIEWED_TITLE, submission=True, source="https://live.bilibili.com/") == text
     assert text.endswith("相关主播：礼墨Sumi https://space.bilibili.com/435243735\n"

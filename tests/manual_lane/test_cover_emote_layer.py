@@ -278,3 +278,78 @@ def test_a_code_only_change_is_not_served_from_the_cache(tmp_path):
     first, _ = tool.read(hd, small, str(tmp_path), RULES)
     second, _ = edited.read(hd, small, str(tmp_path), RULES)
     assert first != second
+
+
+def test_a_flat_backdrop_patch_walled_in_by_the_outline_and_the_frame_is_removed_but_the_figures_own_ink_stays(tmp_path):
+    # emote 01 : a black strip under the lettering, shut in by the lettering's outline, a white sheet and the
+    # frame, covered by the original's mask (the original drew the sheet there), stayed opaque behind the lettering and
+    # made the left side fade; the figure's own pure-black ink (an ear's outline against the frame) must not go with it
+    tool = _tool()
+
+    def paint(draw):
+        draw.rectangle([0, 290, 96, 299], fill=(255, 255, 255))                      # the outline above the strip
+        draw.rectangle([85, 300, 96, 399], fill=(255, 255, 255))                     # the sheet beside it
+        draw.rectangle([2, 150, 70, 285], fill=(255, 255, 255))                      # the lettering's outline
+        draw.rectangle([20, 170, 50, 260], fill=(0, 0, 0))                           # the lettering
+        draw.rectangle([300, 140, 391, 230], fill=(24, 20, 32))                      # an ear with a pure-black outline
+        draw.rectangle([300, 140, 399, 150], fill=(0, 0, 0))                         # that runs into the right frame
+    hd, small = _pair(tmp_path, figure=[110, 108, 399, 399], mask=[110, 108, 399, 399], paint=paint)
+    original = Image.open(small)
+    for box in ([0, 290, 96, 399], [2, 150, 70, 285]):                              # the original covers the strip and the lettering
+        ImageDraw.Draw(original).rectangle([v // 4 for v in box], fill=(150, 160, 200, 255))
+    original.save(small)
+    path, _, facts = tool.layer_for(hd, small, str(tmp_path), RULES)
+    alpha = _alpha(path)
+    assert alpha.getpixel((40, 350)) == 0 and alpha.getpixel((10, 395)) == 0          # the strip, to the frame and its corner
+    assert alpha.getpixel((90, 350)) == 255 and alpha.getpixel((40, 294)) == 255      # the sheet and the outline against it stay
+    assert alpha.getpixel((35, 200)) == 255 and alpha.getpixel((10, 200)) == 255      # the lettering and its outline stay
+    assert alpha.getpixel((350, 145)) == 255 and alpha.getpixel((350, 200)) == 255    # the ear's ink and fill stay
+    assert "L" not in facts["cut_sides"]                                              # nothing is cut on the left: no fade there
+
+
+def test_a_gradient_backdrop_gives_no_flat_colour_to_take_patches_by(tmp_path):
+    tool = _tool()
+    spread = Image.new("RGB", (SIZE, SIZE))
+    px = spread.load()
+    for y in range(SIZE):
+        for x in range(SIZE):
+            px[x, y] = (0, 0, (x + y) * 40 // SIZE)                                   # a smooth ramp: no colour has half of the backdrop
+    removed = Image.new("L", (SIZE, SIZE), 0)
+    ImageDraw.Draw(removed).rectangle([0, 0, SIZE - 1, 150], fill=255)
+    assert tool._islands(spread, removed, Image.new("RGBA", (SIZE // 4, SIZE // 4), (255, 255, 255, 255)), RULES).getbbox() is None
+
+
+def _skirt_picture(tmp_path, original_skirt):
+    """A pure-black skirt that runs into the bottom frame, ringed by pale skin above and white outline at its sides: the same
+    shape as a backdrop patch walled in by light.  `original_skirt` is the colour the small original has there."""
+    def paint(draw):
+        draw.rectangle([150, 300, 330, 330], fill=(245, 228, 215))                   # pale skin
+        draw.rectangle([150, 331, 330, 399], fill=(0, 0, 0))                         # the skirt, down to the frame
+        draw.rectangle([140, 300, 149, 399], fill=(255, 255, 255))                   # outline left of it
+        draw.rectangle([331, 300, 340, 399], fill=(255, 255, 255))                   # outline right of it
+    hd, small = _pair(tmp_path, figure=[110, 108, 399, 399], mask=[110, 108, 399, 399], paint=paint)
+    original = Image.open(small)
+    ImageDraw.Draw(original).rectangle([150 // 4, 331 // 4, 330 // 4, 399 // 4], fill=original_skirt)
+    original.save(small)
+    return hd, small
+
+
+def test_the_figures_own_pure_black_part_that_the_original_draws_black_too_is_not_taken_for_backdrop(tmp_path):
+    # review a black skirt touching the frame, ringed by skin and white outline, passes the colour, frame and
+    # light-ring tests; only the original (black there too) says it is the figure
+    tool = _tool()
+    hd, small = _skirt_picture(tmp_path, (0, 0, 0, 255))
+    path, _, _ = tool.layer_for(hd, small, str(tmp_path), RULES)
+    alpha = _alpha(path)
+    assert alpha.getpixel((240, 370)) == 255 and alpha.getpixel((240, 396)) == 255     # the skirt, down to the frame
+    assert alpha.getpixel((240, 315)) == 255                                            # the skin above it
+
+
+def test_the_same_black_patch_where_the_original_drew_something_else_is_backdrop(tmp_path):
+    # the redraw painted the backdrop's colour where the original has picture (a white sheet): not the figure's colour
+    tool = _tool()
+    hd, small = _skirt_picture(tmp_path, (255, 255, 255, 255))
+    path, _, _ = tool.layer_for(hd, small, str(tmp_path), RULES)
+    alpha = _alpha(path)
+    assert alpha.getpixel((240, 370)) == 0 and alpha.getpixel((240, 396)) == 0
+    assert alpha.getpixel((240, 315)) == 255

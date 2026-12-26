@@ -145,6 +145,45 @@ def record_actual_layout(selection, row):
         selection.update(actual_layout=actual, family=layouts.layout_family(actual))
 
 
+def stack_corner(run, item, row):
+    """A solo subject that leaves too little room for the words can still sit below the live face."""
+    if item[0] != "emote" or not run.job.get("stack") or not run.job.get("solo_host"):
+        return None
+    route, spec, _, main, ref, guest = item
+    area = spec.get("emote_subject")
+    if (guest or run.guest_boxes or run.job.get("peers") or run.job.get("needed_on_cover")
+            or len(spec.get("stickers", [])) != 1 or (not area and (not ref or ref["kind"] != "picture"))):
+        return None
+    stack = row.get("render", {}).get("style_selection", {}).get("stack", {})
+    if stack.get("status") != "AWAITING_OWNER" and not str(row.get("failure")).startswith("RENDER_REFUSED: STACK_NO_ROOM"):
+        return None
+    face, _ = run.head()
+    if not face:
+        return None
+    from PIL import Image
+    from cover_face_crop import frame_face
+    with Image.open(run.frame) as image:
+        crop = [0, 0, image.width]
+    live = frame_face(face, crop)
+    if live[3] - live[1] < run.floor_px or live[3] >= layouts.FRAME_H:
+        return None
+    # Keep a cut edge on its original side. Reserve the full width under the chin
+    # so even a later horizontal pan of the frame cannot bring a face onto the sticker.
+    layer, = spec["stickers"]
+    right = layer["x"] > 0
+    if area and area[0] > 0 and area[2] < layouts.FRAME_W:
+        right = live[0] + live[2] >= layouts.FRAME_W
+    a, b, c, d = layer["crop"]
+    x, y, w, h = layouts.corner_emote(c-a, d-b, "left" if right else "right",
+                                     [[0, 0, layouts.FRAME_W, live[3]]], side=right)
+    sticker = dict(layer, x=x, y=y, h=h)
+    corner = {"id": route, "frame": run.frame, "crop": crop, "stickers": [sticker],
+              "layout": "left" if right else "right", "free_text_zones": True, "blur": [], "blur_src": [],
+              "face": live, "keep": [], "fixed_corner": True, "emote_box": [x, y, x+w, y+h]}
+    host = {"kind": "picture", "src": run.frame, "face": face}
+    return route, corner, f"官方表情包 {main} 点缀直播主播，保留整段封面字", main, host, None
+
+
 def compose(run, route, make, *, reframe_small_face=True):
     """Make `route`'s candidate in the first template that fits; append its judged row to run.rows, or record why
     none could be made (a renderer refusal in every template keeps status RENDER_FAILED: the caller shortens the words)."""
@@ -166,6 +205,12 @@ def compose(run, route, make, *, reframe_small_face=True):
                 if len(run.specs) > n_specs:
                     item = run.specs.pop()
                     row = run.draw(*item)
+                    if route == "emote" and (corner := stack_corner(run, item, row)):
+                        retry = run.draw(*corner)
+                        if retry.get("status") == "RENDERED":
+                            item, row = corner, retry
+                            run.plans[route] = row["crop_plan"] = {"mode": "corner", "crop": item[1]["crop"],
+                                                                   "emote_box": item[1]["emote_box"]}
                     last_row[0] = row
                     if row.get("status") != "RENDERED":
                         draw_failed[0] = True
@@ -195,11 +240,14 @@ def compose(run, route, make, *, reframe_small_face=True):
         template = next((item for item in run.table["templates"] if item["template_id"] == target), None)
         if template is None:
             raise ValueError(f"COVER_LAYOUT_TARGET_UNKNOWN:{target}")
-        why = layouts.not_applicable(template, known)
+        stack = run.job.get("stack")
+        why = layouts.not_applicable(template, {**known, "before_cover_text": True} if stack else known)
         if why:
             text_related = why.startswith(("字数：", "封面字没有拆成竖列"))
-            cap = cover_capacity.describe(cover_capacity.capacity(run.renderer, run.table, template, run.rules))
+            cap_obj = cover_capacity.capacity(run.renderer, run.table, template, run.rules)
+            cap = cover_capacity.describe(cap_obj)
             run.fail(route, f"{'LAYOUT_TEXT_REFUSED' if text_related else 'LAYOUT_INAPPLICABLE'}: {target}: {why}；{cap}")
+            run.failed[-1]["capacity"] = cap_obj
             if text_related:
                 run.failed[-1]["status"] = "RENDER_FAILED"
             run.layouts[route] = {"failure": run.failed[-1]["failure"], "tried": [target]}
@@ -211,6 +259,8 @@ def compose(run, route, make, *, reframe_small_face=True):
         if (known.get("people") == "solo" and template.get("text") in ("left", "right")
                 and row_texts and max(map(len, row_texts)) <= short_cap):
             floor = max(floor, 176)
+        if stack:
+            floor = run.renderer.MIN_PUNCH
         refusals, crop_attempts, result = [], [], None
         best_small = None
         initial = template
@@ -221,11 +271,12 @@ def compose(run, route, make, *, reframe_small_face=True):
                 yield from recrops(route, initial, run.rules, enlarge=True)
 
         for framed in variants():
+            last_row[0] = {}
             try:
                 made = attempt(framed)
-                if int(made["punch"]) < run.renderer.MIN_PUNCH:
+                if not stack and int(made["punch"]) < run.renderer.MIN_PUNCH:
                     raise layouts.TemplateRefused(f"RENDER_REFUSED: {made['punch']}px < {run.renderer.MIN_PUNCH}px")
-                if int(made["punch"]) < floor and not run.job.get("layout_accept_soft"):
+                if not stack and int(made["punch"]) < floor and not run.job.get("layout_accept_soft"):
                     raise layouts.TemplateRefused(f"punch_below_floor: {made['punch']}px < {floor}px")
                 face = host_face_height(made["row"]) if reframe_small_face else None
                 if face is not None and face < (face_floor := round(run.rules["face_floor_frac"] * layouts.FRAME_H)):
@@ -245,8 +296,8 @@ def compose(run, route, make, *, reframe_small_face=True):
                 break
             except layouts.TemplateRefused as exc:
                 spec = last_row[0].get("spec")
-                capacity = cover_capacity.capacity(run.renderer, run.table, framed, run.rules, spec,
-                                                     run.job.get("recent_style_ids") or ())
+                capacity = last_row[0].get("capacity") or cover_capacity.capacity(
+                    run.renderer, run.table, framed, run.rules, spec, run.job.get("recent_style_ids") or ())
                 refusals.append((exc, capacity, framed))
                 crop_attempts.append({"framing": dict(framed["framing"]), "result": str(exc)})
                 if "COVER_LAYOUT_MISMATCH" in str(exc) and best_small is None:
@@ -268,7 +319,8 @@ def compose(run, route, make, *, reframe_small_face=True):
                 crop_attempts[0]["result"] += "，没有适用的重裁窗口"
         if result is None:
             run.column.template = None
-            exc, capacity, framed = max(refusals, key=lambda item: (item[1] or {}).get("zone_limits", {}).get("punch_chars", -1))
+            exc, capacity, framed = max(refusals, key=lambda item: (
+                bool((item[1] or {}).get("stack_refusal")), (item[1] or {}).get("zone_limits", {}).get("punch_chars", -1)))
             if capacity is None:
                 capacity = cover_capacity.capacity(run.renderer, run.table, framed, run.rules)
             text_related = "COVER_LAYOUT_MISMATCH" not in str(exc) and any(code in str(exc) for code in ("RENDER_REFUSED", "punch_below_floor", "PIXEL_AUDIT_TEXT_ON_FACE"))
@@ -305,6 +357,8 @@ def compose(run, route, make, *, reframe_small_face=True):
         row = result["row"]
         if reframe_small_face:
             record_actual_layout(selection, row)
+        if stack:
+            selection.update(row["render"]["style_selection"]["cover_layout"])
         run.layouts[route] = selection
         crop_note = (f"；实际版式 {selection['family']}" if selection.get("family") else "") + ("；重裁参数：" + "；".join(f"{item['framing']}：{item['result']}" for item in selection["recrop_attempts"])
                      if "recrop_attempts" in selection else "")

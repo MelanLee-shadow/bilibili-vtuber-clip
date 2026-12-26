@@ -151,6 +151,7 @@ def _subs_ctx(tmp_path, cpa, records=()):
     text = srt(3, step=2.0).encode()
     remote.files[f"{RD}/asr/bcut.srt"] = text
     remote.files[f"{RD}/asr/jianying.srt"] = text
+    remote.files[f"{RD}/asr/local_xasr.srt"] = text
     return make_ctx(tmp_path, remote=remote, cpa=cpa, bcut_text=srt(3, step=2.0))
 
 

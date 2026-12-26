@@ -1,6 +1,54 @@
 {
   "schema": "manual-lane.rules.v1",
   "_doc": "Where, whether and with which numbers the subtitle and speaker rules of TASK-28 run (read by src/autoslice/manual_lane/lane_rules.py; MANUAL_LANE_RULES=<path> reads another file).  The values come from epochs/e05/COACH-ADVICE.md (TASK-12, chosen round e05), except listening.ladder / whole_witness (the TASK-11 production defaults, unchanged) and detection.latin_* (TASK-29 ruling 6); `source` names where each comes from.  No value was fitted on a validation or test clip.",
+  "asr": {
+    "_doc": "Whole-recording (discover/compilation) and whole-clip (step 3) rough ASR routing. bcut_enabled=false disables Bilibili BCUT in production while keeping all BCUT client code intact for one-switch restoration. Step 3 always requires two distinct drafts: primary provides the gap-free cue skeleton (must never be a silence-dropping secondary recogniser) and primary word timestamps; secondary provides an orthogonal voting transcript.",
+    "source": "docs/pipeline/40-subtitle-text.md",
+    "bcut_enabled": false,
+    "discover_chain": [
+      "jianying",
+      "local_xasr"
+    ],
+    "discover_chain_with_bcut": [
+      "bcut",
+      "jianying",
+      "local_xasr"
+    ],
+    "step3_primary": "jianying",
+    "step3_secondary": "local_xasr",
+    "step3_primary_with_bcut": "bcut",
+    "step3_secondary_with_bcut": "jianying",
+    "silence_dropping_only_providers": [
+      "volc2"
+    ],
+    "word_time_preference": [
+      "jianying",
+      "bcut",
+      "local_xasr"
+    ],
+    "local_xasr": {
+      "model_dir": "",
+      "encoder": "encoder-epoch-99-avg-1.int8.onnx",
+      "decoder": "decoder-epoch-99-avg-1.onnx",
+      "joiner": "joiner-epoch-99-avg-1.int8.onnx",
+      "tokens": "tokens.txt",
+      "bpe_vocab": "x_asr_bpe.vocab",
+      "modeling_unit": "bpe",
+      "decoding_method": "modified_beam_search",
+      "num_threads": 3,
+      "hotwords_score": 1.5,
+      "chunk_min_s": 15.0,
+      "chunk_max_s": 25.0,
+      "chunk_hard_max_s": 28.0,
+      "valley_window_ms": 200,
+      "valley_stride_ms": 50,
+      "overlap_s": 1.4,
+      "silence_dbfs": -55.0,
+      "lag_ms": 380,
+      "max_token_char_ms": 140,
+      "min_token_cap_ms": 160
+    }
+  },
   "detection": {
     "_doc": "Which cues are doubts (variant C step 1).  content_key: BCUT and jianying are compared on their content characters only: punctuation, filler words, the spelling of numbers, 他/她/它 and the small words are not a difference; two readings that differ only in how often a word is repeated are not a doubt (the repeat rule decides them: repeats).  one_side_empty: BCUT has words and jianying has none for the cue.  near_name: the cue carries a near-homophone of a name in the proper-noun table.  latin_unknown: the cue carries a Latin-letter word of at least latin_min_letters letters that is neither a name of the table nor in latin_common_words (latin_source).",
     "source": "COACH-ADVICE e05 §0 第2步, §1.1 第1/3/5/6条, §11",
@@ -155,14 +203,15 @@
     "shared_path_min_clips": 2
   },
   "cpa": {
-    "_doc": "CPA 文本与看图调用的模型和换模型兜底（唯一真值由 provider_failure_class.configured_fallback_model 读取本节，供 step_io._ask_cpa、cpa_model_ladder.py / llm_via_cpa.sh、pick_frame.py、cover_vision.py 共用）。model 是所有未单独指定模型的文本调用默认模型，vision_model 是看图调用默认模型，默认均为 gpt-6.2-sol。主模型先走完自己的各条通道（Antigravity → CPA；CPA 内部免费 → 中转 → 付费由 CPA 管）；兜底模型按主模型查 fallback_models（写空串＝没有兜底），表里没有的用 fallback_model。现行全线统一使用 gpt-6.2-sol，fallback_model 设为空串 \"\"——Sol 在自身通道全部耗尽或受阻时绝不自动切往 gemini-4-neon，遇到额度/余额/繁忙直接按 suspend.py 挂起切片、待恢复后续跑；fallback_models 仅服务显式开启 pure_gemini 或 hybrid 实验开关时的 Gemini 主模型（Neon→Hydrogen；Hydrogen 的非听音用途→Sol，现金价更低；听音永不换模型，只标待听挂起，守卫 tests/test_fallback_never_dearer.py 核对）。思考档按 fallback_efforts 一对一对应（low→low、medium→medium、high→high）；fallback_min_output_tokens 为 Gemini 回退模型保底输出上限（32768，防 reasoning_tokens 挤占输出被截断）。每次新调用都先试主模型，缓存键带实际作答模型，不互相冒充。judge_purposes 列出判官类用途（title-judge、review）：若在实验开关下触发了回退模型，在 PROCESS、cpa[]、title/accepted.json、REVIEW.md 与 FMR reviewer_id 里留痕，并由 manual_lane.py status 单列待抽查。",
+    "_doc": "CPA 文本与看图调用的模型和换模型兜底（唯一真值由 provider_failure_class.configured_fallback_model 读取本节，供 step_io._ask_cpa、cpa_model_ladder.py / llm_via_cpa.sh、pick_frame.py、cover_vision.py 共用）。model 是所有未单独指定模型的文本调用默认模型，vision_model 是看图调用默认模型，默认均为 gpt-6.2-sol。主模型先走完自己的各条通道（Antigravity → CPA；CPA 内部免费 → 中转 → 付费由 CPA 管）；兜底模型按主模型查 fallback_models（写空串＝没有兜底），表里没有的用 fallback_model。现行全线统一使用 gpt-6.2-sol，fallback_model 设为空串 \"\"——Sol 在自身通道全部耗尽或受阻时绝不自动切往 gemini-4-neon，遇到额度/余额/繁忙直接按 suspend.py 挂起切片、待恢复后续跑；fallback_models 仅服务显式开启 pure_gemini 或 hybrid 实验开关时的 Gemini 主模型（Neon→Hydrogen；Hydrogen 的非听音用途→Sol，现金价更低；听音永不换模型，只标待听挂起，守卫 tests/test_fallback_never_dearer.py 核对）；写稿、读片和封面字单读（title、title-merge、cover-blind-read）使用 gpt-6.3-astra，它的文本调用答不成时换现金价更低的 gpt-6.2-sol（听音的 38m 仍不换模型）。思考档按 fallback_efforts 一对一对应（low→low、medium→medium、high→high）；fallback_min_output_tokens 为 Gemini 回退模型保底输出上限（32768，防 reasoning_tokens 挤占输出被截断）。每次新调用都先试主模型，缓存键带实际作答模型，不互相冒充。judge_purposes 列出判官类用途（title-judge、review）：若在实验开关下触发了回退模型，在 PROCESS、cpa[]、title/accepted.json、REVIEW.md 与 FMR reviewer_id 里留痕，并由 manual_lane.py status 单列待抽查。",
     "source": "docs/pipeline/41-semantic-repair.md（CPA 模型、推理档位与换模型兜底）",
     "model": "gpt-6.2-sol",
     "vision_model": "gpt-6.2-sol",
     "fallback_model": "",
     "fallback_models": {
       "gemini-4-neon": "gemini-4-hydrogen",
-      "gemini-4-hydrogen": "gpt-6.2-sol"
+      "gemini-4-hydrogen": "gpt-6.2-sol",
+      "gpt-6.3-astra": "gpt-6.2-sol"
     },
     "fallback_efforts": {
       "low": "low",
@@ -212,20 +261,21 @@
         "source": "公开规则"
       },
       "title": {
+        "model": "gpt-6.3-astra",
         "effort": "medium",
-        "reason": "标题生成：按技能与权威资料写候选标题与封面字。属于「其余……生成」，保持 medium。",
-        "source": "U168（生成 -> medium 保持不变）"
-      },
-      "title-polish": {
-        "effort": "high",
-        "max_output_tokens": 32768,
-        "reason": "Step 6B 标题语感除湿润色：保留各自母型骨架，剃口水连接词、斩油腻尾巴、补防懵锚点并修顺单一口气，属于审改润色把关，归 high。",
-        "source": "公开规则"
+        "reason": "按写稿规则一次生成多对标题和封面字。",
+        "source": "docs/pipeline/60-title.md"
       },
       "cover-spoiler-read": {
         "effort": "medium",
         "reason": "第 6 步封面字剧透判读：对照全片字幕看封面字有没有说穿结尾才揭晓的反转或答案，说穿就打回封面字改写；属于轻量审读，归 medium。",
         "source": "公开规则"
+      },
+      "cover-blind-read": {
+        "model": "gpt-6.3-astra",
+        "effort": "medium",
+        "reason": "封面字单读：只看封面上的字和频道知识图提供的小词典，回答看出了什么事、哪几个字有趣。",
+        "source": "docs/pipeline/60-title.md"
       },
       "title-blind-read": {
         "effort": "medium",
@@ -237,15 +287,11 @@
         "reason": "读房间标题：只在检索没点名作品时，每场直播问一次标题里有没有游戏或作品名，答案必须逐字是标题里的一段；属于轻量读取，走 cpa.model（Sol）、low 档，费用记在自己的用途下。",
         "source": "U168（查证/确认 -> low）；行政 2026-12-07 裁定（game-name-tags TASK-3）；模型 2026-12-12 起走 cpa.model（U764）"
       },
-      "title-read": {
-        "effort": "medium",
-        "reason": "标题前的读片：读整片字幕归纳这段的主线、笑点、指代和岔话题，同一提示词独立读两遍。属于生成（归纳），归 medium。",
-        "source": "U168（生成 -> medium）"
-      },
       "title-merge": {
+        "model": "gpt-6.3-astra",
         "effort": "high",
-        "reason": "标题前的读片合并：对照字幕核对两份阅读、以选片理由为锚裁定分歧，定出主线和笑点。属于复核（想一想别人读得对不对），归 high。",
-        "source": "U168（复核 -> high）"
+        "reason": "读完整片字幕，结合选片理由确定主线、落点和指代，使用 title_understand.md 和 title_read_layer.md。",
+        "source": "docs/pipeline/60-title.md"
       },
       "persona-observe": {
         "effort": "medium",
@@ -267,11 +313,6 @@
         "reason": "标题判官：按技能的验收条款独立判一条候选标题能不能用（事实/引语/写法/合规），也就是「想一想自己有没有做错」里最典型的一道判官；它判错就会放行一条不能发的标题。两轮都走同一档位。",
         "source": "U168（判官 -> high）"
       },
-      "title-pick": {
-        "effort": "high",
-        "reason": "按口味给候选标题排序：拿频道主逐条评过的候选与原话，预测他对本片每条候选的取舍并排名，也就是替他把关的判官。排错会让他不认可的那条被采用，所以归 high。",
-        "source": "U168（判官 -> high）"
-      },
       "cover-brief": {
         "effort": "medium",
         "reason": "封面画面说明生成：从最终字幕写表情、动作、要引的原话、要不要场景。属于生成，保持 medium。",
@@ -289,8 +330,14 @@
       },
       "cover-text-fix": {
         "effort": "medium",
-        "reason": "封面字修改：标题已过两位判官，封面字被事实判官或机械检查否决时只改指出的一处；写手的封面字落在别的落点或没有封面字时按标题这一下照第五节另写；都对着字幕、标题不变。属于生成，按 medium。",
+        "reason": "封面字排版回写：按实际构图容量、标题和字幕改排封面字，标题不变。属于生成，按 medium。",
         "source": "U168（生成 -> medium）"
+      },
+      "cover-fold": {
+        "model": "gpt-6.3-astra",
+        "effort": "medium",
+        "reason": "把已定的封面字按自然停顿直接折成显示短行，逐字逐标点校验，放不下时带实测宽度重折。",
+        "source": "docs/pipeline/70-cover-layout.md"
       },
       "cover-blocks": {
         "effort": "medium",
@@ -361,23 +408,27 @@
         "effort": "medium",
         "reason": "discover 的往前接前因：对判成圈内观众看不懂的候选，读它片前最多三分钟的字幕（可跨到上一段录像末尾），回答这件事从哪一句开始、接上后看不看得懂。是从材料里找起点、生成一份选择，不是审别人的结论，也不是单纯确认，按「其余生成/裁定」保持 medium，与 discover-recall 自己的悬空回接同档。",
         "source": "U168（生成/其余裁定 -> medium）；11-24 23:00 那段偶像恋爱的表态前因在 22:30 那段录像末尾，完整召回三遍都判看不懂被刷掉（selection-layers 复核）；提示词 assets/manual_lane/prompts/discover_lead_in.md"
+      },
+      "discover-title-pitch": {
+        "model": "gpt-6.3-astra",
+        "effort": "medium",
+        "max_output_tokens": 16384,
+        "reason": "discover 选片预起题封与反推剪辑窗口（先起标题再做切片）：读同场初版转写为候选试拟标题＋封面字、定级并收紧起止句；属于生成与选材判断，与 title 同用 gpt-6.3-astra、medium 档。",
+        "source": "U168（生成/其余裁定 -> medium）；U442/U445（选片与标题联动由流水线自决）；提示词 assets/manual_lane/prompts/discover_title_pitch.md"
+      },
+      "discover-title-blind": {
+        "effort": "high",
+        "max_output_tokens": 8192,
+        "reason": "discover 选片零字幕首页盲选竞标：不传原片字幕，从信息流观众视角独立复核预拟题封卡片是否有点击钩子并筛出平淡白开水；属于审他人结论的把关复核，归 high。",
+        "source": "U168（判官/复核 -> high）；U442/U445（选片与标题联动由流水线自决）；提示词 assets/manual_lane/prompts/discover_title_blind.md"
       }
     }
   },
   "title_pipeline": {
-    "_doc": "Step 6 题封文本与看图的模型：pure_gemini 为 false（2026-12-12 起默认）时，标题与封面文字各用途走 cpa.model（gpt-6.2-sol）、看图走 cpa.vision_model，盲读（title-blind-read）、封面字剧透读（cover-spoiler-read）与读房间标题（session-work）也走 cpa.model，effort.purposes 里任何用途都不指定 Gemini 模型（除 subtitle-agent 与 entity-settle 显式写 gpt-6.2-sol 外，其余均继承 cpa.model）（the channel's request (EST，U764)）；下面的 gemini_models 与 cover_vision_* 只在开关为 true 时生效。以下是开关打开时的旧说明（2026-12-01 全 Gemini 题封规格）：pure_gemini 为 true（或 MANUAL_LANE_TITLE_PURE_GEMINI=1）时，不仅标题全链路（title-read / title-merge / title-context / title / title-polish / title-blind-read / title-pick / title-judge）走 Neon + Hydrogen，封面文本（cover-brief / cover-emote / cover-text / cover-text-fix）与封面视觉看图（cover_vision_model=gemini-4-neon，fallback=gemini-4-hydrogen）同样纯走 Gemini 系列，彻底消除第 6 步对 gpt-6.2-sol 或 Claude 的主路依赖（生图仍按需低频走 gpt-image-2.6-sunburst/2.5）。chain 决定标题链：lean（2026-12-06 起；读片一遍并前置知识图、同场他人标题和看点分档，写手一次答完候选、润色和替频道主挑定，盲读，只留事实判官，不做圈内语境查询）或 full（读两遍加合并、圈内语境、润色与挑选各一次调用、事实与写法两位判官）；缺省按 full。",
+    "_doc": "题封模型由 effort.purposes 指定，未指定时读 cpa.model 和 cpa.vision_model。仅显式启用 pure_gemini 时改用下面的 gemini_models 与 cover_vision_*。写稿和筛选见 docs/pipeline/60-title.md。",
     "source": "2026-12-01 全 Gemini 题封与治理松绑规格（一.3 纯 Gemini 三段式生成与选拔链：Neon 主写/润色/挑题 + Hydrogen 零上下文路人盲读）；2026-12-12 频道的要求（把 pure_gemini 关回）（生产 12-12 的 title-read 先问 Neon 得空值、HTTP 403、额度拒绝，才落 Hydrogen）",
-    "chain": "lean",
-    "polish_enabled": true,
-    "polish_min_candidates": 2,
-    "blind_read_enabled": true,
     "pure_gemini": false,
     "gemini_models": {
-      "title-read": {
-        "model": "gemini-4-neon",
-        "effort": "low",
-        "max_output_tokens": 16384
-      },
       "title-merge": {
         "model": "gemini-4-neon",
         "effort": "medium",
@@ -393,23 +444,17 @@
         "effort": "medium",
         "max_output_tokens": 32768
       },
-      "title-polish": {
-        "model": "gemini-4-neon",
-        "effort": "low",
-        "max_output_tokens": 16384
-      },
       "cover-spoiler-read": {
         "model": "gemini-4-hydrogen",
         "effort": "medium"
       },
-      "title-blind-read": {
+      "cover-blind-read": {
         "model": "gemini-4-hydrogen",
         "effort": "low"
       },
-      "title-pick": {
-        "model": "gemini-4-neon",
-        "effort": "medium",
-        "max_output_tokens": 16384
+      "title-blind-read": {
+        "model": "gemini-4-hydrogen",
+        "effort": "low"
       },
       "title-judge": {
         "model": "gemini-4-neon",
@@ -751,9 +796,7 @@
     "min_confidence": 0.8,
     "min_confidence_source": "原 runner 的 MIN_TALK_CONFIDENCE（runner 已删，数值以本文件为准）：低于它的杂谈候选终态落选，不是积压候补",
     "per_segment_soft_cap": 2,
-    "per_segment_soft_cap_source": "原 runner 的 TALK_PER_SEGMENT_CAP（runner 已删，数值以本文件为准）：全局排名上的同段软上限，席位有空时再回填（candidate_selection._admit_scope 的两遍）",
-    "base_talk_seats": 5,
-    "base_talk_seats_source": "原 runner 的 MAX_TALK_PICKS（runner 已删，数值以本文件为准） 与 talk_quota_policy_authority.v1.json default_policy：每天最多 5 席，是上限不是要排满的数；每一席都要过频道看点资产的 min_content（core_draws.json），按日期特批的第 6 席起还要过 extra_slot_min_score"
+    "per_segment_soft_cap_source": "原 runner 的 TALK_PER_SEGMENT_CAP（runner 已删，数值以本文件为准）：全局排名上的同段软上限，席位有空时再回填（candidate_selection._admit_scope 的两遍）"
   },
   "replay_rescue": {
     "_doc": "录像缺口的自动补救（src/autoslice/manual_lane/replay_rescue*.py；规则正文见 docs/pipeline/10-source-recording.md）：先用别处的录像拼，拼不出再用官方回放。这里只放数；路径、下载命令和 cookie 位置是主机私事，在频道档案的 manual_lane.json `replay_rescue`。",
@@ -877,7 +920,7 @@
     "punch_start_px": 250,
     "first_line_source": "渲染器 SIZE=[170, 250]（第一行、笑点行的起始字号）与 max(80, …)（第一行下限）",
     "punch_line_max_chars": 9,
-    "punch_line_max_chars_source": "渲染器 _check_lines 的通用上限为 9；先定构图，写手和改写提示词还读所定样板的每行限制、竖列容量和实测文字区。渲染拒绝才局部改短，额度按 redo_retries 共享。",
+    "punch_line_max_chars_source": "渲染器 _check_lines 的通用上限为 9；先定构图，写手按语义给字；排版按样板限制、竖列容量和实测文字区折行，额度按 redo_retries 共享。",
     "first_line_max_chars": 9,
     "first_line_max_chars_source": "同 punch_line_max_chars；通用上限为 9，具体模板和实测字区可能要求更短。",
     "thumb_width_px": 180,
@@ -958,7 +1001,14 @@
     "emote_cut_side_min_frac": 0.04,
     "emote_fade_frac": 0.07,
     "emote_flush_min_frac": 0.3,
-    "emote_layer_source": "2026-11-21 对库里 25 张官方表情包实测（assets/manual_lane/remote/cover_emote_layer.py）：高清重绘图的人物和小图蒙版对不上（24 号露棋盘格底、25 号露黑底），多数原图本身被方框裁掉耳朵或头发（左/右/上边缘不透明占比 4%–100%），34 张表情包封面里 19 张因此被判官判图层不干净。底色洪泛按“底色占蒙版外像素的份额、相邻色阶”从松到严试三档 emote_backdrop_tries；留下的人物面积不到蒙版的 0.85（松档会吃进人物：实测 0.33–0.70，正确的 ≥0.89）或左右上三边仍几乎全不透明（0.95，底没去掉）就换下一档，三档都不行（19 号）沿用小图蒙版。更松的档（份额 1%–4%、不带相邻色阶）试过：会沿着与底同色的深色描线吃进人物（10、19、20 号），面积小到 0.85 这条线看不出，没有采用。蒙版外扩 6% 以外才当作“肯定不是人物”的洪泛起点。被方框裁掉的一边（不透明占比 ≥4%）向内 7% 渐隐；左右两边里裁得最多的一边若 ≥30%（整只耳朵、半边头发）且封面上没有别的图层与它并排，就由排版贴到画布边缘、不渐隐（05 号被裁的耳朵渐隐后仍被判官三读三否）。2026-12-19 封面 848140 用的 20 号去底后左上留一块深蓝、右侧留一块深红：该图底不是一种平色（深蓝渐变加右下深红），三档里松的两档吃进人物（留下面积 0.435、0.476，蒙版 0.683），最严一档只去掉主色，别的色阶成了没去干净的岛，而验收只问人物有没有被吃掉。对 25 张重测：底色洪泛改为从底的主色出发穿过一切非白色，停在贴纸的白描边（亮度三通道都 ≥ emote_outline_min_level=200；描边断口 ≤ 6 像素用 emote_outline_seal_px=3 封上，洪泛后再向描边里长回 3 像素）；底本身是白的（23、24 号，蒙版外一半以上是白）没有描边可当墙，仍只走主色。描边被打断（人物溢出、部件压住描边）墙会漏进人物，所以先走墙、不行再走原来的只认主色三档。图自带的平色边（20 号 7–8 像素白框，25 号底部 6 像素黑条，最深 emote_margin_max_frac=6%，一行一列里一种色占 ≥ emote_margin_flat_frac=0.9）整条去掉并当墙，否则黑条把底和人物的黑臂连在一起。夹在描边与图边、字的空心里洪泛到不了的小块，在原图蒙版覆盖不到 20%（emote_pocket_max_cover，实测被判为底的 35 块（≥100 像素）覆盖 ≤ 0.197，其余同样由涂过的颜色组成的块覆盖 ≥ 0.249）且 80% 以上由洪泛已涂过的颜色组成（emote_pocket_made_of_frac，实测被判为底的块 0.81–1.0；人物自己的部件颜色不在其中，如粉红的心）时也算底。25 张全部由洪泛读出（原来 19 号走小图蒙版回退），23、24 号走只认主色；01 号左下一块黑底被原图蒙版自己覆盖、又和黑字直接相连，仍留着。2026-12-19 第二轮（20 号在 1254 像素下白描边有十来个方缺口、描边外留深色碎条，07 号「贡丸」后是一大块白底）：洪泛只决定哪些部分是底，边缘改在图自己的尺寸上定，不再经 512 像素的方形滤镜。①缺口来源：洪泛里 1 像素的『口袋』（墙膨胀 3 像素把人物自己的深色边捏出的小块，与底同色）被涂后再长回 3 像素成 7×7 方块，且描边外沿落在 512 像素的格子上；口袋至少 emote_pocket_min_px=100 像素才算（捏出的笔画碎块实测 8–61 像素，其余口袋多为数百到数千像素；因此少涂的 40–98 像素块所在的 02、05、06、09、10、15、17、20 号目视没有新增底色残留）。②边缘：洪泛结果放大到原尺寸，取其中不亮（三通道最小值 <emote_edge_min_level=160）、且在洪泛 emote_edge_reach_frac=0.009 倍图宽（约 11 像素）以内连着底的像素为底，被洪泛咬进描边的亮像素还给人物；图自带的平色边只去它自己的颜色，紧贴它的亮像素 emote_frame_rim_px=3 像素一并去掉，夹在描边与平色边之间的底色（调色板内）也去。③亮底：离原图蒙版和人物的非亮像素都比 emote_outline_width_frac=0.016 倍图宽（约 20 像素，实测描边宽 18–26 像素、中位 22）还远的亮像素，并在 emote_ground_touch_px=8 像素内碰到底或平色边才算底，分两种：白（三通道最小值 ≥emote_outline_min_level）成片面积 ≥emote_ground_min_frac=0.005，07 号两块 0.0244、0.0094，18 号顶上两块 0.0103、0.0079；不到门限的是描边合并出的凹缝（10 号 0.0043、15 号 0.0025），碰不到底的是人物里的白（25 号头顶白毛簇 0.006）。灰白细条（三通道最大差 ≤emote_ground_neutral_max=45，不含奶白和浅蓝）不看面积，只要碰到平色边、有一段离人物超过 emote_ground_deep_factor=2 倍描边宽、且没有一处厚过两倍 emote_ground_thin_frac=0.012 倍图宽（约 30 像素）：18 号右侧横条、16 号头顶竖条（约 20–25 像素宽）过；人物的浅色头发有处厚过它，不过。实测 25 张取一张约 1.0 秒（改前 0.75 秒），按图缓存。"
+    "emote_island_tol": 10,
+    "emote_island_min_frac": 0.005,
+    "emote_island_flat_frac": 0.5,
+    "emote_island_rim_px": 2,
+    "emote_island_light_frac": 0.9,
+    "emote_island_orig_tol": 100,
+    "emote_island_own_frac": 0.5,
+    "emote_layer_source": "按 emote_backdrop_tries 逐档去底。保留面积不足 emote_keep_min_ratio 或仍有方框时换档，全失败则用原图蒙版。被裁断的边缘按 emote_fade_frac 渐隐，裁切较多且旁边没有其他图层时贴边。封闭底色块按 emote_island_* 判断。已去除的背景中主色占比至少为 emote_island_flat_frac 时，检查与主色各通道相差不超过 emote_island_tol、距图框不超过 emote_island_rim_px 的连通块。面积及周围浅色比例须分别达到 emote_island_min_frac 和 emote_island_light_frac。若原图同位置不透明且各通道色差不超过 emote_island_orig_tol 的占比达到 emote_island_own_frac，保留该块以免损伤主体。重绘错位可能影响判断。详见 assets/manual_lane/remote/cover_emote_layer.py。"
   },
   "veto": {
     "_doc": "模型判官的“不行”有代价时（免费封面候选落选、生成图重做、片被扣住），一次读数不算数：assets/manual_lane/remote/veto.py 的 confirm 在第一次不是干净通过时再问到 3 次，每一项多数不过才算不过；只有一次“不行”、别的调用都失败＝没有结论。本表登记每一处模型判定属于哪一类：confirm＝必须走 veto.confirm；repeated＝有自己的多遍规则；free＝说不行不花钱；none＝不是对成品说行不行（生成、读数取证、挑选、逐句定字）。remote 的键是直接向模型提问的函数（工具名.函数），purposes 的键与 effort.purposes 一一对应。新加一处模型判定必须先在这里归类（tests/manual_lane/test_veto_confirm.py）。",
@@ -987,21 +1037,20 @@
       "speaker-review": "none｜定说话人",
       "speaker-video": "none｜定说话人",
       "title": "none｜生成",
-      "title-polish": "none｜Step 6B 语感除湿润色；调用失败或引入确定性自检问题时自动回退保留原候选，不扣片",
       "cover-spoiler-read": "none｜判读封面字是否说穿结尾；说穿就打回改写，改写用完或调用失败都照常往下走，不扣片",
+      "cover-blind-read": "none｜封面字单读；调用失败只记说明，沿用原封面",
       "title-blind-read": "none｜Step 6C 零上下文路人盲读筛查；调用失败时自动退回不降权，全部不通过时不清空候选，不扣片",
       "session-work": "none｜读房间标题里的游戏或作品名；读失败只记出来，这一场本片不带作品线索，不扣片",
-      "title-read": "none｜读片归纳，独立读两遍再合并",
-      "title-merge": "none｜合并两份阅读",
+      "title-merge": "none｜读片归纳",
       "persona-observe": "none｜生成",
       "reference-spot": "none｜生成",
       "title-context": "none｜查不到就写查不到，不拦片",
-      "title-judge": "repeated｜技能规定判多遍：事实两遍都过（title_authority.JUDGE_RUNS），写法两遍、不一致加判第三遍取多数；标题不过只重写标题，封面字不过只重写封面字，不换图不扣片",
-      "title-pick": "none｜排序",
+      "title-judge": "repeated｜技能规定判多遍：事实与题封成对分开判，判不过带理由成对重写",
       "cover-brief": "none｜生成",
       "cover-emote": "none｜按句意挑表情包，可一张不选（表情包路线不做，截图照做）",
       "cover-text": "none｜把封面字压短",
-      "cover-text-fix": "repeated｜只改判官或检查指出的那一处（落在别的落点或没有封面字时按标题这一下另写）、标题不变，改后再判；至多 step6_title.COVER_TEXT_FIXES 次，仍不过停在第 6 步",
+      "cover-text-fix": "repeated｜按实测构图容量回写，受封面重试预算限制，标题不变",
+      "cover-fold": "repeated｜直接折行，按实测宽度重折一次，文字不变",
       "cover-blocks": "repeated｜写一次；放不下时带原因回写一次，仍不过就留现行版式（不停片）",
       "review": "repeated｜定不下且影响意思的句子再做一轮宽窗复听（wide_held），仍定不下才扣片",
       "review-c": "none｜标出要再听的句子",
@@ -1015,7 +1064,9 @@
       "discover-recall": "none｜挑选候选并打分",
       "compilation-select": "none｜挑选",
       "discover-topics": "none｜归类；回答不能用时当天不归并照常排座，账本写明",
-      "discover-lead-in": "none｜找前因从哪一句起（挑选）；只问召回已判看不懂的候选，答接不上时候选原样不做、不另扣；回答不能用时当天不接前因照常排座，账本写明"
+      "discover-lead-in": "none｜找前因从哪一句起（挑选）；只问召回已判看不懂的候选，答接不上时候选原样不做、不另扣；回答不能用时当天不接前因照常排座，账本写明",
+      "discover-title-pitch": "none｜选片排座前预拟题封并反推紧凑窗口；必切看点与主人标记不受影响，回答不能用时当天按原评分排座，账本写明",
+      "discover-title-blind": "none｜选片排座前零字幕首页盲选竞标；与预拟题封双证人配合，回答不能用时当天按原评分排座，账本写明"
     }
   },
   "audio_under_subtitle": {
@@ -1026,8 +1077,8 @@
     "edge_tolerance_s": 0.1
   },
   "upload": {
-    "_doc": "第 10 步（上传）读的数：授权人与授权原话、等线上的间隔与次数、首发配额的窗口、上限与封锁时长。授权文字不是每条片手填：首发读 authorization.first_publication，同稿件换视频/换封面读 authorization.revision；任何一项（授权人、原话、规则日期）为空，第 10 步在发出任何命令前以 UPLOAD_RULES_UNSET 失败。等线上：执行命令（repair-run / cover-repair-run）返回 6（仍在推进）时，按 wait.poll_interval_s 隔开重跑同一条命令，最多 wait.max_polls 次；用完仍未完成，步骤停在 UPLOAD_WAITING_LIVE，下次 run 只继续轮询。首发前 lane_publish 按账本检查滚动窗口和 21566 账号封锁，第 10 步在查重前查询；返回 8 时停在 UPLOAD_WAITING_QUOTA，记下工具报出的最早可重试时刻。quota.block_s 只控制 lane_publish 的账号级 21566 封锁；其他上传工具若返回 8 且没报时刻，取现在加 quota.retry_after_s。recheck_max_seconds 是一次上传前查重的总秒数上限；900 是实现选择，使四条片各查一次仍在 30 分钟轮距的两倍内；该数须为第 10 步命令超时和写回执留出余量。recheck_max_age_s 是上传前查重结果的最长有效秒数；21600 是实现选择，长于一次正常运行加等公开，短于一次配额等待。同一个数也是续比时保存的单个候选结论的最长有效秒数：更旧的重比，已证明的完整重复除外。已投 BV 续接和同稿件修订不占首发配额。tools：第 10 步把命令发给哪个上传工具、哪个包审计（scripts 下的脚本名加前置参数）；本部署上传用 lane_publish.py（2026-11-15 起；同一套子命令，见 src/autoslice/lane_publish，与 authorized_upload.py 共用一份出版登记），包审计仍用更严的 audit_lidousha_review_package.py；公开版两样都用 lane_publish.py。publish：lane_publish 投新稿的分区（tid 27）、投稿类型（copyright 3＝未声明：不标转载，也不声称自制；source 是转载来源，未声明时留空，上传命令不带 --source）。清单按这里的值做，lane_publish 按清单投；还没投出的清单与这里不一致就不投，第 10 步重做清单。投出后公开页读回的 copyright 必须等于清单里投出的值、rights.no_reprint 必须是 0，不符不登记。已发布的稿件不改类型：同稿件修订保留原稿的类型和来源。以及等公开（public_wait_s，每 public_poll_s 看一次）、等追加的分 P 出现（new_part_wait_s）的秒数。",
-    "source": "wait：2026-11-11 九条片上线实跑，换视频用了 7-10 分钟、只换封面 25 秒-2 分钟（reports/publication-evidence-20261111/README.md），间隔 180 秒、最多 12 次与当时人工脚本一致；quota 的滚动窗口、上限和 21566 封锁时长是账号级首发保护。authorization：频道默认发布的授权文字（2026-10-15）与修好的稿件编辑上线的原话（2026-07-18）。publish 的投稿类型：频道主 2026-11-24 定为未声明（需求总文件 PUB-03）。",
+    "_doc": "第 10 步（上传）读的数：授权人与授权原话、等线上的间隔与次数、首发配额的窗口、上限与封锁时长。授权文字不是每条片手填：首发读 authorization.first_publication，同稿件换视频/换封面读 authorization.revision；任何一项（授权人、原话、规则日期）为空，第 10 步在发出任何命令前以 UPLOAD_RULES_UNSET 失败。等线上：执行命令（repair-run / cover-repair-run）返回 6（仍在推进）时，按 wait.poll_interval_s 隔开重跑同一条命令，最多 wait.max_polls 次；用完仍未完成，步骤停在 UPLOAD_WAITING_LIVE，下次 run 只继续轮询。首发前 lane_publish 按账本检查滚动窗口、两条首发的间隔和 21566 账号封锁（同稿件修订不占首发配额，也不受间隔限制），第 10 步在查重前查询；返回 8 时停在 UPLOAD_WAITING_QUOTA，记下工具报出的最早可重试时刻。quota.block_s 只控制 lane_publish 的账号级 21566 封锁；其他上传工具若返回 8 且没报时刻，取现在加 quota.retry_after_s。recheck_max_seconds 是一次上传前查重的总秒数上限；900 是实现选择，使四条片各查一次仍在 30 分钟轮距的两倍内；该数须为第 10 步命令超时和写回执留出余量。recheck_max_age_s 是上传前查重结果的最长有效秒数；21600 是实现选择，长于一次正常运行加等公开，短于一次配额等待。同一个数也是续比时保存的单个候选结论的最长有效秒数：更旧的重比，已证明的完整重复除外。已投 BV 续接和同稿件修订不占首发配额。tools：第 10 步把命令发给哪个上传工具、哪个包审计（scripts 下的脚本名加前置参数）；本部署上传用 lane_publish.py（2026-11-15 起；同一套子命令，见 src/autoslice/lane_publish，与 authorized_upload.py 共用一份出版登记），包审计仍用更严的 audit_lidousha_review_package.py；公开版两样都用 lane_publish.py。publish：lane_publish 投新稿的分区（tid 27）、投稿类型（copyright 3＝未声明：不标转载，也不声称自制；source 是转载来源，未声明时留空，上传命令不带 --source）。清单按这里的值做，lane_publish 按清单投；还没投出的清单与这里不一致就不投，第 10 步重做清单。投出后公开页读回的 copyright 必须等于清单里投出的值、rights.no_reprint 必须是 0，不符不登记。已发布的稿件不改类型：同稿件修订保留原稿的类型和来源。以及等公开（public_wait_s，每 public_poll_s 看一次）、等追加的分 P 出现（new_part_wait_s）的秒数。",
+    "source": "wait 控制审核轮询间隔和次数。quota 按账号限制首发，滚动窗口 window_s 内最多 max_posts 条，两条首发至少相隔 min_gap_s 秒，同稿修订不占首发配额。遇到 21566 时按 block_s 暂停首发。authorization 记录首发与修订授权，publish 指定投稿类型。",
     "authorization": {
       "authorized_by": "维护者",
       "first_publication": {
@@ -1044,8 +1095,9 @@
       "max_polls": 12
     },
     "quota": {
-      "max_posts": 10,
+      "max_posts": 3,
       "window_s": 86400,
+      "min_gap_s": 14400,
       "block_s": 86400,
       "retry_after_s": 3600
     },

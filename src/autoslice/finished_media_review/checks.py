@@ -47,7 +47,12 @@ from .common import (
     write_json,
 )
 from .member import package_files, member_copy_path
-from src.autoslice.subtitle_display_limits import DEFAULT_MAX_VISUAL_LINE_CHARS, DEFAULT_MAX_VISUAL_LINES, LONG_STATIC_CUE_SECONDS
+from src.autoslice.subtitle_display_limits import (
+    DEFAULT_MAX_VISUAL_LINE_CHARS,
+    DEFAULT_MAX_VISUAL_LINES,
+    LONG_STATIC_CUE_SECONDS,
+    display_width,
+)
 
 SKIPPED = ("SKIPPED_DISABLED", "SKIPPED_UNAVAILABLE")
 # Pilot/production convention recorded in evidence (docs/pipeline/85): the
@@ -174,7 +179,7 @@ def srt_shape_problems(path: Path, *, owner_cue_numbers: set[int] | None = None,
         lines = [line.strip() for line in cue["lines"] if line.strip()]
         if len(lines) > DEFAULT_MAX_VISUAL_LINES:
             problems.append("SUBTITLE_CUE_TOO_MANY_LINES")
-        if any(audit._text_len(line) > DEFAULT_MAX_VISUAL_LINE_CHARS for line in lines):
+        if any(display_width(line) > DEFAULT_MAX_VISUAL_LINE_CHARS for line in lines):
             problems.append("SUBTITLE_LINE_TOO_LONG")
         if cue["end"] - cue["start"] >= LONG_STATIC_CUE_SECONDS and lines:
             problems.append("SUBTITLE_LONG_STATIC_CUE")
@@ -289,9 +294,16 @@ def _online_fallback_order(ctx: Context) -> list[_Provider]:
             return jy_adapter
         return lambda sound: fac.transcribe(sound, name, budget_s=ONLINE_FALLBACK_BUDGET_S)
 
-    order = ["bcut", "jianying"] if use_jy else ["bcut"]
-    if len(order) == 2 and fac._cooldown_left("bcut") > 0 >= fac._cooldown_left("jianying"):
-        order = ["jianying", "bcut"]
+    from src.autoslice.manual_lane.lane_rules import resolve_asr_plan
+
+    plan = resolve_asr_plan()
+    if plan.bcut_enabled:
+        order = ["bcut", "jianying"] if use_jy else ["bcut"]
+    else:
+        order = ["jianying", "local_xasr"] if use_jy else ["local_xasr"]
+    avail = getattr(fac, "provider_unavailable_left", fac._cooldown_left)
+    if len(order) >= 2 and avail(order[0]) > 0 >= avail(order[1]):
+        order = [order[1], order[0], *order[2:]]
     return [
         (name, f"scripts.free_asr_client.transcribe_{name}", _bounded(name), fac.to_srt)
         for name in order

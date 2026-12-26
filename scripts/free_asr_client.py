@@ -1,23 +1,12 @@
 #!/usr/bin/env python3
 """聚合免费 ASR 客户端：必剪(bcut) / 海外版剪映 CapCut(jianying) / 快手(kuaishou).
 
-三家都是官方剪辑产品内置的免费转写接口（社区逆向，参考 SocialSisterYi/bcut-asr
-与 notepower2k1/CapCap），无需账号。统一输出句级(+词级，如有)毫秒时间戳。
+- bcut     B站必剪，中文首选，句级+逐字毫秒时间戳。
+- jianying 海外版 CapCut 桌面端通用字幕转写接口（本地 MD5 签名 + BytePlus VOD SigV4 + v3），句级+逐字毫秒时间戳。
+- kuaishou 快手快影（服务端 501 已下线，不在 auto 链上，仅保留显式探测）。
 
-- bcut     B站必剪，B站 AI 字幕同源，中文首选，句级+逐字毫秒时间戳。
-- jianying 海外版 CapCut 桌面端通用字幕转写接口（editor-api-sg.capcutapi.com，
-           纯标准库本地 MD5 请求签名 + BytePlus VOD SigV4 上传 + cc_audio_subtitle_asr v3），
-           句级+逐字毫秒时间戳，无第三方签名服务器单点。保留 jianying 通道名以兼容既有产物。
-- kuaishou 快手快影，**已下线**（服务端 501 效果禁用）；不在 auto
-           链上，仅保留实现供 --provider kuaishou 显式探测它是否复活。
-
-Zero third-party deps (stdlib + ffmpeg on PATH)，可直接丢到 free 主机跑。
-
-Usage:
-  python3 free_asr_client.py input.(mp4|flv|flac|...) --srt out.srt --json out.json
-  python3 free_asr_client.py input.mp4 --provider jianying --srt out.srt
-  python3 free_asr_client.py --check-upstream
-  # --provider auto (default): bcut -> jianying 依次 failover（kuaishou 已下线不在链上）
+Zero third-party deps (stdlib + ffmpeg on PATH)，与同目录 _free_asr_state.py 一起可直接丢到 free 主机跑。
+Usage: python3 free_asr_client.py input.mp4 [--provider auto|bcut|jianying] [--srt out.srt] [--json out.json] [--check-upstream]
 """
 
 from __future__ import annotations
@@ -27,19 +16,18 @@ import binascii
 from collections.abc import Callable
 import contextvars
 import datetime
-import email.utils
-import fcntl
 import gzip
 import hashlib
 import hmac
 import json
+import math
 import os
 import random
-import re
 import secrets
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -47,45 +35,44 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+try:
+    from scripts import _free_asr_state as _fas
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import _free_asr_state as _fas  # type: ignore[no-redef]
+
+ASR_FAILURE_CLASSES, CAPCUT_QUERY_RL_MAX, RETRY_AFTER_MAX_S = _fas.ASR_FAILURE_CLASSES, _fas.CAPCUT_QUERY_RL_MAX, _fas.RETRY_AFTER_MAX_S
+THROTTLE_HTTP = _fas.THROTTLE_HTTP
+AsrError, AsrThrottled, AsrBudgetExhausted = _fas.AsrError, _fas.AsrThrottled, _fas.AsrBudgetExhausted
+AsrThrottledBudgetExhausted, _CapCutQueryRateLimited = _fas.AsrThrottledBudgetExhausted, _fas._CapCutQueryRateLimited
+classify_asr_failure, ensure, require = _fas.classify_asr_failure, _fas.ensure, _fas.require
+_is_throttle_signal, _nonneg_float = _fas.is_throttle_signal, _fas.nonneg_float
+_normalize_serial_state, _read_serial_state = _fas.normalize_provider_state, _fas.read_provider_state
+_transition_serial_state, _extract_upstream_constants = _fas.transition_provider_state, _fas.extract_upstream_constants
+
 UA_BILI = "Bilibili/1.0.0"
 RETRYABLE_HTTP = {412, 429, 500, 502, 503, 504}
-THROTTLE_HTTP = {412, 429}
 MAX_TRIES = 4
+CAPCUT_QUERY_BACKOFF_BASE_S = 2.0
+CAPCUT_QUERY_BACKOFF_MAX_S = 8.0
 
-# A free recogniser's rate limit is waited out, not turned into a failed clip (并发不设人为上限，按真实限流自适应；免费接口不要太猛，遇到限流就等待或换接口; 11-23: 11 clips at once got bcut's 412 at task/result and 「bcut task
-# failed」, and 7 of them stopped at step 8).  There is no cap on how many calls run; when bcut says too many, every
-# caller on the host backs off together: the waiting time is kept in a shared cooldown file (written by atomic
-# replace, never locked), each throttled answer doubles it up to COOLDOWN_MAX_S, and every bcut request first sleeps
-# until it has passed.  A call gives up only after RATE_LIMIT_BUDGET_S of such waiting.
+# Host-wide adaptive cooldown (U152/U304): throttled answers share cooldown files (atomic replace, no lock),
+# doubling up to COOLDOWN_MAX_S; callers give up after RATE_LIMIT_BUDGET_S.
 RATE_LIMIT_BUDGET_S = float(os.environ.get("FREE_ASR_RATE_LIMIT_BUDGET_S", "1500"))
-COOLDOWN_FIRST_S = 15.0
-COOLDOWN_MAX_S = 300.0
-BCUT_TASK_TRIES = 4             # a task that bcut itself reports failed (state 3) is submitted again
+COOLDOWN_FIRST_S, COOLDOWN_MAX_S, BCUT_TASK_TRIES, ROUNDS_MAX = 15.0, 300.0, 4, 3
 _DEFAULT_COOLDOWN_FILE = Path(os.environ.get("FREE_ASR_COOLDOWN_DIR") or tempfile.gettempdir()) / "free-asr-bcut-cooldown.json"
 COOLDOWN_FILE = _DEFAULT_COOLDOWN_FILE
-_HELD_LOCKS: set[str] = set()
-RETRY_AFTER_MAX_S = 900.0       # a provider's own Retry-After is believed up to this long (the profile's rate_limit_cooldown_s)
-ROUNDS_MAX = 3                  # a time-limited call goes through the chain at most this often (see `transcribe`)
-
-_sleep = time.sleep
-_now = time.time
+_HELD_LOCKS = threading.local()
+_sleep, _now = time.sleep, time.time
 
 
-class AsrError(RuntimeError):
-    pass
+@require(lambda streak: streak >= 1)
+@ensure(lambda streak, result: 2.0 <= result <= 8.0 and (streak > 1 or result == 2.0))
+def _capcut_query_backoff_s(streak: int) -> float:
+    return min(CAPCUT_QUERY_BACKOFF_MAX_S, CAPCUT_QUERY_BACKOFF_BASE_S * (2 ** (streak - 1)))
 
 
-class AsrThrottled(AsrError):
-    """The provider kept saying "too many" for the whole waiting budget."""
-
-
-class AsrBudgetExhausted(AsrError):
-    """A call that was given a time limit (`transcribe(budget_s=...)`) used it up: requests, polling and the waiting out of
-    a throttle all count.  It says nothing about the audio; the same call may succeed later."""
-
-
-# The end (in `_now` seconds) of the time limit the running provider call was given; None = no limit, the default: a clip of
-# the lane waits a rate limit out.  A context variable, so a call without a limit in another thread is not cut short.
+# The end (in `_now` seconds) of the time limit the running provider call was given; None = no limit.
 _until: contextvars.ContextVar[float | None] = contextvars.ContextVar("free_asr_until", default=None)
 
 
@@ -114,41 +101,12 @@ def _cooldown_file(provider: str = "bcut") -> Path:
 
 def _serial_paced_call(provider: str, fn: Callable[[], dict]) -> dict:
     """Serialize direct callers (FMR A4, step0 dedupe) with free_asr_paced when FREE_ASR_SERIAL_LOCK_DIR is set."""
-    lock_root = os.environ.get("FREE_ASR_SERIAL_LOCK_DIR")
-    if not lock_root or (lock_key := f"{Path(lock_root).resolve()}:{provider}") in _HELD_LOCKS:
-        return fn()
-    (root := Path(lock_root)).mkdir(parents=True, exist_ok=True)
-    state_path = root / f"{provider}.json"
-    with open(root / f"{provider}.lock", "a", encoding="utf-8") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        _HELD_LOCKS.add(lock_key)
-        try:
-            doc = json.loads(state_path.read_text(encoding="utf-8")) if state_path.is_file() else {}
-        except (OSError, ValueError):
-            doc = {}
-        try:
-            if (wait := float(doc.get("not_before") or 0.0) - _now()) > 0:
-                _pause(wait)
-            res = fn()
-            state_path.write_text(json.dumps({**doc, "not_before": _now() + 10.0, "last": "OK"}), encoding="utf-8")
-            return res
-        finally:
-            _HELD_LOCKS.discard(lock_key)
-            fcntl.flock(fh, fcntl.LOCK_UN)
+    return _fas.serial_paced_call(provider, fn, now_fn=_now, pause_fn=_pause, until_var=_until,
+                                  held_locks=_HELD_LOCKS, cooldown_file_fn=_cooldown_file)
 
 
 def _retry_after(headers: dict | object) -> float | None:
-    """Seconds a throttled answer's Retry-After asks for (delta-seconds or an HTTP date), None when it has none."""
-    getter = getattr(headers, "get", None)
-    value = (getter("Retry-After") if callable(getter) else None) or ""
-    try:
-        return max(0.0, float(str(value)))
-    except ValueError:
-        pass
-    try:
-        return max(0.0, email.utils.parsedate_to_datetime(str(value)).timestamp() - _now())
-    except (TypeError, ValueError):
-        return None
+    return _fas.retry_after_seconds(headers, _now)
 
 
 def _read_cooldown(provider: str = "bcut") -> dict:
@@ -159,17 +117,33 @@ def _read_cooldown(provider: str = "bcut") -> dict:
     return doc if isinstance(doc, dict) else {}
 
 
+@ensure(lambda result: math.isfinite(result) and result >= 0.0)
 def _cooldown_left(provider: str = "bcut") -> float:
-    return float(_read_cooldown(provider).get("until") or 0.0) - _now()
+    now = _now()
+    best = max(0.0, _nonneg_float(_read_cooldown(provider).get("until")) - now)
+    for d in _fas.pacer_state_dirs(_cooldown_file("bcut").parent):
+        sp = d / f"{provider}.json"
+        if sp.is_file():
+            st = _read_serial_state(sp)
+            if st["last"] == "RATE_LIMITED":
+                best = max(best, st["not_before"] - now)
+    return best
+
+
+def _down_left(provider: str = "bcut") -> float:
+    return _fas.provider_down_left(provider, _cooldown_file("bcut").parent, _now())
+
+
+def provider_unavailable_left(provider: str = "bcut") -> float:
+    return max(_cooldown_left(provider), _down_left(provider))
 
 
 def _wait_cooldown(provider: str = "bcut") -> None:
-    """Sleep until the host's shared cooldown for the provider has passed (nothing to wait when none is set).  A call with a
-    time limit does not sleep on a throttle: it moves on to the next provider and `transcribe` waits once for the earliest."""
     left = _cooldown_left(provider)
     if left > 0:
         if _until.get() is not None:
-            raise AsrThrottled(f"{provider} is cooling down for {left:.0f}s more")
+            raise AsrThrottled(f"{provider} is cooling down for {left:.0f}s more",
+                               retry_after=left, from_local_cooldown=True)
         _pause(left)
 
 
@@ -268,10 +242,12 @@ def _bcut_api(url: str, *, form: dict | None = None, js: dict | None = None, par
             payload = _request_json(url, data=data, method=method, headers=headers)
         except urllib.error.HTTPError as e:
             last_err = AsrError(f"HTTP {e.code} at {url}: {e.read()[:200]!r}")
-            if e.code in THROTTLE_HTTP:
+            cls = classify_asr_failure(stage="CREATE", http_code=e.code, msg=str(last_err),
+                                       http_attempt=failures + 1, http_max_tries=MAX_TRIES)
+            if cls == "PROVIDER_THROTTLED":
                 _throttled(str(last_err), deadline, last_err, _retry_after(e.headers))
                 continue
-            if e.code in RETRYABLE_HTTP and failures + 1 < MAX_TRIES:
+            if cls == "TASK_RETRYABLE":
                 failures += 1
                 _pause(2 ** failures)
                 continue
@@ -279,7 +255,7 @@ def _bcut_api(url: str, *, form: dict | None = None, js: dict | None = None, par
         code = payload.get("code")
         if code:
             last_err = AsrError(f"bcut API code {code}: {payload.get('message')}")
-            if code == -509:  # 请求过于频繁
+            if classify_asr_failure(stage="CREATE", api_code=code, msg=str(payload.get("message") or "")) == "PROVIDER_THROTTLED":
                 _throttled(str(last_err), deadline, last_err)
                 continue
             raise last_err
@@ -289,37 +265,37 @@ def _bcut_api(url: str, *, form: dict | None = None, js: dict | None = None, par
 
 def _throttled(reason: str, deadline: float, err: AsrError,
                retry_after: float | None = None, provider: str = "bcut") -> None:
-    """Back off after a throttled answer, or give up when the call's waiting budget is spent.  A call with a time limit does
-    not wait here: the cooldown is noted and this provider is left at once (see `transcribe`)."""
     wait = _note_throttled(reason, provider, retry_after)
     if _until.get() is not None:
-        raise AsrThrottled(f"{provider} throttled (cooldown {wait:.0f}s noted): {reason}") from err
+        raise AsrThrottled(f"{provider} throttled (cooldown {wait:.0f}s noted): {reason}",
+                           retry_after=retry_after) from err
     if _now() + wait > deadline:
-        raise AsrThrottled(f"{provider} still throttled after {RATE_LIMIT_BUDGET_S:.0f}s of waiting: {reason}") from err
+        raise AsrThrottled(f"{provider} still throttled after {RATE_LIMIT_BUDGET_S:.0f}s of waiting: {reason}",
+                           retry_after=retry_after) from err
     _pause(wait)
 
 
 class _TaskFailed(AsrError):
-    """bcut accepted the audio and then reported the task failed (state 3, so far always with an empty remark)."""
+    """bcut accepted the audio and then reported the task failed (state 3)."""
 
 
 def transcribe_bcut(sound: bytes, *, poll_interval: float = 3.0,
                     poll_timeout: float = 900.0, log: Callable[..., object] = print) -> dict:
-    """bcut's transcript of `sound`.  A task bcut reports failed is submitted again after the host's shared cooldown
-    (11-23: it came back failed while 11 clips ran at once; those clips passed when run again); it raises after
-    BCUT_TASK_TRIES failed tasks or when throttling outlasts the waiting budget."""
-    for attempt in range(1, BCUT_TASK_TRIES + 1):
-        try:
-            return _serial_paced_call("bcut", lambda: _bcut_job(sound, poll_interval=poll_interval, poll_timeout=poll_timeout, log=log))
-        except _TaskFailed as e:
-            if attempt == BCUT_TASK_TRIES:
-                raise
-            wait = _note_throttled(str(e))
-            if _until.get() is not None:
-                raise AsrThrottled(f"bcut throttled after task failure (cooldown {wait:.0f}s noted): {e}") from e
-            log(f"[bcut] {e}; submitting again in {wait:.0f}s ({attempt}/{BCUT_TASK_TRIES})")
-            _pause(wait)
-    raise AssertionError("unreachable")
+    def _run() -> dict:
+        for attempt in range(1, BCUT_TASK_TRIES + 1):
+            try:
+                return _bcut_job(sound, poll_interval=poll_interval, poll_timeout=poll_timeout, log=log)
+            except _TaskFailed as e:
+                if classify_asr_failure(task_state3=True, task_attempt=attempt, task_max_tries=BCUT_TASK_TRIES) != "TASK_RETRYABLE":
+                    raise
+                wait = float(2 ** attempt)
+                until = _until.get()
+                if until is not None and until - _now() - wait <= 0:
+                    raise
+                log(f"[bcut] {e}; submitting again in {wait:.0f}s ({attempt}/{BCUT_TASK_TRIES})")
+                _pause(wait)
+        raise AssertionError("unreachable")
+    return _serial_paced_call("bcut", _run)
 
 
 def _bcut_job(sound: bytes, *, poll_interval: float, poll_timeout: float, log: Callable[..., object]) -> dict:
@@ -462,6 +438,7 @@ def _capcut_vod_headers(method: str, url: str, body: bytes, ak: str, sk: str, se
 def _capcut_call(url: str, *, make_headers: Callable[[], dict[str, str]], data: bytes | None = None,
                  method: str = "GET", timeout: float = 120.0, stage: str = "api", want_json: bool = True) -> dict:
     deadline, failures = _now() + RATE_LIMIT_BUDGET_S, 0
+    stage_cls = "POLL" if stage == "common_task/query" else "CREATE"
     while True:
         _wait_cooldown("jianying")
         try:
@@ -473,47 +450,53 @@ def _capcut_call(url: str, *, make_headers: Callable[[], dict[str, str]], data: 
                 return {}
         except urllib.error.HTTPError as e:
             err = AsrError(f"CapCut {stage} HTTP {e.code} at {url}: {e.read()[:200]!r}")
-            if e.code in THROTTLE_HTTP:
+            cls = classify_asr_failure(stage=stage_cls, http_code=e.code, msg=str(err),
+                                       poll_rl_streak=1, http_attempt=failures + 1, http_max_tries=MAX_TRIES)
+            if cls == "POLL_THROTTLED_INPLACE":
+                raise _CapCutQueryRateLimited(f"CapCut {stage} HTTP {e.code} rate-limited",
+                                              ret=e.code, errmsg=str(err)) from e
+            if cls == "PROVIDER_THROTTLED":
                 _throttled(str(err), deadline, err, _retry_after(e.headers), provider="jianying")
                 continue
-            if e.code in RETRYABLE_HTTP and failures + 1 < MAX_TRIES:
+            if cls == "TASK_RETRYABLE":
                 failures += 1
                 _pause(2 ** failures)
                 continue
             raise err from e
         ret = payload.get("ret")
         if ret not in (None, 0, "0", ""):
-            raise AsrError(f"CapCut {stage} failed (ret={ret}): {str(payload.get('errmsg') or payload.get('message') or ret)[:200]}")
+            errmsg = str(payload.get("errmsg") or payload.get("message") or ret)[:200]
+            cls = classify_asr_failure(stage=stage_cls, api_code=ret, msg=errmsg, poll_rl_streak=1)
+            if cls == "POLL_THROTTLED_INPLACE":
+                raise _CapCutQueryRateLimited(f"CapCut {stage} rate-limited (ret={ret}): {errmsg}",
+                                              ret=ret, errmsg=errmsg)
+            if cls == "PROVIDER_THROTTLED":
+                err = AsrThrottled(f"CapCut {stage} rate-limited (ret={ret}): {errmsg}")
+                _throttled(str(err), deadline, err, provider="jianying")
+                continue
+            raise AsrError(f"CapCut {stage} failed (ret={ret}): {errmsg}")
         _note_answered("jianying")
         return payload
 
 
-def _probe_media_duration_ms(sound: bytes) -> int | None:
-    if not (len(sound) >= 64 and (sound.startswith((b"ID3", b"RIFF", b"fLaC", b"OggS"))
-                                  or (sound[0] == 0xFF and (sound[1] & 0xE0) == 0xE0) or sound[4:8] == b"ftyp")):
-        return None
-    try:
-        proc = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                               "-of", "default=noprint_wrappers=1:nokey=1", "-"],
-                              input=sound, capture_output=True, timeout=15.0, check=False)
-        val = float(proc.stdout.decode("utf-8", errors="replace").strip())
-        return max(500, int(round(val * 1000.0))) if val > 0 else None
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
+_probe_media_duration_ms = _fas.probe_media_duration_ms
+_clamp_span_ms = _fas.clamp_span_ms
 
 
 def _probe_audio_duration_ms(sound: bytes) -> int:
     return _probe_media_duration_ms(sound) or max(1000, int(len(sound) * 1000 // 7500) + 1000)
 
 
-def _clamp_span_ms(start_ms: int, end_ms: int, ceiling_ms: int | None) -> tuple[int, int]:
-    end_c = end_ms if ceiling_ms is None else max(0, min(end_ms, ceiling_ms))
-    return (start_ms if ceiling_ms is None else max(0, min(start_ms, end_c))), end_c
-
-
 def transcribe_jianying(sound: bytes, *, poll_interval: float = 3.0, poll_timeout: float = 900.0,
-                        log: Callable[..., object] = print, language: str = "zh-CN") -> dict:
+                        log: Callable[..., object] = print, language: str = "zh-CN",
+                        initial_poll_delay: float | None = None) -> dict:
     """Transcribe `sound` via CapCut's common_task speech endpoint (`cc_audio_subtitle_asr` v3)."""
+    return _serial_paced_call("jianying", lambda: _jianying_job(
+        sound, poll_interval=poll_interval, poll_timeout=poll_timeout, log=log, language=language, initial_poll_delay=initial_poll_delay))
+
+
+def _jianying_job(sound: bytes, *, poll_interval: float, poll_timeout: float,
+                  log: Callable[..., object], language: str, initial_poll_delay: float | None) -> dict:
     probed_ms = _probe_media_duration_ms(sound)
     duration_ms = probed_ms if probed_ms is not None else max(1000, int(len(sound) * 1000 // 7500) + 1000)
     device, crc = _new_capcut_device(), f"{binascii.crc32(sound) & 0xFFFFFFFF:08x}"
@@ -586,12 +569,28 @@ def transcribe_jianying(sound: bytes, *, poll_interval: float = 3.0, poll_timeou
 
     query_body = _compact_json({"tasks": [{"bind_id": bind_id, "id": job_id, "token": job_token,
                                            "req_key": CAPCUT_REQ_KEY, "task_version": CAPCUT_TASK_VER}]})
-    deadline = time.monotonic() + poll_timeout
+    d0 = (min(poll_interval, 2.0) if poll_interval >= 1.0 else 0.0) if initial_poll_delay is None else max(0.0, float(initial_poll_delay))
+    if d0 > 0:
+        _pause(d0)
+    deadline, poll_rl_streak = time.monotonic() + poll_timeout, 0
     while time.monotonic() < deadline:
         asked = _now()
         query_url = f"{CAPCUT_API_BASE}/lv/v1/common_task/query?{urllib.parse.urlencode(_capcut_query(device, include_region=False))}"
-        rsp = _capcut_call(query_url, make_headers=lambda: _capcut_headers(device, query_url, query_body, appid=False),
-                           data=query_body.encode("utf-8"), method="POST", timeout=60.0, stage="common_task/query")
+        try:
+            rsp = _capcut_call(query_url, make_headers=lambda u=query_url: _capcut_headers(device, u, query_body, appid=False),
+                               data=query_body.encode("utf-8"), method="POST", timeout=60.0, stage="common_task/query")
+        except _CapCutQueryRateLimited as rl_err:
+            poll_rl_streak += 1
+            if poll_rl_streak <= CAPCUT_QUERY_RL_MAX:
+                backoff = _capcut_query_backoff_s(poll_rl_streak)
+                if time.monotonic() + backoff < deadline:
+                    log(f"[jianying/capcut] query rate-limited ({poll_rl_streak}/{CAPCUT_QUERY_RL_MAX}), backing off {backoff:.0f}s on job {job_id}")
+                    _pause(backoff)
+                    continue
+            reason = f"jianying query rate-limited {poll_rl_streak} times in a row on job {job_id}: {rl_err}"
+            _note_throttled(reason, provider="jianying")
+            raise AsrThrottled(reason) from rl_err
+        poll_rl_streak = 0
         deadline += max(0.0, _now() - asked - 30.0)
         q_tasks = (rsp.get("data") or {}).get("tasks") or []
         task = next((t for t in q_tasks if isinstance(t, dict) and str(t.get("id") or "") == job_id), None)
@@ -624,24 +623,6 @@ def transcribe_jianying(sound: bytes, *, poll_interval: float = 3.0, poll_timeou
 transcribe_capcut = transcribe_jianying
 
 
-def _extract_upstream_constants(sources: dict[str, str]) -> dict[str, str]:
-    patterns = {
-        "base_url": ("app/capcut/stt_common.py", r'BASE_URL\s*=\s*"([^"]+)"'),
-        "aid": ("app/capcut/device.py", r'"aid"\s*:\s*"([^"]+)"'),
-        "appvr": ("app/capcut/device.py", r'"appvr"\s*:\s*"([^"]+)"'),
-        "pf": ("app/capcut/device.py", r'"pf"\s*:\s*"([^"]+)"'),
-        "vod_region": ("app/capcut/signing.py", r'VOD_REGION\s*=\s*"([^"]+)"'),
-        "upload_biz": ("app/capcut/stt.py", r'"biz"\s*:\s*"(cc_[^"]+)"'),
-        "upload_key_version": ("app/capcut/stt.py", r'"key_version"\s*:\s*"([^"]+)"'),
-        "req_key": ("app/capcut/stt_common.py", r'"req_key"\s*:\s*"([^"]+)"'),
-        "task_version": ("app/capcut/stt_common.py", r'"task_version"\s*:\s*"([^"]+)"'),
-    }
-    found = {k: m.group(1) for k, (rel, pat) in patterns.items() if (m := re.search(pat, sources.get(rel, "")))}
-    if (sm := re.search(r'f"([0-9a-fA-F]+)\|\{path\[-7:\]\}\|.*\|([0-9a-fA-F]+)"', sources.get("app/capcut/signing.py", ""))):
-        found["sign_prefix"], found["sign_suffix"] = sm.group(1), sm.group(2)
-    return found
-
-
 def check_capcut_upstream(*, fetch: Callable[[str], bytes] | None = None) -> dict:
     """Compare local CapCut ASR protocol parameters against upstream `notepower2k1/CapCap` HEAD."""
     reader = fetch or (lambda u: _request(u, headers={"User-Agent": "autoslice-upstream-check/1.0", "accept-encoding": "identity"}, timeout=20.0)[0])
@@ -668,6 +649,10 @@ KS_URL = "https://ai.kuaishou.com/api/effects/subtitle_generate"
 
 def transcribe_kuaishou(sound: bytes, *, poll_interval: float = 0.0,
                         poll_timeout: float = 0.0, log: Callable[..., object] = print) -> dict:
+    return _serial_paced_call("kuaishou", lambda: _kuaishou_job(sound, log=log))
+
+
+def _kuaishou_job(sound: bytes, *, log: Callable[..., object]) -> dict:
     boundary = uuid.uuid4().hex
     parts = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"typeId\"\r\n\r\n1\r\n--{boundary}\r\n"
              'Content-Disposition: form-data; name="file"; filename="audio.mp3"\r\nContent-Type: audio/mpeg\r\n\r\n').encode() + sound + f"\r\n--{boundary}--\r\n".encode()
@@ -682,12 +667,11 @@ def transcribe_kuaishou(sound: bytes, *, poll_interval: float = 0.0,
                            for u in data["text"]]}
 
 
-# ----------------------------------------------------------------- 聚合与输出
-
-PROVIDERS: dict[str, Callable[..., dict]] = {"bcut": transcribe_bcut, "jianying": transcribe_jianying, "kuaishou": transcribe_kuaishou}
-# kuaishou is server-side dead (501 效果禁用) — kept in PROVIDERS for explicit
-# revival probes, but excluded from auto failover so error output stays clean.
-AUTO_CHAIN = ["bcut", "jianying"]
+def _transcribe_local_xasr(sound: bytes, **kw: object) -> dict:
+    mod = __import__("scripts._local_xasr", fromlist=["transcribe_local_xasr"]) if "scripts" in sys.modules else __import__("_local_xasr")
+    return mod.transcribe_local_xasr(sound, **kw)  # type: ignore[no-any-return]
+PROVIDERS: dict[str, Callable[..., dict]] = {"bcut": transcribe_bcut, "jianying": transcribe_jianying, "kuaishou": transcribe_kuaishou, "local_xasr": _transcribe_local_xasr}
+AUTO_CHAIN = ["bcut", "jianying"]  # kuaishou is server-side dead (501); excluded from auto failover.
 
 
 def _throttle_wait(name: str, error: Exception) -> float | None:
@@ -703,29 +687,46 @@ def _throttle_wait(name: str, error: Exception) -> float | None:
 
 def transcribe(sound: bytes, provider: str = "auto", *, poll_interval: float = 3.0, poll_timeout: float = 900.0,
                log: Callable[..., object] = print, budget_s: float | None = None, wait_budget_s: float = 0.0) -> dict:
-    """The first provider of the chain that answers.  `budget_s` gives each provider that many seconds in all (default none:
-    the lane's own clips wait a rate limit out); a call with a limit never sleeps on a throttle, it records the provider's
-    cooldown (its Retry-After, else the host's doubling table) and goes on to the next provider at once.  When no provider
-    answered and every failure was a throttle, the call waits for the earliest cooldown to end (up to `wait_budget_s` seconds
-    of waiting in all, at most ROUNDS_MAX passes through the chain) and asks the providers that were throttled again; only
-    when that does not fit is the error raised: `AsrBudgetExhausted` if any provider was throttled or ran out of time."""
-    chain = AUTO_CHAIN if provider == "auto" else [p.strip() for p in provider.split(",") if p.strip()]
+    """First provider in chain that answers; time-limited calls skip cooling providers and wait up to `wait_budget_s`."""
+    if not isinstance(sound, (bytes, bytearray)):
+        raise TypeError("sound must be bytes")
+    if budget_s is not None and (isinstance(budget_s, bool) or not isinstance(budget_s, (int, float))
+                                 or not math.isfinite(budget_s) or budget_s < 0):
+        raise ValueError(f"invalid budget_s: {budget_s!r}")
+    chain = _fas.resolve_provider_chain(provider, AUTO_CHAIN)
     errors: list[str] = []
     out_of_time, waited = False, 0.0
+    all_throttled, all_local_cd, max_retry_after = True, True, None
     for round_ in range(ROUNDS_MAX):
         retry: list[str] = []
         for name in chain:
             token = _until.set(None if budget_s is None else _now() + budget_s)
             try:
+                fn = PROVIDERS[name]
+                if (down_left := _down_left(name)) > 0:
+                    raise AsrError(f"{name} is marked down for {down_left:.0f}s", failure_class="PROVIDER_ERROR")
                 _wait_cooldown(name)
                 t0 = time.monotonic()
-                result = PROVIDERS[name](sound, poll_interval=poll_interval, poll_timeout=poll_timeout, log=log)
+                result = _serial_paced_call(
+                    name, lambda f=fn: f(sound, poll_interval=poll_interval, poll_timeout=poll_timeout, log=log)
+                )
                 _note_answered(name)
                 result.update(provider=name, elapsed_s=round(time.monotonic() - t0, 1),
                               waited_s=round(waited, 1), failed_over=errors)
                 return result
             except Exception as e:  # noqa: BLE001 - failover 后统一上报
+                ev_cls = classify_asr_failure(error=e)
+                if ev_cls == "LOCAL_HANDOFF":
+                    raise
                 again = _throttle_wait(name, e)
+                if ev_cls == "PROVIDER_THROTTLED":
+                    ra = getattr(e, "retry_after", None)
+                    if ra is not None:
+                        max_retry_after = ra if max_retry_after is None else max(max_retry_after, ra)
+                    if not getattr(e, "from_local_cooldown", False):
+                        all_local_cd = False
+                else:
+                    all_throttled, all_local_cd = False, False
                 if again is not None and budget_s is not None:
                     retry.append(name)
                 out_of_time = out_of_time or isinstance(e, AsrBudgetExhausted) or (budget_s is not None and again is not None)
@@ -740,6 +741,10 @@ def transcribe(sound: bytes, provider: str = "auto", *, poll_interval: float = 3
         waited += pause
         chain = [name for name in retry if _cooldown_left(name) <= 0]
     message = "all providers failed:\n  " + "\n  ".join(errors)
+    if errors and all_throttled:
+        if out_of_time:
+            raise AsrThrottledBudgetExhausted(message, retry_after=max_retry_after, from_local_cooldown=all_local_cd)
+        raise AsrThrottled(message, retry_after=max_retry_after, from_local_cooldown=all_local_cd)
     raise (AsrBudgetExhausted if out_of_time else AsrError)(message)
 
 

@@ -70,6 +70,7 @@ def _doubts(ctx):
 
 
 def _run(tmp_path, monkeypatch, mode, *, listen_records=None, mai=None, danmaku=()):
+    monkeypatch.setenv("MANUAL_LANE_BCUT_ENABLED", "1")
     monkeypatch.setenv("MANUAL_LANE_ADJUDICATE_MODE", mode)
     cpa = ReviewCpa()
     ctx = make_ctx(tmp_path, remote=_remote(listen_records, mai), cpa=cpa, bcut_text=_srt(BCUT),

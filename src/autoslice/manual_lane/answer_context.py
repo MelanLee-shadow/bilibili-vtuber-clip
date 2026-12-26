@@ -500,6 +500,7 @@ def _numbers(doubts: Sequence[Mapping[str, Any]], clip_dir: Path) -> dict[str, l
         start_ms = int(state["clip"]["start_ms"])
     except (OSError, ValueError, KeyError, TypeError):
         return {}
-    bcut = clip_dir / "asr/bcut.srt"
+    from .lane_rules import primary_asr_srt_path
+    bcut = primary_asr_srt_path(clip_dir)
     final = subtitle_track.parse_blocks((clip_dir / "subs/final.srt").read_text(encoding="utf-8"))
     return subtitle_track.doubt_finals(doubts, final, parse_srt(bcut.read_text(encoding="utf-8")) if bcut.is_file() else [], start_ms)  # type: ignore[arg-type]

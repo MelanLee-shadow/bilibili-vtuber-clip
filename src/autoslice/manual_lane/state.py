@@ -26,6 +26,7 @@ from .layout import bound_task_dir, rebase_to_work_root
 
 if TYPE_CHECKING:
     from src.autoslice.cpa_gemini_client import JsonValue
+    from src.autoslice.manual_lane.recogniser_health import Health
     from .adapters import CpaAttempt
     from .config import SessionBlock
     from .dissent_register import DissentItem
@@ -80,6 +81,19 @@ class SupersedeInfo(TypedDict):
     at: str
 
 
+class TitlePitchInfo(TypedDict, total=False):
+    grade: str
+    title_body: str
+    cover_lines: list[str]
+    tight_start_cue: int
+    tight_end_cue: int
+    peak_cue: int | None
+    why: str
+    blind_verdict: str
+    blind_rank: int | None
+    blind_why: str
+
+
 class ClipInfo(TypedDict, total=False):
     cid: str
     source_name: str
@@ -91,6 +105,7 @@ class ClipInfo(TypedDict, total=False):
     hook: str
     selection_reason: str    # the selection's detailed reason for the candidate (clip_init.entry_reason)
     peaks: list[dict[str, object]]   # the moments the selection says most deserve to be seen (clip_init.Peak); absent when it named none
+    title_pitch: TitlePitchInfo      # Title-First pre-pitched card & tightening record (discover_title_pitch); absent when unpitched
     seat_bounds: dict[str, int]      # outer ms walls against seated neighbours on the same recording (discover_overlap)
     start_cue: int
     end_cue: int
@@ -208,6 +223,7 @@ class ClipData(TypedDict, total=False):
     updated_at: str
     rewind: RewindState
     suspended: dict[str, SuspendedStep]
+    recogniser_silent: dict[str, Health]      # cloud recognisers asked in this clip and never heard (recogniser_witness.settle)
     imported: ImportRecord
     imported_cover: CoverRecord
     withdrawn_covers: list[JsonValue]      # imported covers taken back (cover_import.withdraw), oldest first

@@ -6,13 +6,12 @@ import json
 import re
 
 import pytest
-from fakes import cover_fail, is_judge, is_quality
+from fakes import cover_fail, is_judge
 from test_pipeline_fake_e2e import ScriptedCpa
 import test_review_once as review_once
 
 from src.autoslice.manual_lane import stage_package as sp
 from src.autoslice.manual_lane.adapters import RemoteResult
-from src.autoslice.manual_lane.step6_title import COVER_TEXT_FIXES
 
 NEW_LINES = ["被劝少说点话", "你让我现在说一下嘛"]
 NEW_TITLE = "【李豆沙】她半分钟后真的破防了"
@@ -49,7 +48,7 @@ class ReviewCoverCpa(ScriptedCpa):
             self.rewrite_prompts.append(prompt_text)
             self.rewrite_tries.append(tries)
             response = json.dumps({"cover_lines": next(self.rewrites)}, ensure_ascii=False)
-        elif self.judge_reason and call_id.startswith("review-") and is_judge(call_id) and not is_quality(call_id):
+        elif self.judge_reason and call_id.startswith("review-") and is_judge(call_id) and "-pair" not in call_id:
             response = cover_fail(self.judge_reason)
         else:
             return super().ask(call_id=call_id, prompt_text=prompt_text, model=model, effort=effort,

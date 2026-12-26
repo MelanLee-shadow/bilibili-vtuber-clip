@@ -1,13 +1,16 @@
 """What a reader who was not told the cover words read on the cover, against the words (70-cover; cover_thumb.py's punchline axis).
 
-`compare(lines, punch_line, copied)` -> {"pass", "reason", "doubts", "unread", "small"}:
-- Punchline: every character must be copied as itself (0 misreads, 0 omissions); misreads enter `doubts` (for second-font redraw).
-- Secondary lines: at 180 px feed size a single 1-character minor stroke misread on a >=4-character secondary line is recorded in
-  `small` and tolerated, whereas 2+ character errors or a secondary line garbled beyond recognition (`cost * 2 > len(folded)`)
-  fails `pass` (`False`) so illegible secondary lines never ship under a blanket waiver."""
+`compare(lines, punch_line, copied)` -> {"pass", "reason", "doubts", "unread", "small"}.  One reading passes when
+- the whole picture has at most `len // PER_MISREAD` characters copied wrong (each line's edit cost inside the copy, summed),
+- the punchline group (the lines that are part of `punch_line`) has at most its own `len // PER_MISREAD` of them, and
+- no line is copied wrong in more than half of its characters (`cost * 2 > len`: garbled into other words).
+Only letters, digits and Chinese characters count.  The reader is asked to copy in simplified characters (cover_thumb.md).
+A failing reading lists its misreads in `doubts` ([shown, read_as], for the second-font redraw) and the punchline characters it left
+out in `unread`; a passing one lists what it tolerated in `small`. """
 import unicodedata
 
 UNREAD = "□"
+PER_MISREAD = 8         # one character copied wrong is allowed per 8 characters (the whole picture; the punchline group alone)
 
 
 def chars(text):
@@ -73,46 +76,48 @@ def compare(lines, punch_line, copied):
     segments = [chars(str(t)) for t in (copied or ())]
     copy = [ch for seg in segments for ch in seg]
     punch = "".join(f for f, _ in chars(punch_line))
-    doubts, unread, small, why = [], [], [], []
-    small_ok = True
-    for raw in list(lines) or [punch_line]:
-        line = chars(raw)
-        folded = "".join(f for f, _ in line)
+    misread, unread, why = [], [], []
+    total_n = total_bad = punch_n = punch_bad = 0
+    garbled = False
+    # Match the entire contiguous punch group, not a substring repeated in an earlier line.
+    # Ordinary free-position blocks may put it first, while a side stack always ends with it.
+    rows = [chars(raw) for raw in list(lines) or [punch_line]]
+    texts = ["".join(f for f, _ in row) for row in rows]
+    punch_rows = next((range(i, j) for j in range(len(rows), 0, -1) for i in range(j - 1, -1, -1)
+                       if punch and "".join(texts[i:j]) == punch), ())
+    for index, (raw, line, folded) in enumerate(zip(list(lines) or [punch_line], rows, texts)):
         if not folded:
             continue
-        in_punch = bool(punch) and (folded in punch or punch in folded)
+        in_punch = index in punch_rows
         cost, pairs = _best_fit(folded, segments, copy)
+        total_n += len(folded)
+        total_bad += cost
+        if in_punch:
+            punch_n += len(folded)
+            punch_bad += cost
         if cost * 2 > len(folded):
+            garbled = True
             if in_punch:
                 unread.extend(c for _, c in line)
-                why.append(f"没抄出「{raw}」")
-            else:
-                small_ok = False
-                why.append(f"副行「{raw}」在小图里糊成别的话")
+            why.append(f"「{raw}」在小图里糊成别的话（{len(folded)} 字错 {cost} 字）")
             continue
-        line_bad = 0
         for i, j in pairs:
             shown = line[i][1]
             if j is not None and copy[j][0] == line[i][0]:
                 continue
-            line_bad += 1
             if j is None or copy[j][0] == UNREAD:
                 if in_punch:
                     unread.append(shown)
-                    why.append(f"「{shown}」没读出")
-            elif not in_punch:
-                small.append([shown, copy[j][1]])
-                if len(folded) < 4 or line_bad > 1:
-                    if [shown, copy[j][1]] not in doubts:
-                        doubts.append([shown, copy[j][1]])
-            elif [shown, copy[j][1]] not in doubts:
-                doubts.append([shown, copy[j][1]])
+                why.append(f"「{shown}」没读出")
+            elif [shown, copy[j][1]] not in misread:
+                misread.append([shown, copy[j][1]])
                 why.append(f"“{shown}”抄成了“{copy[j][1]}”")
-        if not in_punch and (line_bad > 1 or (line_bad == 1 and len(folded) < 4)):
-            small_ok = False
-            why.append(f"副行「{raw}」在小图里抄错 {line_bad} 字")
-    ok = not doubts and not unread and small_ok
-    reason = f"不看封面字逐字抄出「{' / '.join(str(t) for t in copied or ())}」：" + ("与封面字一致" if ok else "；".join(dict.fromkeys(why)))
-    if small and ok:
-        reason += "（小字行抄错不算：" + "、".join(f"“{a}”抄成“{b}”" for a, b in small) + "）"
-    return {"pass": ok, "reason": reason, "doubts": doubts, "unread": list(dict.fromkeys(unread)), "small": small}
+    allowed, punch_allowed = total_n // PER_MISREAD, punch_n // PER_MISREAD
+    ok = not garbled and total_bad <= allowed and punch_bad <= punch_allowed
+    count = f"全图 {total_n} 字错 {total_bad} 字（可容 {allowed}），笑点 {punch_n} 字错 {punch_bad} 字（可容 {punch_allowed}）"
+    shown_copy = " / ".join(str(t) for t in copied or ())
+    if ok:
+        reason = f"不看封面字逐字抄出「{shown_copy}」：" + ("与封面字一致" if not total_bad else f"{count}，在容错内：" + "；".join(dict.fromkeys(why)))
+        return {"pass": True, "reason": reason, "doubts": [], "unread": [], "small": misread}
+    reason = f"不看封面字逐字抄出「{shown_copy}」：{count}：" + "；".join(dict.fromkeys(why))
+    return {"pass": False, "reason": reason, "doubts": misread, "unread": list(dict.fromkeys(unread)), "small": []}

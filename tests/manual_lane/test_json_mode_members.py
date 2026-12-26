@@ -30,7 +30,7 @@ NOT_IN_THE_MODE = {
     "writing_canon.py": (1, "the answer is a JSON array (writing_canon.md)"),
     "cover_spoiler.py": (1, "cover-spoiler-read runs on Hydrogen under title_pipeline.pure_gemini, which has not been shown to take json_object"),
     "title_blind_read.py": (1, "title-blind-read runs on Hydrogen under title_pipeline.pure_gemini, which has not been shown to take json_object"),
-    "cover_blind_read.py": (1, "cover-blind-read shares title-blind-read (Hydrogen under title_pipeline.pure_gemini)"),
+    "cover_blind_read.py": (1, "cover-blind-read (Hydrogen under title_pipeline.pure_gemini)"),
     "playbook_step3.py": (1, "a conversation (subtitle-agent): an unreadable turn is its own protocol_error and the next turn goes on"),
     "review_cover.py": (1, "cover-text-fix with max_attempts=1: a rejected answer is that call's COVER_TEXT_SHAPE path, not a re-ask"),
     # step_io.py: ask_json passes the caller's `json_object` on (a variable), json_asker passes True
@@ -67,10 +67,14 @@ def test_every_prompt_of_a_call_in_the_mode_says_json():
     from src.autoslice.manual_lane.step_io import PROMPTS
 
     for name in ("boundary", "boundary_extend", "cover_brief", "cover_emote", "cover_text_fix", "collab_guests",
-                 "compilation_select", "compilation_select_again", "entity_lookup", "entity_settle", "guest_identity", "knowledge_observe", "persona_observe",
-                 "reference_spot", "review", "review_held", "title", "title_pick", "title_polish", "title_understand",
-                 "title_understand_merge", "trim"):
+                 "compilation_select", "compilation_select_again", "discover_title_blind", "discover_title_pitch",
+                 "entity_lookup", "entity_settle", "guest_identity", "knowledge_observe", "persona_observe",
+                 "reference_spot", "review", "review_held", "title_understand", "trim"):
         assert "json" in (PROMPTS / f"{name}.md").read_text(encoding="utf-8").lower(), name
+    # the writer's prompt ends with the writer body's `## 输出` (each channel's references/writer-prompt.md)
+    root = Path(__file__).resolve().parents[2] / "assets"
+    for projection in sorted(root.glob("*/title_editorial_method.json")):
+        assert "json" in json.loads(projection.read_text(encoding="utf-8"))["writer"].split("## 输出", 1)[1].lower(), projection
 
 
 class _Seen:
@@ -102,7 +106,7 @@ def _ask(ctx, **kw):
 
 
 def test_ask_json_in_the_mode_asks_again_for_an_unreadable_answer_and_keeps_only_the_good_one(tmp_path):
-    # the helper of title-pick, title-polish, references and cover-text-fix
+    # the helper of references and cover-text-fix
     ctx = _ctx(tmp_path, [BROKEN, GOOD])
     (value, why), calls = _ask(ctx, json_object=True)
     assert (value, why) == ({"a": "好"}, "") and ctx.adapters.cpa.seen == [True, True] and len(calls) == 1

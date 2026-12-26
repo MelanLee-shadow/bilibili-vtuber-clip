@@ -62,7 +62,7 @@ def _run(tmp_path, monkeypatch, reviews):
     monkeypatch.setattr(sp, "description_text", lambda t, p=None: "简介")
     cpa = _FirstModelLeavesValuesOut({"boundary": json.dumps({"verdict": "ACCEPT", "start_cue": 6, "end_cue": 40,
                                                               "reason": "完整"}),
-                                      "title": [FIRST, FIRST, AGAIN, AGAIN, AGAIN], "review": list(reviews)})
+                                      "title": [FIRST, AGAIN, AGAIN], "review": list(reviews)})
     ctx = make_ctx(tmp_path, remote=_remote(), cpa=cpa)
     return ctx, cpa, run_clip(ctx, STEPS)
 
@@ -176,9 +176,9 @@ def test_a_rerun_of_a_question_that_moved_on_reuses_the_fallback_answer_without_
     monkeypatch.setenv("MANUAL_LANE_TITLE_PURE_GEMINI", "1")
     cpa = _CutOnFirst()
     ctx = make_ctx(tmp_path, remote=FakeRemote(), cpa=cpa)
-    rec = step_io._ask_cpa(ctx, "title-read-1", "Q", purpose="title-read")
+    rec = step_io._ask_cpa(ctx, "title-read-1", "Q", purpose="title-merge")
     first, fallback = cpa.models[0], step_io.fallback_chain(cpa.models[0])[0]
     assert cpa.models == [first] * 9 + [fallback] and rec["model"] == fallback      # ten requests, nine refusals, moved on
-    again = step_io._ask_cpa(ctx, "title-read-1", "Q", purpose="title-read")
+    again = step_io._ask_cpa(ctx, "title-read-1", "Q", purpose="title-merge")
     assert cpa.models == [first] * 9 + [fallback], "the rerun asked a model again"
     assert again["response_text"] == '{"main_line": "fallback"}' and again.get("cached") is True

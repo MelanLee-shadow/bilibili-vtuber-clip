@@ -1,6 +1,7 @@
 """Why the owner graded a title bad decides what step 6 does with it (U608 行政 on 676950): only a moment he
 refused as such (「这句话根本不是笑点」) is not written on again, by the title and the cover text alike, through the one
-definition `title_verdicts.refused_lines`; a title he faulted for its writing (：这个选题不错，但写法还要再好一点) leaves its moment open and goes to the writer and the title polish as what to write better."""
+definition `title_verdicts.refused_lines`; a title he faulted for its writing (：这个选题不错，但写法还要再好一点) leaves its moment open.  Since his graded titles and his words on them are no part
+of the writer's prompt: what he taught about writing is in references/writer-prompt.md, and his own pairs are its examples."""
 from __future__ import annotations
 
 import json
@@ -89,12 +90,10 @@ def test_the_title_and_the_cover_text_are_held_to_the_one_definition(tmp_path, m
     assert "owner_refused_moment" not in open_moment["failed"]
 
 
-def test_the_writer_and_the_polish_are_told_what_he_faulted_in_the_writing(tmp_path, monkeypatch):
+def test_the_writer_is_not_given_his_graded_titles_or_his_words_on_them(tmp_path, monkeypatch):
     _one_clip(monkeypatch, "writing", tmp_path)
-    answer = json.dumps({"candidates": [{"title_body": "她半分钟后真的破防了", "on_stage": ["李豆沙"],
-                                         "punchline_person": "她越长大越讨厌看那种有规矩的",
-                                         "swap_check": {"holds_with_other_host": False, "reason": "换主播不成立"}}] * 2,
-                         "recommended": 0, "cover_lines": ["破防了", "半分钟就崩"]}, ensure_ascii=False)
+    answer = json.dumps({"candidates": [{"title_body": "她半分钟后真的破防了", "cover_lines": ["破防了", "半分钟就崩"],
+                                         "on_stage": ["李豆沙"]}] * 2, "order": [0, 1]}, ensure_ascii=False)
     cpa = FakeCpa([answer])
     ctx = make_ctx(tmp_path / "w", remote=FakeRemote(), cpa=cpa)
     ctx.state.data["clip"]["cid"] = "clip_r2"                  # a revision of the manuscript he went through
@@ -102,8 +101,5 @@ def test_the_writer_and_the_polish_are_told_what_he_faulted_in_the_writing(tmp_p
     (ctx.clip_dir / "subs/final.srt").write_text(SUBS, encoding="utf-8")
     picked = si.pick_title(ctx)
     assert not isinstance(picked, StepOutcome), picked
-    polish = [p for c, p in zip(cpa.calls, cpa.prompts, strict=True) if c.startswith("title-polish")]
-    for prompt in (cpa.title_prompts[0], *polish):
-        assert "## 频道主看过本片之前的标题：毛病在写法" in prompt
-        assert "- 我在卡我在无响应，但你刚刚在抓耶" in prompt and "这句话根本不是笑点，写得也不好" in prompt
-    assert polish, cpa.calls
+    prompt = cpa.title_prompts[0]
+    assert "毛病在写法" not in prompt and "这句话根本不是笑点，写得也不好" not in prompt

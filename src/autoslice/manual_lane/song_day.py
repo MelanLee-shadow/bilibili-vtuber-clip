@@ -1,4 +1,4 @@
-"""The day's song clip (docs/pipeline/50-song-lane.md; 默认每天 5 条谈话切片、1 条歌切).
+"""The day's song clip (docs/pipeline/50-song-lane.md; 默认每天 1 条歌切（谈话切片的每日条数见配额资产，现为 3 条）).
 
 Discover keeps a recording's song windows in recall.json (kind "song") but seats only talk: a song has its own producer,
 the song lane's private-directory entry, which `scripts/manual_lane_song.py` calls on the media host.  Until
