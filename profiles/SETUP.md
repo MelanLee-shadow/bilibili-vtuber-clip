@@ -125,6 +125,10 @@ Agent 对照 `pre_recording_review` 逐项检查。标为 `verify_source` 的要
      `AUTOSLICE_PROFILE=<id> .venv/bin/python -m src.autoslice.manual_lane.mishearing` 重新生成误听对照。
    - `slice_selection_metric.md`：必须换成自己频道的，是「## 优先级分层」里以「第一层」开头的那一条（这个频道什么题材最要紧）。
      文中的 `lidousha_centrality` 是代码里的评分字段名，意思是“和主播本人有多相关”，不要改名。
+   - `upload_description.json`（可选）：填写本频道的主页、直播间等简介内容，格式为 `{"lines": ["第一行", "第二行"]}`，
+     并在 `profile.json` 的 `assets.files` 中登记 `"upload_description": "upload_description.json"`。
+     新稿简介末尾默认附上本项目的 GitHub 链接作为出处；这是所有频道共用的默认设置，配置新频道时无需重复填写，也无需修改源码。
+     如果这个项目帮到了你，感谢你保留这行出处，让更多人也能找到它。这是一项自愿致谢，不是额外的许可条件。
 
 填 `profile.json` 时：`host_speaker_label` / `guest_speaker_label` 是字幕里主播和其他人的说话人标签（主播的通常就是主播名）；
 `speaker_identity_aliases` 是固定的名单：人工标注或导入的说话人记录里，写着这些名字的句子算主播说的（通常是主播名和 profile id）；`cover_identity` 的每一项都不能是空串，没有内容就写“（暂无）”。

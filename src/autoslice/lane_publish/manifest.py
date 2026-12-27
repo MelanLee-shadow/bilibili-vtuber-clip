@@ -129,7 +129,7 @@ def make(*, video: Path, cover: Path, package_audit: Path, title: str, tags: str
         # archive's description is made; the upload re-reads it (first.py).
         doc["description"] = with_current_attribution(doc["description"])
         if foreign := foreign_urls(doc["description"]):
-            raise Refused(GATE, f"新稿简介里有站外网址：{'、'.join(foreign)}（简介不放外链，只留 B 站域名）；"
+            raise Refused(GATE, f"新稿简介里有站外网址：{'、'.join(foreign)}（简介只允许项目署名链接与 B 站域名）；"
                                 "改包里的简介来源（频道简介资产或 description_extra）后重新封包")
         raw_tags = [t.strip() for t in (tags or "").split(",")] if (tags or "").strip() else []
         if not raw_tags:

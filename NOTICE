@@ -4,10 +4,6 @@ Copyright 2026 MelanLee-shadow
 This product includes software developed by MelanLee-shadow
 (https://github.com/MelanLee-shadow/bilibili-vtuber-clip).
 
-Public ASR service integration is based on community protocol research from:
-- SocialSisterYi/bcut-asr (https://github.com/SocialSisterYi/bcut-asr)
-- notepower2k1/CapCap (https://github.com/notepower2k1/CapCap)
-
 Bundled third-party assets in this repository:
 - assets/vad/silero_vad.onnx from snakers4/silero-vad (MIT License,
   https://github.com/snakers4/silero-vad)

@@ -84,7 +84,7 @@ def _record_tags(work, cid) -> str:
 def test_make_manifest_and_verify_carry_the_packages_description_with_its_extra(sealed, tmp_path, capsys, lane_season):
     from src.autoslice.lane_publish import audit as lane_audit
     from src.autoslice.lane_publish.cli import main
-    from src.autoslice.upload_description import description_for_title
+    from src.autoslice.upload_description import PROJECT_ATTRIBUTION_LINE, description_for_title
 
     root, cid, _ = sealed
     work = fs.clone_package(root, tmp_path / "out" / "2026-10-30" / root.name)
@@ -101,7 +101,7 @@ def test_make_manifest_and_verify_carry_the_packages_description_with_its_extra(
     # The description definition the package's description is written from (the A9 check recomputes it with the extra).
     submission = description_for_title((work / f"{cid}.title.txt").read_text(encoding="utf-8").strip(),
                                        submission=True, extra=fs.EXTRA)
-    assert submission.endswith("\n" + fs.EXTRA)
+    assert submission.endswith("\n" + fs.EXTRA + "\n\n" + PROJECT_ATTRIBUTION_LINE)
     # a file the manifest binds that changed afterwards is refused by verify
     video = work / f"{cid}.mp4"
     fs.replace_bytes(video, video.read_bytes() + b"\0")
@@ -125,9 +125,10 @@ def test_without_extra_make_manifest_and_verify_take_the_packages_description(tm
 
 
 def test_description_extra_lines_render_one_per_line_after_the_related_lines(sealed):
-    from src.autoslice.upload_description import description_for_title
+    from src.autoslice.upload_description import PROJECT_ATTRIBUTION_LINE, description_for_title
 
     root, cid, _ = sealed
     title = (root / f"{cid}.title.txt").read_text(encoding="utf-8").strip()
     lines = [fs.EXTRA + ".", "第二行简介"]
-    assert description_for_title(title, extra=lines) == description_for_title(title) + "\n" + lines[0] + "\n" + lines[1]
+    base = description_for_title(title).removesuffix("\n\n" + PROJECT_ATTRIBUTION_LINE)
+    assert description_for_title(title, extra=lines) == base + "\n" + lines[0] + "\n" + lines[1] + "\n\n" + PROJECT_ATTRIBUTION_LINE

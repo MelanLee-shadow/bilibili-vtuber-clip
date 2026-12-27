@@ -25,11 +25,12 @@ def test_description_is_the_uploader_rendering_with_reviewed_partner_lines():
     text = sp.description_text(REVIEWED_TITLE)
     assert text == description_for_title(REVIEWED_TITLE)
     # a new archive is posted without a declared type, so no repost source leads its description
-    assert text.splitlines()[0] == "本切片由 bilibili-vtuber-clip 项目提供，介绍视频：BV1gomoz7EcC（av117800450398239）"   # no outside link
+    assert text.splitlines()[0] == "李豆沙个人主页：https://space.bilibili.com/1703797642"
     assert description_for_title(REVIEWED_TITLE, source="https://live.bilibili.com/") == "https://live.bilibili.com/\n" + text
     assert description_for_title(REVIEWED_TITLE, submission=True, source="https://live.bilibili.com/") == text
     assert text.endswith("相关主播：礼墨Sumi https://space.bilibili.com/435243735\n"
-                         "相关主播：安晚awa https://space.bilibili.com/1377219279")
+                         "相关主播：安晚awa https://space.bilibili.com/1377219279\n\n"
+                         "本切片由 bilibili-vtuber-clip 项目提供：https://github.com/MelanLee-shadow/bilibili-vtuber-clip")
     assert not text.endswith("\n")   # the uploader's bytes carry no trailing newline
 
 
