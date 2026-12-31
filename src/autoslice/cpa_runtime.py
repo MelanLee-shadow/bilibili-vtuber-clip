@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-
 import json
 import os
 import stat
@@ -127,5 +126,3 @@ def observed_model_request(*, model: str, kind: str, transport: str):
     finally:
         record_cpa_event('model_request', {'model':model, 'kind':kind, 'transport':transport,
             'status':status, 'elapsed_seconds':round(time.monotonic()-started,3)})
-
-

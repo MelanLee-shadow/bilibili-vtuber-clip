@@ -113,6 +113,10 @@
     "probe_model_doc": "The gateway's cheapest model.  The first time a listening model fails in a run, one one-line request goes to it and, when that fails too, one to this model: a relay says why a model is down, and then the model is not asked again for ten minutes instead of again and again (listen_windows.py, PROBE).",
     "ladder": "asr_first",
     "whole_witness": "mai,moss",
+    "window_mai_mode": "proper_noun_only",
+    "window_mai_max_s": 25.0,
+    "window_mai_margin_s": 1.5,
+    "window_mai_merge_gap_s": 1.0,
     "change_needs_listening": true,
     "change_source": "TASK-30：COACH-ADVICE e05 §2「这句你没有听过音：不采用 CPA 的读法……回到第 2 步补听一次，按听写结果定」，§4「几家 ASR 的错误往往相同……不要因为家数多就直接保留」。在不听音的级（窗口 ASR、只看文字），CPA 把现稿改成另一种实义写法、而这个疑点还没有任何 Gemini 听写时，不算定下，交给后面的听写级；CPA 拿到听写后重新定，答案照用（U107），计票家数不变（U59）"
   },
@@ -200,7 +204,83 @@
     "peer_min_videos": 1,
     "shared_path_min_chunks": 3,
     "shared_path_min_share": 0.2,
-    "shared_path_min_clips": 2
+    "shared_path_min_clips": 2,
+    "voice_seg_min_chunks": 25,
+    "voice_seg_chunk_ratio": 0.035,
+    "voice_clip_min_chunks": 3,
+    "voice_clip_chunk_ratio": 0.04,
+    "open_nonhost_min_chunks": 4,
+    "open_nonhost_chunk_ratio": 0.02,
+    "title_callin_cues": [
+      "连麦",
+      "水友",
+      "点歌连麦",
+      "观众连麦",
+      "上麦"
+    ],
+    "title_collab_cues": [
+      "联动",
+      "礼物交换",
+      "交换礼物",
+      "圆桌",
+      "茶话会",
+      "派对",
+      "线下",
+      "合宿",
+      "聚会",
+      "团建",
+      "多人",
+      "双人",
+      "三人",
+      "四人",
+      "五人"
+    ],
+    "title_solo_cues": [
+      "单人",
+      "单排",
+      "单刷",
+      "单通",
+      "独自",
+      "个人回",
+      "个人杂谈",
+      "个人歌回"
+    ],
+    "title_recap_cues": [
+      "感想",
+      "回顾",
+      "回忆",
+      "复盘",
+      "总结",
+      "repo",
+      "游记",
+      "返图",
+      "后记",
+      "vlog",
+      "回看"
+    ],
+    "title_collab_exclusions": [
+      "动物派对",
+      "猛兽派对",
+      "蛋仔派对",
+      "马力欧派对",
+      "马里奥派对",
+      "派对之星",
+      "派对游戏",
+      "线下漫展"
+    ],
+    "chat_group_peer_cues": [
+      "几个人",
+      "线下",
+      "同框",
+      "嘉宾",
+      "联动",
+      "全员"
+    ],
+    "common_alias_exclusions": [
+      "无奈",
+      "奈何",
+      "奈斯"
+    ]
   },
   "cpa": {
     "_doc": "CPA 文本与看图调用的模型和换模型兜底（唯一真值由 provider_failure_class.configured_fallback_model 读取本节，供 step_io._ask_cpa、cpa_model_ladder.py / llm_via_cpa.sh、pick_frame.py、cover_vision.py 共用）。model 是所有未单独指定模型的文本调用默认模型，vision_model 是看图调用默认模型，默认均为 gpt-6.2-sol。主模型先走完自己的各条通道（Antigravity → CPA；CPA 内部免费 → 中转 → 付费由 CPA 管）；兜底模型按主模型查 fallback_models（写空串＝没有兜底），表里没有的用 fallback_model。现行全线统一使用 gpt-6.2-sol，fallback_model 设为空串 \"\"——Sol 在自身通道全部耗尽或受阻时绝不自动切往 gemini-4-neon，遇到额度/余额/繁忙直接按 suspend.py 挂起切片、待恢复后续跑；fallback_models 仅服务显式开启 pure_gemini 或 hybrid 实验开关时的 Gemini 主模型（Neon→Hydrogen；Hydrogen 的非听音用途→Sol，现金价更低；听音永不换模型，只标待听挂起，守卫 tests/test_fallback_never_dearer.py 核对）；写稿、读片和封面字单读（title、title-merge、cover-blind-read）使用 gpt-6.3-astra，它的文本调用答不成时换现金价更低的 gpt-6.2-sol（听音的 38m 仍不换模型）。思考档按 fallback_efforts 一对一对应（low→low、medium→medium、high→high）；fallback_min_output_tokens 为 Gemini 回退模型保底输出上限（32768，防 reasoning_tokens 挤占输出被截断）。每次新调用都先试主模型，缓存键带实际作答模型，不互相冒充。judge_purposes 列出判官类用途（title-judge、review）：若在实验开关下触发了回退模型，在 PROCESS、cpa[]、title/accepted.json、REVIEW.md 与 FMR reviewer_id 里留痕，并由 manual_lane.py status 单列待抽查。",
@@ -421,6 +501,12 @@
         "max_output_tokens": 8192,
         "reason": "discover 选片零字幕首页盲选竞标：不传原片字幕，从信息流观众视角独立复核预拟题封卡片是否有点击钩子并筛出平淡白开水；属于审他人结论的把关复核，归 high。",
         "source": "U168（判官/复核 -> high）；U442/U445（选片与标题联动由流水线自决）；提示词 assets/manual_lane/prompts/discover_title_blind.md"
+      },
+      "compliance": {
+        "effort": "high",
+        "max_output_tokens": 8192,
+        "reason": "成片打包前只读正交合规风险审查：结合全片精修字幕、说话人、主播念读弹幕因果归属、同时段弹幕、已有封面/布局视觉判读与原录播前后 60 秒语境，单次判断五类上传合规风险并逐条回锚原文证据；属 U168 判官复核类，归 high 档，走统一 cpa.model（gpt-6.2-sol，fallback_model 为空串，耗尽挂起续跑）。",
+        "source": "U168（判官/整片审查 -> high）；docs/pipeline/80-package-delivery.md 正交合规风险门"
       }
     }
   },
@@ -1066,7 +1152,8 @@
       "discover-topics": "none｜归类；回答不能用时当天不归并照常排座，账本写明",
       "discover-lead-in": "none｜找前因从哪一句起（挑选）；只问召回已判看不懂的候选，答接不上时候选原样不做、不另扣；回答不能用时当天不接前因照常排座，账本写明",
       "discover-title-pitch": "none｜选片排座前预拟题封并反推紧凑窗口；必切看点与主人标记不受影响，回答不能用时当天按原评分排座，账本写明",
-      "discover-title-blind": "none｜选片排座前零字幕首页盲选竞标；与预拟题封双证人配合，回答不能用时当天按原评分排座，账本写明"
+      "discover-title-blind": "none｜选片排座前零字幕首页盲选竞标；与预拟题封双证人配合，回答不能用时当天按原评分排座，账本写明",
+      "compliance": "free｜成片打包前只读正交合规风险扫描：单次输出候选风险由确定性核原文回锚与熟人豁免后定档，命中高危仅阻断打包待人工复核不触发付费重做，调用失败按挂起续跑不扣片"
     }
   },
   "audio_under_subtitle": {
@@ -1120,5 +1207,17 @@
       "public_poll_s": 30,
       "new_part_wait_s": 900
     }
+  },
+  "single_vod_review": {
+    "_doc": "Standalone Single-VOD (N=1) S3-Wide selective gpt-6.3-astra audio review (Module C.2). Queries only unsplit cues that fail the duration-dependent margin gate, flip sign vs raw host LLR, or carry internal hard punctuation / mixed witness voice groups, capped by descending priority at max_lines. Every reply must pass two-step anti-adsorption sound_match verification across runs independent passes.",
+    "enabled": false,
+    "model": "gpt-6.3-astra",
+    "effort": "medium",
+    "runs": 2,
+    "max_lines": 24,
+    "margin_long": 0.75,
+    "margin_short": 0.85,
+    "short_threshold_s": 0.85,
+    "sound_share_min": 0.4
   }
 }

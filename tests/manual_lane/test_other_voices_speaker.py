@@ -248,7 +248,11 @@ def test_coverage_is_the_share_of_the_cue_found_in_order_in_the_screen_subtitle(
 
 def test_only_a_readable_playing_frame_counts_as_a_video(tmp_path):
     frame = {"id": "s0", "t": 1.0, "ok": True, "video_playing": True}
-    assert ov.video_playing([frame])
+    # P7: a single subtitle-less frame cannot hijack a clip into video mode;
+    # requires >= 2 readable playing frames OR >= 1 frame with video_subtitle / synced_lyrics.
+    assert not ov.video_playing([frame])
+    assert ov.video_playing([frame, dict(frame, id="s1", t=2.0)])
+    assert ov.video_playing([dict(frame, video_subtitle="画面字幕")])
     assert not ov.video_playing([dict(frame, video_playing=False), dict(frame, ok=False)])
     assert not ov.video_playing([])
 

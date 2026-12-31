@@ -40,7 +40,11 @@ def _setup_clip(tmp_path: Path, cpa, *, subtitle_text: str | None = None):
 def test_blind_read_prompt_has_no_context_slot():
     blind_md = (PROMPTS_DIR / "title_blind_read.md").read_text(encoding="utf-8")
     assert "{candidates}" in blind_md
-    assert "V圈常见词" in blind_md and "跳脱句" in blind_md and "前后两句看不出有什么关系" in blind_md
+    assert (
+        "V圈常见词" in blind_md
+        and "省掉关键过桥动作或抽空脑洞假设前提的跳脱句" in blind_md
+        and "前后两句看不出有什么关系" in blind_md
+    )
     for forbidden in ("{context}", "{subtitles}", "{main_line}", "{punchline}", "{circle_context}", "{fans_name}"):
         assert forbidden not in blind_md, f"blind-read prompt must never accept {forbidden}"
     for gone in ("title.md", "title_polish.md", "title_pick.md", "title_lean_writer.md"):

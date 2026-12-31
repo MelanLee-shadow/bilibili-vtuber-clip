@@ -118,7 +118,8 @@ def manifest_extension(
         new_rules, table_path = parse_surface_spec(new_text, repo)
         if old_path is not None or new_rules or table_path is None:
             raise ValueError("invalid surface-table conversion")
-        if old_rules != load_table_surface_rules(table_path):
+        table_rules = load_table_surface_rules(table_path)
+        if len(table_rules) < len(old_rules) or table_rules[: len(old_rules)] != old_rules:
             raise ValueError("surface-table conversion differs from the frozen inline rules")
         new["text_normalization"] = old_text
         converted = True

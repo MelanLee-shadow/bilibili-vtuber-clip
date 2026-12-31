@@ -3,17 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>说话人听音标注</title>
+<title>__PAGE_TITLE__</title>
 <style>
 :root{
   --bg:#f4f5f7; --panel:#ffffff; --text:#1b2027; --muted:#5f6b7a; --line:#dfe3e8; --bar:#ffffffee;
   --lds:#1b64d4; --lds-bg:#e6effd;
   --sumi:#a1122a; --sumi-bg:#fbe8eb;
   --awa:#7a3ec8; --awa-bg:#f0e8fb;
+  --p4:#0e7490; --p4-bg:#e0f4f8;
+  --p5:#4d7c0f; --p5-bg:#ecfccb;
   --unk:#6a7480; --unk-bg:#eceff2;
   --chg:#d9730d; --chg-bg:#fff3e3;
   --ok:#17803f; --ok-bg:#e5f5ea;
-  --warn:#b42318; --sel:#0f62fe; --play:#12a150;
+  --warn:#b42318; --sel:#0f62fe; --play:#12a150; --ctx:#3d4652;
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
@@ -21,10 +23,12 @@
     --lds:#7db0ff; --lds-bg:#172846;
     --sumi:#ff8d9d; --sumi-bg:#3b1822;
     --awa:#c8a5ff; --awa-bg:#2a1c47;
+    --p4:#5eead4; --p4-bg:#13353a;
+    --p5:#a3e635; --p5-bg:#243514;
     --unk:#aab3bf; --unk-bg:#2a2f37;
     --chg:#ffb15c; --chg-bg:#3a2a14;
     --ok:#5fd18b; --ok-bg:#16301f;
-    --warn:#ff8a80; --sel:#6ea1ff; --play:#4ade80;
+    --warn:#ff8a80; --sel:#6ea1ff; --play:#4ade80; --ctx:#c3ccd8;
   }
 }
 :root[data-theme="dark"]{
@@ -32,10 +36,12 @@
   --lds:#7db0ff; --lds-bg:#172846;
   --sumi:#ff8d9d; --sumi-bg:#3b1822;
   --awa:#c8a5ff; --awa-bg:#2a1c47;
+  --p4:#5eead4; --p4-bg:#13353a;
+  --p5:#a3e635; --p5-bg:#243514;
   --unk:#aab3bf; --unk-bg:#2a2f37;
   --chg:#ffb15c; --chg-bg:#3a2a14;
   --ok:#5fd18b; --ok-bg:#16301f;
-  --warn:#ff8a80; --sel:#6ea1ff; --play:#4ade80;
+  --warn:#ff8a80; --sel:#6ea1ff; --play:#4ade80; --ctx:#c3ccd8;
 }
 *{box-sizing:border-box}
 html{scroll-behavior:auto}
@@ -47,15 +53,27 @@ button{cursor:pointer}
 kbd{font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--bg);border:1px solid var(--line);
   border-bottom-width:2px;border-radius:4px;padding:2px 5px;margin:0 2px;color:var(--text);white-space:nowrap}
 
+body[data-mode="doubts"] .mode-speaker-only{display:none !important}
+body[data-mode="speaker"] .mode-doubts-only{display:none !important}
+body[data-mode="combined"] .mode-doubts-only{display:none !important}
+
 /* 顶部说明 */
 #top{max-width:1100px;margin:0 auto;padding:18px 16px 8px}
 #top h1{margin:0 0 4px;font-size:21px}
-#top .sub{color:var(--muted);font-size:13.5px}
+#top .sub,.muted{color:var(--muted);font-size:13.5px}
 #help{margin-top:12px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
 #help summary{cursor:pointer;font-weight:600}
 #help ul{margin:8px 0 2px;padding-left:20px}
 #help li{margin:3px 0}
 #help .note{color:var(--muted);font-size:13px}
+
+/* 顶部多音轨切换栏 */
+.trackbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:4px 8px;background:var(--panel);
+  border:1px solid var(--line);border-radius:9px}
+.trackbar[hidden]{display:none}
+.trk-label{font-size:12.5px;color:var(--muted);font-weight:600;margin-right:2px}
+.trk-btn{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:2px 10px;font-size:13px;font-weight:600}
+.trk-btn.active{background:var(--sel);border-color:var(--sel);color:#fff}
 
 /* 吸顶工具栏 */
 #bar{position:sticky;top:0;z-index:20;background:var(--bar);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
@@ -63,7 +81,7 @@ kbd{font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(-
 #bar .in{max-width:1100px;margin:0 auto;padding:7px 16px;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:13.5px}
 #bar label{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;cursor:pointer}
 #bar select,#bar .btn{background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:3px 8px}
-#bar .btn:hover,.tbtn:hover,.sb:hover{filter:brightness(.96)}
+#bar .btn:hover,.tbtn:hover,.sb:hover,.trk-btn:hover,.cand-btn:hover{filter:brightness(.96)}
 #bar .btn.primary{background:var(--sel);border-color:var(--sel);color:#fff}
 #bar .sep{flex:1 1 auto}
 #qjump{max-width:15em}
@@ -72,13 +90,24 @@ kbd{font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(-
 #opts select,#opts .btn{background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:3px 8px}
 #cnt b{color:var(--chg)}
 #cnt .ok{color:var(--ok)}
-#stat{color:var(--muted)}
+#stat,#save,#copyMsg{color:var(--muted)}
 #stat.err,#save.err{color:var(--warn);font-weight:600}
-#save{color:var(--muted)}
 
-/* 题节 */
+/* 题节与字词疑点卡片 */
 #list{max-width:1100px;margin:10px auto 0;padding:0 12px}
 .q{margin:14px 0;scroll-margin-top:calc(var(--barh,48px) + 4px)}
+article.q{background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--chg);border-radius:8px;padding:10px 14px;margin:12px 0}
+.q.sel{outline:2px solid var(--sel);outline-offset:1px}
+article.q h2{font-size:15px;margin:0 0 4px}
+article.q .cur{font-size:17px;margin:6px 0}
+article.q .ctx{font-size:13.5px;color:var(--ctx);border-top:1px dashed var(--line);padding-top:6px;margin-top:6px}
+article.q .ctx .t{font-weight:700;color:var(--chg)}
+article.q ul.rd{margin:4px 0 6px;padding-left:20px;font-size:13.5px}
+article.q fieldset{border:1px solid var(--line);border-radius:6px;margin:8px 0;padding:6px 10px}
+article.q fieldset label{display:block;margin:3px 0}
+article.q input[type=text]{width:70%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:5px;padding:2px 6px}
+article.q audio{width:100%;max-width:520px;margin:4px 0}
+
 .qh{position:sticky;top:var(--barh,48px);z-index:10;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;
   background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;cursor:pointer;user-select:none}
 .qh .arrow{display:inline-block;width:1.1em;color:var(--muted);transition:transform .12s}
@@ -96,6 +125,8 @@ kbd{font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(-
 .cue.sp-lds{border-left-color:var(--lds)}
 .cue.sp-sumi{border-left-color:var(--sumi)}
 .cue.sp-awa{border-left-color:var(--awa)}
+.cue.sp-p4{border-left-color:var(--p4)}
+.cue.sp-p5{border-left-color:var(--p5)}
 .cue.sp-unk{border-left-color:var(--unk)}
 .cue:not(.in-cut) .txt{color:var(--muted)}
 .cue.changed{background:var(--chg-bg);border-top-color:var(--chg);border-right-color:var(--chg);border-bottom-color:var(--chg)}
@@ -115,16 +146,20 @@ kbd{font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(-
 .sp-lds .pill{background:var(--lds-bg);color:var(--lds)}
 .sp-sumi .pill{background:var(--sumi-bg);color:var(--sumi)}
 .sp-awa .pill{background:var(--awa-bg);color:var(--awa)}
+.sp-p4 .pill{background:var(--p4-bg);color:var(--p4)}
+.sp-p5 .pill{background:var(--p5-bg);color:var(--p5)}
 .chip{font-size:11.5px;border:1px solid var(--chg);color:var(--chg);border-radius:5px;padding:0 5px;font-weight:700}
 .chip.ok{border-color:var(--ok);color:var(--ok)}
 .chip:empty{display:none}
-.spbtns{display:inline-flex;gap:4px}
+.spbtns{display:inline-flex;flex-wrap:wrap;gap:4px}
 .sb{border:1.5px solid currentColor;background:transparent;border-radius:7px;padding:1px 9px;font-size:13px;line-height:1.7;font-weight:600}
 .sb kbd{margin:0 4px 0 0;padding:1px 4px;color:inherit;background:transparent;border-color:currentColor;opacity:.75}
-.sb-lds{color:var(--lds)} .sb-sumi{color:var(--sumi)} .sb-awa{color:var(--awa)} .sb-unk{color:var(--unk)}
+.sb-lds{color:var(--lds)} .sb-sumi{color:var(--sumi)} .sb-awa{color:var(--awa)} .sb-p4{color:var(--p4)} .sb-p5{color:var(--p5)} .sb-unk{color:var(--unk)}
 .sp-lds .sb-lds{background:var(--lds);color:var(--panel)}
 .sp-sumi .sb-sumi{background:var(--sumi);color:var(--panel)}
 .sp-awa .sb-awa{background:var(--awa);color:var(--panel)}
+.sp-p4 .sb-p4{background:var(--p4);color:var(--panel)}
+.sp-p5 .sb-p5{background:var(--p5);color:var(--panel)}
 .sp-unk .sb-unk{background:var(--unk);color:var(--panel)}
 .cue:not(.mine) .rv{display:none}
 .sbtn{border:1px solid var(--line);background:var(--bg);border-radius:7px;padding:1px 9px;font-size:13px;line-height:1.7}
@@ -136,7 +171,7 @@ kbd{font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(-
 .role{border:1px solid var(--line);border-radius:5px;padding:0 5px}
 .tcol{min-width:0}
 .vpn{font-size:11.5px;line-height:1.4;margin-top:1px;white-space:nowrap;letter-spacing:-.2px}
-.vpn .vp-lds{color:var(--lds)}.vpn .vp-sumi{color:var(--sumi)}.vpn .vp-awa{color:var(--awa)}
+.vpn .vp-lds{color:var(--lds)}.vpn .vp-sumi{color:var(--sumi)}.vpn .vp-awa{color:var(--awa)}.vpn .vp-p4{color:var(--p4)}.vpn .vp-p5{color:var(--p5)}
 .vpn .top{font-weight:800;text-decoration:underline;text-underline-offset:2px}
 .chip.维护者{background:var(--ok);border-color:var(--ok);color:var(--panel);font-weight:700}
 .cue.maintainerc{border-top-color:var(--ok);border-right-color:var(--ok);border-bottom-color:var(--ok)}
@@ -149,10 +184,23 @@ kbd{font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(-
 .notetxt{font-size:13px;color:var(--chg)}
 .notetxt:empty{display:none}
 
+/* 合并模式行内字词候选区 */
+.doubt-panel{margin-top:6px;padding:6px 9px;background:var(--bg);border:1px dashed var(--chg);border-radius:7px;font-size:13px}
+.doubt-head{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:5px;color:var(--muted);font-size:12px}
+.doubt-tag{background:var(--chg-bg);color:var(--chg);border:1px solid var(--chg);border-radius:5px;padding:0 5px;font-weight:700}
+.cand-list{display:flex;flex-wrap:wrap;gap:5px}
+.cand-btn{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:2px 8px;font-size:13px;text-align:left}
+.cand-btn.active{border-color:var(--sel);background:var(--lds-bg);color:var(--lds);font-weight:600}
+.cand-src{font-size:11.5px;color:var(--muted);margin-left:4px}
+.doubt-extra{margin-top:5px;font-size:12.5px;color:var(--ctx)}
+.doubt-extra summary{cursor:pointer;color:var(--muted)}
+.doubt-extra ul{margin:4px 0 2px;padding-left:18px}
+
 /* 过滤（选中句始终保留，避免刚改完就消失） */
 #list.f-cut .cue:not(.in-cut):not(.sel),
 #list.f-todo .cue:not(.todo):not(.sel),
-#list.f-mine .cue:not(.mine):not(.sel){display:none}
+#list.f-mine .cue:not(.mine):not(.sel),
+#list.f-doubt .cue:not(.has-doubt):not(.sel){display:none}
 
 /* 底部导出框 */
 #exportbox{max-width:1100px;margin:22px auto 60px;padding:0 16px}
@@ -169,78 +217,73 @@ kbd{font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(-
 }
 </style>
 </head>
-<body>
+<body data-mode="__PAGE_MODE__" data-version="__DATA_VERSION__">
 <header id="top">
-  <h1>说话人听音标注 <span id="ver" class="sub"></span></h1>
+  <h1><span id="pageTitle">__PAGE_TITLE__</span> <span id="ver" class="sub"></span></h1>
   <div class="sub" id="meta"></div>
   <details id="help" open>
     <summary>怎么用（快捷键）</summary>
-    <ul>
-      <li><kbd>↑</kbd><kbd>↓</kbd> 选句；<kbd>空格</kbd> 播放当前句（前后各多 0.3 秒），播放时再按一次暂停；<kbd>Shift</kbd>+<kbd>空格</kbd> 或 <kbd>P</kbd> 从当前句开始连续播放。</li>
-      <li><span id="keyhelp"><kbd>1</kbd> 李豆沙　<kbd>2</kbd> 礼墨　<kbd>3</kbd> 安晚　<kbd>0</kbd> 未知</span>：设定当前句的说话人，并自动跳到下一句（勾选「跳转后自动播放」时下一句会接着播）。</li>
+    <ul class="mode-speaker-only">
+      <li><kbd>↑</kbd><kbd>↓</kbd> 选句；<kbd>空格</kbd> 播放当前句（前后各多 0.3 秒），播放时再按一次暂停；<kbd>R</kbd> 重播当前句；<kbd>Shift</kbd>+<kbd>空格</kbd> 或 <kbd>P</kbd> 从当前句开始连续播放。</li>
+      <li><span id="keyhelp"><kbd>1</kbd>–<kbd>5</kbd> 说话人　<kbd>0</kbd> 未知</span>：设定当前句的说话人（支持最多 5 人 + 未知），并自动跳到下一句（勾选「跳转后自动播放」时下一句会接着播）。</li>
+      <li><kbd>D</kbd> 双讲（切换备注「双讲（只留主句）」）；<kbd>X</kbd> 非人声（设未知并备注「非人声/系统音」）；<kbd>S</kbd> 拆句（打开备注框预填「拆句：」）。</li>
       <li><kbd>C</kbd> 切换「收入」；<kbd>E</kbd> 编辑文字（<kbd>Enter</kbd> 保存、<kbd>Esc</kbd> 取消）；<kbd>N</kbd> 写备注；<kbd>Z</kbd> 撤销上一次操作；<kbd>[</kbd> <kbd>]</kbd> 上一题 / 下一题。</li>
-      <li>连续播放时，选中的句子会跟着播放走；这时按数字键只改正在播的这一句，不再额外往下跳。连续播放遇到被筛选隐藏的句子会自动跳过。</li>
-      <li>也可以直接点句子文字来改，点 ▶ 播放，点说话人按钮改人。改过的句子会变橙色并显示原值；按过说话人键但和原值一样的，显示为「本次确认」。绿色「维护者 已确认」是数据里 维护者 之前听音确认过的句子。</li>
-      <li>「只看待确认」= 收入且把握为低的句子，加上标了待确认的句子；已是「维护者 已确认」或你处理过的不再出现。每句左下角小字是声纹分数（每人一个字，最高的加下划线），只作参考。</li>
-      <li class="note">标注自动存在这个浏览器里，刷新不丢。换浏览器前请点「导出标注」，或复制页面底部的文本发给我。</li>
+      <li>提供多条音轨时，可在上方「音轨切换」栏随时切换到单人分离轨试听，保持当前选句与播放位置一致；合并模式支持在同一句直接点选候选文字。</li>
+      <li class="note">标注自动保存在浏览器本地，刷新不丢。换浏览器前请点「导出标注」，或复制页面底部文本。</li>
+    </ul>
+    <ul class="mode-doubts-only">
+      <li>音频默认静音、不自动播放，点 ▶ 或按 <kbd>空格</kbd> 播放/暂停，需要声音请先取消静音。</li>
+      <li><kbd>↑</kbd><kbd>↓</kbd> 切换疑点卡片；<kbd>1</kbd>–<kbd>9</kbd> 快选对应候选文字；<kbd>C</kbd> 聚焦手填框；<kbd>N</kbd> 聚焦备注框；输入框内按 <kbd>Esc</kbd> 退出输入。</li>
+      <li class="note">选择自动保存在浏览器本地，点「导出标注」下载 JSON 或点「复制 JSON」复制到剪贴板。</li>
     </ul>
   </details>
 </header>
 
 <div id="opts">
-  <label><input type="checkbox" id="oBasis" checked>显示依据</label>
-  <label title="用数字键标注后，自动播放下一句"><input type="checkbox" id="oAuto" checked>跳转后自动播放</label>
+  <div id="trackBar" class="trackbar" hidden></div>
+  <label class="mode-speaker-only"><input type="checkbox" id="oBasis" checked>显示依据</label>
+  <label class="mode-speaker-only" title="用数字键标注后，自动播放下一句"><input type="checkbox" id="oAuto" checked>跳转后自动播放</label>
   <label>倍速 <select id="oRate"><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option></select></label>
-  <button class="btn" id="bExpandAll">全部展开</button>
-  <button class="btn" id="bCollapseAll">全部折叠</button>
-  <button class="btn" id="bCopy" title="把导出的标注复制到剪贴板">复制标注</button>
-  <button class="btn" id="bImport" title="导入之前导出的标注文件">导入标注</button>
+  <button class="btn mode-speaker-only" id="bExpandAll">全部展开</button>
+  <button class="btn mode-speaker-only" id="bCollapseAll">全部折叠</button>
+  <button class="btn" id="bCopy" title="把导出的 JSON 复制到剪贴板">复制 JSON</button>
+  <span id="copyMsg"></span>
+  <button class="btn mode-speaker-only" id="bImport" title="导入之前导出的标注文件">导入标注</button>
   <button class="btn" id="bTheme" title="切换浅色 / 深色 / 跟随系统">主题</button>
-  <span id="save"></span>
+  <span id="save" class="mode-speaker-only"></span>
   <input type="file" id="fImport" accept=".json,application/json" hidden>
 </div>
 
 <div id="bar">
   <div class="in">
-    <select id="qjump" title="跳到某一题"></select>
-    <label title="只显示在成片里的句子"><input type="checkbox" id="fCut">只看收入句</label>
-    <label title="收入且把握为低的句子，加上标了待确认的句子；已标「维护者 已确认」或你这次处理过的不再出现"><input type="checkbox" id="fTodo">只看待确认（<span id="nTodo">0</span>）</label>
-    <label title="只看你改过或确认过的句子"><input type="checkbox" id="fMine">只看我动过的</label>
+    <select id="qjump" class="mode-speaker-only" title="跳到某一题"></select>
+    <label class="mode-speaker-only" title="只显示在成片里的句子"><input type="checkbox" id="fCut">只看收入句</label>
+    <label class="mode-speaker-only" title="把握为低或标了待确认的句子；已确认或处理过的不再出现"><input type="checkbox" id="fTodo">只看待确认（<span id="nTodo">0</span>）</label>
+    <label class="mode-speaker-only" title="只看你改过或确认过的句子"><input type="checkbox" id="fMine">只看我动过的</label>
+    <label class="mode-speaker-only" id="fDoubtWrap" hidden title="只看带字词疑点或候选读法的句子"><input type="checkbox" id="fDoubt">只看字词疑点（<span id="nDoubt">0</span>）</label>
     <span class="sep"></span>
     <span id="cnt"></span>
-    <span id="stat">就绪</span>
+    <span id="stat" class="mode-speaker-only">就绪</span>
     <button class="btn primary" id="bExport">导出标注</button>
   </div>
 </div>
 
-<main id="list"></main>
+<main id="list">__STATIC_CONTENT__</main>
 
 <section id="exportbox">
   <h2>导出的标注（只读，可全选复制；等同 <code>window.getMaintainerLabels()</code> 的返回值）</h2>
   <textarea id="exp" readonly spellcheck="false"></textarea>
 </section>
 <div id="toast"></div>
-<audio id="aud" preload="auto"></audio>
+__AUDIO_SLOT__
 
 <script id="cues-data" type="application/json">__CUES_JSON__</script>
 <script>
 (function(){
 'use strict';
 var DATA = JSON.parse(document.getElementById('cues-data').textContent);
-// 参与者来自数据（DATA.people，主播在前，最多 3 人 + 未知）；样式沿用 10-30 页的三种颜色
-var PEOPLE = (DATA.people || ['李豆沙','礼墨Sumi','安晚awa']).slice(0, 3);
-var SPK = PEOPLE.concat(['未知']);
-var SHORT = {}, CLS = {}, VPS = {}, KEYOF = {}, KEY2SPK = {};
-PEOPLE.forEach(function(v, i){
-  SHORT[v] = (DATA.short && DATA.short[v]) || v.replace(/[A-Za-z]+$/, '') || v;
-  CLS[v] = ['lds','sumi','awa'][i]; VPS[v] = SHORT[v].charAt(SHORT[v].length - 1); KEYOF[v] = String(i + 1); KEY2SPK[String(i + 1)] = v;
-});
-SHORT['未知'] = '未知'; CLS['未知'] = 'unk'; KEYOF['未知'] = '0'; KEY2SPK['0'] = '未知';
-VPS[PEOPLE[0]] = PEOPLE[0].charAt(0);
-var LS_LABELS = (DATA.storage_key || 'reviewer_review_live20261030') + '_labels';
-var LS_UI = (DATA.storage_key || 'reviewer_review_live20261030') + '_ui';
-var AUDIO_DIR = (DATA.audio_dir || 'audio').replace(/\/+$/,'');
-var PAD = 0.3;
+var MODE = document.body.getAttribute('data-mode') || DATA.mode || 'speaker';
+var VERSION = document.body.getAttribute('data-version') || DATA.version || '';
 
 function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(ch){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]; }); }
@@ -253,6 +296,7 @@ function isoLocal(d){
   return d.getFullYear() + '-' + pad2(d.getMonth()+1) + '-' + pad2(d.getDate()) + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()) + sg + pad2(Math.floor(off/60)) + ':' + pad2(off%60);
 }
 function stamp(d){ return d.getFullYear() + pad2(d.getMonth()+1) + pad2(d.getDate()) + '-' + pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds()); }
+function invokeMedia(el, method){ return el[method](); }
 
 /* ---------- 存储（读写都包 try/catch） ---------- */
 var storageOK = true;
@@ -260,13 +304,259 @@ function lsGet(k){ try { return window.localStorage.getItem(k); } catch(e){ stor
 function lsSet(k, v){ try { window.localStorage.setItem(k, v); return true; } catch(e){ storageOK = false; return false; } }
 function loadJSON(k){ var raw = lsGet(k); if (!raw) return null; try { return JSON.parse(raw); } catch(e){ return null; } }
 
+var STORAGE_BASE = DATA.storage_key || (MODE === 'doubts' ? 'manual-lane-listen-queue-v1' : 'unified_review_default');
+var LS_LABELS = MODE === 'doubts' ? STORAGE_BASE : (STORAGE_BASE + '_labels');
+var LS_UI = STORAGE_BASE + '_ui';
 var ui = loadJSON(LS_UI) || {};
-var S = {};   // id -> {speaker?, in_cut?, text?, note?}   只存 维护者 动过的字段
-(function(){ var st = loadJSON(LS_LABELS); if (st && st.labels && typeof st.labels === 'object') S = st.labels; })();
 function saveUI(){ lsSet(LS_UI, JSON.stringify(ui)); }
 
-/* ---------- 数据 ---------- */
-var Q = DATA.questions, C = DATA.cues;
+function toast(msg, ms){
+  var t = $('toast'); if (!t) return;
+  t.textContent = msg; t.classList.add('on');
+  clearTimeout(toast._t); toast._t = setTimeout(function(){ t.classList.remove('on'); }, ms || 2200);
+}
+function applyTheme(){
+  var th = ui.theme || 'auto';
+  if (th === 'auto') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', th);
+  $('bTheme').textContent = '主题：' + ({ auto: '跟随系统', light: '浅色', dark: '深色' })[th];
+}
+$('bTheme').addEventListener('click', function(e){
+  ui.theme = ({ auto: 'light', light: 'dark', dark: 'auto' })[ui.theme || 'auto'];
+  applyTheme(); saveUI(); e.target.blur();
+});
+function setBarH(){ document.documentElement.style.setProperty('--barh', $('bar').offsetHeight + 'px'); }
+window.addEventListener('resize', setBarH);
+
+function editing(el){
+  if (!el) return false;
+  if (el.isContentEditable) return true;
+  var tag = el.tagName;
+  return tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && el.type !== 'radio' && el.type !== 'checkbox');
+}
+
+/* ---------- 顶部多音轨切换（通用能力，DATA.tracks 超过 1 条时自动显示） ---------- */
+var TRACKS = Array.isArray(DATA.tracks) ? DATA.tracks : [];
+var activeTrackId = (ui.track && TRACKS.some(function(t){ return t.id === ui.track; }))
+  ? ui.track : (TRACKS.length ? TRACKS[0].id : '');
+function getActiveTrack(){
+  for (var i = 0; i < TRACKS.length; i++) if (TRACKS[i].id === activeTrackId) return TRACKS[i];
+  return TRACKS.length ? TRACKS[0] : null;
+}
+function renderTrackBar(onSwitch){
+  var bar = $('trackBar');
+  if (!bar || TRACKS.length <= 1){ if (bar) bar.hidden = true; return; }
+  bar.hidden = false;
+  bar.innerHTML = '<span class="trk-label">音轨：</span>' + TRACKS.map(function(t){
+    var on = t.id === activeTrackId;
+    return '<button type="button" class="trk-btn' + (on ? ' active' : '') + '" data-track-id="' + esc(t.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(t.label || t.id) + '</button>';
+  }).join('');
+  bar.onclick = function(e){
+    var btn = e.target.closest('[data-track-id]');
+    if (!btn) return;
+    var tid = btn.getAttribute('data-track-id');
+    if (tid && tid !== activeTrackId){ onSwitch(tid); }
+    btn.blur();
+  };
+}
+function paintTrackButtons(){
+  var bar = $('trackBar'); if (!bar || bar.hidden) return;
+  Array.prototype.forEach.call(bar.querySelectorAll('.trk-btn'), function(b){
+    var on = b.getAttribute('data-track-id') === activeTrackId;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+
+/* ============================================================================
+   模式 A：字词疑点亲听模式（mode === 'doubts'，listen-queue 100% 协议兼容）
+   ============================================================================ */
+if (MODE === 'doubts') {
+  var cards = [].slice.call(document.querySelectorAll('article.q'));
+  var dSel = cards.length ? 0 : -1;
+  function keyOf(card){ return card.getAttribute('data-cid') + ':' + card.getAttribute('data-doubt'); }
+  function selectCard(idx, scroll){
+    if (!cards.length) return;
+    var next = Math.max(0, Math.min(cards.length - 1, idx));
+    if (dSel >= 0 && cards[dSel]) cards[dSel].classList.remove('sel');
+    dSel = next;
+    cards[dSel].classList.add('sel');
+    if (scroll) cards[dSel].scrollIntoView({ block: 'nearest' });
+  }
+  function collect(){
+    var labels = {};
+    cards.forEach(function(card){
+      var on = card.querySelector('input[type=radio]:checked');
+      if (!on) return;
+      var text = on.value === 'custom' ? (card.querySelector('.custom').value || '') : (on.getAttribute('data-text') || '');
+      text = text.trim();
+      if (!text) return;
+      labels[keyOf(card)] = {
+        cid: card.getAttribute('data-cid'), doubt_id: card.getAttribute('data-doubt'),
+        cue_id: Number(card.getAttribute('data-cue')), abs_start_ms: Number(card.getAttribute('data-abs-start')),
+        abs_end_ms: Number(card.getAttribute('data-abs-end')), current: card.getAttribute('data-current'),
+        text: text, choice: on.value === 'custom' ? 'custom' : 'candidate',
+        note: (card.querySelector('.note').value || '').trim()
+      };
+    });
+    return { labels: labels, exported_at: new Date().toISOString(), cues_version: VERSION };
+  }
+  function saveDoubts(){
+    var st = {};
+    cards.forEach(function(card){
+      var on = card.querySelector('input[type=radio]:checked');
+      st[keyOf(card)] = { value: on ? on.value : null, custom: card.querySelector('.custom').value, note: card.querySelector('.note').value };
+    });
+    lsSet(LS_LABELS, JSON.stringify(st));
+  }
+  function restoreDoubts(){
+    var st = loadJSON(LS_LABELS) || {};
+    cards.forEach(function(card){
+      var s = st[keyOf(card)];
+      if (!s) return;
+      if (s.value !== null){
+        var r = card.querySelector('input[type=radio][value="' + s.value + '"]');
+        if (r) r.checked = true;
+      }
+      card.querySelector('.custom').value = s.custom || '';
+      card.querySelector('.note').value = s.note || '';
+    });
+  }
+  function refreshDoubts(){
+    var out = collect();
+    $('cnt').textContent = '已标 ' + Object.keys(out.labels).length + ' / ' + cards.length;
+    $('exp').value = JSON.stringify(out, null, 1);
+    saveDoubts();
+  }
+  function toggleAudio(card){
+    var el = card && card.querySelector('audio');
+    if (!el) return;
+    var act = el.paused ? 'play' : 'pause';
+    if (act === 'play'){
+      cards.forEach(function(c){ var o = c.querySelector('audio'); if (o && o !== el && !o.paused) o.pause(); });
+    }
+    var p = invokeMedia(el, act);
+    if (p && p.catch) p.catch(function(){});
+  }
+  function copyJson(){
+    refreshDoubts();
+    var ta = $('exp'), msg = $('copyMsg');
+    function done(ok){
+      if (msg){ msg.textContent = ok ? '已复制 JSON' : '请手动全选底部文本复制'; setTimeout(function(){ msg.textContent = ''; }, 2000); }
+      toast(ok ? '已复制 JSON' : '请手动全选底部文本复制');
+    }
+    function fb(){ try { ta.focus(); ta.select(); var ok = document.execCommand('copy'); ta.blur(); done(ok); } catch(e){ done(false); } }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(ta.value).then(function(){ done(true); }, fb);
+    else fb();
+  }
+  function switchDoubtsTrack(tid){
+    activeTrackId = tid; ui.track = tid; saveUI(); paintTrackButtons();
+    var trk = getActiveTrack();
+    if (!trk) return;
+    cards.forEach(function(card){
+      var el = card.querySelector('audio'); if (!el) return;
+      var fname = card.getAttribute('data-audio-file') || '';
+      var cid = card.getAttribute('data-cid') || '';
+      var k = keyOf(card);
+      var nextSrc = (trk.files && (trk.files[k] || trk.files[cid])) || trk.src || (trk.dir ? trk.dir.replace(/\/+$/, '') + '/' + fname : '');
+      if (!nextSrc) return;
+      var curT = el.readyState >= 1 ? el.currentTime : 0;
+      el.pause();
+      el.src = nextSrc;
+      el.playbackRate = parseFloat($('oRate').value) || 1;
+      if (curT > 0){
+        el.addEventListener('loadedmetadata', function restoreT(){ el.removeEventListener('loadedmetadata', restoreT); try { el.currentTime = curT; } catch(e){} });
+      }
+    });
+    toast('已切音轨：' + (trk.label || trk.id));
+  }
+  document.addEventListener('change', function(e){
+    if (e.target && e.target.id === 'oRate'){
+      var rate = parseFloat(e.target.value) || 1;
+      cards.forEach(function(c){ var a = c.querySelector('audio'); if (a) a.playbackRate = rate; });
+      ui.rate = e.target.value; saveUI();
+      return;
+    }
+    refreshDoubts();
+  });
+  document.addEventListener('input', refreshDoubts);
+  document.addEventListener('click', function(e){
+    var card = e.target && e.target.closest && e.target.closest('article.q');
+    if (card) selectCard(cards.indexOf(card), false);
+  });
+  document.addEventListener('keydown', function(e){
+    if (editing(e.target)){
+      if (e.key === 'Escape') e.target.blur();
+      return;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey || dSel < 0) return;
+    var k = e.key, lk = k.length === 1 ? k.toLowerCase() : k;
+    if (k === 'ArrowDown' || k === 'ArrowUp'){ e.preventDefault(); selectCard(dSel + (k === 'ArrowDown' ? 1 : -1), true); }
+    else if (k === ' ' || k === 'Spacebar'){ e.preventDefault(); if (!e.repeat) toggleAudio(cards[dSel]); }
+    else if (k >= '1' && k <= '9'){
+      var r = cards[dSel].querySelector('input[type=radio][value="' + (Number(k) - 1) + '"]');
+      if (r){ e.preventDefault(); r.checked = true; refreshDoubts(); }
+    } else if (lk === 'c'){
+      e.preventDefault();
+      var cr = cards[dSel].querySelector('input[type=radio][value="custom"]');
+      if (cr){ cr.checked = true; refreshDoubts(); }
+      var ci = cards[dSel].querySelector('.custom');
+      if (ci) ci.focus();
+    } else if (lk === 'n'){
+      e.preventDefault();
+      var ni = cards[dSel].querySelector('.note');
+      if (ni) ni.focus();
+    }
+  });
+  $('bExport').addEventListener('click', function(){
+    var out = collect(), text = JSON.stringify(out, null, 1);
+    var ts = new Date().toISOString().replace(/[:.]/g, '-');
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.download = 'reviewer_labels_' + ts + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    $('exp').value = text;
+  });
+  $('bCopy').addEventListener('click', copyJson);
+  $('ver').textContent = VERSION ? ('数据版本 ' + VERSION) : '';
+  $('meta').textContent = '待听 ' + cards.length + ' 条' + (DATA.generated_at ? ' · 生成于 ' + DATA.generated_at : '') + ' · 音频默认静音、不自动播放，点 ▶ 才播放，需要声音请先取消静音。';
+  if (ui.rate){ $('oRate').value = ui.rate; var r0 = parseFloat(ui.rate) || 1; cards.forEach(function(c){ var a = c.querySelector('audio'); if (a) a.playbackRate = r0; }); }
+  if (ui.helpClosed) $('help').open = false;
+  $('help').addEventListener('toggle', function(){ ui.helpClosed = !$('help').open; saveUI(); setBarH(); });
+  applyTheme();
+  renderTrackBar(switchDoubtsTrack);
+  restoreDoubts();
+  selectCard(0, false);
+  refreshDoubts();
+  setBarH();
+  window.getMaintainerLabels = collect;
+  window.__review = { mode: MODE, cards: cards, selectCard: selectCard, toggleAudio: toggleAudio, collect: collect, switchTrack: switchDoubtsTrack, tracks: TRACKS, get activeTrack(){ return activeTrackId; }, get sel(){ return dSel; } };
+  return;
+}
+
+/* ============================================================================
+   模式 B/C：说话人标注 & 合并联合模式（mode === 'speaker' | 'combined'）
+   ============================================================================ */
+var PEOPLE = (DATA.people || ['说话人1', '说话人2']).slice(0, 5);
+var SPK = PEOPLE.concat(['未知']);
+var SPK_CLS = ['lds', 'sumi', 'awa', 'p4', 'p5'];
+var SHORT = {}, CLS = {}, VPS = {}, KEYOF = {}, KEY2SPK = {};
+PEOPLE.forEach(function(v, i){
+  SHORT[v] = (DATA.short && DATA.short[v]) || v.replace(/[A-Za-z]+$/, '') || v;
+  CLS[v] = SPK_CLS[i]; VPS[v] = SHORT[v].charAt(SHORT[v].length - 1); KEYOF[v] = String(i + 1); KEY2SPK[String(i + 1)] = v;
+});
+SHORT['未知'] = '未知'; CLS['未知'] = 'unk'; KEYOF['未知'] = '0'; KEY2SPK['0'] = '未知';
+if (PEOPLE.length) VPS[PEOPLE[0]] = PEOPLE[0].charAt(0);
+var DUAL_TAG = '双讲（只留主句）';
+var NONVOICE_TAG = '非人声/系统音';
+var SPLIT_PREFIX = '拆句：';
+var AUDIO_DIR = (DATA.audio_dir || 'audio').replace(/\/+$/, '');
+var PAD = 0.3;
+
+var S = {};
+(function(){ var st = loadJSON(LS_LABELS); if (st && st.labels && typeof st.labels === 'object') S = st.labels; })();
+
+var Q = DATA.questions || [], C = DATA.cues || [];
 var idxById = Object.create(null), bySeg = Object.create(null), segOff = Object.create(null);
 C.forEach(function(c, i){
   idxById[c.id] = i;
@@ -279,10 +569,12 @@ var qIdx = Object.create(null); Q.forEach(function(q, k){ qIdx[q.q] = k; });
 var qCues = Object.create(null); C.forEach(function(c, i){ (qCues[c.q] = qCues[c.q] || []).push(i); });
 
 var CE = (function(){ try { var d = document.createElement('div'); d.contentEditable = 'plaintext-only'; return d.contentEditable === 'plaintext-only' ? 'plaintext-only' : 'true'; } catch(e){ return 'true'; } })();
-var rows = [];       // 行元素
-var sel = -1;        // 当前选中句下标
+var rows = [];
+var sel = -1;
 
-/* ---------- 状态读取 ---------- */
+function hasDoubt(c){
+  return !!((c.candidates && c.candidates.length) || (c.readings && Object.keys(c.readings).length) || (c.danmaku && c.danmaku.length));
+}
 function eff(i){
   var c = C[i], s = S[c.id] || {};
   return { speaker: s.speaker != null ? s.speaker : c.speaker,
@@ -294,15 +586,37 @@ function touched(s){ return !!s && (('speaker' in s) || ('in_cut' in s) || ('tex
 function spChanged(c, s){ return s && ('speaker' in s) && s.speaker !== c.speaker; }
 function isChanged(c, s){ return !!s && (spChanged(c, s) || ('in_cut' in s) || ('text' in s)); }
 var RQ = Object.create(null); (DATA.replaced_qs || []).forEach(function(q){ RQ[q] = 1; });
-// 待确认：收入、把握低的句子，加上 v2 换了回答的题里的收入句；维护者 已确认或这次已处理过的不再出现
 function isTodo(c, s){ return !touched(s) && !!c.in_cut && ((!c.维护者 && (c.conf === '低' || !!RQ[c.q])) || !!c.todo); }
 function norm(id){ var s = S[id]; if (s && !touched(s)) delete S[id]; }
 
-/* ---------- 渲染 ---------- */
+function doubtPanelHTML(c){
+  if (!hasDoubt(c)) return '';
+  var headBits = [];
+  if (c.doubt_id) headBits.push('<span class="doubt-tag">疑点 ' + esc(c.doubt_id) + '</span>');
+  else headBits.push('<span class="doubt-tag">字词候选</span>');
+  if (c.reason_key) headBits.push('<span>' + esc(c.reason_key) + '</span>');
+  if (c.cpa_state) headBits.push('<span>判定：' + esc(c.cpa_state) + '</span>');
+  var cands = (c.candidates || []).map(function(cand, ci){
+    var tag = cand.label ? '<b>' + esc(cand.label) + '</b> ' : '';
+    var srcs = cand.sources && cand.sources.length ? '<span class="cand-src">（' + esc(cand.sources.join('、')) + '）</span>' : '';
+    return '<button type="button" class="cand-btn" data-act="cand" data-ci="' + ci + '" data-text="' + esc(cand.text) + '">' + tag + esc(cand.text) + srcs + '</button>';
+  }).join('');
+  var extra = '';
+  var rdKeys = c.readings ? Object.keys(c.readings) : [];
+  var dm = c.danmaku || [];
+  if (rdKeys.length || dm.length){
+    var rdHtml = rdKeys.length ? '<ul>' + rdKeys.map(function(k){ return '<li>' + esc(k) + '：' + esc(c.readings[k]) + '</li>'; }).join('') + '</ul>' : '';
+    var dmHtml = dm.length ? '<div class="muted">弹幕线索：' + esc(dm.join(' / ')) + '</div>' : '';
+    extra = '<details class="doubt-extra"><summary>展开各来源读法与弹幕线索</summary>' + rdHtml + dmHtml + '</details>';
+  }
+  return '<div class="doubt-panel"><div class="doubt-head">' + headBits.join(' ') + '</div>' +
+    (cands ? '<div class="cand-list">' + cands + '</div>' : '') + extra + '</div>';
+}
+
 function rowHTML(i, prevBasis){
   var c = C[i];
   var btns = SPK.map(function(v){
-    return '<button class="sb sb-' + CLS[v] + '" data-act="sp" data-v="' + v + '" title="设为' + v + '（键 ' + KEYOF[v] + '）"><kbd>' + KEYOF[v] + '</kbd>' + SHORT[v] + '</button>';
+    return '<button class="sb sb-' + CLS[v] + '" data-act="sp" data-v="' + esc(v) + '" title="设为' + esc(v) + '（键 ' + KEYOF[v] + '）"><kbd>' + KEYOF[v] + '</kbd>' + esc(SHORT[v]) + '</button>';
   }).join('');
   var vp = '';
   if (c.vp && typeof c.vp === 'object'){
@@ -311,16 +625,18 @@ function rowHTML(i, prevBasis){
     SPK.forEach(function(v){
       if (c.vp[v] == null || v === '未知') return;
       var n = Number(c.vp[v]), t = n >= 0.995 ? '1' : n.toFixed(2).replace(/^0/, '');
-      parts.push('<span class="vp-' + CLS[v] + (n === best ? ' top' : '') + '">' + VPS[v] + t + '</span>');
+      parts.push('<span class="vp-' + CLS[v] + (n === best ? ' top' : '') + '">' + esc(VPS[v]) + t + '</span>');
     });
-    if (parts.length) vp = '<div class="vpn" title="声纹分数（' + PEOPLE.join(' / ') + '），只供参考，不能当结论">' + parts.join(' ') + '</div>';
+    if (parts.length) vp = '<div class="vpn" title="声纹分数（' + esc(PEOPLE.join(' / ')) + '），只供参考">' + parts.join(' ') + '</div>';
   }
   var basis = c.basis ? (c.basis === prevBasis ? '<span class="same">依据同上</span>' : esc(c.basis)) : '';
-  return '<div class="cue" data-i="' + i + '">' +
+  var ownerBadge = esc(DATA.owner_badge || '历史已确认');
+  return '<div class="cue' + (hasDoubt(c) ? ' has-doubt' : '') + '" data-i="' + i + '">' +
     '<div class="tcol"><div class="time"><button class="tbtn" data-act="play" title="播放这一句（空格）">▶</button><span>' + fmt(c.start_ms) + '</span></div>' + vp + '</div>' +
     '<div class="body">' +
       '<span class="txt" contenteditable="' + CE + '" spellcheck="false">' + esc(c.text) + '</span>' +
       '<div class="origtxt"></div>' +
+      doubtPanelHTML(c) +
       '<div class="line2">' +
         '<span class="pill"></span><span class="was"></span>' +
         '<span class="spbtns">' + btns + '</span>' +
@@ -330,8 +646,11 @@ function rowHTML(i, prevBasis){
         '<span class="badges">' +
           (c.conf ? '<span class="cf-' + esc(c.conf) + '" title="把握程度">把握' + esc(c.conf) + '</span>' : '') +
           (c.role ? '<span class="role">' + esc(c.role) + '</span>' : '') +
-          (c.维护者 ? '<span class="chip 维护者" title="数据里的说话人是 维护者 之前听音确认过的">维护者 已确认</span>' : '') +
+          (c.维护者 ? '<span class="chip 维护者" title="数据里之前已人工确认过的句子">' + ownerBadge + '</span>' : '') +
         '</span>' +
+        '<button class="sbtn" data-act="dual" title="切换备注「双讲（只留主句）」（键 D）">双讲</button>' +
+        '<button class="sbtn" data-act="nonvoice" title="设说话人为未知并备注「非人声/系统音」（键 X）">非人声</button>' +
+        '<button class="sbtn" data-act="split" title="打开备注框预填「拆句：」（键 S）">拆句</button>' +
         '<button class="sbtn" data-act="note" title="写备注（N）">备注</button>' +
         '<button class="sbtn rv" data-act="revert" title="把这一句还原成数据里的原值">还原</button>' +
       '</div>' +
@@ -350,14 +669,13 @@ function buildList(){
     list.forEach(function(i){ inner.push(rowHTML(i, prev)); prev = C[i].basis || prev; });
     html.push('<section class="q' + ((ui.collapsed || {})[qn] ? ' collapsed' : '') + '" id="q' + qn + '" data-q="' + qn + '">' +
       '<div class="qh" data-act="toggleQ"><span class="arrow">▼</span><span class="qn">Q' + qn + '</span><span class="qt">' + esc(q.title) + '</span>' +
-      (RQ[qn] ? '<span class="qtag" title="v2 换了这一题的回答，请优先听">v2 换了回答</span>' : '') +
+      (RQ[qn] ? '<span class="qtag" title="更新了这一题的回答，请优先听">已更新回答</span>' : '') +
       '<span class="qm" data-qm="' + qn + '"></span></div><div class="cues">' + inner.join('') + '</div></section>');
   });
   $('list').innerHTML = html.join('');
   rows = new Array(C.length);
   Array.prototype.forEach.call($('list').querySelectorAll('.cue'), function(el){ rows[+el.dataset.i] = el; });
-  var sel2 = $('qjump');
-  sel2.innerHTML = order.map(function(qn){ var q = Q[qIdx[qn]]; return '<option value="' + qn + '">Q' + qn + ' ' + esc(q ? q.title : '') + '</option>'; }).join('');
+  $('qjump').innerHTML = order.map(function(qn){ var q = Q[qIdx[qn]]; return '<option value="' + qn + '">Q' + qn + ' ' + esc(q ? q.title : '') + '</option>'; }).join('');
   for (var i = 0; i < C.length; i++) paintRow(i);
   order.forEach(updateQMeta);
 }
@@ -366,7 +684,7 @@ function paintRow(i){
   var c = C[i], s = S[c.id], e = eff(i), row = rows[i]; if (!row) return;
   var chg = isChanged(c, s), spc = spChanged(c, s), conf = !!s && ('speaker' in s) && !spc;
   var cls = CLS[e.speaker] || 'unk';
-  row.classList.remove('sp-lds', 'sp-sumi', 'sp-awa', 'sp-unk'); row.classList.add('sp-' + cls);
+  row.classList.remove('sp-lds', 'sp-sumi', 'sp-awa', 'sp-p4', 'sp-p5', 'sp-unk'); row.classList.add('sp-' + cls);
   row.classList.toggle('in-cut', e.in_cut);
   row.classList.toggle('changed', chg);
   row.classList.toggle('mine', touched(s));
@@ -374,7 +692,7 @@ function paintRow(i){
   row.classList.toggle('maintainerc', !!c.维护者);
   row.querySelector('.pill').textContent = e.speaker;
   var was = '';
-  if (spc){ was = '原：' + c.speaker + (c.v1_label && c.v1_label !== c.speaker ? '（v1 标签：' + c.v1_label + '）' : ''); }
+  if (spc){ was = '原：' + c.speaker + (c.v1_label && c.v1_label !== c.speaker ? '（旧标签：' + c.v1_label + '）' : ''); }
   row.querySelector('.was').textContent = was;
   row.querySelector('.cutbox').checked = e.in_cut;
   row.querySelector('.cutwas').textContent = (s && ('in_cut' in s)) ? '原：' + (c.in_cut ? '收入' : '不收入') : '';
@@ -386,6 +704,9 @@ function paintRow(i){
   chip.textContent = chg ? '已改' : (conf ? '本次确认' : '');
   row.querySelector('.notetxt').textContent = e.note ? '备注：' + e.note : '';
   Array.prototype.forEach.call(row.querySelectorAll('.sb'), function(b){ b.setAttribute('aria-pressed', b.dataset.v === e.speaker ? 'true' : 'false'); });
+  Array.prototype.forEach.call(row.querySelectorAll('.cand-btn'), function(b){
+    b.classList.toggle('active', b.getAttribute('data-text') === e.text);
+  });
 }
 
 function updateQMeta(qn){
@@ -405,8 +726,14 @@ function updateCounts(){
     if (isChanged(c, s)) ch++; else if ('speaker' in s) cf++;
     if (s.note) nt++;
   });
-  var nTodo = 0; for (var k = 0; k < C.length; k++) if (isTodo(C[k], S[C[k].id])) nTodo++;
+  var nTodo = 0, nDoubt = 0;
+  for (var k = 0; k < C.length; k++){
+    if (isTodo(C[k], S[C[k].id])) nTodo++;
+    if (hasDoubt(C[k])) nDoubt++;
+  }
   $('nTodo').textContent = nTodo;
+  $('nDoubt').textContent = nDoubt;
+  $('fDoubtWrap').hidden = nDoubt === 0;
   $('cnt').innerHTML = '已改 <b>' + ch + '</b> 条 · <span class="ok">本次确认 ' + cf + '</span> · 备注 ' + nt + (orphan ? ' · <span style="color:var(--warn)" title="这些标注的句子不在当前数据里，已保留并会一起导出">失联 ' + orphan + '</span>' : '');
 }
 
@@ -426,7 +753,9 @@ function buildLabels(){
   C.forEach(function(c){
     var s = S[c.id]; if (!touched(s)) return;
     var e = eff(idxById[c.id]);
-    labels[c.id] = { speaker: e.speaker, in_cut: e.in_cut, text: e.text, note: e.note }; seen[c.id] = 1;
+    var row = { speaker: e.speaker, in_cut: e.in_cut, text: e.text, note: e.note };
+    if (c.doubt_id) row.doubt_id = c.doubt_id;
+    labels[c.id] = row; seen[c.id] = 1;
   });
   Object.keys(S).forEach(function(id){
     if (seen[id] || !touched(S[id])) return;
@@ -437,10 +766,6 @@ function buildLabels(){
 function refreshExport(){ $('exp').value = JSON.stringify(buildLabels(), null, 1); }
 window.getMaintainerLabels = function(){ return buildLabels(); };
 
-function toast(msg, ms){
-  var t = $('toast'); t.textContent = msg; t.classList.add('on');
-  clearTimeout(toast._t); toast._t = setTimeout(function(){ t.classList.remove('on'); }, ms || 2200);
-}
 function download(){
   var obj = buildLabels(), n = Object.keys(obj.labels).length;
   var name = 'reviewer_labels_' + stamp(new Date()) + '.json';
@@ -453,7 +778,7 @@ function download(){
   } catch(e){ toast('下载失败，请复制页面底部的文本', 3500); }
   refreshExport();
 }
-function copyExport(){
+function copyJson(){
   refreshExport();
   var ta = $('exp'), text = ta.value;
   function fallback(){ try { ta.focus(); ta.select(); var ok = document.execCommand('copy'); ta.blur(); toast(ok ? '已复制到剪贴板' : '请手动全选底部文本复制'); } catch(e){ toast('请手动全选底部文本复制'); } }
@@ -484,7 +809,7 @@ function importFile(file){
 /* ---------- 修改操作 ---------- */
 var undoStack = [];
 var ALL_KEYS = ['speaker', 'in_cut', 'text', 'note'];
-function pushUndo(id, keys){            // 只记被改字段的旧值，撤销时不会冲掉之后写的备注
+function pushUndo(id, keys){
   var prev = {}, s = S[id];
   (keys || ALL_KEYS).forEach(function(k){ prev[k] = (s && (k in s)) ? s[k] : undefined; });
   undoStack.push({ id: id, prev: prev }); if (undoStack.length > 80) undoStack.shift();
@@ -503,9 +828,9 @@ function toggleCut(i, val){
   norm(c.id); after(i);
 }
 function setText(i, v){
-  var c = C[i], s = S[c.id], cur = eff(i).text;
-  if (v === cur) { paintRow(i); return; }
-  pushUndo(c.id, ['text']); s = (S[c.id] = S[c.id] || {});
+  var c = C[i], cur = eff(i).text;
+  if (v === cur){ paintRow(i); return; }
+  pushUndo(c.id, ['text']); var s = (S[c.id] = S[c.id] || {});
   if (v === c.text) delete s.text; else s.text = v;
   norm(c.id); after(i);
 }
@@ -515,7 +840,36 @@ function setNote(i, v){
   norm(c.id);
   rows[i].querySelector('.notetxt').textContent = v ? '备注：' + v : '';
   rows[i].classList.toggle('mine', touched(S[c.id]));
+  rows[i].classList.toggle('todo', isTodo(c, S[c.id]));
   updateQMeta(c.q); updateCounts(); saveSoon();
+}
+function toggleDual(i){
+  var c = C[i], cur = eff(i).note, parts = cur ? cur.split(/[；;]/).map(function(x){ return x.trim(); }).filter(Boolean) : [];
+  var idx = parts.indexOf(DUAL_TAG), adding = idx < 0;
+  if (adding) parts.unshift(DUAL_TAG); else parts.splice(idx, 1);
+  pushUndo(c.id, ['note']);
+  var nv = parts.join('；'), s = (S[c.id] = S[c.id] || {});
+  if (nv) s.note = nv; else delete s.note;
+  norm(c.id); after(i);
+  var inp = rows[i].querySelector('.note'); if (inp && !rows[i].querySelector('.notebox').hidden) inp.value = nv;
+  toast(adding ? '已标记双讲' : '已取消双讲');
+}
+function markNonVoice(i){
+  var c = C[i], cur = eff(i).note;
+  pushUndo(c.id, ['speaker', 'note']);
+  var s = (S[c.id] = S[c.id] || {});
+  s.speaker = '未知';
+  s.note = cur ? (cur.indexOf(NONVOICE_TAG) >= 0 ? cur : NONVOICE_TAG + '；' + cur) : NONVOICE_TAG;
+  norm(c.id); after(i);
+  var inp = rows[i].querySelector('.note'); if (inp && !rows[i].querySelector('.notebox').hidden) inp.value = s.note;
+  toast('已标记非人声/系统音');
+}
+function openSplit(i){
+  var nb = rows[i].querySelector('.notebox'), inp = nb.querySelector('.note'), cur = eff(i).note;
+  nb.hidden = false;
+  var val = cur ? (cur.indexOf(SPLIT_PREFIX) >= 0 ? cur : cur + '；' + SPLIT_PREFIX) : SPLIT_PREFIX;
+  inp.value = val; inp.focus();
+  try { inp.setSelectionRange(val.length, val.length); } catch(e){}
 }
 function revert(i){ var c = C[i]; if (!S[c.id]) return; pushUndo(c.id); delete S[c.id]; after(i); }
 function undo(){
@@ -529,7 +883,7 @@ function undo(){
 
 /* ---------- 选择 / 导航 ---------- */
 function shown(i){ var r = rows[i]; return !!r && r.offsetParent !== null; }
-function filtersOn(){ var l = $('list').classList; return l.contains('f-cut') || l.contains('f-todo') || l.contains('f-mine'); }
+function filtersOn(){ var l = $('list').classList; return l.contains('f-cut') || l.contains('f-todo') || l.contains('f-mine') || l.contains('f-doubt'); }
 function nextShown(i, dir){
   for (var j = i + dir; j >= 0 && j < C.length; j += dir) if (shown(j)) return j;
   return -1;
@@ -548,11 +902,11 @@ function select(i, o){
     ui.last = C[i].id; clearTimeout(select._t); select._t = setTimeout(saveUI, 400);
   }
 }
-function jumpQ(qn, o){
+function jumpQ(qn){
   var sec = document.getElementById('q' + qn); if (!sec) return;
   if (sec.classList.contains('collapsed')) toggleQ(sec, false);
   var list = qCues[qn] || [];
-  var first = -1; for (var k = 0; k < list.length; k++) if (shown(list[k])) { first = list[k]; break; }
+  var first = -1; for (var k = 0; k < list.length; k++) if (shown(list[k])){ first = list[k]; break; }
   if (first < 0 && list.length) first = list[0];
   sec.scrollIntoView({ block: 'start' });
   if (first >= 0) select(first);
@@ -565,48 +919,67 @@ function toggleQ(sec, force){
   ui.collapsed = ui.collapsed || {}; if (col) ui.collapsed[qn] = 1; else delete ui.collapsed[qn]; saveUI();
 }
 
-/* ---------- 播放 ---------- */
+/* ---------- 播放（支持多音轨无缝切换） ---------- */
 var aud = $('aud');
-var P = { mode: 'idle', token: 0, seg: null, cur: -1, minIdx: 0, end: 0, timer: 0, busy: false, playingRow: -1 };
+var P = { mode: 'idle', token: 0, seg: null, track: null, cur: -1, minIdx: 0, end: 0, timer: 0, busy: false, playingRow: -1 };
 
 function setStat(msg, err){ var el = $('stat'); el.textContent = msg; el.className = err ? 'err' : ''; }
 function setPlayingRow(i){
   if (P.playingRow >= 0 && rows[P.playingRow]) rows[P.playingRow].classList.remove('playing');
   P.playingRow = i; if (i >= 0 && rows[i]) rows[i].classList.add('playing');
 }
+function resolveTrackUrl(seg){
+  var trk = getActiveTrack();
+  if (trk){
+    if (trk.files && trk.files[seg]) return trk.files[seg];
+    if (trk.src) return trk.src;
+    if (trk.dir) return trk.dir.replace(/\/+$/, '') + '/' + seg + '.mp3';
+  }
+  return AUDIO_DIR + '/' + seg + '.mp3';
+}
+function trackSuffix(){
+  var trk = getActiveTrack();
+  return (TRACKS.length > 1 && trk) ? (' [' + (trk.label || trk.id) + ']') : '';
+}
 function loadSeg(seg){
-  if (P.seg === seg && aud.readyState >= 1 && !aud.error) return Promise.resolve();
-  P.seg = seg;
+  var url = resolveTrackUrl(seg);
+  if (P.seg === seg && P.track === activeTrackId && aud.readyState >= 1 && !aud.error) return Promise.resolve();
+  P.seg = seg; P.track = activeTrackId;
   return new Promise(function(resolve, reject){
     function ok(){ cleanup(); resolve(); }
     function bad(){ cleanup(); P.seg = null; reject(new Error('audio')); }
     function cleanup(){ aud.removeEventListener('loadedmetadata', ok); aud.removeEventListener('error', bad); }
     aud.addEventListener('loadedmetadata', ok); aud.addEventListener('error', bad);
-    aud.src = AUDIO_DIR + '/' + seg + '.mp3'; aud.load();
+    aud.src = url; aud.load();
   });
 }
 function audioFail(seg){
+  var url = resolveTrackUrl(seg);
   setStat('音频加载失败', true);
-  toast('音频加载失败：' + AUDIO_DIR + '/' + seg + '.mp3（audio 文件夹要和 index.html 放在同一目录）', 5000);
+  toast('音频加载失败：' + url + '（请确认音频目录与 index.html 在同一目录）', 5000);
 }
 function stopPlay(msg){
   P.token++; clearInterval(P.timer); P.timer = 0; P.mode = 'idle'; P.cur = -1; P.busy = false;
   try { aud.pause(); } catch(e){}
-  setPlayingRow(-1); setStat(msg || '已停止');
+  setPlayingRow(-1); setStat((msg || '已停止') + trackSuffix());
 }
-function playingLabel(i){ return 'Q' + C[i].q + ' · ' + fmt(C[i].start_ms); }
+function playingLabel(i){ return 'Q' + C[i].q + ' · ' + fmt(C[i].start_ms) + trackSuffix(); }
 
-function startPlay(i, continuous){
+function startPlay(i, continuous, seekTime){
   var c = C[i], tok = ++P.token;
   clearInterval(P.timer); P.timer = 0; P.busy = true;
-  setStat('加载音频…');
+  setStat('加载音频…' + trackSuffix());
   return loadSeg(c.seg).then(function(){
     if (tok !== P.token) return;
     aud.playbackRate = parseFloat($('oRate').value) || 1;
-    aud.currentTime = Math.max(0, c.seg_start_ms / 1000 - PAD);
-    P.mode = continuous ? 'cont' : 'one'; P.cur = i; P.minIdx = i; P.end = c.seg_end_ms / 1000 + PAD;
+    var winStart = Math.max(0, c.seg_start_ms / 1000 - PAD);
+    var winEnd = c.seg_end_ms / 1000 + PAD;
+    var targetT = (seekTime != null && seekTime >= 0) ? seekTime : winStart;
+    if (!continuous && (targetT < winStart || targetT >= winEnd)) targetT = winStart;
+    aud.currentTime = targetT;
+    P.mode = continuous ? 'cont' : 'one'; P.cur = i; P.minIdx = i; P.end = winEnd;
     setPlayingRow(i);
-    return aud.play().then(function(){
+    return invokeMedia(aud, 'play').then(function(){
       if (tok !== P.token) return;
       P.busy = false;
       setStat((continuous ? '连续播放 · ' : '播放 · ') + playingLabel(i));
@@ -616,9 +989,25 @@ function startPlay(i, continuous){
     if (tok !== P.token) return;
     P.busy = false;
     if (err && err.message === 'audio') audioFail(c.seg);
-    else { setStat('无法播放（浏览器拦截？点一下页面再试）', true); }
+    else setStat('无法播放（浏览器拦截？点一下页面再试）', true);
     P.mode = 'idle'; setPlayingRow(-1);
   });
+}
+function switchTrack(tid){
+  if (!TRACKS.some(function(t){ return t.id === tid; })) return;
+  var wasPlaying = P.mode !== 'idle';
+  var wasCont = P.mode === 'cont';
+  var resumeIdx = P.cur >= 0 ? P.cur : sel;
+  var prevTime = (aud.readyState >= 1 && !isNaN(aud.currentTime)) ? aud.currentTime : null;
+  activeTrackId = tid; ui.track = tid; saveUI(); paintTrackButtons();
+  P.seg = null; P.track = null;
+  var trk = getActiveTrack();
+  if (wasPlaying && resumeIdx >= 0){
+    startPlay(resumeIdx, wasCont, prevTime);
+  } else {
+    setStat('已切音轨：' + (trk ? (trk.label || trk.id) : tid));
+  }
+  toast('已切音轨：' + (trk ? (trk.label || trk.id) : tid), 1600);
 }
 function cueAt(seg, ms){
   var arr = bySeg[seg]; if (!arr) return -1;
@@ -653,7 +1042,7 @@ function seekCue(j, tok){
     aud.currentTime = Math.max(0, c.seg_start_ms / 1000 - 0.05);
     P.cur = j; P.minIdx = j; setPlayingRow(j); select(j, { scroll: true });
     P.busy = false;
-    if (aud.paused) aud.play();
+    if (aud.paused) invokeMedia(aud, 'play');
   }).catch(function(){ if (tok === P.token){ P.busy = false; audioFail(c.seg); stopPlay(); } });
 }
 aud.addEventListener('ended', function(){
@@ -663,7 +1052,7 @@ aud.addEventListener('ended', function(){
   var tok = P.token; P.busy = true;
   loadSeg(nx).then(function(){
     if (tok !== P.token) return;
-    aud.currentTime = 0; P.cur = -1; P.minIdx = bySeg[nx][0]; P.busy = false; return aud.play();
+    aud.currentTime = 0; P.cur = -1; P.minIdx = bySeg[nx][0]; P.busy = false; return invokeMedia(aud, 'play');
   }).catch(function(){ if (tok === P.token){ audioFail(nx); stopPlay(); } });
 });
 function togglePlay(){
@@ -679,11 +1068,15 @@ listEl.addEventListener('click', function(e){
   if (h){ toggleQ(h.parentElement); return; }
   var row = e.target.closest('.cue'); if (!row) return;
   var i = +row.dataset.i, t = e.target.closest('[data-act]');
-  if (!t){ if (!e.target.closest('.txt, .note, label')) select(i); return; }
+  if (!t){ if (!e.target.closest('.txt, .note, label, summary')) select(i); return; }
   var act = t.dataset.act;
   if (act === 'play'){ select(i); startPlay(i, false); }
   else if (act === 'playc'){ select(i); startPlay(i, true); }
   else if (act === 'sp'){ select(i); setSpeaker(i, t.dataset.v); }
+  else if (act === 'cand'){ select(i); setText(i, t.getAttribute('data-text') || ''); toast('已采用候选文字'); }
+  else if (act === 'dual'){ select(i); toggleDual(i); }
+  else if (act === 'nonvoice'){ select(i); markNonVoice(i); }
+  else if (act === 'split'){ select(i); openSplit(i); }
   else if (act === 'note'){ select(i); toggleNote(i); }
   else if (act === 'revert'){ select(i); revert(i); }
   if (t.tagName === 'BUTTON') t.blur();
@@ -697,7 +1090,7 @@ listEl.addEventListener('input', function(e){
   if (e.target.classList.contains('note')) setNote(+e.target.closest('.cue').dataset.i, e.target.value.trim());
 });
 listEl.addEventListener('focusin', function(e){
-  var row = e.target.closest && e.target.closest('.cue'); if (row && e.target !== document.body) { var i = +row.dataset.i; if (i !== sel) select(i); }
+  var row = e.target.closest && e.target.closest('.cue'); if (row && e.target !== document.body){ var i = +row.dataset.i; if (i !== sel) select(i); }
 });
 listEl.addEventListener('focusout', function(e){
   if (e.target.classList && e.target.classList.contains('txt')){
@@ -727,13 +1120,8 @@ function editText(i){
   var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
 }
 
-function editing(e){
-  var t = e.target; if (!t) return false;
-  if (t.isContentEditable) return true;
-  var n = t.tagName; return n === 'TEXTAREA' || n === 'SELECT' || (n === 'INPUT' && t.type !== 'checkbox');
-}
 document.addEventListener('keydown', function(e){
-  if (editing(e)) return;
+  if (editing(e.target)) return;
   if (e.metaKey || e.ctrlKey || e.altKey){
     if ((e.key === 'z' || e.key === 'Z') && !e.shiftKey){ e.preventDefault(); undo(); }
     return;
@@ -757,7 +1145,7 @@ document.addEventListener('keydown', function(e){
     if (sel < 0) return;
     e.preventDefault();
     setSpeaker(sel, KEY2SPK[k]);
-    if (P.mode === 'cont') return;               // 连续播放：只改正在播的这一句
+    if (P.mode === 'cont') return;
     var nj = nextShown(sel, 1);
     if (nj < 0){ toast('已经是最后一句了'); return; }
     select(nj, { scroll: true });
@@ -765,9 +1153,16 @@ document.addEventListener('keydown', function(e){
     return;
   }
   var lk = k.length === 1 ? k.toLowerCase() : k;
-  if (sel >= 0 && (lk === 'c' || lk === 'e' || lk === 'n' || lk === 'p')){
+  if (sel >= 0 && (lk === 'c' || lk === 'e' || lk === 'n' || lk === 'p' || lk === 'r' || lk === 'd' || lk === 'x' || lk === 's')){
     e.preventDefault();
-    if (lk === 'c') toggleCut(sel); else if (lk === 'e') editText(sel); else if (lk === 'n') toggleNote(sel); else startPlay(sel, true);
+    if (lk === 'c') toggleCut(sel);
+    else if (lk === 'e') editText(sel);
+    else if (lk === 'n') toggleNote(sel);
+    else if (lk === 'p') startPlay(sel, true);
+    else if (lk === 'r') startPlay(sel, false);
+    else if (lk === 'd') toggleDual(sel);
+    else if (lk === 'x') markNonVoice(sel);
+    else if (lk === 's') openSplit(sel);
   }
   else if (lk === 'z'){ e.preventDefault(); undo(); }
   else if (k === '[' || k === ']'){
@@ -776,14 +1171,17 @@ document.addEventListener('keydown', function(e){
     if (to != null) jumpQ(to);
   }
 });
-document.addEventListener('keyup', function(e){ if ((e.key === ' ' || e.key === 'Spacebar') && !editing(e)) e.preventDefault(); });
+document.addEventListener('keyup', function(e){ if ((e.key === ' ' || e.key === 'Spacebar') && !editing(e.target)) e.preventDefault(); });
 
 /* ---------- 工具栏 ---------- */
 function applyFilters(){
   var l = $('list').classList;
-  l.toggle('f-cut', $('fCut').checked); l.toggle('f-todo', $('fTodo').checked); l.toggle('f-mine', $('fMine').checked);
+  l.toggle('f-cut', $('fCut').checked);
+  l.toggle('f-todo', $('fTodo').checked);
+  l.toggle('f-mine', $('fMine').checked);
+  l.toggle('f-doubt', $('fDoubt').checked);
 }
-['fCut', 'fTodo', 'fMine'].forEach(function(id){ $(id).addEventListener('change', function(e){ applyFilters(); e.target.blur(); }); });
+['fCut', 'fTodo', 'fMine', 'fDoubt'].forEach(function(id){ $(id).addEventListener('change', function(e){ applyFilters(); e.target.blur(); }); });
 $('oBasis').addEventListener('change', function(e){ document.body.classList.toggle('nobasis', !e.target.checked); ui.basis = e.target.checked; saveUI(); e.target.blur(); });
 $('oAuto').addEventListener('change', function(e){ ui.auto = e.target.checked; saveUI(); e.target.blur(); });
 $('oRate').addEventListener('change', function(e){ aud.playbackRate = parseFloat(e.target.value) || 1; ui.rate = e.target.value; saveUI(); e.target.blur(); });
@@ -791,13 +1189,9 @@ $('qjump').addEventListener('change', function(e){ jumpQ(+e.target.value); e.tar
 $('bExpandAll').addEventListener('click', function(e){ Array.prototype.forEach.call(document.querySelectorAll('.q'), function(s){ toggleQ(s, false); }); e.target.blur(); });
 $('bCollapseAll').addEventListener('click', function(e){ Array.prototype.forEach.call(document.querySelectorAll('.q'), function(s){ toggleQ(s, true); }); e.target.blur(); });
 $('bExport').addEventListener('click', function(e){ download(); e.target.blur(); });
-$('bCopy').addEventListener('click', function(e){ copyExport(); e.target.blur(); });
+$('bCopy').addEventListener('click', function(e){ copyJson(); e.target.blur(); });
 $('bImport').addEventListener('click', function(e){ $('fImport').click(); e.target.blur(); });
 $('fImport').addEventListener('change', function(e){ if (e.target.files && e.target.files[0]) importFile(e.target.files[0]); e.target.value = ''; });
-function applyTheme(){ var th = ui.theme || 'auto'; if (th === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', th); $('bTheme').textContent = '主题：' + ({ auto: '跟随系统', light: '浅色', dark: '深色' })[th]; }
-$('bTheme').addEventListener('click', function(e){ ui.theme = ({ auto: 'light', light: 'dark', dark: 'auto' })[ui.theme || 'auto']; applyTheme(); saveUI(); e.target.blur(); });
-function setBarH(){ document.documentElement.style.setProperty('--barh', $('bar').offsetHeight + 'px'); }
-window.addEventListener('resize', setBarH);
 window.addEventListener('beforeunload', function(e){
   if (!storageOK && Object.keys(S).length){ e.preventDefault(); e.returnValue = ''; }
 });
@@ -805,14 +1199,17 @@ window.addEventListener('beforeunload', function(e){
 /* ---------- 启动 ---------- */
 (function init(){
   var nQ = Q.length, nC = C.length, nCut = C.filter(function(c){ return c.in_cut; }).length;
+  var nDone = C.filter(function(c){ return c.维护者; }).length;
   $('ver').textContent = '数据版本 ' + (DATA.version || '?');
   $('keyhelp').innerHTML = SPK.map(function(v){ return '<kbd>' + KEYOF[v] + '</kbd> ' + esc(SHORT[v]); }).join('　');
-  $('meta').textContent = (DATA.title || '') + '（' + PEOPLE.join(' × ') + '） · ' + nQ + ' 题 · ' + nC + ' 句 · 当前收入 ' + nCut + ' 句 · 维护者 已确认 ' + C.filter(function(c){ return c.维护者; }).length + ' 句 · 全场 ' +
+  $('meta').textContent = (DATA.title || '') + '（' + PEOPLE.join(' × ') + '） · ' + nQ + ' 题 · ' + nC + ' 句 · 当前收入 ' + nCut + ' 句' +
+    (nDone ? ' · 历史已确认 ' + nDone + ' 句' : '') + ' · 全场 ' +
     (Q.length ? fmtS(Q[0].start_ms) + ' – ' + fmtS(Q[Q.length - 1].end_ms) : '') + (DATA.built_at ? ' · 生成于 ' + DATA.built_at : '');
   if (ui.basis === false){ $('oBasis').checked = false; document.body.classList.add('nobasis'); }
   if (ui.auto === false) $('oAuto').checked = false;
-  if (ui.rate){ $('oRate').value = ui.rate; }
+  if (ui.rate) $('oRate').value = ui.rate;
   applyTheme();
+  renderTrackBar(switchTrack);
   if (ui.helpClosed) $('help').open = false;
   $('help').addEventListener('toggle', function(){ ui.helpClosed = !$('help').open; saveUI(); setBarH(); });
   buildList();
@@ -826,7 +1223,15 @@ window.addEventListener('beforeunload', function(e){
     var goLast = function(){ if (shown(li)) rows[li].scrollIntoView({ block: 'center' }); };
     window.addEventListener('load', function(){ setTimeout(goLast, 60); });
   }
-  window.__review = { C: C, S: S, Q: Q, select: select, setSpeaker: setSpeaker, startPlay: startPlay, stopPlay: stopPlay, P: P, aud: aud, undo: undo, eff: eff, get sel(){ return sel; } };
+  window.__review = {
+    mode: MODE, C: C, S: S, Q: Q, tracks: TRACKS,
+    select: select, setSpeaker: setSpeaker, setText: setText,
+    toggleDual: toggleDual, markNonVoice: markNonVoice, openSplit: openSplit,
+    startPlay: startPlay, stopPlay: stopPlay, switchTrack: switchTrack,
+    P: P, aud: aud, undo: undo, eff: eff,
+    get activeTrack(){ return activeTrackId; },
+    get sel(){ return sel; }
+  };
 })();
 })();
 </script>

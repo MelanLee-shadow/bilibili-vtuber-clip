@@ -33,16 +33,19 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from .. import provider_failure_class as pfc
 from .adapters import remote_python, root_script
 from .lane_rules import rules
 from . import channel, title_understanding
-from .channel import HOST
 from .step_io import REMOTE_TOOLS, _local, _render, _run_remote, ask_json
 
 if TYPE_CHECKING:
+    HOST: str
     from .cover_thumb import ThumbVerdict
     from .state import CpaEvent
     from .runner import Ctx
+
+pfc.install_dynamic_aliases({"HOST": (channel, "HOST")})
 
 BLOCKS_TOOL = REMOTE_TOOLS / "cover_blocks_run.py"
 SKILL_MODULES = ("face_zones.py", "cover_blocks.py", "glyph_twins.py")      # the skill's modules render_cover.py loads from beside itself
@@ -382,10 +385,11 @@ def try_blocks(cv: Any, winner: Mapping[str, Any], cover_lines: Sequence[str], *
         out.reason = f"量放字容量没有结果（{capacity.get('code')}）"
         return out
     pool = norm(plain + "".join(cover_lines) + title)
+    host_name = channel.HOST
     speakers = cv.job.get("line_speakers") or []
-    lines = " / ".join(f"{t}（{speakers[i] if i < len(speakers) and speakers[i] else HOST}）" for i, t in enumerate(cover_lines))
-    guests = (f"画面里除了{HOST}还有 {len(capacity['guests'])} 位嘉宾（guest:0 起，按脸从左到右排序）。" if capacity["guests"]
-              else f"画面里只有{HOST}，没有嘉宾，不要用 guest 位置。")
+    lines = " / ".join(f"{t}（{speakers[i] if i < len(speakers) and speakers[i] else host_name}）" for i, t in enumerate(cover_lines))
+    guests = (f"画面里除了{host_name}还有 {len(capacity['guests'])} 位嘉宾（guest:0 起，按脸从左到右排序）。" if capacity["guests"]
+              else f"画面里只有{host_name}，没有嘉宾，不要用 guest 位置。")
     verbatim_beats = [] if adopted else (list(cover_lines) if cands_doc.get("cover_mode") == "blocks" else [])
     reasons = ("\n复审已经定下封面字，只能照这些字排版：每行字各成一块，块的顺序和字都不许动（块里分行的话，各行用空格连起来就是原来那一行）。"
                f"定下的封面字：{json.dumps(list(cover_lines), ensure_ascii=False)}\n" if adopted
@@ -396,7 +400,7 @@ def try_blocks(cv: Any, winner: Mapping[str, Any], cover_lines: Sequence[str], *
                          reasons=reasons, context=subtitles, pairing_line=title_understanding.clip_pairing_line(ctx))
 
         from .normalize import canon_text
-        allowed_who = {norm(n).casefold() for n in names if n} | {norm(HOST).casefold(), norm(channel.text()["fans_name"]).casefold(),
+        allowed_who = {norm(n).casefold() for n in names if n} | {norm(host_name).casefold(), norm(channel.text()["fans_name"]).casefold(),
                                                        "sc", "观众", "弹幕", "水友", "网友", "队友", ""}
 
         def _canon_blocks(raw_blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -417,11 +421,11 @@ def try_blocks(cv: Any, winner: Mapping[str, Any], cover_lines: Sequence[str], *
             if verbatim_beats and (found := verbatim_problem(blocks, verbatim_beats)):
                 return found
             for b in blocks:
-                if all(_is_bracket_note(r) and norm(r.strip()[1:-1]).casefold() == norm(HOST).casefold() for r in b["rows"]):
+                if all(_is_bracket_note(r) and norm(r.strip()[1:-1]).casefold() == norm(host_name).casefold() for r in b["rows"]):
                     return f"禁止用括号主播名「{b['rows'][0]}」单独凑块；若单句无需拆多块请返回 blocks: []"
                 who_n = norm(unicodedata.normalize("NFKC", str(b.get("who") or ""))).casefold()
                 if who_n and not any(who_n == k or (k and (who_n in k or k in who_n)) for k in allowed_who):
-                    return f"未知说话人「{b.get('who')}」（只填本场已知人物、{HOST}、观众/弹幕或留空）"
+                    return f"未知说话人「{b.get('who')}」（只填本场已知人物、{host_name}、观众/弹幕或留空）"
                 joined = "".join(b["rows"])
                 if "：" in joined or ":" in joined:
                     prefix = norm(unicodedata.normalize("NFKC", re.split(r"[：:]", joined, maxsplit=1)[0])).casefold()

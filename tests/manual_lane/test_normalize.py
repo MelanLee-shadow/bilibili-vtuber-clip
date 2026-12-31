@@ -7,10 +7,12 @@ from itertools import pairwise
 
 import pytest
 
+from src.autoslice.chat_evidence import canonicalize_hard_surfaces
 from src.autoslice.manual_lane import normalize as nz
 from src.autoslice.manual_lane import subtitle_track
 from src.autoslice.subtitle_display_limits import display_width
 from src.autoslice.subtitle_validation import validate_srt_text
+from src.autoslice.text.surface_canon import canonicalize_hard_meme_surfaces_text
 
 
 def _nonspace(text: str) -> int:
@@ -178,3 +180,38 @@ def test_uniform_host_speaker_srt_passes_the_lanes_own_speaker_parser(tmp_path):
     assert [c.speaker for c in cues] == ["李豆沙", "李豆沙"]
     assert cues[1].text == "第二句很长的台词 第二行" or cues[1].text == "第二句很长的台词\n第二行"
     assert "[李豆沙] 第二句很长的台词" in labelled.read_text(encoding="utf-8")
+
+
+def test_surface_canon_compound_protection_and_role_boundaries():
+    # 1) Plain meme surface + compound non-protected meme
+    t1, h1 = nz.canon_text("纯直女微拉，直女卖姬")
+    assert t1 == "纯侄女微拉，侄女卖姬"
+    assert any(h["surface"] == "直女" and h["canonical"] == "侄女" and h["count"] == 2 for h in h1)
+
+    # 2) Registered compound canonical "直女1" protected atomically (zero count)
+    t2, h2 = nz.canon_text("她是直女1，不是纯直女")
+    assert t2 == "她是直女1，不是纯侄女"
+    assert any(h["surface"] == "直女" and h["canonical"] == "侄女" and h["count"] == 1 for h in h2)
+    assert canonicalize_hard_surfaces("她是直女1，不是纯直女") == "她是直女1，不是纯侄女"
+
+    # 3) Role-boundary Chinese numeral "直女一" -> "直女1"
+    t3, h3 = nz.canon_text("她是直女一吗？直女一还是零")
+    assert t3 == "她是直女1吗？直女1还是零"
+    assert any(h["surface"] == "直女一" and h["canonical"] == "直女1" and h["count"] == 2 for h in h3)
+
+    # 4) Corpus witness: classifier/adverb phrases must NOT become "直女1句/个/直"
+    t4, h4 = nz.canon_text("【李豆沙】直女一句“最最最喜欢”，暂时只有直女一个梗，直女一直不懂")
+    assert t4 == "【李豆沙】侄女一句“最最最喜欢”，暂时只有侄女一个梗，侄女一直不懂"
+    assert any(h["surface"] == "直女" and h["canonical"] == "侄女" and h["count"] == 3 for h in h4)
+
+    # 5) Multi-stage composite idempotence + numeric suffix boundary
+    t5, _ = nz.canon_text("直女1伊索尔和直女1kmx以及姐0和姐01")
+    assert t5 == "直女1142和直女1kmx以及姐零和姐01"
+    assert nz.canon_text(t5) == (t5, [])
+
+    # 6) NUL poison pill + multi-stage + protected official name 伊索尔Sol
+    t6, _ = nz.canon_text("直女\x00直女1\x00直女一\x00直女一基默熊\x00伊索尔Sol")
+    assert t6 == "侄女\x00直女1\x00直女1\x00侄女一kmx\x00伊索尔Sol"
+    assert nz.canon_text(t6) == (t6, [])
+    assert nz.canon_text_only(t6) == t6
+    assert canonicalize_hard_meme_surfaces_text(t6) == t6

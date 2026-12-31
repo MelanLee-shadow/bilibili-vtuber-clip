@@ -21,15 +21,21 @@ stays on the production root, so a sandbox and production never pace the same pr
 
 from __future__ import annotations
 
+import getpass
 import json
 import os
+import sys
+import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path, PurePath
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
+from src.autoslice.models import deployed_code_root as _dcr
 from src.autoslice.models.deployed_code_root import task_code_root_reference
+from src.autoslice.profile.channel_profile import PROFILE_BINDING_ENV
+from . import channel as _channel
 
 if TYPE_CHECKING:
     from src.autoslice.cpa_gemini_client import JsonValue
@@ -40,17 +46,58 @@ SCHEMA = "manual-lane.runtime-layout.v1"
 ENV_PREFIX = "MANUAL_LANE_"
 _STRINGS = ("remote_host", "remote_user", "autoslice_base", "work_root", "danmaku_host", "danmaku_root",
             "cover_skill_scripts")
+LOCAL_HOSTS = frozenset({"", "local", "localhost", "127.0.0.1", "::1"})
+_LOCAL_OPTIONAL = frozenset({"remote_user", "autoslice_base", "danmaku_host", "danmaku_root"})
 LANE_DIR = "lane"                                      # <work_root>/lane: the cover history and the lock that serialises its readers
 PRODUCTION_TASK = "task"                               # <work_root>/lane/task: production's task directory
 ASSETS_DIR = "assets"                                  # <work_root>/assets: the lane's shared, undated assets
 INTRO_SUBDIR = "intro"                                 # ... /intro: verified copies of the branding intros
-COVER_FONT_FILE = "fonts/RuiZiZhenYan.ttf"             # ... /fonts/RuiZiZhenYan.ttf: the cover font
+COVER_FONT_FILE = "assets/manual_lane/fonts/ResourceHanRoundedCN-Heavy.ttf"  # bundled SIL OFL cover font
 PEOPLE_SUBDIR = "people"                               # ... /people/<mid>/: the person asset pack's pictures
 TASK_WORK_ROOT = ".work-root"                          # <task dir>/.work-root: the work root of a run outside production
 _SPEAKER_V8 = ("code_dir", "python", "model", "score")
 PRODUCTION_HOST_ROOT = "/opt/bilive"                   # the registered production root on the media host: what a profile points a frozen runtime dependency at lives under it
 TOPOLOGY_FILE = REPO_ROOT / "ops" / "recording" / "oci3-recording-topology.json"
 _FREE_ASR = ("min_interval_s", "rate_limit_cooldown_s", "attempts", "rate_limit_attempts")
+
+
+def is_local_host(host: str) -> bool:
+    """Whether `remote_host` targets the current machine directly rather than a remote SSH host."""
+    return host.strip().lower() in LOCAL_HOSTS
+
+
+def required_layout_keys(doc: Mapping[str, JsonValue], *, local_topology: bool) -> set[str]:
+    """Top-level string keys required by `load_layout()` (plus `archive_root` when local or declared in `doc`)."""
+    if local_topology:
+        return (set(_STRINGS) - _LOCAL_OPTIONAL - {"remote_host"}) | {"archive_root"}
+    keys = set(_STRINGS)
+    if "archive_root" in doc:
+        keys.add("archive_root")
+    return keys
+
+
+def _resolve_code_root(autoslice_base: str, *, local_topology: bool) -> str:
+    ref = task_code_root_reference(Path(autoslice_base))
+    if local_topology and not ref.is_dir():
+        return str(REPO_ROOT)
+    return str(ref)
+
+
+def effective_layout_strings(doc: Mapping[str, JsonValue], environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Top-level string values of `manual_lane.json` after applying `MANUAL_LANE_<KEY>` overrides."""
+    env = os.environ if environ is None else environ
+    out: dict[str, str] = {}
+    for key, raw in doc.items():
+        if key.startswith("_") or key == "schema":
+            continue
+        if isinstance(raw, str):
+            env_key = ENV_PREFIX + key.upper()
+            if key == "remote_host":
+                out[key] = env.get(env_key, raw)
+            else:
+                env_val = env.get(env_key)
+                out[key] = env_val if env_val else raw
+    return out
 
 
 class LayoutError(ValueError):
@@ -97,6 +144,14 @@ class Layout:
     production_work_root: str = ""     # the profile's own work_root, whatever this run's work_root is: where a recorded
     #                                    clip directory of a production task lies (rebase_to_work_root)
     xasr_model_dir: str = ""           # optional local X-ASR-zh-en INT8 model directory on the media host
+    configured_remote_repo: str = ""   # optional explicit remote_repo override (MANUAL_LANE_REMOTE_REPO / manual_lane.json)
+    configured_remote_py: str = ""     # optional explicit remote_py override (MANUAL_LANE_REMOTE_PY / manual_lane.json)
+
+    def is_managed_production(self) -> bool:
+        """Whether this layout targets the managed production root (PRODUCTION_HOST_ROOT)."""
+        return (bool(self.autoslice_base)
+                and self.autoslice_base.startswith("/")
+                and PurePath(os.path.normpath(self.autoslice_base)).is_relative_to(PurePath(PRODUCTION_HOST_ROOT)))
 
     @property
     def cover_skill_name(self) -> str:
@@ -106,9 +161,18 @@ class Layout:
         return PurePath(self.cover_skill_configured).parent.name
 
     @property
+    def is_local_topology(self) -> bool:
+        """True when the lane runs directly on this machine (remote_host is empty/local/localhost/127.0.0.1/::1)."""
+        return is_local_host(self.remote_host)
+
+    @property
     def archive_room_dir(self) -> str:
         """The room's recordings on the media host: the one place discover and the chat reader look."""
-        root = self.archive_root or str(json.loads(TOPOLOGY_FILE.read_text(encoding="utf-8"))["archive_root"])
+        if self.archive_root:
+            return f"{self.archive_root}/{self.room_id}"
+        if self.is_local_topology:
+            raise LayoutError(f"{LAYOUT_FILE}: archive_root is not set (or set {ENV_PREFIX}ARCHIVE_ROOT)")
+        root = str(json.loads(TOPOLOGY_FILE.read_text(encoding="utf-8"))["archive_root"])
         return f"{root}/{self.room_id}"
 
     def need_speaker_v8(self) -> None:
@@ -121,20 +185,31 @@ class Layout:
     def speaker_v8_off_production(self) -> list[str]:
         """The speaker_v8 keys whose path does not lie under PRODUCTION_HOST_ROOT (a work or experiment directory is not a
         place a production run may depend on: it gets cleaned up).  Judged on the normalised text; preflight also asks
-        the host where each one resolves to."""
+        the host where each one resolves to.  Only enforced in managed production mode."""
+        if not self.is_managed_production():
+            return []
         root = PurePath(PRODUCTION_HOST_ROOT)
         return [k for k, v in self.speaker_v8.items()
                 if v and not PurePath(os.path.normpath(v)).is_relative_to(root)]
 
     @property
     def remote_repo(self) -> str:
-        """The code the media host's tools read for this task: the version this process runs (task_code_root_reference),
-        else current/repo.  Every media-side code path (the repo, its fonts, the tool scripts) derives from this one."""
-        return str(task_code_root_reference(Path(self.autoslice_base)))
+        """The code the media host's tools read for this task: explicit override, the version this process runs
+        (task_code_root_reference), else current/repo (or REPO_ROOT in-place for a single-host local topology without a
+        deployed current/repo).  Every media-side code path (the repo, its fonts, the tool scripts) derives from this one."""
+        if self.configured_remote_repo:
+            return self.configured_remote_repo
+        return _resolve_code_root(self.autoslice_base, local_topology=self.is_local_topology)
 
     @property
     def remote_py(self) -> str:
-        return f"{self.autoslice_base}/venv-main/bin/python"
+        if self.configured_remote_py:
+            return self.configured_remote_py
+        deployed = Path(self.autoslice_base) / "venv-main" / "bin" / "python"
+        if self.is_local_topology and not deployed.exists():
+            local_venv = REPO_ROOT / ".venv" / "bin" / "python"
+            return str(local_venv if local_venv.exists() else Path(sys.executable))
+        return str(deployed)
 
     def env_file(self, name: str) -> str:
         """A provider's credentials file on the media host (sourced only inside a root subshell, never read here)."""
@@ -174,11 +249,18 @@ class Layout:
         """Pacing of the free ASR providers: one provider for every run on the host, so host-shared, not per task."""
         return f"{self.host_shared_root}/.free-asr-pace"
 
+    @property
+    def mai_gate_dir(self) -> str:
+        """Host-shared MAI circuit-breaker state directory, honoring MANUAL_LANE_MAI_GATE_DIR."""
+        return os.environ.get("MANUAL_LANE_MAI_GATE_DIR", "").strip() or f"{self.host_shared_root}/.mai-gate"
+
     def session_root(self, recording_date: str) -> str:
         return f"{self.work_root}/{recording_date}"
 
     @property
     def danmaku_dir(self) -> str:
+        if not self.danmaku_root and self.is_local_topology:
+            return self.archive_room_dir
         return f"{self.danmaku_root}/{self.room_id}"
 
 
@@ -217,8 +299,10 @@ def profile_guard(base: Path, configured: frozenset[str] | None = None) -> Calla
 
 
 def _profile_dir(environ: Mapping[str, str]) -> Path:
-    from src.autoslice.channel_profile import resolve_channel_profile_manifest
+    from src.autoslice.channel_profile import load_channel_profile, resolve_channel_profile_manifest
 
+    if PROFILE_BINDING_ENV in environ:
+        return load_channel_profile(REPO_ROOT, environ=environ).manifest_path.parent
     return resolve_channel_profile_manifest(REPO_ROOT, environ=environ).parent
 
 
@@ -230,10 +314,17 @@ def _room_id(environ: Mapping[str, str]) -> str:
 
 def _value(doc: Mapping[str, JsonValue], key: str, environ: Mapping[str, str], *, section: str = "") -> JsonValue:
     env = ENV_PREFIX + (f"{section}_{key}" if section else key).upper()
-    if environ.get(env):
-        return environ[env]
-    raw = cast("Mapping[str, JsonValue]", doc.get(section) or {}).get(key) if section else doc.get(key)
-    if raw in (None, ""):
+    env_val = environ.get(env)
+    if env_val is not None and env_val.strip():
+        return env_val
+    if section:
+        sec = doc.get(section)
+        if sec is not None and not isinstance(sec, Mapping):
+            raise LayoutError(f"{LAYOUT_FILE}: {section} must be a JSON object")
+        raw = cast("Mapping[str, JsonValue]", sec or {}).get(key)
+    else:
+        raw = doc.get(key)
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
         raise LayoutError(f"{LAYOUT_FILE}: {section + '.' if section else ''}{key} is not set (or set {env})")
     return raw
 
@@ -244,7 +335,7 @@ def _read_doc(env: Mapping[str, str], path: Path | None) -> dict[str, JsonValue]
         doc = cast("dict[str, JsonValue]", json.loads(Path(source).read_text(encoding="utf-8")))
     except (OSError, ValueError) as exc:
         raise LayoutError(f"cannot read the lane's runtime layout {source}: {exc}") from exc
-    if doc.get("schema") != SCHEMA:
+    if not isinstance(doc, dict) or doc.get("schema") != SCHEMA:
         raise LayoutError(f"{source}: schema must be {SCHEMA!r}")
     return doc
 
@@ -256,39 +347,82 @@ def _production_root(doc: Mapping[str, JsonValue]) -> Path | None:
     return root if root is not None and root.is_dir() else None
 
 
+def _optional_str(doc: Mapping[str, JsonValue], key: str, environ: Mapping[str, str]) -> str:
+    env_key = ENV_PREFIX + key.upper()
+    if env_key in environ:
+        return environ[env_key]
+    raw = doc.get(key)
+    return "" if raw is None else str(raw)
+
+
 def load_layout(environ: Mapping[str, str] | None = None, *, path: Path | None = None) -> Layout:
     env = os.environ if environ is None else environ
     doc = _read_doc(env, path)
-    strings = {k: str(_value(doc, k, env)) for k in _STRINGS}
+    remote_host = _optional_str(doc, "remote_host", env)
+    local_topology = is_local_host(remote_host)
+    archive_root = str(env.get(ENV_PREFIX + "ARCHIVE_ROOT") or doc.get("archive_root") or "")
+    strings: dict[str, str] = {"remote_host": remote_host}
+    for k in _STRINGS:
+        if k == "remote_host":
+            continue
+        if local_topology and k in _LOCAL_OPTIONAL:
+            strings[k] = _optional_str(doc, k, env)
+        else:
+            strings[k] = str(_value(doc, k, env))
+    if local_topology:
+        if not strings["remote_user"]:
+            strings["remote_user"] = getpass.getuser()
+        if not strings["autoslice_base"]:
+            strings["autoslice_base"] = strings["work_root"]
+        if not strings["danmaku_root"]:
+            strings["danmaku_root"] = archive_root
     strings["host_shared_root"] = str(doc["work_root"]) if _production_root(doc) else strings["work_root"]
     # Derived from work_root unless pinned by the profile or MANUAL_LANE_<KEY> (the derivation is the one definition).
     assets = f"{strings['work_root']}/{ASSETS_DIR}"
     strings["intro_dir"] = str(env.get(ENV_PREFIX + "INTRO_DIR") or doc.get("intro_dir") or f"{assets}/{INTRO_SUBDIR}")
-    strings["cover_font"] = str(env.get(ENV_PREFIX + "COVER_FONT") or doc.get("cover_font") or f"{assets}/{COVER_FONT_FILE}")
+    raw_font = str(env.get(ENV_PREFIX + "COVER_FONT") or doc.get("cover_font") or "").strip() or COVER_FONT_FILE
+    strings["cover_font"] = raw_font
     strings["people_dir"] = str(env.get(ENV_PREFIX + "PEOPLE_DIR") or doc.get("people_dir") or f"{assets}/{PEOPLE_SUBDIR}")
-    if not strings["cover_font"].startswith("/"):        # a font shipped in the repo, as deployed on the media host
-        strings["cover_font"] = f"{task_code_root_reference(Path(strings['autoslice_base']))}/{strings['cover_font']}"
+    configured_remote_repo = str(env.get(ENV_PREFIX + "REMOTE_REPO") or doc.get("remote_repo") or "").strip().rstrip("/")
+    configured_remote_py = str(env.get(ENV_PREFIX + "REMOTE_PY") or doc.get("remote_py") or "").strip()
     pacing = {k: _value(doc, k, env, section="free_asr") for k in _FREE_ASR}
+    try:
+        free_asr_cfg = FreeAsrPacing(
+            min_interval_s=float(cast("str | float | int", pacing["min_interval_s"])),
+            rate_limit_cooldown_s=float(cast("str | float | int", pacing["rate_limit_cooldown_s"])),
+            attempts=int(cast("str | float | int", pacing["attempts"])),
+            rate_limit_attempts=int(cast("str | float | int", pacing["rate_limit_attempts"])),
+        )
+    except (TypeError, ValueError) as exc:
+        raise LayoutError(f"{LAYOUT_FILE}: invalid free_asr setting: {exc}") from exc
+    raw_speaker_v8 = doc.get("speaker_v8")
+    if raw_speaker_v8 is not None and not isinstance(raw_speaker_v8, Mapping):
+        raise LayoutError(f"{LAYOUT_FILE}: speaker_v8 must be a JSON object")
+    speaker_v8_doc = cast("Mapping[str, JsonValue]", raw_speaker_v8 or {})
     skill_scripts = Path(os.path.expanduser(strings["cover_skill_scripts"]))
     if not skill_scripts.is_absolute():
         skill_scripts = (REPO_ROOT / skill_scripts).resolve()
-    return Layout(**{k: v for k, v in strings.items() if k != "cover_skill_scripts"},
-                  production_work_root=str(doc["work_root"]), cover_skill_scripts=skill_scripts, cover_skill_configured=strings["cover_skill_scripts"],
-                  search_mcp_url=str(env.get(ENV_PREFIX + "SEARCH_MCP_URL") or doc.get("search_mcp_url") or ""),
-                  recordings_direct_root=str(env.get(ENV_PREFIX + "RECORDINGS_DIRECT_ROOT")
-                                             or doc.get("recordings_direct_root") or ""),
-                  recordings_direct_host=str(env.get(ENV_PREFIX + "RECORDINGS_DIRECT_HOST")
-                                             or doc.get("recordings_direct_host") or ""),
-                  archive_root=str(env.get(ENV_PREFIX + "ARCHIVE_ROOT") or doc.get("archive_root") or ""),
-                  xasr_model_dir=str(env.get(ENV_PREFIX + "XASR_MODEL_DIR") or doc.get("xasr_model_dir") or ""),
-                  room_id=str(env.get(ENV_PREFIX + "ROOM_ID") or _room_id(env)),
-                  speaker_v8={k: str(env.get(f"{ENV_PREFIX}SPEAKER_V8_{k.upper()}")
-                                     or cast("Mapping[str, JsonValue]", doc.get("speaker_v8") or {}).get(k) or "")
-                              for k in _SPEAKER_V8},
-                  free_asr=FreeAsrPacing(min_interval_s=float(cast("str | float | int", pacing["min_interval_s"])),
-                                         rate_limit_cooldown_s=float(cast("str | float | int", pacing["rate_limit_cooldown_s"])),
-                                         attempts=int(cast("str | float | int", pacing["attempts"])),
-                                         rate_limit_attempts=int(cast("str | float | int", pacing["rate_limit_attempts"]))))
+    raw_work_root = str(doc.get("work_root") or "")
+    prod_work_root = strings["work_root"] if (not raw_work_root or "replace_me" in raw_work_root.lower()) else raw_work_root
+    lay = Layout(**{k: v for k, v in strings.items() if k != "cover_skill_scripts"},
+                 production_work_root=prod_work_root, cover_skill_scripts=skill_scripts, cover_skill_configured=strings["cover_skill_scripts"],
+                 search_mcp_url=str(env.get(ENV_PREFIX + "SEARCH_MCP_URL") or doc.get("search_mcp_url") or ""),
+                 recordings_direct_root=str(env.get(ENV_PREFIX + "RECORDINGS_DIRECT_ROOT")
+                                            or doc.get("recordings_direct_root") or ""),
+                 recordings_direct_host=str(env.get(ENV_PREFIX + "RECORDINGS_DIRECT_HOST")
+                                            or doc.get("recordings_direct_host") or ""),
+                 archive_root=archive_root,
+                 xasr_model_dir=str(env.get(ENV_PREFIX + "XASR_MODEL_DIR") or doc.get("xasr_model_dir") or ""),
+                 configured_remote_repo=configured_remote_repo,
+                 configured_remote_py=configured_remote_py,
+                 room_id=str(env.get(ENV_PREFIX + "ROOM_ID") or _room_id(env)),
+                 speaker_v8={k: str(env.get(f"{ENV_PREFIX}SPEAKER_V8_{k.upper()}")
+                                    or speaker_v8_doc.get(k) or "")
+                             for k in _SPEAKER_V8},
+                 free_asr=free_asr_cfg)
+    if not lay.cover_font.startswith("/"):        # a font shipped in the repo, as deployed on the media host
+        lay = replace(lay, cover_font=f"{lay.remote_repo.rstrip('/')}/{lay.cover_font.lstrip('/')}")
+    return lay
 
 
 def task_work_root(task_dir: Path, environ: Mapping[str, str] | None = None, *, path: Path | None = None) -> str | None:
@@ -321,13 +455,86 @@ _task_root: str | None = None
 _task_dir: str | None = None
 
 
-@lru_cache(maxsize=1)
-def layout() -> Layout:
-    """The process's layout (read once; the environment is read at the first call), with the work root of the bound
-    task (bind_task_work_root).  Everything under `work_root` follows it; the shared assets keep their own paths.
-    Binding or unbinding a task clears the cache, so a cached layout never outlives the root it was made for."""
+_ORIG_LOAD_LAYOUT = load_layout
+_ORIG_PROFILE_DIR = _profile_dir
+_LAYOUT_LOCK = threading.RLock()
+_LAYOUT_BINDING_SIGS: dict[tuple[Any, ...], tuple[str, int, int]] = {}
+
+
+def _load_layout_uncached() -> Layout:
     base = load_layout()
     return base if _task_root is None else replace(base, work_root=_task_root)
+
+
+def _layout_cache_key() -> tuple[Any, ...]:
+    exec_repo = _dcr._EXECUTING_REPO
+    ml_env = tuple(sorted((k, v) for k, v in os.environ.items() if k.startswith(ENV_PREFIX)))
+    return (
+        _task_root,
+        _channel.profile_cache_key(),
+        os.environ.get(_dcr._VERSION_ENV),
+        str(exec_repo) if exec_repo is not None else None,
+        os.environ.get("HOME"),
+        ml_env,
+    )
+
+
+@lru_cache(maxsize=8)
+def _cached_layout(
+    task_root: str | None,
+    _profile_key: tuple[str | None, str | None, str | None, str | None],
+    _version_root_env: str | None,
+    _executing_repo: str | None,
+    _home_env: str | None,
+    _manual_lane_env: tuple[tuple[str, str], ...],
+) -> Layout:
+    base = load_layout()
+    result = base if task_root is None else replace(base, work_root=task_root)
+    if PROFILE_BINDING_ENV in os.environ:
+        sig = _channel.file_cache_key(_channel.profile().manifest_path)
+        key = (task_root, _profile_key, _version_root_env, _executing_repo, _home_env, _manual_lane_env)
+        with _LAYOUT_LOCK:
+            _LAYOUT_BINDING_SIGS[key] = sig
+    return result
+
+
+class _LayoutLookup:
+    """The process's layout, keyed by active task root, all profile selectors, runtime version root, and MANUAL_LANE_*.
+
+    Binding or unbinding a task clears the cache, and switching profile/version/MANUAL_LANE_* env vars in-process
+    resolves cleanly without split-brain against `channel.profile()`.
+    """
+
+    __name__ = "layout"
+    __qualname__ = "layout"
+    __wrapped__ = staticmethod(_load_layout_uncached)
+
+    def __call__(self) -> Layout:
+        if load_layout is not _ORIG_LOAD_LAYOUT or _profile_dir is not _ORIG_PROFILE_DIR:
+            return _load_layout_uncached()
+        key = _layout_cache_key()
+        lay = _cached_layout(*key)
+        if PROFILE_BINDING_ENV in os.environ:
+            with _LAYOUT_LOCK:
+                recorded = _LAYOUT_BINDING_SIGS.get(key)
+            if recorded is not None and _channel.file_cache_key(Path(recorded[0])) != recorded:
+                self.cache_clear()
+                lay = _cached_layout(*key)
+        return lay
+
+    def cache_clear(self) -> None:
+        with _LAYOUT_LOCK:
+            _LAYOUT_BINDING_SIGS.clear()
+        _cached_layout.cache_clear()
+
+    def cache_info(self) -> Any:
+        return _cached_layout.cache_info()
+
+    def cache_parameters(self) -> dict[str, int | bool | None]:
+        return _channel.lru_cache_parameters(_cached_layout)
+
+
+layout = _LayoutLookup()
 
 
 def rebase_to_work_root(path: str) -> str:
@@ -362,6 +569,8 @@ def bind_task_work_root(task_dir: str | Path) -> str:
     global _task_root, _task_dir
     task = Path(task_dir).resolve()
     root = task_work_root(task)
+    if root is None and load_layout().is_local_topology:
+        root = str(task)
     if root is not None:
         # by the running user, with the cover directory production provisions; the root wrapper only adds its journal below
         (Path(root) / LANE_DIR).mkdir(parents=True, exist_ok=True)
@@ -386,3 +595,29 @@ def production_task_dir() -> str:
     """Production's task directory on the media host (`<profile work_root>/lane/task`): where the lane service keeps its clip states
     and records, and what the slice monitor reads; a sandbox's task directory is another one, whatever AUTOSLICE_BASE is."""
     return f"{layout().production_work_root}/{LANE_DIR}/{PRODUCTION_TASK}"
+
+
+def effective_mai_gate_dir(environ: Mapping[str, str] | None = None) -> Path:
+    """Single source of truth for the host-shared MAI circuit-breaker directory.
+
+    Honors any explicit environment override (`MANUAL_LANE_MAI_GATE_DIR`, `MANUAL_LANE_HOST_SHARED_ROOT`,
+    `MANUAL_LANE_WORK_ROOT`, `AUTOSLICE_BASE`, `PROVIDER_FAILURE_WINDOW_DIR`). When none is set (e.g.
+    production service defaults), respects the `_production_root(doc)` seam (returning
+    `<prod_root>/.mai-gate` on the media host while staying hermetic under pytest), then checks an
+    explicit `MANUAL_LANE_AUTOSLICE_BASE` directory, and otherwise falls back to
+    `mai_gate_runtime.resolve_mai_gate_dir()`.
+    """
+    from src.autoslice.base import mai_gate_runtime as _mai_gate_rt
+
+    env = os.environ if environ is None else environ
+    resolved = _mai_gate_rt.resolve_mai_gate_dir(env)
+    if env.get("MANUAL_LANE_MAI_GATE_DIR", "").strip() or resolved != _mai_gate_rt.resolve_mai_gate_dir({}):
+        return resolved
+    doc = _read_doc(env, None)
+    prod_root = _production_root(doc)
+    if prod_root is not None:
+        return prod_root / ".mai-gate"
+    explicit_base = env.get(ENV_PREFIX + "AUTOSLICE_BASE", "").strip()
+    if explicit_base and Path(explicit_base).is_dir():
+        return Path(explicit_base) / "state" / "mai-gate"
+    return resolved

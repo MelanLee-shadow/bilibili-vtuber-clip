@@ -23,7 +23,8 @@ from typing import Any
 
 from src.autoslice.text.published_song_history import normalize_song_title
 
-from .adapters import REMOTE_REPO, Remote, remote_python, root_script
+from . import adapters
+from .adapters import Remote, remote_python, root_script
 from .discover_coverage import is_fragmented
 from .discover_media import write_json
 from .layout import layout
@@ -149,7 +150,7 @@ def remote_attempt(task: Path, remote: Remote) -> Callable[[str, Mapping[str, An
             "scripts/manual_lane_song.py", "--date", date, "--recall", remote_recall, "--candidate", cid,
             "--output-root", f"{lay.autoslice_base}/private-runs/lane-songs", "--result", result])))
         body = f"rm -f {shlex.quote(result)}\n" + root_script(
-            f"cd {shlex.quote(REMOTE_REPO)} && export AUTOSLICE_BASE={shlex.quote(lay.autoslice_base)} && {tool}".replace("'", "'\\''"),
+            f"cd {shlex.quote(adapters.REMOTE_REPO)} && export AUTOSLICE_BASE={shlex.quote(lay.autoslice_base)} && {tool}".replace("'", "'\\''"),
             env=["cpa"], owned=rd, recursive=True)
         res = remote.run_script(name=f"song-{date}-{cid}", body=body, timeout=ATTEMPT_TIMEOUT_S)
         local = task / "songs" / date / f"{cid}.result.json"

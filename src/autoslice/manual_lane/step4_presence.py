@@ -32,18 +32,26 @@ def lines_of(rows: Sequence[speaker_v8.SpeakerDecision], final_cues: Sequence[Sr
 
 def settle_rows(ctx: Ctx, final_cues: Sequence[SrtCue], rows: list[speaker_v8.SpeakerDecision], *, video: bool = False,
                 ) -> tuple[list[speaker_v8.SpeakerDecision], str]:
-    """The rows with the host's lines back where presence says nobody else is there, and the PROCESS line.  A reverted
-    row keeps what it had (`presence_previous`) and says so (label_from 'presence').  `video`: the route itself is the
-    screen evidence (step 4 enters it only when the screen pass saw a video playing)."""
-    from . import guest_identity
+    """Settle speaker presence per compilation piece and revert unbacked non-host cues."""
+    from . import guest_identity, voice_kind
 
     seen: list[presence.Evidence] = [{"kind": presence.VIDEO_PLAYING, "start_s": None, "end_s": None, "source": "step 4 route other_voices",
                                       "detail": "画面读到在播放别人做的视频（进这条路线的条件）"}] if video else []
-    if (any(r.get("source") == "维护者" for r in rows) or (ctx.state.data.get("reviewer_labels") or {}).get("export_file")
-            or guest_identity.state_owner_rows(ctx.state)):     # his labels lock the clip: they are not revised
+    reviewer_rows = [r for r in rows if r.get("source") == "维护者"]
+    if reviewer_rows:
+        for r in reviewer_rows:
+            seen.append({"kind": presence.OWNER_LABEL, "start_s": round(float(r["start_ms"]) / 1000.0, 3),
+                         "end_s": round(float(r["end_ms"]) / 1000.0, 3), "source": "clip state: reviewer_labels / owner speaker rows",
+                         "detail": "频道主标注过这条片的说话人，他的标注不改"})
+    elif (ctx.state.data.get("reviewer_labels") or {}).get("export_file") or guest_identity.state_owner_rows(ctx.state):
         seen.append({"kind": presence.OWNER_LABEL, "start_s": None, "end_s": None, "source": "clip state: reviewer_labels / owner speaker rows",
                      "detail": "频道主标注过这条片的说话人，他的标注不改"})
-    verdict = presence.settle(ctx.clip_dir, ctx.session, lines_of(rows, final_cues), extra=seen)
+    lines = lines_of(rows, final_cues)
+    pieces_s = presence.clip_pieces_s(ctx.clip_dir, lines)
+    _media_pieces, media_cues = voice_kind.classify_piece_media(
+        ctx, "other_voices_video" if video else "", final_cues, rows, pieces_s,
+    )
+    verdict = presence.settle(ctx.clip_dir, ctx.session, lines, extra=seen, pieces=pieces_s, media_cues=media_cues)
     back = {r["index"] for r in verdict.reverted}
     out: list[speaker_v8.SpeakerDecision] = []
     for i, row in enumerate(rows, 1):

@@ -4,10 +4,11 @@
 真实制作、录制、救援和发布各有不同依赖，不必为了生成审阅包先准备上传账号。
 所有 cookie、key、授权文档和声纹都应保存在仓库外，不能提交或打印到诊断报告。
 
-**流水线入口（`scripts/manual_lane.py`）**：控制端不读 `.env`，也不需要任何密钥；各步在媒体主机上运行，凭据只从主机的
-`<autoslice_base>/cpa.env`、`mai.env`、`moss.env` 读取（`autoslice_base` 写在 `profiles/<id>/manual_lane.json`）。
-这三个 `*.env` 支持使用指向当前用户（或 root）私有 `0600` 常规文件且父目录非全局可写的软链。
-开跑前运行 `.venv/bin/python scripts/manual_lane.py preflight`，它在控制端与媒体主机逐项检查各步要读的文件、模型配置和凭据是否在位。
+**流水线入口（`scripts/manual_lane.py`）**：
+- **单机本地模式（默认，`remote_host: "local"`）**：无需 SSH 或 `sudo`，可直接通过环境变量（`GEMINI_API_KEY` 或 `CPA_BASE_URL`+`CPA_API_KEY`）或当前用户私有的 `0600` 凭据文件 `<autoslice_base>/cpa.env`（文件内亦支持单独填写 `OPENAI_API_KEY`，以及可选的 `mai.env`、`moss.env`）运行；`*.env` 文件若存在则强制校验权限与父目录安全，不允许放宽。
+- **可选双机部署**：控制端不读 `.env` 也不接触密钥；各步通过 SSH 在媒体主机读取 `<autoslice_base>/cpa.env`、`mai.env`、`moss.env`（支持指向当前用户或 root 私有 `0600` 常规文件的软链）。
+
+开跑前运行 `.venv/bin/python scripts/manual_lane.py preflight`，它会在本地（或双机媒体主机）逐项检查各步要读的文件、模型配置和凭据是否在位。
 
 若在本地单独运行独立探测脚本或爬虫工具，`.env` 只是模板，不会自动加载，需在当前 shell 显式导出：
 
@@ -17,44 +18,58 @@ source .env
 set +a
 ```
 
-## 模型一处真值与 `config/models.json` 网关适配
+## 模型一处真值与 `config/models.json` 多协议适配
 
 流水线所有步骤的模型名统一由 `src/autoslice/manual_lane/lane_rules.py` 与 `provider_failure_class.py` 一处读取：
-默认基准在 `assets/manual_lane/lane_rules.json`，本地按网关自定义模型名只需创建 **`config/models.json`**
-（从 `config/models.example.json` 复制，已加入 `.gitignore`，不含任何密钥；`rsync` 同步仓库到媒体主机时会自动一并同步）。
+默认基准在 `assets/manual_lane/lane_rules.json`，按自己的官方 API 或兼容网关自定义模型名只需创建 **`config/models.json`**
+（从 `config/models.example.json` 复制，已加入 `.gitignore`，不含任何密钥；单机模式就地生效，双机部署随仓库同步到媒体主机）。
 
-首次配置时，请让配置 Agent 按 [`profiles/SETUP.md`](../profiles/SETUP.md) 第 2.5 节先自动探测网关再向你确认模型分配：
+首次配置时，请让配置 Agent 按 [`profiles/SETUP.md`](../profiles/SETUP.md) 第 2.5 节先自动探测接口再向你确认模型分配：
 
 ```bash
-# 列出网关模型并实测文字、看图和局部复听（会联网，可能计费）
-.venv/bin/python scripts/probe_models.py --env-file <autoslice_base>/cpa.env --probe
+# 列出可用模型并实测文字、看图和局部复听（会联网，可能计费；环境变量已有凭据时可省略 --env-file）
+.venv/bin/python scripts/probe_models.py --probe
 
 # 复测用户选定的模型，三项通过才写入 config/models.json
-.venv/bin/python scripts/probe_models.py --env-file <autoslice_base>/cpa.env \
+.venv/bin/python scripts/probe_models.py \
   --text-model <文字模型> --vision-model <看图模型> --listening-model <音频复听模型> \
   --listening-probe-model <轻量探针模型或""> --write --probe
 ```
 
-| `config/models.json` 字段 | 作用与协议要求 |
+| `config/models.json` 字段 | 作用与支持协议 |
 |---|---|
-| `text_model` | 选片边界、三路字幕代理、代词定案、标题封面文案与片末复审共用（需支持 `/v1/responses` 流式与 JSON 输出） |
-| `vision_model` | 画面布局初筛、字幕代理看帧与封面选帧/缩略图判读共用（需在 `/v1/responses` 支持 `input_image`） |
-| `listening_model` | 默认 `gpt-6.3-astra` 通过 `/v1/responses` 的 `input_audio` 盲听原声，只提供听写证据。默认由 `gpt-6.2-sol` 结合上下文定字。Gemini/Gemma 兼容模型走 `/v1beta/models/<model>:generateContent` 内联音频 |
-| `listening_probe_model` | 运行时若网关拒绝复听模型的短文本探测，再用此模型交叉检查。默认 `gpt-6.1-terra`，填 `""` 关闭交叉检查 |
+| `text_model` | 选片边界、三路字幕代理、代词定案、标题封面文案与片末复审共用（支持标准 OpenAI `/v1/chat/completions`、官方 Gemini `/v1beta` 与 CPA `/v1/responses`） |
+| `vision_model` | 画面布局初筛、字幕代理看帧与封面选帧/缩略图判读共用（支持 OpenAI `image_url`、Gemini `inline_data` 与 `/v1/responses` `input_image`） |
+| `listening_model` | 盲听原声只提供听写证据：Gemini/Gemma 模型走官方 `/v1beta/models/<model>:generateContent`（官方域名用 `x-goog-api-key` 请求头），OpenAI 音频模型（如 `gpt-4o-audio-preview`）走 `/v1/chat/completions` `input_audio`，默认 `gpt-6.3-astra` 走 `/v1/responses` `input_audio` |
+| `listening_probe_model` | 运行时若接口拒绝复听模型的短文本探测，再用此模型交叉检查。默认 `gpt-6.1-terra`，填 `""` 关闭交叉检查 |
 | `fallback_model` / `fallback_models` | 主模型额度耗尽或拒绝时的可选回退模型映射；默认留空 `""`（不自动换更贵模型，改为原地挂起待恢复续跑） |
 
-`--list` 只查询模型列表。`--probe` 直接测试网关，向复听模型发送一秒合成音，核对返回的 JSON 及用量记录中的音频消耗（`probes.listening.audio_check`）。它不测试 `agy` 或故障探针，也不评估听写准确率。
+`--list` 只查询模型列表。`--probe` 直接测试接口，向复听模型发送一秒合成音，核对返回的 JSON 及用量记录中的音频消耗（`probes.listening.audio_check`）。它不测试 `agy` 或故障探针，也不评估听写准确率。
 
 保留必要的请求状态与模型标识，日志中不要包含 API key。服务不支持某个模型时应通过 `config/models.json` 修正并重新跑
 `scripts/probe_models.py --probe` 验证，不能把错误响应当成有效模型回答。
 
-## CPA 网关与可选音频凭据
+## 官方 API、网关与可选音频凭据
 
-`cpa.env` 只需填写指向你自己统一网关（如 CLIProxyAPI 或兼容网关）的两项变量：
+凭据支持四种组合（写入 `<autoslice_base>/cpa.env` 或在单机模式导出为环境变量）：
 
 ```bash
+# 方式 A：纯官方 Gemini API（默认直连 https://generativelanguage.googleapis.com/v1beta，使用 x-goog-api-key）
+GEMINI_API_KEY=your-gemini-key
+
+# 方式 B：标准 OpenAI 官方或兼容 API（写入 cpa.env 时可仅填 OPENAI_API_KEY；走环境变量时使用 CPA_BASE_URL + CPA_API_KEY）
+CPA_BASE_URL=https://api.openai.com/v1
+CPA_API_KEY=your-openai-key
+# 或在 cpa.env / 独立脚本中：OPENAI_API_KEY=your-openai-key（可选 OPENAI_BASE_URL）
+
+# 方式 C：混合模式（OpenAI 文字/看图 + 官方 Gemini 音频复听）
+CPA_BASE_URL=https://api.openai.com/v1
+CPA_API_KEY=your-openai-key
+GEMINI_API_KEY=your-gemini-key
+
+# 方式 D：统一兼容网关（如 CLIProxyAPI）
 CPA_BASE_URL=https://your-gateway-host/v1
-CPA_API_KEY=your-key
+CPA_API_KEY=your-gateway-key
 ```
 
 普通谈话切片以两家公开语音识别服务（必剪、剪映）出底稿、再由文字主模型对照语境校对为主线，只有拿不准的局部疑点才切音频复听：

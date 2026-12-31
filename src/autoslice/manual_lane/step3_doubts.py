@@ -276,7 +276,7 @@ def write_subtitles(ctx: Ctx, bcut: Sequence[SrtCue], final_doubts: Sequence[dou
         base_log = {'canon_replacements': [], 'extra_cues_from_split': len(shaped) - len(decided), 'adjacent_repeats': [],
                     'lone_chars': [], 'numerals': []}
     else:
-        normalized, base_log = _final_cues(bcut, kept, one_speaker=not linked_session(ctx.session), lines=lines)
+        normalized, base_log = _final_cues(bcut, kept, one_speaker=not linked_session(ctx.session), lines=lines, clip_dir=ctx.clip_dir)
     norm_log = cast(SubtitleLog, base_log)
     norm_log["listen_marks"] = listened
     norm_log["listen_mark_lines"] = lines_marked

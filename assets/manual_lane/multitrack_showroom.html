@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__PAGE_TITLE__</title>
+<style>
+:root{
+  --bg:#f4f6f9; --surface:#ffffff; --surface-2:#f8fafc; --surface-3:#eef2f7;
+  --text:#0f172a; --muted:#475569; --line:#d8e0eb; --accent:#0284c7; --accent-soft:rgba(2,132,199,.10);
+  --good:#15803d; --good-bg:#dcfce7; --good-line:#86efac;
+  --warn:#b45309; --warn-bg:#fef3c7; --warn-line:#fcd34d;
+  --bad:#b91c1c; --bad-bg:#fee2e2; --bad-line:#fca5a5;
+  --solo:#6d28d9; --solo-bg:#ede9fe; --solo-line:#c4b5fd;
+  --mix:#334155; --mix-bg:#e2e8f0; --mix-line:#94a3b8;
+  --play:#16a34a;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0b1220; --surface:#142034; --surface-2:#0d1626; --surface-3:#1b2a42;
+    --text:#e2e8f0; --muted:#94a3b8; --line:#2c3e59; --accent:#38bdf8; --accent-soft:rgba(56,189,248,.14);
+    --good:#4ade80; --good-bg:rgba(22,101,52,.28); --good-line:#16a34a;
+    --warn:#fbbf24; --warn-bg:rgba(146,64,14,.25); --warn-line:#d97706;
+    --bad:#f87171; --bad-bg:rgba(153,27,27,.28); --bad-line:#dc2626;
+    --solo:#c4b5fd; --solo-bg:rgba(109,40,217,.22); --solo-line:#8b5cf6;
+    --mix:#cbd5e1; --mix-bg:#1e293b; --mix-line:#475569;
+    --play:#4ade80;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0b1220; --surface:#142034; --surface-2:#0d1626; --surface-3:#1b2a42;
+  --text:#e2e8f0; --muted:#94a3b8; --line:#2c3e59; --accent:#38bdf8; --accent-soft:rgba(56,189,248,.14);
+  --good:#4ade80; --good-bg:rgba(22,101,52,.28); --good-line:#16a34a;
+  --warn:#fbbf24; --warn-bg:rgba(146,64,14,.25); --warn-line:#d97706;
+  --bad:#f87171; --bad-bg:rgba(153,27,27,.28); --bad-line:#dc2626;
+  --solo:#c4b5fd; --solo-bg:rgba(109,40,217,.22); --solo-line:#8b5cf6;
+  --mix:#cbd5e1; --mix-bg:#1e293b; --mix-line:#475569;
+  --play:#4ade80;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);line-height:1.6;
+  font:14.5px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased}
+button,select{font:inherit;color:inherit}
+button{cursor:pointer}
+.wrap{max-width:1240px;margin:0 auto;padding:22px 18px 64px}
+header{background:var(--surface);border:1px solid var(--accent);border-radius:16px;padding:20px 24px;margin-bottom:16px}
+.head-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:12px}
+header h1{margin:0 0 6px;font-size:21px}
+header p{margin:0;color:var(--muted);font-size:13.8px}
+.meta-line{margin-top:8px;font-size:12.5px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}
+.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px}
+.controls label{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.ctrl-btn,.controls select{background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:4px 10px}
+.ctrl-btn:hover{filter:brightness(.96)}
+.shortcut-hint{margin-top:8px;font-size:12.5px;color:var(--muted)}
+kbd{font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--surface-3);border:1px solid var(--line);
+  border-bottom-width:2px;border-radius:4px;padding:2px 5px;margin:0 2px}
+.notice{background:var(--warn-bg);border:1px solid var(--warn-line);color:var(--warn);border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:13.5px}
+.mount-panel{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:12px;padding:12px 16px;margin-bottom:14px}
+.mount-title{font-size:13.5px;font-weight:700;color:var(--accent);margin-bottom:6px}
+.mount-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;font-size:13px;color:var(--muted)}
+.mount-grid strong{color:var(--text)}
+.kpi-bar{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px;margin-bottom:16px}
+.kpi-box{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 15px}
+.kpi-label{font-size:12px;color:var(--muted)}
+.kpi-num{font-size:19px;font-weight:700;margin-top:2px}
+.kpi-num.good{color:var(--good)} .kpi-num.warn{color:var(--warn)} .kpi-num.bad{color:var(--bad)}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:18px}
+.filter-btn{background:var(--surface);color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:5px 14px;font-size:13px;font-weight:600}
+.filter-btn.active{background:var(--accent);color:#fff;border-color:var(--accent)}
+.active-status{margin-left:auto;font-size:12.5px;color:var(--muted)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:18px 20px;margin-bottom:20px}
+.card-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:10px}
+.card-badge{display:inline-block;font-size:12px;font-weight:600;color:var(--accent);background:var(--accent-soft);
+  border:1px solid var(--accent);padding:2px 10px;border-radius:999px;margin-bottom:6px}
+.card h2{margin:0 0 4px;font-size:17.5px}
+.clip-meta{font-size:12.5px;color:var(--muted)}
+.card-kpis{display:flex;gap:8px;flex-wrap:wrap}
+.card-kpi{font-size:12px;font-weight:600;padding:3px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface-2)}
+.card-kpi.good{background:var(--good-bg);color:var(--good);border-color:var(--good-line)}
+.card-kpi.bad{background:var(--bad-bg);color:var(--bad);border-color:var(--bad-line)}
+.card-kpi.warn{background:var(--warn-bg);color:var(--warn);border-color:var(--warn-line)}
+.guide{margin:0 0 12px;font-size:13.5px;background:var(--surface-2);border-left:3px solid var(--accent);padding:10px 14px;border-radius:8px}
+.note-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;margin-bottom:14px}
+.note-pill{background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:8px 11px;font-size:12.5px;color:var(--muted)}
+.note-pill strong{color:var(--text)}
+.note-pill.ok{border-color:var(--good-line);background:var(--good-bg);color:var(--good)}
+.note-pill.bad{border-color:var(--bad-line);background:var(--bad-bg);color:var(--bad)}
+.voices-wrap{display:flex;flex-direction:column;gap:12px;margin-bottom:14px}
+.voice-group{background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.voice-header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:10px}
+.voice-name{font-size:14.5px;font-weight:700}
+.voice-summary{font-size:12.5px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.track-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px}
+.track-item{border-radius:10px;padding:10px 12px;border:1px solid var(--line);background:var(--surface);transition:box-shadow .12s,border-color .12s}
+.track-item.track-raw,.track-item.track-mix{border-color:var(--mix-line)}
+.track-item.track-baseline{border-color:var(--warn-line);background:var(--warn-bg)}
+.track-item.track-candidate{border-color:var(--good-line);background:var(--good-bg)}
+.track-item.track-solo{border-color:var(--solo-line)}
+.track-item.is-playing{box-shadow:0 0 0 3px color-mix(in srgb,var(--play) 45%,transparent);border-color:var(--play)}
+.track-top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:7px}
+.ver-tag{font-size:12px;font-weight:700;padding:2px 8px;border-radius:6px;background:var(--mix-bg);color:var(--mix)}
+.ver-tag.ver-baseline{background:var(--warn-bg);color:var(--warn);border:1px solid var(--warn-line)}
+.ver-tag.ver-candidate{background:var(--good-bg);color:var(--good);border:1px solid var(--good-line)}
+.ver-tag.ver-solo{background:var(--solo-bg);color:var(--solo);border:1px solid var(--solo-line)}
+.metric-val{font-size:12px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+audio{width:100%;height:36px}
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px;background:var(--surface-2);border-radius:10px;overflow:hidden}
+th,td{padding:8px 11px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{background:var(--surface-3);font-weight:600}
+tr.row-fixed{background:var(--good-bg)}
+tr.row-regressed,tr.row-fail{background:var(--bad-bg)}
+.chk-title{font-weight:600}
+.chk-sub{font-size:12px;color:var(--muted);margin-top:2px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap}
+.badge{display:inline-block;font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:999px;border:1px solid var(--line);background:var(--surface)}
+.badge-pass,.badge-fixed,.badge-kept{background:var(--good-bg);color:var(--good);border-color:var(--good-line)}
+.badge-fail,.badge-regressed{background:var(--bad-bg);color:var(--bad);border-color:var(--bad-line)}
+.badge-still_fail,.badge-warn{background:var(--warn-bg);color:var(--warn);border-color:var(--warn-line)}
+.hidden{display:none !important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="head-top">
+      <div>__HEADER_HTML__</div>
+      <div class="controls">
+        <label>倍速 <select id="oRate"><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>2</option></select></label>
+        <button type="button" class="ctrl-btn" id="bTheme" title="切换浅色 / 深色 / 跟随系统">主题</button>
+      </div>
+    </div>
+    <div class="shortcut-hint">全部音频严格使用 <code>preload="none"</code> 秒开按需加载；点播任意音轨会自动暂停其它音轨，按 <kbd>空格</kbd> 可暂停/续播当前激活音轨。</div>
+  </header>
+  __PANELS_HTML__
+  __KPI_HTML__
+  __TOOLBAR_HTML__
+  <main id="cards">__CARDS_HTML__</main>
+</div>
+<script>
+(function(){
+'use strict';
+var THEME_KEY = 'multitrack_showroom_ui_v1';
+var ui = {};
+try { ui = JSON.parse(window.localStorage.getItem(THEME_KEY) || '{}') || {}; } catch(e){ ui = {}; }
+function saveUI(){ try { window.localStorage.setItem(THEME_KEY, JSON.stringify(ui)); } catch(e){} }
+
+var bTheme = document.getElementById('bTheme');
+var oRate = document.getElementById('oRate');
+var statusEl = document.getElementById('activeStatus');
+var audios = [].slice.call(document.getElementsByTagName('audio'));
+var activeAudio = null;
+
+function applyTheme(){
+  var th = ui.theme || 'auto';
+  if (th === 'auto') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', th);
+  if (bTheme) bTheme.textContent = '主题：' + ({ auto: '跟随系统', light: '浅色', dark: '深色' })[th];
+}
+if (bTheme){
+  bTheme.addEventListener('click', function(){
+    ui.theme = ({ auto: 'light', light: 'dark', dark: 'auto' })[ui.theme || 'auto'];
+    applyTheme(); saveUI(); bTheme.blur();
+  });
+}
+function applyRate(rateVal){
+  var rate = parseFloat(rateVal) || 1;
+  audios.forEach(function(a){ a.playbackRate = rate; });
+}
+if (oRate){
+  if (ui.rate) oRate.value = ui.rate;
+  applyRate(oRate.value);
+  oRate.addEventListener('change', function(){
+    applyRate(oRate.value);
+    ui.rate = oRate.value; saveUI(); oRate.blur();
+  });
+}
+
+function setPlayingHighlight(target, playing){
+  audios.forEach(function(a){
+    var box = a.closest && a.closest('.track-item');
+    if (box) box.classList.toggle('is-playing', playing && a === target);
+  });
+  if (statusEl){
+    if (playing && target){
+      var label = target.getAttribute('data-track-label') || '当前音轨';
+      statusEl.textContent = '播放中：' + label;
+    } else if (activeAudio){
+      var pausedLabel = activeAudio.getAttribute('data-track-label') || '当前音轨';
+      statusEl.textContent = '已暂停：' + pausedLabel;
+    }
+  }
+}
+
+document.addEventListener('play', function(e){
+  var target = e.target;
+  if (!target || target.tagName !== 'AUDIO') return;
+  activeAudio = target;
+  target.playbackRate = parseFloat(oRate ? oRate.value : '1') || 1;
+  for (var i = 0; i < audios.length; i++){
+    if (audios[i] !== target && !audios[i].paused) audios[i].pause();
+  }
+  setPlayingHighlight(target, true);
+}, true);
+
+document.addEventListener('pause', function(e){
+  if (e.target && e.target.tagName === 'AUDIO' && e.target === activeAudio){
+    setPlayingHighlight(e.target, false);
+  }
+}, true);
+
+document.addEventListener('ended', function(e){
+  if (e.target && e.target.tagName === 'AUDIO' && e.target === activeAudio){
+    setPlayingHighlight(e.target, false);
+  }
+}, true);
+
+function firstVisibleAudio(){
+  for (var i = 0; i < audios.length; i++){
+    var card = audios[i].closest && audios[i].closest('section.card');
+    if (!card || !card.classList.contains('hidden')) return audios[i];
+  }
+  return null;
+}
+
+document.addEventListener('keydown', function(e){
+  var t = e.target;
+  if (t){
+    var tag = t.tagName;
+    if (t.isContentEditable || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === ' ' || e.key === 'Spacebar'){
+    e.preventDefault();
+    if (e.repeat) return;
+    var el = activeAudio || firstVisibleAudio();
+    if (!el) return;
+    activeAudio = el;
+    var act = el.paused ? 'play' : 'pause';
+    var p = el[act]();
+    if (p && p.catch) p.catch(function(){});
+  }
+});
+
+var filterBtns = [].slice.call(document.querySelectorAll('.filter-btn'));
+var cards = [].slice.call(document.querySelectorAll('section.card'));
+filterBtns.forEach(function(btn){
+  btn.addEventListener('click', function(){
+    filterBtns.forEach(function(b){ b.classList.remove('active'); });
+    btn.classList.add('active');
+    var tag = btn.getAttribute('data-filter') || '__all__';
+    cards.forEach(function(card){
+      if (tag === '__all__'){ card.classList.remove('hidden'); return; }
+      var raw = card.getAttribute('data-tags') || '';
+      var tags = raw ? raw.split('\u001f') : [];
+      card.classList.toggle('hidden', tags.indexOf(tag) < 0);
+    });
+    btn.blur();
+  });
+});
+
+applyTheme();
+window.__showroom = {
+  audios: audios,
+  get activeAudio(){ return activeAudio; },
+  applyRate: applyRate
+};
+})();
+</script>
+</body>
+</html>

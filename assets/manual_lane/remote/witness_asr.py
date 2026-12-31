@@ -86,6 +86,14 @@ def _recogniser_health():
     return importlib.import_module("src.autoslice.manual_lane.recogniser_health")
 
 
+def _mai_gate():
+    return importlib.import_module("src.autoslice.base.mai_gate")
+
+
+def _mai_gate_runtime():
+    return importlib.import_module("src.autoslice.base.mai_gate_runtime")
+
+
 def provider_call(name, hotwords):
     """The call of provider `name` with the channel's hot words (`hotword_kwargs` decides which provider takes them)."""
     module, func = PROVIDERS[name]
@@ -96,22 +104,41 @@ def provider_call(name, hotwords):
         return lambda audio, duration_ms: fn(audio, duration_ms=duration_ms, **extra)
 
     def mai(audio, duration_ms):
-        try:
-            return fn(audio, duration_ms=duration_ms, **extra)[1]
-        except mod.MaiTranscriptionError as exc:
-            # MAI answered, but its reply cannot be one subtitle track (word times out of order, phrases overlapping).
-            # The phrases in that same reply are still what it heard: read them as evidence, without a second call.
-            meta = getattr(exc, "metadata", None) or {}
-            if meta.get("segments") or meta.get("native_segments"):
-                return {**meta, "status": "OK", "diagnostics": [{"reason_code": exc.reason_code}]}
-            if not isinstance(meta.get("raw_response"), dict):
-                raise
+        def _invoke():
             try:
-                native, _labels, diagnostics = mod._parse_evidence_response(meta["raw_response"], duration_ms=duration_ms)
-            except mod.MaiTranscriptionError:
-                raise exc from None
-            return {**meta, "status": "OK" if native else "NO_SPEECH", "native_segments": native,
-                    "diagnostics": [*diagnostics, {"reason_code": exc.reason_code}]}
+                return fn(audio, duration_ms=duration_ms, **extra)[1]
+            except mod.MaiTranscriptionError as exc:
+                # MAI answered, but its reply cannot be one subtitle track (word times out of order, phrases overlapping).
+                # The phrases in that same reply are still what it heard: read them as evidence, without a second call.
+                meta = getattr(exc, "metadata", None) or {}
+                if meta.get("segments") or meta.get("native_segments"):
+                    return {**meta, "status": "OK", "diagnostics": [{"reason_code": exc.reason_code}]}
+                if not isinstance(meta.get("raw_response"), dict):
+                    raise
+                try:
+                    native, _labels, diagnostics = mod._parse_evidence_response(meta["raw_response"], duration_ms=duration_ms)
+                except mod.MaiTranscriptionError:
+                    raise exc from None
+                return {**meta, "status": "OK" if native else "NO_SPEECH", "native_segments": native,
+                        "diagnostics": [*diagnostics, {"reason_code": exc.reason_code}]}
+
+        if getattr(fn, "__module__", "") != "src.autoslice.mai_transcription":
+            return _invoke()
+        if duration_ms is not None and (isinstance(duration_ms, bool) or not isinstance(duration_ms, int) or duration_ms < 0):
+            raise mod._error("MAI_DURATION_INVALID", "duration_ms must be a non-negative integer")
+        mod._read_audio(audio)
+        mgr = _mai_gate_runtime()
+        pfc_mod = importlib.import_module("src.autoslice.provider_failure_class")
+        host = mod.resolve_endpoint_host()
+        return mgr.run_mai_gated(
+            _invoke,
+            duration_s=(duration_ms or 0) / 1000.0,
+            endpoint_host=host,
+            error_cls=mod.MaiTranscriptionError,
+            audio_check=lambda raw, sec: pfc_mod.asr_audio_check("mai", raw, seconds=sec),
+            not_consumed_verdict=pfc_mod.NOT_CONSUMED,
+            local_handoff_reasons=pfc_mod.LOCAL_HANDOFF_REASONS,
+        )
     return mai
 
 
@@ -130,9 +157,22 @@ def record(name, call, audio, outdir, duration_ms, input_sha, hotwords):
         if prev.get("hotwords_sha256") != identity:   # heard with another list (a result without the field had none)
             prev = {}
         http_status = prev.get("http_status")
-        terminal = prev.get("reason_code") != "AUDIO_NOT_CONSUMED" and (prev.get("status") == "OK" or
-                    (prev.get("status") == "UNAVAILABLE" and type(http_status) is int and 200 <= http_status < 300
-                     and prev.get("adapter_sha256") == adapter))
+        reason = prev.get("reason_code")
+        non_terminal_2xx = _mai_gate()._NON_TERMINAL_2XX_REASONS
+        blocked_2xx = (
+            prev.get("status") == "AUDIO_NOT_CONSUMED"
+            or reason in ("AUDIO_NOT_CONSUMED", "MAI_RESPONSE_NOT_JSON", "MAI_CREDENTIAL_ECHO")
+            or (reason in non_terminal_2xx and http_status == 200)
+        )
+        terminal = not blocked_2xx and (
+            prev.get("status") == "OK"
+            or (
+                prev.get("status") == "UNAVAILABLE"
+                and type(http_status) is int
+                and 200 <= http_status < 300
+                and prev.get("adapter_sha256") == adapter
+            )
+        )
         if terminal and prev.get("input_sha256") == input_sha and prev.get("model") == model:
             print(name, "REUSED", prev.get("segment_count", ""), flush=True)
             return prev
@@ -157,6 +197,7 @@ def record(name, call, audio, outdir, duration_ms, input_sha, hotwords):
         result = {"status": "UNAVAILABLE", "reason_code": getattr(exc, "reason_code", None) or type(exc).__name__,
                   "message": str(exc)[:200], "input_sha256": input_sha, "model": model, "adapter_sha256": adapter, "billed": billed(name, meta.get("raw_response")),
                   "elapsed_s": round(time.monotonic() - started, 2), "http_status": meta.get("http_status")}
+        _mai_gate_runtime().attach_diagnostics(result, meta)
         if _recogniser_health().ours(exc):      # neither the client's error nor the network's: our code (main exits non-zero)
             result["local_fault"] = True
     result["hotwords_sha256"] = identity

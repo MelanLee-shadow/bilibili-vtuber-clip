@@ -8,14 +8,16 @@ import datetime as dt
 import json
 from pathlib import Path
 import sys
+from typing import TYPE_CHECKING
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from src.autoslice import provider_failure_class as pfc
 from src.autoslice.net import crawl_degradation
 from src.autoslice.bilibili_search_router import router_search
-from src.autoslice.profile.channel_profile import load_channel_profile
+from src.autoslice.profile.channel_profile import ChannelProfile, load_channel_profile
 from src.autoslice.timely_term_crawler import (
     BoundedHttpClient,
     CrawlError,
@@ -30,7 +32,18 @@ from src.autoslice.timely_term_crawler import (
 )
 
 
-CHANNEL_PROFILE = load_channel_profile(ROOT)
+if TYPE_CHECKING:
+    CHANNEL_PROFILE: ChannelProfile
+
+
+_DYN_SLOTS: dict[str, pfc.DynamicAttrSlot] = {}
+_DYN_SLOTS.update(pfc.install_dynamic_attrs({"CHANNEL_PROFILE": lambda: load_channel_profile(ROOT)}))
+
+
+def _current_profile() -> ChannelProfile:
+    prof = _DYN_SLOTS["CHANNEL_PROFILE"].get()
+    assert isinstance(prof, ChannelProfile)
+    return prof
 
 
 def _parse_now(value: str | None) -> dt.datetime:
@@ -53,12 +66,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--config",
         type=Path,
-        default=CHANNEL_PROFILE.asset_file("timely_term_sources"),
+        default=_current_profile().asset_file("timely_term_sources"),
     )
     parser.add_argument(
         "--seed",
         type=Path,
-        default=CHANNEL_PROFILE.asset_file("timely_term_seeds"),
+        default=_current_profile().asset_file("timely_term_seeds"),
     )
     parser.add_argument(
         "--exclude-reviewed-seed",

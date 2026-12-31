@@ -26,11 +26,14 @@ import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from src.autoslice import provider_failure_class as pfc
+from src.autoslice.channel_profile import load_channel_profile, resolve_channel_profile_manifest
 from src.autoslice.cpa_model_ladder import TOP_CPA_MODEL, cpa_call_timeout_seconds
 from src.autoslice.llm_client import (
     LlmCallError,
@@ -54,30 +57,124 @@ from src.autoslice.upload_tag_prompt_blocks import (
     tag_standard_block as _tag_standard_block,
 )
 from src.autoslice.upload_tag_policy import (
+    CIRCLE_TERMS,
     TermRule,
+    UploadTagPolicy,
     known_proper_surfaces,
     load_selected_upload_tag_policy,
 )
 
-_UPLOAD_TAG_POLICY = load_selected_upload_tag_policy()
-BASE_TAGS = _UPLOAD_TAG_POLICY.base_tags
-MAX_TAGS_DEFAULT = _UPLOAD_TAG_POLICY.max_tags_default
-MAX_DYNAMIC_TAGS = _UPLOAD_TAG_POLICY.max_dynamic_tags
-MAX_TAG_CHARS = _UPLOAD_TAG_POLICY.max_tag_chars
-MAX_DYNAMIC_TAG_CHARS = _UPLOAD_TAG_POLICY.max_dynamic_tag_chars
-TERM_RULES = _UPLOAD_TAG_POLICY.term_rules
-IMPORTANT_CONTENT_IP_RULES = _UPLOAD_TAG_POLICY.important_content_ips
-_THEME_ALLOWED = set(_UPLOAD_TAG_POLICY.theme_allowed)
-_BANNED_CONTENT_TAGS = set(_UPLOAD_TAG_POLICY.banned_content_tags)
-CONTENT_PROMPT = _UPLOAD_TAG_POLICY.content_prompt_template
+if TYPE_CHECKING:
+    _UPLOAD_TAG_POLICY: UploadTagPolicy
+    BASE_TAGS: tuple[str, ...]
+    MAX_TAGS_DEFAULT: int
+    MAX_DYNAMIC_TAGS: int
+    MAX_TAG_CHARS: int
+    MAX_DYNAMIC_TAG_CHARS: int
+    TERM_RULES: tuple[TermRule, ...]
+    IMPORTANT_CONTENT_IP_RULES: tuple[TermRule, ...]
+    _THEME_ALLOWED: set[str]
+    _BANNED_CONTENT_TAGS: set[str]
+    CONTENT_PROMPT: str
+    _KNOWN_PROPER_SURFACES: tuple[str, ...]
+    CPA_COMMAND: str
 
-# Keep the normal tag consumer on the current CPA policy lane.  The adapter
-# rejects dated GPT-5 routes before credentials/network use; this is an
-# explicit GPT-6.2 Sol request so ordinary production calls exercise the same
-# current provider policy as the other semantic packaging stages.
-CPA_COMMAND = f"bash {ROOT}/scripts/llm_via_cpa.sh {{prompt_file}} {{completion_file}} '{TOP_CPA_MODEL}' medium"
 
-_KNOWN_PROPER_SURFACES = known_proper_surfaces(_UPLOAD_TAG_POLICY)
+_ORIG_LOAD_SELECTED_POLICY = load_selected_upload_tag_policy
+_POLICY_CACHE_KEY: object = None
+_POLICY_CACHE_VAL: UploadTagPolicy | None = None
+
+
+def _file_sig(path: Path) -> tuple[str, int, int]:
+    try:
+        st = path.stat()
+        return (str(path), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (str(path), -1, -1)
+
+
+def _load_live_upload_tag_policy() -> UploadTagPolicy:
+    """Resolve the active channel's upload-tag policy without freezing at import time."""
+    global _POLICY_CACHE_KEY, _POLICY_CACHE_VAL
+    if load_selected_upload_tag_policy is not _ORIG_LOAD_SELECTED_POLICY:
+        return load_selected_upload_tag_policy()
+    profile_env = os.environ.get("AUTOSLICE_PROFILE", "")
+    manifest_env = os.environ.get("AUTOSLICE_PROFILE_MANIFEST", "")
+    manifest_path = resolve_channel_profile_manifest(ROOT)
+    profile_dir = manifest_path.parent
+    key = (
+        profile_env,
+        manifest_env,
+        _file_sig(manifest_path),
+        _file_sig(CIRCLE_TERMS),
+        _file_sig(CIRCLE_TERMS.parent / "nodes.jsonl"),
+        _file_sig(profile_dir),
+    )
+    if _POLICY_CACHE_VAL is not None and _POLICY_CACHE_KEY == key:
+        policy_sig = _file_sig(_POLICY_CACHE_VAL.source_path)
+        nodes_sig = _file_sig(_POLICY_CACHE_VAL.source_path.parent / "nodes.jsonl")
+        if _POLICY_CACHE_VAL.source_path.is_file() and (policy_sig, nodes_sig) == _POLICY_CACHE_EXTRA:
+            return _POLICY_CACHE_VAL
+    policy = load_selected_upload_tag_policy()
+    _POLICY_CACHE_KEY = key
+    _POLICY_CACHE_VAL = policy
+    _update_policy_cache_extra(policy)
+    return policy
+
+
+_POLICY_CACHE_EXTRA: tuple[tuple[str, int, int], tuple[str, int, int]] = (("", -1, -1), ("", -1, -1))
+
+
+def _update_policy_cache_extra(policy: UploadTagPolicy) -> None:
+    global _POLICY_CACHE_EXTRA
+    _POLICY_CACHE_EXTRA = (
+        _file_sig(policy.source_path),
+        _file_sig(policy.source_path.parent / "nodes.jsonl"),
+    )
+
+
+def _shell_single_quote(value: str) -> str:
+    """Wrap `value` in POSIX single quotes (always quoted for downstream template contract compatibility)."""
+    return "'" + value.replace("'", "'\"'\"'") + "'"
+
+
+def default_tag_model() -> str:
+    """Resolve the active tag model dynamically from `config/models.json` / `lane_rules.json`."""
+    sec = pfc.cpa_fallback_section()
+    return str(sec.get("model") or TOP_CPA_MODEL).strip() or TOP_CPA_MODEL
+
+
+def cpa_command_template(model: str | None = None) -> str:
+    chosen = (model or default_tag_model()).strip() or TOP_CPA_MODEL
+    return f"bash {ROOT}/scripts/llm_via_cpa.sh {{prompt_file}} {{completion_file}} {_shell_single_quote(chosen)} medium"
+
+
+def _current_policy() -> UploadTagPolicy:
+    policy = _DYN_SLOTS["_UPLOAD_TAG_POLICY"].get()
+    assert isinstance(policy, UploadTagPolicy)
+    return policy
+
+
+_DYN_SLOTS: dict[str, pfc.DynamicAttrSlot] = {}
+_DYN_SLOTS.update(
+    pfc.install_dynamic_attrs(
+        {
+            "_UPLOAD_TAG_POLICY": _load_live_upload_tag_policy,
+            "BASE_TAGS": lambda: _current_policy().base_tags,
+            "MAX_TAGS_DEFAULT": lambda: _current_policy().max_tags_default,
+            "MAX_DYNAMIC_TAGS": lambda: _current_policy().max_dynamic_tags,
+            "MAX_TAG_CHARS": lambda: _current_policy().max_tag_chars,
+            "MAX_DYNAMIC_TAG_CHARS": lambda: _current_policy().max_dynamic_tag_chars,
+            "TERM_RULES": lambda: _current_policy().term_rules,
+            "IMPORTANT_CONTENT_IP_RULES": lambda: _current_policy().important_content_ips,
+            "_THEME_ALLOWED": lambda: set(_current_policy().theme_allowed),
+            "_BANNED_CONTENT_TAGS": lambda: set(_current_policy().banned_content_tags),
+            "CONTENT_PROMPT": lambda: _current_policy().content_prompt_template,
+            "_KNOWN_PROPER_SURFACES": lambda: known_proper_surfaces(_current_policy()),
+            "CPA_COMMAND": cpa_command_template,
+        }
+    )
+)
 
 
 @dataclass
@@ -111,9 +208,13 @@ def scan_proper_nouns(
     # 连体文本上匹配一次, 每个 pattern 取两种视图的最大命中数(不相加防重复计数)。
     condensed_body = re.sub(r"[\s，。？！—…·]+", "", body)
     merged: dict[str, ProperHit] = {}
-    selected_term_rules = TERM_RULES if term_rules is None else term_rules
+    selected_term_rules = (
+        tuple(_DYN_SLOTS["TERM_RULES"].get())  # type: ignore[arg-type]
+        if term_rules is None
+        else term_rules
+    )
     selected_ip_rules = (
-        IMPORTANT_CONTENT_IP_RULES
+        tuple(_DYN_SLOTS["IMPORTANT_CONTENT_IP_RULES"].get())  # type: ignore[arg-type]
         if important_content_ip_rules is None
         else important_content_ip_rules
     )
@@ -453,10 +554,10 @@ def _deployed_editorial_method_receipt() -> dict[str, object] | None:
 
     bindings: list[dict[str, object]] = []
     try:
-        from src.autoslice.surface_canon import CHANNEL_PROFILE
+        profile = load_channel_profile(ROOT)
 
         for asset_key in ("title_style", "upload_tag_policy"):
-            path = CHANNEL_PROFILE.asset_file(asset_key, repo_root=ROOT)
+            path = profile.asset_file(asset_key, repo_root=ROOT)
             data = path.read_bytes()
             bindings.append(
                 {
@@ -477,7 +578,7 @@ def _deployed_editorial_method_receipt() -> dict[str, object] | None:
         "schema_version": "profile-assets-fallback.v1",
         "version": "title-tag-editorial-method.v1",
         "source_kind": "deployed_profile_assets",
-        "path": profile_assets_locator(CHANNEL_PROFILE, ROOT),
+        "path": profile_assets_locator(profile, ROOT),
         "sha256": binding_sha256,
         "source_sha256": binding_sha256,
         "asset_key": "title_style+upload_tag_policy",
@@ -493,7 +594,7 @@ def _deployed_editorial_method_receipt() -> dict[str, object] | None:
             "Use source-specific candidates only when explicitly hash-bound.",
             "Do not read undeployed reports or invent proper-noun candidates.",
         ],
-        "research_method_sources": editorial_research_method_provenance(CHANNEL_PROFILE.profile_id),
+        "research_method_sources": editorial_research_method_provenance(profile.profile_id),
         "inapplicable_reason": (
             "No source-specific candidate application is bound to this normal call; "
             "the generic editorial method remains applicable."
@@ -601,8 +702,9 @@ def _normalize_source_entity_candidates(
     return normalized, warnings
 
 
-def _valid_tag(tag: str) -> bool:
-    if not tag or len(tag) > MAX_TAG_CHARS:
+def _valid_tag(tag: str, *, max_tag_chars: int | None = None) -> bool:
+    limit = int(_DYN_SLOTS["MAX_TAG_CHARS"].get()) if max_tag_chars is None else max_tag_chars  # type: ignore[arg-type]
+    if not tag or len(tag) > limit:
         return False
     return not any(ch in tag for ch in ",，\n\t")
 
@@ -623,8 +725,9 @@ def llm_content_tags(
     if not srt_text.strip():
         srt_text = "（本条没有字幕存档，只有标题。只在标题本身能支撑时出词，出不了就给空列表。）"
     source_entity_candidates = source_entity_candidates or []
+    content_prompt = str(_DYN_SLOTS["CONTENT_PROMPT"].get())
     prompt = (
-        CONTENT_PROMPT.format(existing_tags="、".join(existing), title=title, srt_text=srt_text)
+        content_prompt.format(existing_tags="、".join(existing), title=title, srt_text=srt_text)
         + _tag_standard_block()
         + _editorial_research_prompt_block(editorial_research)
         + _reading_prompt_block(reading)
@@ -638,13 +741,14 @@ def llm_content_tags(
                 runtime_cpa_command_environment(Path(runtime_root))
                 if runtime_root else os.environ.copy()
             )
+            child_env.setdefault("AUTOSLICE_PYTHON", sys.executable)
             call = build_llm_call(LlmConfig(
-                transport="command", command_template=CPA_COMMAND, timeout_seconds=max(timeout, cpa_call_timeout_seconds()),
+                transport="command", command_template=str(_DYN_SLOTS["CPA_COMMAND"].get()), timeout_seconds=max(timeout, cpa_call_timeout_seconds()),
                 runtime_root=runtime_root, command_child_env=child_env,
             ))
             # Bind the same frozen environment actually supplied to the command,
             # without exposing credentials or copying arbitrary adapter state.
-            endpoint = child_env.get("CPA_BASE_URL", "").strip().rstrip("/")
+            endpoint, _api_key, _cred_src = pfc.resolve_api_credentials(child_env)
             call.provider_runtime_binding = {  # type: ignore[attr-defined]
                 "provider_transport": "cpa_command",
                 "provider_endpoint_sha256": _sha256_text(endpoint) if endpoint else "",
@@ -661,12 +765,13 @@ def llm_content_tags(
             )
         payload = extract_json_object(completion)
     except (LlmCallError, ValueError) as exc:
+        safe_exc = pfc.redact_secrets(str(exc))
         if entity_decisions_out is not None:
             entity_decisions_out.extend(
                 {
                     "tag": row["tag"],
                     "action": "UNDECIDED",
-                    "why": f"CPA 内容层失败：{exc}",
+                    "why": f"CPA 内容层失败：{safe_exc}",
                     "evidence": [],
                     "candidate_status": row.get("status"),
                     "candidate_role": row.get("role"),
@@ -674,7 +779,7 @@ def llm_content_tags(
                 }
                 for row in source_entity_candidates
             )
-        return [], [f"LLM内容层失败(降级为仅专名): {exc}"]
+        return [], [f"LLM内容层失败(降级为仅专名): {safe_exc}"]
     warnings: list[str] = []
     accepted: list[dict] = []
     seen = {tag.casefold() for tag in existing}
@@ -741,23 +846,29 @@ def llm_content_tags(
                     "content_role": candidate.get("editorial_role"),
                 }
             entity_decisions_out.append(decision)
+    max_tag_chars = int(_DYN_SLOTS["MAX_TAG_CHARS"].get())  # type: ignore[arg-type]
+    max_dynamic_tag_chars = int(_DYN_SLOTS["MAX_DYNAMIC_TAG_CHARS"].get())  # type: ignore[arg-type]
+    max_dynamic_tags = int(_DYN_SLOTS["MAX_DYNAMIC_TAGS"].get())  # type: ignore[arg-type]
+    banned_content_tags = set(_DYN_SLOTS["_BANNED_CONTENT_TAGS"].get())  # type: ignore[arg-type]
+    theme_allowed = set(_DYN_SLOTS["_THEME_ALLOWED"].get())  # type: ignore[arg-type]
+    known_surfaces = tuple(_DYN_SLOTS["_KNOWN_PROPER_SURFACES"].get())  # type: ignore[arg-type]
     for item in payload.get("tags") or []:
         if not isinstance(item, dict):
             continue
         tag = str(item.get("tag") or "").strip().strip("#＃")
         why = str(item.get("why") or "").strip()
-        if not _valid_tag(tag) or len(tag) > MAX_DYNAMIC_TAG_CHARS:
+        if not _valid_tag(tag, max_tag_chars=max_tag_chars) or len(tag) > max_dynamic_tag_chars:
             warnings.append(f"弃(格式/长度): {tag!r}")
             continue
-        if tag in _BANNED_CONTENT_TAGS:
+        if tag in banned_content_tags:
             warnings.append(f"弃(维护者硬毙: 过专一没人搜): {tag!r}")
             continue
         if tag.casefold() in seen:
             continue
-        if tag not in _THEME_ALLOWED and any(
+        if tag not in theme_allowed and any(
             surface.casefold() in tag.casefold()
             for surface in (
-                *_KNOWN_PROPER_SURFACES,
+                *known_surfaces,
                 *(str(row["tag"]) for row in source_entity_candidates),
             )
             if len(surface) >= 2
@@ -766,7 +877,7 @@ def llm_content_tags(
             continue
         seen.add(tag.casefold())
         accepted.append({"tag": tag, "why": why})
-        if len(accepted) >= MAX_DYNAMIC_TAGS:
+        if len(accepted) >= max_dynamic_tags:
             break
     return accepted, warnings
 
@@ -807,14 +918,20 @@ def merge_tags(
     content: list[dict],
     max_total: int,
     *,
-    max_dynamic: int = MAX_DYNAMIC_TAGS,
+    max_dynamic: int | None = None,
 ) -> list[str]:
     final: list[str] = []
     seen: set[str] = set()
-    effective_limit = min(max_total, len(base) + max_dynamic)
+    effective_max_dynamic = (
+        int(_DYN_SLOTS["MAX_DYNAMIC_TAGS"].get())  # type: ignore[arg-type]
+        if max_dynamic is None
+        else max_dynamic
+    )
+    max_tag_chars = int(_DYN_SLOTS["MAX_TAG_CHARS"].get())  # type: ignore[arg-type]
+    effective_limit = min(max_total, len(base) + effective_max_dynamic)
     for tag in list(base) + [h.tag for h in proper] + [c["tag"] for c in content]:
         key = tag.casefold()
-        if key in seen or not _valid_tag(tag):
+        if key in seen or not _valid_tag(tag, max_tag_chars=max_tag_chars):
             continue
         seen.add(key)
         final.append(tag)
@@ -830,8 +947,8 @@ def suggest_for_slice(
     *,
     bvid: str = "",
     use_llm: bool = True,
-    max_tags: int = MAX_TAGS_DEFAULT,
-    timeout: float = cpa_call_timeout_seconds(),
+    max_tags: int | None = None,
+    timeout: float | None = None,
     suppress_tags: dict[str, str] | None = None,
     add_tags: dict[str, str] | None = None,
     important_content_ip_rules: tuple[TermRule, ...] | None = None,
@@ -848,6 +965,12 @@ def suggest_for_slice(
  """
     suppress_tags = suppress_tags or {}
     add_tags = add_tags or {}
+    effective_max_tags = (
+        int(_DYN_SLOTS["MAX_TAGS_DEFAULT"].get())  # type: ignore[arg-type]
+        if max_tags is None
+        else max_tags
+    )
+    effective_timeout = cpa_call_timeout_seconds() if timeout is None else timeout
     # 早期已发布切片可能没有字幕存档(成品字幕只烧在视频里) — title-only 模式:
     # 专名层只扫标题, LLM 层被明确告知没有字幕、宁缺毋滥。
     srt_text = parse_srt_text(srt_path) if srt_path else ""
@@ -868,7 +991,7 @@ def suggest_for_slice(
     if normalized_entities and entity_projection.get("status") == "BOUND":
         entity_projection["status"] = "APPLIED"
     active_ip_rules = (
-        IMPORTANT_CONTENT_IP_RULES
+        tuple(_DYN_SLOTS["IMPORTANT_CONTENT_IP_RULES"].get())  # type: ignore[arg-type]
         if important_content_ip_rules is None
         else important_content_ip_rules
     )
@@ -885,7 +1008,11 @@ def suggest_for_slice(
         for tag, reason in add_tags.items()
         if tag not in {h.tag for h in proper}
     ] + proper
-    base_tags = tuple(existing_tags) if existing_tags is not None else BASE_TAGS
+    base_tags = (
+        tuple(existing_tags)
+        if existing_tags is not None
+        else tuple(_DYN_SLOTS["BASE_TAGS"].get())  # type: ignore[arg-type]
+    )
     existing = list(base_tags) + [h.tag for h in proper]
     content: list[dict] = []
     warnings: list[str] = []
@@ -895,7 +1022,7 @@ def suggest_for_slice(
             title,
             srt_text,
             existing,
-            timeout,
+            effective_timeout,
             llm_call=llm_call,
             source_entity_candidates=normalized_entities,
             entity_decisions_out=entity_decisions,
@@ -922,7 +1049,7 @@ def suggest_for_slice(
     warnings.extend(entity_warnings)
     for tag in overridden:
         warnings.append(f"人工裁定移除: {tag!r} — {suppress_tags[tag]}")
-    final = merge_tags(base_tags, proper, content, max_tags)
+    final = merge_tags(base_tags, proper, content, effective_max_tags)
     return {
         "id": slice_id,
         "bvid": bvid,
@@ -972,8 +1099,8 @@ def generate_upload_tags(
     *,
     use_llm: bool = True,
     llm_call=None,
-    max_tags: int = MAX_TAGS_DEFAULT,
-    timeout: float = cpa_call_timeout_seconds(),
+    max_tags: int | None = None,
+    timeout: float | None = None,
     source_entity_candidates: list[dict[str, object]] | tuple[dict[str, object], ...] | None = None,
     existing_tags: list[str] | tuple[str, ...] | None = None,
     reading: Mapping[str, object] | None = None,
@@ -989,9 +1116,16 @@ def generate_upload_tags(
     """
     try:
         srt_sha256 = _sha256_file(srt_path) if srt_path else None
+        effective_max_tags = (
+            int(_DYN_SLOTS["MAX_TAGS_DEFAULT"].get())  # type: ignore[arg-type]
+            if max_tags is None
+            else max_tags
+        )
+        effective_timeout = cpa_call_timeout_seconds() if timeout is None else timeout
+        base_tags = tuple(_DYN_SLOTS["BASE_TAGS"].get())  # type: ignore[arg-type]
         result = suggest_for_slice(
-            "package", title, srt_path, use_llm=use_llm, max_tags=max_tags,
-            timeout=timeout, llm_call=llm_call,
+            "package", title, srt_path, use_llm=use_llm, max_tags=effective_max_tags,
+            timeout=effective_timeout, llm_call=llm_call,
             source_entity_candidates=source_entity_candidates,
             existing_tags=existing_tags, reading=reading,
         )
@@ -1018,7 +1152,7 @@ def generate_upload_tags(
                 "title_sha256": _sha256_text(title),
                 "srt_path": str(srt_path) if srt_path else "",
                 "srt_sha256": srt_sha256,
-                "existing_tags": list(existing_tags) if existing_tags is not None else list(BASE_TAGS),
+                "existing_tags": list(existing_tags) if existing_tags is not None else list(base_tags),
             },
             "warnings": result["warnings"],
         }
@@ -1033,12 +1167,15 @@ def generate_upload_tags(
 
 
 def render_markdown(results: list[dict]) -> str:
+    base_tags = tuple(_DYN_SLOTS["BASE_TAGS"].get())  # type: ignore[arg-type]
+    max_tags_default = int(_DYN_SLOTS["MAX_TAGS_DEFAULT"].get())  # type: ignore[arg-type]
+    max_dynamic_tags = int(_DYN_SLOTS["MAX_DYNAMIC_TAGS"].get())  # type: ignore[arg-type]
     lines = [
         '# 切片 tag 建议 — 频道主口径',
         "",
-        f"- 基础位({len(BASE_TAGS)} 个): `{','.join(BASE_TAGS)}`",
+        f"- 基础位({len(base_tags)} 个): `{','.join(base_tags)}`",
         "- 专名层=确定性规则(glossary/roster, 只出可搜索正主名), 内容层=CPA LLM(贴内容×通用可搜); 专名绝不由 LLM 产出。",
-        f"- 封顶 {MAX_TAGS_DEFAULT} 个: 基础位占 {len(BASE_TAGS)}, 内容位最多 {MAX_DYNAMIC_TAGS} 个。",
+        f"- 封顶 {max_tags_default} 个: 基础位占 {len(base_tags)}, 内容位最多 {max_dynamic_tags} 个。",
         "- tag 以最终成品字幕为准; 字幕待修条目的人工裁定见各条「人工裁定」标注, 换源后去裁定重算。",
         "",
     ]
@@ -1063,7 +1200,7 @@ def render_markdown(results: list[dict]) -> str:
             lines.append("")
             lines.append("**告警**: " + "; ".join(r["warnings"]))
         lines.append("")
-        lines.append(f"**合并后(≤{MAX_TAGS_DEFAULT})**: `{r['final_tag_line']}`")
+        lines.append(f"**合并后(≤{max_tags_default})**: `{r['final_tag_line']}`")
         if r["overflow_tags"]:
             lines.append(f"　被挤掉: {', '.join(r['overflow_tags'])}")
         lines.append("")
@@ -1076,8 +1213,8 @@ def main() -> int:
     parser.add_argument("--out-json", default="")
     parser.add_argument("--out-md", default="")
     parser.add_argument("--no-llm", action="store_true", help="仅专名层(离线/测试)")
-    parser.add_argument("--max-tags", type=int, default=MAX_TAGS_DEFAULT)
-    parser.add_argument("--timeout", type=float, default=cpa_call_timeout_seconds())
+    parser.add_argument("--max-tags", type=int, default=None)
+    parser.add_argument("--timeout", type=float, default=None)
     args = parser.parse_args()
 
     entries = json.loads(Path(args.batch).read_text(encoding="utf-8"))

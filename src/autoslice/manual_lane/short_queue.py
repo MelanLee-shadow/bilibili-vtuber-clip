@@ -37,8 +37,67 @@ from .state import ClipState, StateError
 
 QUEUE_KEY = "short_queue"                 # the day's ledger record
 ALONE, TOO_SHORT, NO_THEME, NOT_A_THEME = "ALONE", "TOO_SHORT", "NO_THEME", "NOT_A_THEME"
+FINAL_UNGROUPABLE = (NO_THEME,)
 AUTHORITY = "docs/pipeline/30-boundary.md 不足 60 秒的必切片"
 QUOTE = "完整故事仍不足 60 秒的必切片进合集队列，当晚同题材凑够两段、超过 60 秒时按直播先后剪成一条合集"   # the rule, 30-boundary.md
+
+
+def is_must_cut_clip(state: ClipState) -> bool:
+    """Whether `state` carries an owner's mark or any must-cut draw (fail-closed True on unreadable selection)."""
+    try:
+        clip = state.data["clip"]
+        entry = clip_entry(clip)
+        if entry is None:
+            return False
+        if not isinstance(entry, Mapping):
+            return True
+        if entry.get("owner_mark"):
+            return True
+        if entry.get("seat_reason") == MUST_CUT or bool(entry.get("must_cut")):
+            return True
+        return bool(core_draws.must_cut(entry))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, StateError):
+        return True
+
+
+def settled_ungroupable_reason(day: object, cid: str) -> str | None:
+    """When a settled COMPLETE day's `short_queue` has evaluated and ruled a non-must-cut `cid` permanently ungroupable
+    (`NO_THEME` from mid-clip trim, never owner-marked / `NOT_A_THEME`, never `WAITING_FOR_BOUNDARY`, and not a build
+    failure), return its waiting reason; otherwise None (fail-closed on any malformed ledger structure).  `ALONE` /
+    `TOO_SHORT` keep waiting because another clip of the day may still trim into the same theme."""
+    if not isinstance(day, Mapping):
+        return None
+    if day.get("status") != "COMPLETE" or day.get("settled") is not True:
+        return None
+    record = day.get(QUEUE_KEY)
+    if not isinstance(record, Mapping) or record.get("status") != "WAITING":
+        return None
+    failures = record.get("failures")
+    if failures is not None:
+        if not isinstance(failures, list):
+            return None
+        for failure in failures:
+            if not isinstance(failure, Mapping):
+                return None
+            members = failure.get("members")
+            if members is not None and not isinstance(members, list):
+                return None
+            if cid in (members or ()):
+                return None
+    waiting = record.get("waiting")
+    if not isinstance(waiting, list):
+        return None
+    for item in waiting:
+        if not isinstance(item, Mapping):
+            return None
+        if str(item.get("cid") or "") != cid:
+            continue
+        why = str(item.get("why") or "")
+        if "只有频道主标记" in why:
+            return None
+        if any(why.startswith(f"{code}：") or why == code for code in FINAL_UNGROUPABLE):
+            return why
+    return None
 
 
 def _theme(entry: Mapping[str, Any], asset: Mapping[str, Any] | None) -> tuple[str | None, list[str]]:

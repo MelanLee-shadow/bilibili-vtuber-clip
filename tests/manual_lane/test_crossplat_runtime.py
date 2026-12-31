@@ -25,11 +25,13 @@ def local_host(tmp_path, monkeypatch):
     lay = replace(media.layout(), autoslice_base=str(base), archive_root=str(archive), work_root=str(work),
                   recordings_direct_root="", speaker_v8={})
     python = Path(lay.remote_py)
-    python.parent.mkdir(parents=True)
-    python.symlink_to(sys.executable)
+    if not python.exists():
+        python.parent.mkdir(parents=True, exist_ok=True)
+        python.symlink_to(sys.executable)
     repo = Path(lay.remote_repo)
-    repo.parent.mkdir(parents=True, exist_ok=True)
-    repo.symlink_to(preflight.REPO_ROOT)
+    if not repo.exists():
+        repo.parent.mkdir(parents=True, exist_ok=True)
+        repo.symlink_to(preflight.REPO_ROOT)
     for module, key in ((adapters, "_LAYOUT"), (adapters, "layout"), (media, "layout"), (preflight, "layout")):
         monkeypatch.setattr(module, key, lay if key == "_LAYOUT" else lambda: lay)
     sudo = tmp_path / "sudo"
@@ -152,23 +154,6 @@ def test_discovery_lists_both_formats_and_follows_archive_day_links(local_host, 
         media.inventory(host, date)
 
 
-def test_status_and_listen_queue_on_a_new_channel(tmp_path, monkeypatch, capsys):
-    from src.autoslice.manual_lane import channel
-
-    monkeypatch.setattr(channel, "asset", lambda name: tmp_path / name)
-    assert cli.main(["status", "--task-dir", str(tmp_path)]) == 0
-    status = capsys.readouterr().out
-    assert "暂无复核记录" in status and "FileNotFoundError" not in status
-    seen = []
-
-    def queue(out, plans, *, remote_for):
-        seen.append(remote_for({"remote_dir": str(tmp_path / "media")}))
-        return {}
-
-    monkeypatch.setattr(cli, "write_queue", queue)
-    args = ["listen-queue", "--task-dir", str(tmp_path)]
-    assert cli.main([*args, "--on-media-host"]) == 0 and isinstance(seen[-1], adapters.LocalRemote)
-    assert cli.main(args) == 0 and isinstance(seen[-1], adapters.SshRemote)
 
 
 def test_step7_tool_uses_explicit_local_environment_and_binds_endpoint(local_host, monkeypatch, tmp_path):

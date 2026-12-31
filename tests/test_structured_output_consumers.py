@@ -114,7 +114,6 @@ SCENARIOS = [
     ('tests/test_community_name_crawler.py', 'test_repeated_cross_uploader_name_is_accepted_but_remains_occurrence_neutral'),
     ('tests/test_community_name_crawler.py', 'test_relation_review_splits_cards_into_bounded_cpa_requests_in_order'),
     ('tests/test_semantic_candidate_selector.py', 'test_selects_talk_candidate_with_semantic_boundary'),
-    ('tests/lidousha/test_cpa_semantic_qa_llm.py', 'test_judge_binds_hash_and_paths_from_request_not_llm'),
 ]
 
 

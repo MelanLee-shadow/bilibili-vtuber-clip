@@ -144,3 +144,47 @@ def test_the_sheet_changes_nothing_else_in_the_clip(tmp_path, monkeypatch):
 def test_a_failure_to_compute_is_written_into_the_section_and_blocks_nothing(tmp_path):
     section = A.review_section(tmp_path, linked=False)      # no subtitles at all
     assert section.startswith(A.HEADING) and "没有算出来" in section
+
+
+def test_live_callin_regime_renders_audience_callin_kind_label_and_solo_stays_talk(tmp_path):
+    # 1) Pure LIVE_CALLIN (single-segment presence.json) -> "观众连麦"
+    clip_callin = _clip_dir(tmp_path / "callin_single", _cues(24, speakers={i: G for i in range(1, 13)}))
+    (clip_callin / "speaker").mkdir(exist_ok=True)
+    (clip_callin / "speaker/presence.json").write_text(
+        json.dumps({"verdict": "others_present", "regime": "LIVE_CALLIN", "evidence": "声纹", "reverted": []}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    sheet_callin = A.compute(clip_callin, "talk", norms={})
+    assert sheet_callin["kind"] == "talk" and sheet_callin["kind_label"] == "观众连麦"
+    assert A.render(sheet_callin).startswith("片型：观众连麦；24 句。")
+
+    # 2) Mixed HOST_ONLY + LIVE_CALLIN segments -> "单人谈话 / 观众连麦"
+    clip_mixed = _clip_dir(tmp_path / "callin_mixed", _cues(24, speakers={i: G for i in range(13, 20)}))
+    (clip_mixed / "speaker").mkdir(exist_ok=True)
+    (clip_mixed / "speaker/presence.json").write_text(
+        json.dumps(
+            {
+                "verdict": "others_present",
+                "segments": [
+                    {"start_s": 0.0, "end_s": 40.0, "regime": "HOST_ONLY"},
+                    {"start_s": 40.0, "end_s": 100.0, "regime": "LIVE_CALLIN"},
+                ],
+                "reverted": [],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    text_mixed = A.render(A.compute(clip_mixed, "talk", norms={}))
+    assert text_mixed.startswith("片型：单人谈话 / 观众连麦；24 句。")
+
+    # 3) Pure HOST_ONLY / PLAYED_MEDIA / BROADCAST_ONLY stays "单人谈话", collab stays "联动"
+    for regime in ("HOST_ONLY", "PLAYED_MEDIA", "BROADCAST_ONLY"):
+        c_solo = _clip_dir(tmp_path / f"solo_{regime}", _cues(24))
+        (c_solo / "speaker").mkdir(exist_ok=True)
+        (c_solo / "speaker/presence.json").write_text(
+            json.dumps({"verdict": "none", "regime": regime, "reverted": []}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        assert A.render(A.compute(c_solo, "talk", norms={})).startswith("片型：单人谈话；24 句。")
+    assert A.render(A.compute(clip_callin, "collab", norms={})).startswith("片型：联动；24 句。")

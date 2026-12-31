@@ -10,8 +10,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .net.crawl_degradation import EXIT_DEGRADED as EXIT_DEGRADED
-
 
 KINDS = ('failed', 'partial')
 MAX_ENTRIES = 16
@@ -41,9 +39,3 @@ def validate(value: object, *, error: type[Exception] = ValueError) -> list[dict
     return checked
 
 
-def monitor_text(result: str, status: str) -> str | None:
-    """The monitor's wording for a degraded exit status, None for any other status."""
-    if result == 'exit-code' and status == str(EXIT_DEGRADED):
-        return (f'Result={result} ExitStatus={status}：降级运行，部分来源失败，快照已写出并带 degraded 标记'
-                '（原因见日志末行 degraded_sources）')
-    return None

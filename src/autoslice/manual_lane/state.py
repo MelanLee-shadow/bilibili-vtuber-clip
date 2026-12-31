@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from src.autoslice.cpa_gemini_client import JsonValue
     from src.autoslice.manual_lane.recogniser_health import Health
     from .adapters import CpaAttempt
+    from .compliance_types import ComplianceStateSummary
     from .config import SessionBlock
     from .dissent_register import DissentItem
     from .cover_import import CoverRecord
@@ -229,6 +230,7 @@ class ClipData(TypedDict, total=False):
     withdrawn_covers: list[JsonValue]      # imported covers taken back (cover_import.withdraw), oldest first
     revised_from: JsonValue
     review: ReviewRecord
+    compliance: ComplianceStateSummary
     dissent: list[DissentItem]
     reviewed_tags: ReviewedTags
     revisions: JsonValue
@@ -509,12 +511,19 @@ class ClipState:
         return cls(Path(path), data)
 
     def save(self) -> None:
+        import uuid
+
         with self.lock:
             self.data["updated_at"] = utc_now()
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_name(self.path.name + ".tmp")
-            tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            os.replace(tmp, self.path)
+            tmp = self.path.with_name(
+                f".{self.path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp"
+            )
+            try:
+                tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                os.replace(tmp, self.path)
+            finally:
+                tmp.unlink(missing_ok=True)
 
     def put(self, key: str, value: object) -> None:
         """Set one top-level field and save, as one piece under the lock (the way a step writes anything but its own record)."""

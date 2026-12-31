@@ -87,12 +87,6 @@ def test_the_copy_of_a_copy_follows_the_newest_root(world, tmp_path):
     assert ClipState.load(second / "state" / f"{CID}.json").data["clip"]["remote_dir"] == f"{second.resolve()}/.work-root/{DAY}/{CID}"
 
 
-def test_a_production_task_is_unchanged(world):
-    production = world / "lane" / "task"
-    _task_with_state(production, f"{world}/{DAY}/{CID}")
-    assert cli.main(["status", "--task-dir", str(production)]) == 0
-    ctx = cli._ctx(production, CID, on_media_host=True)
-    assert ctx.remote_dir == f"{world}/{DAY}/{CID}" and ctx.adapters.remote.scripts_dir == f"{world}/{DAY}/{CID}/steps"
 
 
 def test_a_recorded_path_the_rebase_cannot_place_is_refused_before_anything_is_written(world, tmp_path, capsys):

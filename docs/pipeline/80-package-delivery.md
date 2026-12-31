@@ -11,7 +11,7 @@
 .venv/bin/python scripts/finished_media_review.py --help
 ```
 
-第 9 步复审若发现可由明确上下文修正的字词误差，会回写源文件并自动重跑烧录与打包；若发现标题或封面事实归属硬伤，会退回第 6 步成对重写一次；若仍存在影响句意的异音硬疑点，经 `wide_held.py` 单轮宽窗补听仍无法确定时，会在 `pkg/REVIEW.md` 中列出暂扣句并停止封存，交由使用者按[疑点复核](41-semantic-repair.md)处理。外部手工成品接入上传门的方式见[成品审查接口](85-finished-media-review.md)。
+第 9 步复审若发现可由明确上下文修正的字词误差，会回写源文件并自动重跑烧录与打包；若发现标题或封面事实归属硬伤，会退回第 6 步成对重写一次；若仍存在影响句意的异音硬疑点，经 `wide_held.py` 单轮宽窗补听仍无法确定时，会在 `pkg/REVIEW.md` 中列出暂扣句并停止封存，交由使用者按[疑点复核](41-semantic-repair.md)处理。若审片包结构性校验未通过会进入 `REVIEW_STRUCTURAL_HOLD` 拦截放行；仅在旧版未附复审文档但结构完整时标记为 `LEGACY_REVIEW_MISSING_STRUCTURAL_INTACT`。外部手工成品接入上传门的方式见[成品审查接口](85-finished-media-review.md)。
 
 ## 资产写入先查绑定面
 

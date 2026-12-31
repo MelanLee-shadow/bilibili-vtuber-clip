@@ -11,6 +11,7 @@ Pure functions here; the ffmpeg call itself is made by the cut step on OCI3.
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections.abc import Mapping, Sequence
@@ -27,7 +28,8 @@ from src.autoslice.text.surface_canon import (
     canonicalize_hard_meme_surfaces,
 )
 
-from . import text_overlap
+from . import numeral_norm, text_overlap
+from .numeral_norm import NumberHit, SpanMask
 from .subtitle_shape import RELAXED, legal_breaks
 from .unshapeable import UnshapeableText, unshapeable_why  # noqa: F401 - the refusal other steps catch and word
 
@@ -51,9 +53,6 @@ class CanonHit(TypedDict):
 
 class CanonEvent(CanonHit):
     cue_id: int | None
-
-
-NumberHit = TypedDict("NumberHit", {"kind": str, "from": str, "to": str})
 
 
 class NumberEvent(NumberHit):
@@ -140,150 +139,130 @@ def canon_text(text: str) -> tuple[str, list[CanonHit]]:
     return text, replacements
 
 
+def canon_text_only(text: str) -> str:
+    """Pure text-only projection of `canon_text` for algebraic idempotence verification."""
+    return canon_text(text)[0]
 
 
+# ----- numerals (U136) ----------------------------------------------------------------------
+# Delegated to pure stdlib contract-guarded engine `numeral_norm.py`.
+yuri_topic = numeral_norm.yuri_topic
+numerals = numeral_norm.numerals
 
 
-_CN_DIGIT = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
-_CN_NUM = "零〇一二两三四五六七八九十百千万"
-# measure units: one of these after a single 一 is a measured quantity (1分钟, 1千克); 天/年/周/个月 only after a number
-# of two or more (一天/一年 are usually narrative: 有一天)
-_UNITS_ANY = ("个小时", "分钟", "小时", "秒钟", "秒", "毫秒", "千克", "公斤", "克", "斤", "公里", "千米", "厘米", "毫米",
-              "米", "毫升", "升", "块钱", "元", "岁")
-_UNITS_COUNT = ("个月", "天", "周", "星期", "年")
-_QUANTITY = re.compile(rf"(?<![{_CN_NUM}\d.])((?:千(?![克米])|[零〇一二两三四五六七八九十百万])+(?:点[{_CN_NUM[:-4]}]+)?)"
-                       rf"({'|'.join(_UNITS_ANY + _UNITS_COUNT)})")
-_WEEKDAY = re.compile(r"(?:星期|礼拜|周)[一二三四五六日天]")
-# A numeral before a unit is a measured amount only when it counts.  It does not count when it orders or picks out one
-# item (第二天, 下一秒, 每一秒, 同一年: an ordinal or a determiner + 一) or when it estimates (三四天, 两三年, 十五六天,
-# 八九十岁: two adjacent digits one apart are a 概数, GB/T 15835): those stay in characters (U136: fixed phrases and ordinals).
-_ORDINAL_MARK = "第"
-_DETERMINERS = "上下每这那前后同某哪"
-
-
-def _counts_amount(seg: str, start: int, num: str) -> bool:
-    """Whether the numeral `num` found at seg[start:] counts the unit after it (see _ORDINAL_MARK, _DETERMINERS)."""
-    before = seg[start - 1] if start else ""
-    if before == _ORDINAL_MARK or (num == "一" and before != "" and before in _DETERMINERS):
+def _danmaku_row_in_cue_window(row: Mapping[str, object], cue: Mapping[str, object], *, gift_window_s: float, chat_before_s: float, chat_after_s: float) -> bool:
+    raw_t = row.get("t_s")
+    if not isinstance(raw_t, (int, float)) or isinstance(raw_t, bool) or not math.isfinite(raw_t):
         return False
-    if all(ch in _CN_DIGIT for ch in num) and len(num) >= 3:   # 二零一九: a number read digit by digit
-        return True
-    return not any(a in _CN_DIGIT and b in _CN_DIGIT and _CN_DIGIT[b] == _CN_DIGIT[a] + 1 for a, b in zip(num, num[1:], strict=False))
+    kind = str(row.get("type") or row.get("kind") or "").strip().lower()
+    before_s = gift_window_s if kind in {"gift", "sc", "guard"} else chat_before_s
+    cs, ce = cue.get("start_s"), cue.get("end_s")
+    if isinstance(cs, (int, float)) and not isinstance(cs, bool) and isinstance(ce, (int, float)) and not isinstance(ce, bool):
+        return (float(cs) - before_s) <= float(raw_t) <= (float(ce) + chat_after_s)
+    return -before_s <= float(raw_t) <= 600.0 + chat_after_s
 
 
-_SCORE = re.compile(rf"(?<![{_CN_NUM}\d])零点([{_CN_NUM[:-4]}]+)(?!\s*[{_CN_NUM}])")
-# a role 0/1: after 是/当/做/纯/个 or in 一还是零, and not followed by a classifier or a word (是一个, 当一下, 做一道)
-_ROLE_AFTER = re.compile(r"(?:(?<=[是当做纯])|(?<=一个))([一零])(?=[吗啊呀吧呢嘛哦，。！？、,.!?…\s]|还是|来着|的话|和|跟|或|$)")
-_ROLE_PAIR = re.compile(r"([一零])(还是|或者|和|跟)([一零])(?![个种位下次些点])")
-_YURI_TOPIC = re.compile(r"攻受|做攻|做受|是攻|是受|百合|(?<![\d.])[1一]\s*(?:还是|或者)\s*[0零](?![\d.])"
-                         r"|(?<![\d.])[0零]\s*(?:还是|或者)\s*[1一](?![\d.])|[是当做纯](?<![\d.])[01](?![\d.%])")
-
-
-def _cn_int(text: str) -> int | None:
-    """A Chinese integer of up to 万 (五, 十二, 两百三十, 一千零五, 三万); None for anything else."""
-    if not text or any(ch not in _CN_NUM for ch in text):
-        return None
-    if all(ch in _CN_DIGIT for ch in text) and len(text) > 1:      # 二零二六: digit by digit
-        return int("".join(str(_CN_DIGIT[ch]) for ch in text))
-    total, section, digit = 0, 0, None
-    for index, ch in enumerate(text):
-        if ch in _CN_DIGIT:
-            digit = _CN_DIGIT[ch]
-        elif ch in "十百千":
-            if digit is None:
-                if ch != "十" or index != 0:
-                    return None
-                digit = 1
-            section += digit * {"十": 10, "百": 100, "千": 1000}[ch]
-            digit = None
-        elif ch == "万":
-            if section == 0 and digit is None:
-                return None
-            total += (section + (digit or 0)) * 10000
-            section, digit = 0, None
-    return total + section + (digit or 0)
-
-
-def _cn_digits(text: str) -> str | None:
-    return "".join(str(_CN_DIGIT[ch]) for ch in text) if text and all(ch in _CN_DIGIT for ch in text) else None
-
-
-def yuri_topic(texts: Sequence[str]) -> bool:
-    """Whether the subtitles talk about 0/1 as yuri roles: the subtitles' own words (攻受, 百合, 1还是0, 当1 ...), never
-    the truth."""
-    return any(_YURI_TOPIC.search(t) for t in texts)
-
-
-def numerals(text: str, *, yuri: bool = False) -> tuple[str, list[NumberHit]]:
-    """U136: the one spelling rule for numbers in subtitles.  Returns the text and each replacement.  Text inside 《》
-    (a title) is left as it is."""
-    hits: list[NumberHit] = []
-    parts = re.split(r"(《[^》]*》)", text)
-
-    def fix(seg: str) -> str:
-        def quantity(m: re.Match[str]) -> str:
-            num, unit = m.group(1), m.group(2)
-            if not _counts_amount(seg, m.start(), num):
-                return m.group(0)
-            if "点" in num:
-                whole, frac = num.split("点", 1)
-                a, b = _cn_int(whole), _cn_digits(frac)
-                value = None if a is None or b is None else f"{a}.{b}"
-            else:
-                n = _cn_int(num)
-                value = None if n is None or (unit in _UNITS_COUNT and n < 2) else str(n)
-            if value is None:
-                return m.group(0)
-            hits.append({"kind": "quantity", "from": m.group(0), "to": value + unit})
-            return value + unit
-
-        def score(m: re.Match[str]) -> str:
-            frac = _cn_digits(m.group(1))
-            if frac is None:
-                return m.group(0)
-            hits.append({"kind": "score", "from": m.group(0), "to": "0." + frac})
-            return "0." + frac
-
-        seg = _QUANTITY.sub(quantity, seg)
-        seg = _SCORE.sub(score, seg)
-        if yuri:
-            def role(m: re.Match[str]) -> str:
-                hits.append({"kind": "role", "from": m.group(1), "to": "1" if m.group(1) == "一" else "0"})
-                return "1" if m.group(1) == "一" else "0"
-
-            def pair(m: re.Match[str]) -> str:
-                a, b = ("1" if m.group(1) == "一" else "0"), ("1" if m.group(3) == "一" else "0")
-                hits.append({"kind": "role", "from": m.group(0), "to": a + m.group(2) + b})
-                return a + m.group(2) + b
-            seg = _ROLE_PAIR.sub(pair, seg)
-            seg = _ROLE_AFTER.sub(role, seg)
-        return seg
-    def outside_weekdays(seg: str) -> str:
-        pieces: list[str] = []
-        start = 0
-        for match in _WEEKDAY.finditer(seg):
-            # A number outside a preceding weekday belongs to a duration (三周五天), not a weekday (周五).
-            # An immediately adjacent preceding weekday has already consumed its own last numeral.
-            if match.start() > start and seg[match.start() - 1] in _CN_NUM + "0123456789.":
+def _convertible_quantity_spans(raw: str, base_spans: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Exact [pos, r_u) spans of genuine convertible quantities in `raw` via numeral_norm's authoritative guards."""
+    shield, prot_only, atom_ends = numeral_norm._build_initial_shields(raw, base_spans or None)
+    out: list[tuple[int, int]] = []
+    pos, n = 0, len(raw)
+    while pos < n:
+        if shield[pos]:
+            pos += 1
+            continue
+        if raw[pos] in numeral_norm._N_CN and (pos == 0 or pos in atom_ends or raw[pos - 1] not in numeral_norm._N_ALL):
+            k = numeral_norm._scan_maximal_cn_cluster(raw, pos)
+            unit = numeral_norm._match_longest_unit(raw, k) if k > pos else None
+            if unit is not None:
+                hits_here: list[numeral_norm.NumberHit] = []
+                nxt = numeral_norm._consume_quantity_at(raw, pos, k, unit, shield, prot_only, atom_ends, [], hits_here)
+                if hits_here:
+                    out.append((pos, nxt))
+                pos = nxt
                 continue
-            pieces.extend((fix(seg[start:match.start()]), match.group()))
-            start = match.end()
-        pieces.append(fix(seg[start:]))
-        return "".join(pieces)
+            if k - pos >= 2 and not (raw.startswith("零点", pos) and k > pos + 2):
+                numeral_norm._mark_shield_range(shield, pos, k)
+                pos = k
+                continue
+        pos += 1
+    return out
 
-    return "".join(p if p.startswith("《") else outside_weekdays(p) for p in parts), hits
+
+def derive_protected_spans(clip_dir: Path | None, cues: Sequence[Mapping[str, object]]) -> list[list[tuple[int, int]] | None] | None:
+    """Derive read-only per-cue protected spans (confirmed read-aloud copies + scoped viewer nicknames)."""
+    if clip_dir is None or not cues or not (chat_path := clip_dir / "danmaku/lines.json").is_file():
+        return None
+    try:
+        from . import _numeral_tables, evidence_attach, gift_names, writing_canon
+
+        chat = json.loads(chat_path.read_text(encoding="utf-8"))
+        rows = [r for r in (chat if isinstance(chat, list) else ()) if isinstance(r, Mapping)]
+        copied = writing_canon._copied_positions(clip_dir, cast("Sequence[TrackCue]", cues))
+        is_gram = _numeral_tables.is_grammar_numeral_or_unit
+        row_senders: list[tuple[Mapping[str, object], list[str]]] = []
+        all_sender_set: set[str] = set()
+        for row in rows:
+            here = [nm for raw_n in (row.get("sender"), row.get("user"))
+                    if isinstance(raw_n, str) and len(nm := raw_n.strip()) >= 2 and not nm.isdigit() and gift_names.is_sender(nm)]
+            if here:
+                row_senders.append((row, here))
+                all_sender_set.update(here)
+        non_grammar_all = sorted((n for n in all_sender_set if not is_gram(n)), key=len, reverse=True)
+        out: list[list[tuple[int, int]] | None] = []
+        any_found = False
+        for idx, cue in enumerate(cues, 1):
+            raw = str(cue.get("text") or "")
+            spans: list[tuple[int, int]] = []
+            if pos_set := copied.get(idx):
+                joined = writing_canon.join_lines(raw)
+                raw_ns = [i for i, ch in enumerate(raw) if not ch.isspace()]
+                rank_map = {p: rk for rk, p in enumerate(i for i, ch in enumerate(joined) if not ch.isspace())}
+                spans.extend((raw_ns[rk], raw_ns[rk] + 1) for jp in sorted(pos_set) if (rk := rank_map.get(jp)) is not None and rk < len(raw_ns))
+            # 1) Explicit thank-you sender slots (session-wide for delayed gift/SC thanks; grammar handles only match whole slot).
+            for ss, se, slot_txt in [
+                *((a, b, s) for a, b, s, _o, _t in gift_names.sender_places(raw)),
+                *gift_names._bare_sender_places(raw),
+            ]:
+                if slot_txt.strip() in all_sender_set:
+                    spans.append((ss, se))
+                else:
+                    for nick in non_grammar_all:
+                        start = raw.find(nick, ss, se)
+                        while start >= 0:
+                            spans.append((start, start + len(nick)))
+                            start = raw.find(nick, start + len(nick), se)
+            # 2) Nearby active non-grammar viewer nicknames in this cue's temporal window.
+            nearby = sorted({
+                nick for row, here in row_senders
+                if _danmaku_row_in_cue_window(row, cue, gift_window_s=gift_names.WINDOW_S,
+                                              chat_before_s=evidence_attach.DANMAKU_BEFORE_S, chat_after_s=evidence_attach.DANMAKU_AFTER_S)
+                for nick in here if not is_gram(nick)
+            }, key=len, reverse=True)
+            q_spans = _convertible_quantity_spans(raw, spans) if nearby else ()
+            for nick in nearby:
+                start = raw.find(nick)
+                while start >= 0:
+                    end = start + len(nick)
+                    if not any(qs < end and qe > start and (qs < start or qe > end) for qs, qe in q_spans):
+                        spans.append((start, end))
+                    start = raw.find(nick, end)
+            any_found = any_found or bool(spans)
+            out.append(spans or None)
+        return out if any_found else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
-def numeral_cues(cues: Sequence[TrackCue]) -> tuple[list[TrackCue], list[NumberHit]]:
-    """numerals() over a cue list, the yuri reading decided once from the whole list's own words (yuri_topic)."""
-    yuri = yuri_topic([str(c["text"]) for c in cues])
-    out: list[TrackCue] = []
-    hits: list[NumberHit] = []
-    for cue in cues:
-        text, h = numerals(str(cue["text"]), yuri=yuri)
-        hits.extend(h)
-        out.append(cast("TrackCue", dict(cue, text=text)))
-    return out, hits
+def numeral_cues(
+    cues: Sequence[TrackCue],
+    *,
+    protected_spans: Sequence[SpanMask | None] | None = None,
+) -> tuple[list[TrackCue], list[NumberHit]]:
+    """Apply numerals() over a cue track using local dialogue-window yuri fixed-point semantics."""
+    single = None if numerals is numeral_norm.numerals else numerals
+    out, hits = numeral_norm.numeral_cues(cues, protected_spans=protected_spans, single_fn=single)
+    return cast("list[TrackCue]", out), hits
 
 
 # ----- shape (FMR A2/A3) --------------------------------------------------------------------
@@ -522,7 +501,7 @@ def release_contiguous_gap_s() -> float:
     return cast(float, (merge_release_grade_cues.__kwdefaults__ or {}).get("contiguous_gap_ms", 150)) / 1000
 
 
-def lone_char_positions(cues: Sequence[TrackCue]) -> list[int]:
+def lone_char_positions(cues: Sequence[TrackCue], *, context_verified: set[int] | None = None) -> list[int]:
     """0-based positions of the cues the release check rejects as an isolated single character
     (subtitle_validation SRT_SINGLE_CJK_CHARACTER).  The check itself decides: its closed set of standalone utterances
     (interjections, 有, 噗) and its adjacent name-echo exemption are inherited, never restated here."""
@@ -530,7 +509,7 @@ def lone_char_positions(cues: Sequence[TrackCue]) -> list[int]:
 
     from .subtitle_track import format_blocks
 
-    verdict = validate_srt_text(format_blocks(cues, labels=False))
+    verdict = validate_srt_text(format_blocks(cues, labels=False), context_verified_cue_numbers=context_verified)
     return sorted({int(e["block"]) - 1 for e in verdict["errors"] if e.get("code") == "SRT_SINGLE_CJK_CHARACTER"})
 
 
@@ -542,8 +521,8 @@ def _join_text(left: str, right: str) -> str:
     return left + "，" + right
 
 
-def join_lone_chars(cues: Sequence[TrackCue], *, one_speaker: bool = False
-                    ) -> tuple[list[TrackCue], list[LoneChar]]:
+def join_lone_chars(cues: Sequence[TrackCue], *, one_speaker: bool = False,
+                    clip_dir: Path | None = None) -> tuple[list[TrackCue], list[LoneChar]]:
     """No isolated content character on its own line (80-package-delivery, lidousha-srt-release-policy.v1): a cue the
  release check rejects as a lone character joins the neighbouring cue of the same speaker that touches it (gap at
  most release_contiguous_gap_s; the nearer side, the next one on a tie, as the repo's producer does). Never across
@@ -556,6 +535,7 @@ def join_lone_chars(cues: Sequence[TrackCue], *, one_speaker: bool = False
  visual limits. Returns the cues and one row per lone character:
  {"start_s", "end_s", "text", "action": "joined_prev" | "joined_next" | "dropped" | "deferred", "why"}. The scorer
  applies the same function to the truth (score.lone_char_rule), so a dropped character counts on neither side."""
+    from . import context_single_char
     from .subtitle_track import plain_text
 
     gap_max = release_contiguous_gap_s()
@@ -568,7 +548,8 @@ def join_lone_chars(cues: Sequence[TrackCue], *, one_speaker: bool = False
 
     while True:
         target: tuple[int, list[tuple[float, str, int]] | None] | None = None
-        for pos in lone_char_positions(out):
+        verified = context_single_char.verified_cue_numbers(clip_dir, out)
+        for pos in lone_char_positions(out, context_verified=verified or None):
             cue = out[pos]
             key = (round(float(cue["start_s"]), 3), str(cue["text"]))
             if key in settled:
@@ -656,13 +637,19 @@ def drop_contentless(cues: Sequence[TrackCue]) -> tuple[list[TrackCue], list[Lon
     return kept, rows
 
 
-def release_shape(cues: Sequence[TrackCue], *, one_speaker: bool = False
-                  ) -> tuple[list[TrackCue], list[LoneChar]]:
+def release_shape(
+    cues: Sequence[TrackCue],
+    *,
+    one_speaker: bool = False,
+    clip_dir: Path | None = None,
+    protected_spans: Sequence[SpanMask | None] | None = None,
+) -> tuple[list[TrackCue], list[LoneChar]]:
     """The release shape of a cue list, the one function every subtitle writer passes through (step 3's assembly, the
     import, step 4's labels, a review fix): numeral_cues (U136 number spelling), _sequence (no overlap, no cue under
     the release minimum), then join_lone_chars (no isolated content character).  `one_speaker`: see join_lone_chars.
     Returns (cues, join_lone_chars' rows: what was joined or not subtitled, for the writer to record)."""
-    return join_lone_chars(_sequence(numeral_cues(cues)[0]), one_speaker=one_speaker)
+    masks = protected_spans if protected_spans is not None else derive_protected_spans(clip_dir, cues)
+    return join_lone_chars(_sequence(numeral_cues(cues, protected_spans=masks)[0]), one_speaker=one_speaker, clip_dir=clip_dir)
 
 
 def _sequence(cues: Sequence[TrackCue]) -> list[TrackCue]:
@@ -713,15 +700,25 @@ def _sequence(cues: Sequence[TrackCue]) -> list[TrackCue]:
     return out
 
 
-def shape_cues(cues: Sequence[TimedText]) -> list[TrackCue]:
+def shape_cues(
+    cues: Sequence[TimedText],
+    *,
+    protected_spans: Sequence[SpanMask | None] | None = None,
+) -> list[TrackCue]:
     """Canon, number spelling, split and wrap only: the shape of new text for some cues of a list (a review fix), before
     the whole list takes its release shape (release_shape).  Never joins or drops a lone character: that needs the
     neighbours."""
-    return normalize_cues(cues, release_shape=False)[0]
+    return normalize_cues(cues, release_shape=False, protected_spans=protected_spans)[0]
 
 
-def normalize_cues(cues: Sequence[TimedText], *, one_speaker: bool = False, release_shape: bool = True
-                   ) -> tuple[list[TrackCue], NormalizeLog]:
+def normalize_cues(
+    cues: Sequence[TimedText],
+    *,
+    one_speaker: bool = False,
+    release_shape: bool = True,
+    protected_spans: Sequence[SpanMask | None] | None = None,
+    clip_dir: Path | None = None,
+) -> tuple[list[TrackCue], NormalizeLog]:
     """Canon every cue, split and wrap to the lane's visual limits, then the release shape (overlapping lines become
     consecutive, a lone content character joins its same-speaker neighbour: release_shape; `one_speaker` as there).
     The words are the producer's (adjudicator, reviewer fix, import): a repeat at a join is listed in the log
@@ -734,11 +731,22 @@ def normalize_cues(cues: Sequence[TimedText], *, one_speaker: bool = False, rele
     dups: list[RepeatEvent] = []
     split = 0
     prev: TimedText | None = None
-    yuri = yuri_topic([canon_text(str(c["text"]))[0] for c in cues])   # one reading for the whole list (U136)
-    number_hits: list[NumberEvent] = []
+    canoned_cues: list[dict[str, object]] = []
+    canon_hits_per_cue: list[list[CanonHit]] = []
     for cue in cues:
         text, hits = canon_text(str(cue["text"]))
-        text, nums = numerals(text, yuri=yuri)
+        canoned_cues.append(dict(cue, text=text))
+        canon_hits_per_cue.append(hits)
+    masks = protected_spans if protected_spans is not None else derive_protected_spans(clip_dir, canoned_cues)
+    local_yuri = numeral_norm.compute_local_yuri(canoned_cues, protected_spans=masks)
+    number_hits: list[NumberEvent] = []
+    for idx, (cue, canon_cue, hits, yuri_flag) in enumerate(zip(cues, canoned_cues, canon_hits_per_cue, local_yuri, strict=True)):
+        text = str(canon_cue["text"])
+        mask = masks[idx] if (masks is not None and idx < len(masks)) else None
+        if mask is None:
+            text, nums = numerals(text, yuri=yuri_flag)
+        else:
+            text, nums = numerals(text, yuri=yuri_flag, protected_spans=mask)
         number_hits.extend(cast(NumberEvent, dict(h, cue_id=cue.get("id"))) for h in nums)
         replaced.extend(cast(CanonEvent, dict(h, cue_id=cue.get("id"))) for h in hits)
         plain = " ".join(text.split())
@@ -754,7 +762,7 @@ def normalize_cues(cues: Sequence[TimedText], *, one_speaker: bool = False, rele
         if len(pieces) > 1:
             split += len(pieces) - 1
         out.extend(cast("TrackCue", dict(extra, **piece)) for piece in pieces)
-    shaped, lone = join_lone_chars(_sequence(out), one_speaker=one_speaker) if release_shape else (out, [])
+    shaped, lone = join_lone_chars(_sequence(out), one_speaker=one_speaker, clip_dir=clip_dir) if release_shape else (out, [])
     return shaped, {"canon_replacements": replaced, "extra_cues_from_split": split, "adjacent_repeats": dups,
                     "lone_chars": lone, "numerals": number_hits}
 

@@ -32,12 +32,11 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
 from src.autoslice.subtitle_display_limits import display_width
 
-from . import cue_renumber, name_unsplit, normalize
-from .name_match import PROPER_NOUNS
+from . import channel, cue_renumber, name_match, name_unsplit, normalize
 from .runner import Ctx, StepOutcome
 from .srt_text import _json_from_text
 from .step_io import _ask_cpa, _cpa_ok, _fail, _log, _render, linked_session
@@ -133,16 +132,80 @@ class Resolved:
 
 
 # ----- the table and the deterministic scan ---------------------------------------------------------------------
-@lru_cache(maxsize=1)
-def _table() -> tuple[_Row, ...]:
-    rows = cast("list[_RawRow]", json.loads(PROPER_NOUNS.read_text(encoding="utf-8")))
+def _load_table_from_path(path: Any) -> tuple[_Row, ...]:
+    rows = cast("list[_RawRow]", json.loads(path.read_text(encoding="utf-8")))
     return tuple(_Row(r["name"], r["canonical"], tuple(r.get("variants") or ()), r.get("condition") or "")
                  for r in rows)
 
 
-@lru_cache(maxsize=1)
-def _canonicals() -> tuple[str, ...]:
+def _table_uncached() -> tuple[_Row, ...]:
+    return _load_table_from_path(name_match.PROPER_NOUNS)
+
+
+@lru_cache(maxsize=8)
+def _table_cached(path_str: str, _mtime_ns: int, _size: int) -> tuple[_Row, ...]:
+    return _load_table_from_path(Path(path_str))
+
+
+class _WritingTableLookup:
+    __name__ = "_table"
+    __qualname__ = "_table"
+    __wrapped__ = staticmethod(_table_uncached)
+
+    def __call__(self) -> tuple[_Row, ...]:
+        path = name_match.PROPER_NOUNS
+        if not isinstance(path, Path):
+            return _load_table_from_path(path)
+        return _table_cached(*channel.file_cache_key(path))
+
+    def cache_clear(self) -> None:
+        _table_cached.cache_clear()
+        _canonicals_cached.cache_clear()
+
+    def cache_info(self) -> Any:
+        return _table_cached.cache_info()
+
+    def cache_parameters(self) -> dict[str, int | bool | None]:
+        return channel.lru_cache_parameters(_table_cached)
+
+
+_table = _WritingTableLookup()
+_ORIG_TABLE = _table
+
+
+def _canonicals_uncached() -> tuple[str, ...]:
     return tuple(sorted({r.canonical for r in _table() if r.canonical}, key=len, reverse=True))
+
+
+@lru_cache(maxsize=8)
+def _canonicals_cached(path_str: str, _mtime_ns: int, _size: int) -> tuple[str, ...]:
+    return tuple(sorted({r.canonical for r in _table_cached(path_str, _mtime_ns, _size) if r.canonical}, key=len, reverse=True))
+
+
+class _CanonicalsLookup:
+    __name__ = "_canonicals"
+    __qualname__ = "_canonicals"
+    __wrapped__ = staticmethod(_canonicals_uncached)
+
+    def __call__(self) -> tuple[str, ...]:
+        if _table is not _ORIG_TABLE:
+            return _canonicals_uncached()
+        path = name_match.PROPER_NOUNS
+        if not isinstance(path, Path):
+            return _canonicals_uncached()
+        return _canonicals_cached(*channel.file_cache_key(path))
+
+    def cache_clear(self) -> None:
+        _canonicals_cached.cache_clear()
+
+    def cache_info(self) -> Any:
+        return _canonicals_cached.cache_info()
+
+    def cache_parameters(self) -> dict[str, int | bool | None]:
+        return channel.lru_cache_parameters(_canonicals_cached)
+
+
+_canonicals = _CanonicalsLookup()
 
 
 def condition_of(row: str) -> str:
@@ -390,13 +453,13 @@ def unsplit_track(clip_dir: Path, cues: Sequence[TrackCue], *, one_speaker: bool
 def release_shape(clip_dir: Path, cues: Sequence[TrackCue], *, one_speaker: bool
                   ) -> tuple[list[TrackCue], list[normalize.LoneChar]]:
     """normalize.release_shape after the names that stand in pieces are written once: the review's one call."""
-    return normalize.release_shape(unsplit_track(clip_dir, cues, one_speaker=one_speaker).cues, one_speaker=one_speaker)
+    return normalize.release_shape(unsplit_track(clip_dir, cues, one_speaker=one_speaker).cues, one_speaker=one_speaker, clip_dir=clip_dir)
 
 
 def labelled_shape(clip_dir: Path, cues: Sequence[TrackCue]) -> tuple[list[TrackCue], list[normalize.LoneChar]]:
     """Step 4's cues, which now carry their speakers: names written once across the sentences of one speaker, no overlap,
     no isolated character (normalize.join_lone_chars)."""
-    return normalize.join_lone_chars(normalize._sequence(unsplit_track(clip_dir, cues, one_speaker=False).cues))
+    return normalize.join_lone_chars(normalize._sequence(unsplit_track(clip_dir, cues, one_speaker=False).cues), clip_dir=clip_dir)
 
 
 # ----- step 3 ---------------------------------------------------------------------------------------------------
@@ -681,15 +744,20 @@ def settle_edits(ctx: Ctx, edited: dict[int, TrackCue], track: Sequence[TrackCue
     return out
 
 
-def shape_review_edit(cue: TrackCue, *, preserve_words: bool) -> list[TrackCue]:
+def shape_review_edit(
+    cue: TrackCue,
+    *,
+    preserve_words: bool,
+    protected_spans: normalize.SpanMask | None = None,
+) -> list[TrackCue]:
     """Shape a same-sound review choice without silently normalizing it again."""
     if not preserve_words:
-        return normalize.shape_cues([cue])
+        return normalize.shape_cues([cue], protected_spans=[protected_spans] if protected_spans is not None else None)
     return [cast("TrackCue", dict(cue, **part)) for part in normalize.shape_decided_cues([cue])]
 
 
 def refuse_unshapeable_edits(edited: dict[int, TrackCue], track: Sequence[TrackCue], preserve_words: Set[int],
-                             skipped: list[str]) -> dict[int, TrackCue]:
+                             skipped: list[str], *, rejected: set[int] | None = None) -> dict[int, TrackCue]:
     """A review edit whose text has no layout within the subtitle limits (normalize.unshapeable_why: a title or a run of
     punctuation longer than a line) is not applied, with its reason in `skipped`: the cue keeps its text, a speaker change
     in the same fix stays.  The check is the shaping the writer will do (shape_review_edit)."""
@@ -702,6 +770,8 @@ def refuse_unshapeable_edits(edited: dict[int, TrackCue], track: Sequence[TrackC
         except normalize.UnshapeableText as exc:
             why = normalize.unshapeable_why(str(cue["text"])) or str(exc)
             skipped.append(f"review edit not applied (第 {n} 句，改后的字排不进字幕，{why}): {str(cue['text'])!r:.80}")
+            if rejected is not None:
+                rejected.add(n)
             if cue.get("speaker") == track[n - 1].get("speaker"):
                 out.pop(n)
             else:

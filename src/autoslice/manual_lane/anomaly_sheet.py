@@ -351,6 +351,40 @@ def kind_of(clip_dir: Path, *, linked: bool, song: bool = False) -> str:
     return "song" if song else "watching" if _watched_video(clip_dir) else "collab" if linked else "talk"
 
 
+def _read_persons_piece_spans(clip_dir: Path) -> list[Mapping[str, Any]]:
+    path = clip_dir / "burn/speaker.persons.json"
+    if not path.is_file():
+        return []
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    spans = doc.get("piece_spans") if isinstance(doc, Mapping) else None
+    return [s for s in spans if isinstance(s, Mapping)] if isinstance(spans, list) else []
+
+
+def _kind_label(
+    kind: str,
+    presence: Mapping[str, Any] | None,
+    *,
+    persons_piece_spans: Sequence[Mapping[str, Any]] | None = None,
+) -> str:
+    if kind != "talk":
+        return KINDS.get(kind, kind)
+    regimes: list[str] = []
+    if isinstance(presence, Mapping):
+        segs = presence.get("segments")
+        if isinstance(segs, list) and segs:
+            regimes = [str(s.get("regime") or "") for s in segs if isinstance(s, Mapping) and s.get("regime")]
+        elif presence.get("regime"):
+            regimes = [str(presence["regime"])]
+    if not regimes and persons_piece_spans:
+        regimes = [str(s.get("regime") or "") for s in persons_piece_spans if isinstance(s, Mapping) and s.get("regime")]
+    if "LIVE_CALLIN" in regimes:
+        return "观众连麦" if all(r == "LIVE_CALLIN" for r in regimes) else "单人谈话 / 观众连麦"
+    return KINDS.get(kind, kind)
+
+
 def compute(clip_dir: Path, kind: str, *, host: str | None = None, norms: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """The whole sheet as data: one definition for the review materials, pkg/ANOMALY.md and the admin's command."""
     from .speaker_v8 import HOST
@@ -363,7 +397,8 @@ def compute(clip_dir: Path, kind: str, *, host: str | None = None, norms: Mappin
     attach_norm(marks, norm)
     comp = composition(cues, host)
     presence, presence_problem = read_presence(clip_dir)
-    return {"kind": kind, "cues": cues, "marks": marks, "composition": comp, "norm_clips": norm.get("clips", 0), "norm_enough": enough,
+    kind_label = _kind_label(kind, presence, persons_piece_spans=_read_persons_piece_spans(clip_dir))
+    return {"kind": kind, "kind_label": kind_label, "cues": cues, "marks": marks, "composition": comp, "norm_clips": norm.get("clips", 0), "norm_enough": enough,
             "presence": presence, "presence_problem": presence_problem, "composition_marks": composition_marks(comp, kind),
             "styles": any(c.style for c in cues)}
 
@@ -388,8 +423,9 @@ def render(sheet: Mapping[str, Any]) -> str:
     """The sheet as the reader sees it (Markdown, no heading: the consumers add their own)."""
     cues: Sequence[Cue] = sheet["cues"]
     kind, comp = sheet["kind"], sheet["composition"]
+    kind_label = sheet.get("kind_label") or _kind_label(kind, sheet.get("presence"))
     labelled = any(c.speaker for c in cues)
-    out = [f"片型：{KINDS.get(kind, kind)}；{len(cues)} 句。"
+    out = [f"片型：{kind_label}；{len(cues)} 句。"
            + (f"常态样本：同型 {sheet['norm_clips']} 片。" if sheet["norm_enough"] else
               f"常态样本：同型只有 {sheet['norm_clips']} 片（少于 {MIN_NORM_CLIPS}），下面只和本片自己比，不和同类常态比。")]
     if not sheet["styles"]:
@@ -440,10 +476,11 @@ def review_section(clip_dir: Path, *, linked: bool, host: str | None = None) -> 
         text += "".join("\n" + line for line in answer_context.anomaly_lines(clip_dir, linked=linked))
     except Exception as exc:        # noqa: BLE001 - shown to the reader like the rest of the sheet
         text += f"\n回应位置一项没有算出来：{type(exc).__name__}：{exc}"
-    from . import curse_rule
+    from . import compliance_gate, curse_rule
 
     curse = curse_rule.anomaly_text(clip_dir)
-    body = HEADING + text + ("\n" + curse if curse else "")
+    comp = compliance_gate.anomaly_compliance_section(clip_dir)
+    body = HEADING + text + ("\n" + curse if curse else "") + ("\n" + comp if comp else "")
     pkg = clip_dir / "pkg"
     if pkg.is_dir():
         tmp = pkg / (OUT_NAME + ".tmp")

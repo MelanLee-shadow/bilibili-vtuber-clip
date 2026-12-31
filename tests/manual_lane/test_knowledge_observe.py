@@ -38,7 +38,10 @@ def _clip(tmp_path, monkeypatch, cid, date, answer, lines, *, reviewed=True):
         f"{i}\n00:00:0{i},000 --> 00:00:0{i + 1},000\n[{who}] {text}" for i, (who, text) in enumerate(lines, 1)) + "\n",
         encoding="utf-8")
     if reviewed:
-        ctx.state.record("review", ok=True, reason="", products={}, cpa=[], note="")
+        seal = ctx.clip_dir / "pkg/review_manifest.json"
+        seal.parent.mkdir(parents=True, exist_ok=True)
+        seal.write_text("{}\n", encoding="utf-8")
+        ctx.state.record("review", ok=True, reason="", products={"review_manifest": str(seal)}, cpa=[], note="")
     return ctx, seeds
 
 
@@ -166,7 +169,10 @@ def test_sealed_clips_harvest_mishearings_and_promote_after_two_sessions(tmp_pat
             "final_text": "然后abc账号已封禁",
             "readings": {"bcut": "然后请问熊账号已封禁", "jianying": "然后请问熊账号已封禁"},
         }], ensure_ascii=False), encoding="utf-8")
-        ctx.state.record("review", ok=True, reason="", products={}, cpa=[], note="")
+        seal = ctx.clip_dir / "pkg/review_manifest.json"
+        seal.parent.mkdir(parents=True, exist_ok=True)
+        seal.write_text("{}\n", encoding="utf-8")
+        ctx.state.record("review", ok=True, reason="", products={"review_manifest": str(seal)}, cpa=[], note="")
         ko.after_run(ctx)
         if idx == 1:
             assert ko.observed_mishearing_pairs(task_dir) == []

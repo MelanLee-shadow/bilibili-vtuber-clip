@@ -494,13 +494,6 @@ def _slice_selection_metric() -> str:
     """
     override = os.environ.get("AUTOSLICE_SLICE_METRIC") or os.environ.get("LIDOUSHA_SLICE_METRIC")
     candidates = [override] if override else [str(CHANNEL_PROFILE.asset_file("slice_selection_metric"))]
-    if not override and CHANNEL_PROFILE.profile_id == "lidousha":
-        candidates.extend(
-            [
-                "/opt/bilive/app/lidousha_slice_metric.md",
-                "/app/lidousha_slice_metric.md",
-            ]
-        )
     for path in candidates:
         if not path:
             continue
@@ -537,7 +530,10 @@ def _census_recall_diagnostics(provenance: RecallClueProvenance) -> dict[str, st
 _TIER_ONE_SELF_CONTAINED = "self_contained>=3、" if SELF_CONTAINED_IN_TIER_ONE else ""
 _NEW_CARD = CURRENT_ADMISSION_POLICY.rsplit(".", 1)[-1]
 _OLD_CARDS = "/".join(f"v{n}" for n in range(2, int(_NEW_CARD[1:])))
-_SCORECARD_RUBRIC_BLOCK = f"""选片量化表（talk 必填，song 可省略；新卡使用 {CURRENT_ADMISSION_POLICY}）：
+
+
+def _scorecard_rubric_block() -> str:
+    return f"""选片量化表（talk 必填，song 可省略；新卡使用 {CURRENT_ADMISSION_POLICY}）：
 - tier 是硬层级 1/2/3。当前 Tier 1 先过共同实质内容门：candidate_quality 必须是
   watchability=STRONG、differentiation=DISTINCTIVE、production_disposition=PRODUCTION，
   reason 非空且 evidence_cues 全在候选窗内；同时 audience_salience>=2、{_TIER_ONE_SELF_CONTAINED}comedic_payoff>=3。
@@ -548,7 +544,7 @@ _SCORECARD_RUBRIC_BLOCK = f"""选片量化表（talk 必填，song 可省略；�
   tier_evidence_cues 形成候选窗内可核验的关系链；人名、CP 词或弱关系词不能单独凑出强项，
   关系候选要和同窗的强个人事件、公认结果与其他内容竞争。
 - personal_stance / generic_event 也可以进入 Tier 1：共同实质内容门通过后，
-  lidousha_centrality>=3 或 stance_intensity>=3，且至少一个 tier_evidence_cues 能定位真实观点、
+  host_centrality>=3 或 stance_intensity>=3，且至少一个 tier_evidence_cues 能定位真实观点、
   选择、拒绝或结果。单次鲜明观点/拒绝可以兑现题目，不要求两次事件或人为升级；泛泛事件、
   弱 CP 不能仅凭关键词或高分格式晋级。
 - 纯撒娇、卖萌或可爱回应本身也是重要看点；清楚具体、片内能看懂且满足共同内容门时，
@@ -558,7 +554,7 @@ _SCORECARD_RUBRIC_BLOCK = f"""选片量化表（talk 必填，song 可省略；�
   仅字幕中的“抱抱”“咬一下”等口头说法不能证明发生了实际动作，理由不得补写未证实的表演。
 - tier_basis 只能按事实选择 relationship_chain / explicit_gl_stance / cp_positioning /
   audience_driven_performance / cute_performance / personal_stance / generic_event。
-- dimensions 七项都打 0..4 整数：lidousha_centrality（{CHANNEL_PROFILE.display_name}不可替代性）、stance_intensity、
+- dimensions 七项都打 0..4 整数：host_centrality（{CHANNEL_PROFILE.display_name}不可替代性）、stance_intensity、
   audience_salience（频道受众/人物题材显著度）、relationship_interaction、persona_reversal、
   comedic_payoff、self_contained。不要把 ASR/证据可靠性混进内容质量分。
   comedic_payoff 同时评价喜剧与情绪/观点兑现：2是明确但普通的收口，3是强且构成这个主事件主要看点的
@@ -591,7 +587,7 @@ _SCORECARD_RUBRIC_BLOCK = f"""选片量化表（talk 必填，song 可省略；�
   的具体落点，例如个人立场/选择及其后果、关系互动中的来回变化、起因-阻碍-结果的叙事兑现、游戏/
   内容反应的连续升级，或完整可理解的表演收束，并在 reason/evidence_cues 中说明对应证据。
   只有普通复述、平铺比较、泛泛态度、stock result 加一句反应或重复同质话题而没有上述可核验落点时，
-  应标 ORDINARY/THIN 并放 RESERVE/HOLD；不能靠把 lidousha_centrality 或 self_contained 打高来凑
+  应标 ORDINARY/THIN 并放 RESERVE/HOLD；不能靠把 host_centrality 或 self_contained 打高来凑
   制作名额。可爱内容若有候选窗内完整、独特且可理解的互动/表演链，可以保留生产资格；不要用总分硬
   阈值替代这项判断。
 - 对以回看/评论旧素材的当前反应为主体的候选，区分“被观看的原片事件”和“本次观看后的新内容”：
@@ -674,6 +670,7 @@ def build_semantic_recall_prompt(
 选的时候另外注意(语义判断,不要机械找关键词):
 - 弹幕起头的互动:某条弹幕起了头,主播读出/复述弹幕后接梗、吐槽、破防时,读弹幕/复述问题的那句就是上下文起点,必须包含在片段里。
 - 现场突发/第三方介入(有人闯入或串线、被当场点名或追问、被抓包):候选必须同时包含触发、她的反应、收束(包括事件结束后的议论,或之后又回到她身上的反应);收束依赖前面的铺垫时一并框入,不要只截最响的一句。
+- 严格区分真实语义指代前因（`trigger_relation="semantic_setup"`）与虚假字面/谐音过桥（`trigger_relation="spurious_homophone_or_tangent"`）：后段存在跨句代词或因果前提直接依赖前段时一并框入；前段是已讲完的独立事件仅靠谐音/字面触发新互动时严禁捆进前段或借其凑 60 秒，`context_trigger_cue` 只能填本话题起头句或 `null`。
 - {host}本人现场唱歌:kind 填 "song",范围大致覆盖整首歌即可(后续有专门的歌词边界+本人声纹硬门)。只播放原唱、片尾曲、待机/下播画面的音乐、游戏或视频背景音乐都不是歌切，禁止选为 song。"""
     bursts_schema = (
         ', "bursts": [{"id": "突发区编号", "selected": true或false, "reason": "进了哪条候选;或这段在讲什么、为什么不选"}]'
@@ -718,14 +715,14 @@ event_key（简短中文，如“妈感姐妹分类”）；不同事件的 even
   meaning_or_stance_changed。只要有一项为 true 或不确定,就不要提议。
 - 没有十分把握就返回空数组,让成品保持连续。confidence 是对“这段可安全删除”的信心。
 
-{_SCORECARD_RUBRIC_BLOCK}
+{_scorecard_rubric_block()}
 约束:
 - talk 片段有效内容必须长于 60 秒且不超过 5 分钟;song 不限。
 - 按有趣程度从高到低排序。confidence 是你对"没看这场直播的圈内观众会觉得有趣"的信心(0-1)。
 - hook 用一句中文概括这个片段的看点。
 
 只输出一个 JSON 对象,不要任何其他文字:
-{{"candidates": [{{"start_cue": 整数, "end_cue": 整数, "kind": "talk"或"song", "event_key": "同一事件稳定键", "hook": "一句话看点", "context_trigger_cue": 整数或null, "context_inferable": true或false, "confidence": 0到1小数, "selection_scorecard": {{"tier": 1或2或3, "tier_basis": "上述枚举", "tier_reason": "准入理由", "tier_evidence_cues": [整数], "dimensions": {{"lidousha_centrality": 0到4整数, "stance_intensity": 0到4整数, "audience_salience": 0到4整数, "relationship_interaction": 0到4整数, "persona_reversal": 0到4整数, "comedic_payoff": 0到4整数, "self_contained": 0到4整数}}, "uncertainty_penalty": 0到15, "fatigue_penalty": 0到10, "candidate_quality": {{"watchability": "STRONG"或"ORDINARY"或"THIN", "differentiation": "DISTINCTIVE"或"ORDINARY"或"THIN", "production_disposition": "PRODUCTION"或"RESERVE"或"HOLD", "reason": "片内具体看点和不足", "evidence_cues": [整数]}}}}, "filler_removals": [{{"mode": "remove_cues", "start_cue": 整数, "end_cue": 整数, "reason": "gift_thanks"或"unrelated_sc"或"housekeeping", "topic_relation": "incidental"或"unrelated", "bridge_coherent": true或false, "bridge": "左右可直连的理由", "contains_setup": false, "contains_cause": false, "contains_answer": false, "contains_punchline": false, "contains_referent_intro": false, "contains_correction": false, "contains_resolution": false, "later_dependency": false, "interaction_relevant": false, "meaning_or_stance_changed": false, "confidence": 0到1小数}}]}}]{bursts_schema}{beats_schema}}}
+{{"candidates": [{{"start_cue": 整数, "end_cue": 整数, "kind": "talk"或"song", "event_key": "同一事件稳定键", "hook": "一句话看点", "context_trigger_cue": 整数或null, "context_inferable": true或false, "confidence": 0到1小数, "selection_scorecard": {{"tier": 1或2或3, "tier_basis": "上述枚举", "tier_reason": "准入理由", "tier_evidence_cues": [整数], "dimensions": {{"host_centrality": 0到4整数, "stance_intensity": 0到4整数, "audience_salience": 0到4整数, "relationship_interaction": 0到4整数, "persona_reversal": 0到4整数, "comedic_payoff": 0到4整数, "self_contained": 0到4整数}}, "uncertainty_penalty": 0到15, "fatigue_penalty": 0到10, "candidate_quality": {{"watchability": "STRONG"或"ORDINARY"或"THIN", "differentiation": "DISTINCTIVE"或"ORDINARY"或"THIN", "production_disposition": "PRODUCTION"或"RESERVE"或"HOLD", "reason": "片内具体看点和不足", "evidence_cues": [整数]}}}}, "filler_removals": [{{"mode": "remove_cues", "start_cue": 整数, "end_cue": 整数, "reason": "gift_thanks"或"unrelated_sc"或"housekeeping", "topic_relation": "incidental"或"unrelated", "bridge_coherent": true或false, "bridge": "左右可直连的理由", "contains_setup": false, "contains_cause": false, "contains_answer": false, "contains_punchline": false, "contains_referent_intro": false, "contains_correction": false, "contains_resolution": false, "later_dependency": false, "interaction_relevant": false, "meaning_or_stance_changed": false, "confidence": 0到1小数}}]}}]{bursts_schema}{beats_schema}}}
 
 字幕时间轴:
 {transcript}
@@ -832,25 +829,16 @@ def select_semantic_session_candidates(
         start_cue = _cue_position(item.get("start_cue"), len(ordered))
         end_cue = _cue_position(item.get("end_cue"), len(ordered))
         if start_cue is None or end_cue is None or start_cue > end_cue:
-            skipped.append(
-                {
-                    "item": item_index,
-                    "reason": "cue_range_invalid",
-                    "raw_start_cue": repr(item.get("start_cue")),
-                    "raw_end_cue": repr(item.get("end_cue")),
-                }
-            )
+            skipped.append({"item": item_index, "reason": "cue_range_invalid", "raw_start_cue": repr(item.get("start_cue")), "raw_end_cue": repr(item.get("end_cue"))})
             continue
         kind = str(item.get("kind") or "talk")
         if kind not in ("talk", "song"):
             kind = "talk"
         trigger_cue = _cue_position(item.get("context_trigger_cue"), len(ordered))
-        if trigger_cue is not None and trigger_cue < start_cue:
-            # Context trigger before the window: pull the start back to it, but
-            # never further than the backtrack cap — a "trigger" 10 minutes
-            # earlier is a hallucination, not a setup line.
-            backtrack_limit_ms = ordered[start_cue - 1].source_start_ms - MAX_CONTEXT_BACKTRACK_MS
-            if ordered[trigger_cue - 1].source_start_ms >= backtrack_limit_ms:
+        trig_rel = str(item.get("trigger_relation") or "").strip().lower()
+        if trigger_cue is not None and trigger_cue < start_cue and trig_rel not in {"spurious_homophone_or_tangent", "spurious_trigger"}:
+            # Pull start back to semantic setup trigger within MAX_CONTEXT_BACKTRACK_MS.
+            if ordered[trigger_cue - 1].source_start_ms >= ordered[start_cue - 1].source_start_ms - MAX_CONTEXT_BACKTRACK_MS:
                 start_cue = trigger_cue
         confidence = item.get("confidence")
         confidence_value = (

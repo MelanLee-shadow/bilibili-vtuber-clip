@@ -34,16 +34,25 @@ import os
 import re
 import shutil
 import stat
+import sys
 from collections import defaultdict
-from dataclasses import dataclass
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass, field as dataclass_field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable, Mapping, Sequence
 
 from src.autoslice import runtime_code_lease as code_lease
 from src.autoslice.base_default import PRODUCTION_BASE
+from src.autoslice.runtime_gc_core import _normalize_key_fast
+from src.autoslice.runtime_gc_fs import (
+    has_fuse_or_remote_mount,
+    load_mount_fstypes,
+    scan_subtree_single_dev,
+)
 
 PRODUCTION_ROOT = Path(PRODUCTION_BASE)  # the production host's own layout (one definition)
+_DEFAULT_PROC: Path = Path('/proc')
 NAME_RE = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 GC_NAME_RE = re.compile(r'[0-9a-f]{40}')
 PRODUCTION_GC_ROOT = Path('/opt/bilive/runtime-gc')
@@ -72,7 +81,7 @@ class TextSource:
 @dataclass(frozen=True)
 class Layout:
     root: Path = PRODUCTION_ROOT
-    proc: Path = Path('/proc')
+    proc: Path = dataclass_field(default_factory=lambda: _DEFAULT_PROC)
     text_sources: tuple[TextSource, ...] | None = None  # None = production set derived from root
     etc: Path = Path('/etc')
     sbin: Path = Path('/usr/local/sbin')
@@ -120,7 +129,8 @@ class Plan:
 # ---------------------------------------------------------------- pure plan
 
 def plan_retention(versions: Sequence[Version], current: str, records: Sequence[Record],
-                   references: Mapping[str, Sequence[str]], explicit_keep: Iterable[str] = ()) -> Plan:
+                   references: Mapping[str, Sequence[str]], explicit_keep: Iterable[str] = (),
+                   *, allowed_names: AbstractSet[str] | None = None) -> Plan:
     """Compute the retention set (with a reason per entry) and the candidates."""
     keep: dict[str, list[str]] = {v.name: [] for v in versions}
     by_commit: dict[str, list[str]] = defaultdict(list)
@@ -168,6 +178,10 @@ def plan_retention(versions: Sequence[Version], current: str, records: Sequence[
         hold(sha, f'explicit-keep:{sha[:12]}')
         if sha in keep:
             keep[sha].append(f'explicit-keep:{sha[:12]}')
+    if allowed_names is not None:
+        for v in versions:
+            if v.name not in allowed_names:
+                keep[v.name].append('vetoed-by-plan')
     return _finish(keep, versions, references)
 
 
@@ -181,7 +195,8 @@ def _finish(keep: dict[str, list[str]], versions: Sequence[Version], references:
 
 
 def plan_gc_retention(versions: Sequence[Version], current: str, pins: Sequence[str],
-                      references: Mapping[str, Sequence[str]], explicit_keep: Iterable[str] = ()) -> Plan:
+                      references: Mapping[str, Sequence[str]], explicit_keep: Iterable[str] = (),
+                      *, allowed_names: AbstractSet[str] | None = None) -> Plan:
     """Retention for the GC tree.  ``Version.mtime`` is the install time; incomplete versions carry none."""
     keep: dict[str, list[str]] = {v.name: ([] if v.commit else ['incomplete-directory']) for v in versions}
     keep[current].append('current')
@@ -201,6 +216,10 @@ def plan_gc_retention(versions: Sequence[Version], current: str, pins: Sequence[
     for sha in explicit_keep:
         if sha in keep:
             keep[sha].append(f'explicit-keep:{sha[:12]}')
+    if allowed_names is not None:
+        for v in versions:
+            if v.name not in allowed_names:
+                keep[v.name].append('vetoed-by-plan')
     return _finish(keep, versions, references)
 
 
@@ -504,15 +523,17 @@ def gather_gc_facts(layout: Layout, *, names: Sequence[str] | None = None, inclu
     return GcFacts(versions, current, pins, references, ignored, report)
 
 
-def tree_bytes(path: Path) -> int:
-    seen, total = set(), 0
-    for directory, dirs, files in os.walk(path):
-        for entry in [directory, *(os.path.join(directory, f) for f in files)]:
-            info = os.lstat(entry)
-            if (info.st_dev, info.st_ino) not in seen:
-                seen.add((info.st_dev, info.st_ino))
-                total += info.st_blocks * 512
-    return total
+def tree_sizes(path: Path, *, mounts: Sequence[tuple[str, str]] = ()) -> tuple[int, int]:
+    """Return ``(allocated_bytes, logical_bytes)`` within one ``st_dev``, without following symlinks or FUSE."""
+    stats, _entries = scan_subtree_single_dev(
+        path, mounts=mounts, collect_entries=False, track_single_link_inodes=False
+    )
+    return stats.allocated_bytes, stats.logical_bytes
+
+
+def tree_bytes(path: Path, *, mounts: Sequence[tuple[str, str]] = ()) -> int:
+    allocated, _logical = tree_sizes(path, mounts=mounts)
+    return allocated
 
 
 def _normalize_keep(explicit_keep: Iterable[str]) -> list[str]:
@@ -525,8 +546,23 @@ def _normalize_keep(explicit_keep: Iterable[str]) -> list[str]:
 
 # ------------------------------------------------------------------- execute
 
-def _report(root: Path, facts, plan: Plan, extra: dict) -> dict:
-    sizes = {v.name: tree_bytes(v.path) for v in facts.versions}
+def _report(
+    root: Path,
+    facts,
+    plan: Plan,
+    extra: dict,
+    *,
+    precomputed_sizes: Mapping[str, int] | None = None,
+    mounts: Sequence[tuple[str, str]] = (),
+) -> dict:
+    sizes: dict[str, int] = {}
+    for v in facts.versions:
+        if precomputed_sizes is not None:
+            key = _normalize_key_fast(str(v.path))
+            if key in precomputed_sizes:
+                sizes[v.name] = precomputed_sizes[key]
+                continue
+        sizes[v.name] = tree_bytes(v.path, mounts=mounts)
     paths = {v.name: str(v.path) for v in facts.versions}
     return {
         'root': str(root), 'current': facts.current,
@@ -536,18 +572,48 @@ def _report(root: Path, facts, plan: Plan, extra: dict) -> dict:
         'ignored_entries': facts.ignored, 'reference_sources': facts.sources, **extra}
 
 
-def build_report(layout: Layout, explicit_keep: Iterable[str] = ()) -> tuple[Plan, Facts, dict]:
+def build_report(
+    layout: Layout,
+    explicit_keep: Iterable[str] = (),
+    *,
+    allowed_names: AbstractSet[str] | None = None,
+    precomputed_sizes: Mapping[str, int] | None = None,
+    mounts: Sequence[tuple[str, str]] = (),
+) -> tuple[Plan, Facts, dict]:
     keep_shas = _normalize_keep(explicit_keep)
     facts = gather_facts(layout)
-    plan = plan_retention(facts.versions, facts.current, facts.records, facts.references, keep_shas)
+    plan = plan_retention(facts.versions, facts.current, facts.records, facts.references, keep_shas,
+                          allowed_names=allowed_names)
     known = {v.name for v in facts.versions} | {v.commit for v in facts.versions}
-    return plan, facts, _report(layout.root, facts, plan, {'keep_unmatched': [s for s in keep_shas if s not in known]})
+    return plan, facts, _report(
+        layout.root,
+        facts,
+        plan,
+        {'keep_unmatched': [s for s in keep_shas if s not in known]},
+        precomputed_sizes=precomputed_sizes,
+        mounts=mounts,
+    )
 
 
-def build_gc_report(layout: Layout, explicit_keep: Iterable[str] = ()) -> tuple[Plan, GcFacts, dict]:
+def build_gc_report(
+    layout: Layout,
+    explicit_keep: Iterable[str] = (),
+    *,
+    allowed_names: AbstractSet[str] | None = None,
+    precomputed_sizes: Mapping[str, int] | None = None,
+    mounts: Sequence[tuple[str, str]] = (),
+) -> tuple[Plan, GcFacts, dict]:
     facts = gather_gc_facts(layout)
-    plan = plan_gc_retention(facts.versions, facts.current, facts.pins, facts.references, explicit_keep)
-    return plan, facts, _report(layout.gc_root, facts, plan, {'wrapper_pins': facts.pins})
+    plan = plan_gc_retention(facts.versions, facts.current, facts.pins, facts.references, explicit_keep,
+                             allowed_names=allowed_names)
+    return plan, facts, _report(
+        layout.gc_root,
+        facts,
+        plan,
+        {'wrapper_pins': facts.pins},
+        precomputed_sizes=precomputed_sizes,
+        mounts=mounts,
+    )
 
 
 def _gc_lease(path: Path) -> int:
@@ -561,7 +627,8 @@ def _gc_lease(path: Path) -> int:
 
 
 def _delete_candidates(candidates: Sequence[str], paths: Mapping[str, Path], lease: Callable[[Path], int],
-                       recheck: Callable[[str], Plan], sample: Callable[[int], None]) -> dict:
+                       recheck: Callable[[str], Plan], sample: Callable[[int], None],
+                       *, mounts: Sequence[tuple[str, str]] = ()) -> dict:
     """Delete one by one under the exclusive lease, looking again (with the lease held) before touching a byte."""
     removed, skipped, status, error = [], [], 'APPLIED', None
     for name in candidates:
@@ -581,6 +648,15 @@ def _delete_candidates(candidates: Sequence[str], paths: Mapping[str, Path], lea
             if name not in again.candidates:
                 skipped.append({'name': name, 'reason': 'REFERENCED_UNDER_LEASE', 'detail': again.keep.get(name, [])})
                 continue
+            if has_fuse_or_remote_mount(paths[name], mounts):
+                skipped.append({'name': name, 'reason': 'FUSE_OR_CROSS_DEV_MOUNT'})
+                continue
+            st_sub, _entries = scan_subtree_single_dev(
+                paths[name], mounts=mounts, collect_entries=False, track_single_link_inodes=False
+            )
+            if st_sub.has_fuse_mount or st_sub.has_cross_dev:
+                skipped.append({'name': name, 'reason': 'FUSE_OR_CROSS_DEV_MOUNT'})
+                continue
             shutil.rmtree(paths[name])
             removed.append(name)
         except RetirementRefused as exc:
@@ -596,17 +672,47 @@ def _delete_candidates(candidates: Sequence[str], paths: Mapping[str, Path], lea
 
 
 def retire(layout: Layout, explicit_keep: Iterable[str] = (), *, apply: bool = False,
-           disk_usage: Callable[[Path], object] = shutil.disk_usage) -> dict:
+           disk_usage: Callable[[Path], object] = shutil.disk_usage,
+           allowed_app_names: AbstractSet[str] | None = None,
+           allowed_gc_names: AbstractSet[str] | None = None,
+           precomputed_sizes: Mapping[str, int] | None = None) -> dict:
     """Return the report; with ``apply`` also delete candidates one by one under their exclusive lease.
 
     The GC tree (``layout.gc_root``, when it exists) is planned before anything is deleted anywhere, so one
     unreadable reference source refuses both roots; its report is under ``runtime_gc``."""
     keep_shas = _normalize_keep(explicit_keep)
-    plan, facts, report = build_report(layout, keep_shas)
+    if layout.proc == Path('/proc') and layout.etc == Path('/etc'):
+        if sys.platform != 'linux':
+            raise _refuse(
+                'UNSUPPORTED_PLATFORM',
+                f'retire_versions applies only to Linux systemd multi-version deployments (current platform: {sys.platform}); '
+                'single-machine git checkouts do not require version retirement',
+            )
+        if not (layout.root / 'versions').is_dir() or not (layout.etc / 'systemd' / 'system').is_dir():
+            raise _refuse(
+                'NOT_MULTI_VERSION_SYSTEMD',
+                'multi-version deployment root or /etc/systemd/system not present; '
+                'single-machine checkouts run directly from the repo without version retirement',
+            )
+    proc_mounts = load_mount_fstypes(layout.proc)
+    eff_precomputed = None if apply else precomputed_sizes
+    plan, facts, report = build_report(
+        layout,
+        keep_shas,
+        allowed_names=allowed_app_names,
+        precomputed_sizes=eff_precomputed,
+        mounts=proc_mounts,
+    )
     gc = None
     if layout.gc_root is not None:
         if os.path.lexists(layout.gc_root):
-            gc = build_gc_report(layout, keep_shas)
+            gc = build_gc_report(
+                layout,
+                keep_shas,
+                allowed_names=allowed_gc_names,
+                precomputed_sizes=eff_precomputed,
+                mounts=proc_mounts,
+            )
             report['runtime_gc'] = gc[2]
         else:
             report['runtime_gc'] = {'root': str(layout.gc_root), 'status': 'ABSENT'}
@@ -632,10 +738,12 @@ def retire(layout: Layout, explicit_keep: Iterable[str] = (), *, apply: bool = F
 
         def again(name: str) -> Plan:  # lease held: look again before touching a byte
             fresh = gather_facts(layout, names=[name], include_flock=False)
-            return plan_retention(fresh.versions, fresh.current, fresh.records, fresh.references, keep_shas)
+            return plan_retention(fresh.versions, fresh.current, fresh.records, fresh.references, keep_shas,
+                                  allowed_names=allowed_app_names)
 
         done = _delete_candidates(plan.candidates, paths,
-                                  lambda p: code_lease.acquire_version_lease(p / 'repo', exclusive=True), again, sample(0))
+                                  lambda p: code_lease.acquire_version_lease(p / 'repo', exclusive=True), again, sample(0),
+                                  mounts=proc_mounts)
         if gc is not None and done['status'] != 'APPLIED':
             report['runtime_gc'].update(status='NOT_ATTEMPTED', removed=[], skipped=[])
         if gc is not None and done['status'] == 'APPLIED':
@@ -643,9 +751,11 @@ def retire(layout: Layout, explicit_keep: Iterable[str] = (), *, apply: bool = F
 
             def gc_again(name: str) -> Plan:
                 fresh = gather_gc_facts(layout, names=[name], include_flock=False)
-                return plan_gc_retention(fresh.versions, fresh.current, fresh.pins, fresh.references, keep_shas)
+                return plan_gc_retention(fresh.versions, fresh.current, fresh.pins, fresh.references, keep_shas,
+                                         allowed_names=allowed_gc_names)
 
-            gc_done = _delete_candidates(gc[0].candidates, gc_paths, _gc_lease, gc_again, sample(len(done['removed'])))
+            gc_done = _delete_candidates(gc[0].candidates, gc_paths, _gc_lease, gc_again, sample(len(done['removed'])),
+                                         mounts=proc_mounts)
             report['runtime_gc'].update(gc_done)
             done = {**done, 'status': gc_done['status'], **({'error': gc_done['error']} if 'error' in gc_done else {})}
         df.append({'after_removed': total[0], 'free_bytes': disk_usage(layout.root).free})

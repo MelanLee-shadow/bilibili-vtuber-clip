@@ -37,20 +37,40 @@ import sys
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.autoslice.channel_profile import load_channel_profile
+from src.autoslice import provider_failure_class as pfc
+from src.autoslice.channel_profile import ChannelProfile, load_channel_profile
 
 
-CHANNEL_PROFILE = load_channel_profile(ROOT)
+if TYPE_CHECKING:
+    CHANNEL_PROFILE: ChannelProfile
+    DEFAULT_GLOSSARY_PATHS: tuple[Path, ...]
+
+
+def _current_profile() -> ChannelProfile:
+    prof = _DYN_SLOTS["CHANNEL_PROFILE"].get()
+    assert isinstance(prof, ChannelProfile)
+    return prof
+
+
 # The repo-vendored glossary is the primary authority; the flat legacy copy is a
 # fallback for older checkouts.
-DEFAULT_GLOSSARY_PATHS: tuple[Path, ...] = (
-    CHANNEL_PROFILE.asset_file("glossary"),
-    ROOT / "lidousha" / "lidousha_glossary.txt",
+_DYN_SLOTS: dict[str, pfc.DynamicAttrSlot] = {}
+_DYN_SLOTS.update(
+    pfc.install_dynamic_attrs(
+        {
+            "CHANNEL_PROFILE": lambda: load_channel_profile(ROOT),
+            "DEFAULT_GLOSSARY_PATHS": lambda: (
+                _current_profile().asset_file("glossary"),
+                ROOT / "lidousha" / "lidousha_glossary.txt",
+            ),
+        }
+    )
 )
 # Never return an empty canon list — kmx is the one name that must always be
 # enforced even if parsing yields nothing.
@@ -255,7 +275,7 @@ def _resolve_glossary_path(path: str | Path | None) -> Path | None:
     if path is not None:
         candidate = Path(path).expanduser()
         return candidate if candidate.is_file() else None
-    for candidate in DEFAULT_GLOSSARY_PATHS:
+    for candidate in tuple(_DYN_SLOTS["DEFAULT_GLOSSARY_PATHS"].get()):  # type: ignore[arg-type]
         if candidate.is_file():
             return candidate
     return None

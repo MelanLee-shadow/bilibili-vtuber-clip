@@ -17,8 +17,10 @@ Offline/unconfigured callers or ungrounded names fall back to the channel's gene
 from __future__ import annotations
 
 import colorsys
+from functools import wraps
 import hashlib
 import importlib
+import inspect
 import io
 import json
 import logging
@@ -30,21 +32,75 @@ import urllib.request
 from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, TypedDict, cast
+from typing import TYPE_CHECKING, Any, TypedDict, TypeVar, cast
 
 from src.autoslice.profile.channel_profile import load_channel_profile
 
 from . import person_colours, text_overlap
 from .adapters import AdapterNotConfigured, _Forbidden
+from .colour_metrics import (
+    OUTLINE_MIN_CONTRAST as MIN_CONTRAST,
+    contrast_with_white,
+    hex_to_rgb as _hex_to_rgb,
+    lab_distance,
+    rgb_to_hex as _rgb_to_hex,
+    rgb_to_lab,
+)
 from .layout import REPO_ROOT, layout
 from .person_colours import PersonColourEntry
-from .preflight import OUTLINE_MIN_CONTRAST
+from .subtitle_visual_ass import (
+    _bgr_to_rgb,
+    _rgb_to_bgr,
+    is_neutral_pill_outline,
+    pill_palette_from_outline,
+)
+
+if TYPE_CHECKING:
+    _F = TypeVar("_F", bound=Callable[..., Any])
+
+    def ensure(cond: Callable[..., object], description: str = "") -> Callable[[_F], _F]: ...
+
+else:
+    _F = TypeVar("_F", bound=Callable[..., Any])
+
+    def _fallback_ensure(cond: Callable[..., object], _description: str = "") -> Callable[[_F], _F]:
+        sig = inspect.signature(cond)
+        params = tuple(sig.parameters)
+
+        def deco(fn: _F) -> _F:
+            fn_sig = inspect.signature(fn)
+
+            @wraps(fn)
+            def wrapped(*args: object, **kwargs: object) -> object:
+                bound = fn_sig.bind(*args, **kwargs)
+                bound.apply_defaults()
+                res = fn(*args, **kwargs)
+                env = {**bound.arguments, "result": res}
+                check_args = {k: env[k] for k in params if k in env}
+                if not cond(**check_args):
+                    raise AssertionError(f"Postcondition failed on {fn.__name__}")
+                return res
+
+            return cast(_F, wrapped)
+
+        return deco
+
+    try:
+        from icontract import ensure
+    except ImportError:
+        ensure = _fallback_ensure
 
 _LOG = logging.getLogger(__name__)
 
-MIN_CONTRAST = float(OUTLINE_MIN_CONTRAST)
 TARGET_DARKEN_CONTRAST = 3.2
 MIN_LAB_DISTANCE = 25.0
+MIN_PILL_LAB_DISTANCE = 18.0
+MIN_OUTLINE_VALUE = 0.28
+MIN_OUTLINE_L_STAR = 22.0
+MIN_OUTLINE_CHROMA = 0.08
+MIN_OUTLINE_C_STAR = 10.0
+MIN_PASTEL_SAT = 0.15
+MIN_PASTEL_CHROMA = 0.12
 TIMEOUT_S = 15.0
 USER_AGENT = "vtuber-slice-manual-lane/1.0 (guest colour lookup)"
 PSPLIVE_HOME = "https://psplive.com/"
@@ -105,76 +161,110 @@ _VRP_CACHE: tuple[float, list[PortraitMember]] | None = None
 _ROSTER_TTL_S = 1800.0
 
 
-def _hex_to_rgb(hex_colour: str) -> tuple[int, int, int]:
-    c = hex_colour.lstrip("#")
-    return int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
-
-
-def _rgb_to_hex(r: int, g: int, b: int) -> str:
-    return f"#{max(0, min(255, r)):02X}{max(0, min(255, g)):02X}{max(0, min(255, b)):02X}"
-
-
-def _srgb_linear(v: int) -> float:
-    c = v / 255.0
-    return c / 12.92 if c <= 0.04045 else float(((c + 0.055) / 1.055) ** 2.4)
-
-
-def contrast_with_white(hex_colour: str) -> float:
-    """WCAG 2.x luminance contrast ratio of `#RRGGBB` outline against white text."""
-    r, g, b = _hex_to_rgb(hex_colour)
-    lum = 0.2126 * _srgb_linear(r) + 0.7152 * _srgb_linear(g) + 0.0722 * _srgb_linear(b)
-    return 1.05 / (lum + 0.05)
-
-
 def _lab(hex_colour: str) -> tuple[float, float, float]:
-    r, g, b = (_srgb_linear(v) for v in _hex_to_rgb(hex_colour))
-    xyz = ((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, 0.2126 * r + 0.7152 * g + 0.0722 * b, (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883)
-    fx, fy, fz = (t ** (1.0 / 3.0) if t > 0.008856 else 7.787 * t + 16.0 / 116.0 for t in xyz)
-    return 116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)
+    return rgb_to_lab(_hex_to_rgb(hex_colour))
 
 
-def lab_distance(hex_a: str, hex_b: str) -> float:
-    """CIE76 L*a*b* Euclidean distance between two `#RRGGBB` colours."""
-    la, lb = _lab(hex_a), _lab(hex_b)
-    return math.sqrt((la[0] - lb[0]) ** 2 + (la[1] - lb[1]) ** 2 + (la[2] - lb[2]) ** 2)
+def _in_outline_domain(hex_colour: str) -> bool:
+    """True iff hex_colour lies in the valid outline domain D_outline."""
+    r, g, b = _hex_to_rgb(hex_colour)
+    rf, gf, bf = r / 255.0, g / 255.0, b / 255.0
+    v = max(rf, gf, bf)
+    chroma = v - min(rf, gf, bf)
+    l_star, a_star, b_star = _lab(hex_colour)
+    c_star = math.hypot(a_star, b_star)
+    return (
+        contrast_with_white(hex_colour) >= MIN_CONTRAST
+        and v >= MIN_OUTLINE_VALUE
+        and l_star >= MIN_OUTLINE_L_STAR
+        and chroma >= MIN_OUTLINE_CHROMA
+        and c_star >= MIN_OUTLINE_C_STAR
+    )
 
 
-def _ensure_legible(hex_colour: str, *, allow_darken: bool) -> tuple[str, bool] | None:
-    """Verify white-text legibility; optionally darken pastel chromatic hues along the same hue."""
+def _ensure_legible_impl(hex_colour: str, *, allow_darken: bool) -> tuple[str, bool] | None:
     if not re.fullmatch(r"#[0-9A-Fa-f]{6}", hex_colour):
         return None
     norm = hex_colour.upper()
     r, g, b = _hex_to_rgb(norm)
-    h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
-    if v < 0.08:
-        return None
+    rf, gf, bf = r / 255.0, g / 255.0, b / 255.0
+    h, s, v = colorsys.rgb_to_hsv(rf, gf, bf)
+    chroma = max(rf, gf, bf) - min(rf, gf, bf)
     if contrast_with_white(norm) >= MIN_CONTRAST:
-        return norm, False
-    # Light near-achromatic colours (white/silver/cream below MIN_CONTRAST) cannot outline white text meaningfully.
-    if not allow_darken or s < 0.15:
+        return (norm, False) if _in_outline_domain(norm) else None
+    # Light near-achromatic colours (white/silver/cream below MIN_CONTRAST) have unidentifiable hue.
+    if not allow_darken or s < MIN_PASTEL_SAT or chroma < MIN_PASTEL_CHROMA:
         return None
-    sat, val, best = min(1.0, max(s, 0.45)), v, norm
-    for _ in range(45):
-        val *= 0.93
-        rr, gg, bb = (round(c * 255) for c in colorsys.hsv_to_rgb(h, sat, val))
-        best = _rgb_to_hex(rr, gg, bb)
-        if contrast_with_white(best) >= TARGET_DARKEN_CONTRAST:
-            return best, True
-    return (best, True) if contrast_with_white(best) >= MIN_CONTRAST else None
+    sat = min(1.0, max(s, 0.45))
+    lo, hi = 0.0, v
+    for _ in range(20):
+        mid = (lo + hi) * 0.5
+        rr, gg, bb = (round(c * 255) for c in colorsys.hsv_to_rgb(h, sat, mid))
+        cand = _rgb_to_hex(rr, gg, bb)
+        if contrast_with_white(cand) >= TARGET_DARKEN_CONTRAST:
+            lo = mid
+        else:
+            hi = mid
+    rr, gg, bb = (round(c * 255) for c in colorsys.hsv_to_rgb(h, sat, lo))
+    best = _rgb_to_hex(rr, gg, bb)
+    return (best, True) if _in_outline_domain(best) else None
+
+
+@ensure(
+    lambda allow_darken, result: result is None
+    or (
+        _in_outline_domain(result[0])
+        and (
+            not result[1]
+            or _ensure_legible_impl(result[0], allow_darken=allow_darken) == (result[0], False)
+        )
+    ),
+    "Output outline must lie in D_outline and satisfy exact projection idempotence.",
+)
+def _ensure_legible(hex_colour: str, *, allow_darken: bool) -> tuple[str, bool] | None:
+    """Verify white-text legibility; optionally darken pastel chromatic hues along the same hue."""
+    return _ensure_legible_impl(hex_colour, allow_darken=allow_darken)
+
+
+def _pill_fill_hex(hex_colour: str) -> str:
+    pal = pill_palette_from_outline(_rgb_to_bgr(_hex_to_rgb(hex_colour)))
+    pr, pg, pb = _bgr_to_rgb(pal.fill_bgr)
+    return _rgb_to_hex(pr, pg, pb)
 
 
 def _distinct(hex_colour: str, avoid: Sequence[str]) -> bool:
-    return all(lab_distance(hex_colour, other) >= MIN_LAB_DISTANCE for other in avoid)
+    c_neutral = is_neutral_pill_outline(_hex_to_rgb(hex_colour))
+    c_pill = "" if c_neutral else _pill_fill_hex(hex_colour)
+    for other in avoid:
+        if lab_distance(hex_colour, other) < MIN_LAB_DISTANCE:
+            return False
+        if (
+            not c_neutral
+            and not is_neutral_pill_outline(_hex_to_rgb(other))
+            and lab_distance(c_pill, _pill_fill_hex(other)) < MIN_PILL_LAB_DISTANCE
+        ):
+            return False
+    return True
 
 
-def _pick_distinct(candidates: Sequence[str], *, allow_darken: bool, avoid_hard: Sequence[str], avoid_soft: Sequence[str]) -> tuple[str, bool] | None:
-    """Return the first legible candidate satisfying avoid_soft, else falling back to avoid_hard."""
+def _pick_distinct_with_raw(
+    candidates: Sequence[str], *, allow_darken: bool, avoid_hard: Sequence[str], avoid_soft: Sequence[str]
+) -> tuple[str, str, bool] | None:
+    """Return `(raw_hex, chosen_hex, darkened)` for the first legible candidate satisfying avoid_soft, else avoid_hard."""
     for avoid in (avoid_soft, avoid_hard):
         for raw in candidates:
             adjusted = _ensure_legible(raw, allow_darken=allow_darken)
             if adjusted is not None and _distinct(adjusted[0], avoid):
-                return adjusted
+                return raw.upper(), adjusted[0], adjusted[1]
     return None
+
+
+def _pick_distinct(
+    candidates: Sequence[str], *, allow_darken: bool, avoid_hard: Sequence[str], avoid_soft: Sequence[str]
+) -> tuple[str, bool] | None:
+    """Return the first legible candidate satisfying avoid_soft, else falling back to avoid_hard."""
+    picked = _pick_distinct_with_raw(candidates, allow_darken=allow_darken, avoid_hard=avoid_hard, avoid_soft=avoid_soft)
+    return None if picked is None else (picked[1], picked[2])
 
 
 def make_person_id(name: str, existing_ids: Collection[str]) -> str:
@@ -563,16 +653,34 @@ def _open_rgba_pixels(data: bytes, face: Sequence[int] | None) -> tuple[int, int
         return nw, nh, pixels, scaled_face
 
 
-def _is_usable_pixel(r: int, g: int, b: int, a: int, *, min_sat: float = 0.22) -> tuple[bool, float, float]:
+def _is_usable_pixel(
+    r: int, g: int, b: int, a: int, *, min_sat: float = 0.24, min_chroma: float = 0.14
+) -> tuple[bool, float, float]:
     if a < 200:
         return False, 0.0, 0.0
-    hh, ss, vv = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+    rf, gf, bf = r / 255.0, g / 255.0, b / 255.0
+    hh, ss, vv = colorsys.rgb_to_hsv(rf, gf, bf)
     h_deg = hh * 360.0
-    if ss < min_sat or vv < 0.16 or vv > 0.96:
+    chroma = max(rf, gf, bf) - min(rf, gf, bf)
+    if ss < min_sat or chroma < min_chroma or vv < MIN_OUTLINE_VALUE or vv > 0.96:
         return False, h_deg, ss
     if 8.0 <= h_deg <= 38.0 and ss < 0.46 and vv > 0.66:  # skip pale anime skin tones
         return False, h_deg, ss
+    if _lab(_rgb_to_hex(r, g, b))[0] < MIN_OUTLINE_L_STAR:
+        return False, h_deg, ss
     return True, h_deg, ss
+
+
+def _head_roi(w: int, h: int, face: tuple[int, int, int, int] | None) -> tuple[int, int, int, int]:
+    """Return the calibrated face box or an aspect-ratio-gated head ROI (never extending into outfits)."""
+    if face is not None:
+        return face
+    ratio = h / max(1, w)
+    if ratio >= 1.45:
+        return (math.floor(0.18 * w), math.floor(0.04 * h), math.ceil(0.82 * w), math.ceil(0.34 * h))
+    if ratio >= 1.15:
+        return (math.floor(0.15 * w), math.floor(0.06 * h), math.ceil(0.85 * w), math.ceil(0.46 * h))
+    return (math.floor(0.12 * w), math.floor(0.12 * h), math.ceil(0.88 * w), math.ceil(0.72 * h))
 
 
 def _median_rgb_hex(samples: Sequence[tuple[int, int, int, float]], *, keep_frac: float = 0.5) -> str | None:
@@ -601,10 +709,10 @@ def _sample_band_from_portrait(w: int, h: int, pixels: Sequence[tuple[int, int, 
 
 def _sample_dominant_accents(h: int, pixels: Sequence[tuple[int, int, int, int, int, int]]) -> list[tuple[str, int, int]]:
     """Rank 15-deg hue bins weighting squared saturation and upper-figure bias so hair/eyes beat dark outfits."""
-    for min_sat in (0.28, 0.22):
+    for min_sat, min_chroma in ((0.28, 0.16), (0.24, 0.14)):
         bins: list[list[tuple[int, int, int, float, float]]] = [[] for _ in range(24)]
         for _x, y, r, g, b, a in pixels:
-            ok, h_deg, ss = _is_usable_pixel(r, g, b, a, min_sat=min_sat)
+            ok, h_deg, ss = _is_usable_pixel(r, g, b, a, min_sat=min_sat, min_chroma=min_chroma)
             if ok:
                 bins[int(h_deg // 15.0) % 24].append((r, g, b, ss, (ss ** 2) * (2.0 if y < h * 0.45 else 1.0)))
         ranked = sorted(enumerate(bins), key=lambda kv: sum(item[4] for item in kv[1]), reverse=True)
@@ -623,17 +731,17 @@ def _extract_from_portrait(portrait: PortraitCandidate, wiki: WikiFacts | None, 
     except Exception as exc:  # noqa: BLE001
         _LOG.info("读取立绘像素失败 (%s): %s", portrait["source_url"], exc)
         return None
-    head_box = face if face is not None else (0, int(h * 0.08), w, int(h * 0.58))
+    head_box = _head_roi(w, h, face)
 
     for band in (wiki["eye_bands"] if wiki else []):
-        for reg_name, reg in (("面部框" if face is not None else "面部/头部框", head_box), ("全图", None)):
-            if (sampled := _sample_band_from_portrait(w, h, pixels, band, region=reg)) is None:
-                continue
-            raw_hex, count = sampled
-            if (picked := _pick_distinct([raw_hex], allow_darken=True, avoid_hard=avoid_hard, avoid_soft=avoid_soft)) is not None:
-                chosen, darkened = picked
-                note = f"官方立绘{reg_name} {band} 瞳色区间像素中位数 {raw_hex}（{count} 像素" + (f"，加深至 {chosen}" if darkened else "") + f"，白字对比 {contrast_with_white(chosen):.2f}）"
-                return chosen, "形象色·瞳色（自动取自官方立绘）", note
+        reg_name = "面部框" if face is not None else "面部/头部框"
+        if (sampled := _sample_band_from_portrait(w, h, pixels, band, region=head_box)) is None:
+            continue
+        raw_hex, count = sampled
+        if (picked := _pick_distinct([raw_hex], allow_darken=True, avoid_hard=avoid_hard, avoid_soft=avoid_soft)) is not None:
+            chosen, darkened = picked
+            note = f"官方立绘{reg_name} {band} 瞳色区间像素中位数 {raw_hex}（{count} 像素" + (f"，加深至 {chosen}" if darkened else "") + f"，白字对比 {contrast_with_white(chosen):.2f}）"
+            return chosen, "形象色·瞳色（自动取自官方立绘）", note
 
     hair_or_official: list[tuple[str, str]] = (
         ([(b, "代表色描述") for b in wiki["official_bands"]] + [(b, "发色") for b in wiki["hair_bands"]] if wiki else [])
@@ -644,7 +752,7 @@ def _extract_from_portrait(portrait: PortraitCandidate, wiki: WikiFacts | None, 
         if band in seen_bands:
             continue
         seen_bands.add(band)
-        upper_reg = (0, 0, w, int(h * 0.65)) if "发色" in origin else None
+        upper_reg = (0, 0, w, int(h * 0.55)) if "发色" in origin else None
         for reg_name, reg in (("上半身" if upper_reg else "全图", upper_reg), ("全图", None)):
             if (sampled := _sample_band_from_portrait(w, h, pixels, band, region=reg)) is None:
                 continue
@@ -664,6 +772,15 @@ def _extract_from_portrait(portrait: PortraitCandidate, wiki: WikiFacts | None, 
     return None
 
 
+@ensure(
+    lambda name, result: result is None
+    or (
+        result.get("name") == name
+        and bool(re.fullmatch(r"#[0-9A-F]{6}", str(result.get("outline") or "")))
+        and contrast_with_white(str(result["outline"])) >= MIN_CONTRAST
+    ),
+    "Resolved guest colour must match requested name with a valid #RRGGBB outline meeting MIN_CONTRAST.",
+)
 def resolve_missing_guest(
     name: str,
     *,
@@ -687,18 +804,22 @@ def resolve_missing_guest(
     fetcher = fetch_bytes or _default_fetch
 
     wiki = _lookup_wiki_facts(name, lookup)
-    if wiki and wiki["official_hexes"]:
-        if (picked := _pick_distinct(wiki["official_hexes"], allow_darken=True, avoid_hard=avoid_hard, avoid_soft=avoid_soft)) is not None:
-            chosen, darkened = picked
-            raw_first = next((h for h in wiki["official_hexes"] if _ensure_legible(h, allow_darken=True)), wiki["official_hexes"][0])
-            how = f"公开词条标明的代表色/应援色 {raw_first}" + (f"（原色较浅，按同色相加深至 {chosen}）" if darkened else "") + f"；白字对比 {contrast_with_white(chosen):.2f}"
-            return {"name": name, "id": pid, "outline": chosen, "kind": "官方代表色/应援色（自动检索）", "how": how, "sources": [wiki["page_url"]], "fetched_at": day}
+    if (
+        wiki
+        and wiki["official_hexes"]
+        and (picked_raw := _pick_distinct_with_raw(wiki["official_hexes"], allow_darken=True, avoid_hard=avoid_hard, avoid_soft=avoid_soft)) is not None
+    ):
+        raw_chosen, chosen, darkened = picked_raw
+        how = f"公开词条标明的代表色/应援色 {raw_chosen}" + (f"（原色较浅，按同色相加深至 {chosen}）" if darkened else "") + f"；白字对比 {contrast_with_white(chosen):.2f}"
+        return {"name": name, "id": pid, "outline": chosen, "kind": "官方代表色/应援色（自动检索）", "how": how, "sources": [wiki["page_url"]], "fetched_at": day}
 
-    if (portrait := _fetch_official_portrait(name, fetcher)) is not None:
-        if (extracted := _extract_from_portrait(portrait, wiki, avoid_hard=avoid_hard, avoid_soft=avoid_soft)) is not None:
-            chosen, kind, how = extracted
-            sources = [portrait["source_url"], *([wiki["page_url"]] if wiki and wiki["page_url"] else [])]
-            return {"name": name, "id": pid, "outline": chosen, "kind": kind, "how": how, "sources": sources, "fetched_at": day}
+    if (
+        (portrait := _fetch_official_portrait(name, fetcher)) is not None
+        and (extracted := _extract_from_portrait(portrait, wiki, avoid_hard=avoid_hard, avoid_soft=avoid_soft)) is not None
+    ):
+        chosen, kind, how = extracted
+        sources = [portrait["source_url"], *([wiki["page_url"]] if wiki and wiki["page_url"] else [])]
+        return {"name": name, "id": pid, "outline": chosen, "kind": kind, "how": how, "sources": sources, "fetched_at": day}
 
     if wiki is not None:
         word_cands = [(_BAND_FALLBACK_HEX.get(b, ""), b) for b in (*wiki["official_bands"], *wiki["eye_bands"], *wiki["hair_bands"])]

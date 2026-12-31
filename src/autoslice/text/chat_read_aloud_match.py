@@ -8,7 +8,6 @@ from src.autoslice.text.text_scripts import character_script
 
 _CHAT_CASEFOLD_SURFACES = frozenset("İıſK")
 
-READ_ALOUD_MIN_DELAY_MS = 2_000
 SCREEN_CHAT_LOOKBACK_S = 30.0
 SCREEN_CHAT_AFTER_S = 15.0
 

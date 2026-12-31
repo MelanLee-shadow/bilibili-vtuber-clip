@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from src.autoslice.manual_lane import layout as lay
-from src.autoslice.manual_lane.step3_subtitles import FREE_ASR_PROVIDERS, free_asr_body
+from src.autoslice.manual_lane.step3_subtitles import free_asr_body
 
 TOOL = Path(__file__).resolve().parents[2] / "assets" / "manual_lane" / "remote" / "free_asr_paced.py"
 spec = importlib.util.spec_from_file_location("free_asr_paced", TOOL)
@@ -218,8 +218,10 @@ def test_layout_values_come_from_the_profile_and_the_environment_overrides_them(
     assert got.session_root("2026-10-24") == "/w/2026-10-24"   # a session's directory is derived, never a default
     broken = tmp_path / "manual_lane.json"
     broken.write_text('{"schema": "manual-lane.runtime-layout.v1"}', encoding="utf-8")
-    with pytest.raises(lay.LayoutError, match="remote_host is not set"):
+    with pytest.raises(lay.LayoutError, match="work_root is not set"):
         lay.load_layout({"MANUAL_LANE_ROOM_ID": "1"}, path=broken)
+    with pytest.raises(lay.LayoutError, match="remote_user is not set"):
+        lay.load_layout({"MANUAL_LANE_ROOM_ID": "1", "MANUAL_LANE_REMOTE_HOST": "oci3"}, path=broken)
 
 
 def test_search_mcp_url_is_optional_in_the_profile_and_overridden_by_the_environment(tmp_path):
@@ -240,15 +242,13 @@ def test_shared_assets_are_derived_from_work_root_not_a_dated_task_directory():
     got = lay.load_layout({"MANUAL_LANE_ROOM_ID": "1"}, path=profile)
     assert got.intro_dir == f"{got.work_root}/assets/intro"
     bundled = json.loads(profile.read_text(encoding="utf-8")).get("cover_font")
-    if bundled:
-        assert got.cover_font == f"{got.remote_repo}/{bundled}"
-        assert (lay.REPO_ROOT / bundled).is_file()
-    else:
-        assert got.cover_font == f"{got.work_root}/assets/fonts/RuiZiZhenYan.ttf"
+    expected_rel = bundled or lay.COVER_FONT_FILE
+    assert got.cover_font == f"{got.remote_repo}/{expected_rel}"
+    assert (lay.REPO_ROOT / expected_rel).is_file()
     for path in (got.intro_dir, got.cover_font):
         assert "supercut" not in path and not any(part[:2] == "20" and part[2:4].isdigit() for part in path.split("/"))
     moved = lay.load_layout({"MANUAL_LANE_ROOM_ID": "1", "MANUAL_LANE_WORK_ROOT": "/w"}, path=profile)
-    assert (moved.intro_dir, moved.cover_font) == ("/w/assets/intro", got.cover_font if bundled else "/w/assets/fonts/RuiZiZhenYan.ttf")
+    assert (moved.intro_dir, moved.cover_font) == ("/w/assets/intro", got.cover_font)
     pinned = lay.load_layout({"MANUAL_LANE_ROOM_ID": "1", "MANUAL_LANE_INTRO_DIR": "/i", "MANUAL_LANE_COVER_FONT": "/f.ttf"},
                              path=profile)
     assert (pinned.intro_dir, pinned.cover_font) == ("/i", "/f.ttf")

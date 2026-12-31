@@ -83,7 +83,8 @@ def strip_lines(lines: Sequence[Mapping[str, Any]]) -> tuple[list[Mapping[str, A
     return out, changed
 
 
-def settle_edits(edited: dict[int, Any], track: Sequence[Mapping[str, Any]], skipped: list[str]) -> dict[int, Any]:
+def settle_edits(edited: dict[int, Any], track: Sequence[Mapping[str, Any]], skipped: list[str],
+                 *, rejected: set[int] | None = None) -> dict[int, Any]:
     """Step 9's rewrites: one that carries an UNSURE mark the cue did not have is not applied (the word was not settled);
     any other mark is taken out, and an edit left no different from the cue is no edit."""
     out = dict(edited)
@@ -94,6 +95,8 @@ def settle_edits(edited: dict[int, Any], track: Sequence[Mapping[str, Any]], ski
         cleaned = listen_marks.strip(text)
         if (listen_marks.has_unsure(text) and not listen_marks.has_unsure(str(track[n - 1]["text"]))) or not cleaned:
             out.pop(n)
+            if rejected is not None:
+                rejected.add(n)
             skipped.append(f"subtitle fix {n} not applied: it carries a listening mark（?）, the word under it is not settled: {text!r}"[:200])
         elif cleaned == track[n - 1]["text"] and cue.get("speaker") == track[n - 1].get("speaker"):
             out.pop(n)

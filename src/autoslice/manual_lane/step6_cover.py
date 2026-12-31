@@ -9,10 +9,10 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from . import cover_blocks, cover_fold, cover_fonts, cover_frame_reuse, cover_kept, cover_mood, cover_stage, text_overlap
-from .. import cover_layout_rotation, cover_style_rotation
+from .. import cover_layout_rotation, cover_style_rotation, provider_failure_class as pfc
 from ..cover_style_rotation import REPO_TABLE as COVER_STYLE_TABLE
-from .adapters import REMOTE_REPO, remote_python, root_script
-from . import channel, cover_column, cover_guests, cover_scope, layout as layout_mod
+from . import adapters, channel, cover_column, cover_guests, cover_scope, layout as layout_mod
+from .adapters import remote_python, root_script
 from .cover_pick import ROW_FACTS, actual_template, face_view, source_host_box
 from .cover_redo import RetryBudget
 from .cover_run import TEXT_TOO_LONG_RC
@@ -51,7 +51,48 @@ if TYPE_CHECKING:
     from src.autoslice.base.cpa_gemini_client import JsonValue
     from .state import CpaEvent
 
-COVER_RENDERER = layout().cover_skill_scripts / "render_cover.py"
+if TYPE_CHECKING:
+    COVER_RENDERER: Path
+    COVER_FONT_REMOTE: str
+    COVER_REDRAW: Path
+
+
+def _default_cover_renderer() -> Path:
+    return layout().cover_skill_scripts / "render_cover.py"
+
+
+def _default_cover_font_remote() -> str:
+    return layout().cover_font
+
+
+def _default_cover_redraw() -> Path:
+    return current_cover_renderer().parent / "redraw_background.py"
+
+
+_DYN_SLOTS: dict[str, pfc.DynamicAttrSlot] = {}
+_DYN_SLOTS.update(
+    pfc.install_dynamic_attrs(
+        {
+            "COVER_RENDERER": _default_cover_renderer,
+            "COVER_FONT_REMOTE": _default_cover_font_remote,
+            "COVER_REDRAW": _default_cover_redraw,
+        }
+    )
+)
+
+
+def current_cover_renderer() -> Path:
+    return cast(Path, _DYN_SLOTS["COVER_RENDERER"].get())
+
+
+def current_cover_font_remote() -> str:
+    return str(_DYN_SLOTS["COVER_FONT_REMOTE"].get())
+
+
+def current_cover_redraw() -> Path:
+    return cast(Path, _DYN_SLOTS["COVER_REDRAW"].get())
+
+
 
 COVER_STYLES = COVER_STYLE_TABLE
 COVER_ROTATION = Path(cover_style_rotation.__file__)
@@ -92,7 +133,6 @@ def skill_install_advice() -> str:
               f"（{SKILL_PIN.relative_to(REPO_ROOT)}）" if SKILL_PIN.is_file() else "本仓库没有钉技能提交")
     return (f"先装新版 {lane.cover_skill_name} 技能：装到 profile 配的 cover_skill_scripts {lane.cover_skill_configured}"
             f"（现在解析到 {root}，{installed}）；{pinned}")
-COVER_FONT_REMOTE = layout().cover_font   # the cover font on the media host
 # The renderer looks for both the alternate letter font and Noto Emoji beside the cover font.
 COVER_LATIN_FONT = channel.asset("fonts/ZCOOLKuaiLe-Regular.ttf")
 COVER_FACE_BOX = [560, 150, 1360, 850]
@@ -481,7 +521,6 @@ def _cover_brief(ctx: Ctx, cues: Sequence[SrtCue], title: str, cover_lines: Sequ
 
 
 COVER_CANDIDATES_TOOL = REMOTE_TOOLS / "cover_candidates.py"
-COVER_REDRAW = COVER_RENDERER.parent / "redraw_background.py"
 COVER_AI_ROUTES = ("cutout", "ai_sticker")
 
 
@@ -832,9 +871,9 @@ def _cover_job(ctx: Ctx, cover_lines: Sequence[str], plan: CoverPlan,
             "template_history": cast("JsonValue", list(rotation.get("template_history") or [])),
             "template_session_history": cast("JsonValue", list(rotation.get("template_session_history") or [])),
             "frame": f"{rd}/cover/frame.png", "screenshot_spec": f"{rd}/cover/spec.json", "out": f"{rd}/cover/cand",
-            "lines": list(cover_lines), "font": f"{rd}/cover/fonts/{Path(COVER_FONT_REMOTE).name}",
+            "lines": list(cover_lines), "font": f"{rd}/cover/fonts/{Path(current_cover_font_remote()).name}",
             "styles": f"{rd}/cover/styles.json", "renderer": f"{rd}/cover/render_cover.py",
-            "redraw": f"{rd}/cover/redraw_background.py", "repo": REMOTE_REPO, "rules": cast("JsonValue", cover_rules),
+            "redraw": f"{rd}/cover/redraw_background.py", "repo": adapters.REMOTE_REPO, "rules": cast("JsonValue", cover_rules),
             "host_box": source_host_box(boxes, COVER_PERSON_FALLBACK[0]),
             "guest_box": max(guests, key=lambda b: (b[2] - b[0]) * (b[3] - b[1])) if guests and len(names) > 1 else None,
             "guest_boxes": guests if len(names) > 1 else [], "routes": list(routes),
@@ -908,11 +947,14 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
     job["on_action"] = on_action({"route": "screenshot"}, plan, t)
     local_job = _local(ctx, "cover/job.json")
     local_job.write_text(json.dumps(job, ensure_ascii=False, indent=2), encoding="utf-8")
-    if (outdated := renderer_outdated(COVER_RENDERER)) is not None:
+    cover_renderer = current_cover_renderer()
+    cover_redraw = current_cover_redraw()
+    cover_font_remote = current_cover_font_remote()
+    if (outdated := renderer_outdated(cover_renderer)) is not None:
         return CoverRenderResult(False, reason="COVER_RENDERER_OUTDATED", note=outdated)
-    for local, remote in ((local_spec, "cover/spec.json"), (local_job, "cover/job.json"), (COVER_RENDERER, "cover/render_cover.py"),
-                          (COVER_REDRAW, "cover/redraw_background.py"), (COVER_STYLES, "cover/styles.json"),
-                          *((p, f"cover/{n}") for n, p in cover_blocks.skill_modules(COVER_RENDERER).items()),
+    for local, remote in ((local_spec, "cover/spec.json"), (local_job, "cover/job.json"), (cover_renderer, "cover/render_cover.py"),
+                          (cover_redraw, "cover/redraw_background.py"), (COVER_STYLES, "cover/styles.json"),
+                          *((p, f"cover/{n}") for n, p in cover_blocks.skill_modules(cover_renderer).items()),
                           (COVER_ROTATION, "cover/cover_style_rotation.py"), (COVER_CANDIDATES_TOOL, "cover/cover_candidates.py"),
                           (cover_layout_table(), "cover/layouts.json"), (COVER_LAYOUT_ROTATION, "cover/cover_layout_rotation.py"),
                           (COVER_LATIN_FONT, f"cover/fonts/{COVER_LATIN_FONT.name}"),
@@ -920,7 +962,7 @@ def _render_cover(ctx: Ctx, cues: Sequence[SrtCue], cover_lines: Sequence[str],
                           *((REMOTE_TOOLS / m, f"cover/{m}") for m in ("pick_frame.py", "cover_host_frame_search.py", "frame_reads.py", "prefetch.py", "cover_vision.py", "agy_cli.py", "cover_face_crop.py", "cover_text_fit.py", "cover_layout.py", "cover_clock.py", "cover_fast_text.py", "veto.py", "cover_confirm.py", "cover_emote_layer.py", "cover_dead_panel.py", "cover_side.py", "cover_over_host.py", "cover_pack_guests.py", "cover_split.py", "cover_collab_layouts.py", "cover_pixel_audit.py", "cover_capacity.py", "cover_compose.py", "cover_blocks_run.py", "cover_stage.py"))):
         ctx.adapters.remote.put(local, f"{rd}/{remote}")
     prep = _run_remote(ctx, "s6-cover-frame",
-                       cover_fonts.remote_stage_script(COVER_FONT_REMOTE, rd) +
+                       cover_fonts.remote_stage_script(cover_font_remote, rd) +
                        cover_stage.cut_frame(rd, t, f"{rd}/cover/frame.png"),
                        timeout=600)
     if prep.rc != 0:

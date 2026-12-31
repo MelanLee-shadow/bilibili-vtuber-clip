@@ -13,7 +13,7 @@ cp -r assets/_template "assets/<your-profile-id>"
   （另一个频道的实战沉淀，只作 schema/风格参考，不要继承其专名）。
 - `fonts/` 随仓提供 SIL OFL 1.1 字体，封面默认在资源圆体 Heavy 和思源黑体 Heavy 中选。
 - `voiceprint_profile.v1.json` 是 UNCONFIGURED 占位：声纹属于生物特征，须
-  自己 enroll 后用 `scripts/install_voiceprints.py` 安装。
+  自行录制参考音频并按 `docs/pipeline/40-subtitle-text.md` 填入配置（未配置时自动跳过声纹）。
 
 ## 分层：谁在什么时候填什么
 

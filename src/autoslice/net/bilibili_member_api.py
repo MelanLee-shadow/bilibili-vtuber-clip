@@ -3,6 +3,8 @@
 from __future__ import annotations
 import base64
 import json
+import os
+import shutil
 import subprocess
 import time
 import urllib.parse
@@ -45,10 +47,12 @@ QUOTA_FREQUENCY_CODE = 21566  # 投稿过于频繁：滚动 24h 投稿窗已满�
 SEASON_ALREADY_IN_CODE = 20080  # episodes/add：已在合集，幂等视为成功
 
 
-DEFAULT_BILIUP_COOKIES = Path("/opt/bilive/app/tmp_manual_upload/biliup_cookies.json")
+DEFAULT_BILIUP_COOKIES = Path(
+    os.environ.get("BILIUP_COOKIES_PATH") or (Path.home() / ".config" / "autoslice" / "biliup_cookies.json")
+)
 
 
-BILIUP_BIN = Path("/opt/bilive/bin/biliup")
+BILIUP_BIN = Path(os.environ.get("BILIUP_BIN") or shutil.which("biliup") or "biliup")
 
 
 # 编辑时从 view 原样回传的 archive 字段（漏传会被服务端重置为默认值）。

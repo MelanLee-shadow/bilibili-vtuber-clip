@@ -31,7 +31,8 @@ from pathlib import Path
 from subprocess import TimeoutExpired
 from typing import Any
 
-from .adapters import REMOTE_REPO, Remote, RemoteResult, remote_python
+from . import adapters
+from .adapters import Remote, RemoteResult, remote_python
 from .discover_coverage import CONTINUITY_FILE, Gap, StreamWindow, _timestamp, is_fragmented
 from .replay_job import (DISABLED, DOWNLOADED, DOWNLOADER_MISSING, EXHAUSTED, FAILED, FOUND, LANDED, LISTING_INCOMPLETE, MERGED, NOT_CONFIGURED,
                          NOT_PUBLISHED, NOTHING_OPEN, PARTIAL, PROGRAM_ERROR, REFUSED, REPLAY_TOO_SHORT, SOURCE_MISSING, SOURCE_UNREADABLE,
@@ -123,7 +124,7 @@ def _entry(state: dict[str, Any], gap: Gap) -> dict[str, Any]:
 def _tool(remote: Remote, verb: str, path: str, *, name: str, timeout: int = 120, extra: str = "") -> RemoteResult:
     """The host tool's verb on the media host; a host that cannot be reached is a failed call (rc 255), not a crashed round."""
     tail = f" {shlex.quote(extra)}" if extra else ""
-    body = f"cd {shlex.quote(REMOTE_REPO)} && {remote_python(f'-m src.autoslice.manual_lane.replay_rescue {verb} {shlex.quote(path)}{tail}')}\n"
+    body = f"cd {shlex.quote(adapters.REMOTE_REPO)} && {remote_python(f'-m src.autoslice.manual_lane.replay_rescue {verb} {shlex.quote(path)}{tail}')}\n"
     try:
         return remote.run_script(name=name, body=body, timeout=timeout)
     except (OSError, RuntimeError, TimeoutExpired) as exc:

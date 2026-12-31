@@ -13,7 +13,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import threading
 import time
 from typing import Any, Callable
@@ -57,6 +59,8 @@ def disk_guard(path: Path, minimum: int | None = None) -> dict[str, Any]:
 
 def require_cloud_mount(path: Path, mount: Path = identity.CLOUD_MOUNT) -> None:
     """Only the mover probes CD2; never create directories below an absent mount."""
+    if sys.platform != "linux" or shutil.which("findmnt") is None:
+        raise identity.ArchiveError("findmnt on Linux is required to verify CloudFS archive mount")
     result = subprocess.run(["findmnt", "-T", str(path), "-n", "-o", "TARGET,FSTYPE,SOURCE"],
                             capture_output=True, text=True, timeout=10, check=True)
     fields = result.stdout.strip().split()
@@ -65,6 +69,8 @@ def require_cloud_mount(path: Path, mount: Path = identity.CLOUD_MOUNT) -> None:
 
 
 def require_local_spool(path: Path) -> None:
+    if sys.platform != "linux" or shutil.which("findmnt") is None:
+        raise identity.ArchiveError("findmnt on Linux is required to verify local spool filesystem")
     result = subprocess.run(["findmnt", "-T", str(path), "-n", "-o", "FSTYPE"],
                             capture_output=True, text=True, timeout=5, check=True)
     if result.stdout.strip() not in {"ext4", "xfs", "btrfs"}:
@@ -711,7 +717,9 @@ class Mover:
         a, b = path.lstat(), target.stat()
         return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
 
-    def link_to_lane(self, state: dict[str, Any], relative: str, row: dict[str, Any]) -> None:
+    def link_to_lane(self, state: dict[str, Any], relative: str, row: dict[str, Any], *,
+                     disposition_refs: set[str] | None = None,
+                     unsettled_before: dict[str, str] | None = None) -> None:
         """Give the lane a second name for the sealed video/chat instead of a second copy (one copy on disk).
 
         The lane reads the host's own recording while the mover still waits for 115 and 123 (123 can be
@@ -722,9 +730,13 @@ class Mover:
         lane's script copies those the way it always did.  A lane copy that is already there (the script's)
         with the same SHA-256 is replaced by the link; one that differs is left to the handover.
         """
+        if not any(not item.get("deleted") and name.endswith(LANE_FILES) for name, item in row["files"].items()):
+            return
         day = self.lane_day(relative)
-        if (day is None or relative in identity.disposition_references(state)
-                or identity.predecessor_awaiting_disposition(state, relative)):
+        refs = identity.disposition_references(state) if disposition_refs is None else disposition_refs
+        unsettled = (identity.predecessor_awaiting_disposition(state, relative)
+                     if unsettled_before is None else unsettled_before.get(relative))
+        if day is None or relative in refs or unsettled:
             return
         for name, item in row["files"].items():
             if item.get("deleted") or not name.endswith(LANE_FILES):
@@ -847,16 +859,32 @@ class Mover:
             raise identity.ArchiveError("the piece before this one is not settled; eviction waits for it")
         if (any(not row["files"][name].get("deleted") for name in names) and self.lane_unclaimed(relative)):
             raise identity.ArchiveError("the clip lane has not taken this day yet; the local copy stays")
+        release = row.get("disposition_release")
+        disposition_refs = identity.disposition_references(current)
+        all_deleted = all(item.get("deleted") for item in row["files"].values())
+        any_deleted = any(item.get("deleted") for item in row["files"].values())
+        if all_deleted:
+            for name in names:
+                path = self.spool / name
+                if path.exists() or path.is_symlink():
+                    raise identity.ArchiveError("deleted recording path reappeared")
         stubs = None
-        if relative in identity.disposition_references(current):
+        if release is not None or relative in disposition_refs:
             # A connection stub's successor is released whole once every file
-            # may leave; any other bound evidence keeps its local bytes.
+            # may leave; any other bound evidence keeps its local bytes only
+            # while local physical files are still present and unreleased.
             stubs = (identity.stub_successor_rows(current, relative)
-                     if self.backup_root is not None else None)
+                     if (all_deleted or release is not None or self.backup_root is not None) else None)
             if stubs is None:
+                if release is not None:
+                    raise identity.ArchiveError("disposition changed after successor release")
+                if any_deleted:
+                    raise identity.ArchiveError("evicted segment referenced by disposition without release receipt")
                 row["retained_reason"] = "ADAPTER_DISPOSITION_PHYSICAL_EVIDENCE"
                 self.save()
                 return
+            if all_deleted and release is None:
+                raise identity.ArchiveError("evicted segment referenced by disposition without release receipt")
         if stubs is not None and any(not item.get("deleted") and name not in names
                                      for name, item in row["files"].items()):
             raise identity.ArchiveError("a disposition successor is released whole; eviction deferred")
@@ -867,7 +895,6 @@ class Mover:
         if paths and open_files(paths):
             raise identity.ArchiveError("local artifact is in use; eviction deferred")
         if stubs is not None:
-            release = row.get("disposition_release")
             expected = {stub: stub_row["canonical_integrity"]["canonical_json_sha256"]
                         for stub, stub_row in stubs.items()}
             if release is None:
@@ -881,7 +908,7 @@ class Mover:
                                            "relative": relative, "dispositions": expected,
                                            "checked_at_epoch": time.time()})
                 self.save()
-            elif release.get("dispositions") != expected:
+            elif not isinstance(release, dict) or release.get("dispositions") != expected:
                 raise identity.ArchiveError("disposition changed after successor release")
         for name in names:
             item = row["files"][name]
@@ -970,10 +997,45 @@ class Mover:
                                        "previous_local_fingerprint": previous, "checked_at_epoch": time.time()})
             self.save()
 
-    def tick(self, now: float | None = None) -> None:
+    def _verify_settled(self, state: dict[str, Any], relative: str, row: dict[str, Any],
+                        names: list[str], disposition_refs: set[str]) -> bool:
+        """Fast integrity pass for a verified segment whose local artifacts are all already deleted.
+
+        Avoids re-reading adapter-state.json per segment (evict()'s pre-unlink freshness guard)
+        and skips live-only work (lane linking, 123 copying, upload verification) while keeping
+        every post-deletion invariant: adapter/archive agreement, refusal of reappeared spool paths,
+        and bidirectional disposition-release consistency.  Local bytes are already gone here, so
+        this path never marks ADAPTER_DISPOSITION_PHYSICAL_EVIDENCE.
+        """
+        if not identity.verified_segment(state, self.archive, relative):
+            raise identity.ArchiveError("archive/adapter identity changed before eviction")
+        for name in names:
+            path = self.spool / name
+            if path.exists() or path.is_symlink():
+                raise identity.ArchiveError("deleted recording path reappeared")
+        release = row.get("disposition_release")
+        if release is not None or relative in disposition_refs:
+            stubs = identity.stub_successor_rows(state, relative)
+            if release is None:
+                raise identity.ArchiveError("evicted segment referenced by disposition without release receipt")
+            expected = ({stub: stub_row["canonical_integrity"]["canonical_json_sha256"]
+                         for stub, stub_row in stubs.items()} if stubs is not None else None)
+            if not isinstance(release, dict) or expected is None or release.get("dispositions") != expected:
+                raise identity.ArchiveError("disposition changed after successor release")
+        recovered = (any([row.pop(k, None) is not None
+                          for k in ("error", "reason", "next_attempt_epoch", "waiting_for")])
+                     or bool(row.get("failures")))
+        row["failures"] = 0
+        if recovered:
+            self.save()
+        return True
+
+    def tick(self, now: float | None = None, *, save_heartbeat: bool = True) -> None:
         supplied_now = now
         now = time.time() if now is None else now
         state = identity.read_json(self.state_path)
+        disposition_refs = identity.disposition_references(state)
+        unsettled_before = identity.unsettled_predecessors(state)
         for relative in sorted(state.get("finalized", {})):
             row = self.archive["segments"].get(relative)
             if row and row.get("next_attempt_epoch", 0) > now:
@@ -983,13 +1045,17 @@ class Mover:
                 row = (row if row and row.get("phase") != "unprepared"
                        else self.prepare(state, relative))
                 names = identity.artifact_paths(relative)
-                if row["phase"] == "verified" and any(row["files"][name].get("deleted") for name in names):
-                    unsettled = identity.predecessor_awaiting_disposition(state, relative)
+                if (row["phase"] == "verified" and "disposition_release" not in row
+                        and any(row["files"][name].get("deleted") for name in names)):
+                    unsettled = unsettled_before.get(relative)
                     if unsettled:
                         self.rematerialize(relative, row, unsettled)
                 live = [name for name in names if not row["files"][name].get("deleted")]
+                if row["phase"] == "verified" and not live:
+                    if self._verify_settled(state, relative, row, names, disposition_refs):
+                        continue
                 if (row["phase"] == "verified" and row.get("retained_reason")
-                        and relative in identity.disposition_references(state)
+                        and relative in disposition_refs
                         and (self.backup_root is None
                              or identity.stub_successor_rows(state, relative) is None)
                         and (self.backup_root is None
@@ -998,7 +1064,9 @@ class Mover:
                     # be deleted: do not re-read the archived copies through
                     # CD2 on every tick (that re-downloaded ~2 GiB forever).
                     continue
-                self.link_to_lane(state, relative, row)
+                self.link_to_lane(state, relative, row,
+                                  disposition_refs=disposition_refs,
+                                  unsettled_before=unsettled_before)
                 if row["phase"] != "verified":
                     for name in names:
                         item = row["files"][name]
@@ -1011,13 +1079,16 @@ class Mover:
                     self.verify_each([(row["files"][name], None) for name in names])
                     row["phase"] = "verified"
                     row.pop("error", None)
+                    row.pop("reason", None)
                     self.save()
                     rechecked = True
                 else:
                     rechecked = False
                 # the channel's request— 123 starts only once 115 holds this segment and no other 115 upload
                 # is in flight (never share the uplink); files already evicted (before the backup existed) are not required.
-                if self.backup_root is not None and not self.archive_upload_in_flight(state):
+                if (self.backup_root is not None
+                        and any(not (row["files"][name].get("backup") or {}).get("copy_complete") for name in live)
+                        and not self.archive_upload_in_flight(state)):
                     for name in live:
                         item = row["files"][name]
                         place = self.backup_place(name, item)
@@ -1044,12 +1115,12 @@ class Mover:
                 # Each file leaves on its own two proofs (evict); copies still on their way keep the segment in the retry loop.
                 # 123 holds the host's copy back unless backup_wait_waived says it need not (refusal window, stall retries used
                 # up, spool disk low): then 115 and the lane decide and `backup_123` is marked.  A disposition successor goes whole.
-                whole = relative in identity.disposition_references(state)
+                whole = relative in disposition_refs
                 ready = [name for name in live if self.may_leave(name, row["files"][name])]
                 waits_for_123 = [name for name in live if name not in ready]
                 if held is not None and whole and (waits_for_123 or identity.stub_successor_rows(state, relative) is None):
                     raise held      # whole or not at all; bound physical evidence waits on 123 as before
-                waiting = live and identity.predecessor_awaiting_disposition(state, relative)
+                waiting = live and unsettled_before.get(relative)
                 if waiting:
                     # Not an error and not retried with a re-read of the 115 copies: the adapter settles the
                     # piece before this one at the end of the stream, from this piece's local files.
@@ -1059,7 +1130,7 @@ class Mover:
                             row.pop(key, None)
                         self.save()
                     continue
-                row.pop("waiting_for", None)
+                cleared_waiting = row.pop("waiting_for", None) is not None
                 wanted = set() if whole else self.lane_wants(relative, row)
                 # What frees the disk goes first: a file the lane takes over is only renamed.
                 # (a file the lane already holds by hard link is only unlinked here: nothing is freed)
@@ -1075,7 +1146,10 @@ class Mover:
                 if held is not None and waits_for_123:
                     raise held
                 # Only a row that was failing needs rewriting; saving every row each pass rewrote the whole ledger per segment.
-                recovered = any([row.pop(k, None) is not None for k in ("error", "next_attempt_epoch")]) or bool(row.get("failures"))
+                recovered = (cleared_waiting
+                             or any([row.pop(k, None) is not None
+                                     for k in ("error", "reason", "next_attempt_epoch", "waiting_for")])
+                             or bool(row.get("failures")))
                 row["failures"] = 0
                 if recovered:
                     self.save()
@@ -1085,6 +1159,7 @@ class Mover:
                 retry_from = time.time() if supplied_now is None else now
                 row["next_attempt_epoch"] = retry_from + min(300, 5 * 2**(row["failures"] - 1))
                 row["error"] = type(exc).__name__
+                row.pop("reason", None)
                 # Local contract errors have safe, concrete messages. Network
                 # exceptions may contain authentication/URL details: omit them.
                 if isinstance(exc, identity.ArchiveError):
@@ -1100,7 +1175,8 @@ class Mover:
             self.backfill_123(state, clock)
         except Exception as exc:        # never stops the next pass; each file's reason is on its own row
             print(f"BACKUP_123_BACKFILL_RETRY error={type(exc).__name__}", flush=True)
-        self.save()
+        if save_heartbeat:
+            self.save()
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -1135,15 +1211,20 @@ def main() -> int:
                       client=client, observations=observations,
                       backup_root=identity.BACKUP_ROOT, lane_root=args.lane_root, rescue_root=args.rescue_root)
         last_capacity_check = 0.0
+        last_heartbeat = 0.0
         while True:
-            if time.time() - last_capacity_check >= 60:
+            now = time.time()
+            if now - last_capacity_check >= 60:
                 disk_guard(args.spool)
-                last_capacity_check = time.time()
+                last_capacity_check = now
+            heartbeat_due = now - last_heartbeat >= 60
             try:
                 # Watch starts first to catch rapid Finished events, but its
                 # readiness is not a prerequisite for create-only copying.
                 # Missed events require upload_list evidence or retain local.
-                mover.tick()
+                mover.tick(save_heartbeat=heartbeat_due)
+                if heartbeat_due:
+                    last_heartbeat = now
             except Exception as exc:
                 print(f"SPOOL_RETRY error={type(exc).__name__}", flush=True)
             time.sleep(5)

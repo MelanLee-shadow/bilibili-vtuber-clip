@@ -25,6 +25,7 @@ import re
 import shlex
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import random
@@ -242,7 +243,15 @@ class LlmJsonParseError(LlmCallError):
 
 
 _RUNTIME_CPA_ENV_MAX_BYTES = 16 * 1024
-_RUNTIME_CPA_KEY = re.compile(r"CPA_[A-Z0-9_]+\Z")
+_RUNTIME_CPA_KEY = re.compile(r"(?:CPA|GEMINI|OPENAI|GOOGLE)_[A-Z0-9_]+\Z")
+_RUNTIME_PROVIDER_CREDENTIAL_KEYS = frozenset({
+    "GEMINI_BASE_URL", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+    "OPENAI_BASE_URL", "OPENAI_API_KEY",
+})
+_AMBIENT_CREDENTIAL_KEYS = (
+    "CPA_BASE_URL", "CPA_API_KEY", "CPA_RESPONSES_URL", "CPA_PROTOCOL",
+    "GEMINI_BASE_URL", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_KEY",
+)
 
 
 class LlmRuntimeEnvironmentError(LlmCallError):
@@ -388,7 +397,7 @@ def runtime_cpa_command_environment(
             line = line[7:].lstrip()
         key, separator, raw_value = line.partition("=")
         key = key.strip()
-        if not key.startswith("CPA_"):
+        if not (key.startswith("CPA_") or key in _RUNTIME_PROVIDER_CREDENTIAL_KEYS):
             continue
         if not separator or _RUNTIME_CPA_KEY.fullmatch(key) is None:
             raise LlmRuntimeEnvironmentError("LLM_RUNTIME_CPA_ENV_INVALID")
@@ -399,11 +408,15 @@ def runtime_cpa_command_environment(
         if len(parts) != 1 or not parts[0] or key in values:
             raise LlmRuntimeEnvironmentError("LLM_RUNTIME_CPA_ENV_INVALID")
         values[key] = parts[0]
-    if not values.get("CPA_BASE_URL") or not values.get("CPA_API_KEY"):
+    from . import provider_failure_class as pfc
+    base_url, api_key, _cred_src = pfc.resolve_api_credentials(values)
+    if not base_url or not api_key:
         raise LlmRuntimeEnvironmentError("LLM_RUNTIME_CPA_ENV_INVALID")
     child = os.environ.copy()
+    for cred_key in _AMBIENT_CREDENTIAL_KEYS:
+        child.pop(cred_key, None)
     child.update(observation_environment())
-    # The runtime authority wins over an ambient shell's stale CPA settings.
+    # The runtime authority wins over an ambient shell's stale credential settings.
     child.update(values)
     return child
 
@@ -1128,6 +1141,12 @@ def _call_command(prompt: str, config: LlmConfig) -> str:
             budget[CPA_DEFER_QUOTA_FALLBACK_ENV] = "1"
         if budget:
             child_env = {**(child_env if child_env is not None else os.environ), **budget}
+        if _cpa_cache_identity(config) is not None:
+            effective_env = child_env if child_env is not None else os.environ
+            if not effective_env.get("AUTOSLICE_PYTHON") and not effective_env.get(
+                "AUTOSLICE_PYTHON_FALLBACK"
+            ):
+                child_env = {**effective_env, "AUTOSLICE_PYTHON_FALLBACK": sys.executable}
         try:
             completed = subprocess.run(
                 command,

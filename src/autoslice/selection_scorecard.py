@@ -18,10 +18,13 @@ from src.autoslice.channel_profile import ChannelProfile, load_channel_profile
 
 # schema 按 profile 派生（默认 profile 渲染与历史字面量逐字相同）；定义见 _CHANNEL_PROFILE 加载后。
 
+HOST_CENTRALITY_KEY = "host_centrality"
+_LEGACY_CENTRALITY_KEY = "lidousha_centrality"
+
 # Score levels are 0..4.  The weights intentionally sum to 100 so a scorecard
 # remains legible to an operator without another normalization convention.
 DIMENSION_WEIGHTS: dict[str, int] = {
-    "lidousha_centrality": 25,
+    HOST_CENTRALITY_KEY: 25,
     "stance_intensity": 20,
     "audience_salience": 15,
     "relationship_interaction": 15,
@@ -29,6 +32,41 @@ DIMENSION_WEIGHTS: dict[str, int] = {
     "comedic_payoff": 10,
     "self_contained": 5,
 }
+_CANONICAL_DIMENSION_KEYS: frozenset[str] = frozenset(DIMENSION_WEIGHTS)
+_LEGACY_DIMENSION_WEIGHTS: dict[str, int] = {
+    (_LEGACY_CENTRALITY_KEY if key == HOST_CENTRALITY_KEY else key): weight
+    for key, weight in DIMENSION_WEIGHTS.items()
+}
+_LEGACY_DIMENSION_KEYS: frozenset[str] = frozenset(_LEGACY_DIMENSION_WEIGHTS)
+
+
+def _normalize_dimension_grades(raw_dimensions: object) -> dict[str, int] | None:
+    """Normalize canonical or single-legacy dimension grades; reject dual keys."""
+    if not isinstance(raw_dimensions, Mapping):
+        return None
+    if any(not isinstance(key, str) for key in raw_dimensions):
+        return None
+    keys = frozenset(raw_dimensions.keys())
+    if HOST_CENTRALITY_KEY in keys and _LEGACY_CENTRALITY_KEY in keys:
+        return None
+    if keys == _CANONICAL_DIMENSION_KEYS:
+        legacy = False
+    elif keys == _LEGACY_DIMENSION_KEYS:
+        legacy = True
+    else:
+        return None
+    normalized: dict[str, int] = {}
+    for target_key in DIMENSION_WEIGHTS:
+        src_key = (
+            _LEGACY_CENTRALITY_KEY
+            if (legacy and target_key == HOST_CENTRALITY_KEY)
+            else target_key
+        )
+        value = raw_dimensions[src_key]
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 4:
+            return None
+        normalized[target_key] = value
+    return normalized
 
 TIER_ONE_BASES = frozenset(
     {
@@ -210,15 +248,9 @@ def _normalize_selection_scorecard(
 
     if not isinstance(raw, Mapping):
         return None
-    raw_dimensions = raw.get("dimensions")
-    if not isinstance(raw_dimensions, Mapping):
+    dimensions = _normalize_dimension_grades(raw.get("dimensions"))
+    if dimensions is None:
         return None
-    dimensions: dict[str, int] = {}
-    for name in DIMENSION_WEIGHTS:
-        value = raw_dimensions.get(name)
-        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 4:
-            return None
-        dimensions[name] = value
 
     requested_tier = raw.get("tier")
     if isinstance(requested_tier, bool) or requested_tier not in (1, 2, 3):
@@ -278,7 +310,7 @@ def _normalize_selection_scorecard(
         v3_quality_admitted = _v3_quality_gate(quality)
         v3_personal_or_event_admitted = (
             tier_basis in {"personal_stance", "generic_event"}
-            and (dimensions["lidousha_centrality"] >= 3 or dimensions["stance_intensity"] >= 3)
+            and (dimensions[HOST_CENTRALITY_KEY] >= 3 or dimensions["stance_intensity"] >= 3)
             and len(evidence_cues) >= 1
         )
         if admission_policy in _QUALITY_GATED_POLICIES:
@@ -482,7 +514,6 @@ def selection_scorecard_is_valid(raw: object) -> bool:
         or raw.get("tier") not in (1, 2, 3)
         or raw.get("requested_tier") not in (1, 2, 3)
         or raw.get("tier_basis") not in TIER_BASES
-        or raw.get("weights") != DIMENSION_WEIGHTS
     ):
         return False
     admission_policy: str | None
@@ -494,15 +525,16 @@ def selection_scorecard_is_valid(raw: object) -> bool:
         # No identifier is the compatibility marker for historical v1 cards.
         admission_policy = None
 
-    dimensions = raw.get("dimensions")
-    if not isinstance(dimensions, Mapping) or set(dimensions) != set(DIMENSION_WEIGHTS):
+    raw_dimensions = raw.get("dimensions")
+    dimensions = _normalize_dimension_grades(raw_dimensions)
+    if dimensions is None or not isinstance(raw_dimensions, Mapping):
         return False
-    if any(
-        isinstance(dimensions[name], bool)
-        or not isinstance(dimensions[name], int)
-        or not 0 <= dimensions[name] <= 4
-        for name in DIMENSION_WEIGHTS
-    ):
+    expected_weights = (
+        _LEGACY_DIMENSION_WEIGHTS
+        if _LEGACY_CENTRALITY_KEY in raw_dimensions
+        else DIMENSION_WEIGHTS
+    )
+    if raw.get("weights") != expected_weights:
         return False
     evidence = raw.get("tier_evidence_cues")
     if not isinstance(evidence, list) or any(
@@ -513,7 +545,7 @@ def selection_scorecard_is_valid(raw: object) -> bool:
     fatigue = _number(raw.get("fatigue_penalty"), minimum=0, maximum=10)
     raw_score = _number(raw.get("raw_score"), minimum=0, maximum=100)
     effective = _number(raw.get("effective_score"), minimum=0, maximum=100)
-    if None in (uncertainty, fatigue, raw_score, effective):
+    if uncertainty is None or fatigue is None or raw_score is None or effective is None:
         return False
     expected_raw = sum(
         DIMENSION_WEIGHTS[name] * dimensions[name] / 4 for name in DIMENSION_WEIGHTS

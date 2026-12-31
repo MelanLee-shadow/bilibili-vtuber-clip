@@ -11,15 +11,18 @@ import json
 import re
 import subprocess
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from difflib import Match, SequenceMatcher
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict, cast
 
+from src.autoslice.base._contracts import ensure
+
 from . import channel
 from . import text_overlap
 from .adapters import RemoteResult, remote_python, root_script
+from .collab_regime_core import is_played_media_frames
 from .lane_rules import rules
 from .runner import Ctx
 from .srt_text import SrtCue, parse_srt
@@ -113,10 +116,50 @@ def cue_requests(cues: Sequence[SrtCue]) -> list[FrameRequest]:
     return out
 
 
+_EMPTY_SUBTITLE_PLACEHOLDERS: frozenset[str] = frozenset(
+    {"", "无", "暂无", "无字幕", "没有", "none", "null", "n/a", "na", "false", "no", "0", "-", "--"}
+)
+
+
+def _norm_placeholder(raw: str) -> str:
+    return raw.strip().rstrip("。.,，!！?？").strip().lower()
+
+
+def _has_frame_text(frame: Mapping[str, Any]) -> bool:
+    """True iff a frame carries genuine burned video subtitle or real synced lyrics (ignoring VLM placeholders)."""
+    sub = _norm_placeholder(str(frame.get("video_subtitle") or ""))
+    if sub not in _EMPTY_SUBTITLE_PLACEHOLDERS:
+        return True
+    lyr = frame.get("synced_lyrics")
+    if isinstance(lyr, bool):
+        return lyr
+    if isinstance(lyr, str):
+        return _norm_placeholder(lyr) not in _EMPTY_SUBTITLE_PLACEHOLDERS
+    return False
+
+
+@ensure(
+    lambda frames, result: (
+        isinstance(result, bool)
+        and (
+            not (
+                sum(1 for f in frames if f.get("ok") and f.get("video_playing")) <= 1
+                and sum(
+                    1
+                    for f in frames
+                    if f.get("ok") and f.get("video_playing") and _has_frame_text(f)
+                ) == 0
+            )
+            or not result
+        )
+    )
+)
 def video_playing(frames: Sequence[FrameReading]) -> bool:
-    """External playback or synchronized lyrics appeared in at least `screen_min_hits` readable frames."""
-    hits = sum(1 for f in frames if f["ok"] and f.get("video_playing"))
-    return hits >= int(rules("other_voices")["screen_min_hits"])
+    """External playback or synchronized lyrics appeared with structured multi-frame or captioned confirmation."""
+    ok_vp = [f for f in frames if f.get("ok") and f.get("video_playing")]
+    ok_vp_with_text = sum(1 for f in ok_vp if _has_frame_text(f))
+    min_hits = int(rules("other_voices")["screen_min_hits"])
+    return is_played_media_frames(len(ok_vp), ok_vp_with_text, min_hits=min_hits)
 
 
 class ChatLine(TypedDict):

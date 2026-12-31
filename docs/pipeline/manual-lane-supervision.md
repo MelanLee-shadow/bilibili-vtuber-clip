@@ -33,3 +33,13 @@
 1. **查看停顿原因**：运行 `manual_lane.py status --task-dir "$TASK" --cid "$CID"` 并打开对应片目录下的 `PROCESS.md`。先确认原进程已退出，再根据记录补齐缺失文件、网络或服务额度；已落盘的前置步骤会在再次执行 `run` 时自动复用。
 2. **从指定步骤重做**：补充了 `glossary.txt` / `proper_nouns.json` 或调整参数后，用 `manual_lane.py redo --task-dir "$TASK" --cid "$CID" --from <步骤名>` 清除该步及下游状态，再执行 `run --until 9`。
 3. **处理暂扣与修订**：第 9 步暂扣的硬疑点用 `listen-queue` / `listen-import` 导回人工听音结果；剔除片中冗余闲聊用 `trim`；已发布稿件做换源修订用 `revise`，仅改标题用 `retitle`。完整主机环境要求见[建频道与环境配置](../../profiles/SETUP.md)。
+
+## 3. 离线可视化审片与标注页面
+
+需要人工核对多轨对齐、时间轴或逐句说话人标签时，可生成离线 HTML 页面在本地浏览器中审阅：
+
+```bash
+.venv/bin/python scripts/multitrack_showroom.py --help
+.venv/bin/python scripts/multitrack_timeline.py --help
+.venv/bin/python scripts/speaker_label_page.py --help
+```

@@ -9,6 +9,32 @@ Writes DIR/f_<seconds>.png (full resolution) and DIR/contact.jpg; file names and
 import argparse, os, subprocess, glob, re
 from PIL import Image, ImageDraw, ImageFont
 
+def _oss_load_cjk_font(size: int):
+    import os as _os
+    from pathlib import Path as _Path
+    from PIL import ImageFont as _ImageFont
+    _repo = _Path(__file__).resolve().parents[3]
+    _candidates = [
+        _os.environ.get("MANUAL_LANE_COVER_FONT", "").strip(),
+        str(_repo / "assets/manual_lane/fonts/ResourceHanRoundedCN-Heavy.ttf"),
+        str(_repo / "assets/manual_lane/fonts/SourceHanSansSC-Heavy.otf"),
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+    ]
+    for _cand in _candidates:
+        if _cand and _os.path.exists(_cand):
+            try:
+                return _ImageFont.truetype(_cand, size)
+            except OSError:
+                continue
+    return _ImageFont.load_default()
+
+
 def secs(t):
     parts = [float(p) for p in t.split(':')]
     return sum(p * 60 ** i for i, p in enumerate(reversed(parts)))
@@ -38,8 +64,7 @@ def main():
     tw = 480; th = round(tw * Image.open(frames[0][1]).height / Image.open(frames[0][1]).width); cols = 4
     rows = (len(frames) + cols - 1) // cols
     sheet = Image.new('RGB', (cols * (tw + 6) + 6, rows * (th + 6) + 6), 'white'); d = ImageDraw.Draw(sheet)
-    try: font = ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial.ttf', 26)
-    except OSError: font = ImageFont.load_default()
+    font = _oss_load_cjk_font(26)
     for k, (t, q) in enumerate(frames):
         x = 6 + (k % cols) * (tw + 6); y = 6 + (k // cols) * (th + 6)
         sheet.paste(Image.open(q).convert('RGB').resize((tw, th)), (x, y))

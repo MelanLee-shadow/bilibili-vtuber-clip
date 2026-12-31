@@ -244,3 +244,371 @@ def test_final_self_reference_notice_survives_high_confidence_without_holding(tm
     for cid in ("clip", None):
         assert cli.cmd_status(Namespace(task_dir=tmp_path, cid=cid)) == 0
         assert ("自称提醒" in capsys.readouterr().out) != corrected
+
+
+@pytest.mark.parametrize("affects_meaning", [False, True], ids=["non-meaning-released", "meaning-affecting-held"])
+def test_wide_audio_non_meaning_vote_pending_releases_only_when_not_affecting_meaning(
+    tmp_path, monkeypatch, affects_meaning
+):
+    """After wide-window listening, a low-confidence `affects_meaning=False` decision with no blocked text rewrite
+    clears `vote_pending` (e.g. gift-thanks nickname differences per HOLD_RULE), while `affects_meaning=True` stays held."""
+    _providers(monkeypatch)
+    main = {"id": "d493", "confidence": "低", "affects_meaning": affects_meaning, "reason": "初审未听宽窗"}
+    wide = {"id": "d493", "confidence": "低", "affects_meaning": affects_meaning, "reason": "宽窗复听后确认"}
+    ctx, steps, cpa, _, fmr = _runner(tmp_path, monkeypatch, _answer([main]), text="谢谢不爱王棒棒糖")
+    path = ctx.clip_dir / "subs/doubts.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    rows[0].update(
+        vote_pending=True,
+        confidence="低",
+        affects_meaning=True,
+        vote_conflicts=[{"candidates": ["不爱王", "不玩王"], "phonetic": "near"}],
+        candidates=[{"text": t, "source": "multi_run", "sources": ["multi_run"]} for t in ("不爱王", "不玩王")],
+    )
+    path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    cpa.responses.extend([_answer([wide]), _answer([wide])])
+
+    assert run_clip(ctx, steps).stopped_at is None
+    assert cpa.calls[:2] == ["review", "review-wide-held-1"]
+    row = _row(ctx)
+    assert row["vote_pending"] is affects_meaning
+    assert doubt_policy.is_hold(row) is affects_meaning
+    assert ("attest" in fmr) is (not affects_meaning)
+
+
+def test_review_decision_allowed_vote_pending_boundaries():
+    from src.autoslice.manual_lane import playbook_vote as pv
+
+    base = {
+        "id": "d028",
+        "state": "KEEP",
+        "final_text": "谢谢不爱王棒棒糖",
+        "confidence": "低",
+        "affects_meaning": True,
+        "vote_pending": True,
+        "vote_conflicts": [{"candidates": ["不爱王", "不玩王"], "phonetic": "near"}],
+    }
+    # 1. Unheard `vote_needs_audio` row cannot be cleared even when `affects_meaning=False`.
+    unheard = dict(base)
+    skipped: list[str] = []
+    assert pv.review_decision_allowed(unheard, "d028", "低", set(), skipped, affects_meaning=False) is False
+    assert unheard["vote_pending"] is True and skipped
+
+    # 2. Heard row with `affects_meaning=False` and no blocked edit clears `vote_pending`.
+    heard_ok = dict(base)
+    skipped = []
+    assert pv.review_decision_allowed(heard_ok, "d028", "低", {"d028"}, skipped, affects_meaning=False) is True
+    assert heard_ok["vote_pending"] is False and not skipped
+
+    # 3. Heard row with `affects_meaning=True` keeps `vote_pending=True`.
+    heard_meaning = dict(base)
+    assert pv.review_decision_allowed(heard_meaning, "d028", "低", {"d028"}, skipped, affects_meaning=True) is True
+    assert heard_meaning["vote_pending"] is True
+
+    # 4. Heard row with blocked subtitle edit is rejected unconditionally; empty `final_text` keeps `vote_pending=True`.
+    heard_blocked = dict(base)
+    skipped = []
+    assert pv.review_decision_allowed(
+        heard_blocked, "d028", "低", {"d028"}, skipped, affects_meaning=False, edit_blocked=True
+    ) is False
+    assert heard_blocked["vote_pending"] is True and skipped
+
+    heard_empty = dict(base, final_text="")
+    skipped = []
+    assert pv.review_decision_allowed(heard_empty, "d028", "低", {"d028"}, skipped, affects_meaning=False) is True
+    assert heard_empty["vote_pending"] is True
+
+    # 5. Intentionally dropped row (`is_dropped`) with empty `final_text` is allowed to clear `vote_pending`.
+    heard_dropped = dict(base, state="ADOPT", dropped=True, final_text="")
+    assert pv.review_decision_allowed(heard_dropped, "d028", "低", {"d028"}, skipped, affects_meaning=False) is True
+    assert heard_dropped["vote_pending"] is False
+
+    # 6. `state == "UNRESOLVED"` cannot clear via low-confidence `affects_meaning=False`, or via high-confidence
+    # `affects_meaning=False` when there is no standing final text (and not `is_dropped`).
+    unresolved = dict(base, state="UNRESOLVED")
+    skipped = []
+    assert pv.review_decision_allowed(unresolved, "d028", "低", {"d028"}, skipped, affects_meaning=False) is False
+    assert unresolved["vote_pending"] is True and skipped
+
+    unresolved_empty = dict(base, state="UNRESOLVED", final_text="")
+    skipped = []
+    assert pv.review_decision_allowed(
+        unresolved_empty, "d028", "高", {"d028"}, skipped, affects_meaning=False, selected_text=""
+    ) is False
+    assert unresolved_empty["vote_pending"] is True and skipped
+
+
+def test_wide_review_unsure_mark_rejected_keeps_vote_pending_and_blocks_attest(tmp_path, monkeypatch):
+    """[B-P0-1] When `listen_mark_entry.settle_edits` rejects a `（?）` rewrite, `vote_pending` stays True and `attest` is blocked."""
+    _providers(monkeypatch)
+    main = {"id": "d493", "confidence": "低", "affects_meaning": True, "reason": "初审未定"}
+    wide = {"id": "d493", "confidence": "高", "affects_meaning": True, "reason": "宽窗复听"}
+    bad_fix = {"subtitles": [{"cue_id": 1, "text": "我们能成为幽默小丑（?）吗"}]}
+    ctx, steps, cpa, _, fmr = _runner(tmp_path, monkeypatch, _answer([main]), text="我们能成为幽默小轴吗")
+    path = ctx.clip_dir / "subs/doubts.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    rows[0].update(
+        vote_pending=True,
+        confidence="低",
+        affects_meaning=True,
+        vote_conflicts=[{"candidates": ["幽默小轴", "幽默小丑"], "phonetic": "near"}],
+        candidates=[{"text": t, "source": "multi_run", "sources": ["multi_run"]} for t in ("幽默小轴", "幽默小丑")],
+    )
+    path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    cpa.responses.extend([_answer([wide], fixes=bad_fix), _answer([wide], fixes=bad_fix)])
+
+    assert run_clip(ctx, steps).stopped_at is None
+    assert "幽默小轴" in (ctx.clip_dir / "subs/final.srt").read_text(encoding="utf-8")
+    row = _row(ctx)
+    assert row["vote_pending"] is True
+    assert doubt_policy.is_hold(row) is True
+    assert "attest" not in fmr
+
+
+@pytest.mark.parametrize("confidence", ["高", "低"])
+def test_wide_review_gift_near_sound_rejected_keeps_vote_pending_and_blocks_attest(tmp_path, monkeypatch, confidence):
+    """[B-P0-1] When `gift_names.settle_edits` rejects an ambiguous gift rewrite, `vote_pending` stays True and `attest` is blocked."""
+    from types import SimpleNamespace
+    from src.autoslice.manual_lane import gift_names
+
+    _providers(monkeypatch)
+    monkeypatch.setattr(
+        gift_names,
+        "scan",
+        lambda *_a, **_kw: SimpleNamespace(fixes=[], holds=[("棒棒糖", ("棒棒糖", "泡泡糖"))]),
+    )
+    main = {"id": "d493", "confidence": "低", "affects_meaning": True, "reason": "初审未定"}
+    wide = {"id": "d493", "confidence": confidence, "affects_meaning": False, "reason": "宽窗复听"}
+    gift_fix = {"subtitles": [{"cue_id": 1, "text": "谢谢阿明送的棒棒糖"}]}
+    ctx, steps, cpa, _, fmr = _runner(tmp_path, monkeypatch, _answer([main]), text="谢谢阿明送的泡泡糖")
+    path = ctx.clip_dir / "subs/doubts.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    rows[0].update(
+        vote_pending=True,
+        confidence="低",
+        affects_meaning=True,
+        vote_conflicts=[{"candidates": ["泡泡糖", "棒棒糖"], "phonetic": "near"}],
+        candidates=[{"text": t, "source": "multi_run", "sources": ["multi_run"]} for t in ("泡泡糖", "棒棒糖")],
+    )
+    path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    cpa.responses.extend([_answer([wide], fixes=gift_fix), _answer([wide], fixes=gift_fix)])
+
+    assert run_clip(ctx, steps).stopped_at is None
+    assert "泡泡糖" in (ctx.clip_dir / "subs/final.srt").read_text(encoding="utf-8")
+    row = _row(ctx)
+    assert row["vote_pending"] is True
+    assert doubt_policy.is_hold(row) is True
+    assert "attest" not in fmr
+
+
+def test_wide_review_same_round_hold_wins_over_non_meaning_doubt_decision(tmp_path, monkeypatch):
+    """[B-P0-1] Explicit same-round `holds` must override `doubt_decisions(affects_meaning=False)` and keep the cue held."""
+    _providers(monkeypatch)
+    main = {"id": "d493", "confidence": "低", "affects_meaning": True, "reason": "初审未定"}
+    wide_decision = {"id": "d493", "confidence": "低", "affects_meaning": False, "reason": "昵称不改句意"}
+    wide_holds = [{"cue_id": 1, "reason": "后半句关键动词听不清，影响句意"}]
+    ctx, steps, cpa, _, fmr = _runner(tmp_path, monkeypatch, _answer([main]), text="谢谢不爱王棒棒糖")
+    path = ctx.clip_dir / "subs/doubts.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    rows[0].update(
+        vote_pending=True,
+        confidence="低",
+        affects_meaning=True,
+        vote_conflicts=[{"candidates": ["不爱王", "不玩王"], "phonetic": "near"}],
+        candidates=[{"text": t, "source": "multi_run", "sources": ["multi_run"]} for t in ("不爱王", "不玩王")],
+    )
+    path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    wide_payload = json.loads(_answer([wide_decision]))
+    wide_payload["holds"] = wide_holds
+    wide_ans = json.dumps(wide_payload, ensure_ascii=False)
+    cpa.responses.extend([wide_ans, wide_ans])
+
+    assert run_clip(ctx, steps).stopped_at is None
+    row = _row(ctx)
+    assert row["vote_pending"] is True
+    assert row["affects_meaning"] is True
+    assert row["confidence"] == "低"
+    assert str(row.get("review_note") or "").startswith("复审：")
+    assert doubt_policy.is_hold(row) is True
+    assert "attest" not in fmr
+
+
+def test_wide_review_unresolved_state_cannot_clear_via_low_confidence_non_meaning(tmp_path, monkeypatch):
+    """[B-P1-2] `state == 'UNRESOLVED'` must never clear via low-confidence `affects_meaning=False` or slip past `attest`."""
+    _providers(monkeypatch)
+    main = {"id": "d493", "confidence": "低", "affects_meaning": True, "reason": "初审未定"}
+    wide = {"id": "d493", "confidence": "低", "affects_meaning": False, "reason": "昵称不改句意"}
+    ctx, steps, cpa, _, fmr = _runner(tmp_path, monkeypatch, _answer([main]), text="谢谢不爱王棒棒糖")
+    path = ctx.clip_dir / "subs/doubts.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    rows[0].update(
+        state="UNRESOLVED",
+        final_text="谢谢不爱王棒棒糖",
+        vote_pending=True,
+        confidence="低",
+        affects_meaning=True,
+        vote_conflicts=[{"candidates": ["不爱王", "不玩王"], "phonetic": "near"}],
+        candidates=[{"text": t, "source": "multi_run", "sources": ["multi_run"]} for t in ("不爱王", "不玩王")],
+    )
+    path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    cpa.responses.extend([_answer([wide]), _answer([wide])])
+
+    assert run_clip(ctx, steps).stopped_at is None
+    row = _row(ctx)
+    assert row["state"] == "UNRESOLVED"
+    assert row["vote_pending"] is True
+    assert doubt_policy.is_hold(row) is True
+    assert sp.grade_of(row) == "D"
+    assert sp.grade_of({"id": "d493", "state": "UNRESOLVED", "affects_meaning": False, "confidence": "低", "final_text": "有字"}) == "D"
+    assert "attest" not in fmr
+
+
+@pytest.mark.parametrize("bad_affects", [None, "false", 0], ids=["none", "str-false", "int-zero"])
+def test_affects_meaning_invalid_values_never_release_vote_pending(tmp_path, monkeypatch, bad_affects):
+    """Non-boolean `affects_meaning` values (None / 'false' / 0) must never release `vote_pending` or pass `attest`."""
+    from src.autoslice.manual_lane import playbook_vote as pv
+
+    unit_row = {
+        "id": "d028",
+        "state": "KEEP",
+        "final_text": "谢谢不爱王棒棒糖",
+        "confidence": "低",
+        "affects_meaning": True,
+        "vote_pending": True,
+        "vote_conflicts": [{"candidates": ["不爱王", "不玩王"], "phonetic": "near"}],
+    }
+    assert pv.review_decision_allowed(unit_row, "d028", "低", {"d028"}, [], affects_meaning=bad_affects) is True
+    assert unit_row["vote_pending"] is True
+
+    _providers(monkeypatch)
+    main = {"id": "d493", "confidence": "低", "affects_meaning": True, "reason": "初审未定"}
+    wide = {"id": "d493", "confidence": "低", "affects_meaning": bad_affects, "reason": "宽窗复听"}
+    ctx, steps, cpa, _, fmr = _runner(tmp_path, monkeypatch, _answer([main]), text="谢谢不爱王棒棒糖")
+    path = ctx.clip_dir / "subs/doubts.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    rows[0].update(
+        vote_pending=True,
+        confidence="低",
+        affects_meaning=True,
+        vote_conflicts=[{"candidates": ["不爱王", "不玩王"], "phonetic": "near"}],
+        candidates=[{"text": t, "source": "multi_run", "sources": ["multi_run"]} for t in ("不爱王", "不玩王")],
+    )
+    path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    cpa.responses.extend([_answer([wide]), _answer([wide])])
+
+    assert run_clip(ctx, steps).stopped_at is None
+    row = _row(ctx)
+    assert row["vote_pending"] is True
+    assert doubt_policy.is_hold(row) is True
+    assert "attest" not in fmr
+
+
+def test_wide_review_writing_canon_idempotent_normalization_lifts_hold_and_attests(tmp_path, monkeypatch):
+    """[P0-1] `writing_canon.settle_edits` normalizing `Mujica -> mujica` back to current text is idempotent, not a rejection."""
+    _providers(monkeypatch)
+    main = {"id": "d493", "confidence": "低", "affects_meaning": True, "reason": "初审未定"}
+    wide = {"id": "d493", "confidence": "高", "affects_meaning": False, "reason": "宽窗复听确认是mujica"}
+    canon_fix = {"subtitles": [{"cue_id": 1, "text": "今天玩Mujica真开心"}]}
+    ctx, steps, cpa, _, fmr = _runner(tmp_path, monkeypatch, _answer([main]), text="今天玩mujica真开心")
+    path = ctx.clip_dir / "subs/doubts.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    rows[0].update(
+        vote_pending=True,
+        confidence="低",
+        affects_meaning=True,
+        vote_conflicts=[{"candidates": ["mujica", "木吉他"], "phonetic": "near"}],
+        candidates=[{"text": t, "source": "multi_run", "sources": ["multi_run"]} for t in ("mujica", "木吉他")],
+    )
+    path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    cpa.responses.extend([_answer([wide], fixes=canon_fix), _answer([wide], fixes=canon_fix)])
+
+    assert run_clip(ctx, steps).stopped_at is None
+    assert "今天玩mujica真开心" in (ctx.clip_dir / "subs/final.srt").read_text(encoding="utf-8")
+    row = _row(ctx)
+    assert row["vote_pending"] is False
+    assert doubt_policy.is_hold(row) is False
+    assert "attest" in fmr
+
+
+def test_wide_review_gift_names_idempotent_correction_lifts_hold_and_attests(tmp_path, monkeypatch):
+    """[P0-1] `gift_names.settle_edits` correcting `邦邦糖 -> 棒棒糖` back to current text is idempotent, not a rejection."""
+    _providers(monkeypatch)
+    main = {"id": "d493", "confidence": "低", "affects_meaning": True, "reason": "初审未定"}
+    wide = {"id": "d493", "confidence": "高", "affects_meaning": False, "reason": "宽窗复听确认是棒棒糖"}
+    gift_fix = {"subtitles": [{"cue_id": 1, "text": "谢谢阿明送的邦邦糖"}]}
+    ctx, steps, cpa, _, fmr = _runner(tmp_path, monkeypatch, _answer([main]), text="谢谢阿明送的棒棒糖")
+    path = ctx.clip_dir / "subs/doubts.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    rows[0].update(
+        vote_pending=True,
+        confidence="低",
+        affects_meaning=True,
+        vote_conflicts=[{"candidates": ["棒棒糖", "邦邦糖"], "phonetic": "near"}],
+        candidates=[{"text": t, "source": "multi_run", "sources": ["multi_run"]} for t in ("棒棒糖", "邦邦糖")],
+    )
+    path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    cpa.responses.extend([_answer([wide], fixes=gift_fix), _answer([wide], fixes=gift_fix)])
+
+    assert run_clip(ctx, steps).stopped_at is None
+    assert "谢谢阿明送的棒棒糖" in (ctx.clip_dir / "subs/final.srt").read_text(encoding="utf-8")
+    row = _row(ctx)
+    assert row["vote_pending"] is False
+    assert doubt_policy.is_hold(row) is False
+    assert "attest" in fmr
+
+
+def test_wide_review_mixed_homophone_vote_and_typo_unsure_rejected_never_attests(tmp_path, monkeypatch):
+    """[P0-2] Rejected `（?）` rewrite with low-confidence `affects_meaning=False` must not write `affects_meaning=False` or attest."""
+    _providers(monkeypatch)
+    wide = {"id": "d493", "confidence": "低", "affects_meaning": False, "reason": "改完小丑后只剩同音不影响句意"}
+    bad_fix = {"subtitles": [{"cue_id": 1, "text": "谢谢小琳的幽默小丑（?）"}]}
+    ctx, steps, cpa, _, fmr = _runner(tmp_path, monkeypatch, _answer([]), text="谢谢小琳的幽默小轴")
+    path = ctx.clip_dir / "subs/doubts.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    rows[0].update(
+        vote_pending=True,
+        confidence="低",
+        affects_meaning=True,
+        vote_conflicts=[{"candidates": ["小琳", "小霖"], "phonetic": "same"}],
+        readings={"asr:mai": "谢谢小琳的幽默小丑", "asr:moss": "谢谢小琳的幽兰小筑"},
+    )
+    path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    cpa.responses.extend([_answer([wide], fixes=bad_fix), _answer([wide], fixes=bad_fix)])
+
+    assert run_clip(ctx, steps).stopped_at is None
+    assert "幽默小轴" in (ctx.clip_dir / "subs/final.srt").read_text(encoding="utf-8")
+    row = _row(ctx)
+    assert row["affects_meaning"] is True
+    assert row["vote_pending"] is True
+    assert doubt_policy.is_hold(row) is True
+    assert "attest" not in fmr
+
+
+def test_wide_review_unresolved_without_owned_cue_cannot_clear_via_high_confidence_non_meaning(tmp_path, monkeypatch):
+    """[P0-3] Unowned `state == 'UNRESOLVED'` (empty `selected_text`, not `is_dropped`) cannot clear via high-confidence `affects_meaning=False`."""
+    _providers(monkeypatch)
+    main = {"id": "d493", "confidence": "低", "affects_meaning": True, "reason": "初审未定"}
+    wide = {"id": "d493", "confidence": "高", "affects_meaning": False, "reason": "背景杂音无需出字幕"}
+    ctx, steps, cpa, _, fmr = _runner(tmp_path, monkeypatch, _answer([main]), text="紫伞借给北风")
+    path = ctx.clip_dir / "subs/doubts.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    rows[0].update(
+        cue_id=99,
+        start_s=10.0,
+        end_s=12.0,
+        state="UNRESOLVED",
+        final_text="",
+        dropped=False,
+        confidence="低",
+        affects_meaning=True,
+    )
+    path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    cpa.responses.extend([_answer([wide]), _answer([wide])])
+
+    assert run_clip(ctx, steps).stopped_at is None
+    row = _row(ctx)
+    assert row["state"] == "UNRESOLVED"
+    assert row["affects_meaning"] is True
+    assert doubt_policy.is_hold(row) is True
+    assert sp.grade_of(row) == "D"
+    assert "attest" not in fmr

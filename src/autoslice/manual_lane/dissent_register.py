@@ -96,6 +96,10 @@ def process_lines(state: ClipState) -> list[str]:
 def write_section(state: ClipState, path: Path) -> None:
     """REVIEW.md's section for the objections (SECTION, always the last one): every objection in full with its
     disposition, or 无 for a clip where something is the owner's and the review had none.  Written again each time."""
+    from . import compliance_gate
+
+    if path.is_file():
+        compliance_gate.write_review_compliance_section(path.parent.parent, path)
     found, review = items(state), state.data.get("review")
     if not found and (review is None or review.get("dissent") is None):
         return

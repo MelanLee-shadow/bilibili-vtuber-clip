@@ -5,7 +5,7 @@ delivery-local duration or a padded-local endpoint cannot sign a source clock.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 import json
 from pathlib import Path
 
@@ -50,7 +50,8 @@ def _chain_document(path: Path) -> list[object]:
 
 
 def published_recall_inputs(authority_path: Path, candidate_ids: Iterable[str], *,
-                            within: Path | None = None) -> tuple[set[Path], bool]:
+                            within: Path | None = None,
+                            normalize_path: Callable[[Path], Path] | None = None) -> tuple[set[Path], bool]:
     """Every file a published candidate's recall or same-BV repair replays.
 
     Single definition for runtime GC protection.  It starts at the verified
@@ -68,15 +69,20 @@ def published_recall_inputs(authority_path: Path, candidate_ids: Iterable[str], 
 
     ids = {str(cid) for cid in candidate_ids if cid}
     authority_path = Path(authority_path)
+    if normalize_path is not None:
+        authority_path = normalize_path(authority_path)
     files: set[Path] = set()
     complete = authority_path.is_file() and not authority_path.is_symlink()
     if complete:
         documents = _chain_document(authority_path)
         complete = bool(documents) and isinstance(documents[0], Mapping) and all(
-            path.is_file() for path in _hash_bindings(documents[0]))
+            (normalize_path(path) if normalize_path is not None else path).is_file()
+            for path in _hash_bindings(documents[0]))
     queue, seen = [authority_path], set()
     while queue:
         path = queue.pop()
+        if normalize_path is not None:
+            path = normalize_path(path)
         if path in seen or within is not None and within not in path.parents:
             continue
         seen.add(path)

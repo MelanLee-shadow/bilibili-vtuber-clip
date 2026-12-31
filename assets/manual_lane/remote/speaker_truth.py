@@ -251,7 +251,7 @@ def load_sets(R, root, host, skip=(), legacy=False):
 
 # ------------------------------------------------------------------------------------------------ model (v8 recipe)
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import GroupKFold
+from sklearn.model_selection import GroupKFold, StratifiedGroupKFold, StratifiedKFold
 
 
 class TextPrep:
@@ -451,6 +451,18 @@ def retrain(a):
     log("wrote", vd, "report", out / "report.json")
 
 
+def _write_json_atomic(path: Path, payload, *, indent: int | None = 1) -> None:
+    """Write strict JSON (rejecting NaN/Infinity) atomically via same-directory temp file."""
+    text = json.dumps(payload, ensure_ascii=False, indent=indent, allow_nan=False) + ("\n" if indent is not None else "")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def write_version(vd, base, clf):
     """A classifier as a workspace with the frozen v8 layout speaker_v8_run.sh reads."""
     (vd / "code").mkdir(parents=True, exist_ok=True)
@@ -460,7 +472,20 @@ def write_version(vd, base, clf):
         txt = (base / "code" / f).read_text(encoding="utf-8").replace(str(base), str(vd))
         (vd / "code" / f).write_text(txt, encoding="utf-8")
     (vd / "in" / "truth_rows.json").write_text("[]", encoding="utf-8")
-    (vd / "out" / "final" / "classifier.json").write_text(json.dumps(clf, ensure_ascii=False), encoding="utf-8")
+    out_clf = dict(clf)
+    if "single_vod" not in out_clf:
+        base_clf_p = base / "out" / "final" / "classifier.json"
+        if base_clf_p.is_file():
+            try:
+                base_sv = json.loads(base_clf_p.read_text(encoding="utf-8")).get("single_vod")
+                if isinstance(base_sv, dict) and base_sv:
+                    out_clf["single_vod"] = base_sv
+            except (OSError, json.JSONDecodeError):
+                pass
+    _write_json_atomic(vd / "out" / "final" / "classifier.json", out_clf, indent=None)
+    enroll_src = base / "out" / "emb_enroll.npz"
+    if enroll_src.is_file():
+        shutil.copy(enroll_src, vd / "out" / "emb_enroll.npz")
     shutil.copy(Path(__file__).with_name("speaker_score.py"), vd / "score.py")
     return vd
 
@@ -588,6 +613,443 @@ def session(a):
         list(missing))
 
 
+# ------------------------------------------------------------------------------------------------ single-vod v2 export
+def _huber_center_train(emb, speaker_basis, dur_s=None, delta=0.35, n_iter=15, min_cues=4):
+    e = l2(np.asarray(emb, dtype=np.float64))
+    if e.ndim != 2 or e.shape[0] == 0:
+        return e
+    obs_mask = np.linalg.norm(e, axis=1) > 1e-9
+    e_out = np.where(obs_mask[:, None], e, 0.0)
+    if int(np.sum(obs_mask)) < min_cues:
+        return e_out
+    u = np.asarray(speaker_basis, dtype=np.float64)
+    q, _ = np.linalg.qr(u, mode="reduced") if u.size else (np.zeros((e.shape[1], 0)), None)
+    e_obs = e[obs_mask]
+    if dur_s is not None:
+        d_arr = np.maximum(np.asarray(dur_s, dtype=np.float64).reshape(-1)[obs_mask], 0.05)
+        base_w = d_arr / (d_arr + 0.6)
+    else:
+        base_w = np.ones(e_obs.shape[0], dtype=np.float64)
+    base_w = base_w / max(float(base_w.sum()), 1e-12)
+    c = (base_w[:, None] * e_obs).sum(axis=0)
+    for _ in range(n_iter):
+        dist = np.linalg.norm(e_obs - c[None, :], axis=1)
+        hw = np.where(dist <= delta, 1.0, delta / np.maximum(dist, 1e-12))
+        tw = base_w * hw
+        if float(tw.sum()) < 1e-12:
+            break
+        c = (tw[:, None] * e_obs).sum(axis=0) / float(tw.sum())
+    c_perp = c - (c @ q) @ q.T if q.shape[1] else c
+    e_out[obs_mask] = e_obs - c_perp[None, :]
+    return e_out
+
+
+def _fit_std_lr(X, y, C, sample_weight=None, class_weight=None, as_softmax=False):
+    X_fin = np.where(np.isfinite(X), np.asarray(X, dtype=np.float64), np.nan)
+    has_fin = np.any(np.isfinite(X_fin), axis=0)
+    mu = np.zeros(X_fin.shape[1], dtype=np.float64)
+    sd = np.ones(X_fin.shape[1], dtype=np.float64)
+    if np.any(has_fin):
+        mu[has_fin] = np.nanmean(X_fin[:, has_fin], axis=0)
+        sd_fin = np.nanstd(X_fin[:, has_fin], axis=0) + 1e-6
+        sd[has_fin] = np.where(np.isfinite(sd_fin) & (sd_fin > 1e-6), sd_fin, 1.0)
+    mu = np.where(np.isfinite(mu), mu, 0.0)
+    scale = 1.0 / math.sqrt(max(X_fin.shape[1], 1))
+    Z = np.where(np.isfinite(X_fin), (X_fin - mu) / sd, 0.0) * scale
+    m = LogisticRegression(C=C, max_iter=800, class_weight=class_weight, random_state=42)
+    m.fit(Z, y, sample_weight=sample_weight)
+    coef, intercept = softmax_rows(m) if as_softmax else (m.coef_, m.intercept_)
+    return dict(
+        mean=mu.tolist(),
+        sd=sd.tolist(),
+        block_scale=float(scale),
+        coef=coef.tolist(),
+        intercept=intercept.tolist(),
+    ), m, (mu, sd, scale)
+
+
+def _pred_std_lr_logit(X, cfg):
+    mu = np.asarray(cfg["mean"], dtype=np.float64)
+    sd = np.maximum(np.nan_to_num(np.asarray(cfg["sd"], dtype=np.float64), nan=1.0, posinf=1.0, neginf=1.0), 1e-9)
+    scale = float(cfg.get("block_scale", 1.0))
+    X_arr = np.asarray(X, dtype=np.float64)
+    Z = np.where(np.isfinite(X_arr), (X_arr - mu) / sd, 0.0) * scale
+    w = np.asarray(cfg["coef"], dtype=np.float64)
+    b = np.asarray(cfg["intercept"], dtype=np.float64)
+    return (Z @ w.T + b[None, :]).reshape(-1)
+
+
+def _degradation_cues_train(d_arr, v_raw, bre_raw=None):
+    """Exact 4-d bounded degradation vector q_t matching single_vod_speaker.degradation_cues."""
+    d = np.maximum(np.asarray(d_arr, dtype=np.float64).reshape(-1), 0.05)
+    n = d.shape[0]
+    q_dur = 1.0 / (1.0 + d / 0.8)
+    voiced = np.full(n, 0.75, dtype=np.float64)
+    f0_sd = np.zeros(n, dtype=np.float64)
+    if v_raw is not None:
+        v = np.asarray(v_raw, dtype=np.float64)
+        if v.ndim == 2 and v.shape[0] == n:
+            if v.shape[1] >= 5:
+                voiced = np.where(np.isfinite(v[:, 4]), v[:, 4], 0.3)
+            if v.shape[1] >= 4:
+                f0_sd = np.where(np.isfinite(v[:, 3]), v[:, 3], 0.0)
+    q_unv = np.clip(1.0 - voiced, 0.0, 1.0)
+    q_f0 = np.clip(f0_sd / 0.35, 0.0, 2.0)
+    b_flat = np.zeros(n, dtype=np.float64)
+    if bre_raw is not None:
+        b = np.asarray(bre_raw, dtype=np.float64)
+        if b.ndim == 2 and b.shape[0] == n and b.shape[1] >= 2:
+            b_flat = np.where(np.isfinite(b[:, 1]), b[:, 1], 0.0)
+    q_flat = np.clip(b_flat, 0.0, 1.0)
+    return np.column_stack([q_dur, q_unv, q_f0, q_flat])
+
+
+def _valid_binary_splits(splits, y_bin):
+    """Return True iff every fold has sufficient rows of both classes in train and validation covers all rows."""
+    if len(splits) < 2:
+        return False
+    min_cls = int(min(np.sum(y_bin == 0), np.sum(y_bin == 1)))
+    min_tr_cls = min(3, max(1, min_cls // 2))
+    covered = np.zeros(len(y_bin), dtype=bool)
+    for tr_i, va_i in splits:
+        if len(tr_i) == 0 or len(va_i) == 0:
+            return False
+        y_tr = y_bin[tr_i]
+        if int(np.sum(y_tr == 0)) < min_tr_cls or int(np.sum(y_tr == 1)) < min_tr_cls:
+            return False
+        covered[va_i] = True
+    return bool(np.all(covered))
+
+
+def _choose_cone_cv_splits(e_hat, y_bin, sess):
+    """Choose leakage-free CV splits that never collapse OOF on label-collinear groups."""
+    uniq_g = np.unique(sess)
+    pos_g = {g for g in uniq_g if np.any(y_bin[sess == g] == 1)}
+    neg_g = {g for g in uniq_g if np.any(y_bin[sess == g] == 0)}
+    has_multiclass_groups = bool(pos_g & neg_g)
+
+    if len(uniq_g) >= 2 and len(pos_g) >= 2 and len(neg_g) >= 2:
+        if has_multiclass_groups:
+            cand = list(GroupKFold(min(8, len(uniq_g))).split(e_hat, groups=sess))
+            if _valid_binary_splits(cand, y_bin):
+                return cand
+        n_sg = min(8 if has_multiclass_groups else 5, len(pos_g), len(neg_g))
+        if n_sg >= 2:
+            cand = list(StratifiedGroupKFold(n_splits=n_sg).split(e_hat, y_bin, groups=sess))
+            if _valid_binary_splits(cand, y_bin):
+                return cand
+
+    min_cls = int(min(np.sum(y_bin == 0), np.sum(y_bin == 1)))
+    if min_cls >= 2:
+        return list(StratifiedKFold(n_splits=min(5, min_cls), shuffle=True, random_state=42).split(e_hat, y_bin))
+    return None
+
+
+def _fit_cone_stacking(
+    e_hat,
+    v_raw,
+    d_arr,
+    y_bin,
+    sess,
+    sw,
+    c_emb_bin,
+    c_voice_bin,
+    bre_raw=None,
+    *,
+    class_weight=None,
+):
+    """Fit sign-preserving monotone cone stacking (w_cone, gamma_bin, b_host) via non-degenerate OOF."""
+    from scipy.optimize import minimize
+
+    if len(np.unique(y_bin)) < 2:
+        return [1.0, 0.3], [0.35, 0.15, 0.15, 0.10], 0.0
+
+    splits = _choose_cone_cv_splits(e_hat, y_bin, sess)
+    oof = np.zeros((len(y_bin), 2), dtype=np.float64)
+    if splits is not None:
+        for tr_i, va_i in splits:
+            ec, _, _ = _fit_std_lr(e_hat[tr_i], y_bin[tr_i], C=c_emb_bin, sample_weight=sw[tr_i], class_weight=class_weight)
+            vc, _, _ = _fit_std_lr(v_raw[tr_i], y_bin[tr_i], C=c_voice_bin, sample_weight=sw[tr_i], class_weight=class_weight)
+            oof[va_i, 0] = _pred_std_lr_logit(e_hat[va_i], ec)
+            oof[va_i, 1] = _pred_std_lr_logit(v_raw[va_i], vc)
+    else:
+        ec, _, _ = _fit_std_lr(e_hat, y_bin, C=c_emb_bin, sample_weight=sw, class_weight=class_weight)
+        vc, _, _ = _fit_std_lr(v_raw, y_bin, C=c_voice_bin, sample_weight=sw, class_weight=class_weight)
+        oof[:, 0] = _pred_std_lr_logit(e_hat, ec)
+        oof[:, 1] = _pred_std_lr_logit(v_raw, vc)
+
+    Q = _degradation_cues_train(d_arr, v_raw, bre_raw)
+    yf = y_bin.astype(np.float64)
+    if class_weight == "balanced":
+        pos_frac = max(float(np.mean(yf == 1.0)), 1e-6)
+        neg_frac = max(float(np.mean(yf == 0.0)), 1e-6)
+        bw = np.where(yf == 1.0, 0.5 / pos_frac, 0.5 / neg_frac)
+    else:
+        bw = np.ones_like(yf)
+
+    def loss_fn(theta):
+        w = np.exp(theta[:2])
+        gam = np.logaddexp(0.0, theta[2:6])
+        b0 = theta[6]
+        llr = (oof @ w) / (1.0 + Q @ gam) + b0
+        bce = float(np.mean(bw * np.logaddexp(0.0, np.where(yf == 1.0, -llr, llr))))
+        reg = 1e-3 * (float(np.sum((w - 1.0) ** 2)) + float(np.sum(gam ** 2)))
+        return bce + reg
+
+    init = np.array([math.log(0.7), math.log(0.3), -1.0, -1.5, -1.5, -2.0, 0.0], dtype=np.float64)
+    res = minimize(loss_fn, init, method="L-BFGS-B")
+    th = res.x
+    w_cone = np.exp(th[:2]).tolist()
+    gamma_bin = np.logaddexp(0.0, th[2:6]).tolist()
+    b_host = float(th[6])
+    return w_cone, gamma_bin, b_host
+
+
+def build_single_vod_head(
+    emb,
+    voice,
+    dur_s,
+    speakers,
+    sessions,
+    host,
+    *,
+    bre=None,
+    guest_classes=None,
+    binary_class_weight=None,
+    c_emb_bin=0.30,
+    c_voice_bin=0.10,
+    c_emb_mc=0.60,
+    c_voice_mc=0.15,
+    tau_os=0.55,
+    kappa_os=12.0,
+):
+    """Fit and export deterministic ``single-vod.v2`` open-set hierarchical head (no mic block)."""
+    e_raw = l2(np.asarray(emb, dtype=np.float64))
+    v_raw = np.asarray(voice, dtype=np.float64)
+    b_raw = np.asarray(bre, dtype=np.float64) if bre is not None else None
+    d_arr = np.maximum(np.asarray(dur_s, dtype=np.float64), 0.05)
+    spk = np.asarray(speakers)
+    sess = np.asarray(sessions)
+    sw = d_arr / (d_arr + 0.40)
+
+    if guest_classes is None:
+        guest_classes = sorted({str(s) for s in spk if s not in (host, OTHER, GUEST_ANY) and int((spk == s).sum()) >= 20})
+    else:
+        guest_classes = [str(g) for g in guest_classes if str(g) != host]
+
+    # Build speaker basis U from host + enrolled guests + host-vs-nonhost difference
+    basis_cols = []
+    host_mask = spk == host
+    if host_mask.any():
+        basis_cols.append(l2(e_raw[host_mask].mean(axis=0, keepdims=True))[0])
+    for g in guest_classes:
+        gm = spk == g
+        if gm.any():
+            basis_cols.append(l2(e_raw[gm].mean(axis=0, keepdims=True))[0])
+    neg_mask = ~host_mask
+    if host_mask.any() and neg_mask.any():
+        diff_v = e_raw[host_mask].mean(axis=0, keepdims=True) - e_raw[neg_mask].mean(axis=0, keepdims=True)
+        basis_cols.append(l2(diff_v)[0])
+    basis = np.stack(basis_cols, axis=1) if basis_cols else np.zeros((e_raw.shape[1], 0), dtype=np.float64)
+
+    # Session-wise speaker-orthogonal Huber centering (no re-normalization)
+    e_hat = np.empty_like(e_raw)
+    for s_id in sorted(set(sess)):
+        idx = np.where(sess == s_id)[0]
+        e_hat[idx] = _huber_center_train(e_raw[idx], basis, dur_s=d_arr[idx], delta=0.35, n_iter=15)
+
+    # Stage 1: Binary host cone (emb + voice, ZERO mic) with OOF L-BFGS-B cone stacking
+    y_bin = (spk == host).astype(int)
+    emb_bin_cfg, _, _ = _fit_std_lr(e_hat, y_bin, C=c_emb_bin, sample_weight=sw, class_weight=binary_class_weight)
+    voice_bin_cfg, _, _ = _fit_std_lr(v_raw, y_bin, C=c_voice_bin, sample_weight=sw, class_weight=binary_class_weight)
+    w_cone, gamma_bin, b_host = _fit_cone_stacking(
+        e_hat,
+        v_raw,
+        d_arr,
+        y_bin,
+        sess,
+        sw,
+        c_emb_bin,
+        c_voice_bin,
+        bre_raw=b_raw,
+        class_weight=binary_class_weight,
+    )
+
+    # Gallery centroids on centered embeddings (plus global-mean-centered centroids for open-set cosine)
+    mu_global = np.asarray(emb_bin_cfg["mean"], dtype=np.float64)
+    gallery = {}
+    gallery_centered = {}
+    for c in [host, *guest_classes]:
+        cm = spk == c
+        if cm.any():
+            m_c = e_hat[cm].mean(axis=0, keepdims=True)
+            gallery[c] = l2(m_c)[0].tolist()
+            gallery_centered[c] = l2(m_c - mu_global[None, :])[0].tolist()
+
+    head = {
+        "schema": "single-vod.v2",
+        "host": host,
+        "guest_classes": list(guest_classes),
+        "huber_delta": 0.35,
+        "speaker_basis": basis.tolist(),
+        "emb_bin": emb_bin_cfg,
+        "voice_bin": voice_bin_cfg,
+        "w_cone": w_cone,
+        "gamma_bin": gamma_bin,
+        "b_host": b_host,
+        "gallery_centroids": gallery,
+        "gallery_centroids_centered": gallery_centered,
+        "b_other": 0.0,
+        "kappa_os": float(kappa_os),
+        "tau_os": float(tau_os),
+        "T_0": 1.0,
+        "gamma_mc": [0.25, 0.10, 0.10, 0.05],
+        "epsilon_smooth": 0.05,
+    }
+
+    # Stage 2: Open-set non-host multiclass head (enrolled guests >= 1, class-balanced)
+    if len(guest_classes) >= 1:
+        head["non_host_priors"] = [1.0 / (len(guest_classes) + 1)] * (len(guest_classes) + 1)
+    if len(guest_classes) >= 2:
+        nh_mask = np.isin(spk, guest_classes)
+        y_nh = np.array([guest_classes.index(s) for s in spk[nh_mask]])
+        emb_mc_cfg, _, _ = _fit_std_lr(
+            e_hat[nh_mask], y_nh, C=c_emb_mc, sample_weight=sw[nh_mask], as_softmax=True, class_weight="balanced"
+        )
+        voice_mc_cfg, _, _ = _fit_std_lr(
+            v_raw[nh_mask], y_nh, C=c_voice_mc, sample_weight=sw[nh_mask], as_softmax=True, class_weight="balanced"
+        )
+        head["emb_mc"] = emb_mc_cfg
+        head["voice_mc"] = voice_mc_cfg
+        head["w_mc"] = [1.0, 0.30]
+    elif len(guest_classes) == 1:
+        g0 = guest_classes[0]
+        g0_mask = spk == g0
+        bg_mask = (spk != host) & (~g0_mask)
+        if int(g0_mask.sum()) >= 5 and int(bg_mask.sum()) >= 5:
+            nh_mask = g0_mask | bg_mask
+            y_nh = np.where(spk[nh_mask] == g0, 0, 1)
+            emb_mc_cfg, _, _ = _fit_std_lr(
+                e_hat[nh_mask], y_nh, C=c_emb_mc, sample_weight=sw[nh_mask], as_softmax=True, class_weight="balanced"
+            )
+            voice_mc_cfg, _, _ = _fit_std_lr(
+                v_raw[nh_mask], y_nh, C=c_voice_mc, sample_weight=sw[nh_mask], as_softmax=True, class_weight="balanced"
+            )
+            head["emb_mc"] = emb_mc_cfg
+            head["voice_mc"] = voice_mc_cfg
+            head["w_mc"] = [1.0, 0.30]
+    return head
+
+
+def export_single_vod(a):
+    """CLI ``export-single-vod``: train & export ``single_vod`` head into ``classifier.json``."""
+    root, base = Path(a.root), Path(a.base)
+    R = Rows()
+    load_base(R, base, a.host)
+    load_sets(R, root, a.host, [s for s in a.skip.split(",") if s], legacy=a.legacy_sets)
+    R.done()
+    keep = R.use == "train"
+    head = build_single_vod_head(
+        R.emb[keep], R.voice[keep], R.dur[keep], R.spk[keep], R.group[keep], a.host, bre=R.bre[keep]
+    )
+    out_p = Path(a.out)
+    if out_p.is_file():
+        doc = json.loads(out_p.read_text(encoding="utf-8"))
+        doc["single_vod"] = head
+    else:
+        doc = {"single_vod": head}
+    _write_json_atomic(out_p, doc, indent=1)
+    log("exported single-vod.v2 head ->", out_p, "guests=", head["guest_classes"])
+
+
+def _load_valid_npz_block(z, default_sess: str):
+    """Load an NPZ feature block, filtering out ``ok == False`` and zero/non-finite embeddings."""
+    emb_raw = np.asarray(z["emb"], dtype=np.float64)
+    n_raw = emb_raw.shape[0]
+    valid = np.all(np.isfinite(emb_raw), axis=1) & (np.linalg.norm(emb_raw, axis=1) > 1e-9)
+    if "ok" in z and len(z["ok"]) == n_raw:
+        valid &= np.asarray(z["ok"], dtype=bool)
+    if not np.any(valid):
+        raise ValueError(f"no valid observed rows in feature archive ({default_sess})")
+    emb = l2(emb_raw[valid])
+    voice = np.asarray(z["voice"], dtype=np.float64)[valid]
+    dur = np.maximum(np.asarray(z["dur_s"], dtype=np.float64)[valid], 0.05)
+    sess = np.asarray(z["session"], dtype=str)[valid] if "session" in z else np.full(len(emb), default_sess)
+    bre = None
+    if "bre" in z:
+        b_arr = np.asarray(z["bre"], dtype=np.float64)
+        if b_arr.ndim == 2 and b_arr.shape[0] == n_raw and b_arr.shape[1] >= 2:
+            bre = b_arr[valid]
+    return emb, voice, dur, sess, bre
+
+
+def cold_start_solo(a):
+    """CLI ``cold-start-solo``: stratified multi-day solo sampling + shared negative cohort (Module A.3)."""
+    pos_z = np.load(a.solo_npz, allow_pickle=True)
+    neg_z = np.load(a.neg_npz, allow_pickle=True)
+    pos_emb, pos_voice, pos_dur, pos_sess, pos_bre = _load_valid_npz_block(pos_z, "solo-0")
+    if pos_voice.ndim == 2 and pos_voice.shape[1] >= 4:
+        pos_f0 = pos_voice[:, 3]
+    elif pos_voice.ndim == 2 and pos_voice.shape[1] > 1:
+        pos_f0 = pos_voice[:, 1]
+    else:
+        pos_f0 = np.zeros(len(pos_emb))
+
+    # Stratified selection: short 25%, high-arousal 25%, normal 50%, N_+ in [80, 150]
+    rng = np.random.default_rng(42)
+    n_target = min(max(80, int(a.n_pos)), 150, len(pos_emb))
+    finite_f0 = pos_f0[np.isfinite(pos_f0)]
+    p75_f0 = float(np.percentile(finite_f0, 75)) if len(finite_f0) else 0.0
+    short_i = np.where((pos_dur >= 0.35) & (pos_dur < 1.2))[0]
+    arous_i = np.where((pos_dur >= 1.2) & np.isfinite(pos_f0) & (pos_f0 >= p75_f0))[0]
+    norm_i = np.where((pos_dur >= 1.2) & (~np.isfinite(pos_f0) | (pos_f0 < p75_f0)))[0]
+    chosen = []
+    for pool, quota in ((short_i, n_target // 4), (arous_i, n_target // 4), (norm_i, n_target - 2 * (n_target // 4))):
+        if len(pool):
+            take = min(len(pool), quota)
+            chosen.extend(rng.choice(pool, size=take, replace=False).tolist())
+    if len(chosen) < n_target:
+        rem = [i for i in range(len(pos_emb)) if i not in set(chosen)]
+        if rem:
+            chosen.extend(rng.choice(rem, size=min(len(rem), n_target - len(chosen)), replace=False).tolist())
+    sel = np.asarray(sorted(set(chosen)), dtype=int)
+
+    neg_emb, neg_voice, neg_dur, neg_sess, neg_bre = _load_valid_npz_block(neg_z, "cohort")
+
+    emb = np.vstack([pos_emb[sel], neg_emb])
+    voice = np.vstack([pos_voice[sel], neg_voice])
+    dur = np.concatenate([pos_dur[sel], neg_dur])
+    spk = np.concatenate([np.full(len(sel), a.host), np.full(len(neg_emb), OTHER)])
+    sess = np.concatenate([pos_sess[sel], neg_sess])
+    if pos_bre is not None and neg_bre is not None:
+        d_b = min(pos_bre.shape[1], neg_bre.shape[1])
+        bre = np.vstack([pos_bre[sel, :d_b], neg_bre[:, :d_b]])
+    elif pos_bre is not None:
+        bre = np.vstack([pos_bre[sel], np.zeros((len(neg_emb), pos_bre.shape[1]), dtype=np.float64)])
+    elif neg_bre is not None:
+        bre = np.vstack([np.zeros((len(sel), neg_bre.shape[1]), dtype=np.float64), neg_bre])
+    else:
+        bre = None
+
+    head = build_single_vod_head(
+        emb,
+        voice,
+        dur,
+        spk,
+        sess,
+        a.host,
+        bre=bre,
+        guest_classes=[],
+        binary_class_weight="balanced",
+        c_emb_bin=0.25,
+        c_voice_bin=0.08,
+    )
+    head["cold_start_solo"] = True
+    out_p = Path(a.out)
+    _write_json_atomic(out_p, {"single_vod": head}, indent=1)
+    log("exported cold-start solo head ->", out_p, "n_pos=", len(sel), "n_neg=", len(neg_emb))
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -629,11 +1091,28 @@ def main():
                    help="step 4's host threshold when every participant is one of the classifier's classes")
     for k in ("v8-code", "v8-python", "v8-model", "v8-score", "run-script"):
         e.add_argument("--" + k, required=True)
+    sv = sub.add_parser("export-single-vod")
+    sv.add_argument("--root", required=True)
+    sv.add_argument("--base", required=True)
+    sv.add_argument("--out", required=True)
+    sv.add_argument("--host", required=True)
+    sv.add_argument("--skip", default="")
+    sv.add_argument("--legacy-sets", action="store_true")
+    cs = sub.add_parser("cold-start-solo")
+    cs.add_argument("--solo-npz", required=True)
+    cs.add_argument("--neg-npz", required=True)
+    cs.add_argument("--out", required=True)
+    cs.add_argument("--host", required=True)
+    cs.add_argument("--n-pos", type=int, default=120)
     a = ap.parse_args()
     if a.cmd == "add-set":
         add_set(a)
     elif a.cmd == "session":
         session(a)
+    elif a.cmd == "export-single-vod":
+        export_single_vod(a)
+    elif a.cmd == "cold-start-solo":
+        cold_start_solo(a)
     else:
         SPECS[:] = [((b,), BLOCK_C[b]) for b in a.blocks.split(",")]
         retrain(a)

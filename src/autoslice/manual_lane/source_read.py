@@ -23,7 +23,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
-from .adapters import Remote, root_script
+from .adapters import Remote, host_system_python, root_script
 from .head_seek import input_seek, seek_point
 from .state import ClipState, StateError
 
@@ -61,8 +61,9 @@ class Recording(NamedTuple):
 
 def _as_root(command: str, owned_dir: str, *, recursive: bool = True, source: str | None = None) -> str:
     """Run a recording command and hand elevated outputs back to the lane user."""
-    local_dirs = (str(PurePosixPath(source).parent), owned_dir) if source is not None else (owned_dir,)
-    return root_script(command.replace("'", "'\\''"), env=(), owned=owned_dir, recursive=recursive, local_dirs=local_dirs)
+    read_dirs = (str(PurePosixPath(source).parent),) if source is not None else ()
+    return root_script(command.replace("'", "'\\''"), env=(), owned=owned_dir, recursive=recursive,
+                       local_dirs=(owned_dir,), local_read_dirs=read_dirs)
 
 
 def source_cut_script(source: str, *, start_s: float, duration_s: float, output: str, fade: str | None = None) -> str:
@@ -115,7 +116,7 @@ def source_audio_script(source: str, *, workdir: str, fingerprint: str) -> str:
 def source_exists_script(path: str) -> str:
     """Exit code 0 when `path` (a link is followed) is a non-empty file; asked as root, like the reading."""
     return root_script(f"test -s {shlex.quote(path)}".replace("'", "'\\''"), env=(),
-                       local_dirs=(str(PurePosixPath(path).parent),))
+                       local_read_dirs=(str(PurePosixPath(path).parent),))
 
 
 def recording_path(directory: str, name: str) -> str:
@@ -166,8 +167,10 @@ def archive_copy(task: Path, name: str, directories: Sequence[str]) -> ArchiveCo
 
 def _size_on_115(remote: Remote, path: str) -> int:
     """The size of the file `path` on 115 (read as root); 0 when there is none."""
-    body = root_script(f"stat -L -c %s {shlex.quote(path)}".replace("'", "'\\''"), env=(),
-                       local_dirs=(str(PurePosixPath(path).parent),))
+    sys_py = host_system_python()
+    cmd = shlex.join([sys_py, "-I", "-c", "import os, sys; print(os.stat(sys.argv[1]).st_size)", path])
+    body = root_script(cmd.replace("'", "'\\''"), env=(),
+                       local_read_dirs=(str(PurePosixPath(path).parent),))
     result = remote.run_script(name="source-size", body=body, timeout=120)
     text = result.stdout.strip()
     return int(text) if result.rc == 0 and text.isdigit() else 0

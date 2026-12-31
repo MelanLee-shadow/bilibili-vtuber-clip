@@ -30,57 +30,111 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from typing import TYPE_CHECKING, cast
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from src.autoslice.channel_profile import load_channel_profile
-from src.autoslice import crawl_degradation
+from src.autoslice.channel_profile import ChannelProfile, load_channel_profile
+from src.autoslice import crawl_degradation, provider_failure_class as pfc
 
-CHANNEL_PROFILE = load_channel_profile(REPO_ROOT)
+if TYPE_CHECKING:
+    CHANNEL_PROFILE: ChannelProfile
+    ROOM: str
+    _REPO_GLOSSARY: str
+    _REPO_PRINCIPLES: str
+    _REPO_TIMELY_TERMS: str
+    _REPO_PSPLIVE_ROSTER: str
+    _REPO_STREAMER_REGISTRY: str
+    _REPO_COMMUNITY_NAMES: str
+    GLOSSARY_PATHS: list[str]
+    PRINCIPLES_PATHS: list[str]
+    TIMELY_TERMS_PATHS: list[str]
+    PSPLIVE_ROSTER_PATHS: list[str]
+    STREAMER_REGISTRY_PATHS: list[str]
+    COMMUNITY_NAMES_PATHS: list[str]
 
 
-_GLOSSARY_ENV = os.environ.get("AUTOSLICE_GLOSSARY") or os.environ.get("LIDOUSHA_GLOSSARY")
-# Repo-vendored glossary is the source of truth (sync it to free with
-# scripts/sync_profile_assets.sh); host paths keep the production daemon
-# working.  Without the repo path the local pipeline silently ran jingting
-# with an EMPTY glossary (the 小寺/小室-class name errors).
-_REPO_GLOSSARY = str(CHANNEL_PROFILE.asset_file("glossary", repo_root=REPO_ROOT))
-GLOSSARY_PATHS = [_GLOSSARY_ENV] if _GLOSSARY_ENV else [_REPO_GLOSSARY]
-if not _GLOSSARY_ENV and CHANNEL_PROFILE.profile_id == "lidousha":
-    GLOSSARY_PATHS.extend(
-        ["/opt/bilive/app/lidousha_glossary.txt", "/app/lidousha_glossary.txt"]
+def _current_profile() -> ChannelProfile:
+    return cast(ChannelProfile, _DYN_SLOTS["CHANNEL_PROFILE"].get())
+
+
+def _asset_paths(
+    env_keys: tuple[str, ...],
+    asset_key: str,
+    lidousha_fallbacks: tuple[str, ...] = (),
+) -> list[str]:
+    override = next((os.environ.get(k) for k in env_keys if os.environ.get(k)), None)
+    if override:
+        return [override]
+    prof = _current_profile()
+    paths = [str(prof.asset_file(asset_key, repo_root=REPO_ROOT))]
+    if lidousha_fallbacks and prof.profile_id == "lidousha":
+        paths.extend(lidousha_fallbacks)
+    return paths
+
+
+def _current_paths(slot_name: str) -> list[str]:
+    return [str(p) for p in cast(list[str] | tuple[str, ...], _DYN_SLOTS[slot_name].get())]
+
+
+_DYN_SLOTS: dict[str, pfc.DynamicAttrSlot] = {}
+_DYN_SLOTS.update(
+    pfc.install_dynamic_attrs(
+        {
+            "CHANNEL_PROFILE": lambda: load_channel_profile(REPO_ROOT),
+            "ROOM": lambda: _current_profile().room_id,
+            "_REPO_GLOSSARY": lambda: str(_current_profile().asset_file("glossary", repo_root=REPO_ROOT)),
+            "_REPO_PRINCIPLES": lambda: str(
+                _current_profile().asset_file("subtitle_correction_principles", repo_root=REPO_ROOT)
+            ),
+            "_REPO_TIMELY_TERMS": lambda: str(_current_profile().asset_file("timely_terms", repo_root=REPO_ROOT)),
+            "_REPO_PSPLIVE_ROSTER": lambda: str(
+                _current_profile().asset_file("psplive_roster", repo_root=REPO_ROOT)
+            ),
+            "_REPO_STREAMER_REGISTRY": lambda: str(
+                _current_profile().asset_file("streamer_registry", repo_root=REPO_ROOT)
+            ),
+            "_REPO_COMMUNITY_NAMES": lambda: str(
+                _current_profile().asset_file("community_names", repo_root=REPO_ROOT)
+            ),
+            "GLOSSARY_PATHS": lambda: _asset_paths(
+                ("AUTOSLICE_GLOSSARY", "LIDOUSHA_GLOSSARY"),
+                "glossary",
+                ("/opt/bilive/app/lidousha_glossary.txt", "/app/lidousha_glossary.txt"),
+            ),
+            "PRINCIPLES_PATHS": lambda: _asset_paths(
+                ("AUTOSLICE_SUBTITLE_PRINCIPLES", "LIDOUSHA_SUBTITLE_PRINCIPLES"),
+                "subtitle_correction_principles",
+                (
+                    "/opt/bilive/app/lidousha_subtitle_principles.md",
+                    "/app/lidousha_subtitle_principles.md",
+                ),
+            ),
+            "TIMELY_TERMS_PATHS": lambda: _asset_paths(
+                ("AUTOSLICE_TIMELY_TERMS", "LIDOUSHA_TIMELY_TERMS"),
+                "timely_terms",
+                (
+                    "/opt/bilive/app/lidousha_timely_terms.json",
+                    "/app/lidousha_timely_terms.json",
+                ),
+            ),
+            "PSPLIVE_ROSTER_PATHS": lambda: _asset_paths(
+                ("AUTOSLICE_PSPLIVE_ROSTER", "LIDOUSHA_PSPLIVE_ROSTER"),
+                "psplive_roster",
+            ),
+            "STREAMER_REGISTRY_PATHS": lambda: _asset_paths(
+                ("AUTOSLICE_STREAMER_REGISTRY", "LIDOUSHA_STREAMER_REGISTRY"),
+                "streamer_registry",
+            ),
+            "COMMUNITY_NAMES_PATHS": lambda: _asset_paths(
+                ("AUTOSLICE_COMMUNITY_NAMES", "LIDOUSHA_COMMUNITY_NAMES"),
+                "community_names",
+            ),
+        }
     )
-# Subtitle correction PRINCIPLES (the "how to correct" rules) live in a single
-# authoritative file; glossary.txt is now the TERM canon only.  glossary()
-# concatenates both so every correction prompt gets the full principle set from
-# one source — edit principles in one place, all prompts stay in sync.
-_PRINCIPLES_ENV = os.environ.get("AUTOSLICE_SUBTITLE_PRINCIPLES") or os.environ.get(
-    "LIDOUSHA_SUBTITLE_PRINCIPLES"
 )
-_REPO_PRINCIPLES = str(
-    CHANNEL_PROFILE.asset_file("subtitle_correction_principles", repo_root=REPO_ROOT)
-)
-PRINCIPLES_PATHS = [_PRINCIPLES_ENV] if _PRINCIPLES_ENV else [_REPO_PRINCIPLES]
-if not _PRINCIPLES_ENV and CHANNEL_PROFILE.profile_id == "lidousha":
-    PRINCIPLES_PATHS.extend(
-        [
-            "/opt/bilive/app/lidousha_subtitle_principles.md",
-            "/app/lidousha_subtitle_principles.md",
-        ]
-    )
-_TIMELY_TERMS_ENV = os.environ.get("AUTOSLICE_TIMELY_TERMS") or os.environ.get(
-    "LIDOUSHA_TIMELY_TERMS"
-)
-_REPO_TIMELY_TERMS = str(CHANNEL_PROFILE.asset_file("timely_terms", repo_root=REPO_ROOT))
-TIMELY_TERMS_PATHS = [_TIMELY_TERMS_ENV] if _TIMELY_TERMS_ENV else [_REPO_TIMELY_TERMS]
-if not _TIMELY_TERMS_ENV and CHANNEL_PROFILE.profile_id == "lidousha":
-    TIMELY_TERMS_PATHS.extend(
-        [
-            "/opt/bilive/app/lidousha_timely_terms.json",
-            "/app/lidousha_timely_terms.json",
-        ]
-    )
 
 
 TIMELY_TERMS_SCHEMA = "lidousha-timely-terms.v1"
@@ -448,7 +502,7 @@ def approved_timely_terms(*, as_of: dt.datetime | None = None) -> list[dict[str,
         or os.environ.get("LIDOUSHA_DISABLE_TIMELY_TERMS") == "1"
     ):
         return []
-    raw = _read_first(TIMELY_TERMS_PATHS)
+    raw = _read_first(_current_paths("TIMELY_TERMS_PATHS"))
     if not raw:
         return []
     expected_sha256 = (

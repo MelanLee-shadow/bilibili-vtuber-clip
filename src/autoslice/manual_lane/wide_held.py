@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, NotRequired, TypeVar, TypedDict, cast
+from typing import TYPE_CHECKING, Any, NotRequired, TypeVar, TypedDict, cast
+
+from src.autoslice.base import mai_gate_runtime as _mai_gate_rt
+from src.autoslice.base.mai_gate import is_terminal_window_asr_record as is_terminal_window_asr_record
+from .layout import effective_mai_gate_dir
 
 from . import channel_facts, compilation, spelling_doubts, step3_evidence, subtitle_track
 from .runner import Ctx
@@ -162,6 +166,129 @@ def _load_or_run(path: Path, run: Callable[[], T]) -> T:
     return value
 
 
+_PERMANENT_SKIP_REASONS = frozenset({"MAI_API_KEY_MISSING", "MOSS_API_KEY_MISSING", "EXCERPT_EMPTY"})
+
+
+def _is_clip_sealed(clip_dir: Path, state: Any = None) -> bool:
+    if state is not None:
+        prod = (state.step("review").get("products") or {}).get("review_manifest")
+        if isinstance(prod, str) and prod.strip() and Path(prod).is_file():
+            return True
+    pkg = clip_dir / "pkg"
+    if (pkg / "review_manifest.json").is_file() or any(pkg.glob("*/review_manifest.json")):
+        return True
+    return any(clip_dir.glob("fmr/out/*/*/review_manifest.json"))
+
+
+def has_incomplete_asr_for_holds(
+    clip_dir: Path,
+    wide: Mapping[str, Any] | None,
+    audio_holds: Sequence[Mapping[str, Any]],
+) -> bool:
+    """True when an unsealed clip's held doubts still have non-terminal (win, provider) slots in asr-1.json."""
+    if not wide or not audio_holds or _is_clip_sealed(clip_dir):
+        return False
+    asr_path = clip_dir / ROOT / "asr-1.json"
+    if not asr_path.is_file():
+        return False
+    try:
+        doc = json.loads(asr_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    records = doc.get("records") if isinstance(doc, Mapping) else None
+    if not isinstance(records, list):
+        return False
+    held_ids = {str(d["id"]) for d in audio_holds if "id" in d}
+    wanted_wins = {str(t["win"]) for t in (wide.get("targets") or ()) if str(t.get("id")) in held_ids and t.get("win")}
+    if not wanted_wins:
+        return False
+    by_slot = {(str(r.get("win")), str(r.get("provider"))): r for r in records if isinstance(r, Mapping)}
+    for win in wanted_wins:
+        for prov in ("mai", "moss"):
+            rec = by_slot.get((win, prov))
+            if rec is None:
+                return True
+            if rec.get("reason_code") in _PERMANENT_SKIP_REASONS:
+                continue
+            if not is_terminal_window_asr_record(rec):
+                return True
+    return False
+
+
+def needs_asr_reentry(state: Any, clip_dir: Path) -> bool:
+    """True when Step 9 finished during cooldown on an unsealed clip and MAI is now eligible to re-enter."""
+    if state.step("review").get("status") != "DONE":
+        return False
+    if (state.step("review").get("products") or {}).get("review_manifest") or _is_clip_sealed(clip_dir):
+        return False
+    review = state.data.get("review") or {}
+    wide = review.get("wide_held")
+    rounds = wide.get("rounds") if isinstance(wide, Mapping) else None
+    if not isinstance(rounds, list) or len(rounds) < MAX_ROUNDS or rounds[-1].get("phase") != "applied":
+        return False
+    if _mai_gate_rt.is_quota_cooldown_active(gate_dir=effective_mai_gate_dir()):
+        return False
+    if not (clip_dir / "subs/doubts.json").is_file() or not (clip_dir / "subs/final.srt").is_file():
+        return False
+    from . import doubt_policy, stage_package as sp
+
+    ctx = Ctx(state=state, session=state.data.get("session") or {}, clip_dir=clip_dir, remote_dir="", adapters=cast(Any, None))
+    doubts, _ = sp.current_doubts(ctx)
+    return has_incomplete_asr_for_holds(clip_dir, wide, doubt_policy.audio_holds(doubts))
+
+
+def _collect_asr_2d(ctx: Ctx, path: Path, windows: Sequence[step3_evidence.ListeningWindow]) -> AsrResult:
+    """2D (win, provider) convergence: preserve terminal slots with reused=True, re-query only non-terminal slots."""
+    prior_records: list[step3_evidence.WindowAsrRecord] = []
+    if path.exists():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, Mapping) and isinstance(loaded.get("records"), list):
+                prior_records = cast(list[step3_evidence.WindowAsrRecord], loaded["records"])
+                if not prior_records:
+                    return {"records": [], "stats": dict(loaded.get("stats") or {})}
+        except (OSError, ValueError):
+            prior_records = []
+    wanted_names = {w["win"] for w in windows}
+    terminal_slots: dict[tuple[str, str], step3_evidence.WindowAsrRecord] = {}
+    untouched: list[step3_evidence.WindowAsrRecord] = []
+    for rec in prior_records:
+        key = (str(rec.get("win") or ""), str(rec.get("provider") or ""))
+        if key[0] not in wanted_names:
+            untouched.append(cast(step3_evidence.WindowAsrRecord, {**rec, "reused": True}))
+        elif key[1] in ("mai", "moss") and is_terminal_window_asr_record(rec):
+            terminal_slots[key] = cast(step3_evidence.WindowAsrRecord, {**rec, "reused": True})
+
+    groups: dict[tuple[str, ...], list[step3_evidence.ListeningWindow]] = {}
+    for w in windows:
+        missing = tuple(p for p in ("mai", "moss") if (w["win"], p) not in terminal_slots)
+        if missing:
+            groups.setdefault(missing, []).append(w)
+
+    fresh_slots: dict[tuple[str, str], step3_evidence.WindowAsrRecord] = {}
+    stats: dict[str, int] = {"requested": 0}
+    for idx, (provs, grp_wins) in enumerate(sorted(groups.items())):
+        grp_stats: dict[str, int] = {}
+        label = "wide-held-1" if (not terminal_slots and len(groups) == 1) else f"wide-held-1-{'-'.join(provs)}-{idx}"
+        fetched = step3_evidence._asr_window_pass(ctx, label, grp_wins, provs, stats_out=grp_stats)
+        stats["requested"] += int(grp_stats.get("requested", len(grp_wins) * len(provs)))
+        for rec in fetched:
+            fresh_slots[(str(rec.get("win") or ""), str(rec.get("provider") or ""))] = rec
+
+    merged: list[step3_evidence.WindowAsrRecord] = list(untouched)
+    for w in windows:
+        for prov in ("mai", "moss"):
+            slot = (w["win"], prov)
+            if slot in fresh_slots:
+                merged.append(fresh_slots[slot])
+            elif slot in terminal_slots:
+                merged.append(terminal_slots[slot])
+    result: AsrResult = {"records": merged, "stats": stats}
+    if groups or not path.exists():
+        _save(path, result)
+    return result
+
+
 def collect(ctx: Ctx, wide: WideProgress, held_ids: list[str], number: int) -> tuple[str, dict[str, int], set[str]]:
     """Collect only the remaining ids; persist complete provider results for interruption recovery."""
     targets = [t for t in wide["targets"] if t["id"] in held_ids]
@@ -172,11 +299,6 @@ def collect(ctx: Ctx, wide: WideProgress, held_ids: list[str], number: int) -> t
     root = ctx.clip_dir / ROOT
     root.mkdir(parents=True, exist_ok=True)
 
-    def asr() -> AsrResult:
-        stats: dict[str, int] = {}
-        records = step3_evidence._asr_window_pass(ctx, "wide-held-1", windows, ("mai", "moss"), stats_out=stats)
-        return {"records": records, "stats": stats}
-
     def listen(slug: str, label: str) -> ListenResult:
         stats: dict[str, int] = {}
         models = [m for m in step3_evidence.listening_models() if m["slug"] == slug]
@@ -185,7 +307,7 @@ def collect(ctx: Ctx, wide: WideProgress, held_ids: list[str], number: int) -> t
             raise WideListeningError("LISTEN_TOOL_FAILED", "wide held listening")
         return {"records": records, "stats": stats}
 
-    first_asr = _load_or_run(root / "asr-1.json", asr)
+    first_asr = _collect_asr_2d(ctx, root / "asr-1.json", windows)
     first_listen = _load_or_run(root / "listen-1.json", lambda: listen("38m", "wide-held-1"))
     by_win = {w["win"]: w for w in windows}
     blocks: list[dict[str, object]] = []

@@ -259,8 +259,14 @@ check_runner_not_starved() {
 
 mount_value() {
     field=$1
-    "$TIMEOUT_BIN" 10 "$FINDMNT_BIN" -n -T "$MOUNT" -o "$field" \
-        2>/dev/null | tr -d '\r\n'
+    command -v "$FINDMNT_BIN" >/dev/null 2>&1 || return 1
+    if command -v "$TIMEOUT_BIN" >/dev/null 2>&1; then
+        "$TIMEOUT_BIN" 10 "$FINDMNT_BIN" -n -T "$MOUNT" -o "$field" \
+            2>/dev/null | tr -d '\r\n'
+    else
+        "$FINDMNT_BIN" -n -T "$MOUNT" -o "$field" \
+            2>/dev/null | tr -d '\r\n'
+    fi
 }
 
 mount_is_real() {

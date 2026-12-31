@@ -2045,3 +2045,358 @@ def test_a_receipt_that_names_no_123_object_must_carry_the_policy_that_says_so(r
     mover.save()
     with pytest.raises(adapter.AdapterError, match="release"):
         _adapter_takes(mover, stub, row)
+
+
+def test_tick_reads_adapter_state_and_dispositions_once_across_settled_segments(recording, tmp_path, monkeypatch):
+    """A tick over N already-settled segments must be O(1) in state reads and disposition walks, not O(N)."""
+    mover, _client, state = recording
+    stub, successor, _row = _stub_world(mover, state, tmp_path, monkeypatch)
+    # Add two more normal finalized segments beside the stub successor so N > 1.
+    extra_relatives = [
+        "2026-10-24/22966160_20261024-20-30-00.flv",
+        "2026-10-24/22966160_20261024-21-00-00.flv",
+    ]
+    for extra in extra_relatives:
+        day = mover.spool / Path(extra).parent
+        day.mkdir(parents=True, exist_ok=True)
+        for name in identity.artifact_paths(extra):
+            (mover.spool / name).write_bytes(b"extra " + name.encode())
+        flv = mover.spool / extra
+        mp4 = mover.spool / (extra[:-4] + ".mp4")
+        state["webhook_files"][extra] = {"status": "CLOSED", "file_size": flv.stat().st_size, "session_id": "s2"}
+        state["finalized"][extra] = {
+            "finalized_at": "2026-10-24T21:30:00Z",
+            "source_size": flv.stat().st_size,
+            "source_mtime_ns": flv.stat().st_mtime_ns,
+            "target_sha256": identity.sha256_file(mp4),
+        }
+    identity.atomic_json(mover.state_path, state)
+    # First tick uploads all segments to 115 (115 priority); second tick copies 123 and evicts all of them.
+    mover.tick(now=0)
+    mover.tick(now=10)
+    assert len(state["finalized"]) >= 3
+    for rel in state["finalized"]:
+        assert all(item.get("deleted") for item in mover.archive["segments"][rel]["files"].values())
+
+    state_reads = []
+    full_disp_calls = []
+    evict_calls = []
+    saves = []
+    real_read_json = identity.read_json
+    real_disp_refs = identity.disposition_references
+    real_evict = mover.evict
+    real_save = mover.save
+
+    def spy_read(path):
+        if Path(path) == mover.state_path:
+            state_reads.append(path)
+        return real_read_json(path)
+
+    def spy_disp(st):
+        if "finalized" in st:
+            full_disp_calls.append(1)
+        return real_disp_refs(st)
+
+    monkeypatch.setattr(identity, "read_json", spy_read)
+    monkeypatch.setattr(identity, "disposition_references", spy_disp)
+    monkeypatch.setattr(mover, "evict", lambda *a, **kw: evict_calls.append(a[0]) or real_evict(*a, **kw))
+    monkeypatch.setattr(mover, "save", lambda: saves.append(1) or real_save())
+
+    mover.tick(now=15, save_heartbeat=True)
+    assert len(state_reads) == 1
+    assert len(full_disp_calls) == 1
+    assert evict_calls == []
+    assert saves == [1]
+
+    state_reads.clear()
+    full_disp_calls.clear()
+    saves.clear()
+    mover.tick(now=20, save_heartbeat=False)
+    assert len(state_reads) == 1
+    assert len(full_disp_calls) == 1
+    assert evict_calls == []
+    assert saves == []
+
+
+def test_settled_segment_fast_path_still_catches_reappeared_file_and_disposition_drift(recording, tmp_path, monkeypatch):
+    mover, _client, state = recording
+    stub, successor, row = _stub_world(mover, state, tmp_path, monkeypatch)
+    mover.tick(now=0)
+    assert all(item.get("deleted") for item in mover.archive["segments"][successor]["files"].values())
+
+    # 1. Reappeared deleted file in spool is still rejected.
+    reappeared = mover.spool / (successor[:-4] + ".mp4")
+    reappeared.write_bytes(b"unexpected")
+    mover.tick(now=10)
+    assert mover.archive["segments"][successor]["reason"] == "deleted recording path reappeared"
+    reappeared.unlink()
+    mover.tick(now=500)
+    assert "error" not in mover.archive["segments"][successor]
+    assert "reason" not in mover.archive["segments"][successor]
+
+    # 2. Disposition drift after successor release is still rejected.
+    stub_key = f"{STUB_DAY}/{stub.name}"
+    state = identity.read_json(mover.state_path)
+    state["source_dispositions"][stub_key]["canonical_integrity"]["canonical_json_sha256"] = "0" * 64
+    identity.atomic_json(mover.state_path, state)
+    mover.tick(now=1000)
+    assert mover.archive["segments"][successor]["reason"] == "disposition changed after successor release"
+
+
+def test_settled_released_successor_rebind_drift_and_reappeared_file_never_marks_physical_evidence(
+    recording, tmp_path, monkeypatch
+):
+    """CE1a: rebind task drift (stub_successor_rows -> None) + reappeared file on an evicted successor
+    must fail closed, never mark ADAPTER_DISPOSITION_PHYSICAL_EVIDENCE, never make
+    retained_validation_source raise FileNotFoundError, and keep steady-state non-heartbeat ticks zero-save.
+    """
+    mover, _client, state = recording
+    stub, successor, _row = _stub_world(mover, state, tmp_path, monkeypatch)
+    mover.tick(now=0)
+    seg = mover.archive["segments"][successor]
+    assert all(item.get("deleted") for item in seg["files"].values())
+    assert "disposition_release" in seg
+
+    saves = []
+    real_save = mover.save
+    monkeypatch.setattr(mover, "save", lambda: saves.append(1) or real_save())
+
+    # Steady-state non-heartbeat tick writes nothing.
+    mover.tick(now=5, save_heartbeat=False)
+    assert saves == []
+
+    # Inject rebind task (forces stub_successor_rows -> None) AND reappear a deleted spool file.
+    stub_key = f"{STUB_DAY}/{stub.name}"
+    drifted = identity.read_json(mover.state_path)
+    drifted["source_disposition_identity_rebind_tasks"] = {stub_key: {"status": "PENDING"}}
+    identity.atomic_json(mover.state_path, drifted)
+    reappeared = mover.spool / (successor[:-4] + ".mp4")
+    reappeared.write_bytes(b"unexpected-reappeared")
+
+    mover.tick(now=10, save_heartbeat=False)
+    seg = mover.archive["segments"][successor]
+    assert seg["error"] == "ArchiveError"
+    assert seg["reason"] == "deleted recording path reappeared"
+    assert "retained_reason" not in seg
+    assert identity.retained_validation_source(successor, mover.archive, spool=mover.spool, state=drifted) is None
+
+    # During backoff, another non-heartbeat tick does not rewrite archive-state.json.
+    saves.clear()
+    mover.tick(now=12, save_heartbeat=False)
+    assert saves == []
+
+    # Removing the reappeared file still catches the post-release disposition/rebind drift.
+    reappeared.unlink()
+    mover.tick(now=100, save_heartbeat=False)
+    seg = mover.archive["segments"][successor]
+    assert seg["error"] == "ArchiveError"
+    assert seg["reason"] == "disposition changed after successor release"
+    assert "retained_reason" not in seg
+    assert identity.retained_validation_source(successor, mover.archive, spool=mover.spool, state=drifted) is None
+
+    # Direct evict() on an all-deleted segment enforces the same invariant.
+    with pytest.raises(identity.ArchiveError, match="disposition changed after successor release"):
+        mover.evict(successor, seg)
+    assert "retained_reason" not in seg
+
+    # Clearing the rebind drift recovers cleanly, and subsequent non-heartbeat ticks stay zero-save.
+    drifted.pop("source_disposition_identity_rebind_tasks", None)
+    identity.atomic_json(mover.state_path, drifted)
+    saves.clear()
+    mover.tick(now=500, save_heartbeat=False)
+    seg = mover.archive["segments"][successor]
+    assert "error" not in seg and "reason" not in seg and "retained_reason" not in seg
+    assert saves == [1]
+
+    saves.clear()
+    mover.tick(now=510, save_heartbeat=False)
+    mover.tick(now=515, save_heartbeat=False)
+    assert saves == []
+
+
+def test_settled_released_successor_removed_disposition_and_unreleased_evicted_ref_rejected(
+    recording, tmp_path, monkeypatch
+):
+    """CE1b: symmetric drift when source_dispositions is cleared/moved off a released successor,
+    plus an evicted segment referenced by a disposition without a release receipt.
+    """
+    mover, _client, state = recording
+    _stub, successor, _row = _stub_world(mover, state, tmp_path, monkeypatch)
+    mover.tick(now=0)
+    seg = mover.archive["segments"][successor]
+    assert all(item.get("deleted") for item in seg["files"].values())
+    assert "disposition_release" in seg
+
+    # 1a. Symmetric drift: source_dispositions emptied so successor is no longer in disposition_refs
+    # (and must NOT silently rematerialize a segment that already carries disposition_release).
+    cleared = identity.read_json(mover.state_path)
+    cleared["source_dispositions"] = {}
+    identity.atomic_json(mover.state_path, cleared)
+
+    mover.tick(now=10, save_heartbeat=False)
+    seg = mover.archive["segments"][successor]
+    assert all(item.get("deleted") for item in seg["files"].values())
+    assert seg["error"] == "ArchiveError"
+    assert seg["reason"] == "disposition changed after successor release"
+    assert "retained_reason" not in seg
+    assert identity.retained_validation_source(successor, mover.archive, spool=mover.spool, state=cleared) is None
+
+    # 1b. Symmetric drift: stub disposition moved/rewritten away from successor (so stub stays settled).
+    moved = identity.read_json(mover.state_path)
+    moved["source_dispositions"] = {
+        f"{STUB_DAY}/{_stub.name}": {"status": "IGNORED_CONNECTION_STUB"}
+    }
+    identity.atomic_json(mover.state_path, moved)
+    seg.pop("next_attempt_epoch", None)
+    mover.tick(now=20, save_heartbeat=False)
+    assert seg["error"] == "ArchiveError"
+    assert seg["reason"] == "disposition changed after successor release"
+    assert "retained_reason" not in seg
+
+    with pytest.raises(identity.ArchiveError, match="disposition changed after successor release"):
+        mover.evict(successor, seg)
+    assert "retained_reason" not in seg
+
+    # 2. Reverse boundary: an evicted segment referenced by source_dispositions without a release receipt.
+    seg.pop("disposition_release")
+    seg.pop("next_attempt_epoch", None)
+    referenced = identity.read_json(mover.state_path)
+    referenced["source_dispositions"] = {
+        f"{STUB_DAY}/{_stub.name}": {"session": {"successor_relative_path": successor}}
+    }
+    identity.atomic_json(mover.state_path, referenced)
+
+    mover.tick(now=500, save_heartbeat=False)
+    assert seg["error"] == "ArchiveError"
+    assert seg["reason"] == "evicted segment referenced by disposition without release receipt"
+    assert "retained_reason" not in seg
+
+    with pytest.raises(identity.ArchiveError, match="without release receipt"):
+        mover.evict(successor, seg)
+    assert "retained_reason" not in seg
+
+
+def test_error_recovery_clears_reason_and_waiting_for_and_new_oserror_drops_stale_reason(
+    recording, tmp_path, monkeypatch
+):
+    """CE2: recovering from an error clears stale reason & waiting_for (saving on non-heartbeat ticks),
+    and a subsequent non-ArchiveError exception never inherits an older reason string.
+    """
+    mover, _client, state = recording
+    _stub, successor, _row = _stub_world(mover, state, tmp_path, monkeypatch)
+    mover.tick(now=0)
+    seg = mover.archive["segments"][successor]
+    assert all(item.get("deleted") for item in seg["files"].values())
+
+    # Trigger an ArchiveError that sets both error and reason.
+    reappeared = mover.spool / (successor[:-4] + ".mp4")
+    reappeared.write_bytes(b"unexpected")
+    mover.tick(now=10, save_heartbeat=False)
+    assert seg["error"] == "ArchiveError"
+    assert seg["reason"] == "deleted recording path reappeared"
+
+    # Simulate a stale waiting_for alongside the error, then recover on a non-heartbeat tick.
+    reappeared.unlink()
+    seg["waiting_for"] = "2026-08-12/stale-predecessor.flv"
+    saves = []
+    real_save = mover.save
+    monkeypatch.setattr(mover, "save", lambda: saves.append(1) or real_save())
+    mover.tick(now=500, save_heartbeat=False)
+    assert "error" not in seg
+    assert "reason" not in seg
+    assert "next_attempt_epoch" not in seg
+    assert "waiting_for" not in seg
+    assert seg["failures"] == 0
+    assert saves == [1]
+
+    # Even if a stale waiting_for alone existed on a settled row, clearing it counts as recovered and saves.
+    seg["waiting_for"] = "2026-08-12/stale-predecessor.flv"
+    saves.clear()
+    mover.tick(now=510, save_heartbeat=False)
+    assert "waiting_for" not in seg
+    assert saves == [1]
+
+    # Trigger an ArchiveError again, then on the next retry raise an ordinary OSError:
+    # the stale ArchiveError reason must be dropped so health audit reports "OSError".
+    reappeared.write_bytes(b"unexpected-again")
+    mover.tick(now=520, save_heartbeat=False)
+    assert seg["reason"] == "deleted recording path reappeared"
+    reappeared.unlink()
+
+    def raise_oserror(*_args, **_kwargs):
+        raise OSError("transient disk error")
+
+    monkeypatch.setattr(mover, "_verify_settled", raise_oserror)
+    mover.tick(now=1000, save_heartbeat=False)
+    assert seg["error"] == "OSError"
+    assert "reason" not in seg
+    assert seg.get("reason", seg.get("error")) == "OSError"
+
+
+def test_unsettled_predecessors_matches_predecessor_awaiting_disposition():
+    state = {
+        "webhook_files": {
+            "2026-10-24/22966160_20261024-19-59-57.flv": {"status": "CLOSED", "session_id": "s1"},
+            "2026-10-24/22966160_20261024-20-00-00.flv": {"status": "CLOSED", "session_id": "s1"},
+            "2026-10-24/22966160_20261024-20-30-00.flv": {"status": "CLOSED", "session_id": "s1"},
+            "2026-10-24/22966160_20261024-21-00-00.flv": {"status": "OPEN", "session_id": "s2"},
+            "2026-10-24/22966160_20261024-21-00-05.flv": {"status": "CLOSED", "session_id": "s2"},
+            "2026-10-24/22966160_20261024-21-30-00.flv": {"status": "CLOSED", "session_id": "s2"},
+        },
+        "finalized": {
+            "2026-10-24/22966160_20261024-20-00-00.flv": {},
+            "2026-10-24/22966160_20261024-20-30-00.flv": {},
+            "2026-10-24/22966160_20261024-21-30-00.flv": {},
+        },
+        "source_dispositions": {},
+    }
+    bulk = identity.unsettled_predecessors(state)
+    for rel in state["webhook_files"]:
+        assert bulk.get(rel) == identity.predecessor_awaiting_disposition(state, rel)
+    assert bulk == {
+        "2026-10-24/22966160_20261024-20-00-00.flv": "2026-10-24/22966160_20261024-19-59-57.flv",
+        "2026-10-24/22966160_20261024-21-30-00.flv": "2026-10-24/22966160_20261024-21-00-05.flv",
+    }
+
+
+def test_rescued_copy_provenance_writes_receipt_with_video_stem_after_sorted_reload(recording, tmp_path):
+    """copy-provenance.json sorts before .flv under atomic_json(sort_keys=True); receipt must still use the video stem."""
+    mover, client, _state = recording
+    root = tmp_path / "direct" / identity.ROOM
+    day = root / "2026-12-09"
+    day.mkdir(parents=True)
+    stem = f"{identity.ROOM}_20261209-21-00-44"
+    (day / f"{stem}.xml").write_bytes(b"<i>danmaku</i>")
+    (day / f"{stem}.flv").write_bytes(b"rescued copy bytes " * 1000)
+    doc = {
+        "schema": identity.RESCUE_SCHEMA,
+        "stem": stem,
+        "flv_sha256": identity.sha256_file(day / f"{stem}.flv"),
+        "xml_sha256": identity.sha256_file(day / f"{stem}.xml"),
+    }
+    (day / f"{stem}.copy-provenance.json").write_text(json.dumps(doc))
+    relative = f"2026-12-09/{stem}.flv"
+
+    mover.rescue_root = root
+    client.backup_mode = "queued"
+    mover.tick(now=0)
+    assert mover.archive["rescued"][relative]["phase"] == "verified"
+
+    # Reload archive-state.json so row["files"] keys are alphabetically sorted (.copy-provenance.json first).
+    reloaded = spool_module.Mover(
+        spool=mover.spool, archive_root=mover.archive_root, mount=mover.mount,
+        state_path=mover.state_path, archive_path=mover.archive_path,
+        client=client, observations=mover.observations, backup_root=mover.backup_root,
+        rescue_root=root,
+    )
+    assert list(reloaded.archive["rescued"][relative]["files"])[0].endswith(".copy-provenance.json")
+    client.backup_mode = "complete"
+    reloaded.tick(now=time.time() + 400)
+
+    expected_receipt = day / f"{stem}{identity.RECEIPT_SUFFIX}"
+    broken_receipt = day / f"{stem}.copy-provenance.{identity.RECEIPT_SUFFIX}"
+    assert expected_receipt.is_file()
+    assert not broken_receipt.exists()
+    receipt = identity.read_json(expected_receipt)
+    assert receipt["stem"] == stem
+    assert receipt["schema"] == identity.RECEIPT_SCHEMA

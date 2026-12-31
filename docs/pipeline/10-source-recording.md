@@ -28,11 +28,36 @@
 
 ## 运行时媒体生命周期 GC
 
-需要续跑、重剪或同稿修订的任务应保留原始录像、弹幕与任务目录。确认无在途任务且已有可靠备份后，可使用随仓的生命周期回收工具生成回收计划并清理过期中间缓存与退役部署目录（默认仅做只读计划校验，不直接删文件）：
+需要续跑、重剪或同稿修订的任务应保留原始录像、弹幕与任务目录。确认无在途任务且已有可靠备份后，可使用随仓的生命周期回收工具按以下四步执行（Linux 与 macOS 均可用，默认仅做只读计划校验，不直接删文件）：
 
-```bash
-.venv/bin/python scripts/runtime_gc.py --help
-.venv/bin/python scripts/retire_versions.py --help
-```
+1. **准备最小策略文件** `<AUTOSLICE_BASE>/runtime-gc.json`（保留期与受保护目录按需调整）：
 
-定时调度单元模板位于 `config/runtime-gc/`，启用前请核对环境变量与保留期策略。
+   ```json
+   {
+     "schema_version": "autoslice-runtime-gc.v1",
+     "preserve": [],
+     "retention_days": { "staging": 3, "scratch": 7, "tasks": 30 }
+   }
+   ```
+
+2. **只读演练（默认 Dry Run 并导出计划，可选记录历史）**：显式传入运行目录 `--base`（或设置 `AUTOSLICE_DEFAULT_BASE`）检查回收计划，加上 `--record-history` 可将本次观测写入历史账本：
+
+   ```bash
+   .venv/bin/python scripts/runtime_gc.py --base /path/to/autoslice-runtime --json /tmp/gc-plan.json --record-history
+   ```
+
+3. **确认计划后按审批计划正式回收**：
+
+   ```bash
+   .venv/bin/python scripts/runtime_gc.py --apply-plan /tmp/gc-plan.json
+   ```
+
+4. **查看可读报告或历史趋势**（纯只读，不修改磁盘）：
+
+   ```bash
+   .venv/bin/python scripts/runtime_gc.py --base /path/to/autoslice-runtime --report
+   .venv/bin/python scripts/runtime_gc.py --base /path/to/autoslice-runtime --show-history
+   ```
+
+- **版本目录退役工具（仅限 Linux systemd 多版本部署）**：`scripts/retire_versions.py` 用于清理带 `versions/` 与 `/etc/systemd/system` 的服务器多版本发布树；单机 git 检出运行无需调用。
+- **定时调度单元模板**：位于 `config/runtime-gc/`，启用前请核对环境变量与保留期策略。

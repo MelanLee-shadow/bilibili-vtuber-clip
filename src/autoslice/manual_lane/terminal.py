@@ -82,6 +82,26 @@ STOPS: dict[str, Stop] = {
     "INTRO_ID_MISSING": Stop(False, "片头回执没有 id：工具失败"),
     "UPLOAD_HELD": Stop(False, "被留下不发（upload/HOLD）：由 `held` 判，不是流水线的答案；挡不挡当天回收见 `day_done`"),
     "UPLOAD_SUPERSEDED": Stop(False, "片已被替代：由 SUPERSEDED 状态判（`ends`），这条停止记录本身不单独算"),
+    "TIGHTEN_GROUPED_FORBIDDEN": Stop(False, "已归并或锁定候选禁止在预起题封阶段盲目收缩窗口"),
+    "TIGHTEN_BELOW_MIN_DURATION": Stop(False, "单候选收紧后窗口越界或时长低于 60 秒下限，已拒收收缩并保留原窗"),
+    "TIGHTEN_PRIMARY_PEAK_LOST": Stop(False, "单候选收紧切丢原主落点或试图伪造峰值，已拒收收缩并保留原窗"),
+    "TIGHTEN_TIER_EVIDENCE_LOST": Stop(False, "单候选收紧切丢评分卡准入证据句，已拒收收缩并保留原窗"),
+    "PIECE_OUTSIDE_MEMBER_WINDOW": Stop(False, "合集子段裁剪超出成员原窗或切点无效，拆回独立单条"),
+    "PIECE_MISSING_THETA_PEAK": Stop(False, "合集子段缺少共同主题核心落点，拆回独立单条"),
+    "PIECE_BREAKS_SETUP_CLOSURE": Stop(False, "合集子段切断面破坏跨句指代前因闭包，拆回独立单条"),
+    "PIECE_RETAINS_UNRELATED_SPAN": Stop(False, "合集子段残留与共同主题无关的邻接片段，拆回独立单条"),
+    "PIECE_OVERLAP_OR_ORDER_INVALID": Stop(False, "合集子段不足两段或同录像子段重叠乱序，拆回独立单条"),
+    "COMPILATION_DURATION_OUT_OF_RANGE": Stop(False, "合集裁剪后总时长不在 60-600 秒有效范围内，拆回独立单条"),
+    "COHERENCE_SHAPE_INVALID": Stop(False, "跨时段连贯性输入结构或总时长不合法，拆回独立单条"),
+    "COHERENCE_PARTITION_INVALID": Stop(False, "跨时段连贯性后段铺垫/主题划分不完备、重叠或时长异常，拆回独立单条"),
+    "COHERENCE_C1_NO_PROPOSITION_ADVANCE": Stop(False, "跨时段接缝未构成命题递进/反转/回收/升级或锚点无效，拆回独立单条"),
+    "COHERENCE_C2_SEAM_NOT_SELF_ORIENTING": Stop(False, "纯硬切接缝开头不能自明交代语境或存在悬空指代，拆回独立单条"),
+    "COHERENCE_C3_EXTRANEOUS_SETUP_EXCEEDS_ENGAGE": Stop(False, "跨时段后段异质背景铺垫时长超过主题互动时长，拆回独立单条"),
+    "REVIEW_STRUCTURAL_HOLD": Stop(False, "复审判定单条核心包袱/前因残缺或合集跨段结构断裂，阻断 attest 与封存待重切"),
+    "COMPLIANCE_HIGH_RISK": Stop(True, "合规风险扫描检出高危红线（真实隐私泄露/涉政违法/极端失控网暴），硬阻断不制作不发布"),
+    "UPLOAD_COMPLIANCE_BLOCKED": Stop(True, "上传前纵深复核确认成片命中高危合规阻断，严禁上传"),
+    "COMPLIANCE_SCAN_INCOMPLETE": Stop(False, "合规风险扫描未完成或返回未锚定无效输出，待重试或修复后重跑"),
+    "UPLOAD_COMPLIANCE_UNVERIFIED": Stop(False, "成片缺少有效或与当前包摘要一致的合规扫描回执，重跑打包/复审核验前不发"),
 }
 
 EndKind = Literal["SUPERSEDED", "UNDECIDABLE", "DECLINED"]
@@ -106,6 +126,37 @@ def is_terminal_stop(reason: str) -> bool:
     return STOPS[reason].terminal if reason in STOPS else False
 
 
+def _trim_short_queue_end(state: ClipState, clip_dir: Path) -> End | None:
+    """A non-must-cut `TRIM_SHORT_QUEUED` clip on a settled COMPLETE day whose `short_queue` ruled it permanently
+    ungroupable (`NO_THEME` from mid-clip trim) can never be auto-compiled, so it ends as `DECLINED` and releases the
+    day's media.  Owner-marked / must-cut clips (including `NOT_A_THEME`) and any malformed ledger fail closed (None)."""
+    if clip_dir.parent.name != "clips":
+        return None
+    task = clip_dir.parent.parent
+    date = str(state.data["clip"].get("recording_date") or "")
+    cid = str(state.data["clip"].get("cid") or clip_dir.name)
+    if not date or not cid:
+        return None
+    from . import discover, short_queue
+    from .state import StateError
+
+    if short_queue.is_must_cut_clip(state):
+        return None
+    if not discover.ledger_path(task).is_file():
+        return None
+    try:
+        ledger = discover.load_ledger(task)
+        if not isinstance(ledger, Mapping):
+            return None
+        days = ledger.get("days")
+        if not isinstance(days, Mapping):
+            return None
+        why = short_queue.settled_ungroupable_reason(days.get(date), cid)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, StateError):
+        return None
+    return End("DECLINED", "TRIM_SHORT_QUEUED", why) if why is not None else None
+
+
 def ends(state: ClipState, clip_dir: Path) -> End | None:
     """Why the clip needs no more rounds (the answer it ended in), or None while it is unfinished."""
     if state.data["clip"].get("status") == SUPERSEDED:
@@ -115,6 +166,8 @@ def ends(state: ClipState, clip_dir: Path) -> End | None:
     stop = stopped_at(state)
     if stop is not None and is_terminal_stop(stop[1]):
         return End("DECLINED", stop[1], str(state.step(stop[0]).get("note") or STOPS[stop[1]].basis))
+    if stop == ("burn", "TRIM_SHORT_QUEUED") and (end := _trim_short_queue_end(state, clip_dir)) is not None:
+        return end
     return None
 
 
@@ -208,10 +261,38 @@ def released_days(days: Mapping[str, Mapping[str, object]], waiting: Mapping[str
     return sorted(d for d, day in days.items() if day.get("status") in FINISHED and not waiting.get(d))
 
 
+def structural_hold(state: ClipState, clip_dir: Path) -> str | None:
+    """Return structural-hold detail when review=DONE was held unsealed by structural_seal_gate, else None."""
+    if state.data["clip"].get("status") == SUPERSEDED or state.step("review").get("status") != "DONE":
+        return None
+    from . import compilation_coherence_gate as ccg
+    from . import wide_held
+
+    if wide_held._is_clip_sealed(clip_dir, state):
+        return None
+    rev = state.data.get("review")
+    if isinstance(rev, Mapping):
+        verdict = ccg.structural_seal_gate(rev)
+        if not verdict.ok:
+            return verdict.detail
+    note = str(state.step("review").get("note") or "")
+    if "REVIEW_STRUCTURAL_HOLD" in note:
+        return note
+    return None
+
+
 def where(state: ClipState, clip_dir: Path, *, otherwise: str) -> str:
     """The place `status` gives for a clip: its own class when it ended in an answer, else the step it is at."""
     end = ends(state, clip_dir)
     if end is None or end.kind == "SUPERSEDED":
+        if (detail := structural_hold(state, clip_dir)) is not None:
+            return f"复审结构扣留（未封存，REVIEW_STRUCTURAL_HOLD）：{detail[:120]}"
+        if state.data["clip"].get("status") != SUPERSEDED and state.step("review").get("status") == "DONE":
+            from . import wide_held
+
+            note = str(state.step("review").get("note") or "")
+            if not wide_held._is_clip_sealed(clip_dir, state) and "未封存" in note:
+                return f"复审未封存：{note[:120]}"
         return otherwise
     return f"定不下（不发）：{end.detail}" if end.kind == "UNDECIDABLE" else f"判定不做（不发）：{end.code}：{end.detail[:120]}"
 
@@ -220,24 +301,36 @@ def notes(state: ClipState, clip_dir: Path) -> list[str]:
     """What `status --cid` adds for the clip."""
     end = ends(state, clip_dir)
     if end is None or end.kind == "SUPERSEDED":
+        if (detail := structural_hold(state, clip_dir)) is not None:
+            return [f"复审结构扣留（未封存，REVIEW_STRUCTURAL_HOLD）：{detail}（{STOPS['REVIEW_STRUCTURAL_HOLD'].basis}；需重切或 redo --from 9）"]
         return []
     if end.kind == "UNDECIDABLE":
         return [f"定不下（不发）：{end.detail}（复审后听音已走完；终态，不再续跑；频道主愿意可在听音页定）"]
-    return [f"判定不做（不发）：{end.code}：{end.detail}（{STOPS[end.code].basis}；终态，不再续跑，不挡当天回收；要重做 redo 到更早的步骤）"]
+    basis = (
+        "片中剪除后净时长不足 60 秒且非必切，当天选片已定局无法自动合集"
+        if end.code == "TRIM_SHORT_QUEUED"
+        else STOPS[end.code].basis
+    )
+    return [f"判定不做（不发）：{end.code}：{end.detail}（{basis}；终态，不再续跑，不挡当天回收；要重做 redo 到更早的步骤）"]
 
 
 def lines(task_dir: Path) -> list[str]:
     """`status`'s class for the whole task: the clips that ended in an answer (定不下 / 判定不做), with the reason."""
     from .state import ClipState
 
-    undecided, declined = [], []
+    undecided, declined, struct_held = [], [], []
     for path in sorted((task_dir / "state").glob("*.json")):
         state = ClipState.load(path)
-        end = ends(state, task_dir / "clips" / path.stem)
+        clip_dir = task_dir / "clips" / path.stem
+        end = ends(state, clip_dir)
         if end is not None and end.kind == "UNDECIDABLE":
             undecided.append(f"{path.stem}（{end.detail}）")
         elif end is not None and end.kind == "DECLINED":
             declined.append(f"{path.stem}（{end.code}）")
+        elif (detail := structural_hold(state, clip_dir)) is not None:
+            struct_held.append(f"{path.stem}（{detail[:60]}）")
     return ([f"定不下（不发）的片（复审后听音已走完，终态，不再续跑；频道主愿意可去听音页定）：{'、'.join(undecided)}"] if undecided else []) + (
         [f"判定不做（不发）的片（流水线按现行规则判了不做，终态，不再续跑、不算卡住、不挡当天回收；redo 到更早的步骤才重开）：{'、'.join(declined)}"]
-        if declined else [])
+        if declined else []) + (
+        [f"复审结构扣留（未封存，REVIEW_STRUCTURAL_HOLD）的片（未 attest/封存，需重切或 redo --from 9）：{'、'.join(struct_held)}"]
+        if struct_held else [])

@@ -61,7 +61,9 @@ def test_the_answers_are_exactly_the_judged_not_to_make_stops():
 
     answers = {code for code, stop_ in terminal.STOPS.items() if stop_.terminal}
     assert answers == {"DEDUPE_FULL_DUPLICATE", "COVERED_BY_EXTERNAL_CLIP", "UPLOAD_EXTERNAL_FULL_DUPLICATE",
-                       "BOUNDARY_TOO_SHORT_NOT_MUST_CUT"}
+                       "BOUNDARY_TOO_SHORT_NOT_MUST_CUT", "COMPLIANCE_HIGH_RISK", "UPLOAD_COMPLIANCE_BLOCKED"}
+    assert not terminal.is_terminal_stop("COMPLIANCE_SCAN_INCOMPLETE")
+    assert not terminal.is_terminal_stop("UPLOAD_COMPLIANCE_UNVERIFIED")
     # the model's product not passing, a tool failing, an input missing are not answers (admin ruling): run again, then stuck
     assert not terminal.is_terminal_stop("BOUNDARY_NOT_ACCEPTED") and not terminal.is_terminal_stop("CPA_CALL_FAILED")
     # a story over 10 min is the model's product not passing; a must-cut short one waits for the evening's compilation

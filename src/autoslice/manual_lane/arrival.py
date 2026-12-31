@@ -105,8 +105,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 
-from . import lane_rules, source_read, text_overlap
-from .adapters import PROFILE_ENV, REMOTE_PY, REMOTE_REPO
+from . import adapters, lane_rules, source_read, text_overlap
 from .input_guard import InputUnreadable, optional_json
 from .doubt_policy import FILLERS
 from .speaker_v8 import (
@@ -758,7 +757,7 @@ def _recordings(ctx: Ctx, guests: Sequence[str]) -> tuple[list[Recording], list[
     """The guests' recordings of the clip's broadcast day on the media host (found and fetched once per day), and what the
     search left unsettled (an error, or its window not read to the start): a recording may still be unseen."""
     from .step_io import _run_remote
-    cmd = (f"cd {REMOTE_REPO} && env {PROFILE_ENV} {REMOTE_PY} -B scripts/guest_recording_audio.py "
+    cmd = (f"cd {adapters.REMOTE_REPO} && env {adapters.PROFILE_ENV} {adapters.REMOTE_PY} -B scripts/guest_recording_audio.py "
            f"--date {shlex.quote(str(ctx.session['recording_date']))} --out-dir {shlex.quote(f'{Path(ctx.remote_dir).parent}/guest-audio')} "
            + " ".join(f"--guest {shlex.quote(g)}" for g in guests))
     res = _run_remote(ctx, "s4-guest-audio", cmd + "\n", timeout=3600)
@@ -805,7 +804,7 @@ def _words_line(letters: Mapping[str, object], why: Sequence[str]) -> str:
             + (f"；{'；'.join(why)}" if why else "") + "）")
 
 
-def for_clip(ctx: Ctx, decided: Sequence[SpeakerDecision]) -> tuple[Evidence | None, str]:
+def for_clip(ctx: Ctx, decided: Sequence[SpeakerDecision] = ()) -> tuple[Evidence | None, str]:
     """The clip's arrival evidence (written to PATH) and the PROCESS line saying what was found; None when a guest's
     recording of the session was not found, the clip is not in it, it shows fewer than two groups, or the voiceprint
     gives no group to anyone.  `decided` are step 4's voiceprint rows of the clip's lines (speaker_v8.cue_speakers):
@@ -826,7 +825,7 @@ def for_clip(ctx: Ctx, decided: Sequence[SpeakerDecision]) -> tuple[Evidence | N
     tried = []
     for rec in recordings:
         out = f"{rd}/speaker/arrival-{rec['bvid']}.json"
-        cmd = (f"cd {REMOTE_REPO} && {REMOTE_PY} -B scripts/arrival_speakers.py --cut {rd}/cut/cut.mp4 "
+        cmd = (f"cd {adapters.REMOTE_REPO} && {adapters.REMOTE_PY} -B scripts/arrival_speakers.py --cut {rd}/cut/cut.mp4 "
                f"--guest {shlex.quote(rec['path'])} --out {out} --people {len(participants)}"
                + (f" --source {shlex.quote(source)} --start-s {int(clip['start_ms']) / 1000:.3f} "
                   f"--end-s {int(clip['end_ms']) / 1000:.3f}" if source else ""))

@@ -3,6 +3,7 @@
 运行 `scripts/manual_lane.py discover --task-dir <任务目录>` 后，用 `status` 查看各直播日的候选与入选状态。发现账本保存在 `<任务目录>/discover/ledger.json`，按日转写稿与召回结果位于 `<任务目录>/discover/<YYYY-MM-DD>/`。
 
 - **打分与校准**：候选质量准入与排序由 `src/autoslice/selection_scorecard.py` 配合频道资产 `slice_selection_metric.md`、`selection_score_calibration.v1.json` 执行；频道核心题材优先级在 `assets/<id>/slice_selection_metric.md` 的「优先级分层」第一层定义。
+- **日级话题召回与排座链路**：整场发现按 `title_pitches -> topics -> topic_coherence -> seat_day` 推进，并经 `discover_topics.trim_and_verify_topics` 收紧边界、剔除跨题杂音与核验独立可看性后再进入排座。
 - **同场外部切片查重**：选片与第 0 步通过 `scripts/check_external_duplicate_clips.py` 检索公开同场切片；已被外部切片完整覆盖且无新增完整看点的片段会停在 `COVERED_BY_EXTERNAL_CLIP`，避免重复撞题。
 - **手动初始化备选片段或同场主题合集**：若想制作未自动排座的备选候选，使用 `scripts/manual_lane.py init --help`；若同一场有多段不足单发时长的同主题片段，可用 `scripts/manual_lane.py compile --help` 组装同场主题合集。选中片号后进入[剪辑边界](30-boundary.md)。
 

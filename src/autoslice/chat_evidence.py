@@ -15,11 +15,18 @@ from pathlib import Path
 import re
 
 from src.autoslice.channel_profile import load_channel_profile
+from src.autoslice.surface_canon import _canonicalize_surface_rules
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHANNEL_PROFILE = load_channel_profile(REPO_ROOT)
 PROFILE_ID = CHANNEL_PROFILE.profile_id
+_CANONICAL_SURFACE_RULES = CHANNEL_PROFILE.canonical_surface_rules
+
+
+def canonicalize_hard_surfaces(text: str) -> str:
+    """对普通字符串（标题/封面文案/hook）应用同一套无条件表面规范。"""
+    return _canonicalize_surface_rules(text, _CANONICAL_SURFACE_RULES)[0]
 
 
 @dataclass(frozen=True)

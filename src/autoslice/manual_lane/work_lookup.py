@@ -35,12 +35,17 @@ import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, NotRequired, Protocol, TypedDict, cast
 
+from .. import provider_failure_class as pfc
 from . import bilibili_lookup, channel, parallel
 from . import text_overlap
 from .layout import layout
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from src.autoslice.base.cpa_gemini_client import JsonValue
+
+    GRAPH_PATH: Path
 
 BANGUMI_SEARCH_URL = "https://api.bgm.tv/v0/search/subjects"
 BANGUMI_SUBJECT_URL = "https://api.bgm.tv/v0/subjects"
@@ -55,7 +60,12 @@ SNIPPET_MAX = 200                   # characters of a Search Router result kept 
 USER_AGENT = "vtuber-slice-manual-lane/1.0 (subtitle doubt lookup)"
 TIMEOUT_S = 15.0
 PAGE_MAX = 200_000                   # characters kept of a page read through the router
-GRAPH_PATH = channel.asset("topic_entity_graph.json")
+_DYN_SLOTS: dict[str, pfc.DynamicAttrSlot] = {}
+_DYN_SLOTS.update(
+    pfc.install_dynamic_attrs(
+        {"GRAPH_PATH": lambda: channel.asset("topic_entity_graph.json")}
+    )
+)
 
 
 class TopicEntity(TypedDict, total=False):

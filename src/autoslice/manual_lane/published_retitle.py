@@ -14,6 +14,7 @@ import re
 import shutil
 import tempfile
 import uuid
+from collections.abc import MutableMapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
@@ -240,6 +241,22 @@ def _same_request(record: dict[str, Any], *, proposal: str, reviewer: str, reaso
         raise StateError(f"{PENDING}：已有另一项改题未结案，只能重跑原命令读回")
 
 
+def _clear_stale_compliance(clip_dir: Path, data: MutableMapping[str, object]) -> None:
+    """Drop stale pre-retitle compliance receipt & state summary after local title/title.txt overwrite."""
+    (clip_dir / "compliance/result.json").unlink(missing_ok=True)
+    data.pop("compliance", None)
+
+
+def _assert_retitle_compliance(title: str, tags: list[str]) -> None:
+    """Block out-of-band published retitle before dispatch if title/tags hit deterministic HIGH redlines."""
+    from . import channel, compliance_detectors
+
+    hits = compliance_detectors.scan_published_retitle_redlines(title, tags, channel.compliance_config())
+    if hits:
+        detail = "；".join(h.reason for h in hits[:3])
+        raise StateError(f"已发布稿件改题未发出：新标题或标签命中合规高危红线（{detail}）")
+
+
 def _finish(ctx: Ctx, record: dict[str, Any]) -> int:
     """The live title is the new one and the tool closed its ledger row: that is a fact, so what this side owns is written
     whatever happened locally meanwhile (an owner's decision, a changed title or receipt are noted, not obeyed).  Idempotent."""
@@ -273,6 +290,7 @@ def _finish(ctx: Ctx, record: dict[str, Any]) -> int:
         _write_atomic(title_file, record["target_title"] + "\n")
         state = ClipState.load(ctx.state.path)
         data = cast("dict[str, Any]", state.data)
+        _clear_stale_compliance(ctx.clip_dir, data)
         data[MARKER] = {"title": record["target_title"], "at": utc_now()}
         data.pop(STATE_FIELD, None)
         attempts = data.setdefault("retitle_attempts", [])
@@ -351,6 +369,7 @@ def run(ctx: Ctx, *, cid: str, proposal: str, reviewer: str, reason: str) -> int
                                             prepared=prepared, allow_published=True):
                 raise StateError("；".join(skipped) or "标题与现有标题相同")
             tags = _tags_of_title(candidate_ctx, scratch, prepared["title"])
+            _assert_retitle_compliance(prepared["title"], tags)
             plan_dir = ctx.clip_dir / "upload" / f"retitle-{token}"
             plan_path, journal = plan_dir / "plan.json", plan_dir / "journal.jsonl"
             plan_args = dict(cid=manuscript, title=prepared["title"], tags=",".join(tags), authorized_by=auth.by, quote=auth.quote,

@@ -886,7 +886,7 @@ def test_two_foreground_guests_overlapping_lower_body_are_excluded_from_host_pan
     assert face[3] - face[1] >= FLOOR_PX
     assert row["crop_plan"]["clean_crop"] == [720, 0, 1350, 1080]
     rendered = Image.open(tmp_path / "cand/screenshot.png").convert("RGB")
-    for r, g, b in rendered.getdata():
+    for r, g, b in getattr(rendered, "get_flattened_data", rendered.getdata)():
         assert not (r > 215 and g < 40 and b < 40)
         assert not (r < 40 and g > 215 and b < 40)
 
@@ -958,7 +958,7 @@ def test_partial_or_missing_source_guest_measurement_sets_unknown_and_blocks_cut
         assert len(refs) == 1
         ref_im = Image.open(refs[0]).convert("RGB")
         assert ref_im.size == (630, 1080)
-        for r, g, b in ref_im.getdata():
+        for r, g, b in getattr(ref_im, "get_flattened_data", ref_im.getdata)():
             assert not (r > 215 and g < 40 and b < 40)
             assert not (r < 40 and g > 215 and b < 40)
     finally:

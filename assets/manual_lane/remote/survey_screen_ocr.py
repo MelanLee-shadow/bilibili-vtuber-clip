@@ -209,8 +209,7 @@ def parse_vision_layout(raw_text: str) -> dict | None:
 
 
 def _vision_configured() -> tuple[str, str, bool]:
-    base = os.environ.get("CPA_BASE_URL", "").rstrip("/")
-    key = os.environ.get("CPA_API_KEY", "")
+    base, key, _cred_src = pick_frame.pfc.resolve_api_credentials()
     agy_ok = False
     try:
         agy = pick_frame._load_agy_cli()
@@ -757,7 +756,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("frame_dir")
     ap.add_argument("out_layout")
     ap.add_argument("out_lines")
-    ap.add_argument("duration_s", type=float)
+    ap.add_argument("duration_s", nargs="?", type=float, default=None)
+    ap.add_argument("--duration-s", dest="duration_s_flag", type=float, default=None)
     ap.add_argument("--layout-only", action="store_true")
     ap.add_argument("--known-chat", default="")
     ap.add_argument("--known-layout", default="")
@@ -765,7 +765,9 @@ def main(argv: list[str]) -> int:
 
     cut, frame_dir = args.cut, Path(args.frame_dir)
     out_layout, out_lines = Path(args.out_layout), Path(args.out_lines)
-    dur_raw = args.duration_s
+    dur_raw = args.duration_s_flag if args.duration_s_flag is not None else args.duration_s
+    if dur_raw is None:
+        ap.error("duration_s (positional or --duration-s) is required")
     out_layout.parent.mkdir(parents=True, exist_ok=True)
     out_lines.parent.mkdir(parents=True, exist_ok=True)
 

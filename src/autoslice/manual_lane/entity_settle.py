@@ -42,12 +42,12 @@ from src.autoslice.knowledge import nickname_pick
 from src.autoslice.knowledge.knowledge_graph import Graph, Node
 
 from . import entity_pronoun as ep
-from . import chat_window, read_aloud_copy, writing_canon
+from . import chat_window, read_aloud_copy, step_io, writing_canon
 from .config import participant_names
 from .graph_context import named
 from .runner import Ctx, StepOutcome
 from .srt_text import _json_from_text
-from .step_io import HOST_LABEL, PKG_ROOT, _ask_cpa, _cpa_ok, _fail, _log, _render
+from .step_io import PKG_ROOT, _ask_cpa, _cpa_ok, _fail, _log, _render
 
 if TYPE_CHECKING:
     from .stage_package import ReviewApplied
@@ -217,8 +217,9 @@ def ask(ctx: Ctx, call_id: str, prompt: str, **kw: Any) -> CpaEvent:
 def object_table(ctx: Ctx, texts: Sequence[str], graph: Graph) -> list[Obj]:
     """The people the clip is known to have: the host, the session's guests, and the graph's nodes the texts name.
     A node's recorded pronoun is graph evidence; a node without one is listed for the model to see, nothing more."""
-    table = [Obj("o1", "HOST", [HOST_LABEL], class_ref="session:host")]
-    by_name = {HOST_LABEL: table[0]}
+    host_label = step_io.HOST_LABEL
+    table = [Obj("o1", "HOST", [host_label], class_ref="session:host")]
+    by_name = {host_label: table[0]}
     for who in participant_names(ctx.session):
         if who not in by_name:
             by_name[who] = Obj(f"o{len(table) + 1}", "COLLAB", [who], class_ref=f"session:guest:{who}")

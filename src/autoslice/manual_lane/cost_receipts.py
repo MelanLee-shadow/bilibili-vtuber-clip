@@ -34,7 +34,7 @@ def usd(value: JsonValue) -> Decimal | None:
 def receipt_attribution(payload: JsonMap) -> JsonObject:
     result: JsonObject = {k: v for k in _ATTRIBUTION if isinstance(v := payload.get(k), str) and v not in ("", "UNKNOWN")}
     transport = payload.get("transport")
-    if transport in ("agy_cli", "cpa_responses", "cpa_gemini_native"):
+    if transport in ("agy_cli", "cpa_responses", "cpa_gemini_native", "openai_chat", "openai_chat_completions", "cpa_chat_completions", "chat_completions"):
         result["transport"] = transport
     elif transport in (None, "", "UNKNOWN"):
         # Older Responses receipts have no marker. The AGY variant has no HTTP 200 attempt.

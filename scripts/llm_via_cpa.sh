@@ -21,13 +21,53 @@
 set -euo pipefail
 set +x
 umask 077
+export PYTHONDONTWRITEBYTECODE=1
 
 PROMPT_FILE="$1"
 COMPLETION_FILE="$2"
 # Bind all repo-importing children to the script's fixed version in one place.
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+resolve_python_bin() {
+  local cand worktree_line worktree_dir common_repo
+  local -a candidates=(
+    "${AUTOSLICE_PYTHON:-}"
+    "$(command -v python3 2>/dev/null || true)"
+    "${VIRTUAL_ENV:+${VIRTUAL_ENV}/bin/python}"
+    "${VIRTUAL_ENV:+${VIRTUAL_ENV}/bin/python3}"
+    "$REPO_ROOT/.venv/bin/python"
+    "$REPO_ROOT/.venv/bin/python3"
+  )
+  if [[ -f "$REPO_ROOT/.git" ]]; then
+    IFS= read -r worktree_line < "$REPO_ROOT/.git" || true
+    if [[ "$worktree_line" == gitdir:* ]]; then
+      worktree_dir="${worktree_line#gitdir:}"
+      worktree_dir="${worktree_dir# }"
+      if [[ "$worktree_dir" != /* ]]; then
+        worktree_dir="$REPO_ROOT/$worktree_dir"
+      fi
+      if [[ "$worktree_dir" == */.git/worktrees/* ]]; then
+        common_repo="${worktree_dir%%/.git/worktrees/*}"
+        candidates+=("$common_repo/.venv/bin/python" "$common_repo/.venv/bin/python3")
+      fi
+    fi
+  fi
+  candidates+=(
+    "${AUTOSLICE_BASE:+${AUTOSLICE_BASE}/venv-main/bin/python}"
+    "${AUTOSLICE_PYTHON_FALLBACK:-}"
+    "$(command -v python 2>/dev/null || true)"
+  )
+  for cand in "${candidates[@]}"; do
+    if [[ -n "$cand" && -x "$cand" ]] && "$cand" -c 'from __future__ import annotations; import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
+      printf '%s\n' "$cand"
+      return 0
+    fi
+  done
+  echo "no executable Python 3.9+ interpreter found (set AUTOSLICE_PYTHON or install .venv/bin/python)" >&2
+  return 127
+}
+PYTHON_BIN="$(resolve_python_bin)"
 repo_python() {
-  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); sys.argv = sys.argv[2:]; exec(compile(sys.stdin.read(), "<stdin>", "exec"))' "$REPO_ROOT" "$@"
+  local _py="${PYTHON_BIN:-}" _c _wt="" _cr=""; if [[ -z "$_py" || ! -x "$_py" ]]; then _py=""; if [[ -f "$REPO_ROOT/.git" ]]; then IFS= read -r _wt < "$REPO_ROOT/.git" || true; if [[ "$_wt" == gitdir:* ]]; then _wt="${_wt#gitdir:}"; _wt="${_wt# }"; if [[ "$_wt" != /* ]]; then _wt="$REPO_ROOT/$_wt"; fi; if [[ "$_wt" == */.git/worktrees/* ]]; then _cr="${_wt%%/.git/worktrees/*}"; fi; fi; fi; for _c in "${AUTOSLICE_PYTHON:-}" "$(command -v python3 2>/dev/null || true)" "${VIRTUAL_ENV:+${VIRTUAL_ENV}/bin/python}" "${VIRTUAL_ENV:+${VIRTUAL_ENV}/bin/python3}" "$REPO_ROOT/.venv/bin/python" "$REPO_ROOT/.venv/bin/python3" "${_cr:+${_cr}/.venv/bin/python}" "${_cr:+${_cr}/.venv/bin/python3}" "${AUTOSLICE_BASE:+${AUTOSLICE_BASE}/venv-main/bin/python}" "${AUTOSLICE_PYTHON_FALLBACK:-}" "$(command -v python 2>/dev/null || true)"; do if [[ -n "$_c" && -x "$_c" ]] && "$_c" -c 'from __future__ import annotations; import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then _py="$_c"; break; fi; done; fi; if [[ -z "$_py" ]]; then echo "no executable Python 3.9+ interpreter found (set AUTOSLICE_PYTHON or install .venv/bin/python)" >&2; return 127; fi; "$_py" -c 'import sys; sys.path.insert(0, sys.argv[1]); sys.argv = sys.argv[2:]; exec(compile(sys.stdin.read(), "<stdin>", "exec"))' "$REPO_ROOT" "$@"
 }
 # No implicit downgrade to GPT-5.6/5.5/5.4 and no automatic Astra escalation.
 # A top-model pin still uses the shared ladder; explicit experimental routes stay pinned.
@@ -35,19 +75,24 @@ POLICY="$(dirname "$0")/../src/autoslice/cpa_model_ladder.py"
 EXACT_MODEL_PIN=0
 if [ "${6:-}" = --exact-model ]; then
   EXACT_MODEL_PIN=1
-  MODELS="$(python3 "$POLICY" exact-model "${3:-}")"
+  MODELS="$("$PYTHON_BIN" "$POLICY" exact-model "${3:-}")"
 elif [ -n "${6:-}" ]; then
   echo "unknown CPA model routing option" >&2; exit 2
 else
-  MODELS="$(python3 "$POLICY" models "${3:-${CPA_CHAT_MODELS:-${CPA_CHAT_MODEL:-}}}")"
+  MODELS="$("$PYTHON_BIN" "$POLICY" models "${3:-${CPA_CHAT_MODELS:-${CPA_CHAT_MODEL:-}}}")"
 fi
 EFFORT="${4:-${CPA_REASONING_EFFORT:-medium}}"
 ATTEMPTS_PER_MODEL="${5:-3}"
 
-# Reject stale pinned GPT-5 routes before credentials, files or network are used.
+# Public OpenAI/Gemini/custom models (e.g. gpt-5.4, gpt-4o, gemini-2.5-flash) are routed by
+# provider_failure_class.resolve_slot_endpoint; only retired internal pre-GPT-6 CPA codenames
+# are rejected before credentials.
 for requested_model in $MODELS; do
   case "$requested_model" in
-    gpt-5|gpt-5.*|gpt-5-*) echo "CPA model policy requires GPT-6; stale GPT-5 route rejected" >&2; exit 2 ;;
+    gpt-5.5|gpt-5.6|gpt-5.6-*|gpt-5-sol|gpt-5-astra|gpt-5-terra|gpt-5.*-sol|gpt-5.*-astra|gpt-5.*-terra)
+      echo "retired internal CPA model '$requested_model' is not allowed; use GPT-6 or a public provider model" >&2
+      exit 2
+      ;;
   esac
 done
 if [[ "$MODELS" == *gpt-6-* || "$MODELS" == *gpt-6.* ]]; then
@@ -81,10 +126,10 @@ BACKOFF_MAX_TOTAL_SECONDS="${CPA_BACKOFF_MAX_TOTAL_SECONDS:-30}"
 # their retries. Overrides are included in the callers' shared budget too.
 # The first attempt always runs, so a deadline can never make this a no-op.
 # Set to 0 to disable.
-ATTEMPT_TIMEOUT_SECONDS="$(python3 "$POLICY" timeout)"
+ATTEMPT_TIMEOUT_SECONDS="$("$PYTHON_BIN" "$POLICY" timeout)"
 MODEL_COUNT=0
 for MODEL in $MODELS; do MODEL_COUNT=$((MODEL_COUNT + 1)); done
-DEADLINE_SECONDS="$(python3 "$POLICY" deadline "$MODEL_COUNT" "$ATTEMPTS_PER_MODEL")"
+DEADLINE_SECONDS="$("$PYTHON_BIN" "$POLICY" deadline "$MODEL_COUNT" "$ATTEMPTS_PER_MODEL")"
 
 if ! [[ "$ATTEMPTS_PER_MODEL" =~ ^[1-9][0-9]*$ ]]; then
   echo "attempts_per_model must be a positive integer" >&2
@@ -113,7 +158,7 @@ fi
 
 SLEPT_TOTAL=0
 TOTAL_ATTEMPTS=0
-MAX_TOTAL_ATTEMPTS="$(python3 "$REPO_ROOT/scripts/cpa_request_body.py" --text-retry-limit)"
+MAX_TOTAL_ATTEMPTS="$("$PYTHON_BIN" "$REPO_ROOT/scripts/cpa_request_body.py" --text-retry-limit)"
 OUTER_ATTEMPT="${AUTOSLICE_CPA_TEXT_ATTEMPT:-0}"
 if [[ -n "${AUTOSLICE_CPA_TEXT_ATTEMPT_LIMIT:-}" ]]; then
   # Only the durable Python owner validates/loads a human grant. This mirrors
@@ -170,7 +215,7 @@ group_capability_body() {
 
 quota_refusal_code() {
   [[ -s "$RESP_FILE" ]] || return 1
-  python3 "$POLICY" is-quota-file "$RESP_FILE"
+  "$PYTHON_BIN" "$POLICY" is-quota-file "$RESP_FILE"
 }
 
 # Service-class failures are worth waiting out; everything else is not.
@@ -222,17 +267,14 @@ backoff_sleep() {
   return 0
 }
 
-if [[ -z "${CPA_BASE_URL:-}" || -z "${CPA_API_KEY:-}" ]]; then
-  echo "CPA_BASE_URL/CPA_API_KEY missing" >&2
-  exit 2
-fi
-
 BODY_FILE=""
 RESP_FILE=""
 HEADER_FILE=""
+CRED_FILE=""
+ENDPOINT_FILE=""
 cleanup() {
   local path
-  for path in "$BODY_FILE" "$RESP_FILE" "$HEADER_FILE"; do
+  for path in "$BODY_FILE" "$RESP_FILE" "$HEADER_FILE" "$CRED_FILE" "$ENDPOINT_FILE"; do
     [[ -z "$path" ]] || rm -f -- "$path" || true
   done
 }
@@ -241,22 +283,37 @@ trap cleanup EXIT
 BODY_FILE="$(mktemp)"
 RESP_FILE="$(mktemp)"
 HEADER_FILE="$(mktemp)"
+CRED_FILE="$(mktemp)"
+ENDPOINT_FILE="$(mktemp)"
 
-# Keep the bearer out of curl's argv (and out of every later child process).
-# printf is a bash builtin, so expanding the key here does not create another
-# process whose arguments can be inspected.  curl reads all request headers
-# from the mode-0600 temporary file instead.
-{
-  builtin printf 'Authorization: Bearer %s\n' "$CPA_API_KEY"
-  builtin printf 'Content-Type: application/json\n'
-  if [[ -n "${AUTOSLICE_CPA_LOGICAL_REQUEST_ID:-}" ]]; then
-    [[ "$AUTOSLICE_CPA_LOGICAL_REQUEST_ID" =~ ^[a-f0-9]{64}$ ]] || exit 2
-    builtin printf 'Idempotency-Key: %s\n' "$AUTOSLICE_CPA_LOGICAL_REQUEST_ID"
-    builtin printf 'X-Client-Request-Id: %.32s\n' "$AUTOSLICE_CPA_LOGICAL_REQUEST_ID"
-  fi
-  builtin printf 'User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)\n'
-} > "$HEADER_FILE"
-unset CPA_API_KEY
+# Resolve credentials once via provider_failure_class (CPA_*, GEMINI_API_KEY, or OPENAI_API_KEY;
+# enforces CE-B15 fail-closed when CPA_BASE_URL is set without CPA_API_KEY) and store in a 0600 temp file
+# before unsetting API key env vars so secrets never leak into curl argv or later child processes.
+if ! repo_python - resolve-creds "$CRED_FILE" <<'PY'
+import json, os, sys
+from pathlib import Path
+from src.autoslice import provider_failure_class as pfc
+base, key, src = pfc.resolve_api_credentials()
+if not base or not key:
+    sys.stderr.write("CPA_BASE_URL/CPA_API_KEY (or GEMINI_API_KEY / OPENAI_API_KEY) missing\n")
+    raise SystemExit(2)
+Path(sys.argv[2]).write_text(json.dumps({
+    "base_url": base,
+    "api_key": key,
+    "source": src,
+    "CPA_BASE_URL": os.environ.get("CPA_BASE_URL", ""),
+    "CPA_PROTOCOL": os.environ.get("CPA_PROTOCOL", ""),
+    "CPA_RESPONSES_URL": os.environ.get("CPA_RESPONSES_URL", ""),
+    "GEMINI_BASE_URL": os.environ.get("GEMINI_BASE_URL", ""),
+    "GEMINI_API_KEY": os.environ.get("GEMINI_API_KEY", ""),
+    "OPENAI_BASE_URL": os.environ.get("OPENAI_BASE_URL", ""),
+    "OPENAI_API_KEY": os.environ.get("OPENAI_API_KEY", ""),
+}), encoding="utf-8")
+PY
+then
+  exit 2
+fi
+unset CPA_API_KEY GEMINI_API_KEY GOOGLE_API_KEY OPENAI_API_KEY
 
 # 实测 503/524（524 = Cloudflare 源站超时）与"小请求 200、大请求
 # 408/400 group_capability_unavailable"并存，指向 CPA 次级 leg 按 payload 大小
@@ -268,8 +325,80 @@ body_bytes() {
   wc -c < "$BODY_FILE" | tr -d ' '
 }
 
-build_body() {
-python3 "$(dirname "$0")/cpa_request_body.py" "$PROMPT_FILE" "$1" "$EFFORT" > "$BODY_FILE"
+prepare_request() {
+  local model="$1" mode="${2:-primary}"
+  if [[ -n "${AUTOSLICE_CPA_LOGICAL_REQUEST_ID:-}" ]]; then
+    [[ "$AUTOSLICE_CPA_LOGICAL_REQUEST_ID" =~ ^[a-f0-9]{64}$ ]] || exit 2
+  fi
+  repo_python - prepare-request "$CRED_FILE" "$PROMPT_FILE" "$model" "$EFFORT" "$BODY_FILE" "$HEADER_FILE" "$ENDPOINT_FILE" "$mode" <<'PY'
+import json, os, subprocess, sys
+from pathlib import Path
+from src.autoslice import provider_failure_class as pfc
+
+cred = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+prompt_path = Path(sys.argv[3])
+model, effort = sys.argv[4], sys.argv[5]
+body_path, header_path, ep_path = Path(sys.argv[6]), Path(sys.argv[7]), Path(sys.argv[8])
+mode = sys.argv[9]
+
+ep_env = {k: v for k, v in cred.items() if k in (
+    "CPA_BASE_URL", "CPA_PROTOCOL", "CPA_RESPONSES_URL",
+    "GEMINI_BASE_URL", "GEMINI_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_KEY",
+) and v}
+ep = pfc.resolve_slot_endpoint(
+    model,
+    "text",
+    base_url=cred["base_url"],
+    api_key=cred["api_key"],
+    environ=ep_env,
+    user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+)
+probe_ep = pfc.should_probe_responses_before_chat(ep, base_url=cred["base_url"], environ=ep_env)
+has_chat_fallback = False
+if mode == "primary" and probe_ep is not None:
+    active_ep = probe_ep
+    has_chat_fallback = True
+else:
+    active_ep = ep
+
+prompt_text = prompt_path.read_text(encoding="utf-8")
+rf_path = Path(str(prompt_path) + ".response-format.json")
+rf_obj = None
+if rf_path.is_file():
+    try:
+        parsed_rf = json.loads(rf_path.read_text(encoding="utf-8"))
+        if isinstance(parsed_rf, dict) and parsed_rf:
+            rf_obj = parsed_rf
+    except ValueError:
+        rf_obj = None
+
+if active_ep.protocol == "cpa_responses":
+    script_dir = Path(os.environ.get("REPO_ROOT_HINT") or Path(pfc.__file__).resolve().parents[2]) / "scripts"
+    out = subprocess.check_output(
+        [sys.executable, str(script_dir / "cpa_request_body.py"), str(prompt_path), model, effort],
+    )
+    body_path.write_bytes(out)
+elif active_ep.protocol == "gemini_native":
+    resp_mime = "application/json" if rf_obj else ""
+    body = pfc.build_gemini_generate_body(prompt=prompt_text, response_mime_type=resp_mime)
+    body_path.write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
+else:
+    body = pfc.build_openai_chat_body(model=active_ep.wire_model, prompt=prompt_text, response_format=rf_obj)
+    body_path.write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
+
+hdr_lines = [f"{k}: {v}" for k, v in active_ep.headers.items()]
+req_id = os.environ.get("AUTOSLICE_CPA_LOGICAL_REQUEST_ID", "")
+if active_ep.protocol == "cpa_responses" and req_id:
+    hdr_lines.append(f"Idempotency-Key: {req_id}")
+    hdr_lines.append(f"X-Client-Request-Id: {req_id[:32]}")
+header_path.write_text("\n".join(hdr_lines) + "\n", encoding="utf-8")
+ep_path.write_text(json.dumps({
+    "protocol": active_ep.protocol,
+    "url": active_ep.url,
+    "wire_model": active_ep.wire_model,
+    "has_chat_fallback": has_chat_fallback,
+}), encoding="utf-8")
+PY
 }
 
 # The Responses endpoint intermittently returns a completed response with an
@@ -288,11 +417,11 @@ AGY_DIR="$REPO_ROOT/assets/manual_lane/remote"
 agy_first() {
   local model="$1" tmp rc=1
   [[ "${MANUAL_LANE_AGY_FIRST:-1}" != 0 && -f "$AGY_DIR/agy_cli.py" ]] || return 1
-  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import agy_cli; raise SystemExit(0 if agy_cli.map_model(sys.argv[2], sys.argv[3]) else 1)' \
+  "$PYTHON_BIN" -c 'import sys; sys.path.insert(0, sys.argv[1]); import agy_cli; raise SystemExit(0 if agy_cli.map_model(sys.argv[2], sys.argv[3]) else 1)' \
     "$AGY_DIR" "$model" "$EFFORT" 2>/dev/null || return 1
   tmp="$(mktemp -d)" || return 1
-  if MANUAL_LANE_AGY_FIRST=1 python3 "$AGY_DIR/agy_cli.py" text "$PROMPT_FILE" "$tmp/answer.json" --model "$model" --effort "$EFFORT" >&2 \
-     && python3 -c 'import json, sys; t = json.load(open(sys.argv[1], encoding="utf-8")).get("text"); assert isinstance(t, str) and t.strip(); open(sys.argv[2], "w", encoding="utf-8").write(t); open(sys.argv[2] + ".provenance.json", "w", encoding="utf-8").write(json.dumps({"answering_model": sys.argv[3]}))' \
+  if MANUAL_LANE_AGY_FIRST=1 "$PYTHON_BIN" "$AGY_DIR/agy_cli.py" text "$PROMPT_FILE" "$tmp/answer.json" --model "$model" --effort "$EFFORT" >&2 \
+     && "$PYTHON_BIN" -c 'import json, sys; t = json.load(open(sys.argv[1], encoding="utf-8")).get("text"); assert isinstance(t, str) and t.strip(); open(sys.argv[2], "w", encoding="utf-8").write(t); open(sys.argv[2] + ".provenance.json", "w", encoding="utf-8").write(json.dumps({"answering_model": sys.argv[3]}))' \
        "$tmp/answer.json" "$COMPLETION_FILE" "$model"; then
     rc=0
     echo "[agy] model=${model} result=ok" >&2
@@ -322,7 +451,10 @@ if [[ "$DEADLINE_HIT" == "1" ]]; then
   break
 fi
 if agy_first "$MODEL"; then exit 0; fi
-build_body "$MODEL"
+prepare_request "$MODEL" primary
+ACTIVE_PROTOCOL="$("$PYTHON_BIN" -c 'import json,sys; print(json.load(open(sys.argv[1]))["protocol"])' "$ENDPOINT_FILE")"
+ACTIVE_URL="$("$PYTHON_BIN" -c 'import json,sys; print(json.load(open(sys.argv[1]))["url"])' "$ENDPOINT_FILE")"
+HAS_CHAT_FALLBACK="$("$PYTHON_BIN" -c 'import json,sys; print("1" if json.load(open(sys.argv[1]))["has_chat_fallback"] else "0")' "$ENDPOINT_FILE")"
 attempt=0
 while :; do
   if [[ "$TOTAL_ATTEMPTS" -ge "$MAX_TOTAL_ATTEMPTS" ]]; then
@@ -352,20 +484,58 @@ while :; do
       -o "$RESP_FILE" -w '%{http_code}' \
       -H @"$HEADER_FILE" \
       -d @"$BODY_FILE" \
-      "${CPA_BASE_URL%/}/responses")" && CURL_EXIT=0 || CURL_EXIT=$?
-  # Publish transport state and save raw bytes before any fallible observer.
+      "$ACTIVE_URL")" && CURL_EXIT=0 || CURL_EXIT=$?
   [[ "$HTTP_CODE" =~ ^[0-9]{3}$ ]] || HTTP_CODE=000
+  if [[ "$HAS_CHAT_FALLBACK" == "1" && ( "$HTTP_CODE" == "404" || "$HTTP_CODE" == "405" || "$HTTP_CODE" == "501" ) ]] \
+     && repo_python - "$HTTP_CODE" "$RESP_FILE" <<'PY'
+import sys
+from pathlib import Path
+from src.autoslice import provider_failure_class as pfc
+raise SystemExit(0 if pfc.is_endpoint_unsupported_status(int(sys.argv[1]), Path(sys.argv[2]).read_bytes()) else 1)
+PY
+  then
+    prepare_request "$MODEL" fallback
+    ACTIVE_PROTOCOL="$("$PYTHON_BIN" -c 'import json,sys; print(json.load(open(sys.argv[1]))["protocol"])' "$ENDPOINT_FILE")"
+    ACTIVE_URL="$("$PYTHON_BIN" -c 'import json,sys; print(json.load(open(sys.argv[1]))["url"])' "$ENDPOINT_FILE")"
+    HAS_CHAT_FALLBACK="0"
+    : > "$RESP_FILE"
+    HTTP_CODE="$(curl -sS --fail-with-body --max-time "$ATTEMPT_TIMEOUT_SECONDS" \
+        -o "$RESP_FILE" -w '%{http_code}' \
+        -H @"$HEADER_FILE" \
+        -d @"$BODY_FILE" \
+        "$ACTIVE_URL")" && CURL_EXIT=0 || CURL_EXIT=$?
+    [[ "$HTTP_CODE" =~ ^[0-9]{3}$ ]] || HTTP_CODE=000
+  fi
+  # Publish transport state and save raw bytes before any fallible observer.
   echo "[cpa-transport] model=${MODEL} attempt=${attempt} http=${HTTP_CODE} curl_exit=${CURL_EXIT} body_bytes=$(body_bytes) result=failed" >&2
   builtin printf '{"http_status":%s,"curl_exit":%s}\n' "$((10#$HTTP_CODE))" "$CURL_EXIT" > "${COMPLETION_FILE}.transport.json" || local_failure
   cp -- "$RESP_FILE" "${COMPLETION_FILE}.response.json" || local_failure
   EXTRACT_EXIT=0
   if [[ "$CURL_EXIT" -eq 0 ]]; then
-    repo_python - "$RESP_FILE" "$COMPLETION_FILE" "$MODEL" <<'PY' || EXTRACT_EXIT=$?
-import sys
+    repo_python - "$RESP_FILE" "$COMPLETION_FILE" "$MODEL" "$ACTIVE_PROTOCOL" <<'PY' || EXTRACT_EXIT=$?
+import json, sys
 from pathlib import Path
+from src.autoslice import provider_failure_class as pfc
 from src.autoslice.cpa_runtime import save_cpa_completion
+
+resp_path, comp_path, req_model, protocol = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
 try:
-    save_cpa_completion(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
+    if protocol == "cpa_responses":
+        save_cpa_completion(resp_path, comp_path, req_model)
+    else:
+        payload = json.loads(resp_path.read_text(encoding="utf-8"))
+        if protocol == "gemini_native":
+            text, _usage, _finish, reported = pfc.extract_gemini_generate_reply(payload)
+        else:
+            text, _usage, _finish, reported = pfc.extract_openai_chat_reply(payload)
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("empty completion")
+        comp_path.write_text(text, encoding="utf-8")
+        answering = reported if reported and reported != "UNKNOWN" else req_model
+        Path(str(comp_path) + ".provenance.json").write_text(
+            json.dumps({"answering_model": answering, "protocol": protocol}, ensure_ascii=False),
+            encoding="utf-8",
+        )
 except (ValueError, TypeError, KeyError, AttributeError):
     raise SystemExit(3)
 except OSError:
@@ -400,7 +570,7 @@ PY
   echo "[cpa] model=${MODEL} attempt=${attempt} http=${HTTP_CODE} curl_exit=${CURL_EXIT} empty_completion=${EMPTY_COMPLETION} body_bytes=$(body_bytes) result=failed${UPSTREAM_NOTE}" >&2
   if [[ -n "$QUOTA_CODE" ]]; then
     if [[ "${AUTOSLICE_CPA_DEFER_QUOTA_FALLBACK:-0}" != "1" && "$EXACT_MODEL_PIN" == "0" && "$QUOTA_FALLBACK_TRIED" == "0" ]]; then
-      FB_MODEL="$(python3 "$POLICY" quota-fallback "$MODEL")"
+      FB_MODEL="$("$PYTHON_BIN" "$POLICY" quota-fallback "$MODEL")"
       if [[ -n "$FB_MODEL" && "$FB_MODEL" != "$MODEL" ]]; then
         QUOTA_FALLBACK_TRIED=1
         PRIMARY_QUOTA_NOTE="${MODEL} http=${HTTP_CODE} ${QUOTA_CODE}"

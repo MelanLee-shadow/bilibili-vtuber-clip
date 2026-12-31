@@ -129,5 +129,15 @@
     "cpa_gemini_unknown": "relay",
     "gemini_unknown_channel": "relay"
   },
-  "list_route": "official"
+  "list_route": "official",
+  "audio_asr": {
+    "_doc": "Timed audio ASR witness rates (cost_summary prices physical MAI calls from witness/mai.json, witness/result-windows-*.json and witness/win/cache/mai-*.json using billed.duration_ms). Override mai.usd_per_hour via MANUAL_LANE_MAI_USD_PER_HOUR.",
+    "mai": {
+      "currency": "USD",
+      "usd_per_hour": "0.10",
+      "usd_per_hour_2027_standard": "0.54",
+      "usd_per_hour_2027_ceiling": "1.00",
+      "source": "Azure MAI-Transcribe-2.5 2026 promotional rate $0.10/h; 2027 standard $0.54/h and pessimistic ceiling $1.00/h"
+    }
+  }
 }

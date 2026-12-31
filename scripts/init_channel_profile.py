@@ -67,6 +67,8 @@ def init_profile(
     short_name: str | None = None,
     prompt_name: str | None = None,
     room: str | None = None,
+    work_root: str | None = None,
+    archive_root: str | None = None,
     repo_root: Path = ROOT,
 ) -> dict:
     if not _ID_RE.match(profile_id):
@@ -147,10 +149,15 @@ def init_profile(
     for name in ("manual_lane.json", "manual_lane_channel.json"):      # the clip pipeline's two files beside the manifest
         shutil.copyfile(repo_root / "profiles/_template" / name, manifest_dst.parent / name)
     cover_font = next((name for name in _OPEN_COVER_FONTS if (assets_dst / "fonts" / name).is_file()), None)
-    if cover_font:
-        lane = manifest_dst.parent / "manual_lane.json"
+    lane = manifest_dst.parent / "manual_lane.json"
+    if cover_font or work_root or archive_root:
         lane_doc = json.loads(lane.read_text(encoding="utf-8"))
-        lane_doc["cover_font"] = f"assets/{profile_id}/fonts/{cover_font}"
+        if cover_font:
+            lane_doc["cover_font"] = f"assets/{profile_id}/fonts/{cover_font}"
+        if work_root:
+            lane_doc["work_root"] = str(Path(work_root).expanduser())
+        if archive_root:
+            lane_doc["archive_root"] = str(Path(archive_root).expanduser())
         lane.write_text(json.dumps(lane_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     from src.autoslice.profile_manifest_history import archive_manifest
     archive_manifest(repo_root, manifest_dst)
@@ -233,6 +240,8 @@ def main() -> int:
     parser.add_argument("--short-name")
     parser.add_argument("--prompt-name")
     parser.add_argument("--room")
+    parser.add_argument("--work-root", help="单机工作根目录（写入 manual_lane.json work_root）")
+    parser.add_argument("--archive-root", help="单机录像根目录（写入 manual_lane.json archive_root）")
     parser.add_argument("--research", action="store_true", help="按已确认的 --room 查公开资料，仅返回核对清单")
     args = parser.parse_args()
     if args.research and not args.room:
@@ -243,6 +252,8 @@ def main() -> int:
         short_name=args.short_name,
         prompt_name=args.prompt_name,
         room=args.room,
+        work_root=args.work_root,
+        archive_root=args.archive_root,
     )
     if args.research:
         from scripts.research_channel import CrawlError, lookup

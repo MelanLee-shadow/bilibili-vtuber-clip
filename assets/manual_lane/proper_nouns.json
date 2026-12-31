@@ -2497,5 +2497,25 @@
   ],
   "condition": "指直播、演出、活动或运营工作人员（staff，如男staff、女staff、问staff）；真正表达英文原词“东西/物品（stuff）”时不替换",
   "source": "频道术语规范"
+ },
+ {
+  "name": "直女1",
+  "aliases": [],
+  "role": "频道梗词",
+  "detection_name": false,
+  "canonical": "直女1",
+  "variants": [
+   "直女1",
+   "直女一"
+  ],
+  "condition": "百合攻受复合身份称呼固定写作直女1，不改写为侄女1；数量词或副词短语（如一句、一个、一直）中的直女不属此类",
+  "source": "assets/lidousha/glossary.txt",
+  "profile_surface_rules": [
+   {
+    "order": 26,
+    "surface": "直女一",
+    "authority": "lidousha-caption-display-canon.v1"
+   }
+  ]
  }
 ]

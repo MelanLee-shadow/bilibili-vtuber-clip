@@ -13,7 +13,6 @@ Stage 3 re-checks the anchors before using a label, so a renumbered cue fails cl
 from __future__ import annotations
 
 import hashlib
-import html
 import json
 import re
 import shutil
@@ -25,7 +24,8 @@ from . import answer_context, chat_window, text_overlap
 from .adapters import RemoteResult
 from .doubt_policy import witness_family
 from .gates import match_label_anchors
-from .stage_impl import REVIEWER_SOURCE, fmt_ts, parse_srt
+from .review_page import TrackSpec, render_doubts_page
+from .stage_impl import REVIEWER_SOURCE, parse_srt
 from .state import ClipState, utc_now
 
 if TYPE_CHECKING:
@@ -207,10 +207,11 @@ def build_items(*, cid: str, doubts: Sequence[FinalDoubt], bcut_cues: Sequence[S
         cue = bcut_cues[pos]
         a = max(0.0, float(cue["start_s"]) - AUDIO_PAD_S)
         b = min(cut_len, float(cue["end_s"]) + AUDIO_PAD_S)
-        context: list[QueueContext] = []
-        for j in range(max(0, pos - CONTEXT_CUES), min(len(bcut_cues), pos + CONTEXT_CUES + 1)):
-            context.append({"cue_id": bcut_cues[j]["id"], "start_s": float(bcut_cues[j]["start_s"]),
-                            "text": _final_text_at(final_cues, bcut_cues[j]), "target": j == pos})
+        context: list[QueueContext] = [
+            {"cue_id": bcut_cues[j]["id"], "start_s": float(bcut_cues[j]["start_s"]),
+             "text": _final_text_at(final_cues, bcut_cues[j]), "target": j == pos}
+            for j in range(max(0, pos - CONTEXT_CUES), min(len(bcut_cues), pos + CONTEXT_CUES + 1))
+        ]
         readings = {str(k): str(v) for k, v in dict(doubt.get("readings") or {}).items()}
         current = str(doubt["current"])
         if explicit:
@@ -267,10 +268,12 @@ def cut_audio(remote: Remote, plan: QueuePlan, audio_dir: Path) -> None:
         return
     rd, cut, cid = plan["remote_dir"], plan["cut_remote"], plan["cid"]
     lines = [f"mkdir -p {rd}/listen-queue", "rc=0"]
-    for it in items:
-        lines.append(f"ffmpeg -hide_banner -loglevel error -y -ss {it['audio_start_s']:.3f} "
-                     f"-t {it['audio_dur_s']:.3f} -i {cut} -vn -ac 1 -ar 22050 -b:a {MP3_BITRATE} "
-                     f"{rd}/listen-queue/{it['audio_file']} || rc=1")
+    lines.extend(
+        f"ffmpeg -hide_banner -loglevel error -y -ss {it['audio_start_s']:.3f} "
+        f"-t {it['audio_dur_s']:.3f} -i {cut} -vn -ac 1 -ar 22050 -b:a {MP3_BITRATE} "
+        f"{rd}/listen-queue/{it['audio_file']} || rc=1"
+        for it in items
+    )
     lines += ["echo AUDIO_DONE", "exit $rc"]
     res: RemoteResult = remote.run_script(name=f"listen-queue-{cid}", body="\n".join(lines) + "\n", timeout=1800)
     if res.rc != 0 or "AUDIO_DONE" not in res.stdout:
@@ -281,156 +284,18 @@ def cut_audio(remote: Remote, plan: QueuePlan, audio_dir: Path) -> None:
 
 
 # ----- page -------------------------------------------------------------------------------
-_CSS = """
-body{margin:0;font:15px/1.5 -apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
-background:#f4f5f7;color:#1b2027}
-header{position:sticky;top:0;background:#ffffffee;border-bottom:1px solid #dfe3e8;padding:10px 16px;z-index:5}
-header h1{font-size:19px;margin:0 0 4px}
-main{max-width:980px;margin:0 auto;padding:12px}
-.q{background:#fff;border:1px solid #dfe3e8;border-left:5px solid #d9730d;border-radius:8px;padding:10px 14px;margin:12px 0}
-.q h2{font-size:15px;margin:0 0 4px}
-.muted{color:#5f6b7a;font-size:13px}
-.cur{font-size:17px;margin:6px 0}
-.ctx{font-size:13.5px;color:#3d4652;border-top:1px dashed #dfe3e8;padding-top:6px;margin-top:6px}
-.ctx .t{font-weight:700;color:#d9730d}
-ul.rd{margin:4px 0 6px;padding-left:20px;font-size:13.5px}
-fieldset{border:1px solid #dfe3e8;border-radius:6px;margin:8px 0;padding:6px 10px}
-fieldset label{display:block;margin:3px 0}
-input[type=text]{width:70%;font:inherit;padding:2px 6px}
-textarea{width:100%;min-height:140px;font:12px/1.4 ui-monospace,Menlo,monospace}
-button{font:inherit;padding:4px 12px}
-"""
-
-_JS = """
-(function () {
-  var VERSION = document.body.getAttribute('data-version');
-  var KEY = 'manual-lane-listen-queue-v1';
-  var cards = [].slice.call(document.querySelectorAll('article.q'));
-  function keyOf(card) { return card.getAttribute('data-cid') + ':' + card.getAttribute('data-doubt'); }
-  function collect() {
-    var labels = {};
-    cards.forEach(function (card) {
-      var on = card.querySelector('input[type=radio]:checked');
-      if (!on) { return; }
-      var text = on.value === 'custom' ? (card.querySelector('.custom').value || '') : (on.getAttribute('data-text') || '');
-      text = text.trim();
-      if (!text) { return; }
-      labels[keyOf(card)] = {
-        cid: card.getAttribute('data-cid'), doubt_id: card.getAttribute('data-doubt'),
-        cue_id: Number(card.getAttribute('data-cue')), abs_start_ms: Number(card.getAttribute('data-abs-start')),
-        abs_end_ms: Number(card.getAttribute('data-abs-end')), current: card.getAttribute('data-current'),
-        text: text, choice: on.value === 'custom' ? 'custom' : 'candidate',
-        note: (card.querySelector('.note').value || '').trim()
-      };
-    });
-    return { labels: labels, exported_at: new Date().toISOString(), cues_version: VERSION };
-  }
-  function save() {
-    var st = {};
-    cards.forEach(function (card) {
-      var on = card.querySelector('input[type=radio]:checked');
-      st[keyOf(card)] = { value: on ? on.value : null, custom: card.querySelector('.custom').value,
-                          note: card.querySelector('.note').value };
-    });
-    try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { /* storage unavailable: export still works */ }
-  }
-  function restore() {
-    var st = {};
-    try { st = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { st = {}; }
-    cards.forEach(function (card) {
-      var s = st[keyOf(card)];
-      if (!s) { return; }
-      if (s.value !== null) {
-        var r = card.querySelector('input[type=radio][value="' + s.value + '"]');
-        if (r) { r.checked = true; }
-      }
-      card.querySelector('.custom').value = s.custom || '';
-      card.querySelector('.note').value = s.note || '';
-    });
-  }
-  function refresh() {
-    var out = collect();
-    document.getElementById('cnt').textContent = '已标 ' + Object.keys(out.labels).length + ' / ' + cards.length;
-    document.getElementById('exp').value = JSON.stringify(out, null, 1);
-    save();
-  }
-  document.addEventListener('change', refresh);
-  document.addEventListener('input', refresh);
-  document.getElementById('bExport').addEventListener('click', function () {
-    var out = collect();
-    var text = JSON.stringify(out, null, 1);
-    var stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    var a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-    a.download = 'reviewer_labels_' + stamp + '.json';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    document.getElementById('exp').value = text;
-  });
-  restore();
-  refresh();
-})();
-"""
-
-
-def _card(index: int, it: QueueItem) -> str:
-    def esc(v: object) -> str:
-        return html.escape(str(v), quote=True)
-
-    ctx_lines = "".join(
-        f"<div class=\"{'t' if c['target'] else ''}\">{fmt_ts(c['start_s'])} {esc(c['text'])}</div>"
-        for c in it["context"])
-    reads = "".join(f"<li>{esc(src)}：{esc(txt)}</li>" for src, txt in it["readings"].items())
-    radios = []
-    for n, cand in enumerate(it["candidates"]):
-        tag = f"<b>{esc(cand['label'])}</b> " if cand.get("label") else ""
-        radios.append(f"<label><input type=\"radio\" name=\"c{index}\" value=\"{n}\" data-text=\"{esc(cand['text'])}\"> "
-                      f"{tag}{esc(cand['text'])} <span class=\"muted\">（{esc('、'.join(cand['sources']))}）</span></label>")
-    burned = it.get("burned", it["current"])
-    cur_html = f"<div class=\"cur\">现稿：<b>{esc(burned)}</b>"
-    if burned != it["current"]:
-        cur_html += f" <span class=\"muted\">（判定前：{esc(it['current'])}）</span>"
-    cur_html += "</div>\n"
-    radios.append(f"<label><input type=\"radio\" name=\"c{index}\" value=\"custom\"> 手填："
-                  "<input type=\"text\" class=\"custom\"></label>")
-    danmaku = ""
-    if it["danmaku"]:
-        danmaku = f"<div class=\"muted\">弹幕线索：{esc(' / '.join(it['danmaku']))}</div>"
-    return (
-        f"<article class=\"q\" data-cid=\"{esc(it['cid'])}\" data-doubt=\"{esc(it['doubt_id'])}\" "
-        f"data-cue=\"{it['cue_id']}\" data-abs-start=\"{it['abs_start_ms']}\" data-abs-end=\"{it['abs_end_ms']}\" "
-        f"data-current=\"{esc(it['current'])}\">\n"
-        f"<h2>{index}. {esc(it['cid'])} · {esc(it['doubt_id'])} · 识别稿第 {it['cue_id']} 句 "
-        f"<span class=\"muted\">{fmt_ts(it['start_s'])}–{fmt_ts(it['end_s'])} · {esc(it['reason_key'])} · "
-        f"CPA：{esc(it['cpa_state'])}</span></h2>\n"
-        f"{cur_html}"
-        f"<audio controls muted preload=\"none\" src=\"audio/{esc(it['audio_file'])}\"></audio>\n"
-        f"<div class=\"ctx\">{ctx_lines}</div>\n"
-        f"<div class=\"muted\">各来源读法</div><ul class=\"rd\">{reads}</ul>\n"
-        f"{danmaku}\n"
-        f"<fieldset><legend>候选写法（选一个，或手填）</legend>{''.join(radios)}</fieldset>\n"
-        "<label>备注 <input type=\"text\" class=\"note\"></label>\n"
-        "</article>\n"
-    )
-
-
-def render_page(items: Sequence[QueueItem], *, generated_at: str) -> str:
-    cards = "".join(_card(i, it) for i, it in enumerate(items, 1))
-    count = len(items)
-    return (
-        "<!doctype html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n"
-        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
-        "<title>亲听疑点队列</title>\n<style>" + _CSS + "</style>\n</head>\n"
-        f"<body data-version=\"{QUEUE_VERSION}\">\n"
-        "<header><h1>亲听疑点队列（UNRESOLVED 且影响意思；另加显式指定的句）</h1>"
-        f"<div class=\"muted\">待听 {count} 条 · 生成于 {html.escape(generated_at)} · 音频默认静音、不自动播放，"
-        "点 ▶ 才播放，需要声音请先取消静音。</div>"
-        "<div><span id=\"cnt\">已标 0 / " + str(count) + "</span> · "
-        "<button id=\"bExport\">导出标注 JSON</button></div></header>\n"
-        f"<main>\n{cards}</main>\n"
-        "<main><h2>导出内容（只读，可全选复制）</h2><textarea id=\"exp\" readonly></textarea></main>\n"
-        f"<script>{_JS}</script>\n</body>\n</html>\n"
+def render_page(
+    items: Sequence[QueueItem],
+    *,
+    generated_at: str,
+    tracks: Sequence[TrackSpec] = (),
+) -> str:
+    """Render the stage-3 word-doubt listening queue via the unified review page template."""
+    return render_doubts_page(
+        items,
+        generated_at=generated_at,
+        version=QUEUE_VERSION,
+        tracks=tracks,
     )
 
 

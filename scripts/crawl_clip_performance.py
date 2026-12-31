@@ -15,17 +15,29 @@ import json
 from pathlib import Path
 import sys
 import time
+from typing import TYPE_CHECKING
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.autoslice import clip_performance as cp
+from src.autoslice import clip_performance as cp, provider_failure_class as pfc
 from src.autoslice.cpa_model_ladder import TOP_CPA_MODEL, cpa_call_timeout_seconds
 from src.autoslice.llm_client import LlmConfig, build_llm_call
 from src.autoslice.timely_term_crawler import BILIBILI_USER_AGENT, BoundedHttpClient
 
-DEFAULT_LLM_COMMAND = f"bash scripts/llm_via_cpa.sh {{prompt_file}} {{completion_file}} '{TOP_CPA_MODEL}' medium 1"
+if TYPE_CHECKING:
+    DEFAULT_LLM_COMMAND: str
+
+
+def _default_llm_command() -> str:
+    sec = pfc.cpa_fallback_section()
+    model = str(sec.get("model") or TOP_CPA_MODEL).strip() or TOP_CPA_MODEL
+    return f"bash scripts/llm_via_cpa.sh {{prompt_file}} {{completion_file}} '{model}' medium 1"
+
+
+_DYN_SLOTS: dict[str, pfc.DynamicAttrSlot] = {}
+_DYN_SLOTS.update(pfc.install_dynamic_attrs({"DEFAULT_LLM_COMMAND": _default_llm_command}))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -38,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--medal-budget", type=int, default=400, help="commenter medal walls read per run")
     parser.add_argument("--max-requests", type=int, default=2000, help="anonymous public reads per run")
     parser.add_argument("--no-labels", action="store_true", help="skip the CPA labelling of the draws")
-    parser.add_argument("--llm-command", default=DEFAULT_LLM_COMMAND)
+    parser.add_argument("--llm-command", default=str(_DYN_SLOTS["DEFAULT_LLM_COMMAND"].get()))
     parser.add_argument("--now", default=None, help="ISO time with zone (tests)")
     return parser
 

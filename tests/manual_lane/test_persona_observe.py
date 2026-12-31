@@ -31,7 +31,10 @@ def _clip(tmp_path, cid, date, answer, lines, *, reviewed=True):
     (ctx.clip_dir / "speaker/speaker.srt").write_text("\n\n".join(
         f"{i}\n00:00:0{i},000 --> 00:00:0{i + 1},000\n[{who}] {text}" for i, (who, text) in enumerate(lines, 1)) + "\n", encoding="utf-8")
     if reviewed:
-        ctx.state.record("review", ok=True, reason="", products={}, cpa=[], note="")
+        seal = ctx.clip_dir / "pkg/review_manifest.json"
+        seal.parent.mkdir(parents=True, exist_ok=True)
+        seal.write_text("{}\n", encoding="utf-8")
+        ctx.state.record("review", ok=True, reason="", products={"review_manifest": str(seal)}, cpa=[], note="")
     return ctx
 
 

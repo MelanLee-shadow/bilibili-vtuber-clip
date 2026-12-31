@@ -18,6 +18,24 @@ _LATIN_RE = re.compile(r"[A-Za-z]")
 _GLUED_RE = re.compile(r"[\u4e00-\u9fff]{2,}[A-Za-z]{2,}|[A-Za-z]{2,}[\u4e00-\u9fff]{2,}")
 
 
+def channel_hotwords(repo_root: Path) -> tuple[str, ...]:
+    """Channel MAI hot-word phrases for the active profile in `repo_root`; `()` when unconfigured."""
+    profile = load_channel_profile(repo_root)
+    if _HOTWORDS_ASSET_KEY not in profile.asset_files:
+        return ()
+    path = profile.asset_file(_HOTWORDS_ASSET_KEY)
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"MAI hot-word file {path} cannot be read: {exc}") from exc
+    if not isinstance(doc, dict) or set(doc) != {"phrases", "never", "measured_phrases_sha256"}:
+        raise ValueError(f"MAI hot-word file {path} must hold exactly phrases, never, measured_phrases_sha256")
+    phrases = doc["phrases"]
+    if not isinstance(phrases, list) or not phrases or any(not isinstance(p, str) or not p.strip() for p in phrases):
+        raise ValueError(f"MAI hot-word file {path}: phrases must be a non-empty list of non-empty strings")
+    return tuple(phrases)
+
+
 def _channel_hotword_sets(repo_root: Path) -> tuple[set[str], frozenset[str]]:
     profile = load_channel_profile(repo_root)
     if _HOTWORDS_ASSET_KEY not in profile.asset_files:

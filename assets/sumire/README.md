@@ -14,7 +14,7 @@ cp -r assets/_template "assets/<your-profile-id>"
 - `fonts/` 需要你自备可再分发的 CJK 字体（默认 profile 用 ZCOOL 快乐体 +
   得意黑，见其 fonts 目录与许可）。
 - `voiceprint_profile.v1.json` 是 UNCONFIGURED 占位：声纹属于生物特征，须
-  自己 enroll 后用 `scripts/install_voiceprints.py` 安装。
+  自行录制参考音频并按 `docs/pipeline/40-subtitle-text.md` 填入配置（未配置时自动跳过声纹）。
 
 ## 分层：谁在什么时候填什么
 

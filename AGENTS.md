@@ -26,6 +26,8 @@ Agent 配置流程与李豆沙示例，供使用者按自己的频道选择、�
    .venv/bin/python -m pytest -q
    ```
 
+   单机本地运行时，可将 `profiles/<id>/manual_lane.json` 的 `remote_host` 设为 `localhost`（或在支持该参数的子命令加上 `--on-media-host`）；配置好本地目录与凭据后运行 `.venv/bin/python scripts/manual_lane.py preflight --on-media-host` 确认 `问题 0 处`（未填本地路径与凭据前该命令会列出待配项并以退出码 `2` 结束，属预期提示）；运行时缓存清理按 [运行时媒体生命周期 GC](docs/pipeline/10-source-recording.md#运行时媒体生命周期-gc) 传入 `--base <运行目录>` 执行。
+
 3. 先运行 `scripts/research_channel.py`，按 [profiles/SETUP.md](profiles/SETUP.md) 第 3 节核对资料并填入新频道。
    只问身份歧义、重要缺口和用户自己的偏好。离线时可跳过检索，未知留空。
 4. 按 [凭据说明](docs/credentials.md) 配置服务。文字/看图模型、复听模型和整片识别服务要分别验证。

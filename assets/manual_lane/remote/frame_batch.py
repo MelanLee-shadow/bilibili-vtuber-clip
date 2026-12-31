@@ -61,10 +61,12 @@ def inputs(argv):
 
 
 def vision_route():
-    return os.environ.get("CPA_BASE_URL", "").rstrip("/"), os.environ.get("CPA_API_KEY", "")
+    base, key, _cred_src = pick_frame.pfc.resolve_api_credentials()
+    return base, key
 
 
 def picture(cut, frame_dir, item, prepared):
+    Path(frame_dir).mkdir(parents=True, exist_ok=True)
     path = Path(frame_dir) / f"{item['id']}.jpg"
     if prepared:
         return base64.b64encode(path.read_bytes()).decode("ascii")

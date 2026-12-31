@@ -228,7 +228,15 @@ def prepare(ctx: Ctx, bcut: Sequence[SrtCue], jianying: Sequence[SrtCue], clip: 
             cut_len: float) -> list[Evidence]:
     """Run once for the clip before agents listen. A missing witness never narrows listening."""
     path = _local(ctx, RECEIPT)
-    solo = speaker_v8.people(ctx.session) == 1 and participant_names(ctx.session, visual=True) == [channel.HOST]
+    ge = ctx.session.get("guest_evidence")
+    multi_state = bool(ctx.session.get("collab_multi_state")) or (
+        isinstance(ge, dict) and bool(ge.get("is_multi_state") or ge.get("collab_multi_state"))
+    )
+    solo = (
+        speaker_v8.people(ctx.session) == 1
+        and participant_names(ctx.session, visual=True) == [channel.HOST]
+        and not multi_state
+    )
     windows = _windows(bcut, jianying, cut_len) if solo else []
     if solo:
         from .lane_rules import asr_roles

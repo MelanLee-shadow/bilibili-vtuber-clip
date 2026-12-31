@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from src.autoslice.manual_lane import adapters, session_voices, step3_evidence, step4_speaker, step6_cover
+from src.autoslice.manual_lane import adapters, layout as layout_mod, session_voices, step3_evidence, step4_speaker, step6_cover
 from src.autoslice.manual_lane.adapters import LocalRemote
 from src.autoslice.manual_lane.layout import layout
 
@@ -23,7 +23,7 @@ assert _spec and _spec.loader
 _conf = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_conf)         # a re-run reuses the session's host root and hook (the module is idempotent)
 
-PRODUCTION = "/home/user/manual-work"      # profiles/lidousha/manual_lane.json work_root
+PRODUCTION = str(layout_mod._read_doc({}, None).get("work_root") or "/opt/bilive")
 
 
 def _roots():

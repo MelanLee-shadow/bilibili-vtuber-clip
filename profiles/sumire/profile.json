@@ -135,6 +135,6 @@
     "lyric_vocal_subject": "HOST"
   },
   "tools": {
-    "cover_regenerator": "scripts/regenerate_channel_cover.py"
+    "cover_regenerator": "skills/title-cover/scripts/render_cover.py"
   }
 }

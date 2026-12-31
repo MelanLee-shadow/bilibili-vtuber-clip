@@ -56,7 +56,7 @@ def pytest_configure(config):
 
 
 # Cross-file leaks of process state made a test's result depend on which file ran before it in the same shard
-# (2026-12-05: an exporter call left a synthetic src/ on sys.path and later spawned children could not import
+# (an exporter call left a synthetic src/ on sys.path and later spawned children could not import
 # src.autoslice; a lazily imported module froze a test fake into its from-import).
 # - sys.path and the working directory are process state the suite shares: after each test file, once every fixture
 #   (monkeypatch included) has torn down, they are put back as the file found them. Media-host scripts the tests load
@@ -228,13 +228,16 @@ def _absent_default_base() -> str:
 
 # 代码在 AUTOSLICE_BASE 未设置时落到的默认根（src/autoslice/base_default.py，唯一定义）。生产是
 # /opt/bilive/autoslice：开发机上没有，生产主机上有——在那台主机上跑的测试读到了生产的运行时出版
-# 登记、回执和锁文件（2026-11-21 全量 80 多个失败）。这里在任何测试模块导入之前把它指到一个不存在、
+# 登记、回执和锁文件（全量 80 多个失败）。这里在任何测试模块导入之前把它指到一个不存在、
 # 也建不出来的路径（有的模块在导入时就算好默认根）：和开发机上的 /opt/bilive/autoslice 一样——不是“空目录”，
 # 有的代码见到默认根存在就往里写，见到不存在才走临时根的回退。
 os.environ["AUTOSLICE_DEFAULT_BASE"] = _absent_default_base()
+# Isolate runtime_gc subprocess CLI invocations from real repo host profiles (e.g. OCI3 /home/user/.../work);
+# temp deployed profiles under <base>/current/repo/profiles remain active.
+os.environ.setdefault("AUTOSLICE_RUNTIME_GC_DISABLE_HOST_PROFILES", "1")
 
 
-# ---- The lane's host paths in tests (brief I, 2026-12-05) -------------------------------------------------------------
+# ---- The lane's host paths in tests (brief I,) -------------------------------------------------------------
 # Incident: on 12-05 OCI3's CI candidate tree wrote <the media host's production work root>/speaker-v8/clip-chunks (the production work
 # root): tests/manual_lane/test_redo_recut_subtitles.py runs speaker_v8_run.sh through a real LocalRemote in the workdir
 # layout().speaker_v8_root names, and layout() read the profile's production paths.  The relation (one definition,
@@ -245,13 +248,16 @@ os.environ["AUTOSLICE_DEFAULT_BASE"] = _absent_default_base()
 _LANE_SPEAKER_KEYS = {"CODE_DIR": "", "PYTHON": "venv/bin/python", "MODEL": "model/campp", "SCORE": "score_oci3.py"}
 
 
-# The title-cover skill (brief skill-path-hermetic, 2026-12-06): the lane reads it from layout().cover_skill_scripts, which the
+# The title-cover skill (brief skill-path-hermetic,): the lane reads it from layout().cover_skill_scripts, which the
 # profile writes relative to the code version (the deployment layout); a development tree has no skill beside it.  The tests'
 # skill is the commit config/title_skill_source.json pins, materialised from the agent-toolkit repository under the session's
 # temporary root (tests/title_skill_pin.py: the one definition; none = a tree that pins nothing keeps the profile's own).
 if str(ROOT / "tests") not in sys.path:
     sys.path.insert(0, str(ROOT / "tests"))
-import title_skill_pin  # noqa: E402
+try:
+    import title_skill_pin
+except ModuleNotFoundError:
+    title_skill_pin = None  # minimal test directory without tests/title_skill_pin.py
 
 _TITLE_SKILL_VAR = "MANUAL_LANE_COVER_SKILL_SCRIPTS"
 
@@ -279,7 +285,9 @@ def _lane_host_env(work_root: Path, frozen: Path) -> dict:
 _LANE_FROZEN = _SESSION_ROOT / "lane-host"
 _LANE_FROZEN.mkdir(exist_ok=True)
 os.environ[_LANE_HOST_VAR] = str(_LANE_FROZEN)
-_TITLE_SKILL_SCRIPTS, _TITLE_SKILL_WHY = title_skill_pin.session_scripts(_LANE_FROZEN)
+_TITLE_SKILL_SCRIPTS, _TITLE_SKILL_WHY = (
+    title_skill_pin.session_scripts(_LANE_FROZEN) if title_skill_pin is not None else (None, "")
+)
 # before any test module is imported: modules that read layout() at import (adapters, step4_speaker, step6_cover ...)
 for _name, _value in _lane_host_env(_LANE_FROZEN / "manual-work", _LANE_FROZEN).items():
     if _value is None:
@@ -289,7 +297,7 @@ for _name, _value in _lane_host_env(_LANE_FROZEN / "manual-work", _LANE_FROZEN).
 # A pytest-xdist worker or a nested pytest was handed the session's pins by its parent: they are the suite's, not the shell's
 # (`suite_environ` is the difference from the shell's).
 if _SHELL_ENV.get(_LANE_HOST_VAR):
-    for _name in ("AUTOSLICE_DEFAULT_BASE", "TMPDIR", _LANE_HOST_VAR,
+    for _name in ("AUTOSLICE_DEFAULT_BASE", "AUTOSLICE_RUNTIME_GC_DISABLE_HOST_PROFILES", "TMPDIR", _LANE_HOST_VAR,
                   *(n for n, v in _lane_host_env(_LANE_FROZEN / "manual-work", _LANE_FROZEN).items() if v is not None)):
         _SHELL_ENV.pop(_name, None)
 
@@ -315,7 +323,8 @@ def _production_roots() -> tuple:
     topology = json.loads(layout_mod.TOPOLOGY_FILE.read_text(encoding="utf-8"))
     raw = [doc.get(k) for k in ("work_root", "autoslice_base", "danmaku_root", "recordings_direct_root")]
     raw += [topology.get("archive_root"), layout_mod.PRODUCTION_HOST_ROOT]
-    return tuple(sorted({os.path.normpath(str(r)) for r in raw if r}))
+    return tuple(sorted({os.path.normpath(r) for r in raw
+                         if isinstance(r, str) and r.startswith("/") and os.path.normpath(r) != "/"}))
 
 
 def _under_root(path, roots) -> str | None:
@@ -460,13 +469,40 @@ def _hermetic_autoslice_base(monkeypatch):
     monkeypatch.setenv("AUTOSLICE_DEFAULT_BASE", os.environ["AUTOSLICE_DEFAULT_BASE"])
 
 
+@pytest.fixture(autouse=True)
+def _isolate_runtime_gc_host_profiles():
+    """Isolate ``runtime_gc.collect()`` / ``main()`` from real repo host work_roots during tests.
+
+    Uses a dedicated ``pytest.MonkeyPatch.context()`` instead of sharing the test function's
+    ``monkeypatch`` fixture so test-local ``monkeypatch.undo()`` calls cannot strip host isolation
+    on a production Linux host where ``<the media host's production work root>/lane/task/state`` exists on disk.
+    Direct calls to ``layout.configured_host_paths()`` remain untouched, temp deployed profiles
+    under ``<base>/current/repo/profiles`` are still read, and tests exercising manual-work GC
+    pass ``configured=frozenset({str(work)})`` explicitly.
+    """
+    from src.autoslice import runtime_gc as gc
+    from src.autoslice.manual_lane import layout as layout_mod
+
+    real_configured = layout_mod.configured_host_paths
+
+    def _scoped_configured(profiles_root: Path | None = None) -> frozenset[str]:
+        if profiles_root is None:
+            return frozenset()
+        return real_configured(profiles_root)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("AUTOSLICE_RUNTIME_GC_DISABLE_HOST_PROFILES", "1")
+        patch.setattr(gc, "configured_host_paths", _scoped_configured)
+        yield
+
+
 @pytest.fixture
 def suite_environ():
     """The variables this suite pins for isolation, as they stand in the test (set or changed since the shell gave its
     environment): the lane's host paths (MANUAL_LANE_*), the default base, the channel-window directory, the agy stubs ...
     -- whatever this file and tests/manual_lane/conftest.py set, so a new one is in it without a second list.  A fixture that
     replaces or empties os.environ (to hide the shell's credentials) starts from this, not from {}: without it layout()
-    falls back to the profile's production paths (TEST_PRODUCTION_ROOT_TOUCHED, 2026-12-06, tests/test_no_dead_imports.py)."""
+    falls back to the profile's production paths (TEST_PRODUCTION_ROOT_TOUCHED,, tests/test_no_dead_imports.py)."""
     return {name: value for name, value in os.environ.items() if _SHELL_ENV.get(name) != value}
 
 
@@ -515,7 +551,7 @@ def _restore_process_scoped_evaluator_env():
             os.environ[name] = value
 
 
-from src.autoslice import llm_client as _llm_client  # noqa: E402  (after the environment above is set)
+from src.autoslice import llm_client as _llm_client
 
 # conftest.py is executed a second time by tests/test_pytest_arg_grouping.py (to reach _grouped_by_directory);
 # take the real channel through `.real` so the second run does not record the first guard as the real one

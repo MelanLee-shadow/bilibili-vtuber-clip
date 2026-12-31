@@ -17,6 +17,7 @@ credential could be in.  A failure to start the unit is an error, never a quiet 
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -33,6 +34,53 @@ KEPT_ENV = frozenset({"PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "AUTOSLICE_B
                       PROFILE_ENV, PROFILE_MANIFEST_ENV, PROFILE_BINDING_ENV, PROFILE_SNAPSHOT_ENV})
 KEPT_ENV_PREFIX = "MANUAL_LANE_"
 NOT_KEPT_ENV = frozenset({"MANUAL_LANE_SEARCH_MCP_URL"})        # an address that may carry a key; only the search steps read it
+
+
+_SUDO_BENIGN_WARNING_MARKERS = (
+    "unable to resolve host",
+)
+_SUDO_NON_DENIAL_ERROR_MARKERS = (
+    "command not found",
+    "no such file or directory",
+)
+_SUDO_DENIED_MARKERS = (
+    "password is required",
+    "a password is required",
+    "password required",
+    "password:",
+    "not allowed to execute",
+    "not in the sudoers",
+    "a terminal is required",
+    "no tty present",
+)
+_SYSTEMD_RUN_ERROR_MARKERS = (
+    "failed to start transient",
+    "failed to connect to bus",
+    "already exists",
+    "systemd-run:",
+)
+
+
+def _is_sudo_denied(stderr: str) -> bool:
+    """Return True only when stderr indicates sudo -n auth/policy refusal rather than a systemd-run error."""
+    meaningful = [
+        ln.strip().lower()
+        for ln in (stderr or "").splitlines()
+        if ln.strip() and not any(warn in ln.lower() for warn in _SUDO_BENIGN_WARNING_MARKERS)
+    ]
+    if not meaningful:
+        return False
+    if any(marker in ln for ln in meaningful for marker in _SYSTEMD_RUN_ERROR_MARKERS):
+        return False
+    if any(marker in ln for ln in meaningful for marker in _SUDO_DENIED_MARKERS):
+        return True
+    # Localized sudo -n auth refusals (e.g. "sudo: 需要密码") emit only `sudo:` lines
+    # with no non-sudo command output and no executable-missing error.
+    return all(
+        ln.startswith("sudo:")
+        and not any(err in ln for err in _SUDO_NON_DENIAL_ERROR_MARKERS)
+        for ln in meaningful
+    )
 
 
 def enclosing_service(cgroup_text: str) -> str | None:
@@ -68,14 +116,42 @@ def start(argv: Sequence[str], *, unit: str, log: Path, max_seconds: float, cwd:
             process = subprocess.Popen(list(argv), stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, cwd=workdir, env=env,
                                        start_new_session=True)
             return {"pid": process.pid}
+    def _fallback_session(reason: str) -> dict[str, int | str]:
+        with open(log, "ab") as out:
+            out.write(f"[detach] {reason}; falling back to start_new_session=True\n".encode("utf-8"))
+            process = subprocess.Popen(list(argv), stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                       cwd=workdir, env=env, start_new_session=True)
+            return {"pid": process.pid}
+
+    if shutil.which("systemd-run") is None:
+        return _fallback_session("systemd-run unavailable")
+
     command = ["systemd-run", f"--unit={unit}", "--collect", "--quiet", f"--description=detached from {service}",
                f"--uid={os.geteuid()}", f"--gid={os.getegid()}", f"--working-directory={workdir}",
                "--property=Type=exec", f"--property=RuntimeMaxSec={int(max_seconds)}",
                f"--property=StandardOutput=append:{log}", f"--property=StandardError=append:{log}",
                *_kept_environment(env), "--", *argv]
+    user_bus = Path(f"/run/user/{os.geteuid()}/bus")
+
+    def _try_user_unit() -> dict[str, int | str] | None:
+        if not (env.get("DBUS_SESSION_BUS_ADDRESS") or user_bus.exists()):
+            return None
+        user_cmd = ["systemd-run", "--user", f"--unit={unit}", "--collect", "--quiet",
+                    f"--description=detached from {service}", f"--working-directory={workdir}",
+                    "--property=Type=exec", f"--property=RuntimeMaxSec={int(max_seconds)}",
+                    f"--property=StandardOutput=append:{log}", f"--property=StandardError=append:{log}",
+                    *_kept_environment(env), "--", *argv]
+        res = subprocess.run(user_cmd, capture_output=True, text=True, check=False, timeout=120)
+        return {"unit": unit} if res.returncode == 0 else None
+
     if os.geteuid() != 0:
+        if shutil.which("sudo") is None:
+            return _try_user_unit() or _fallback_session("non-root service without sudo")
         command = ["sudo", "-n", *command]
     started = subprocess.run(command, capture_output=True, text=True, check=False, timeout=120)
     if started.returncode != 0:
+        sudo_denied = os.geteuid() != 0 and _is_sudo_denied(started.stderr or "")
+        if sudo_denied:
+            return _try_user_unit() or _fallback_session("non-root service without passwordless sudo")
         raise OSError(f"systemd-run could not start the unit {unit} (rc={started.returncode}): {started.stderr.strip()[-300:]}")
     return {"unit": unit}

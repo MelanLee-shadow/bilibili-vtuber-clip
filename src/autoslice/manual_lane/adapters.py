@@ -17,6 +17,7 @@ import shlex
 import signal
 import shutil
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -25,10 +26,10 @@ from typing import TYPE_CHECKING, Any, NoReturn, NotRequired, Protocol, TypedDic
 
 from src.autoslice import provider_failure_class as pfc
 
-from . import channel, host_watchdog
+from . import channel, host_watchdog, layout as _layout_mod
 from .cost_receipts import receipt_attribution
-from .layout import bound_task_dir, layout
-from .local_runtime import credential_loaded, credential_probe, local_directory_probe, root_owned
+from .layout import LayoutError, bound_task_dir, effective_mai_gate_dir, layout
+from .local_runtime import archive_needs_sudo, credential_loaded, credential_probe, local_directory_probe, root_owned
 from .state import sha256_file
 from .task_root import confine
 
@@ -37,13 +38,68 @@ if TYPE_CHECKING:
 
     from src.autoslice.cpa_gemini_client import JsonMap, JsonValue
 
-_LAYOUT = layout()                    # the one runtime layout (profiles/<id>/manual_lane.json; layout.py)
-REMOTE_HOST = _LAYOUT.remote_host
-REMOTE_REPO = _LAYOUT.remote_repo     # read-only: existing tools only
-REMOTE_PY = _LAYOUT.remote_py
-# the active channel and the lane's own state root, for every tool run on the media host (goldfish 5: a tool left at the
-# default base read the production publication registry under another channel's profile)
-PROFILE_ENV = f"AUTOSLICE_PROFILE={shlex.quote(channel.PROFILE_ID)} AUTOSLICE_BASE={shlex.quote(_LAYOUT.autoslice_base)}"
+    from .layout import Layout
+
+if TYPE_CHECKING:
+    _LAYOUT: Layout
+    REMOTE_HOST: str
+    REMOTE_REPO: str
+    REMOTE_PY: str
+    PROFILE_ENV: str
+
+
+def _default_profile_env() -> str:
+    # the active channel and the lane's own state root, for every tool run on the media host (goldfish 5: a tool left at the
+    # default base read the production publication registry under another channel's profile)
+    return f"AUTOSLICE_PROFILE={shlex.quote(channel.PROFILE_ID)} AUTOSLICE_BASE={shlex.quote(layout().autoslice_base)}"
+
+
+_DYN_SLOTS: dict[str, pfc.DynamicAttrSlot] = {}
+_DYN_SLOTS.update(
+    pfc.install_dynamic_attrs(
+        {
+            "_LAYOUT": lambda: _layout_mod.layout(),
+            "REMOTE_HOST": lambda: layout().remote_host,
+            "REMOTE_REPO": lambda: layout().remote_repo,
+            "REMOTE_PY": lambda: layout().remote_py,
+            "PROFILE_ENV": _default_profile_env,
+        }
+    )
+)
+
+
+def _env_layout() -> Any:
+    return _DYN_SLOTS["_LAYOUT"].get()
+
+
+def current_remote_host() -> str:
+    return str(_DYN_SLOTS["REMOTE_HOST"].get())
+
+
+def current_remote_repo() -> str:
+    return str(_DYN_SLOTS["REMOTE_REPO"].get())
+
+
+def current_remote_py() -> str:
+    return str(_DYN_SLOTS["REMOTE_PY"].get())
+
+
+def current_profile_env() -> str:
+    return str(_DYN_SLOTS["PROFILE_ENV"].get())
+
+
+def host_system_python(*, local: bool | None = None) -> str:
+    """Interpreter used for stdlib watchdogs and probes: `sys.executable` for local non-root runs, `/usr/bin/python3` on remote hosts."""
+    use_local = bool(getattr(layout(), "is_local_topology", False)) if local is None else local
+    return sys.executable if use_local else REMOTE_SYSTEM_PY
+
+
+def _portable_sha256_expr(path_expr: str) -> str:
+    return (f"{{ command -v sha256sum >/dev/null 2>&1 && sha256sum < {path_expr} "
+            f"|| command -v shasum >/dev/null 2>&1 && shasum -a 256 < {path_expr} "
+            f"|| {REMOTE_SYSTEM_PY} -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' < {path_expr}; }}")
+
+
 CPA_JUDGE_MODEL = "gpt-6.2-sol"
 CPA_JUDGE_EFFORT = "medium"
 # How many attempts one answer gets, read by both layers that make an answer: cpa_text.py gets this number as --tries
@@ -177,14 +233,18 @@ class Adapters:
 
 
 # ----- remote command builders ---------------------------------------------------------------
-def remote_python(args: str, *, python: str = REMOTE_PY) -> str:
+def remote_python(args: str, *, python: str | None = None) -> str:
     """The one way a lane body runs a Python tool on the media host: the deployed repo's location goes to the tool in
     MANUAL_LANE_REMOTE_REPO (the tools name no host path); the interpreter runs without writing bytecode.  The tool
     works for the channel this process works for (PROFILE_ENV): without it a tool on the media host reads the default
     profile, and another channel's clip got the example channel's tags ."""
     bcut_env_val = os.environ.get("MANUAL_LANE_BCUT_ENABLED")
     bcut_env = f"MANUAL_LANE_BCUT_ENABLED={shlex.quote(bcut_env_val)} " if bcut_env_val is not None else ""
-    return f"{PROFILE_ENV} {bcut_env}MANUAL_LANE_REMOTE_REPO={shlex.quote(REMOTE_REPO)} {shlex.quote(python)} -B {args}"
+    gate_env = ""
+    if not os.environ.get("MANUAL_LANE_MAI_GATE_DIR", "").strip():
+        gate_env = f"MANUAL_LANE_MAI_GATE_DIR=${{MANUAL_LANE_MAI_GATE_DIR:-{shlex.quote(str(effective_mai_gate_dir()))}}} "
+    py = current_remote_py() if python is None else python
+    return f"{current_profile_env()} {bcut_env}{gate_env}MANUAL_LANE_REMOTE_REPO={shlex.quote(current_remote_repo())} {shlex.quote(py)} -B {args}"
 
 
 STOP_WAIT_MARGIN_S = 1.0    # a controller that stops a script waits the grace period plus this for the watchdog to finish
@@ -220,62 +280,97 @@ def root_watchdog_prefix() -> str:
 # inside the subshell, and no name of one is listed.
 ROOT_ENV_PASSTHROUGH = tuple(f"MANUAL_LANE_{name}" for name in (
     "AGY_FIRST", "AGY_BIN", "AGY_STATE_DIR", "AGY_BRAIN_DIR", "AGY_CONCURRENCY", "VISION_MODEL", "FALLBACK_MODEL", "SUBTITLE_HYBRID",
-    "TITLE_PURE_GEMINI", "RULES", "MODELS_FILE", "CHANNEL_WINDOW_DIR",
-    "BCUT_ENABLED", "DISCOVER_ASR_CHAIN", "STEP3_PRIMARY_ASR", "STEP3_SECONDARY_ASR"))
+    "TITLE_PURE_GEMINI", "RULES", "MODELS_FILE", "CHANNEL_WINDOW_DIR", "MAI_GATE_DIR",
+    "BCUT_ENABLED", "DISCOVER_ASR_CHAIN", "STEP3_PRIMARY_ASR", "STEP3_SECONDARY_ASR",
+    "WINDOW_MAI_MODE", "WINDOW_MAI_MAX_S"))
 
 
-def _root_env_exports() -> str:
+def _root_env_exports(*, system_py: str = REMOTE_SYSTEM_PY) -> str:
     """`export NAME=value; ...` for the listed switches the calling process has set (an empty value stays empty), quoted for the
     shell and once more for the single quotes of the `bash -c` they go into.  The value is read here, when the script is made,
     so it reaches the host whether the script is run there by ssh or by the lane itself."""
+    from src.autoslice.base import mai_gate as _mai_gate, mai_gate_runtime as _mai_gate_rt
+
     values = {name: os.environ[name] for name in ROOT_ENV_PASSTHROUGH if name in os.environ}
+    implicit_gate = ""
+    if not values.get(_mai_gate.MAI_GATE_ENV, "").strip():
+        resolved_gate = effective_mai_gate_dir()
+        if resolved_gate != _mai_gate_rt.resolve_mai_gate_dir({}):
+            values.pop(_mai_gate.MAI_GATE_ENV, None)
+            # Conditional default assignment so a value sourced from mai.env wins unless caller set MANUAL_LANE_MAI_GATE_DIR explicitly.
+            implicit_gate = (
+                f'if [ -z "${{{_mai_gate.MAI_GATE_ENV}:-}}" ]; then '
+                f"export {_mai_gate.MAI_GATE_ENV}={shlex.quote(str(resolved_gate))}; fi; "
+            )
     check = ""
     if explicit := values.get(pfc.MODELS_ENV, "").strip():
         local = Path(explicit).resolve()
         if not local.is_relative_to(channel.REPO_ROOT):
             raise ValueError(f"{pfc.MODELS_ENV} must be inside the repository synced to the media host")
         pfc.load_models_override(local)
-        values[pfc.MODELS_ENV] = str(PurePosixPath(REMOTE_REPO) / local.relative_to(channel.REPO_ROOT))
+        values[pfc.MODELS_ENV] = str(PurePosixPath(current_remote_repo()) / local.relative_to(channel.REPO_ROOT))
         # Missing or stale model choices must fail before the tool can spend on a different route.
-        check = (f'headsum=$(sha256sum < "${pfc.MODELS_ENV}") && [ "${{headsum%% *}}" = {sha256_file(local)} ] || '
+        digest = sha256_file(local)
+        code = (f'import hashlib, os, sys; from pathlib import Path; '
+                f'p = Path(os.environ["{pfc.MODELS_ENV}"]); '
+                f'sys.exit(0 if p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest() == "{digest}" else 1)')
+        check = (f'{shlex.join([system_py, "-I", "-c", code])} || '
                  '{ echo "model configuration missing or out of sync on media host" >&2; exit 1; }; ')
-    exports = "".join(f"export {name}={shlex.quote(value)}; " for name, value in values.items()) + check
+    exports = "".join(f"export {name}={shlex.quote(value)}; " for name, value in values.items()) + implicit_gate + check
     return exports.replace("'", "'\\''")
 
 
-def _credential_loads(env: Sequence[str], *, optional: bool, local: bool) -> str:
+def _credential_loads(env: Sequence[str], *, optional: bool, local: bool, python: str = REMOTE_SYSTEM_PY) -> str:
+    lay = _env_layout()
     loads = []
     for name in env:
-        path = _LAYOUT.env_file(name)
-        probe = credential_probe(path, python=REMOTE_SYSTEM_PY, local=local)
+        path = lay.env_file(name)
+        probe = credential_probe(path, python=python, local=local)
         missing = ":" if optional else f"echo {shlex.quote('missing credential: ' + path)} >&2; exit 1"
+        clear_ambient = (
+            "unset CPA_BASE_URL CPA_API_KEY CPA_RESPONSES_URL CPA_PROTOCOL "
+            "GEMINI_BASE_URL GEMINI_API_KEY GOOGLE_API_KEY OPENAI_BASE_URL OPENAI_API_KEY; "
+            if local and name == "cpa" else ""
+        )
         if local:
             missing = f"if {credential_loaded(name)}; then :; else {missing}; fi"
-        loads.append(f"if {probe}; then . {shlex.quote(path)} >/dev/null 2>&1 || "
+        loads.append(f"if {probe}; then {clear_ambient}. {shlex.quote(path)} >/dev/null 2>&1 || "
                      f"{{ echo {shlex.quote('cannot load credential: ' + path)} >&2; exit 1; }}; "
                      f"else rc=$?; [ \"$rc\" = 1 ] || exit \"$rc\"; {missing}; fi; ")
     return "".join(loads).replace("'", "'\\''")
 
 
 def root_script(cmd: str, *, env: Sequence[str], optional: bool = False, owned: str | None = None,
-                recursive: bool = False, local_dirs: Sequence[str] = ()) -> str:
+                recursive: bool = False, local_dirs: Sequence[str] = (),
+                local_read_dirs: Sequence[str] = (), local_python: str | None = None) -> str:
     """Run in a media-host subshell with checked provider credentials. LocalRemote can select its own UID.
 
     The elevated path runs under the root watchdog and hands new outputs back to the lane user. `owned` names an
     additional path to hand back. `optional` allows missing credential files and rejects unsafe ones.
     """
-    exports = _root_env_exports() + "export PYTHONDONTWRITEBYTECODE=1; "
-    local_checks = "".join(local_directory_probe(path, python=REMOTE_SYSTEM_PY, missing_ok=True) + " || exit $?\n"
-                           for path in local_dirs)
-    local_loads = _credential_loads(env, optional=optional, local=True)
+    lay = layout()
+    py = local_python or host_system_python()
+    autoslice_base = str(getattr(lay, "autoslice_base", "") or "")
+    local_base_export = (
+        f'if [ -z "${{AUTOSLICE_BASE:-}}" ]; then export AUTOSLICE_BASE={shlex.quote(autoslice_base)}; fi; '
+        if autoslice_base
+        else ""
+    ).replace("'", "'\\''")
+    local_exports = local_base_export + _root_env_exports(system_py=py) + "export PYTHONDONTWRITEBYTECODE=1; "
+    root_exports = _root_env_exports(system_py=REMOTE_SYSTEM_PY) + "export PYTHONDONTWRITEBYTECODE=1; "
+    local_checks = ("".join(local_directory_probe(path, python=py, missing_ok=True, writable=True) + " || exit $?\n"
+                            for path in local_dirs)
+                    + "".join(local_directory_probe(path, python=py, missing_ok=True, writable=False) + " || exit $?\n"
+                              for path in local_read_dirs))
+    local_loads = _credential_loads(env, optional=optional, local=True, python=py)
     local_body = (f'if [ "${{_lane_local_user:-0}}" = 1 ]; then\n{local_checks}'
-                  f"bash -c 'set -a; {local_loads}set +a; {exports}"
+                  f"bash -c 'set -a; {local_loads}set +a; {local_exports}"
                   "export MANUAL_LANE_LOCAL_USER=1; '\"$_lane_command\"\nexit $?\nfi\n")
     # The root watchdog puts the elevated command in a group its unprivileged caller cannot signal.
-    root_loads = _credential_loads(env, optional=optional, local=False)
-    body = (f"{root_watchdog_prefix()} bash -c 'set -a; {root_loads}set +a; {exports}"
+    root_loads = _credential_loads(env, optional=optional, local=False, python=REMOTE_SYSTEM_PY)
+    body = (f"{root_watchdog_prefix()} bash -c 'set -a; {root_loads}set +a; {root_exports}"
             "unset MANUAL_LANE_LOCAL_USER; '\"$_lane_command\"\n")
-    user, work_root = _LAYOUT.remote_user, shlex.quote(layout().work_root)
+    user, work_root = _env_layout().remote_user, shlex.quote(lay.work_root)
     # The hand-back is a plain `sudo -n`, not bounded by the root deadline: after the root watchdog has ended the command the
     # deadline is spent, and a chown under it would be killed before it ran (root-owned results).  The files are found by
     # modification time because the host's find cannot tell a file's birth; a directory the run only added entries to is
@@ -325,26 +420,26 @@ def _local_wait(timeout: int | None) -> float | None:
     return None if timeout is None else timeout + _timeout_limits(timeout)[0]
 
 
-def _script_timeout(timeout: int | None) -> tuple[str, list[str]]:
+def _script_timeout(timeout: int | None, *, system_py: str = REMOTE_SYSTEM_PY) -> tuple[str, list[str]]:
     """The script's header lines that set up the root commands inside it (the watchdog program they start, the absolute
     deadline of any root command), and the host watchdog's own command line, to which the script's command is appended."""
     # a shell variable, not exported: the root commands are expanded by this same shell, and no child needs the text
     header = f"MANUAL_LANE_WATCHDOG={shlex.quote(WATCHDOG_SOURCE)}\n"
     if timeout is None:
-        return header + "unset MANUAL_LANE_ROOT_DEADLINE MANUAL_LANE_ROOT_GRACE\n", _watchdog_argv(0, DEFAULT_GRACE_S)
+        return header + "unset MANUAL_LANE_ROOT_DEADLINE MANUAL_LANE_ROOT_GRACE\n", _watchdog_argv(0, DEFAULT_GRACE_S, system_py=system_py)
     _, grace, root_limit = _timeout_limits(timeout)
     setup = (f"export MANUAL_LANE_ROOT_GRACE={grace:g}\n"
-             f"MANUAL_LANE_ROOT_DEADLINE=$(/usr/bin/python3 -c 'import time; print(time.time()+{root_limit:g})') "
+             f"MANUAL_LANE_ROOT_DEADLINE=$({shlex.quote(system_py)} -c 'import time; print(time.time()+{root_limit:g})') "
              "|| { echo ROOT_DEADLINE_FAILED >&2; exit 125; }\n"
              "[ -n \"$MANUAL_LANE_ROOT_DEADLINE\" ] || { echo ROOT_DEADLINE_FAILED >&2; exit 125; }\n"
              "export MANUAL_LANE_ROOT_DEADLINE\n")
-    return header + setup, _watchdog_argv(timeout + 2 * grace, grace)
+    return header + setup, _watchdog_argv(timeout + 2 * grace, grace, system_py=system_py)
 
 
-def _watchdog_argv(limit: float, grace: float) -> list[str]:
+def _watchdog_argv(limit: float, grace: float, *, system_py: str = REMOTE_SYSTEM_PY) -> list[str]:
     """The watchdog's command line up to the command; the LC_CTYPE state is added by whoever starts it (`_local_ctype_state`
     here, or the host shell for the ssh command)."""
-    return [REMOTE_SYSTEM_PY, "-I", "-c", WATCHDOG_SOURCE, f"{limit:g}", f"{grace:g}"]
+    return [system_py, "-I", "-c", WATCHDOG_SOURCE, f"{limit:g}", f"{grace:g}"]
 
 
 def _local_ctype_state() -> str:
@@ -360,8 +455,8 @@ def _watchdog_expired(rc: int, started: float, timeout: int | None) -> bool:
     return time.monotonic() - started >= root_limit - 0.5
 
 
-def _script(body: str, timeout: int | None) -> tuple[str, list[str]]:
-    setup, watchdog = _script_timeout(timeout)
+def _script(body: str, timeout: int | None, *, system_py: str = REMOTE_SYSTEM_PY) -> tuple[str, list[str]]:
+    setup, watchdog = _script_timeout(timeout, system_py=system_py)
     return "#!/bin/bash\nset -uo pipefail\n" + setup + body, watchdog
 
 
@@ -433,8 +528,8 @@ class SshRemote:
     """Runs scripts on OCI3 over ssh.  Bodies are written to a file first and executed as a file,
     never as a nested `bash -c` string (see memory: inline quoting stalled a worker for 7 h)."""
 
-    def __init__(self, host: str = REMOTE_HOST, *, scripts_dir: str):
-        self.host = host
+    def __init__(self, host: str | None = None, *, scripts_dir: str):
+        self.host = current_remote_host() if host is None else host
         self.scripts_dir = confine(scripts_dir, "the remote script directory")
 
     def run_script(self, *, name: str, body: str, timeout: int | None) -> RemoteResult:
@@ -454,7 +549,14 @@ class SshRemote:
         return result
 
     def sha256(self, remote_path: str) -> str | None:
-        res = _ssh(self.host, f"sha256sum {shlex.quote(remote_path)}", timeout=600)
+        q = shlex.quote(remote_path)
+        cmd = (
+            f"if command -v sha256sum >/dev/null 2>&1; then sha256sum {q}; "
+            f"elif command -v shasum >/dev/null 2>&1; then shasum -a 256 {q}; "
+            f"else {REMOTE_SYSTEM_PY} -c 'import hashlib,sys; from pathlib import Path; "
+            f"print(hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest())' {q}; fi"
+        )
+        res = _ssh(self.host, cmd, timeout=600)
         if res.rc != 0 or not res.stdout.strip():
             return None
         return res.stdout.split()[0]
@@ -488,9 +590,13 @@ class LocalRemote:
 
     def uses_sudo(self) -> bool:
         lay = layout()
-        room = getattr(lay, "archive_room_dir", None)
-        return (os.geteuid() == 0 or root_owned(_LAYOUT.env_file("cpa")) or root_owned(lay.work_root)
-                or bool(room and any(root_owned(path) for path in (room, str(Path(room).parent)))))
+        env_lay = _env_layout()
+        try:
+            room: str | None = getattr(lay, "archive_room_dir", None)
+        except LayoutError:
+            room = None
+        return (os.geteuid() == 0 or root_owned(env_lay.env_file("cpa")) or root_owned(lay.work_root)
+                or bool(room and any(archive_needs_sudo(path) for path in (room, str(Path(room).parent)))))
 
     def run_script(self, *, name: str, body: str, timeout: int | None) -> RemoteResult:
         directory = Path(self.scripts_dir)
@@ -499,7 +605,8 @@ class LocalRemote:
         if local and directory.stat().st_uid != os.geteuid():
             return RemoteResult(1, "", f"script directory is not owned by the effective user: {directory}")
         path = directory / f"{name}.sh"
-        script, watchdog = _script(f"_lane_local_user={int(local)}\n" + body, timeout)
+        py = host_system_python(local=local)
+        script, watchdog = _script(f"_lane_local_user={int(local)}\n" + body, timeout, system_py=py)
         path.write_text(script, encoding="utf-8")
         started = time.monotonic()
         proc = _run_in_own_group([*watchdog, _local_ctype_state(), "bash", str(path)], timeout, name)
@@ -542,10 +649,11 @@ def _decode_cpa_result(*, call_id: str, prompt_text: str, model: str, effort: st
     raw_text = payload.get("text") if payload is not None and complete else ""
     response = raw_text if isinstance(raw_text, str) else ""
     ok = complete and bool(response.strip())
-    stderr_tail = "\n".join(stderr.strip().splitlines()[-6:])[:800]
+    stderr_tail = pfc.redact_secrets("\n".join(stderr.strip().splitlines()[-6:]))[:800]
+    safe_reason = None if ok else pfc.redact_secrets(reason or "EMPTY_ANSWER")
     result: CpaResult = {
         "call_id": call_id, "model": model, "effort": effort, "stream": True,
-        "rc": 0 if ok else (rc or 1), "complete": ok, "reason": None if ok else (reason or "EMPTY_ANSWER"),
+        "rc": 0 if ok else (rc or 1), "complete": ok, "reason": safe_reason,
         "elapsed_s": elapsed_s, "attempts": payload.get("attempts") if payload is not None else None,
         "budget_attempts": payload.get("budget_attempts") if payload is not None else None,
         "http_log": payload.get("http_log", None if recovered else []) if payload is not None else [],
@@ -553,7 +661,7 @@ def _decode_cpa_result(*, call_id: str, prompt_text: str, model: str, effort: st
         "prompt_sha256": hashlib.sha256(prompt_text.encode("utf-8")).hexdigest(),
         "response_sha256": hashlib.sha256(response.encode("utf-8")).hexdigest() if response else None,
         "response_text": response,
-        "stderr_tail": stderr_tail if ok else f"CPA_NOT_COMPLETE {reason or 'EMPTY_ANSWER'}\n{stderr_tail}"[:800],
+        "stderr_tail": stderr_tail if ok else f"CPA_NOT_COMPLETE {safe_reason or 'EMPTY_ANSWER'}\n{stderr_tail}"[:800],
     }
     if recovered:
         result["cached"] = True
@@ -596,7 +704,8 @@ def recover_cpa_terminal(remote: Remote, *, call_id: str, prompt_text: str, mode
     empty file, or a matching record that is not a whole answer, is_terminal_answer): the caller asks again."""
     cdir = f"{remote_dir}/cpa"
     out_path, prompt_path = f"{cdir}/{call_id}.out.json", f"{cdir}/{call_id}.prompt.txt"
-    body = (f"{shlex.quote(REMOTE_SYSTEM_PY)} -c {shlex.quote(_READ_CPA_TERMINAL)} "
+    sys_py = host_system_python(local=isinstance(remote, LocalRemote) and not remote.uses_sudo())
+    body = (f"{shlex.quote(sys_py)} -c {shlex.quote(_READ_CPA_TERMINAL)} "
             f"{shlex.quote(out_path)} {shlex.quote(prompt_path)}\n")
     result = remote.run_script(name=f"cpa-recover-{call_id}", body=body, timeout=120)
     if result.rc == 44:
@@ -709,22 +818,27 @@ class SshCpaJudge:
         self.remote.put(FAILURE_CLASS_SCRIPT, f"{cdir}/{call_id}/provider_failure_class.py")
         self.remote.put(BUSY_WINDOW_SCRIPT, f"{cdir}/{call_id}/cpa_busy_window.py")
         self.remote.put(QUALITY_FEEDBACK_SCRIPT, f"{cdir}/{call_id}/cpa_quality_feedback.py")
-        cpa_cmd = (f"{REMOTE_SYSTEM_PY} -B {shlex.quote(client_path)} {shlex.quote(prompt_path)} "
+        is_local = isinstance(self.remote, LocalRemote) and not self.remote.uses_sudo()
+        sys_py = host_system_python(local=is_local)
+        cpa_cmd = (f"{shlex.quote(sys_py)} -B {shlex.quote(client_path)} {shlex.quote(prompt_path)} "
                    f"{shlex.quote(out_path)} --model {shlex.quote(model)} --effort {shlex.quote(effort)} "
                    f"--tries {tries}{token_arg}{cache_arg}{format_arg}{images_arg} --stream --route-salt {shlex.quote(PurePosixPath(remote_dir).name)} --journal-dir {shlex.quote(journal_dir)} --logical-id {request_id}{source_arg}")
-        cpa_step = root_script(cpa_cmd.replace("'", "'\\''"), env=["cpa"], owned=shlex.quote(out_path))
+        cpa_step = root_script(cpa_cmd.replace("'", "'\\''"), env=["cpa"], owned=shlex.quote(out_path), local_python=sys_py)
         agy_cmd = None
         if _supports_agy_cli(model, effort):
             self.remote.put(AGY_CLI_SCRIPT, agy_client_path)
-            agy_cmd = (f"MANUAL_LANE_AGY_FIRST=1 {REMOTE_SYSTEM_PY} -B {shlex.quote(agy_client_path)} text "
+            agy_cmd = (f"MANUAL_LANE_AGY_FIRST=1 {shlex.quote(sys_py)} -B {shlex.quote(agy_client_path)} text "
                        f"{shlex.quote(prompt_path)} {shlex.quote(out_path)} --model {shlex.quote(model)} "
                        f"--effort {shlex.quote(effort)}{token_arg}{images_arg} --journal-dir {shlex.quote(journal_dir)} "
                        f"--logical-id {request_id}{source_arg}")
         dispatch_block = pfc.agy_then_cpa_shell(agy_cmd, cpa_step)      # Antigravity first, CPA only when it fails: one definition
+        hash_prompt = shlex.join([sys_py, "-I", "-c",
+                                  "import hashlib, sys; from pathlib import Path; print(hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest())",
+                                  prompt_path])
         body = (
             f"mkdir -p {shlex.quote(cdir)}\n"
             f"mkdir -p {shlex.quote(history_dir)}\n"
-            f"if [ -f {shlex.quote(prompt_path)} ]; then psha=$(sha256sum {shlex.quote(prompt_path)} | cut -d ' ' -f1); "
+            f"if [ -f {shlex.quote(prompt_path)} ]; then psha=$({hash_prompt}); "
             f"cp -n {shlex.quote(prompt_path)} {shlex.quote(history_dir)}/{shlex.quote(call_id)}.prompt.$psha.txt; fi\n"
             f"cat > {shlex.quote(prompt_path)} <<'MANUAL_LANE_PROMPT_EOF'\n{_wire_prompt(prompt_text)}MANUAL_LANE_PROMPT_EOF\n"
             + images_heredoc + dispatch_block
@@ -751,8 +865,8 @@ class SshCpaJudge:
 class DanmakuSource:
     """Reads the recording's danmaku XML from the recording archive (read-only cat over ssh).  Returns the raw bytes."""
 
-    def __init__(self, host: str = _LAYOUT.danmaku_host):
-        self.host = host
+    def __init__(self, host: str | None = None):
+        self.host = layout().danmaku_host if host is None else host
 
     def fetch(self, remote_path: str) -> bytes:
         proc = subprocess.run(["ssh", *SSH_OPTS, self.host, f"cat {shlex.quote(remote_path)}"],

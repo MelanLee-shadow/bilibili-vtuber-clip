@@ -51,7 +51,7 @@ from .step6_cover import (
     cover_plan,
     cover_vision_calls,
 )
-from .step_io import (CpaVisionUnavailable, _ask_cpa, _clip, _cpa_ok, _fail, _local, _log, judge_run_fallback, json_asker, merge_judge_fallbacks)
+from .step_io import (CpaVisionUnavailable, _ask_cpa, _clip, _cpa_ok, _fail, _local, _log, judge_run_fallback, json_asker, linked_session, merge_judge_fallbacks)
 
 if TYPE_CHECKING:
     from .state import CpaEvent
@@ -1499,16 +1499,25 @@ def step6_title_cover(ctx: Ctx) -> StepOutcome:
     """Step 6; the batch's cover lock is held only while a composition and style are chosen and claimed (cover_claim)."""
     final_srt = (ctx.clip_dir / "subs/final.srt").read_text(encoding="utf-8")
     cues = parse_srt(final_srt)
+    before_multi = linked_session(ctx.session)
     try:
         guests, guest_calls = _name_guests(ctx)
     except collab_guests.GuestsUnknown as exc:
         return _fail("CPA_CALL_FAILED", str(exc), cpa=getattr(exc, "calls", []))
-    if guests and _voice_decided(ctx):
-        # step 4 told the speakers apart for fewer people than the session now names: its host threshold, its arrival
-        # groups and the lines it gave the guests are for that count, so it is made again before anything is titled
-        return StepOutcome(True, rewind=REWIND_SPEAKER, cpa=guest_calls, note=f"本场连线补进 {'、'.join(guests)}，重跑说话人",
-                           process=[collab_guests.process_line(ctx, guests),
-                                    "第 4 步是按补人之前的人数分的说话人，回到第 4 步按现在的名单重分，再做标题与封面"])
+    after_multi = linked_session(ctx.session)
+    multi_changed = before_multi != after_multi
+    if (guests or multi_changed) and _voice_decided(ctx):
+        # step 4 told the speakers apart for fewer people (or a solo/callin regime) than the session now has:
+        # its host threshold, arrival groups, presence regime and guest lines belong to the old state, so rewind.
+        reason_note = (
+            f"本场连线补进 {'、'.join(guests)}，重跑说话人"
+            if guests
+            else ("本场确认为开放集多人联动，重跑说话人" if after_multi else "本场连线状态更正，重跑说话人")
+        )
+        changed_for_line = guests if guests else [collab_guests.MULTI_STATE_CHANGED]
+        return StepOutcome(True, rewind=REWIND_SPEAKER, cpa=guest_calls, note=reason_note,
+                           process=[collab_guests.process_line(ctx, changed_for_line),
+                                    "第 4 步是按更正之前的场次状态分的说话人，回到第 4 步按现在的状态重分，再做标题与封面"])
     identified, identity_calls = _identify_guests(ctx)
     guest_calls += identity_calls
     names = participant_names(ctx.session, visual=True)

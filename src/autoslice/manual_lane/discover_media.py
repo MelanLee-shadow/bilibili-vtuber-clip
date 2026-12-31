@@ -32,7 +32,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
-from .adapters import REMOTE_SYSTEM_PY, LocalRemote, Remote, root_script
+from .adapters import LocalRemote, Remote, host_system_python, root_script
 from .lane_rules import rules
 from .layout import layout
 from .parallel import slot
@@ -93,8 +93,8 @@ import os, re, sys, time
 from pathlib import Path
 
 def files(directory, suffixes, marker=False):
-    if os.environ.get('MANUAL_LANE_LOCAL_USER') == '1' and directory.stat().st_uid != os.geteuid():
-        sys.exit(f'recording directory is not owned by the effective user: {directory}')
+    if os.environ.get('MANUAL_LANE_LOCAL_USER') == '1' and not os.access(directory, os.R_OK | os.X_OK):
+        sys.exit(f'recording directory is not readable by the effective user: {directory}')
     with os.scandir(directory) as entries:
         for entry in entries:
             if ((entry.name.endswith(suffixes) or (marker and entry.name == '.copy_pending'))
@@ -139,16 +139,18 @@ def file_size(path_arg: str, *, timeout: int = 0, follow_links: bool = False) ->
     """A shell command that stats a quoted path with an optional per-file deadline."""
     code = (f"import os, signal, sys; signal.alarm({timeout}); "
             f"print(os.stat(sys.argv[1], follow_symlinks={follow_links}).st_size)")
-    return shlex.join([REMOTE_SYSTEM_PY, "-I", "-c", code]) + " " + path_arg
+    return shlex.join([host_system_python(), "-I", "-c", code]) + " " + path_arg
 
 
 def _scan(remote: Remote, name: str, mode: str, *args: str, timeout: int) -> str:
     room, direct = archive_room(), direct_room()
-    command = shlex.join([REMOTE_SYSTEM_PY, "-I", "-c", _SCAN, mode, room, direct or "",
+    is_local = isinstance(remote, LocalRemote) and not remote.uses_sudo()
+    sys_py = host_system_python(local=is_local)
+    command = shlex.join([sys_py, "-I", "-c", _SCAN, mode, room, direct or "",
                           ",".join(RECORDING_SUFFIXES), *args])
-    # The archive/room may legitimately be absent. Check ownership where it exists.
-    local_dirs = tuple(p for p in (str(PurePosixPath(room).parent), room, direct) if p)
-    return _need_ok(_as_root(remote, name, command, timeout=timeout, local_dirs=local_dirs),
+    # The archive/room may legitimately be absent. Check readability where it exists.
+    read_dirs = tuple(p for p in (str(PurePosixPath(room).parent), room, direct) if p)
+    return _need_ok(_as_root(remote, name, command, timeout=timeout, local_read_dirs=read_dirs, local_python=sys_py),
                     "ARCHIVE_LISTING_FAILED").stdout
 
 
@@ -367,7 +369,7 @@ def archive_probe(path: str) -> str:
     permission (/root is 0700: the lane user cannot, root can).  A path that is not there passes: its files are then missing, which is
     another thing, and a script that cannot tell the two apart would report a day's files as missing when it could not read them."""
     code = "import os, sys\ntry:\n    os.stat(sys.argv[1])\nexcept FileNotFoundError:\n    pass\nexcept OSError:\n    sys.exit(3)\n"
-    return shlex.join([REMOTE_SYSTEM_PY, "-I", "-c", code, path]) + ' || { echo ARCHIVE_UNREADABLE; exit 3; }\n'
+    return shlex.join([host_system_python(), "-I", "-c", code, path]) + ' || { echo ARCHIVE_UNREADABLE; exit 3; }\n'
 
 
 def day_on_115(day: Mapping[str, Any]) -> str:
@@ -480,9 +482,11 @@ def read_sweep(stdout: str) -> Sweep | None:
 
 
 def _as_root(remote: Remote, name: str, command: str, *, timeout: int, owned: str | None = None,
-             local_dirs: Sequence[str] = ()) -> RemoteResult:
+             local_dirs: Sequence[str] = (), local_read_dirs: Sequence[str] = (),
+             local_python: str | None = None) -> RemoteResult:
     """Run the media command and hand back any root-owned outputs under `owned`."""
-    body = root_script(command.replace("'", "'\\''"), env=(), owned=owned, recursive=True, local_dirs=local_dirs)
+    body = root_script(command.replace("'", "'\\''"), env=(), owned=owned, recursive=True,
+                       local_dirs=local_dirs, local_read_dirs=local_read_dirs, local_python=local_python)
     return remote.run_script(name=name, body=body, timeout=timeout)
 
 
@@ -587,10 +591,16 @@ def remote_dir_of(segment: Segment) -> str:
 
 
 def write_json(path: Path, doc: object) -> None:
+    import threading
+    import uuid
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def recall_read_at(doc: Any, path: Path, here: Mapping[str, Any]) -> Any:

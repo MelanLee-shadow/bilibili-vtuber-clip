@@ -1,22 +1,8 @@
-"""`discover`, the selection side: one recording's candidates, and the day's seats.
+"""`discover`, selection side: recall one recording's candidates and seat the day's quota (`seat_day`).
 
-The selection logic is the old pipeline's and is called, not rewritten: `select_semantic_session_candidates_covered`
-recalls candidates from a recording's whole-recording subtitles (and its danmaku), each with the scorecard the
-metric defines.  This module only (1) feeds it from a prepared recording and keeps its answer next to the inputs'
-fingerprints, and (2) seats the day's candidates:
-the basic quality gate (talk, the lowest confidence, the candidate-level admission
-`selection_scorecard_production_admission`), pass or fail; past it, the content points of the channel's core draws
-(`core_draws`) order the seats and every seat needs the asset's content floor; the quota of the recording date (`resolve_quota_grant`, the dated authority asset); the soft per-recording
-limit that slack refills.  The numbers that are not read from those modules are the `discover` rules of lane_rules.json.
-A candidate that is not seated keeps the reason.  Every import of the old pipeline is in this file (import_boundary.json).
-
-A channel whose draws asset names stories and roles (core_draws.has_stories;) is selected for what happens
-between the host and a particular person, not for the game being played: the recall is told the channel's gates and
-kinds of story (`core_draws.focus`) and given what helps to read the raw recognition (`discover_aids`); every danmaku
-burst is numbered and accounted for (`_settle_clues`: in a candidate, or why not); two gates pass or fail (about the
-host; a viewer of the circle can follow it); the content points still order the seats, the story and role only saying
-where a draw is must-cut or counts (core_draws `must_cut_when`, `points_when`); candidates of one evening on the same
-matter take one seat together (`topic`, set by discover_topics, joined into one clip by discover).
+Calls `select_semantic_session_candidates_covered` (all old-pipeline imports stay in this file per import_boundary.json),
+enforces `core_draws`, `discover_title_pitch`, `resolve_quota_grant`, and topic folding (preserving non-destructive
+`topic_cut` and standalone fallback when a topic leader fails seating).
 """
 
 from __future__ import annotations
@@ -24,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict, cast
@@ -48,36 +34,24 @@ from src.autoslice.selection_scorecard import (
 )
 from src.autoslice.talk_quota_authority import resolve_quota_grant
 
-from . import clip_init, core_draws, discover_aids, discover_beats, discover_overlap, discover_title_pitch, discover_voices
+from . import channel, clip_init, core_draws, discover_aids, discover_beats, discover_overlap, discover_title_pitch, discover_voices
 from .discover_media import DiscoverError, Prepared, is_date, recall_read_at, write_json
-from .gates import CLIP_MAX_SECONDS
+from .gates import CLIP_MAX_SECONDS, CLIP_MIN_SECONDS
 from .lane_rules import rules
 from .srt_text import parse_srt
 
-# v2 : bursts against the session's density, each with its hint, settled by the model's word and the time, asked
-# about again; a v1 recall's bursts were against its own recording and are not read back
 RECALL_SCHEMA = "manual-lane.discover-recall.v2"
 _SEGMENT_STAMP = re.compile(r"_\d{4}(\d{2})(\d{2})-(\d{2})-(\d{2})-\d{2}$")
-_SLUG_MAX = 41                                   # stage_package.member_slug: the package slug is [a-z0-9][a-z0-9-]{0,40}
+_SLUG_MAX = 41
 Selector = Callable[..., tuple[list[Any], dict[str, Any]]]
 
-# why a candidate was not seated (the ledger's `reason`)
 NOT_TALK, BELOW_MIN_CONFIDENCE = "NOT_TALK", "BELOW_MIN_CONFIDENCE"
 BELOW_MIN_CONTENT, TITLE_NOT_COMPELLING = "BELOW_MIN_CONTENT", "TITLE_NOT_COMPELLING"
-ADMISSION_HOLD = "ADMISSION_HOLD"
-OVERLAPS_SEATED = "OVERLAPS_SEATED"
-QUOTA_FULL = "QUOTA_FULL"
-EXTRA_SEAT_BELOW_SCORE = "EXTRA_SEAT_BELOW_SCORE"
-OWNER_MARK = "OWNER_MARK"                        # seated because the owner marked it
-MUST_CUT = "MUST_CUT"                            # seated past the quality gate: a must-cut core draw (collab, sajiao)
-NOT_ABOUT_HOST = "NOT_ABOUT_HOST"                # core_draws.gate: someone else's matter, the host only looks on
-NOT_UNDERSTOOD = "NOT_UNDERSTOOD"                # core_draws.gate: a viewer of the circle who missed the stream cannot follow it
-NO_PEAK = "NO_PEAK"                              # core_draws.gate: a story that needs its key moment has none
-SAME_TOPIC = "SAME_TOPIC"                        # the evening's other candidate on the same matter takes the seat for both
-# what became of a danmaku burst of the recording (recall.json `bursts`, the ledger)
+ADMISSION_HOLD, OVERLAPS_SEATED, QUOTA_FULL, EXTRA_SEAT_BELOW_SCORE = "ADMISSION_HOLD", "OVERLAPS_SEATED", "QUOTA_FULL", "EXTRA_SEAT_BELOW_SCORE"
+OWNER_MARK, MUST_CUT, SAME_TOPIC = "OWNER_MARK", "MUST_CUT", "SAME_TOPIC"
+NOT_ABOUT_HOST, NOT_UNDERSTOOD, NO_PEAK = "NOT_ABOUT_HOST", "NOT_UNDERSTOOD", "NO_PEAK"
 BURST_IN_CANDIDATE, BURST_NOT_SELECTED, BURST_UNANSWERED = "IN_CANDIDATE", "NOT_SELECTED", "UNANSWERED"
-BURSTS_UNACCOUNTED = "BURSTS_UNACCOUNTED"         # a recording's failure: a burst neither in a candidate nor explained, asked twice
-BURST_REASK_FAILED = "BURST_REASK_FAILED"         # a recording's failure: the second question about a burst was not answered
+BURSTS_UNACCOUNTED, BURST_REASK_FAILED = "BURSTS_UNACCOUNTED", "BURST_REASK_FAILED"
 BEAT_REASK_FAILED = "BEAT_REASK_FAILED"
 BEATS_UNACCOUNTED = "BEATS_UNACCOUNTED"
 CLUE_KINDS = ("bursts", "beats")
@@ -123,9 +97,7 @@ def default_selector() -> Selector:
 
 
 def lane_cid(candidate_id: str, segment_name: str) -> str:
-    """The clip id of a candidate.  The selector's id is made from the interval alone (`semantictalk_<start>_<end>`), which two
-    recordings can share; the recording's start (month, day, hour, minute of its file name) is added so ids never meet
-    across recordings or days, and the id still fits the package slug."""
+    """Build globally unique slug-safe clip id from candidate_id + segment start stamp."""
     stamp = _SEGMENT_STAMP.search(segment_name)
     if stamp is None:
         raise DiscoverError("SEGMENT_NAME_UNRECOGNISED", f"{segment_name} does not end in _<YYYYMMDD>-<HH>-<MM>-<SS>")
@@ -140,8 +112,6 @@ def fits_slug(cid: str) -> str:
 
 
 def _inputs(prepared: Prepared) -> dict[str, str | None]:
-    """What the original recall is made from.  Nothing about beats is in it: the beat leads are added to a recall and never
-    decide whether it is read back."""
     return {"source_fp": prepared["source_fp"], "xml_sha256": prepared["xml"]["sha256"], "srt_sha256": prepared["srt_sha256"]}
 
 
@@ -190,8 +160,7 @@ def owner_mark_rules() -> dict[str, Any] | None:
 
 
 def owner_marks(xml: Path, marks_rules: Mapping[str, Any] | None) -> list[dict[str, Any]]:
-    """Danmaku an owner account sent with a mark word (「我在弹幕里标记了一处地点…我要自动流水线能切出这一块来」),
-    oldest first.  BililiveRecorder writes the sender's uid as the 7th field of `p`."""
+    """Danmaku marks sent by owner_mids containing mark_text_contains, oldest first."""
     if marks_rules is None or not xml.exists():
         return []
     from xml.etree import ElementTree
@@ -220,9 +189,7 @@ def _marked(entry: Mapping[str, Any], at_ms: int, after_ms: int) -> bool:
 
 def _attach_owner_marks(doc: Recall, cues: Sequence[SourceCue] | None, xml: Path, directory: Path, *,
                         ask: Callable[[str], str], selector: Selector | None) -> Recall:
-    """Tie every owner mark of the recording to a candidate of its pool.  A mark no recalled candidate holds gets a recall of
-    its own over the cues around it (`before_ms` before, `after_ms` after); one still not held is kept as not covered,
-    and seating reports it.  Written back next to the recall; read back while the marks are the same."""
+    """Bind each owner mark to a candidate (running local recall around uncovered marks) and cache in recall.json."""
     marks_rules = owner_mark_rules()
     marks = owner_marks(xml, marks_rules)
     if doc.get("owner_marks", {}).get("marks") == marks:
@@ -264,8 +231,7 @@ def _cues(directory: Path) -> list[SourceCue]:
 
 
 def counted(item: DanmakuItem) -> bool:
-    """A danmaku that counts toward a burst: typed by a viewer (not a platform 口令) and not a song call or name chant
-    (the channel's request).  Gifts and entries are not danmaku in the recorder's file at all."""
+    """Viewer-typed non-cheer danmaku eligible for burst density."""
     from src.autoslice.semantic_candidate_selector import chat_is_cheer
 
     return not item.machine and not chat_is_cheer(item.text)
@@ -283,8 +249,7 @@ def _danmaku(directory: Path) -> list[DanmakuItem] | None:
 
 
 def session_danmaku_density(directories: Sequence[Path]) -> SessionDensity | None:
-    """The day's own danmaku density over every prepared recording of it (danmaku_evidence.session_density): bursts are
-    the densest half minutes of this broadcast, not of each half-hour file, and not a number shared by every broadcast."""
+    """Day-wide danmaku density across all prepared recordings."""
     return session_density([items for d in directories if (items := _danmaku(d)) is not None], counted)
 
 
@@ -293,17 +258,14 @@ def _shadow_counted(kind: str) -> Callable[[DanmakuItem], bool]:
 
 
 def session_shadow_density(directories: Sequence[Path]) -> dict[str, SessionDensity | None]:
-    """The day's density by the two shadow counts (`SHADOWS`): the viewers who sent a counted danmaku in the half minute,
-    and the counted danmaku that laugh (danmaku_evidence.LAUGH) -- the same threshold rule as the bursts'."""
+    """Day-wide shadow densities (unique users and laughs) using the same threshold rule as bursts."""
     recordings = [items for d in directories if (items := _danmaku(d)) is not None]
     return {kind: session_density(recordings, _shadow_counted(kind), per_user=kind == "users") for kind in SHADOWS}
 
 
 def shadow_bursts(directory: Path, densities: Mapping[str, SessionDensity | None], bursts: Sequence[Mapping[str, Any]],
                   entries: Sequence[Mapping[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    """The bursts the shadow counts find in one recording, written down to be weighed on later broadcasts and nothing
-    else: the model is not told of them and the seating does not see them.  Each: its time and count, whether a burst of
-    the recording overlaps it (`main`), and the candidate that holds it by the time (`candidate_id`, `_holds`)."""
+    """Diagnostic shadow bursts logged for later evaluation (invisible to recall and seating)."""
     items = _danmaku(directory)
     found: dict[str, list[dict[str, Any]]] = {}
     for kind in SHADOWS:
@@ -320,7 +282,8 @@ def shadow_bursts(directory: Path, densities: Mapping[str, SessionDensity | None
 
 def recall_segment(prepared: Prepared, directory: Path, *, ask: core_draws.Ask, density: SessionDensity | None,
                    selector: Selector | None = None, hear: discover_voices.Hear | None = None,
-                   following: Prepared | None = None, ask_beats: core_draws.Ask | None = None) -> Recall:
+                   following: Prepared | None = None, ask_beats: core_draws.Ask | None = None,
+                   run_draws: bool = True) -> Recall:
     """Recall one recording with its numbered clues, then label the resulting candidates."""
     xml = directory / "source.xml"
     scan = discover_beats.scan_for(prepared, following)
@@ -353,13 +316,12 @@ def recall_segment(prepared: Prepared, directory: Path, *, ask: core_draws.Ask, 
         doc["beats_fp"] = scan.fingerprint
         doc = _settle_clues(_offer_beats(doc, beats, scan.recall_limit), directory)
     doc = _reask_clues(doc, cues, directory, ask=ask, selector=selector, kinds=("beats",))
-    return _with_draws(_settle_clues(_attach_owner_marks(doc, cues, xml, directory, ask=ask, selector=selector), directory),
-                       prepared, directory, ask, hear)
+    doc = _settle_clues(_attach_owner_marks(doc, cues, xml, directory, ask=ask, selector=selector), directory)
+    doc, voices = _ensure_voiceprint(doc, prepared, directory, hear)
+    return _with_draws(doc, prepared, directory, ask, hear, voices=voices) if run_draws else doc
 
 
 def _focus(cues: Sequence[SourceCue], items: Sequence[DanmakuItem] | None) -> dict[str, Any]:
-    """What a channel with stories also gives every recall of a recording: its gates and kinds of story, and what helps to
-    read the raw recognition (discover_aids)."""
     if not core_draws.has_stories():
         return {}
     return {"selection_focus": core_draws.focus(),
@@ -378,8 +340,7 @@ def _clue_hints(bursts: Sequence[Mapping[str, Any]], beats: Sequence[Mapping[str
 
 
 def _offer_beats(doc: Recall, beats: Sequence[dict[str, Any]], limit: int) -> Recall:
-    """Split the detected beats by the pool the recall made (bursts' second questions included): a beat some candidate
-    overlaps is held, the others are the leads still to ask about, the `limit` highest ranked of them."""
+    """Partition detected beats into already-covered vs top-`limit` uncovered leads to ask about."""
     pool = doc["input_pool"]
     covered = [any(_holds(entry, beat, "beats") for entry in pool) for beat in beats]
     held = [beat for beat, is_held in zip(beats, covered) if is_held]
@@ -487,27 +448,59 @@ def _reask_clues(doc: Recall, cues: Sequence[SourceCue] | None, directory: Path,
     return _settle_clues(Recall(**{**doc, "input_pool": pool}), directory)
 
 
+def _read_saved_voices(directory: Path) -> core_draws.Voices | None:
+    pred_path = directory / "voiceprint/pred.json"
+    if not pred_path.is_file():
+        return None
+    try:
+        preds = json.loads(pred_path.read_text(encoding="utf-8")).get("predictions") or []
+        units_path = directory / "voiceprint/units.json"
+        if units_path.is_file():
+            units = json.loads(units_path.read_text(encoding="utf-8")).get("units") or []
+            if units:
+                return discover_voices.host_prob(units, preds)
+        return {str(r["id"]): float((r.get("probs") or {}).get(channel.HOST, 0.0)) for r in preds if isinstance(r, Mapping) and r.get("ok") and "id" in r}
+    except (OSError, ValueError):
+        return None
+
+
+def _ensure_voiceprint(doc: Recall, prepared: Prepared, directory: Path,
+                       hear: discover_voices.Hear | None) -> tuple[Recall, core_draws.Voices | None]:
+    if not core_draws.has_stories() or hear is None:
+        return doc, None
+    if not core_draws.pending(doc["input_pool"]) and (directory / "voiceprint/pred.json").is_file():
+        return doc, _read_saved_voices(directory)
+    timed = _cues(directory)
+    wanted = {str(c) for e in doc["input_pool"] if e.get("kind") == "talk" for c in e["cue_ids"]}
+    heard = hear(prepared, directory, {c.cue_id: (c.source_start_ms, c.source_end_ms) for c in timed if c.cue_id in wanted})
+    voices = heard["host_prob"]
+    doc["voiceprint"] = {"note": heard["note"], "lines": len(voices or {})}  # type: ignore[typeddict-unknown-key]
+    write_json(directory / "recall.json", doc)
+    return doc, voices
+
+
 def _with_draws(doc: Recall, prepared: Prepared, directory: Path, ask: core_draws.Ask,
-                hear: discover_voices.Hear | None) -> Recall:
-    """The core draws of every candidate in the pool (one call for the ones not yet labelled), written back next to the
-    recall.  A failed call or answer raises: the recording is left for the next run, its recall is kept.  A channel with
-    stories has its candidates' lines marked by the host's voiceprint first, when `hear` is given (what it heard, or that
-    the channel has no voiceprint workspace, is kept in recall.json `voiceprint`; a reading that fails raises like a
-    failed call, discover_voices)."""
-    if core_draws.pending(doc["input_pool"]):
-        voices = None
-        cues = None
-        if core_draws.has_stories():
-            timed = _cues(directory)
-            cues = {c.cue_id: (c.source_start_ms, c.text) for c in timed}
-            if hear is not None:
-                wanted = {str(c) for e in doc["input_pool"] if e.get("kind") == "talk" for c in e["cue_ids"]}
-                heard = hear(prepared, directory, {c.cue_id: (c.source_start_ms, c.source_end_ms) for c in timed if c.cue_id in wanted})
-                voices = heard["host_prob"]
-                doc["voiceprint"] = {"note": heard["note"], "lines": len(voices or {})}  # type: ignore[typeddict-unknown-key]
-        core_draws.label(doc["input_pool"], ask, cues, voices)
+                hear: discover_voices.Hear | None, *, voices: core_draws.Voices | None = None,
+                peer_guests: Collection[str] | None = None, is_multi_state: bool = False) -> Recall:
+    if core_draws.pending(doc["input_pool"], peer_guests=peer_guests, is_multi_state=is_multi_state):
+        cues = {c.cue_id: (c.source_start_ms, c.text) for c in _cues(directory)} if core_draws.has_stories() else None
+        if voices is None and core_draws.has_stories() and hear is not None:
+            doc, voices = _ensure_voiceprint(doc, prepared, directory, hear)
+        core_draws.label(doc["input_pool"], ask, cues, voices, peer_guests=peer_guests, is_multi_state=is_multi_state)
         write_json(directory / "recall.json", doc)
     return doc
+
+
+def label_segment_draws(prepared: Prepared, directory: Path, ask: core_draws.Ask, *,
+                        peer_guests: Collection[str] | None, is_multi_state: bool = False) -> list[dict[str, Any]]:
+    doc = load_recall(directory, prepared)
+    if doc is None:
+        return []
+    doc = _with_draws(
+        doc, prepared, directory, ask, None, voices=_read_saved_voices(directory),
+        peer_guests=peer_guests, is_multi_state=is_multi_state,
+    )
+    return [dict(e, cid=lane_cid(e["candidate_id"], prepared["segment"])) for e in doc["input_pool"]]
 
 
 @dataclass(frozen=True)
@@ -521,15 +514,28 @@ def _span(entry: Mapping[str, Any]) -> tuple[str, int, int]:
     return str(entry["source"]["name"]), int(entry["start_ms"]), int(entry["end_ms"])
 
 
+def _topic_piece_span(member: Mapping[str, Any]) -> tuple[str, int, int]:
+    name = str(member["source"]["name"])
+    tc = member.get("topic_cut")
+    if isinstance(tc, Mapping):
+        if isinstance(tc.get("start_ms"), int) and isinstance(tc.get("end_ms"), int):
+            return name, int(tc["start_ms"]), int(tc["end_ms"])
+        s_c, e_c, src_dir = tc.get("start_cue"), tc.get("end_cue"), (member.get("source") or {}).get("directory")
+        if isinstance(s_c, int) and isinstance(e_c, int) and src_dir and (srt_p := Path(str(src_dir)) / "bcut.srt").is_file():
+            by_id = {c["id"]: c for c in parse_srt(srt_p.read_text(encoding="utf-8"))}
+            if s_c in by_id and e_c in by_id:
+                return name, round(float(by_id[s_c]["start_s"]) * 1000), round(float(by_id[e_c]["end_s"]) * 1000)
+    return _span(member)
+
+
 def _spans(entry: Mapping[str, Any]) -> list[tuple[str, int, int]]:
-    """The stretches of recording a seated candidate uses: its own, or those of every candidate it is joined with."""
-    return [_span(member) for member in entry.get("topic_members") or [entry]]
+    members = entry.get("topic_members")
+    return [_topic_piece_span(m) for m in members] if members else [_span(entry)]
 
 
-def _length_ms(*entries: Mapping[str, Any]) -> int:
-    """How long the clip joined from these entries is: a stretch two members share is cut once (compilation.parse_selection)."""
+def _union_ms(spans: Sequence[tuple[str, int, int]]) -> int:
     union: list[list[Any]] = []
-    for name, start, end in sorted(span for entry in entries for span in _spans(entry)):
+    for name, start, end in sorted(spans):
         if union and union[-1][0] == name and start < union[-1][2]:
             union[-1][2] = max(union[-1][2], end)
         else:
@@ -537,9 +543,15 @@ def _length_ms(*entries: Mapping[str, Any]) -> int:
     return sum(end - start for _, start, end in union)
 
 
+def _topic_length_ms(*entries: Mapping[str, Any]) -> int:
+    return _union_ms([_topic_piece_span(p) for e in entries for p in (e.get("topic_members") or [e])])
+
+
+def _length_ms(*entries: Mapping[str, Any]) -> int:
+    return _union_ms([span for entry in entries for span in _spans(entry)])
+
+
 def _with_lead_in(entry: Mapping[str, Any]) -> Mapping[str, Any]:
-    """A candidate given the lines before it (`lead_in`, discover_lead_in) is made as one clip with them, in broadcast
-    order, like one matter's candidates (`topic_members`; discover joins them)."""
     if not entry.get("lead_in"):
         return entry
     return dict(entry, topic_members=sorted([*entry["lead_in"], entry], key=_span),
@@ -552,57 +564,59 @@ def _overlaps(entry: Mapping[str, Any], taken: Sequence[tuple[str, int, int]], *
 
 
 def _fold_topics(marked: list[Mapping[str, Any]], ranked: list[Mapping[str, Any]], reject: Callable[..., None],
-                 unleading: set[str]) -> None:
-    """One seat for the evening's candidates on the same matter (维护者, of two clips on who is whose pet made
-    twenty minutes apart: the channel's request).  `topic` is set by discover_topics on candidates
-    that go on from one another's conclusion.  The first of a topic in seating order (an owner's mark, else a must-cut
-    draw that takes no seat, else one that takes a seat, else the best rank) stands for all of them and carries them in
-    broadcast order (`topic_members`): discover joins them into one clip.  The others give up their own seat; a marked
-    one keeps its own.  A clip is at most `gates.CLIP_MAX_SECONDS` long: members are taken in seating order while the
-    joined clip stays within it, and one that no longer fits is not made at all (the matter already has its clip).
-    A candidate in `unleading` led its topic in an earlier pass and was not seated (seat_day): it is left out of the
-    topic, which the next of its members leads."""
+                 unleading: set[str], *, peer_guests: Collection[str] | None = None,
+                 is_multi_state: bool = False) -> None:
+    """Fold same-topic candidates into one seat under [CLIP_MIN_SECONDS, CLIP_MAX_SECONDS] with subset seam safety."""
     by_topic: dict[str, list[Mapping[str, Any]]] = {}
-    cut = [e for e in ranked if core_draws.must_cut(e)]
-    for entry in [*marked, *(e for e in cut if not core_draws.takes_seat(e)), *(e for e in cut if core_draws.takes_seat(e)),
-                  *(e for e in ranked if not core_draws.must_cut(e))]:
+    cut = [e for e in ranked if core_draws.must_cut(e, peer_guests=peer_guests, is_multi_state=is_multi_state)]
+    for entry in [*marked, *(e for e in cut if not core_draws.takes_seat(e, peer_guests=peer_guests, is_multi_state=is_multi_state)),
+                  *(e for e in cut if core_draws.takes_seat(e, peer_guests=peer_guests, is_multi_state=is_multi_state)),
+                  *(e for e in ranked if not core_draws.must_cut(e, peer_guests=peer_guests, is_multi_state=is_multi_state))]:
         if entry.get("topic") and str(entry["cid"]) not in unleading:
             by_topic.setdefault(str(entry["topic"]), []).append(entry)
+    min_ms = round(CLIP_MIN_SECONDS * 1000)
     for members in by_topic.values():
         lead, folded = members[0], [m for m in members[1:] if not any(m is e for e in marked)]
-        taken = [lead]
+        taken, fold_rej, cap_rej = [lead], [], []
         for member in folded:
-            ranked[:] = [e for e in ranked if e is not member]
-            length_ms = _length_ms(*taken, member)
+            length_ms = _topic_length_ms(*taken, member)
             if length_ms <= CLIP_MAX_SECONDS * 1000:
                 taken.append(member)
-                reject(member, SAME_TOPIC, f"same matter as {lead['cid']}: made as one clip with it")
+                fold_rej.append((member, f"same matter as {lead['cid']}: made as one clip with it"))
             else:
-                reject(member, SAME_TOPIC, f"same matter as {lead['cid']}: not made (joined with it the clip would be "
-                                           f"{length_ms // 1000} s, over {CLIP_MAX_SECONDS:.0f} s)")
+                cap_rej.append((member, f"same matter as {lead['cid']}: not made (joined with it the clip would be "
+                                        f"{length_ms // 1000} s, over {CLIP_MAX_SECONDS:.0f} s)"))
         if len(taken) > 1:
+            pieces = sorted((piece for e in taken for piece in e.get("topic_members") or [e]), key=_topic_piece_span)
+            verified = {(str(p[0]), str(p[1])) for pc in pieces for p in (pc.get("topic_verified_seams") or []) if len(p) == 2}
+            seams_ok = (not verified) or all((str(pieces[i]["cid"]), str(pieces[i + 1]["cid"])) in verified for i in range(len(pieces) - 1))
+            if (any(p.get("topic_cut") for p in pieces) and _topic_length_ms(*taken) < min_ms) or not seams_ok:
+                continue
+            for member, detail in [*fold_rej, *cap_rej]:
+                ranked[:] = [e for e in ranked if e is not member]
+                reject(member, SAME_TOPIC, detail)
             home = marked if any(lead is e for e in marked) else ranked
-            pieces = [piece for e in taken for piece in e.get("topic_members") or [e]]     # a lead-in goes with its candidate
-            home[next(i for i, e in enumerate(home) if e is lead)] = dict(lead, topic_members=sorted(pieces, key=_span))
+            home[next(i for i, e in enumerate(home) if e is lead)] = dict(lead, topic_members=pieces)
+        elif cap_rej:
+            for member, detail in cap_rej:
+                ranked[:] = [e for e in ranked if e is not member]
+                reject(member, SAME_TOPIC, detail)
 
 
 def quality(entry: Mapping[str, Any]) -> float:
-    """The scorecard's effective score: only a tie-break among equal content points and the gate of a dated extra seat.
-    It is not the quality gate (the channel's request: the gate passes or fails, see `_admitted`)."""
     return float(entry["selection_scorecard"]["effective_score"])
 
 
-def _rank(entry: Mapping[str, Any]) -> tuple[bool, int, int, float, float, float, str]:
-    """Tier 3 last, then Title-First blind-feed tournament rank, content + burst points, effective score, confidence."""
+def _rank(entry: Mapping[str, Any], *, peer_guests: Collection[str] | None = None,
+          is_multi_state: bool = False) -> tuple[bool, int, int, float, float, float, str]:
     tier, _, confidence, cid = selection_rank_key(entry)
-    pts = core_draws.content(entry) + core_draws.burst_points(entry) + discover_title_pitch.pitch_points(cast(Any, entry))
+    pts = core_draws.content(entry, peer_guests=peer_guests, is_multi_state=is_multi_state) + core_draws.burst_points(entry) + discover_title_pitch.pitch_points(cast(Any, entry))
     return tier >= 3, *discover_title_pitch.seat_rank_tuple(cast(Any, entry)), -pts, -quality(entry), confidence, cid
 
 
 def _admitted(pool: Sequence[Mapping[str, Any]], done: set[str], lowest: float,
-              reject: Callable[..., None]) -> list[Mapping[str, Any]]:
-    """Basic quality gate first; ordinary seats then require content floor (or dual-witness Title-First rescue) and a
-    compelling pre-pitched title (`TITLE_NOT_COMPELLING`).  Must-cut draws (`collab`, `sajiao`) need only the basic gate."""
+              reject: Callable[..., None], *, peer_guests: Collection[str] | None = None,
+              is_multi_state: bool = False) -> list[Mapping[str, Any]]:
     eligible, least = [], core_draws.floor()
     for entry in pool:
         if entry["cid"] in done:
@@ -614,12 +628,12 @@ def _admitted(pool: Sequence[Mapping[str, Any]], done: set[str], lowest: float,
             reject(entry, BELOW_MIN_CONFIDENCE, f"confidence={confidence}, lowest {lowest}")
         elif (admission := selection_scorecard_production_admission(entry.get("selection_scorecard"))).get("status") != "ADMIT":
             reject(entry, ADMISSION_HOLD, f"{admission.get('reason_code')}: {admission.get('reason', '')}"[:200])
-        elif (closed := core_draws.gate(entry)) is not None:      # a channel with stories: its two gates, and the key moment
+        elif (closed := core_draws.gate(entry)) is not None:
             reject(entry, *closed)
-        elif least is not None and core_draws.content(entry) < least and not core_draws.must_cut(entry) and not discover_title_pitch.rescues_content_floor(cast(Any, entry)):
-            reject(entry, BELOW_MIN_CONTENT, f"content points {core_draws.content(entry)}, lowest {least} "
+        elif least is not None and core_draws.content(entry, peer_guests=peer_guests, is_multi_state=is_multi_state) < least and not core_draws.must_cut(entry, peer_guests=peer_guests, is_multi_state=is_multi_state) and not discover_title_pitch.rescues_content_floor(cast(Any, entry)):
+            reject(entry, BELOW_MIN_CONTENT, f"content points {core_draws.content(entry, peer_guests=peer_guests, is_multi_state=is_multi_state)}, lowest {least} "
                                              f"(effective_score {quality(entry)} does not count)")
-        elif not core_draws.must_cut(entry) and (uncompelling := discover_title_pitch.gate(cast(Any, entry), cast(Any, pool))) is not None:
+        elif not core_draws.must_cut(entry, peer_guests=peer_guests, is_multi_state=is_multi_state) and (uncompelling := discover_title_pitch.gate(cast(Any, entry), cast(Any, pool))) is not None:
             reject(entry, *uncompelling)
         else:
             eligible.append(entry)
@@ -631,12 +645,11 @@ def _seated_cids(seating: Seating) -> set[str]:
 
 
 def burst_swaps(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Mapping[str, Any]],
-                seating: Seating) -> dict[str, list[str]]:
-    """What the burst points changed (`core_draws.burst_points`): the same day seated again with no candidate holding a
-    burst.  `in` took a seat only with them, `out` gave its seat up to one of those."""
+                seating: Seating, *, peer_guests: Collection[str] | None = None,
+                is_multi_state: bool = False) -> dict[str, list[str]]:
     if not any(e.get("bursts") for e in pool):
         return {"in": [], "out": []}
-    plain = seat_day(date, [{k: v for k, v in e.items() if k != "bursts"} for e in pool], built)
+    plain = seat_day(date, [{k: v for k, v in e.items() if k != "bursts"} for e in pool], built, peer_guests=peer_guests, is_multi_state=is_multi_state)
     now, then = _seated_cids(seating), _seated_cids(plain)
     return {"in": sorted(now - then), "out": sorted(then - now)}
 
@@ -679,18 +692,12 @@ def clue_funnel(segments: Sequence[Mapping[str, Any]], pool: Sequence[Mapping[st
 burst_funnel = clue_funnel  # The original burst-only callers use the default kind.
 
 
-def seat_day(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Mapping[str, Any]]) -> Seating:
-    """Which of the day's candidates (`pool`: the entries of every recording, each with its `cid`) take the seats still free
-    on `date`.  `built` are the clips already made for the date (cid, segment, start_ms, end_ms): they keep their seats,
-    are never changed, and the candidates they came from are not seated again.  One with `released` (terminal.seat_end: it
-    will never be published) gave its seat back: not counted against the seats; its candidate and stretch stay taken.
-
-    The members of a topic give up their seats to the one leading it (_fold_topics) only when it is seated: a lead that
-    is not (the seats are full, or it overlaps a seated clip) is left out of its topic and the day is seated again, the
-    next member leading -- a must-cut member is never lost behind a lead that did not get in."""
+def seat_day(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Mapping[str, Any]], *,
+             peer_guests: Collection[str] | None = None, is_multi_state: bool = False) -> Seating:
+    """Seat the day's free quota slots, unfolding failed topic leads and enforcing `peer_guests` on collab draws."""
     unleading: set[str] = set()
     while True:
-        seating = _seat_once(date, pool, built, unleading)
+        seating = _seat_once(date, pool, built, unleading, peer_guests=peer_guests, is_multi_state=is_multi_state)
         seated = {str(e["cid"]) for e in seating.seated}
         failed = {str(e["cid"]) for e in pool if e.get("topic") and str(e["cid"]) not in seated | unleading
                   and any(r["cid"] == e["cid"] and r["reason"] != SAME_TOPIC for r in seating.rejected)
@@ -700,7 +707,8 @@ def seat_day(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Mappi
         unleading |= failed
 
 
-def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Mapping[str, Any]], unleading: set[str]) -> Seating:
+def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Mapping[str, Any]], unleading: set[str], *,
+               peer_guests: Collection[str] | None = None, is_multi_state: bool = False) -> Seating:
     pool = [_with_lead_in(e) for e in pool]
     if not is_date(date):
         raise DiscoverError("BAD_DATE", f"{date!r} is not YYYY-MM-DD")
@@ -724,12 +732,10 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
     taken = list(built_spans := [(str(c["segment"]), int(c["start_ms"]), int(c["end_ms"])) for b in built for c in b.get("covers") or [b]])
     per_segment = Counter(str(b["segment"]) for b in live)
     seated: list[dict[str, Any]] = []
-    # The the channel's request): the marked candidate is made whatever its score,
-    # confidence or the day's quota; it does not take one of the quota's seats.  A clip already built over it is enough.
     marked: list[Mapping[str, Any]] = [e for e in pool if e.get("owner_mark") and str(e["cid"]) not in done]
-    ranked = sorted(_admitted([e for e in pool if not any(e is m for m in marked)], done, float(cfg["min_confidence"]), reject),
-                    key=_rank)
-    _fold_topics(marked, ranked, reject, unleading)
+    ranked = sorted(_admitted([e for e in pool if not any(e is m for m in marked)], done, float(cfg["min_confidence"]), reject, peer_guests=peer_guests, is_multi_state=is_multi_state),
+                    key=lambda e: _rank(e, peer_guests=peer_guests, is_multi_state=is_multi_state))
+    _fold_topics(marked, ranked, reject, unleading, peer_guests=peer_guests, is_multi_state=is_multi_state)
     for entry in marked:
         if _overlaps(entry, taken, exempt=True):
             reject(entry, OWNER_MARK_ALREADY_BUILT, "a built or seated clip of the same recording already covers the mark")
@@ -739,28 +745,25 @@ def _seat_once(date: str, pool: Sequence[Mapping[str, Any]], built: Sequence[Map
             seated.append(dict(entry, seat_reason=OWNER_MARK))
             taken.extend(_spans(entry))
     policy["owner_marked"] = len(seated)
-
-
-
-    seated_cut = [e for e in ranked if core_draws.must_cut(e)]
+    seated_cut = [e for e in ranked if core_draws.must_cut(e, peer_guests=peer_guests, is_multi_state=is_multi_state)]
     for entry in seated_cut:
         ranked.remove(entry)
-    for entry in [e for e in seated_cut if not core_draws.takes_seat(e)]:
+    for entry in [e for e in seated_cut if not core_draws.takes_seat(e, peer_guests=peer_guests, is_multi_state=is_multi_state)]:
         if _overlaps(entry, taken, exempt=True):
             reject(entry, OVERLAPS_SEATED, "overlaps a seated or built candidate of the same recording")
         else:
-            seated.append(dict(entry, seat_reason=MUST_CUT, must_cut=core_draws.must_cut(entry)))
+            seated.append(dict(entry, seat_reason=MUST_CUT, must_cut=core_draws.must_cut(entry, peer_guests=peer_guests, is_multi_state=is_multi_state)))
             taken.extend(_spans(entry))
-    owner_seats = len(seated)                       # marks and seat-free must-cut draws take no seat of the day's quota
+    owner_seats = len(seated)
     policy["must_cut"] = owner_seats - policy["owner_marked"]
-    for entry in [e for e in seated_cut if core_draws.takes_seat(e)]:      # already in rank order: content points first
+    for entry in [e for e in seated_cut if core_draws.takes_seat(e, peer_guests=peer_guests, is_multi_state=is_multi_state)]:
         if _overlaps(entry, taken, exempt=True):
             reject(entry, OVERLAPS_SEATED, "overlaps a seated or built candidate of the same recording")
         elif len(seated) - owner_seats >= slots:
-            reject(entry, QUOTA_FULL, f"must-cut {core_draws.must_cut(entry)} takes a seat: {grant.cap} seats on {date} "
+            reject(entry, QUOTA_FULL, f"must-cut {core_draws.must_cut(entry, peer_guests=peer_guests, is_multi_state=is_multi_state)} takes a seat: {grant.cap} seats on {date} "
                                       f"({grant.source}), {len(live)} already built")
         else:
-            seated.append(dict(entry, seat_reason=MUST_CUT, must_cut=core_draws.must_cut(entry)))
+            seated.append(dict(entry, seat_reason=MUST_CUT, must_cut=core_draws.must_cut(entry, peer_guests=peer_guests, is_multi_state=is_multi_state)))
             taken.extend(_spans(entry))
             per_segment[_span(entry)[0]] += 1
     policy["must_cut_seated"] = len(seated) - owner_seats

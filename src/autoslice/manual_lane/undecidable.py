@@ -38,7 +38,7 @@ from . import doubt_policy
 from .reselect import SUPERSEDED
 from .runner import Ctx
 from .stage_package import REVIEW_KEY, current_doubts
-from .wide_held import MAX_ROUNDS
+from .wide_held import MAX_ROUNDS, has_incomplete_asr_for_holds
 
 if TYPE_CHECKING:
     from .adapters import Adapters
@@ -63,8 +63,10 @@ def undecidable(state: ClipState, clip_dir: Path) -> list[Undecided]:
     held = doubt_policy.holds(doubts)
     if not held:
         return []
-    rounds = (state.data.get(REVIEW_KEY, {}).get("wide_held") or {}).get("rounds", [])
-    if doubt_policy.audio_holds(doubts) and len(rounds) < MAX_ROUNDS:
+    wide = state.data.get(REVIEW_KEY, {}).get("wide_held") or {}
+    rounds = wide.get("rounds", [])
+    a_holds = doubt_policy.audio_holds(doubts)
+    if a_holds and (len(rounds) < MAX_ROUNDS or has_incomplete_asr_for_holds(clip_dir, wide, a_holds)):
         return []
     ids = {str(d["id"]) for d in held}
     labels = state.data.get("reviewer_labels") or {}

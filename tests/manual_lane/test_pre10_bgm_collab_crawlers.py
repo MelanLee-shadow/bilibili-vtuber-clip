@@ -201,7 +201,7 @@ def test_discover_preestimation_confusion_matrix_and_piecewise_step3_prompt(tmp_
     )
     st_unstarted.save()
 
-    # Now simulate Step 4 confirming 安晚awa into `collab-guests-2026-11-24.json` via 2 clips' voice + peers
+    # Now simulate Step 4 confirming 安晚awa into the day's collab-guests cache via 2 clips' voice + peers
     cache_24 = t_sync / "knowledge/collab-guests-2026-11-24.json"
     rec_24 = json.loads(cache_24.read_text(encoding="utf-8"))
     rec_24["clips"] = {

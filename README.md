@@ -29,6 +29,8 @@
 
 ## 快速开始
 
+**单机即可开箱运行**：新频道默认采用单机本地模式（`remote_host: "local"`），无需 SSH、`sudo` 或 `rsync`；直接配置官方 Gemini API（`GEMINI_API_KEY`，走 `/v1beta`）、标准 OpenAI API（`OPENAI_API_KEY`，走 `/v1/chat/completions`）或任意兼容网关即可跑通全流程。
+
 用 Claude Code、Codex 或 Antigravity 打开仓库，告诉 Agent **「我要切〈主播名或直播间链接〉，按 [AGENTS.md](AGENTS.md) 帮我配置并试切第一条片。」** Agent 会先查主播的公开动态、粉丝称呼、喜好和常见梗，给你看带出处的草稿。重名时再确认是哪位，录播目录、服务配置和授权按需询问。
 
 <details>
@@ -45,8 +47,12 @@ python3 -m venv .venv
 .venv/bin/python scripts/validate_channel_profile.py --profile lidousha --config-only
 .venv/bin/python scripts/manual_lane.py --help
 .venv/bin/python -m pytest -q
-# macOS 若遇到系统文件读取用例报错，可追加：
-# --deselect "tests/test_no_dead_imports.py::test_no_dead_imports[src.autoslice.external_duplicate_check]"
+```
+
+配置好本地目录（`profiles/<id>/manual_lane.json`）与接口凭据后，再运行自检确认 `问题 0 处`（退出码 `0`）；在未填本地路径与凭据的裸克隆状态下运行会列出待配项并以退出码 `2` 结束，属于预期提示：
+
+```bash
+.venv/bin/python scripts/manual_lane.py preflight --on-media-host
 ```
 
 </details>
@@ -62,7 +68,7 @@ python3 -m venv .venv
           → 只读定稿字幕起标题与封面 → 缩略图自检 → 成片包 → 复审 → 投稿
 ```
 
-模型档位与阈值集中在一处真值 [`assets/manual_lane/lane_rules.json`](assets/manual_lane/lane_rules.json)，接自己的网关时只需复制 [`config/models.example.json`](config/models.example.json) 为 `config/models.json`（让 Agent 运行 `scripts/probe_models.py --probe` 自动探测并向你确认即可）；具体操作见 [操作说明](docs/pipeline/manual-lane-supervision.md) 与 [`lane_publish.py`](scripts/lane_publish.py)。
+模型档位与阈值集中在一处真值 [`assets/manual_lane/lane_rules.json`](assets/manual_lane/lane_rules.json)，接官方 Gemini / OpenAI API 或自有兼容网关时只需复制 [`config/models.example.json`](config/models.example.json) 为 `config/models.json`（让 Agent 运行 `scripts/probe_models.py --probe` 自动探测并向你确认即可）；具体操作见 [操作说明](docs/pipeline/manual-lane-supervision.md) 与 [`lane_publish.py`](scripts/lane_publish.py)。
 
 ## 内置扩展能力：圈内新闻爬虫与活字乱刷
 
@@ -71,7 +77,7 @@ python3 -m venv .venv
 
 ## 使用前须知
 
-- **默认范围说明：** 歌切专线（`song_day.py`）默认处于暂停状态，日常自动轮次默认只制作谈话与互动切片；已发布稿件若需命令行改标题，需配置 `lane_publish` 登录态后运行 `manual_lane.py retitle --published --on-media-host`（否则直接在 B 站创作中心修改）。
+- **默认范围说明：** 歌切专线（`src/autoslice/manual_lane/song_day.py`）默认处于暂停状态，日常自动轮次默认只制作谈话与互动切片；已发布稿件若需命令行改标题，需配置 `lane_publish` 登录态后运行 `manual_lane.py retitle --published --on-media-host`（否则直接在 B 站创作中心修改）。单机运行时将 `manual_lane.json` 中的 `remote_host` 设为 `localhost` 或在子命令加上 `--on-media-host` 即可，离线多轨与说话人标注页见 [操作说明](docs/pipeline/manual-lane-supervision.md#3-离线可视化审片与标注页面)。
 - **频道与运行限制：** 代码不写死主播身份，换主播只需要让 Agent 按 [profiles/README.md](profiles/README.md) 与 [频道资产同步说明](docs/channel-assets.md) 重建配置；识别、网关或 B 站接口报错时单条任务会原地停下，恢复后续跑即可。
 
 ## 进一步阅读、致谢与许可

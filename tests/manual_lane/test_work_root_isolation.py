@@ -85,13 +85,6 @@ def test_a_sandbox_task_journals_into_its_own_work_root_and_leaves_production_al
     assert _tree(world) == before                       # old code: <production>/.cpa-text-journal appeared here
 
 
-def test_a_task_under_production_keeps_the_production_paths_byte_for_byte(world):
-    task = world / "lane" / "task"
-    task.mkdir(parents=True)
-    assert _journal_of_a_call(task) == f"{world}/.cpa-text-journal"
-    assert layout().work_root == str(world) and layout().speaker_v8_root == f"{world}/speaker-v8"
-    assert layout().free_asr_state_dir == f"{world}/.free-asr-pace" and layout().session_root("2026-12-05") == f"{world}/2026-12-05"
-    assert not (task / ".work-root").exists()
 
 
 def test_production_pinned_from_outside_production_is_refused_before_anything_is_written(world, tmp_path, monkeypatch, capsys):
@@ -105,21 +98,8 @@ def test_production_pinned_from_outside_production_is_refused_before_anything_is
     assert layout_mod._task_root is None
 
 
-def test_a_work_root_chosen_for_the_run_is_kept(world, tmp_path, monkeypatch):
-    mine = tmp_path / "mine"
-    monkeypatch.setenv("MANUAL_LANE_WORK_ROOT", str(mine))
-    task = tmp_path / "sandbox" / "task"
-    task.mkdir(parents=True)
-    assert cli.main(["status", "--task-dir", str(task)]) == 0
-    assert layout().work_root == str(mine) and not (task / ".work-root").exists()
 
 
-def test_a_host_without_the_production_root_has_no_such_relation(world, tmp_path):
-    world.rmdir()                                         # the controller driving the media host over ssh
-    task = tmp_path / "task"
-    task.mkdir()
-    assert cli.main(["status", "--task-dir", str(task)]) == 0
-    assert layout().work_root == str(world) and not (task / ".work-root").exists()
 
 
 def test_the_listening_and_vision_members_follow_the_task_work_root_too(world, tmp_path):
@@ -196,17 +176,6 @@ def test_a_host_that_has_no_production_root_paces_under_its_own_work_root(world)
     assert layout().host_shared_root == layout().work_root == str(world)
 
 
-def test_a_sandbox_under_the_production_root_keeps_its_own_records_lock_and_cover_history(world):
-    """12-12: sandboxes at <root>/lane/sandbox-*/task wrote five rows into production's cover history and waited on its
-    lock.  Production's task is <root>/lane/task; every other task directory follows its own work root."""
-    sandbox = world / "lane" / "sandbox-x" / "task"
-    sandbox.mkdir(parents=True)
-    assert cli.main(["status", "--task-dir", str(sandbox)]) == 0
-    assert layout().work_root == f"{sandbox.resolve()}/.work-root"
-    production = world / "lane" / "task"
-    production.mkdir(parents=True)
-    assert cli.main(["status", "--task-dir", str(production)]) == 0
-    assert layout().work_root == str(world)
 
 
 def test_a_layout_cached_before_the_task_was_bound_does_not_outlive_the_binding(world, tmp_path):

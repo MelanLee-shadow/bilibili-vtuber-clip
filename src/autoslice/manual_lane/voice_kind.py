@@ -180,13 +180,72 @@ def precheck_solo_played_media(ctx: Ctx) -> bool:
     return bool(lyric_cues) and sum(1 for i in guest_indices if (i + 1) in backed) * 2 >= len(guest_indices)
 
 
+def classify_piece_media(
+    ctx: Ctx,
+    mode: str,
+    final_cues: Sequence[SrtCue],
+    decided: Sequence[Mapping[str, Any]],
+    pieces_s: Sequence[tuple[float, float]],
+) -> tuple[set[int], set[int]]:
+    """Classify per-piece played-media cues without cross-piece pollution: returns (media_piece_indices, media_cues)."""
+    from . import arrival, bgm_lyrics, presence
+    from .step_io import linked_session
+
+    if linked_session(ctx.session) or mode.startswith("linked_v8"):
+        return set(), set()
+    if any(d.get("label_from") == arrival.ENGINE for d in decided):
+        return set(), set()
+    n = min(len(final_cues), len(decided))
+    if n == 0 or not pieces_s:
+        return set(), set()
+    media_all = step3_sung_or_video_cues(ctx.clip_dir, final_cues)
+    bcast_lines = {
+        int(ev["line"])
+        for ev in presence.broadcast_evidence(
+            ctx.clip_dir,
+            [{"index": i + 1, "start_s": float(final_cues[i]["start_s"]), "end_s": float(final_cues[i]["end_s"]),
+              "text": str(final_cues[i]["text"]), "speaker": str(decided[i].get("speaker") or "")}
+             for i in range(n)],
+        )
+        if "line" in ev
+    }
+    media_pieces: set[int] = set()
+    media_cues_out: set[int] = set()
+    for p_idx in range(len(pieces_s)):
+        guest_r = [
+            i for i in range(n)
+            if decided[i].get("speaker") == speaker_v8.GUEST_LABEL
+            and presence._owner_piece_idx(float(final_cues[i]["start_s"]), float(final_cues[i]["end_s"]), pieces_s) == p_idx
+        ]
+        if not guest_r:
+            continue
+        if mode == "other_voices_video":
+            media_pieces.add(p_idx)
+            media_cues_out.update(i + 1 for i in guest_r)
+            continue
+        m_r = {i + 1 for i in guest_r if (i + 1) in media_all}
+        b_r = {i + 1 for i in guest_r if (i + 1) in bcast_lines}
+        if all((i + 1) in (m_r | b_r) for i in guest_r):
+            if m_r:
+                media_pieces.add(p_idx)
+                media_cues_out.update(i + 1 for i in guest_r if (i + 1) not in b_r)
+            continue
+        lyric_r = bgm_lyrics.settle_offscreen_bgm_cues(ctx, final_cues, decided, guest_r, bcast_lines=b_r)
+        pos_r = m_r | lyric_r
+        backed_r = pos_r | b_r
+        if pos_r and (all((i + 1) in backed_r for i in guest_r) or sum(1 for i in guest_r if (i + 1) in backed_r) * 2 >= len(guest_r)):
+            media_pieces.add(p_idx)
+            media_cues_out.update(i + 1 for i in guest_r if (i + 1) not in b_r)
+    return media_pieces, media_cues_out
+
+
 def decide_step4_kind(
     ctx: Ctx,
     mode: str,
     final_cues: Sequence[SrtCue],
     decided: Sequence[Mapping[str, Any]],
 ) -> str | None:
-    """Return `'played_media'` ONLY when solo non-host cues are played media/song/broadcast; `None` otherwise (zero CPA calls)."""
+    """Return `'played_media'` ONLY when every piece with non-host cues is played media/broadcast; `None` otherwise."""
     from . import arrival, presence
     from .step_io import linked_session
 
@@ -199,31 +258,19 @@ def decide_step4_kind(
         return PLAYED_MEDIA
     if any(d.get("label_from") == arrival.ENGINE for d in decided):
         return None
-    media_cues = step3_sung_or_video_cues(ctx.clip_dir, final_cues)
-    bcast_lines = {
-        int(ev["line"])
-        for ev in presence.broadcast_evidence(
-            ctx.clip_dir,
-            [{"index": i + 1, "start_s": float(final_cues[i]["start_s"]), "end_s": float(final_cues[i]["end_s"]),
+    lines = [{"index": i + 1, "start_s": float(final_cues[i]["start_s"]), "end_s": float(final_cues[i]["end_s"]),
               "text": str(final_cues[i]["text"]), "speaker": str(decided[i].get("speaker") or "")}
-             for i in range(min(len(final_cues), len(decided)))],
-        )
-        if "line" in ev
-    }
-    if all((i + 1) in (media_cues | bcast_lines) for i in guest_indices):
-        return PLAYED_MEDIA
-    from . import bgm_lyrics
-
-    lyric_cues = bgm_lyrics.settle_offscreen_bgm_cues(
-        ctx, final_cues, decided, guest_indices, bcast_lines=bcast_lines,
-    )
-    backed = media_cues | bcast_lines | lyric_cues
-    positive_media = media_cues | lyric_cues
-    if all((i + 1) in backed for i in guest_indices):
-        return PLAYED_MEDIA
-    if positive_media and sum(1 for i in guest_indices if (i + 1) in backed) * 2 >= len(guest_indices):
-        return PLAYED_MEDIA
-    return None
+             for i in range(min(len(final_cues), len(decided)))]
+    pieces_s = presence.clip_pieces_s(ctx.clip_dir, lines)
+    media_pieces, _ = classify_piece_media(ctx, mode, final_cues, decided, pieces_s)
+    bcast_lines = {int(ev["line"]) for ev in presence.broadcast_evidence(ctx.clip_dir, lines) if "line" in ev}
+    for p_idx in range(len(pieces_s)):
+        g_r = [i for i in guest_indices if presence._owner_piece_idx(float(final_cues[i]["start_s"]), float(final_cues[i]["end_s"]), pieces_s) == p_idx]
+        if not g_r:
+            continue
+        if p_idx not in media_pieces and not all((i + 1) in bcast_lines for i in g_r):
+            return None
+    return PLAYED_MEDIA
 
 
 def _read_decision(clip_dir: Path) -> dict[str, Any]:

@@ -332,7 +332,8 @@ def test_group_cutout_and_sticker_use_one_clean_equal_layer_per_person(tmp_path,
                 assert rendered.getpixel(centre)[:3] == colour, (case, row["id"], i, centre)
         for layer in row["spec"]["stickers"]:
             with Image.open(layer["src"]) as im:
-                pixels = set(im.convert("RGBA").crop(tuple(layer["crop"])).getdata()) & set(colours)
+                cropped = im.convert("RGBA").crop(tuple(layer["crop"]))
+                pixels = set(getattr(cropped, "get_flattened_data", cropped.getdata)()) & set(colours)
                 assert len(pixels) <= 1, (case, layer, pixels)
             if layer["src"] != str(out / "gen-sticker.png"):
                 assert layer["cutout"] != "none"

@@ -272,10 +272,12 @@ def verified_segment(state: dict[str, Any], archive: dict[str, Any], relative: s
         if archive.get("schema_version") != ARCHIVE_SCHEMA or row.get("phase") != "verified":
             return False
         files = row["files"]
-        if set(files) != set(artifact_paths(relative)):
+        expected_names = artifact_paths(relative)
+        if set(files) != set(expected_names):
             return False
+        prefix = "/" + (ARCHIVE_ROOT / str(ROOM)).relative_to(CLOUD_MOUNT).as_posix() + "/"
         for name, item in files.items():
-            expected_path = cloud_path(name)
+            expected_path = prefix + name
             if (item.get("cloud_path") != expected_path
                     or not isinstance(item.get("archive_fingerprint"), dict)
                     or item["archive_fingerprint"].get("size") != item["size"]
@@ -327,6 +329,35 @@ def predecessor_awaiting_disposition(state: dict[str, Any], relative: str) -> st
     return before
 
 
+def unsettled_predecessors(state: dict[str, Any]) -> dict[str, str]:
+    """Map each piece to its immediately preceding same-session CLOSED unsettled piece.
+
+    Equivalent to calling ``predecessor_awaiting_disposition(state, relative)`` for every piece,
+    computed once per pass in O(N) when no piece is unsettled (O(N log N) otherwise) instead of O(N^2).
+    """
+    events = state.get("webhook_files") or {}
+    if not events:
+        return {}
+    finalized = state.get("finalized") or {}
+    dispositions = state.get("source_dispositions") or {}
+    if not any(isinstance(ev, dict) and ev.get("status") == "CLOSED"
+               and name not in finalized and name not in dispositions
+               for name, ev in events.items()):
+        return {}
+    ordered = sorted(events)
+    result: dict[str, str] = {}
+    for prev, curr in zip(ordered, ordered[1:]):
+        prev_ev, curr_ev = events[prev], events[curr]
+        if (isinstance(prev_ev, dict) and isinstance(curr_ev, dict)
+                and curr_ev.get("session_id")
+                and prev_ev.get("session_id") == curr_ev.get("session_id")
+                and prev_ev.get("status") == "CLOSED"
+                and prev not in finalized
+                and prev not in dispositions):
+            result[curr] = prev
+    return result
+
+
 def disposition_references(state: dict[str, Any]) -> set[str]:
     """Physical evidence for dispositions must keep its original placement.
 
@@ -346,6 +377,8 @@ def disposition_references(state: dict[str, Any]) -> set[str]:
                 for child in value:
                     visit(child)
             elif isinstance(value, str):
+                if not any(suffix in value for suffix in SUFFIXES):
+                    return
                 parts = PurePosixPath(value).parts
                 if len(parts) >= 2:
                     candidate = "/".join(parts[-2:])

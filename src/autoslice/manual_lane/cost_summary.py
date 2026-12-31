@@ -1,18 +1,50 @@
 """Read the manual lane's retained call evidence and price it. Nothing here notifies or blocks."""
 from __future__ import annotations
 
+import functools
+import importlib
+import inspect
 import json
 import logging
 import os
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal, TypeVar, cast
+
+_F = TypeVar("_F", bound=Callable[..., object])
+require: Callable[..., Callable[[_F], _F]]
+ensure: Callable[..., Callable[[_F], _F]]
+try:
+    _icontract = importlib.import_module("icontract")
+    ensure, require = cast("Callable[..., Callable[[_F], _F]]", _icontract.ensure), cast("Callable[..., Callable[[_F], _F]]", _icontract.require)
+except ImportError:
+    def _mk_contract(pred: Callable[..., bool], check_result: bool) -> Callable[[_F], _F]:
+        def _dec(fn: _F) -> _F:
+            sig, pnames = inspect.signature(fn), set(inspect.signature(pred).parameters)
+            @functools.wraps(fn)
+            def _wrap(*a: object, **k: object) -> object:
+                bound = sig.bind(*a, **k)
+                bound.apply_defaults()
+                if not check_result and not pred(**{x: bound.arguments[x] for x in pnames if x in bound.arguments}):
+                    raise AssertionError(f"precondition failed in {fn.__name__}")
+                res = fn(*a, **k)
+                if check_result and not pred(**{x: {**bound.arguments, "result": res}[x] for x in pnames if x in bound.arguments or x == "result"}):
+                    raise AssertionError(f"postcondition failed in {fn.__name__}")
+                return res
+            return cast(_F, _wrap)
+        return _dec
+
+    def require(pred: Callable[..., bool], *_a: object, **_k: object) -> Callable[[_F], _F]:
+        return _mk_contract(pred, False)
+
+    def ensure(pred: Callable[..., bool], *_a: object, **_k: object) -> Callable[[_F], _F]:
+        return _mk_contract(pred, True)
 
 from src.autoslice.base.cpa_gemini_client import JsonMap, JsonObject, JsonValue
 from . import cost_receipts
@@ -163,6 +195,7 @@ class PriceTable:
     routes: dict[str, dict[str, Rate]]
     channels: dict[str, str]
     list_route: str
+    mai_usd_per_hour: Decimal = Decimal("0.10")
 
 
 @lru_cache(maxsize=1)
@@ -184,7 +217,38 @@ def price_table() -> PriceTable:
     list_route = str(doc.get("list_route"))
     if not set(channels.values()) | {list_route} <= set(routes) or {r.currency for r in routes[list_route].values()} != {"USD"}:
         raise ValueError(f"{TABLE_FILE}: every channel needs a known route and list_route must be priced in USD")
-    return PriceTable(Decimal(str(_obj(doc.get("fx")).get("usd_cny"))), routes, channels, list_route)
+    mai_raw = _obj(_obj(doc.get("audio_asr")).get("mai")).get("usd_per_hour", "0.10")
+    mai_rate = Decimal(str(mai_raw))
+    if not mai_rate.is_finite() or mai_rate < ZERO:
+        raise ValueError(f"{TABLE_FILE}: audio_asr.mai.usd_per_hour must be finite and >= 0")
+    return PriceTable(Decimal(str(_obj(doc.get("fx")).get("usd_cny"))), routes, channels, list_route, mai_rate)
+
+
+def mai_usd_per_hour() -> Decimal:
+    """Active MAI USD/hour rate (MANUAL_LANE_MAI_USD_PER_HOUR overrides price_table.v1.json)."""
+    raw = os.environ.get("MANUAL_LANE_MAI_USD_PER_HOUR")
+    if raw is not None and raw.strip():
+        try:
+            val = Decimal(raw.strip())
+        except InvalidOperation as exc:
+            raise ValueError(f"MANUAL_LANE_MAI_USD_PER_HOUR must be a decimal number, got {raw!r}") from exc
+        if not val.is_finite() or val < ZERO:
+            raise ValueError(f"MANUAL_LANE_MAI_USD_PER_HOUR must be finite and >= 0, got {raw!r}")
+        return val
+    return price_table().mai_usd_per_hour
+
+
+@require(lambda duration_ms, usd_per_hour, usd_cny: (
+    type(duration_ms) is int and duration_ms >= 0
+    and isinstance(usd_per_hour, Decimal) and usd_per_hour.is_finite() and usd_per_hour >= ZERO
+    and isinstance(usd_cny, Decimal) and usd_cny.is_finite() and usd_cny > ZERO
+))
+@ensure(lambda duration_ms, usd_per_hour, result: (
+    result >= ZERO and ((duration_ms == 0 or usd_per_hour == ZERO) == (result == ZERO))
+))
+def mai_audio_charge_cny(duration_ms: int, usd_per_hour: Decimal, usd_cny: Decimal) -> Decimal:
+    """1-homogeneous cash charge in CNY for a billed MAI audio duration in milliseconds."""
+    return (Decimal(duration_ms) * usd_per_hour * usd_cny) / Decimal(3_600_000)
 
 
 def _family(model: str) -> str:
@@ -269,6 +333,7 @@ class Call:
     cash_cny: Decimal | None    # cash in CNY by the price table; for payment "unknown" the cap if its channel is priced
     request_id: str             # only provider-issued identities are shared across clips
     step: str = ""              # the pipeline step (a state `steps` key) that made the call; call_budget counts per step
+    audio_ms: int = 0           # billed audio milliseconds for timed ASR calls (azure_mai)
 
 
 @dataclass(frozen=True)
@@ -366,6 +431,58 @@ def _ocr_events(clip_dir: Path, steps: JsonMap) -> Iterator[Evidence]:
             yield Evidence(doc, "work-banner", _day(_obj(steps.get("subtitles"))), "work/banner.json", step="subtitles")
 
 
+_HEX64, _HEX_SHORT = re.compile(r"^[0-9a-f]{64}$"), re.compile(r"^[0-9a-f]{12,64}$")
+
+
+def _parse_mai_cache_name(stem: str) -> tuple[str, str, str]:
+    head, sep, tail = (stem[4:] if stem.startswith("mai-") else stem).rpartition("-")
+    if not sep or not _HEX64.fullmatch(tail):
+        return (stem[4:] if stem.startswith("mai-") else stem), "", ""
+    head2, sep2, mid = head.rpartition("-")
+    return (head2, mid, tail) if (sep2 and _HEX_SHORT.fullmatch(mid)) else (head, "", tail)
+
+
+def _mai_ev(model: str, hw: str, sha: str, dur: int, purpose: str, day: str, origin: str, step: str) -> Evidence:
+    key: list[JsonValue] = ["mai_audio", model or "mai-transcribe-2.5", hw, sha or origin]
+    return Evidence({"channel": "azure_mai", "model": str(key[1]), "audio_ms": dur, "_mai_key": key}, purpose, day, origin, step=step)
+
+
+def _mai_asr_events(clip_dir: Path, steps: JsonMap) -> Iterator[Evidence]:
+    """Deduplicated physical MAI-Transcribe audio calls across whole-clip, window result, and win/cache receipts."""
+    witness_dir = clip_dir / "witness"
+    if not witness_dir.is_dir():
+        return
+    sub_day = _day(_obj(steps.get("subtitles")))
+    if (whole := witness_dir / "mai.json").is_file():
+        doc = _read(whole)
+        if dur := _n(_obj(doc.get("billed")), "duration_ms"):
+            yield _mai_ev(_name(doc, "model"), _name(doc, "hotwords_sha256"), _name(doc, "input_sha256", "audio_sha256"),
+                          dur, "subtitle-witness-mai", _day(doc) or sub_day, "witness/mai.json", "subtitles")
+    for path in sorted(witness_dir.glob("result-windows-*.json")):
+        try:
+            raw = json.loads(path.read_bytes())
+        except (OSError, ValueError):
+            continue
+        purpose, step = ("wide-held-mai", "review") if "wide-held" in path.name else ("window-mai", "subtitles")
+        step_day = _day(_obj(steps.get(step))) or sub_day
+        for idx, row in enumerate(_rows(raw)):
+            if row.get("provider") != "mai" or row.get("status") == "MISSING" or not (sha := _name(row, "audio_sha256")):
+                continue
+            dur = _n(_obj(row.get("billed")), "duration_ms")
+            if dur is None and row.get("status") == "OK":
+                dur = _n(row, "excerpt_ms")
+            if dur and dur > 0:
+                yield _mai_ev(_name(row, "model"), _name(row, "hotwords_sha256"), sha,
+                              dur, purpose, _day(row) or step_day, f"{path.name}/{idx}", step)
+    if (cache_dir := witness_dir / "win" / "cache").is_dir():
+        for path in sorted(cache_dir.glob("mai-*.json")):
+            doc = _read(path)
+            if dur := _n(_obj(doc.get("billed")), "duration_ms"):
+                fm, fh, fs = _parse_mai_cache_name(path.stem)
+                yield _mai_ev(_name(doc, "model") or fm, _name(doc, "hotwords_sha256") or fh, _name(doc, "audio_sha256") or fs,
+                              dur, "window-mai", _day(doc) or sub_day, f"witness/win/cache/{path.name}", "subtitles")
+
+
 def _receipt_name(row: JsonMap) -> str:
     path = _name(row, "receipt", "receipt_path")
     if not path and "/listen/receipts/" in "/" + _name(row, "file"):
@@ -379,6 +496,8 @@ def _ident(row: JsonMap) -> str:
 
 def _identity(e: Evidence) -> tuple[str, ...]:
     row = e.row
+    if isinstance(mai_key := row.get("_mai_key"), list):
+        return tuple(str(x) for x in mai_key)
     if physical := _ident(row):
         return ("request", physical)
     if receipt := _receipt_name(row):
@@ -425,6 +544,13 @@ def _call(e: Evidence, cutoff: str) -> Call:
     row = e.row
     day = _day(row) or e.day
     model = _model(row)
+    if row.get("channel") == "azure_mai":
+        audio_ms = _n(row, "audio_ms") or 0
+        rate_h, fx = mai_usd_per_hour(), price_table().usd_cny
+        mai_usd = (Decimal(audio_ms) * rate_h) / Decimal(3_600_000)
+        cny = mai_audio_charge_cny(audio_ms, rate_h, fx)
+        return Call(_name(row, "purpose") or e.purpose, "azure_mai", model, day, Tokens(0, 0, 0, 0, 0),
+                    mai_usd, mai_usd, "estimated", cny, _ident(row), e.step or e.purpose, audio_ms=audio_ms)
     slug = model.lower().replace(" ", "-")
     channel, paid = _billing(row, slug, day, cutoff)
     tokens = Tokens(0, 0, 0, 0, 0) if channel == "local_ocr" else _tokens(row)
@@ -530,6 +656,8 @@ def summarize_clip(state_data: ClipData | JsonMap, clip_dir: Path, *, remote: Re
     for name, row in receipts.items():
         add(Evidence({**row, "receipt": name}, "subtitle-listen", sub_day if name.startswith("AG") else "", name, step="subtitles"))
     for event in _ocr_events(clip_dir, _obj(state.get("steps"))):
+        add(event)
+    for event in _mai_asr_events(clip_dir, _obj(state.get("steps"))):
         add(event)
     return tuple(_call(e, cutoff) for e in retained.values())
 

@@ -103,9 +103,17 @@ def recorder_events(remote: Remote) -> list[str]:
         journal = shlex.quote(str(PurePosixPath(topology["state_dir"]) / "webhook-events.jsonl"))
     except (OSError, TypeError, KeyError, ValueError) as exc:
         raise DiscoverError("RECORDING_EVENTS_UNREADABLE", str(exc)) from exc
-    command = (f"if [ -e {journal} ]; then ( "
-               """flock -sn 9 && sed -nE '/"EventType"[[:space:]]*:[[:space:]]*"(Stream(Started|Ended)|FileClosed)"/p' <&9; """
-               f") 9<{journal}; fi")
+    py = shlex.quote(layout().remote_py)
+    py_code = (
+        "import fcntl, re, sys\n"
+        "pat = re.compile(r'\"EventType\"\\s*:\\s*\"(Stream(Started|Ended)|FileClosed)\"')\n"
+        "with open(sys.argv[1], encoding='utf-8', errors='replace') as fh:\n"
+        "    fcntl.flock(fh.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)\n"
+        "    for line in fh:\n"
+        "        if pat.search(line):\n"
+        "            sys.stdout.write(line)\n"
+    )
+    command = f"if [ -e {journal} ]; then {py} -c {shlex.quote(py_code)} {journal}; fi"
     return _need_ok(_as_root(remote, "disc-recorder-events", command, timeout=60),
                     "RECORDING_EVENTS_UNREADABLE").stdout.splitlines()
 
@@ -253,12 +261,20 @@ def measure_audio(remote: Remote, date: str, rows: Sequence[Recording]) -> str |
     if not sources:
         return None
     root = f"{layout().session_root(date)}/discover"
+    py = shlex.quote(layout().remote_py)
+    probe_py = (
+        "import subprocess, sys\n"
+        "p = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', "
+        "'-of', 'csv=p=0', sys.argv[1]], capture_output=True, text=True, timeout=10, check=True)\n"
+        "sys.stdout.write(p.stdout.strip())\n"
+    )
+    probe_cmd = f"{py} -c {shlex.quote(probe_py)}"
     commands = []
     for name, fp in sources.items():
         audio, marker = (shlex.quote(f"{root}/{name}/{file}") for file in ("audio.mp3", "audio.fp"))
         commands.append(
             f'if [ -s {audio} ] && [ "$(cat {marker} 2>/dev/null)" = {shlex.quote(fp)} ] '
-            f'&& duration=$(timeout 10 ffprobe -v error -show_entries format=duration -of csv=p=0 {audio}); then '
+            f'&& duration=$({probe_cmd} {audio}); then '
             f'printf "%s\t%s\n" {shlex.quote(name)} "$duration"; fi'
         )
     try:

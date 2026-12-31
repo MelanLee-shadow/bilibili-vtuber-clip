@@ -173,16 +173,32 @@ def test_unlinked_solo_clip_reverts_false_guest_cluster_line_to_host_and_exposes
     assert not any("单人场次或缺少完整说话人轨道" in s for s in applied["skipped"])
 
 
-def test_unlinked_solo_clip_reverts_sung_guest_line_without_first_person_pronoun_but_refuses_new_guest_line(tmp_path, monkeypatch):
-    lines = [(0, 6, G, "晚风吹动着竹林"), (7, 11, H, "我是李豆沙，刚刚唱跑调了")]
-    verdict = _verdict(presence.OTHERS_PRESENT, [_ev(presence.VOICE_CLUSTER, 0.0, 30.0)])
-    ctx = _solo_clip(tmp_path, monkeypatch, verdict, lines=lines)
-    applied = sp.apply_fixes(ctx, {"fixes": {"speakers": [
+def test_unlinked_solo_played_media_refuses_new_guest_line_and_live_callin_allows_bidirectional_content_edits(tmp_path, monkeypatch):
+    # PLAYED_MEDIA (non-live solo audio/video): refuses HOST -> GUEST; requires content evidence for GUEST -> HOST.
+    media_lines = [(0, 6, G, "晚风吹动着竹林"), (7, 11, H, "我是李豆沙，刚刚放了首歌")]
+    media_verdict = {**ALONE, "verdict": presence.OTHERS_PRESENT, "regime": "PLAYED_MEDIA",
+                     "evidence": [_ev(presence.VIDEO_PLAYING, 0.0, 30.0)],
+                     "segments": [{"index": 0, "start_s": 0.0, "end_s": 30.0, "regime": "PLAYED_MEDIA",
+                                   "verdict": presence.OTHERS_PRESENT, "nonhost_total_s": 6.0,
+                                   "nonhost_longest_run_s": 6.0, "suspicious": False, "reverted": []}]}
+    ctx_media = _solo_clip(tmp_path / "media", monkeypatch, media_verdict, lines=media_lines)
+    applied_media = sp.apply_fixes(ctx_media, {"fixes": {"speakers": [
         {"cue_id": 1, "speaker": H, "evidence": "只能出自一方", "quote": "晚风吹动着竹林"},
         {"cue_id": 2, "speaker": G, "evidence": "自称", "quote": "我是李豆沙"},
     ]}})
-    assert applied["speakers"] == 1 and _labels(ctx) == [H, H]
-    assert any("单人场无在播视频或嘉宾证据" in s for s in applied["skipped"])
+    assert applied_media["speakers"] == 0 and _labels(ctx_media) == [G, H]
+    assert any("非连线声源" in s for s in applied_media["skipped"])
+
+    # LIVE_CALLIN (verified viewer call-in cluster): symmetrically requires content evidence both ways and admits valid H -> G.
+    callin_lines = [(0, 6, G, "晚风吹动着竹林"), (7, 11, H, "我是连麦水友，我来猜词")]
+    callin_verdict = _verdict(presence.OTHERS_PRESENT, [_ev(presence.VOICE_CLUSTER, 0.0, 30.0)])
+    ctx_callin = _solo_clip(tmp_path / "callin", monkeypatch, callin_verdict, lines=callin_lines)
+    applied_callin = sp.apply_fixes(ctx_callin, {"fixes": {"speakers": [
+        {"cue_id": 1, "speaker": H, "evidence": "只能出自一方", "quote": "晚风吹动着竹林"},
+        {"cue_id": 2, "speaker": G, "evidence": "自称", "quote": "我是连麦水友"},
+    ]}})
+    assert applied_callin["speakers"] == 1 and _labels(ctx_callin) == [G, G]
+    assert any("没有说话人说自己" in s for s in applied_callin["skipped"])
 
 
 def test_unlinked_video_playing_clip_still_requires_content_evidence_to_change_guest_to_host(tmp_path, monkeypatch):

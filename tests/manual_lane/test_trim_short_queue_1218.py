@@ -133,105 +133,282 @@ def _wire_cli(monkeypatch: pytest.MonkeyPatch, ctx) -> list[tuple[str, int | Non
     return calls
 
 
+
+
+
+
+def _write_discover_ledger(task: Path, date: str, day: dict) -> dict[str, dict]:
+    from src.autoslice.manual_lane import discover
+
+    days = {date: day}
+    path = discover.ledger_path(task)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"schema": discover.LEDGER_SCHEMA, "days": days}, ensure_ascii=False), encoding="utf-8")
+    return days
+
+
 @pytest.mark.parametrize(
-    "include_seat_reason,seat_reason_value",
-    [(False, None), (True, None)],
-    ids=["seat_reason_absent", "seat_reason_none"],
+    ("day_status", "settled", "queue_status", "waiting_why", "expect_terminal"),
+    [
+        ("COMPLETE", True, "WAITING", "NO_THEME：没有必切看点（片中剪除后转入），不自动成组", True),
+        ("COMPLETE", True, "WAITING", "NOT_A_THEME：必切看点「联动同场」不是题材，同晚几段未必是同一件事，不自动成组", False),
+        ("COMPLETE", False, "WAITING", "NO_THEME：没有必切看点（片中剪除后转入），不自动成组", False),
+        ("PARTIAL", True, "WAITING", "NO_THEME：没有必切看点（片中剪除后转入），不自动成组", False),
+        ("COMPLETE", True, "WAITING_FOR_BOUNDARY", "当天还有 1 条片没定边界", False),
+        ("COMPLETE", True, "WAITING", "ALONE：同题材 1 段合计 52.4s", False),
+        ("COMPLETE", True, "WAITING", "TOO_SHORT：同题材 2 段合计 55.0s", False),
+    ],
+    ids=[
+        "settled-no-theme-declined",
+        "settled-not-a-theme-waits",
+        "unsettled-day-waits",
+        "partial-day-waits",
+        "waiting-for-boundary-waits",
+        "themed-alone-waits",
+        "themed-too-short-waits",
+    ],
 )
-def test_agreed_topic_trim_leaving_under_min_seconds_queues_for_compilation_and_halts_standalone(
+def test_trim_short_queued_terminal_only_on_settled_ungroupable_day(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    include_seat_reason: bool,
-    seat_reason_value: str | None,
+    day_status: str,
+    settled: bool,
+    queue_status: str,
+    waiting_why: str,
+    expect_terminal: bool,
 ) -> None:
     ans = _topic_answer((4, 6), (10, 12))
-    cpa = FakeCpa([ans, ans])
-    ctx = _make_talk_clip(
-        tmp_path,
-        cpa,
-        include_seat_reason=include_seat_reason,
-        seat_reason_value=seat_reason_value,
-    )
-
+    ctx = _make_talk_clip(tmp_path, FakeCpa([ans, ans]))
     result = trim_run.trim_clip(task=tmp_path, cid=CID, adapters_for=lambda _rd: ctx.adapters)
     assert result["status"] == gates.TRIM_SHORT_QUEUED
-    assert result["kept_s"] == pytest.approx(52.4)
-    assert result["short_spans"] == [[4, 6], [10, 12]]
-    assert result["pieces_ms"] == [[100_000, 115_350], [153_880, 171_350], [204_020, 223_600]]
-    assert result["successor"] is None
-    assert not (tmp_path / "state" / f"{CID}_trim.json").exists()
 
     state = ClipState.load(tmp_path / "state" / f"{CID}.json")
-    assert state.data["clip"].get("status") is None
-    assert state.step("burn")["status"] == "STOPPED"
-    assert state.step("burn")["reason"] == gates.TRIM_SHORT_QUEUED
-    assert terminal.stopped_at(state) == ("burn", gates.TRIM_SHORT_QUEUED)
-    assert gates.TRIM_SHORT_QUEUED in terminal.STOPS
-    assert not terminal.is_terminal_stop(gates.TRIM_SHORT_QUEUED)
+    clip_dir = tmp_path / "clips" / CID
+    date = "2026-12-18"
+    day = {
+        "status": day_status,
+        "settled": settled,
+        "built": [{"cid": CID, "state": str(state.path)}],
+        short_queue.QUEUE_KEY: {
+            "status": queue_status,
+            "made": [],
+            "failures": [],
+            "pieces": [{"cid": CID}],
+            "waiting": [{"cid": CID, "why": waiting_why}],
+        },
+    }
+    days = _write_discover_ledger(tmp_path, date, day)
 
-    # Idempotent FINAL status: second call makes no extra CPA requests, and `cmd_trim` exits 0.
-    calls = _wire_cli(monkeypatch, ctx)
-    assert cli.main(["trim", "--task-dir", str(tmp_path), "--cid", CID]) == 0
-    trim_out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert trim_out["status"] == gates.TRIM_SHORT_QUEUED
-    assert cpa.calls == ["trim-1", "trim-2"]
-
-    # `run --trim` stops cleanly after Step 4 + trim without advancing to Step 5 standalone.
-    rc = cli.main(["run", "--task-dir", str(tmp_path), "--cid", CID, "--trim"])
-    run_out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert rc == 1
-    assert calls == [(CID, 4)]
-    assert run_out["cid"] == CID
-    assert run_out["stopped_at"] == 5
-    assert run_out["reason"] == gates.TRIM_SHORT_QUEUED
-    assert run_out["trim"]["status"] == gates.TRIM_SHORT_QUEUED
-
-    # Unattended `auto_run.pending` skips `TRIM_SHORT_QUEUED` clips (neither re-run nor marked stuck).
-    for upload in (False, True):
-        to_run, stuck = auto_run.pending(tmp_path, {"clips": {}}, upload=upload, version="v1")
-        assert to_run == [] and stuck == []
-
-    # `short_queue.day_queue` lists the clip cleanly without KeyError when `seat_reason` is absent or None.
-    day = {"built": [{"cid": CID, "state": str(tmp_path / "state" / f"{CID}.json")}]}
-    built_leads: list[object] = []
-    record = short_queue.day_queue(
-        tmp_path,
-        "2026-12-18",
-        day,
-        final=True,
-        build=lambda _t, _d, _a, lead: built_leads.append(lead) or {},
-        adapters=ctx.adapters,
-    )
-    assert record is not None
-    assert not built_leads
-    assert record["status"] == "WAITING"
-    assert len(record["pieces"]) == 1
-    assert record["pieces"][0]["cid"] == CID
-    assert record["pieces"][0]["pieces_ms"] == [[100_000, 115_350], [153_880, 171_350], [204_020, 223_600]]
-    assert record["waiting"][0]["cid"] == CID
-    assert record["waiting"][0]["why"].startswith("NO_THEME：")
+    end = terminal.ends(state, clip_dir)
+    if expect_terminal:
+        assert end == terminal.End("DECLINED", gates.TRIM_SHORT_QUEUED, waiting_why)
+        assert terminal.day_done(state, clip_dir, {}) == "DECLINED"
+        assert terminal.seat_end(state, clip_dir, state_of=lambda _c: None) == "DECLINED"
+        assert terminal.waiting_clips(tmp_path, {CID: state}, {}, now=0.0) == {}
+        assert auto_run.recordings_released(tmp_path, days, {CID: state}, {}, now=0.0) == [date]
+        note_lines = terminal.notes(state, clip_dir)
+        assert len(note_lines) == 1
+        assert "排进同场短片合集队列" not in note_lines[0]
+        assert "终态，不再续跑，不挡当天回收" in note_lines[0]
+    else:
+        assert end is None
+        assert terminal.day_done(state, clip_dir, {}) is None
+        assert terminal.seat_end(state, clip_dir, state_of=lambda _c: None) is None
+        assert terminal.waiting_clips(tmp_path, {CID: state}, {}, now=0.0) == {date: [CID]}
+        assert auto_run.recordings_released(tmp_path, days, {CID: state}, {}, now=0.0) == []
 
 
-def test_pure_thanks_spans_leaving_under_min_seconds_still_return_none(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    ans = _thanks_answer((4, 6), (10, 12))
-    ctx = _make_talk_clip(tmp_path, FakeCpa([ans, ans]), thanks_text=True)
+def test_boundary_short_queued_must_cut_no_theme_stays_non_terminal(tmp_path: Path) -> None:
+    """Owner-marked / must-cut `BOUNDARY_SHORT_QUEUED` clips still wait for a person even on a settled `NO_THEME` day."""
+    ctx = _make_talk_clip(tmp_path, FakeCpa([]))
+    ctx.state.record("boundary", ok=False, reason=gates.BOUNDARY_SHORT_QUEUED, products={}, cpa=[], note="必切短片")
+    state = ClipState.load(tmp_path / "state" / f"{CID}.json")
+    clip_dir = tmp_path / "clips" / CID
+    day = {
+        "status": "COMPLETE",
+        "settled": True,
+        "built": [{"cid": CID, "state": str(state.path)}],
+        short_queue.QUEUE_KEY: {
+            "status": "WAITING",
+            "made": [],
+            "failures": [],
+            "pieces": [{"cid": CID}],
+            "waiting": [{"cid": CID, "why": "NO_THEME：没有必切看点（只有频道主标记），不自动成组"}],
+        },
+    }
+    days = _write_discover_ledger(tmp_path, "2026-12-18", day)
+    assert terminal.ends(state, clip_dir) is None
+    assert terminal.day_done(state, clip_dir, {}) is None
+    assert auto_run.recordings_released(tmp_path, days, {CID: state}, {}, now=0.0) == []
 
+
+def _patch_entry(ctx, **updates) -> None:
+    sel_path = Path(ctx.state.data["clip"]["selection_file"])
+    doc = json.loads(sel_path.read_text(encoding="utf-8"))
+    doc["input_pool"][0].update(updates)
+    sel_path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+
+
+def test_trim_short_queued_owner_mark_stays_non_terminal_and_locks_recording(tmp_path: Path) -> None:
+    """Owner-marked must-cut clip trimmed under 60s stays non-terminal on a settled COMPLETE day and locks recordings."""
+    ans = _topic_answer((4, 6), (10, 12))
+    ctx = _make_talk_clip(tmp_path, FakeCpa([ans, ans]))
+    _patch_entry(ctx, owner_mark={"at_ms": 120_000, "text": "切一下"})
     result = trim_run.trim_clip(task=tmp_path, cid=CID, adapters_for=lambda _rd: ctx.adapters)
-    assert result["status"] == "NONE"
-    assert [v["veto"] for v in result["vetoed"]] == ["TOO_SHORT", "TOO_SHORT"]
+    assert result["status"] == gates.TRIM_SHORT_QUEUED
 
     state = ClipState.load(tmp_path / "state" / f"{CID}.json")
-    assert state.step("burn") == {}
+    clip_dir = tmp_path / "clips" / CID
+    date = "2026-12-18"
+    day = {"status": "COMPLETE", "settled": True, "built": [{"cid": CID, "state": str(state.path)}]}
+    record = short_queue.day_queue(tmp_path, date, day, final=True, build=lambda *_a: {}, adapters=ctx.adapters)
+    assert record is not None and record["waiting"][0]["why"].startswith("NO_THEME：没有必切看点（只有频道主标记）")
+    days = _write_discover_ledger(tmp_path, date, day)
 
-    # Because status is NONE (not TRIM_SHORT_QUEUED), `run --trim` proceeds with the original clip as before.
-    calls = _wire_cli(monkeypatch, ctx)
-    rc = cli.main(["run", "--task-dir", str(tmp_path), "--cid", CID, "--trim"])
-    run_out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
-    assert rc == 0
-    assert calls == [(CID, 4), (CID, None)]
-    assert run_out["trim"]["status"] == "NONE"
+    assert short_queue.is_must_cut_clip(state) is True
+    assert terminal.ends(state, clip_dir) is None
+    assert terminal.day_done(state, clip_dir, {}) is None
+    assert auto_run.recordings_released(tmp_path, days, {CID: state}, {}, now=0.0) == []
+
+
+def test_trim_short_queued_not_a_theme_must_cut_stays_non_terminal_and_locks_recording(tmp_path: Path) -> None:
+    """Must-cut clip with non-theme draw (`NOT_A_THEME`, e.g. collab) trimmed under 60s stays non-terminal."""
+    from src.autoslice.manual_lane.discover_select import MUST_CUT
+
+    ans = _topic_answer((4, 6), (10, 12))
+    ctx = _make_talk_clip(tmp_path, FakeCpa([ans, ans]), include_seat_reason=True, seat_reason_value=MUST_CUT)
+    _patch_entry(ctx, must_cut=["collab"])
+    result = trim_run.trim_clip(task=tmp_path, cid=CID, adapters_for=lambda _rd: ctx.adapters)
+    assert result["status"] == gates.TRIM_SHORT_QUEUED
+
+    state = ClipState.load(tmp_path / "state" / f"{CID}.json")
+    clip_dir = tmp_path / "clips" / CID
+    date = "2026-12-18"
+    day = {"status": "COMPLETE", "settled": True, "built": [{"cid": CID, "state": str(state.path)}]}
+    record = short_queue.day_queue(tmp_path, date, day, final=True, build=lambda *_a: {}, adapters=ctx.adapters)
+    assert record is not None and record["waiting"][0]["why"].startswith("NOT_A_THEME：")
+    days = _write_discover_ledger(tmp_path, date, day)
+
+    assert short_queue.is_must_cut_clip(state) is True
+    assert terminal.ends(state, clip_dir) is None
+    assert terminal.day_done(state, clip_dir, {}) is None
+    assert auto_run.recordings_released(tmp_path, days, {CID: state}, {}, now=0.0) == []
+
+
+@pytest.mark.parametrize(
+    "raw_ledger",
+    [
+        None,
+        "{}",
+        json.dumps({"schema": "wrong.schema.v0", "days": {}}),
+        "[]",
+        "null",
+        "{not-json",
+        json.dumps({"schema": "manual-lane.discover-ledger.v1", "days": [1, 2]}),
+        json.dumps({
+            "schema": "manual-lane.discover-ledger.v1",
+            "days": {
+                "2026-12-18": {
+                    "status": "COMPLETE",
+                    "settled": True,
+                    "short_queue": {"status": "WAITING", "waiting": ["corrupted"], "failures": []},
+                }
+            },
+        }),
+        json.dumps({
+            "schema": "manual-lane.discover-ledger.v1",
+            "days": {
+                "2026-12-18": {
+                    "status": "COMPLETE",
+                    "settled": True,
+                    "short_queue": {
+                        "status": "WAITING",
+                        "waiting": [{"cid": CID, "why": "NO_THEME：没有必切看点（片中剪除后转入），不自动成组"}],
+                        "failures": ["corrupted"],
+                    },
+                }
+            },
+        }),
+    ],
+    ids=[
+        "missing-ledger",
+        "empty-object-bad-schema",
+        "wrong-schema",
+        "top-level-list",
+        "top-level-null",
+        "invalid-json",
+        "non-dict-days",
+        "corrupted-waiting-item",
+        "corrupted-failures-item",
+    ],
+)
+def test_trim_short_queued_corrupted_or_missing_ledger_fails_closed(tmp_path: Path, raw_ledger: str | None) -> None:
+    """Missing or malformed `discover/ledger.json` must fail closed (None) without crashing or releasing recordings."""
+    from src.autoslice.manual_lane import discover
+
+    ans = _topic_answer((4, 6), (10, 12))
+    ctx = _make_talk_clip(tmp_path, FakeCpa([ans, ans]))
+    assert trim_run.trim_clip(task=tmp_path, cid=CID, adapters_for=lambda _rd: ctx.adapters)["status"] == gates.TRIM_SHORT_QUEUED
+
+    state = ClipState.load(tmp_path / "state" / f"{CID}.json")
+    clip_dir = tmp_path / "clips" / CID
+    ledger_file = discover.ledger_path(tmp_path)
+    if raw_ledger is not None:
+        ledger_file.parent.mkdir(parents=True, exist_ok=True)
+        ledger_file.write_text(raw_ledger, encoding="utf-8")
+
+    assert terminal.ends(state, clip_dir) is None
+    assert terminal.day_done(state, clip_dir, {}) is None
+
+
+def test_trim_short_queued_cross_midnight_segment_follows_recording_date(tmp_path: Path) -> None:
+    """A post-midnight segment belonging to `recording_date=''` checks `days['']`, not ''."""
+    ans = _topic_answer((4, 6), (10, 12))
+    ctx = _make_talk_clip(tmp_path, FakeCpa([ans, ans]))
+    ctx.state.data["clip"]["source_name"] = "2026-12-19_00-30-00_seg02.flv"
+    ctx.state.data["clip"]["recording_date"] = "2026-12-18"
+    ctx.state.save()
+    assert trim_run.trim_clip(task=tmp_path, cid=CID, adapters_for=lambda _rd: ctx.adapters)["status"] == gates.TRIM_SHORT_QUEUED
+
+    state = ClipState.load(tmp_path / "state" / f"{CID}.json")
+    clip_dir = tmp_path / "clips" / CID
+    # Only the next calendar day  is settled; the clip's own recording_date  is still unsettled.
+    from src.autoslice.manual_lane import discover
+
+    ledger_days = {
+        "2026-12-18": {
+            "status": "COMPLETE",
+            "settled": False,
+            "built": [{"cid": CID, "state": str(state.path)}],
+            short_queue.QUEUE_KEY: {
+                "status": "WAITING",
+                "made": [],
+                "failures": [],
+                "waiting": [{"cid": CID, "why": "NO_THEME：没有必切看点（片中剪除后转入），不自动成组"}],
+            },
+        },
+        "2026-12-19": {
+            "status": "COMPLETE",
+            "settled": True,
+            "built": [{"cid": CID, "state": str(state.path)}],
+            short_queue.QUEUE_KEY: {
+                "status": "WAITING",
+                "made": [],
+                "failures": [],
+                "waiting": [{"cid": CID, "why": "NO_THEME：没有必切看点（片中剪除后转入），不自动成组"}],
+            },
+        },
+    }
+    path = discover.ledger_path(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"schema": discover.LEDGER_SCHEMA, "days": ledger_days}, ensure_ascii=False), encoding="utf-8")
+
+    assert terminal.ends(state, clip_dir) is None
+    assert auto_run.recordings_released(tmp_path, ledger_days, {CID: state}, {}, now=0.0) == ["2026-12-19"]
+
+    # Once the clip's own recording_date  becomes settled, it ends as DECLINED and releases .
+    ledger_days["2026-12-18"]["settled"] = True
+    path.write_text(json.dumps({"schema": discover.LEDGER_SCHEMA, "days": ledger_days}, ensure_ascii=False), encoding="utf-8")
+    assert terminal.ends(state, clip_dir) == terminal.End(
+        "DECLINED", gates.TRIM_SHORT_QUEUED, "NO_THEME：没有必切看点（片中剪除后转入），不自动成组"
+    )
+    assert auto_run.recordings_released(tmp_path, ledger_days, {CID: state}, {}, now=0.0) == ["2026-12-18", "2026-12-19"]

@@ -49,7 +49,7 @@ class Budgets:
 
 def step_counts(calls: Iterable[Call]) -> dict[str, int]:
     """Physical provider calls per pipeline step; a call without a step is not counted."""
-    return dict(Counter(c.step for c in calls if c.step and c.channel != "local_ocr"))
+    return dict(Counter(c.step for c in calls if c.step and c.channel not in ("local_ocr", "azure_mai")))
 
 
 def nearest_rank(values: Sequence[int], quantile: float = QUANTILE) -> int:

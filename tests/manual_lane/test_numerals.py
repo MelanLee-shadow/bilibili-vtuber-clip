@@ -180,3 +180,31 @@ def test_a_review_fix_with_other_changes_is_applied_in_the_tables_writing(tmp_pa
     assert applied["subtitles"] == 1
     assert _texts(ctx)[0] == "开始有点嗑鸦豆沙了，嗑在哪呀？"
     assert wc.not_canonical(ctx) == ""
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("不，我就要四十几。", "不，我就要四十几。"),
+        ("十几", "十几"),
+        ("二十几", "二十几"),
+        ("四十几", "四十几"),
+        ("九十几", "九十几"),
+        ("两百几", "两百几"),
+        ("三千几", "三千几"),
+        ("四十几岁", "四十几岁"),
+        ("二十几分钟", "二十几分钟"),
+        ("三十几块钱", "三十几块钱"),
+        ("四十几天", "四十几天"),
+        ("两百几十块钱", "两百几十块钱"),
+        ("四十几万块钱", "四十几万块钱"),
+        ("不，我就要40几。", "不，我就要40几。"),
+        ("茶几三米宽", "茶几3米宽"),
+        ("四十分钟", "40分钟"),
+        ("四十岁", "40岁"),
+    ],
+)
+def test_colloquial_ji_approximations_keep_chinese_and_exact_units_still_convert(text, expected):
+    out, hits = normalize.numerals(text)
+    assert out == expected and bool(hits) == (text != expected)
+    assert normalize.numerals(out)[0] == out

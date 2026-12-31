@@ -332,7 +332,7 @@ def _step3_import(ctx: Ctx, rec: ImportRecord) -> StepOutcome:
         if c.get("speaker"):
             c["speaker"] = speaker_v8.HOST if c["speaker"] == speaker_v8.HOST else speaker_v8.GUEST_LABEL
     try:
-        shaped, log = normalize.normalize_cues(cues, one_speaker=not linked_session(ctx.session))
+        shaped, log = normalize.normalize_cues(cues, one_speaker=not linked_session(ctx.session), clip_dir=ctx.clip_dir)
     except normalize.UnshapeableText as exc:     # the push holds a line no layout fits: refused whole, its lines named
         bad = [f"{c['start_s']:.2f}s「{str(c['text'])[:30]}」{why}" for c in cues if (why := normalize.unshapeable_why(str(c["text"])))]
         return _fail("IMPORT_UNSHAPEABLE", "导入的字幕里有排不进字幕限制的句子，整份不收：" + ("；".join(bad[:5]) or str(exc)))

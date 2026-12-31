@@ -98,6 +98,12 @@ def check_upload_request(upload: bool, quote: str | None) -> None:
         raise UploadNotAuthorized("--upload requires a non-empty 维护者 authorization quote (--quote)")
 
 
+def _review_needs_wide_reentry(state: ClipState, clip_dir: Path) -> bool:
+    from . import wide_held
+
+    return wide_held.needs_asr_reentry(state, clip_dir)
+
+
 def _products_exist(state: ClipState, key: str) -> bool:
     if (state.data.get("cover_retry") or {}).get("pending_by") == key:
         return False
@@ -250,7 +256,8 @@ class _Schedule:
                 self.report.halted_before_upload = self.halted = True
                 return
             if (state.step(step.key).get("status") == "DONE" and _products_exist(state, step.key)
-                    and not (step.key == "cut" and is_recut_pending(state.data))):
+                    and not (step.key == "cut" and is_recut_pending(state.data))
+                    and not (step.key == "review" and _review_needs_wide_reentry(state, self.ctx.clip_dir))):
                 self.events.append((self.round, i, "reused", step.number))
                 self.settled.add(i)
                 self.ended.add(i)

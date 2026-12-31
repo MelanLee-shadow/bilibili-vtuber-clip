@@ -18,7 +18,7 @@ def _cute_raw(basis: str = "audience_driven_performance") -> dict:
         ),
         "tier_evidence_cues": [10],
         "dimensions": {
-            "lidousha_centrality": 4,
+            "host_centrality": 4,
             "stance_intensity": 0,
             "audience_salience": 3,
             "relationship_interaction": 1,

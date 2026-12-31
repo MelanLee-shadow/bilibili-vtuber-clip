@@ -205,6 +205,7 @@ def test_cover_fact_fail_does_not_prematurely_accept_or_ban_good_title_and_block
     from src.autoslice.manual_lane import cover_layout_feedback, cover_rewind
 
     assert title_pair.forbid_prior_title(True, "user-fresh-1") is True
+    assert title_pair.forbid_prior_title(True, "review-sent-back-1") is True
     assert title_pair.forbid_prior_title(True, "pair-sent-back-1") is False
     assert title_pair.forbid_prior_title(False, "") is False
 

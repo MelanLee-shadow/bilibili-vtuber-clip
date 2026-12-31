@@ -63,7 +63,7 @@ def main(argv):
         if local is None:
             with open(QUESTION_FILE, encoding="utf-8") as fh:
                 question = fh.read().strip()
-            base, key = os.environ.get("CPA_BASE_URL", "").rstrip("/"), os.environ.get("CPA_API_KEY", "")
+            base, key, _cred_src = pick_frame.pfc.resolve_api_credentials()
             answer = pick_frame.ask(base, key, image, question, max_tokens=MAX_TOKENS, kind="banner", t=t)
             call = pick_frame.CALLS[-1]
             doc = {k: call[k] for k in ("model", "usage", "elapsed_s", "rc", "fallback_from", "fallback_reason",

@@ -337,8 +337,8 @@ def apply_for_ctx(cand: dict, cover_lines: Sequence[str], names: Sequence[str], 
 
 
 def forbid_prior_title(want_fresh: bool, fresh_request: str) -> bool:
-    """Explicit `redo --fresh-title` forbids repeating the prior title; an internal `pair-sent-back-*` cover/pair rewind
-    busts cache and skips `prior_accepted` injection without banning a good title body."""
+    """Explicit `redo --fresh-title` and Step-9 review send-backs (`review-sent-back-*`) forbid repeating the prior
+    title; cover-only rewinds (`pair-sent-back-*`) bust cache and skip `prior_accepted` without banning a good title."""
     return want_fresh and not fresh_request.startswith("pair-sent-back-")
 
 

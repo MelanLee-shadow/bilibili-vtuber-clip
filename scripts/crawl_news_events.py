@@ -16,12 +16,13 @@ import json
 from pathlib import Path
 import sys
 import time
+from typing import TYPE_CHECKING
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from src.autoslice import community_name_graph
+from src.autoslice import community_name_graph, provider_failure_class as pfc
 from src.autoslice.net import crawl_degradation
 from src.autoslice.bilibili_search_router import router_search
 from src.autoslice.net.public_bilibili_search import DEFAULT_BREAKER_THRESHOLD, search_for
@@ -29,7 +30,7 @@ from src.autoslice.net.public_bilibili_search import RouterSearch as SearchRoute
 from src.autoslice.net.community_comment_discovery import fetch_wbi_mixin_key
 from src.autoslice.community_name_crawler import load_config as load_name_sources
 from src.autoslice.timely_term_crawler import BoundedHttpClient, HttpCache
-from src.autoslice.profile.channel_profile import load_channel_profile
+from src.autoslice.profile.channel_profile import ChannelProfile, load_channel_profile
 from src.autoslice.cpa_model_ladder import TOP_CPA_MODEL, cpa_call_timeout_seconds
 from src.autoslice.llm_client import LlmConfig, build_llm_call
 from src.autoslice.manual_lane.work_lookup import WebLookup
@@ -44,11 +45,32 @@ from src.autoslice.news_event_crawler import (
 from src.autoslice.streamer_dynamics import validate_dynamics_snapshot
 from src.autoslice.streamer_registry_crawler import validate_snapshot as validate_registry
 
-PROFILE = load_channel_profile(ROOT)
-DEFAULT_LLM_COMMAND = (
-    "bash scripts/llm_via_cpa.sh {prompt_file} {completion_file} "
-    f"'{TOP_CPA_MODEL}' medium 1"
+if TYPE_CHECKING:
+    PROFILE: ChannelProfile
+    DEFAULT_LLM_COMMAND: str
+
+
+def _default_llm_command() -> str:
+    sec = pfc.cpa_fallback_section()
+    model = str(sec.get("model") or TOP_CPA_MODEL).strip() or TOP_CPA_MODEL
+    return f"bash scripts/llm_via_cpa.sh {{prompt_file}} {{completion_file}} '{model}' medium 1"
+
+
+_DYN_SLOTS: dict[str, pfc.DynamicAttrSlot] = {}
+_DYN_SLOTS.update(
+    pfc.install_dynamic_attrs(
+        {
+            "PROFILE": lambda: load_channel_profile(ROOT),
+            "DEFAULT_LLM_COMMAND": _default_llm_command,
+        }
+    )
 )
+
+
+def _current_profile() -> ChannelProfile:
+    prof = _DYN_SLOTS["PROFILE"].get()
+    assert isinstance(prof, ChannelProfile)
+    return prof
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -69,7 +91,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-seeds", type=int, default=MAX_SEEDS)
     parser.add_argument("--max-runtime-seconds", type=int, default=3600)
     parser.add_argument("--now", help="pin an ISO timestamp")
-    parser.add_argument("--llm-command", default=DEFAULT_LLM_COMMAND)
+    parser.add_argument("--llm-command", default=str(_DYN_SLOTS["DEFAULT_LLM_COMMAND"].get()))
     return parser
 
 
@@ -99,8 +121,9 @@ def _load_snapshot(path: Path, validate, label: str, notes: list[str]):  # noqa:
 def _people(registry: dict | None, notes: list[str]) -> list[dict]:
     """The roster's members and the collaborators from outside it (community_collab_members): the wiki reader looks up both."""
     roster = list((registry or {}).get("members") or ())
+    prof = _current_profile()
     try:
-        return [*roster, *community_collab_members.for_host(None, roster, PROFILE.display_name, PROFILE.asset_root)]
+        return [*roster, *community_collab_members.for_host(None, roster, prof.display_name, prof.asset_root)]
     except Exception as exc:  # noqa: BLE001 - the roster is still read; the log says the collaborators were not
         notes.append(f"collaborators unavailable: {type(exc).__name__}: {str(exc)[:200]}")
         return roster
@@ -131,7 +154,7 @@ class NameVideos:
     on first use."""
 
     def __init__(self, cache_dir: Path, now: dt.datetime, limit: int, router: SearchRouterFn | None = None) -> None:
-        config = load_name_sources(PROFILE.asset_file("community_name_sources"))
+        config = load_name_sources(_current_profile().asset_file("community_name_sources"))
         self.endpoint, self.nav = str(config["search_endpoint"]), str(config["wbi_nav_endpoint"])
         self.max_results, self.interval = int(config["max_results"]), float(config["request_interval_seconds"])
         self.now = now
@@ -197,9 +220,10 @@ def main(argv: list[str] | None = None) -> int:
                 timeout_seconds=cpa_call_timeout_seconds(),
             )
         )
+        prof = _current_profile()
         report = crawl(
-            owner=PROFILE.display_name,
-            repo_root=PROFILE.asset_root,
+            owner=prof.display_name,
+            repo_root=prof.asset_root,
             runtime_root=args.write_root,
             registry=registry,
             dynamics=dynamics,

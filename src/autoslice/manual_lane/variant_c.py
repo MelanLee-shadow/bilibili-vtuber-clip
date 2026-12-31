@@ -18,6 +18,7 @@ import contextvars
 import functools
 import datetime as dt
 import json
+import shlex
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -78,8 +79,15 @@ def gemini_usage(ctx: Ctx, since: str) -> tuple[GeminiUsage | None, str]:
 
     rd = ctx.remote_dir
     ctx.adapters.remote.put(USAGE_SCRIPT, f"{rd}/usage_ledger.py")
-    body = (f"timeout 120 python3 {rd}/usage_ledger.py manual_lane_subtitle_listen {since} 9999 "
-            f"{layout().usage_ledger}\n")
+    py = shlex.quote(layout().remote_py)
+    runner = (
+        "import subprocess, sys; "
+        "raise SystemExit(subprocess.run([sys.executable, *sys.argv[1:]], timeout=120).returncode)"
+    )
+    body = (
+        f"{py} -c {shlex.quote(runner)} {shlex.quote(f'{rd}/usage_ledger.py')} "
+        f"manual_lane_subtitle_listen {shlex.quote(since)} 9999 {shlex.quote(layout().usage_ledger)}\n"
+    )
     res = si._run_remote(ctx, "s3-usage", body, timeout=300)
     lines = [ln for ln in res.stdout.splitlines() if ln.startswith("{")]
     if res.rc != 0 or not lines:

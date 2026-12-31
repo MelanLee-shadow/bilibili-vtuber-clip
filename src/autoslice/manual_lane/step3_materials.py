@@ -10,11 +10,18 @@ import json
 import hashlib
 import shlex
 from pathlib import PurePosixPath
+from typing import TYPE_CHECKING
 
-from . import channel, channel_facts, subtitle_models, work_context
+from .. import provider_failure_class as pfc
+from . import channel, channel_facts, step_io, subtitle_models, work_context
 from . import listen_obs
 from .config import participant_description
-from .step_io import AGENT_PRINCIPLES, HOST_LABEL, PRONOUN_RULE, PROMPTS, linked_session
+from .step_io import AGENT_PRINCIPLES, PRONOUN_RULE, PROMPTS, linked_session
+
+if TYPE_CHECKING:
+    HOST_LABEL: str
+
+pfc.install_dynamic_aliases({"HOST_LABEL": (step_io, "HOST_LABEL")})
 
 
 COLLAB_TURN_RULE = (
@@ -48,6 +55,7 @@ def base_prompt(bcut, jianying, others, cut_len, clip, work, refs, task=None, se
                'references': refs['leads'],
                **({'reference_clues': refs['clues']} if refs.get('clues') else {}),
                'hook': clip.get('hook')}
+    HOST_LABEL = step_io.HOST_LABEL
     people = (
         (participant_description(session, deduplicate=True) or HOST_LABEL)
         if session is not None and linked_session(session)

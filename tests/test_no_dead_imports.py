@@ -17,9 +17,23 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _scan_dirs():
+    return [
+        d
+        for d in (
+            ROOT / "src",
+            ROOT / "scripts",
+            ROOT / "ops",
+            ROOT / "assets" / "manual_lane" / "remote",
+            ROOT / "skills",
+        )
+        if d.is_dir()
+    ]
+
+
 def _local_imports():
     imports = defaultdict(list)
-    for directory in (ROOT / "src", ROOT / "scripts"):
+    for directory in _scan_dirs():
         for path in sorted(directory.rglob("*.py")):
             relative = path.relative_to(ROOT)
             parts = relative.with_suffix("").parts
@@ -136,7 +150,7 @@ def _module_attribute_uses():
     a def of the same file that gets the module from a function returning it (`a = helper()`): the public tree's
     reducer once kept such a module without the names read through the alias (goldfish report 7, #53)."""
     uses = defaultdict(list)
-    for directory in (ROOT / "src", ROOT / "scripts"):
+    for directory in _scan_dirs():
         for path in sorted(directory.rglob("*.py")):
             relative = path.relative_to(ROOT)
             package = ".".join(relative.with_suffix("").parts[:-1])
@@ -170,3 +184,76 @@ def test_names_used_through_a_locally_imported_module_exist(module, offline_impo
     missing = sorted({f"{path}:{line}: {module}.{name}" for path, line, name in MODULE_ATTRIBUTE_USES[module]
                       if not hasattr(target, name)})
     assert not missing, "Names used through a module alias that the module lacks:\n" + "\n".join(missing)
+
+
+_IMPORT_TO_PYPI = {
+    "PIL": "pillow",
+    "yaml": "pyyaml",
+    "cv2": "opencv-python",
+    "sklearn": "scikit-learn",
+    "yt_dlp": "yt-dlp",
+    "bs4": "beautifulsoup4",
+    "dotenv": "python-dotenv",
+    "dateutil": "python-dateutil",
+    "rapidocr_onnxruntime": "rapidocr-onnxruntime",
+}
+
+
+def _parse_requirements_names(req_path: Path) -> set[str]:
+    names: set[str] = set()
+    for raw in req_path.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line or line.startswith("-"):
+            continue
+        pkg = line.split("[", 1)[0]
+        for sep in ("==", ">=", "<=", "~=", "!=", ">", "<", ";"):
+            pkg = pkg.split(sep, 1)[0]
+        pkg = pkg.strip().lower().replace("_", "-")
+        if pkg:
+            names.add(pkg)
+    return names
+
+
+def _unconditional_top_level_imports(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    found: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                found.add(alias.name.split(".", 1)[0])
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            found.add(node.module.split(".", 1)[0])
+    return found
+
+
+def test_runtime_third_party_imports_declared_in_public_requirements():
+    public_req = ROOT / "requirements.txt"
+    if public_req.is_file():
+        req_path = public_req
+        py_files = [p for d in _scan_dirs() for p in sorted(d.rglob("*.py"))]
+    else:
+        req_path = ROOT / "docs" / "oss" / "requirements.txt"
+        if not req_path.is_file():
+            pytest.skip("no requirements.txt found")
+        py_files = [
+            p
+            for p in (
+                ROOT / "docs" / "oss" / "scripts" / "fetch_replay.py",
+                ROOT / "assets" / "manual_lane" / "remote" / "speaker_truth.py",
+            )
+            if p.is_file()
+        ]
+    declared = _parse_requirements_names(req_path)
+    stdlib = set(sys.stdlib_module_names) | set(sys.builtin_module_names)
+    local_roots = {"src", "autoslice", "scripts", "tests", "ops", "skills", "assets", "conftest"}
+    # Local sibling modules imported directly by standalone skill scripts (e.g. render_cover imports cover_blocks)
+    local_stems = {p.stem for p in py_files}
+    undeclared: list[str] = []
+    for path in py_files:
+        for mod in sorted(_unconditional_top_level_imports(path)):
+            if mod in stdlib or mod in local_roots or mod in local_stems or mod.startswith("_"):
+                continue
+            pkg = _IMPORT_TO_PYPI.get(mod, mod).lower().replace("_", "-")
+            if pkg not in declared:
+                undeclared.append(f"{path.relative_to(ROOT).as_posix()}: import {mod} (expected {pkg} in {req_path.name})")
+    assert not undeclared, "Undeclared runtime third-party imports:\n" + "\n".join(undeclared)

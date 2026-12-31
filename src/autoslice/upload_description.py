@@ -77,8 +77,6 @@ DEFAULT_DESCRIPTION = SUBMISSION_DESCRIPTION     # a new archive's description a
 assert_audience_text(DEFAULT_DESCRIPTION, surface="description")
 
 
-
-
 SITE_DOMAINS = ("bilibili.com", "b23.tv")
 ALLOWED_ATTRIBUTION_URLS: tuple[str, ...] = ("https://github.com/MelanLee-shadow/bilibili-vtuber-clip",)
 _URL = re.compile(r"(?i)(?:https?://|www\.)[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]+"

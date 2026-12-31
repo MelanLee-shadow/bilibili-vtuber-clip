@@ -21,6 +21,8 @@ SPEAKER_RULE = "默认 uniform_host 不分色；只有手动开启的联动场�
 class SpeakerPeople(TypedDict, total=False):
     participants: list[list[str]]
     speaker_count: int | str | None
+    collab_multi_state: bool
+    guest_evidence: JsonValue
 
 
 class SessionBlock(SpeakerPeople):
@@ -33,6 +35,7 @@ class SessionBlock(SpeakerPeople):
     own_uploader_mids: list[int]
     guest_evidence: NotRequired[JsonValue]
     shared_path: NotRequired[JsonValue]
+    collab_multi_state: NotRequired[bool]
 
 
 _UNKNOWN_PARTICIPANTS = frozenset({"连线", "连线嘉宾", "嘉宾", "身份未知", "未知", "unknown",
@@ -102,6 +105,7 @@ class SessionConfig:
     own_uploader_mids: tuple[int, ...]
     released: tuple[dict[str, str], ...] = ()
     speaker_rule: str = SPEAKER_RULE
+    collab_multi_state: bool = False
     extra: dict[str, JsonValue] = field(default_factory=dict)
 
     def as_session_block(self) -> SessionBlock:
@@ -117,6 +121,8 @@ class SessionConfig:
             block["guest_evidence"] = self.extra["guest_evidence"]
         if "shared_path" in self.extra:
             block["shared_path"] = self.extra["shared_path"]
+        if self.collab_multi_state or "collab_multi_state" in self.extra:
+            block["collab_multi_state"] = bool(self.collab_multi_state)
         return block
 
 
@@ -126,6 +132,10 @@ def load_session_config(path: Path) -> SessionConfig:
     if "reviewer_labels" in data:
         # Listening labels are imported with `listen-import` into the clip state (hash-scoped to stage 3).
         raise ValueError("reviewer_labels must not be written in the session config; use listen-import")
+    ge = raw.get("guest_evidence")
+    multi = bool(raw.get("collab_multi_state")) or (
+        isinstance(ge, dict) and bool(ge.get("is_multi_state") or ge.get("collab_multi_state"))
+    )
     return SessionConfig(
         recording_date=str(data["recording_date"]),
         speaker_mode=str(data.get("speaker_mode", "uniform_host")),
@@ -135,6 +145,7 @@ def load_session_config(path: Path) -> SessionConfig:
         released=tuple({"reason": str(r["reason"]), "quote": str(r.get("quote", ""))}
                        for r in data.get("released", [])),
         speaker_rule=str(data.get("speaker_rule", SPEAKER_RULE)),
+        collab_multi_state=multi,
         extra={k: v for k, v in raw.items() if k not in {
             "recording_date", "speaker_mode", "enablement_evidence", "participants",
             "own_uploader_mids", "released", "speaker_rule"}},

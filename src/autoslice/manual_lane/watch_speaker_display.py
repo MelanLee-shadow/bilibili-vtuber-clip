@@ -15,7 +15,13 @@ MEDIA_EVIDENCE = "画内角色对白"
 
 
 def confirmed_solo(session: SpeakerPeople) -> bool:
-    return len(session.get("participants") or []) == 1 and participant_names(session, visual=True) == [speaker_v8.HOST]
+    from .step_io import linked_session
+
+    return (
+        len(session.get("participants") or []) == 1
+        and participant_names(session, visual=True) == [speaker_v8.HOST]
+        and not linked_session(session)
+    )
 
 
 def adopt_video(row: speaker_v8.SpeakerDecision, answer: speaker_v8.SpeakerReview | None, text: str,

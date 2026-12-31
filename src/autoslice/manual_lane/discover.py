@@ -1,31 +1,9 @@
-"""`discover`: the recordings of a day become candidate clips the steps can run (`init` of every chosen candidate).
+"""`discover`: turn each broadcast day's recordings into candidate clips (`init` of every chosen candidate).
 
-For each day: (a) inventory of the recorder's archive (discover_media.inventory); (b) every recording made ready - audio,
-whole-recording BCUT subtitles, danmaku XML (discover_media.prepare); (c) the selection function called on each recording
-and the day's candidates seated by the production selection's order, admission and quota (discover_select); (d) a clip
-state for every seated candidate, exactly what `init` makes (clip_init), so `run` starts at step 1.
-
-Everything is recorded in the ledger `<task>/discover/ledger.json` (one entry per day) and can be repeated: a recording
-or its subtitles whose fingerprint did not change are not prepared or selected again, a candidate already made into a clip
-is never made again, and a clip that exists (running, published) is never touched.  A recording that fails (subtitles,
-model call) is recorded with its reason and left for the next run; the others go on.  `status` without --cid prints the ledger.
-
-Without --date production looks at the newest `auto_recent_dates` date directories of the archive (none earlier than
-`auto_not_before`: the sessions before it were made by hand) whose recordings are not the ones a completed record was
-made from, where nothing was written for `settle_minutes` and no danmaku file still waits for its recording
-(`lone_danmaku_hours`; lane_rules `discover`): a day that may still be recording or uploading is not touched, and a
-recording that arrives after the day was finished reopens it. Days with outstanding recording gaps are also revisited.
---date names days explicitly (no such wait).
-
-A channel whose draws asset names stories (core_draws.has_stories) has three more things done for the day once every
-recording is selected: a talk candidate labelled not followable is given the lines before it, from the previous
-recording too (discover_lead_in); its talk candidates on the same matter are found (discover_topics); and a seated
-candidate with a lead-in, or a seated group, is made into one clip, its pieces joined in broadcast order by the
-same-session compilation (`_build_joined`).
-
-Session: `recording_date` is the day; `participants` and `speaker_mode` are the channel profile's single-host defaults
-(the host, `uniform_host`) unless the day's directory holds `participants.json` (keys of a session config other than
-`recording_date`), which then decides.  Whether a session is a collaboration is not judged here: the ledger says so.
+For each day: inventory archive (`discover_media.inventory`), prepare audio/BCUT/danmaku (`prepare`), select & seat
+(`discover_select`), and initialize clip states (`clip_init`). Recorded idempotently in `<task>/discover/ledger.json`.
+With story draws (`core_draws.has_stories`), daily post-recall runs in canonical order:
+`lead_ins -> title_pitches (P3.1a) -> topics -> topic_coherence (P3.2/P3.3) -> seat_day`.
 """
 
 from __future__ import annotations
@@ -38,13 +16,14 @@ from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from functools import partial
 from pathlib import Path, PurePosixPath
 from subprocess import TimeoutExpired
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
-from ops.recording.recording_continuity import Continuity
 from src.autoslice.danmaku_evidence import SessionDensity
+
+if TYPE_CHECKING:
+    from ops.recording.recording_continuity import Continuity
 
 from . import (
     compilation, core_draws, discover_beats, discover_coverage, discover_guests,
@@ -90,6 +69,7 @@ from .discover_select import (
     Selector,
     _cues,
     fits_slug,
+    label_segment_draws,
     lane_cid,
     load_recall,
     recall_segment,
@@ -115,6 +95,7 @@ RECALL_PURPOSE = "discover-recall"
 _CLUE_NAMES = {"bursts": "弹幕突发区", "beats": "看点线索"}
 _CLUE_FAILURES = {"bursts": (BURST_REASK_FAILED, BURSTS_UNACCOUNTED), "beats": (BEAT_REASK_FAILED, BEATS_UNACCOUNTED)}
 TOPICS_CALL_FAILED, LEAD_IN_CALL_FAILED = "TOPICS_CALL_FAILED", "LEAD_IN_CALL_FAILED"
+TOPIC_COHERENCE_CALL_FAILED = discover_topics.TOPIC_COHERENCE_CALL_FAILED
 TITLE_PITCH_CALL_FAILED = discover_title_pitch.TITLE_PITCH_CALL_FAILED
 PHASE_FAILED = "FAILED"                          # a discover phase record's status when its model call or tool raised
 JOINED_SUFFIX = "_m"                             # the clip id of candidates joined on one matter: the leading one's, plus this
@@ -193,8 +174,7 @@ def resolve_session(task: Path, date: str) -> tuple[SessionConfig, dict[str, str
 
 
 def released_seats(task: Path, built: Sequence[Mapping[str, Any]]) -> dict[str, str]:
-    """cid -> why, of the built clips that gave their seat back (`terminal.seat_end`: it will never be published).  A clip whose
-    own state is gone cannot be judged and keeps its seat."""
+    """cid -> why, of built clips that gave their seat back (`terminal.seat_end`)."""
     def state_of(cid: str) -> ClipState | None:
         path = task / "state" / f"{cid}.json"
         return ClipState.load(path) if cid and path.is_file() else None
@@ -208,28 +188,20 @@ def released_seats(task: Path, built: Sequence[Mapping[str, Any]]) -> dict[str, 
 
 
 def reseat_days(days: Mapping[str, Any]) -> list[str]:
-    """The days a given-back seat is refilled on by itself: the newest `auto_recent_dates` of the ledger, none before
-    `auto_not_before` - discover looks at no older day on its own (a first run does not take up the whole history); an older one
-    is named with --date."""
+    """Newest `auto_recent_dates` days since `auto_not_before` eligible for automatic seat refilling."""
     cfg = rules("discover")
     return sorted(d for d in days if d >= str(cfg["auto_not_before"]))[-int(cfg["auto_recent_dates"]):]
 
 
 def seats_to_refill(task: Path, day: Mapping[str, Any]) -> bool:
-    """A day whose clips gave seats back that its last seating did not know of (`selection.policy.released`): it is seated again,
-    a finished day too, from its queued candidates.  A day whose recordings were reclaimed has nothing to read them from."""
+    """Whether newly released seats exist and recordings have not been reclaimed."""
     policy = (day.get("selection") or {}).get("policy") or {}
     return not day.get("recordings_reclaimed") and released_seats(task, day.get("built", [])) != policy.get("released", {})
 
 
 def _ask_in(directory: Path, name: str, remote_dir: str, adapters: Adapters, *, call: str, purpose: str,
             answer_parser: Callable[[str], Any] | None = None) -> core_draws.Ask:
-    """A model call of the selection whose record is kept under `directory`: the lane's CPA call (cached by prompt, effort
-    by purpose), each request under the process's shared `cpa` gate (step_io); a failed call raises.  `accepts` is the caller's contract on the
-    answer (step_io._ask_cpa): an answer outside it is not cached and is asked again.  Every selection answer is one JSON
-    object; without a parser of the caller's own, one that step_io's reader cannot read (a quote left unescaped inside a
-    string) is asked again the same way instead of being cached and read as an unusable answer.  The request itself asks
-    for the provider's JSON mode (`json_object`), so the model is held to JSON before the reading is."""
+    """Cached JSON-mode CPA call under `directory` using the shared `cpa` gate; raises RecallCallError on failure."""
     state = ClipState(directory / f"{call}.state.json", cast(ClipData, {"schema": STATE_SCHEMA, "clip": {"cid": name}, "steps": {}}))
     ctx = Ctx(state=state, session=cast(SessionBlock, {}), clip_dir=directory, remote_dir=remote_dir, adapters=adapters)
 
@@ -254,8 +226,7 @@ def _failure(exc: Exception) -> dict[str, str]:
 
 
 def _prepare_segment(task: Path, adapters: Adapters, segment: Segment) -> tuple[dict[str, Any], Prepared | None]:
-    """One recording prepared (subtitles, danmaku).  Returns its ledger record and what was prepared, None when it failed or
-    has no speech; a failure is the record's `reason`, never an exception."""
+    """Prepare one recording's subtitles/danmaku; failures are returned in the record, never raised."""
     directory = root_of(task) / segment.date / segment.name
     rec: dict[str, Any] = {"name": segment.name, "path": segment.path, "size": segment.size, "mtime": segment.mtime,
                            "xml_exists": segment.xml_fp is not None, "stub": False, "source_fp": segment.source_fp,
@@ -284,7 +255,7 @@ def _work_segment(task: Path, adapters: Adapters, segment: Segment, selector: Se
         ask_beats = (_ask_in(directory, segment.name, remote_dir_of(segment), adapters, call="beats",
                              purpose=RECALL_PURPOSE, answer_parser=discover_beats.parse_json) if scan is not None else None)
         recall = recall_segment(prepared, directory, ask=_ask_for(task, segment, adapters), density=density,
-                                selector=selector, hear=discover_voices.hearer(adapters.remote), following=following, ask_beats=ask_beats)
+                                selector=selector, hear=discover_voices.hearer(adapters.remote), following=following, ask_beats=ask_beats, run_draws=False)
         entries = [dict(e, cid=lane_cid(e["candidate_id"], segment.name)) for e in recall["input_pool"]]
         rec["select"] = {"status": "OK", "reused": reused, "candidates": len(entries),
                          "inputs": recall["inputs"], "danmaku": "OK" if prepared["xml"]["exists"] else "MISSING"}
@@ -319,12 +290,15 @@ def _build(task: Path, session: SessionConfig, entry: dict[str, Any]) -> dict[st
     return _built_record(entry, create_clip_state(task, clip, session).path)
 
 
+def _member_cut_range(member: Mapping[str, Any]) -> tuple[int, int, str]:
+    tc = member.get("topic_cut")
+    if isinstance(tc, Mapping) and isinstance(tc.get("start_cue"), int) and isinstance(tc.get("end_cue"), int):
+        return int(tc["start_cue"]), int(tc["end_cue"]), str(tc.get("why") or member.get("hook", ""))
+    return int(member["cue_ids"][0]), int(member["cue_ids"][-1]), str(member.get("hook", ""))
+
+
 def _build_joined(task: Path, session: SessionConfig, adapters: Adapters, entry: dict[str, Any]) -> dict[str, Any]:
-    """The clip of a seated candidate that stands for several on one matter (`topic_members`, in broadcast order): the
-    members are cut and joined by the same-session compilation with the pieces already decided, and the result is
-    initialised like `compile` does.  The compilation's own rules hold (docs/pipeline/20-selection.md 同场主题合集: no limit
-    on the number or the total length of the pieces; step 1 does not run on it).  The built record names every member
-    (`covers`) so none of them is seated again."""
+    """Join `topic_members` via same-session compilation using each member's `topic_cut` when present."""
     members = entry["topic_members"]
     cid = fits_slug(f"{entry['cid']}{JOINED_SUFFIX}")
     source_dirs = {str(PurePosixPath(m["source"]["path"]).parent) for m in members}
@@ -334,9 +308,10 @@ def _build_joined(task: Path, session: SessionConfig, adapters: Adapters, entry:
     names = list(dict.fromkeys(member_names))
     recordings = [compilation.RecordingInput(name=name, bcut_srt=Path(members[member_names.index(name)]["source"]["directory"]) / "bcut.srt")
                   for name in names]
+    cut_ranges = [_member_cut_range(m) for m in members]
     decided = {"compilation": True, "reason": str(entry.get("topic_why", "")), "hook": str(entry["topic_theme"]),
-               "segments": [{"segment": names.index(name) + 1, "start_cue": int(m["cue_ids"][0]), "end_cue": int(m["cue_ids"][-1]),
-                             "why": str(m.get("hook", ""))} for name, m in zip(member_names, members, strict=True)]}
+               "segments": [{"segment": names.index(name) + 1, "start_cue": s_cue, "end_cue": e_cue, "why": why}
+                            for name, (s_cue, e_cue, why) in zip(member_names, cut_ranges, strict=True)]}
     remote_root = layout().session_root(session.recording_date)
     result = compilation.compile_session(task=task, cid=cid, theme=str(entry["topic_theme"]), session=session,
                                          recordings=recordings, source_dir=source_dirs.pop(), remote_root=remote_root,
@@ -344,14 +319,15 @@ def _build_joined(task: Path, session: SessionConfig, adapters: Adapters, entry:
     manifest, selection, bcut = result.manifest, result.selection_file, result.bcut_srt
     if manifest is None or selection is None or bcut is None:
         raise DiscoverError("TOPIC_JOIN_INCOMPLETE", f"{cid}: the compilation returned no manifest, entry or BCUT")
-    # the joined clip's own entry carries what the members were chosen for: the key moments on the joined clock
     doc = json.loads(selection.read_text(encoding="utf-8"))
     moments: dict[tuple[int, str], dict[str, Any]] = {}
-    for name, member in zip(member_names, members, strict=True):        # overlapping members can share a piece
-        first = int(member["cue_ids"][0])
-        piece = next(p for p in manifest["pieces"] if p["recording"] == name and p["start_cue"] <= first <= p["end_cue"])
-        for peak in member.get("peaks") or []:      # a moment two members both named is one moment, said once
-            at = max(0, piece["compiled_start_ms"] + int(peak["at_ms"]) - piece["source_start_ms"])
+    for name, member, (cut_first, _cut_last, _) in zip(member_names, members, cut_ranges, strict=True):
+        piece = next(p for p in manifest["pieces"] if p["recording"] == name and p["start_cue"] <= cut_first <= p["end_cue"])
+        for peak in member.get("peaks") or []:
+            peak_ms = int(peak["at_ms"])
+            if not (piece["source_start_ms"] <= peak_ms <= piece["source_end_ms"]):
+                continue
+            at = piece["compiled_start_ms"] + peak_ms - piece["source_start_ms"]
             seen = moments.setdefault((at, str(peak.get("quote") or "")), dict(peak, at_ms=at))
             if peak.get("why") and peak["why"] not in str(seen.get("why") or "").split("；"):
                 seen["why"] = "；".join(w for w in (seen.get("why"), peak["why"]) if w)
@@ -367,13 +343,13 @@ def _build_joined(task: Path, session: SessionConfig, adapters: Adapters, entry:
     if not state.exists():
         state = create_clip_state(task, clip, session).path
     return {**_built_record(entry, state), "cid": cid, "duration_ms": manifest["duration_ms"],
-            "covers": [{"cid": m["cid"], "segment": m["source"]["name"], "start_ms": m["start_ms"], "end_ms": m["end_ms"]}
+            "covers": [{"cid": m["cid"], "segment": m["source"]["name"],
+                        "start_ms": int(tc["start_ms"]) if isinstance(tc := m.get("topic_cut"), Mapping) and isinstance(tc.get("start_ms"), int) else m["start_ms"],
+                        "end_ms": int(tc["end_ms"]) if isinstance(tc := m.get("topic_cut"), Mapping) and isinstance(tc.get("end_ms"), int) else m["end_ms"]}
                        for m in members]}
 
 
 def _topics(date: str, pool: list[dict[str, Any]], day_dir: Path, ask: Callable[[str], str]) -> dict[str, Any]:
-    """The day's ledger record of the same-matter grouping (the candidates of `pool` are marked in place).  An answer
-    that cannot be read leaves the day without groups and says so; a call the model did not answer is `TOPICS_CALL_FAILED`."""
     try:
         return {"status": "OK", "groups": discover_topics.assign(pool, day_dir, ask)["groups"]}
     except discover_topics.TopicsError as exc:
@@ -383,10 +359,20 @@ def _topics(date: str, pool: list[dict[str, Any]], day_dir: Path, ask: Callable[
         return {"status": TOPICS_CALL_FAILED, "detail": str(exc)[:400], "groups": []}
 
 
+def _topic_coherence(date: str, pool: list[dict[str, Any]], day_dir: Path, ask: Callable[[str], str]) -> dict[str, Any]:
+    try:
+        return discover_topics.trim_and_verify_topics(pool, day_dir, ask, say=say)
+    except discover_topics.TopicsError as exc:
+        say(f"[{date}] 合集裁剪连贯评估回答不能用，拆回独立单条：{str(exc)[:120]}")
+        for e in pool:
+            for k in ("topic", "topic_theme", "topic_why", "topic_cut", "topic_verified_seams"):
+                e.pop(k, None)
+        return {"status": "UNUSABLE_ANSWER", "detail": str(exc)[:300], "kept": [], "dissolved": []}
+    except RecallCallError as exc:
+        return {"status": TOPIC_COHERENCE_CALL_FAILED, "detail": str(exc)[:400], "kept": [], "dissolved": []}
+
+
 def _lead_ins(date: str, pool: list[dict[str, Any]], day_dir: Path, ask: Callable[[str], str], usable: set[str]) -> dict[str, Any]:
-    """The day's ledger record of the lead-ins (the candidates of `pool` are given theirs in place), read from the `usable`
-    recordings only.  An answer that cannot be read leaves the day without lead-ins and says so; a call the model did not
-    answer is `LEAD_IN_CALL_FAILED`."""
     try:
         return {"status": "OK", "leads": discover_lead_in.assign(pool, day_dir, ask, _cues, usable)["leads"]}
     except discover_lead_in.LeadInError as exc:
@@ -398,9 +384,7 @@ def _lead_ins(date: str, pool: list[dict[str, Any]], day_dir: Path, ask: Callabl
 
 def _process_day(task: Path, adapters: Adapters, inv: DayInventory, day: dict[str, Any], selector: Selector | None,
                  closed: Mapping[str, Continuity] | None = None) -> list[dict[str, str]]:
-    """One day's four phases; updates `day` (its ledger entry) and returns the failures.  A recording the recorder stitched
-    from fragments (`closed`: its verdict, docs/pipeline/10-source-recording.md) is no source: its media offsets are not
-    wall-clock offsets, so it is recorded and left out of the preparation, the recall, the seats and the clips."""
+    """Run one day's prepare, recall, post-recall gates, seating, and clip init; skips fragmented recordings."""
     date = inv.date
     session, session_note = resolve_session(task, date)
     day["session"] = session_note
@@ -424,6 +408,26 @@ def _process_day(task: Path, adapters: Adapters, inv: DayInventory, day: dict[st
         done = list(pool.map(
             lambda job: _work_segment(task, adapters, job[0], selector, job[1][0], job[1][1], density, following.get(job[0].name))
             if job[1][1] is not None else (job[1][0], []), zip(content, prepared)))
+    if directories and not (root_of(task) / date / "participants.json").exists():
+        session, session_note = discover_guests.estimate_day_session(task, date, directories, adapters)
+        day["session"] = session_note
+    peer_guests = discover_guests.confirmed_peer_guests(task, date, session)
+    multi_state = discover_guests.is_multi_collab_session(task, date, session)
+    if core_draws.load() is not None:
+        refreshed: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+        for seg, (_, prep), (rec, entries) in zip(content, prepared, done, strict=True):
+            seg_dir = root_of(task) / date / seg.name
+            if prep is not None and rec.get("status") == "SELECTED" and (seg_dir / "recall.json").is_file():
+                try:
+                    entries = label_segment_draws(
+                        prep, seg_dir, _ask_for(task, seg, adapters),
+                        peer_guests=peer_guests, is_multi_state=multi_state,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    rec["select"], rec["status"] = {"status": PHASE_FAILED, **_failure(exc)}, "SELECT_FAILED"
+                    entries = []
+            refreshed.append((rec, entries))
+        done = refreshed
     failures = [{"date": date, "segment": rec["name"], **rec[phase]} for rec, _ in done
                 for phase in ("prepare", "select") if rec.get(phase, {}).get("status") == PHASE_FAILED]
     failures += [{"date": date, "segment": rec["name"], "code": OWNER_MARK_NOT_COVERED,
@@ -470,34 +474,36 @@ def _process_day(task: Path, adapters: Adapters, inv: DayInventory, day: dict[st
         if state.exists() and entry["cid"] not in built:
             built[entry["cid"]] = _built_record(entry, state)
     if core_draws.has_stories():
-        # a candidate that cannot be followed is given the lines before it; the evening's candidates on the same matter
-        # take one seat; either becomes one clip.  A call the model did not answer: nothing is seated this round.
-        for key, call, purpose, run, failed in (
-                ("lead_ins", "lead-ins", discover_lead_in.PURPOSE, partial(_lead_ins, usable={s.name for s in content}), LEAD_IN_CALL_FAILED),
-                ("topics", "topics", discover_topics.PURPOSE, _topics, TOPICS_CALL_FAILED)):
-            ask = _ask_in(root_of(task) / date, date, f"{layout().session_root(date)}/discover", adapters, call=call, purpose=purpose)
-            day[key] = run(date, pool_entries, root_of(task) / date, ask)
-            if day[key]["status"] == failed:
-                failures.append({"date": date, "segment": "", "code": failed, "detail": day[key]["detail"]})
-                day["selection"] = {"policy": {"held": failed}, "pool": len(pool_entries), "seated": [], "rejected": [], **beat_funnel}
-                day["built"] = list(built.values())
-                day["status"] = PARTIAL
-                return failures + settled
         disc_remote = f"{layout().session_root(date)}/discover"
-        ask_pitch = _ask_in(root_of(task) / date, date, disc_remote, adapters, call="title-pitch", purpose=discover_title_pitch.PITCH_PURPOSE)
-        ask_blind = _ask_in(root_of(task) / date, date, disc_remote, adapters, call="title-blind", purpose=discover_title_pitch.BLIND_PURPOSE)
-        day["title_pitches"] = discover_title_pitch.run_day_pitches(date, pool_entries, root_of(task) / date, ask_pitch=ask_pitch, ask_blind=ask_blind, say=say)
-        if day["title_pitches"]["status"] == TITLE_PITCH_CALL_FAILED:
-            failures.append({"date": date, "segment": "", "code": TITLE_PITCH_CALL_FAILED, "detail": str(day["title_pitches"].get("detail") or "")})
-            day["selection"] = {"policy": {"held": TITLE_PITCH_CALL_FAILED}, "pool": len(pool_entries), "seated": [], "rejected": [], **beat_funnel}
+        day_dir = root_of(task) / date
+
+        def _hold_day(code: str, detail: str) -> list[dict[str, str]]:
+            failures.append({"date": date, "segment": "", "code": code, "detail": detail})
+            day["selection"] = {"policy": {"held": code}, "pool": len(pool_entries), "seated": [], "rejected": [], **beat_funnel}
             day["built"], day["status"] = list(built.values()), PARTIAL
             return failures + settled
+
+        ask_lead = _ask_in(day_dir, date, disc_remote, adapters, call="lead-ins", purpose=discover_lead_in.PURPOSE)
+        day["lead_ins"] = _lead_ins(date, pool_entries, day_dir, ask_lead, usable={s.name for s in content})
+        if day["lead_ins"]["status"] == LEAD_IN_CALL_FAILED:
+            return _hold_day(LEAD_IN_CALL_FAILED, str(day["lead_ins"].get("detail") or ""))
+        ask_pitch = _ask_in(day_dir, date, disc_remote, adapters, call="title-pitch", purpose=discover_title_pitch.PITCH_PURPOSE)
+        ask_blind = _ask_in(day_dir, date, disc_remote, adapters, call="title-blind", purpose=discover_title_pitch.BLIND_PURPOSE)
+        day["title_pitches"] = discover_title_pitch.run_day_pitches(date, pool_entries, day_dir, ask_pitch=ask_pitch, ask_blind=ask_blind, say=say)
+        if day["title_pitches"]["status"] == TITLE_PITCH_CALL_FAILED:
+            return _hold_day(TITLE_PITCH_CALL_FAILED, str(day["title_pitches"].get("detail") or ""))
+        ask_topics = _ask_in(day_dir, date, disc_remote, adapters, call="topics", purpose=discover_topics.PURPOSE)
+        day["topics"] = _topics(date, pool_entries, day_dir, ask_topics)
+        if day["topics"]["status"] == TOPICS_CALL_FAILED:
+            return _hold_day(TOPICS_CALL_FAILED, str(day["topics"].get("detail") or ""))
+        if day["topics"].get("groups"):
+            ask_coh = _ask_in(day_dir, date, disc_remote, adapters, call="topic-coherence", purpose=compilation.SELECT_PURPOSE)
+            day["topic_coherence"] = _topic_coherence(date, pool_entries, day_dir, ask_coh)
+            if day["topic_coherence"]["status"] == TOPIC_COHERENCE_CALL_FAILED:
+                return _hold_day(TOPIC_COHERENCE_CALL_FAILED, str(day["topic_coherence"].get("detail") or ""))
     released = released_seats(task, list(built.values()))
     already = [dict(b, released=released[b["cid"]]) if b["cid"] in released else b for b in built.values()]
-    if directories and not (root_of(task) / date / "participants.json").exists():
-        session, session_note = discover_guests.estimate_day_session(task, date, directories, adapters)
-        day["session"] = session_note
-    seating = seat_day(date, pool_entries, already)
+    seating = seat_day(date, pool_entries, already, peer_guests=peer_guests, is_multi_state=multi_state)
     for entry in seating.seated:
         try:
             if entry.get("topic_members"):
@@ -514,7 +520,7 @@ def _process_day(task: Path, adapters: Adapters, inv: DayInventory, day: dict[st
                         "rejected": seating.rejected,
                         # every burst of the day, how far it got, and whom its points seated in whose place (20-selection.md)
                         "bursts": clue_funnel(day["segments"], pool_entries, seating, set(built) | set(made_from)),
-                        "burst_swaps": burst_swaps(date, pool_entries, already, seating), **beat_funnel}
+                        "burst_swaps": burst_swaps(date, pool_entries, already, seating, peer_guests=peer_guests, is_multi_state=multi_state), **beat_funnel}
     day["built"] = list(built.values())
     spoken = [rec for rec, _ in done if rec["status"] != NO_SPEECH]
     day["status"] = NO_CONTENT if not spoken else PARTIAL if failures else COMPLETE
@@ -537,9 +543,7 @@ class Report:
 
 def discover(*, task: Path, adapters: Adapters, dates: Sequence[str] | None = None, selector: Selector | None = None,
              rescue_now: bool = False) -> Report:
-    """Run discovery over `dates`, or over the days that are recorded and not yet done (see the module docstring).  `rescue_now` with `dates`:
-    the recording-gap rescue of those days is started now, by hand - the one manual trigger of what a round does by itself;
-    a day a round would not process again is not processed again (no new preparing, selecting or seating), only its gaps are looked at."""
+    """Run discovery over `dates` (or recent unsettled archive dates); `rescue_now` triggers gap rescue only."""
     report, rescue_now = Report(), rescue_now and bool(dates)         # it names the days it rescues; alone it is an ordinary round
     remote = adapters.remote
     with _one_discover_at_a_time(task):

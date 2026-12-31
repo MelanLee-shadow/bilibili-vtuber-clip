@@ -224,6 +224,23 @@ def test_both_review_prompts_share_compilation_context_and_ordinary_bytes(tmp_pa
         assert original.count(homophone_rule) == (name == "review.md")
         assert original.count(f"与前后句矛盾{homophone_rule}。依据实际提供的材料写原话") == (name == "review.md")
         baseline = baseline.replace(homophone_rule, "")
+        # P3.4 structural seal gate: ordinary review.md upgrades item 3 and adds top-level structural verdict keys (review_held stays local).
+        p34_item3 = (
+            "3. 区间与合集结构完整性（决定能否放行封存，发现硬伤必须置 story_or_compilation_intact 为 false）：\n"
+            "   - 单条切片：核查成片区间是否切丢了「本片看点」或标题承诺的核心笑点/反转落点（MISSING_CORE_PAYOFF），或切掉了理解核心台词所必需的直接指代前因导致代词/因果悬空（BROKEN_SETUP_CHAIN）。\n"
+            "   - 多段拼接合集（场次说明含合集主题与各段选段理由时）：核查是否存在某一段实质内容与合集共同主题无关、仅靠同音词或顺口提及混入的独立异质故事（OFF_THEME_COMPILATION_PIECE），或跨时段硬切接缝开头缺乏自明语境、新场景异质铺垫喧宾夺主导致上下文严重断裂（BROKEN_COMPILATION_SEAM）。\n"
+            "   - 上述四类结构硬伤一旦确认，必须填 story_or_compilation_intact: false，并在 structural_fault_kind 填上述四类枚举之一、在 structural_reason 写明具体起止句号与事实依据；若仅是轻微节奏留白偏好且核心包袱、前因与合集主题均完整自足，保持 story_or_compilation_intact: true（structural_fault_kind 与 structural_reason 填 null），把节奏建议记入 notes。"
+        )
+        p34_json = ', "story_or_compilation_intact": true 或 false, "structural_fault_kind": "MISSING_CORE_PAYOFF、BROKEN_SETUP_CHAIN、OFF_THEME_COMPILATION_PIECE 或 BROKEN_COMPILATION_SEAM" 或 null, "structural_reason": "结构硬伤对应的字幕序号范围与原因" 或 null'
+        assert original.count(p34_item3) == (name == "review.md")
+        assert original.count(p34_json) == (name == "review.md")
+        if name == "review.md":
+            baseline = baseline.replace(p34_item3, "3. 区间：起止是否完整讲完一个故事（只写进 notes，不在这里改）。")
+            baseline = baseline.replace(
+                "review_md 只写判断和依据，不声称修改已采用或已进入成片包。\n",
+                "review_md 只写判断和依据，不声称修改已采用或已进入成片包。区间仍只写 notes。\n",
+            )
+            baseline = baseline.replace(p34_json, "")
         assert hashlib.sha256(baseline.encode()).hexdigest() == expected
     manifest = _manifest()
     manifest.update(theme="主题甲{materials}", hook="合集钩子乙{title_rules}")

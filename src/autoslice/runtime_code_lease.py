@@ -20,6 +20,7 @@ import sys
 LOCK_NAME = '.oci3-runtime-code.lock'
 LEASE_ENV = 'AUTOSLICE_RUNTIME_CODE_LEASE_FD'
 VERSION_ENV = 'AUTOSLICE_RUNTIME_VERSION_ROOT'
+_DEFAULT_PROC: Path | None = None
 
 
 def immutable_version(repo: Path) -> bool:
@@ -105,7 +106,7 @@ def acquire_version_lease(repo: Path, *, exclusive: bool = False, proc: Path | N
             # directory flock alone cannot cover already-running old code.
             marker = os.fsencode(str(version) + '/')
             max_cmdline = _cmdline_max_bytes()
-            proc_root = Path('/proc') if proc is None else proc
+            proc_root = (_DEFAULT_PROC if _DEFAULT_PROC is not None else Path('/proc')) if proc is None else proc
             processes = [p for p in proc_root.iterdir() if p.name.isdecimal()]
             if len(processes) > 4096:
                 raise RuntimeError('RUNTIME_VERSION_PROCESS_SCAN_FAILED')

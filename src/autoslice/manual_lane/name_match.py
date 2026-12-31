@@ -22,8 +22,9 @@ import re
 from collections.abc import Iterable, Sequence
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 
+from .. import provider_failure_class as pfc
 from ..text.acoustic_pinyin import phrase_words, text_pinyin_tokens, valid_syllables
 from ..profile.channel_profile import ChannelProfileError
 from ..text.romaji_kana import romaji_to_hiragana
@@ -34,6 +35,8 @@ from .lane_rules import rules
 if TYPE_CHECKING:
     from src.autoslice.base.cpa_gemini_client import JsonValue
     from .lane_rules import DetectionRules
+    PROPER_NOUNS: Path
+    ROSTER_SOURCES: Path | None
 
 
 class NameRow(TypedDict):
@@ -56,7 +59,6 @@ class UnresolvedSpelling(TypedDict, total=False):
     count: int | None
     note: str
 
-PROPER_NOUNS = channel.name_table("proper_nouns.json")   # the active channel's table
 SHARED_NODES = Path(__file__).resolve().parents[3] / "assets" / "manual_lane" / "knowledge" / "nodes.jsonl"
 _HAN = re.compile(r"[一-鿿]+")
 _MARKS = re.compile(r"[《》〈〉「」『』“”‘’\"']")      # marks that set a title or a quotation off inside a sentence
@@ -78,7 +80,23 @@ def _default_roster_path() -> Path | None:
         return None
 
 
-ROSTER_SOURCES: Path | None = _default_roster_path()
+_DYN_SLOTS: dict[str, pfc.DynamicAttrSlot] = {}
+_DYN_SLOTS.update(
+    pfc.install_dynamic_attrs(
+        {
+            "PROPER_NOUNS": lambda: channel.name_table("proper_nouns.json"),
+            "ROSTER_SOURCES": _default_roster_path,
+        }
+    )
+)
+
+
+def _proper_nouns_path() -> Path:
+    return cast(Path, _DYN_SLOTS["PROPER_NOUNS"].get())
+
+
+def _roster_sources_path() -> Path | None:
+    return cast("Path | None", _DYN_SLOTS["ROSTER_SOURCES"].get())
 
 
 @lru_cache(maxsize=8)
@@ -108,7 +126,7 @@ def _read_roster_cached(path_str: str, _mtime_ns: int, _size: int) -> tuple[tupl
 
 
 def _roster_entries() -> tuple[tuple[str, tuple[str, ...]], ...]:
-    path = ROSTER_SOURCES
+    path = _roster_sources_path()
     if path is None or not path.exists():
         return ()
     if not path.is_file():
@@ -213,14 +231,47 @@ def raw_pinyin(text: str) -> tuple[str, ...] | None:
 
 
 
-@lru_cache(maxsize=1)
-def table_rows() -> tuple[NameRow, ...]:
-    """The proper-noun table as written: name, aliases, role, note, origin (the note decides the spelling where the
-    table has one, e05 §5.1; it is read by name_consistency.py)."""
-    rows = cast(list[_NameInput], json.loads(PROPER_NOUNS.read_text(encoding="utf-8")))
+def _load_table_rows_from_path(path: Any) -> tuple[NameRow, ...]:
+    rows = cast(list[_NameInput], json.loads(path.read_text(encoding="utf-8")))
     return tuple({"name": str(r["name"]), "aliases": tuple(str(a) for a in r.get("aliases") or []),
                   "role": str(r.get("role") or ""), "note": str(r.get("note") or "")}
                  for r in rows if r.get("detection_name") is not False)
+
+
+def _table_rows_uncached() -> tuple[NameRow, ...]:
+    return _load_table_rows_from_path(_proper_nouns_path())
+
+
+@lru_cache(maxsize=8)
+def _table_rows_cached(path_str: str, _mtime_ns: int, _size: int) -> tuple[NameRow, ...]:
+    return _load_table_rows_from_path(Path(path_str))
+
+
+class _TableRowsLookup:
+    """The proper-noun table as written: name, aliases, role, note, origin (the note decides the spelling where the
+    table has one, e05 §5.1; it is read by name_consistency.py)."""
+
+    __name__ = "table_rows"
+    __qualname__ = "table_rows"
+    __wrapped__ = staticmethod(_table_rows_uncached)
+
+    def __call__(self) -> tuple[NameRow, ...]:
+        path = _proper_nouns_path()
+        if not isinstance(path, Path):
+            return _load_table_rows_from_path(path)
+        return _table_rows_cached(*channel.file_cache_key(path))
+
+    def cache_clear(self) -> None:
+        _table_rows_cached.cache_clear()
+
+    def cache_info(self) -> Any:
+        return _table_rows_cached.cache_info()
+
+    def cache_parameters(self) -> dict[str, int | bool | None]:
+        return channel.lru_cache_parameters(_table_rows_cached)
+
+
+table_rows = _TableRowsLookup()
 
 
 def _table() -> tuple[tuple[str, tuple[str, ...]], ...]:

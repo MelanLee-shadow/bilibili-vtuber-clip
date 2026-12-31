@@ -125,7 +125,10 @@ def _send_back_words(ctx, detail, *, by, cpa, process, pending, why):
         state.pop("review_call", None)      # the review reads the new pair afresh
         prior = (pending or {}).get("prior_changes") or {}
         state["pending_steps"] = list(("burn", *REWIND) if prior.get("subtitles") or prior.get("speakers") else REWIND)
-        fresh = {"request": f"pair-sent-back-{state['rewinds']}", "attempt": 0}
+        # Step-9 review objects to a hard fault in the words themselves (may be the title), so forbid repeating the
+        # rejected title (`review-sent-back-*`); cover-only send-backs (`pair-sent-back-*`) keep a good title body open.
+        prefix = "review-sent-back" if by == "review" else "pair-sent-back"
+        fresh = {"request": f"{prefix}-{state['rewinds']}", "attempt": 0}
         if previous:
             fresh["previous_title"] = previous
         ctx.state.data[title_acceptance.FRESH_TITLE_KEY] = fresh

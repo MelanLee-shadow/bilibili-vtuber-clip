@@ -20,7 +20,8 @@ from . import (
     gates,
     normalize,
 )
-from .adapters import PROFILE_ENV, REMOTE_PY, REMOTE_REPO, root_script
+from . import adapters, step_io
+from .adapters import root_script
 from .clip_init import clip_entry
 from .discover_select import MUST_CUT, OWNER_MARK
 from .layout import layout
@@ -34,7 +35,6 @@ from .source_read import (
 from .srt_text import SrtCue, _context_lines, _json_from_text, format_srt, window_cues
 from .state import RECUT_CLEANUP_FAILED, RECUT_PENDING, StateError, recut_cleanup_needed
 from .step_io import (
-    ROOM_ID,
     _ask_cpa,
     _clip,
     _cpa_ok,
@@ -590,9 +590,10 @@ def _source_intervals(ctx: Ctx, clip: ClipInfo, start: float, end: float) -> lis
     """The real recording intervals of the clip: one for an ordinary clip; for a same-session compilation, every
     piece's own recording and interval (not the joined file)."""
     manifest = compilation.load_manifest(ctx.clip_dir)
+    room_id = step_io.current_room_id()
     if manifest is None:
-        return [{"recording": clip["source_name"], "room_id": ROOM_ID, "start_seconds": start, "end_seconds": end}]
-    return [{"recording": row["recording"], "room_id": ROOM_ID, "start_seconds": row["source_start_ms"] / 1000,
+        return [{"recording": clip["source_name"], "room_id": room_id, "start_seconds": start, "end_seconds": end}]
+    return [{"recording": row["recording"], "room_id": room_id, "start_seconds": row["source_start_ms"] / 1000,
              "end_seconds": row["source_end_ms"] / 1000}
             for row in compilation.source_intervals(manifest, round(start * 1000), round(end * 1000))]
 
@@ -638,9 +639,9 @@ def step0_dedupe(ctx: Ctx) -> StepOutcome:
     bcut_env = f"MANUAL_LANE_BCUT_ENABLED={'1' if asr_plan.bcut_enabled else '0'} "
     xasr_dir = os.environ.get("FREE_ASR_XASR_MODEL_DIR") or layout().xasr_model_dir
     xasr_env = f"FREE_ASR_XASR_MODEL_DIR={shlex.quote(xasr_dir)} " if xasr_dir else ""
-    cmd = (f"cd {REMOTE_REPO} && env {PROFILE_ENV} {bcut_env}{xasr_env}"
+    cmd = (f"cd {adapters.REMOTE_REPO} && env {adapters.PROFILE_ENV} {bcut_env}{xasr_env}"
            f"FREE_ASR_COOLDOWN_DIR={pace_dir} FREE_ASR_SERIAL_LOCK_DIR={pace_dir} "
-           f"{REMOTE_PY} -B scripts/check_external_duplicate_clips.py "
+           f"{adapters.REMOTE_PY} -B scripts/check_external_duplicate_clips.py "
            f"--package {rd}/dedup/package.json --output {rd}/dedup/result.json "
            f"--evidence-dir {rd}/dedup/evidence --audio-work-dir {rd}/dedup/audio --upload-account if-configured "
            f"--asr-cache-dir {layout().external_asr_cache_dir} {asr_flag}"

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -129,9 +130,14 @@ def load_table(path: Path | str) -> dict:
 def default_content_sha256(spec: Mapping) -> str:
     """Fallback content key when the caller has no finished-content hash: lines text plus frame name."""
 
+    raw_frame = spec.get("frame") or spec.get("bg")
+    if isinstance(raw_frame, (str, os.PathLike)) and raw_frame:
+        frame_name: object = Path(raw_frame).name or os.fspath(raw_frame)
+    else:
+        frame_name = raw_frame
     payload = {
         "lines": [line.get("text") for line in spec.get("lines", []) if isinstance(line, Mapping)],
-        "frame": spec.get("frame") or spec.get("bg"),
+        "frame": frame_name,
     }
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 

@@ -21,15 +21,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
 from src.autoslice.text import listen_marks
 from src.autoslice.text.romaji_kana import fold_romaji_words, kana_as_hiragana
+from .. import provider_failure_class as pfc
 from . import channel
 
 if TYPE_CHECKING:
+    HOST: str
     from .normalize import LoneChar
     from .overlap_join import OverlapInfo
     from .srt_text import TimedText
     from .subtitle_track import TrackCue
 
-HOST = channel.HOST_LABEL
+pfc.install_dynamic_aliases({"HOST": (channel, "HOST_LABEL")})
 _LAUGH_RE = re.compile(rf"[（(]\s*笑\s*[)）]|{listen_marks.UNSURE}")      # laughter and the listening step's uncertainty mark (text.listen_marks)
 _SRT_TIME = re.compile(r"(\d+):(\d+):(\d+)[,.](\d+)")
 _SPEAKER_PREFIX = re.compile(r"^\[([^\]]+)\]\s*")
@@ -235,7 +237,7 @@ def _is_host(name: str | None) -> bool | None:
     """Binary host/guest.  None = undecided (no prediction or 未知)."""
     if name is None or name in ("", "未知"):
         return None
-    return name == HOST
+    return name == channel.HOST_LABEL
 
 
 def score_rows(rows: Sequence[ScoreRow]) -> ScoreSummary:

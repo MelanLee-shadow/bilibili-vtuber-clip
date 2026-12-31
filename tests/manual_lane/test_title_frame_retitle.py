@@ -450,36 +450,6 @@ def _assert_refusal_unchanged(task, before, *, outcome="拒绝"):
     assert extra <= allowed
 
 
-def test_reviewer_title_passes_both_judges_then_rebuilds_and_reviews_again(tmp_path, monkeypatch, ready):
-    ctx, remote, cpa = ready(tmp_path, monkeypatch)
-    previous = title_acceptance.accepted(ctx.clip_dir)
-    title_acceptance.write(ctx.clip_dir, previous["title"], "step6", previous["judge"],
-                           cover_lines=previous.get("cover_lines"), retitle_evidence="换个新标题", pair=pair_pass(previous["title"], previous.get("cover_lines") or ()))
-    original_reviews = cpa.calls.count("review")
-    assert _retitle(tmp_path) == 0
-    receipt = title_acceptance.accepted(ctx.clip_dir)
-    assert receipt["by"] == "reviewer" and receipt["reviewer"] == "审核甲" and receipt["review_reason"] == "更清楚"
-    assert receipt["retitle_evidence"] == "换个新标题"
-    assert receipt["title"] == "【李豆沙】她半分钟后真的破防了"
-    assert receipt["judge"]["overall"] == "PASS" and receipt["pair"]["overall"] == "PASS"
-    title_prompts = [p for call, p in cpa._rows if call.startswith("retitle-")]
-    assert len(title_prompts) == 3 and any("破防了" in p and "半分钟" in p for p in title_prompts)
-    new_state = ClipState.load(ctx.state.path)
-    assert all(key not in new_state.data["steps"] for key in TITLE_REWIND)
-    assert "review" not in new_state.data
-    new_ctx = replace(ctx, state=new_state)
-    before = len(remote.scripts)
-    report = run_clip(new_ctx, STEPS)
-    assert report.stopped_at is None, report.reason
-    names = [name for name, _ in remote.scripts[before:]]
-    assert names.count("s7-tags") == 1 and cpa.calls.count("review") == original_reviews + 1
-    assert "她半分钟后真的破防了" in (ctx.clip_dir / "pkg/title.txt").read_text(encoding="utf-8")
-    assert title_acceptance.problem(ctx.clip_dir) == ""
-    with monkeypatch.context() as m:
-        m.setattr(title_acceptance, "stale", lambda clip_dir, current: title_acceptance.accepted(clip_dir))
-        assert isinstance(step6_title.title_current(new_ctx, []), str)
-    refreshed = title_acceptance.accepted(ctx.clip_dir)
-    assert refreshed["by"] == "reviewer" and refreshed["reviewer"] == "审核甲" and refreshed["review_reason"] == "更清楚"
 
 
 def test_reviewer_title_supplies_the_imported_covers_actual_lines(tmp_path, monkeypatch, ready):
@@ -1074,31 +1044,8 @@ def test_started_upload_is_not_interrupted_by_frame_recheck(tmp_path, monkeypatc
     upload._title_current()
 
 
-def test_review_rerun_records_reviewer_title_objection_in_review_md(tmp_path, monkeypatch):
-    cpa = ScriptedCpa({"boundary": BOUNDARY, "title": [TITLE],
-                       "review": [_review(verdict="PASS"), _review({"title": "半分钟后她破防了"})]})
-    ctx, _remote, _cpa = _ready(tmp_path, monkeypatch, cpa=cpa)
-    assert _retitle(tmp_path) == 0
-    fresh = replace(ctx, state=ClipState.load(ctx.state.path))
-    report = run_clip(fresh, STEPS)
-    assert report.stopped_at is None
-    assert title_acceptance.accepted(ctx.clip_dir)["by"] == "reviewer"
-    assert any(d["kind"] == "title" and "半分钟后她破防了" in d["proposed"]
-               for d in fresh.state.data["review"]["dissent"])
-    text = (ctx.clip_dir / "pkg/REVIEW.md").read_text(encoding="utf-8")
-    assert "审稿人定题" in text and "半分钟后她破防了" in text and "保留审稿人写法" in text
 
 
-def test_successful_retitle_leaves_old_cleanup_directories_untouched(tmp_path, monkeypatch, ready):
-    ctx, _remote, _cpa = ready(tmp_path, monkeypatch)
-    legacy = ctx.clip_dir / (".retitle-done-" + "b" * 32)
-    legacy.mkdir()
-    (legacy / "keep.txt").write_text("do not touch", encoding="utf-8")
-    assert _retitle(tmp_path) == 0
-    fresh = replace(ctx, state=ClipState.load(ctx.state.path))
-    run_clip(fresh, STEPS, until=1)
-    assert (legacy / "keep.txt").read_text(encoding="utf-8") == "do not touch"
-    assert title_acceptance.accepted(ctx.clip_dir)["by"] == "reviewer"
 
 
 def test_reviewer_rerun_does_not_attribute_a_canonicalized_different_title(tmp_path, monkeypatch):

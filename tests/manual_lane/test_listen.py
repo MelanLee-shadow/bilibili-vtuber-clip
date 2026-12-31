@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 
 import pytest
@@ -103,7 +104,7 @@ def test_clip_queue_and_write_queue_cut_audio_on_oci3_and_write_static_page(tmp_
         plans.append(plan)
     assert len(plans[0]["items"]) == 1 and len(plans[1]["items"]) == 1
 
-    def on_script(name, body, remote):
+    def on_script(_name, body, remote):
         for out in re.findall(r"-b:a \S+ (\S+\.mp3)", body):
             remote.files[out] = b"ID3-fake"
         return type("R", (), {"rc": 0, "stdout": "AUDIO_DONE\n", "stderr": ""})()
@@ -129,7 +130,7 @@ def test_clip_without_a_cut_product_is_skipped(tmp_path):
     assert clip_queue(cid="c_none", state_data=state_data, clip_dir=tmp_path / "missing") is None
 
 
-def test_page_is_static_muted_and_never_autoplays(tmp_path):
+def test_page_is_static_muted_and_never_autoplays():
     texts = ["甲", "乙", "丙"]
     bcut = _cues(texts)
     evil = "</script><script>window.bad=1</script>"
@@ -187,7 +188,7 @@ def _task_with_clip(tmp_path, cid: str, doubts: list[dict]):
 
 
 def test_import_stores_labels_with_export_hash_and_refuses_anchor_drift(tmp_path):
-    task, state = _task_with_clip(tmp_path, "c1", [_doubt(3, current="句3")])
+    task, _state = _task_with_clip(tmp_path, "c1", [_doubt(3, current="句3")])
     good = tmp_path / "ok.json"
     good.write_text(json.dumps(_export({"c1:d003": _row()}), ensure_ascii=False), encoding="utf-8")
     summary = import_labels(task, good)
@@ -240,7 +241,7 @@ def test_generated_remote_bodies_are_valid_bash(tmp_path):
     texts = ["甲", "乙", "丙"]
     state_data, clip_dir = _clip_on_disk(tmp_path, "c_b", [_doubt(2, current="乙")], texts=texts)
     plan = clip_queue(cid="c_b", state_data=state_data, clip_dir=clip_dir)
-    remote = FakeRemote(on_script=lambda name, body, r: type("R", (), {"rc": 0, "stdout": "AUDIO_DONE", "stderr": ""})())
+    remote = FakeRemote(on_script=lambda _name, _body, _r: type("R", (), {"rc": 0, "stdout": "AUDIO_DONE", "stderr": ""})())
     for it in plan["items"]:
         remote.files[f"/r/c_b/listen-queue/{it['audio_file']}"] = b"x"
     from src.autoslice.manual_lane.listen import cut_audio
@@ -306,3 +307,30 @@ def test_named_doubt_must_exist_in_doubts_json():
 
 def test_listen_queue_refuses_a_malformed_doubt_spec(tmp_path):
     assert cli.main(["listen-queue", "--task-dir", str(tmp_path), "--doubt", "no-colon"]) == 2
+
+
+def test_page_has_copy_button_keyboard_shortcuts_dark_mode_and_keeps_muted_redline():
+    bcut = _cues(["甲", "乙", "丙"])
+    items = build_items(cid="c1", doubts=[_doubt(2, current="乙")], bcut_cues=bcut, final_cues=bcut, cut_len=CUT_LEN)
+    page = render_page(items, generated_at="2026-12-26T00:00:00Z")
+    assert '<audio controls muted preload="none" src="audio/' in page
+    assert "autoplay" not in page.lower() and ".play(" not in page and "new Audio" not in page
+    assert 'id="bCopy"' in page and "copyJson" in page
+    assert "prefers-color-scheme: dark" in page and ".q.sel{" in page
+    for token in ("ArrowDown", "ArrowUp", "Spacebar", "editing(e.target)", "toggleAudio", "lk === 'c'", "lk === 'n'"):
+        assert token in page
+
+
+def test_listen_uses_unified_template_and_supports_optional_track_switcher():
+    bcut = _cues(["甲", "乙", "丙"])
+    items = build_items(cid="c1", doubts=[_doubt(2, current="乙")], bcut_cues=bcut, final_cues=bcut, cut_len=CUT_LEN)
+    tracks = [{"id": "mix", "label": "混音", "dir": "audio"}, {"id": "t0", "label": "主轨", "dir": "audio_t0"}]
+    page = render_page(items, generated_at="2026-12-27T00:00:00Z", tracks=tracks)
+    assert 'data-mode="doubts"' in page and 'data-version="listen-queue-v1"' in page
+    assert 'id="trackBar"' in page and '"label":"主轨"' in page
+    assert page.count("<audio ") == 1 and 'preload="none"' in page and "muted" in page
+    scripts = re.findall(r"<script>(.*?)</script>", page, flags=re.S)
+    assert len(scripts) == 1
+    if shutil.which("node") is None:
+        pytest.skip("node binary not found in PATH")
+    assert subprocess.run(["node", "--check"], input=scripts[0].encode("utf-8"), check=False).returncode == 0

@@ -56,12 +56,28 @@ import datetime as dt
 import html
 import json
 import re
+import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from . import peer_clips, text_overlap
+from .collab_regime_core import (
+    DEFAULT_COMMON_EXCLUSIONS,
+    VALID_AUDIO_SUPPORT_STATES,
+    AudioSupportState,
+    SessionRegime,
+    classify_audio_support,
+    classify_session_regime,
+    confirm_candidate,
+    is_degraded_record,
+    is_multi_state,
+    match_longest_entities,
+    normalize_regime_key,
+    open_nonhost_min_chunks,
+    voice_min_chunks_for_window,
+)
 from .lane_rules import rules
 from .speaker_v8 import GUEST_LABEL, HOST
 
@@ -98,7 +114,7 @@ def streamers(ctx: Ctx) -> dict[str, list[str]]:
         raise InputUnreadable("知识图（当天联动嘉宾的名单）", loaded.reason)
     try:
         registry = set(load_related_streamers())
-    except Exception as exc:  # noqa: BLE001 - without it a guest's formal spelling (the title prefix) silently changes
+    except Exception as exc:  # without it a guest's formal spelling (the title prefix) silently changes
         raise InputUnreadable("联动主播登记（嘉宾正式名）", exc) from exc
     # accepted persons only, detection_name=false ones too (chat writing 安晚 or 礼墨 is evidence); never a candidate or a shared nickname
     shared = graph.shared_nicknames()
@@ -128,14 +144,26 @@ def streamers(ctx: Ctx) -> dict[str, list[str]]:
     return {name: sorted(spellings) for name, spellings in out.items() if name not in within}
 
 
+def _read_chat_json(path: Path) -> list[str]:
+    """Read plain danmaku text lines from a single JSON file (`danmaku/session.json` or `danmaku/lines.json`)."""
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    rows = data.get("rows") if isinstance(data, dict) else data
+    if not isinstance(rows, list):
+        return []
+    return [str(r.get("text") or "") for r in rows if isinstance(r, dict) and "type" not in r and r.get("text")]
+
+
 def session_chat(clip_dir: Path) -> list[str]:
     """The session's chat texts (step 3's whole-session cache; the clip's own lines when there is none)."""
     for name in ("danmaku/session.json", "danmaku/lines.json"):
         path = clip_dir / name
         if path.exists():
-            data = json.loads(path.read_text(encoding="utf-8"))
-            rows = data["rows"] if isinstance(data, dict) else data
-            return [str(r.get("text") or "") for r in rows if isinstance(r, dict) and "type" not in r and r.get("text")]
+            return _read_chat_json(path)
     return []
 
 
@@ -155,10 +183,247 @@ def _detector() -> Callable[[str, Sequence[str]], bool]:
     return lambda text, spellings: any(_spelled(s, text, least, common) for s in spellings)
 
 
-def mentions(chat: Sequence[str], known: dict[str, list[str]]) -> dict[str, list[str]]:
-    """Each person -> the chat lines that name her (any number)."""
-    writes = _detector()
-    return {name: [t for t in chat if writes(t, spellings)] for name, spellings in known.items()}
+_GOSSIP_TITLE_CUES: tuple[str, ...] = (
+    "提到", "提及", "聊起", "聊到", "说起", "说到", "谈起", "谈到",
+    "吐槽", "八卦", "评价", "锐评", "点评", "模仿", "怎么有",
+    "看切片", "看视频", "看录播", "看回放", "看二创", "看新歌", "听新歌",
+    "聊八卦", "切片", "视频", "录播", "回放", "新歌", "翻唱",
+    "二创", "刷到", "安利", "回应", "和粉丝", "跟粉丝", "私信",
+)
+_GOSSIP_TITLE_RE = re.compile(
+    r"(?:看|听)[^，。！？\s]{0,12}(?:切片|视频|录播|回放|新歌|翻唱|二创|直播)"
+)
+_COPRESENCE_TITLE_CUES: tuple[str, ...] = ("现场", "同场", "同框", "礼物", "一起", "合体", "连线")
+_DEFAULT_CALLIN_CUES: tuple[str, ...] = ("连麦", "水友", "点歌连麦", "观众连麦", "上麦")
+_DEFAULT_COLLAB_CUES: tuple[str, ...] = (
+    "联动", "礼物交换", "交换礼物", "圆桌", "茶话会", "派对", "线下", "合宿",
+    "聚会", "团建", "多人", "双人", "三人", "四人", "五人",
+)
+_DEFAULT_SOLO_TITLE_CUES: tuple[str, ...] = (
+    "单人", "单排", "单刷", "单通", "独自", "个人回", "个人杂谈", "个人歌回",
+)
+_DEFAULT_RECAP_TITLE_CUES: tuple[str, ...] = (
+    "感想", "回顾", "回忆", "复盘", "总结", "repo", "游记", "返图", "后记", "vlog", "回看",
+)
+_DEFAULT_COLLAB_TITLE_EXCLUSIONS: tuple[str, ...] = (
+    "动物派对", "猛兽派对", "蛋仔派对", "马力欧派对", "马里奥派对", "派对之星", "派对游戏", "线下漫展",
+)
+_DEFAULT_GROUP_PEER_CUES: tuple[str, ...] = ("几个人", "线下", "同框", "嘉宾", "联动", "全员")
+_CHAT_NONLIVE_COLLAB_RE = re.compile(
+    r"(?:期待|下次|以后|以后再|什么时候|啥时候|想看|希望|求|上次|之前|以前).{0,4}(?:联动|同框|线下|嘉宾|全员)"
+)
+_NAMED_HONORIFIC_RE = re.compile(
+    r"(?:^|[^\u4e00-\u9fff]|[和跟与及、])"
+    r"(?![我的她他是这那有在找跟和与给问当做叫喊听看帮请像让被把对向从离比好大小老新旧女男])"
+    r"([\u4e00-\u9fff])老师"
+)
+
+
+def _has_gossip_title_cue(title: str) -> bool:
+    """True when a clip/room title frames a peer as talked-about / watched-media rather than co-present."""
+    return any(g in title for g in _GOSSIP_TITLE_CUES) or bool(_GOSSIP_TITLE_RE.search(title))
+
+
+def _host_honorific_chars() -> frozenset[str]:
+    """CJK characters from the channel host's own names, excluded from colleague honorific detection."""
+    from src.autoslice.profile.channel_envelope import HOST_NAMES
+
+    return frozenset(ch for s in (HOST, *HOST_NAMES) for ch in s if "\u4e00" <= ch <= "\u9fff")
+
+
+def _has_non_host_honorific(line: str, host_chars: frozenset[str]) -> bool:
+    return any(m.group(1) not in host_chars for m in _NAMED_HONORIFIC_RE.finditer(line))
+
+
+def all_person_surfaces(ctx: Ctx) -> list[str]:
+    """Return all accepted person surfaces from the knowledge graph for longest-entity span masking."""
+    from . import graph_context
+
+    loaded = graph_context.load(ctx)
+    if loaded.graph is None:
+        return []
+    surfaces: set[str] = set()
+    for node in loaded.graph.nodes.values():
+        if node.kind == "person" and node.status == "accepted":
+            surfaces.update(node.surfaces())
+    return sorted(surfaces)
+
+
+def _match_entities(
+    text: str,
+    known: Mapping[str, Sequence[str]],
+    masker_surfaces: Sequence[str] = (),
+) -> list[str]:
+    det = rules("detection")
+    least = max(1, int(det.get("latin_min_letters") or 1))
+    common = {w.lower() for w in det.get("latin_common_words") or []}
+    exclusions = tuple(rules("collab_guests").get("common_alias_exclusions") or DEFAULT_COMMON_EXCLUSIONS)
+    return match_longest_entities(
+        text,
+        known,
+        masker_surfaces,
+        exclusions,
+        latin_min_letters=least,
+        latin_common_words=common,
+    )
+
+
+def _title_has_collab_cue(title: str, cfg: Mapping[str, Any] | None = None) -> bool:
+    """True when a room title signals live co-present collab, excluding solo/recap/gossip/game-title false cues."""
+    if not title or not title.strip():
+        return False
+    cfg_map = cfg if cfg is not None else rules("collab_guests")
+    solo_cues = tuple(cfg_map.get("title_solo_cues") or _DEFAULT_SOLO_TITLE_CUES)
+    recap_cues = tuple(cfg_map.get("title_recap_cues") or _DEFAULT_RECAP_TITLE_CUES)
+    exclusions = tuple(cfg_map.get("title_collab_exclusions") or _DEFAULT_COLLAB_TITLE_EXCLUSIONS)
+    collab_cues = tuple(cfg_map.get("title_collab_cues") or _DEFAULT_COLLAB_CUES)
+    low = title.casefold()
+    if any(c.casefold() in low for c in solo_cues):
+        return False
+    if any(c.casefold() in low for c in recap_cues):
+        return False
+    if _has_gossip_title_cue(title):
+        return False
+    masked = title
+    for ex in sorted(exclusions, key=lambda s: (-len(s), s)):
+        if ex:
+            masked = masked.replace(ex, " ")
+    return any(cue in masked for cue in (*collab_cues, "×"))
+
+
+def _title_blocks_open_live_audio(title: str, cfg: Mapping[str, Any] | None = None) -> bool:
+    """True when an explicit solo, gossip/watch-video, or pure recap/excluded-activity room title disqualifies segment OOD audio."""
+    if not title or not title.strip():
+        return False
+    cfg_map = cfg if cfg is not None else rules("collab_guests")
+    solo_cues = tuple(cfg_map.get("title_solo_cues") or _DEFAULT_SOLO_TITLE_CUES)
+    low = title.casefold()
+    if any(c.casefold() in low for c in solo_cues):
+        return True
+    if _has_gossip_title_cue(title):
+        return True
+    recap_cues = tuple(cfg_map.get("title_recap_cues") or _DEFAULT_RECAP_TITLE_CUES)
+    exclusions = tuple(cfg_map.get("title_collab_exclusions") or _DEFAULT_COLLAB_TITLE_EXCLUSIONS)
+    collab_cues = tuple(cfg_map.get("title_collab_cues") or _DEFAULT_COLLAB_CUES)
+    has_recap = any(c.casefold() in low for c in recap_cues)
+    has_exclusion = any(ex and ex in title for ex in exclusions)
+    if has_recap or has_exclusion:
+        masked = title
+        for ex in sorted(exclusions, key=lambda s: (-len(s), s)):
+            if ex:
+                masked = masked.replace(ex, " ")
+        if not any(cue in masked for cue in (*collab_cues, "×")):
+            return True
+    return False
+
+
+def _extract_regime_signals(
+    title: str,
+    chat: Sequence[str],
+    host_posted: Sequence[str],
+    known: Mapping[str, Sequence[str]],
+    *,
+    masker_surfaces: Sequence[str] = (),
+) -> dict[str, int | bool]:
+    """Extract generic structural interaction-regime cues from room title and danmaku."""
+    _ = (host_posted, known, masker_surfaces)
+    cfg = rules("collab_guests")
+    callin_cues = tuple(cfg.get("title_callin_cues") or _DEFAULT_CALLIN_CUES)
+    group_cues = tuple(cfg.get("chat_group_peer_cues") or _DEFAULT_GROUP_PEER_CUES)
+    exclusions = tuple(cfg.get("title_collab_exclusions") or _DEFAULT_COLLAB_TITLE_EXCLUSIONS)
+    sorted_exclusions = sorted((ex for ex in exclusions if ex), key=lambda s: (-len(s), s))
+    title_callin_cue = any(cue in title for cue in callin_cues)
+    title_collab_cue = _title_has_collab_cue(title, cfg)
+    host_chars = _host_honorific_chars()
+    chat_callin_hits = sum(1 for line in chat if any(cue in line for cue in callin_cues))
+    chat_group_peer_hits = 0
+    for line in chat:
+        if any(cue in line for cue in callin_cues):
+            continue
+        masked_line = line
+        for ex in sorted_exclusions:
+            if ex in masked_line:
+                masked_line = masked_line.replace(ex, " ")
+        live_group_line = _CHAT_NONLIVE_COLLAB_RE.sub(" ", masked_line)
+        if any(cue in live_group_line for cue in group_cues) or _has_non_host_honorific(masked_line, host_chars):
+            chat_group_peer_hits += 1
+    return {
+        "title_collab_cue": title_collab_cue,
+        "title_callin_cue": title_callin_cue,
+        "chat_callin_hits": chat_callin_hits,
+        "chat_group_peer_hits": chat_group_peer_hits,
+    }
+
+
+def _room_title_links(
+    room_title: str,
+    known: Mapping[str, Sequence[str]],
+    *,
+    title_collab_cue: bool,
+    title_callin_cue: bool,
+    masker_surfaces: Sequence[str] = (),
+) -> dict[str, list[str]]:
+    """Direct host room-title tie when a collab-cued non-callin non-gossip live room title names a registered peer."""
+    if not room_title or not title_collab_cue or title_callin_cue:
+        return {}
+    if _has_gossip_title_cue(room_title):
+        return {}
+    return {name: [room_title] for name in _match_entities(room_title, known, masker_surfaces)}
+
+
+def day_xml_context(ctx: Ctx, date: str) -> tuple[str, list[str], bool]:
+    """Recover (room_title, chat_lines, local_xml_nonempty) with full-day priority (CE-14 / Stage 2 B4).
+
+    Chat source priority prevents clip-level `danmaku/lines.json` (e.g. joined clip or OCR fallback)
+    from shadowing full-day `discover/<date>/seg*/source.xml`:
+      1. `danmaku/session.json` when at least as complete as discover segment XMLs;
+      2. Full-day `discover/<date>/seg*` XMLs;
+      3. `danmaku/session.json` (if non-empty);
+      4. Clip-level `danmaku/lines.json` as last-resort fallback.
+    """
+    from . import discover_guests
+
+    local_title = room_title(ctx.clip_dir)
+    full_session_chat = _read_chat_json(ctx.clip_dir / "danmaku/session.json")
+    seg_titles: list[str] = []
+    seg_chat: list[str] = []
+    if date:
+        day_dir = _task(ctx) / "discover" / date
+        if day_dir.is_dir():
+            seg_dirs = sorted(p for p in day_dir.iterdir() if p.is_dir())
+            if seg_dirs:
+                scan = discover_guests.scan_day_xmls(seg_dirs)
+                seg_titles = list(scan["titles"])
+                seg_chat = list(scan["chat_lines"])
+    merged_titles: list[str] = []
+    for t in ([local_title] if local_title else []) + seg_titles:
+        if t and t not in merged_titles:
+            merged_titles.append(t)
+    title = " / ".join(merged_titles)
+    if full_session_chat and len(full_session_chat) >= len(seg_chat):
+        chat = full_session_chat
+    elif seg_chat:
+        chat = seg_chat
+    elif full_session_chat:
+        chat = full_session_chat
+    else:
+        chat = _read_chat_json(ctx.clip_dir / "danmaku/lines.json")
+    local_xml_nonempty = bool(title or chat or seg_titles or seg_chat)
+    return title, chat, local_xml_nonempty
+
+
+def mentions(
+    chat: Sequence[str],
+    known: Mapping[str, Sequence[str]],
+    *,
+    masker_surfaces: Sequence[str] = (),
+) -> dict[str, list[str]]:
+    """Each person -> the chat lines that name her (longest-surface-first exclusive span matching)."""
+    out: dict[str, list[str]] = {name: [] for name in known}
+    for t in chat:
+        for name in _match_entities(t, known, masker_surfaces):
+            out[name].append(t)
+    return out
 
 
 def room_title(clip_dir: Path) -> str:
@@ -225,7 +490,25 @@ def _pairs(texts: Sequence[str]) -> set[str]:
 def _host_spellings() -> set[str]:
     from src.autoslice.profile.channel_envelope import HOST_NAMES
 
-    return {HOST, *HOST_NAMES}
+    from . import channel
+
+    out = {HOST, *HOST_NAMES}
+    nodes_path = channel.asset("knowledge/nodes.jsonl")
+    if nodes_path.exists():
+        try:
+            for raw in nodes_path.read_text(encoding="utf-8").splitlines():
+                if not raw.strip():
+                    continue
+                node = json.loads(raw)
+                if node.get("kind") == "person" and (node.get("names") or {}).get("display") == HOST:
+                    for alias in node.get("aliases") or ():
+                        s = str(alias).strip()
+                        if len(s) >= 2 and all("\u4e00" <= ch <= "\u9fff" for ch in s):
+                            out.add(s)
+                    break
+        except (OSError, ValueError):
+            pass
+    return out
 
 
 def linked(dynamics: Dynamics, date: str, title: str = "") -> dict[str, list[str]]:
@@ -278,7 +561,9 @@ def needed(ctx: Ctx, *, heard: bool | None = None) -> bool:
     """Someone else speaks in this clip, and its session's guests are the lane's to name: nobody is named yet, or they
     were named from the day's record (`guest_evidence`), which may hold more people by now.  A session whose guests
     were written by hand is left as written.  `heard` is step 4's answer before the lines carry speakers (the
-    voiceprint hears others, step4_speaker.guests_heard); without it, a line step 4 labelled as a guest's."""
+    voiceprint hears others, step4_speaker.guests_heard); without it, a line step 4 labelled as a guest's, or a clip
+    whose session/day-record still carries prior multi-state or multi-speech evidence that must be refreshed after a
+    pure-host `speaker/speaker.srt` rebuild."""
     from .config import participant_names
     from .subtitle_track import read_track
 
@@ -286,7 +571,31 @@ def needed(ctx: Ctx, *, heard: bool | None = None) -> bool:
         return False
     if heard is not None:
         return heard
-    return any(c.get("speaker") == GUEST_LABEL for c in read_track(ctx.clip_dir))
+    if any(c.get("speaker") == GUEST_LABEL for c in read_track(ctx.clip_dir)):
+        return True
+    ge = ctx.session.get("guest_evidence")
+    if bool(ctx.session.get("collab_multi_state")) or (
+        isinstance(ge, Mapping)
+        and (bool(ge.get("is_multi_state")) or bool(ge.get("collab_multi_state")) or bool(ge.get("guests")))
+    ):
+        return True
+    date = str(ctx.session.get("recording_date") or "")
+    cid = str((ctx.state.data.get("clip") or {}).get("cid") or "")
+    if date and cid:
+        cache = _task(ctx) / CACHE.format(date=date)
+        if cache.is_file():
+            try:
+                rec = json.loads(cache.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                rec = None
+            if isinstance(rec, Mapping):
+                clips = rec.get("clips")
+                prev = clips.get(cid) if isinstance(clips, Mapping) else None
+                if isinstance(prev, Mapping) and (
+                    bool(prev.get("live_multi_speech")) or bool(prev.get(SUBTITLES))
+                ):
+                    return True
+    return False
 
 
 class GuestsUnknown(RuntimeError):
@@ -305,23 +614,31 @@ VOICE_UNITS = "speaker/chunks-units.json"      # where each chunk lies in the cl
 _BRACKET = re.compile(r"【([^【】]*)】")
 
 
-def _confident(clip_dir: Path, min_prob: float) -> tuple[list[str], list[tuple[str, str]]]:
-    """(the classifier's guest classes, [(chunk id, the guest class it holds with at least `min_prob`)]) of the clip's
-    chunk run; ([], []) for a clip without one (no voiceprint workspace, a revision)."""
+def _confident_with_total(clip_dir: Path, min_prob: float) -> tuple[list[str], list[tuple[str, str]], int]:
+    """(guest classes, [(chunk id, confident guest class)], total_ok_chunks) of the clip's chunk run."""
     path = clip_dir / VOICE_PREDS
     if not path.exists():
-        return [], []
+        return [], [], 0
     classes: dict[str, None] = {}
     held = []
+    total_ok = 0
     for row in json.loads(path.read_text(encoding="utf-8"))["predictions"]:
         if not row.get("ok"):
             continue
+        total_ok += 1
         probs = {str(k): float(v) for k, v in row["probs"].items()}
         classes.update(dict.fromkeys(k for k in probs if k != HOST))
         top = max(probs, key=probs.__getitem__)
         if top != HOST and probs[top] >= min_prob:
             held.append((str(row["id"]), top))
-    return list(classes), held
+    return list(classes), held, total_ok
+
+
+def _confident(clip_dir: Path, min_prob: float) -> tuple[list[str], list[tuple[str, str]]]:
+    """(the classifier's guest classes, [(chunk id, the guest class it holds with at least `min_prob`)]) of the clip's
+    chunk run; ([], []) for a clip without one (no voiceprint workspace, a revision)."""
+    classes, held, _total = _confident_with_total(clip_dir, min_prob)
+    return classes, held
 
 
 def voice_heard(clip_dir: Path, min_prob: float) -> dict[str, int]:
@@ -358,39 +675,66 @@ def path_voices(clip_dir: Path, min_prob: float) -> list[dict[str, int]]:
     return [out[label] for label in paths]
 
 
-def answered(track: Sequence[Mapping[str, Any]], known: Mapping[str, Sequence[str]], within: int) -> dict[str, int]:
+def answered(
+    track: Sequence[Mapping[str, Any]],
+    known: Mapping[str, Sequence[str]],
+    within: int,
+    *,
+    masker_surfaces: Sequence[str] = (),
+) -> dict[str, int]:
     """{person: the host's lines that name her and have a guest's line among the `within` lines after}.  A name the
     host says while a guest answers is someone in the talk or someone talked about: one route, never enough alone."""
     from .subtitle_track import plain_text
 
-    writes = _detector()
     out: dict[str, int] = {}
     for i, cue in enumerate(track):
         if cue.get("speaker") != HOST or not any(c.get("speaker") == GUEST_LABEL for c in track[i + 1:i + 1 + within]):
             continue
         text = plain_text(str(cue["text"]))
-        for name, spellings in known.items():
-            if writes(text, spellings):
-                out[name] = out.get(name, 0) + 1
+        for name in _match_entities(text, known, masker_surfaces):
+            out[name] = out.get(name, 0) + 1
     return out
 
 
-def peer_titles(clip_dir: Path, known: Mapping[str, Sequence[str]]) -> dict[str, dict[str, Any]]:
-    """{bvid: {"title", "names"}} for the other uploaders' videos step 0 confirmed as this session's
-    (external_duplicate_check.same_session: the title or description carries the day) whose title has a 【】 that
-    names the host and, in the same 【】, known people: a clipper's own list of who is in the clip (11-24
-    「玩的有点大的女大组三人【礼墨&安晚&李豆沙】」; a name outside the 【】 is only talked about, 11-23 「【礼墨×李豆沙×安晚】
-    今晚联动怎么有南町nightin啊」)."""
+def peer_titles(
+    clip_dir: Path,
+    known: Mapping[str, Sequence[str]],
+    *,
+    masker_surfaces: Sequence[str] = (),
+) -> dict[str, dict[str, Any]]:
+    """{bvid: {"title", "names"}} for same-session peer videos whose title names the host and known peers
+    either inside the same 【】 bracket or (when the 【】 is an event bracket without the host) side-by-side in the
+    title body without talk-about/gossip phrasing."""
     videos = peer_clips.videos(clip_dir)
     if not videos:
         return {}
     writes, host = _detector(), sorted(_host_spellings())
+    collab_cues = tuple(rules("collab_guests").get("title_collab_cues") or _DEFAULT_COLLAB_CUES)
+    copresence_cues = (*collab_cues, *_COPRESENCE_TITLE_CUES)
     out: dict[str, dict[str, Any]] = {}
     for video in videos:
+        if not video.get("same_session_confirmed"):
+            continue
         title = str(video.get("title") or "")
-        names = sorted({name for part in _BRACKET.findall(title) if writes(part, host)
-                        for name, spellings in known.items() if writes(part, spellings)})
-        if video.get("same_session_confirmed") and names:
+        brackets = _BRACKET.findall(title)
+        host_brackets = [part for part in brackets if writes(part, host)]
+        if host_brackets:
+            names = sorted({
+                name
+                for part in host_brackets
+                if not _GOSSIP_TITLE_RE.search(part)
+                for name in _match_entities(part, known, masker_surfaces)
+            })
+        elif brackets:
+            outside = _BRACKET.sub(" ", title).strip()
+            has_copresence = any(cue in title for cue in copresence_cues)
+            if writes(outside, host) and has_copresence and not _has_gossip_title_cue(title):
+                names = sorted(_match_entities(outside, known, masker_surfaces))
+            else:
+                names = []
+        else:
+            names = []
+        if names:
             out[str(video["bvid"])] = {"title": title, "names": names}
     return out
 
@@ -398,47 +742,182 @@ def peer_titles(clip_dir: Path, known: Mapping[str, Sequence[str]]) -> dict[str,
 def _watched_video(clip_dir: Path) -> bool:
     """Step 4 took the clip's other voices for a watched video or played media (not a live call participant)."""
     from .step4_speaker import OTHER_VOICES_MODE
-    doc = json.loads((clip_dir / "speaker/decision.json").read_text(encoding="utf-8")) if (clip_dir / "speaker/decision.json").exists() else {}
+
+    dec_path = clip_dir / "speaker/decision.json"
+    if not dec_path.exists():
+        return False
+    try:
+        doc = json.loads(dec_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(doc, Mapping):
+        return False
     return doc.get("mode") == OTHER_VOICES_MODE or doc.get("other_voice_kind") == "played_media"
 
 
-def clip_evidence(ctx: Ctx, known: Mapping[str, Sequence[str]]) -> dict[str, Any]:
-    """What this clip adds to the day's record: see the three routes above, and the guests' sound paths.  Where the
-    other voices are a watched video's, they are nobody in the call (a streamer's own video played back is her voice
-    and her name): such a clip adds other uploaders' titles only."""
+def _is_callin_clip(clip_dir: Path) -> bool:
+    """True ONLY when Step 4 explicitly classified this clip as a viewer call-in in `speaker/decision.json`.
+
+    Never read `speaker/presence.json` `"regime": "LIVE_CALLIN"` back upstream here: `presence.settle` emits
+    `"LIVE_CALLIN"` unconditionally for ANY sustained live non-host speech whenever Step 4's prior
+    `is_colleague_collab` was False (including unconfirmed colleague collabs awaiting Step 6 / `behind()`
+    corroboration), so feeding it back into `collab_guests.clip_evidence` creates a circular self-lock.
+    """
+    dec_path = clip_dir / "speaker/decision.json"
+    if dec_path.exists():
+        try:
+            doc = json.loads(dec_path.read_text(encoding="utf-8"))
+            if isinstance(doc, Mapping) and (
+                doc.get("other_voice_kind") == "callin" or doc.get("regime") == "VIEWER_CALLIN"
+            ):
+                return True
+        except (OSError, ValueError):
+            pass
+    return False
+
+
+def _is_broadcast_only(clip_dir: Path) -> bool:
+    """True when `speaker/presence.json` settled the clip strictly as SC/gift/guard TTS `BROADCAST_ONLY`."""
+    from . import presence
+
+    doc = presence._read(clip_dir, presence.PATH)
+    return isinstance(doc, Mapping) and doc.get("regime") == "BROADCAST_ONLY"
+
+
+def clip_evidence(
+    ctx: Ctx,
+    known: Mapping[str, Sequence[str]],
+    *,
+    masker_surfaces: Sequence[str] = (),
+) -> dict[str, Any]:
+    """What this clip adds to the day's record: the three measured routes, sound paths, and chunk-horizon metadata."""
     from .subtitle_track import read_track
 
     cfg = rules("collab_guests")
     min_prob = float(cfg["voice_min_prob"])
-    if _watched_video(ctx.clip_dir):
-        return {VOICE: dict.fromkeys(voice_heard(ctx.clip_dir, min_prob), 0), SUBTITLES: {},
-                PEERS: peer_titles(ctx.clip_dir, known), "paths": []}
-    return {VOICE: voice_heard(ctx.clip_dir, min_prob),
-            SUBTITLES: answered(read_track(ctx.clip_dir), known, int(cfg["answer_within"])),
-            PEERS: peer_titles(ctx.clip_dir, known),
-            "paths": path_voices(ctx.clip_dir, min_prob)}
+    classes, held, total_ok = _confident_with_total(ctx.clip_dir, min_prob)
+    vh = {name: sum(1 for _id, top in held if top == name) for name in classes}
+    watched = _watched_video(ctx.clip_dir)
+    is_callin = _is_callin_clip(ctx.clip_dir)
+    if watched or is_callin:
+        return {
+            VOICE: dict.fromkeys(vh, 0),
+            SUBTITLES: {},
+            PEERS: peer_titles(ctx.clip_dir, known, masker_surfaces=masker_surfaces),
+            "paths": [],
+            "voice_total_chunks": total_ok,
+            "is_callin": is_callin,
+            "is_played_media": watched,
+            "live_multi_speech": False,
+            "speaker_observed": True,
+        }
+    has_speaker_srt = (ctx.clip_dir / "speaker/speaker.srt").is_file()
+    broadcast_only = _is_broadcast_only(ctx.clip_dir)
+    track = read_track(ctx.clip_dir)
+    guest_cues = sum(1 for c in track if c.get("speaker") == GUEST_LABEL) if has_speaker_srt else 0
+    live_multi = has_speaker_srt and guest_cues >= 1 and not broadcast_only
+    return {
+        VOICE: dict.fromkeys(vh, 0) if broadcast_only else vh,
+        SUBTITLES: {} if broadcast_only else answered(track, known, int(cfg["answer_within"]), masker_surfaces=masker_surfaces),
+        PEERS: peer_titles(ctx.clip_dir, known, masker_surfaces=masker_surfaces),
+        "paths": [] if broadcast_only else path_voices(ctx.clip_dir, min_prob),
+        "voice_total_chunks": total_ok,
+        "is_callin": False,
+        "is_played_media": False,
+        "live_multi_speech": live_multi,
+        "speaker_observed": live_multi,
+    }
 
 
-def decide(clips: Mapping[str, Mapping[str, Any]], chat: Sequence[str],
-           guests: Sequence[str] = (), *,
-           links: Mapping[str, Sequence[str]] | None = None,
-           confirmed: Mapping[str, Any] | Sequence[str] = ()) -> tuple[dict[str, dict[str, Any]], list[str], list[list[str]]]:
-    """From the clips' evidence (`clip_evidence` by clip id), the judge's guests `chat`, the day's guests so far,
-    the dynamics/room-title ties `links`, and already-confirmed guests `confirmed`: ({person: what each route holds of
-    her}, the confirmed day's guests, the sound paths two of them share).
+def _clip_audio_observed(ev: Mapping[str, Any]) -> bool:
+    """True when a clip's Step-4 audio/screen state was actually observed (not legacy, degraded, or pre-speaker.srt)."""
+    return isinstance(ev, Mapping) and "live_multi_speech" in ev and ev.get("speaker_observed") is not False
 
-    A route names a person when (lane_rules collab_guests): linked - `links[name]` is non-empty (only confirms a judge
-    candidate, never counts toward `routes_needed` for someone unnamed by the judge); voice - `voice_min_clips` clips
-    (or 1 clip when named in `chat`) each hold `voice_min_chunks` confident chunks of her class; subtitles - the host
-    named her and a guest answered `answered_min` times over `answered_min_clips` clips; peers - `peer_min_videos`
-    videos.  A person in `chat` is confirmed when at least one non-chat-talk route (linked or a measured route) backs
-    her; an unnamed person needs `routes_needed` measured routes.  Anyone in `confirmed` stays permanently on the
-    day's guests; unconfirmed candidates stay in `routes` with `chat=True` and `routes=[]`, and are not on the list.
-    The voice counts only on a day where everyone the other routes, the judge, and `confirmed` name is a class of the
-    classifier (its classes are a closed set: with a guest it does not know in the call, her voice is counted as one of
-    them).
-    Two guests share a path when, in `shared_path_min_clips` clips, one guests' path holds both: the lesser of the two
-    with `shared_path_min_chunks` confident chunks and `shared_path_min_share` of the path's."""
+
+def _sanitize_degraded_clips(clips: Mapping[str, Any]) -> dict[str, Any]:
+    """Preserve evidence from pre-heal degraded-cache clips while preventing stale solo/uniform_host shells
+    from poisoning `observed_clips` into `AUDIO_SOLO_OBSERVED` (P1 cold-start equivalence)."""
+    out: dict[str, Any] = {}
+    for cid, ev in clips.items():
+        if isinstance(ev, Mapping):
+            copy_ev = dict(ev)
+            if not (copy_ev.get("live_multi_speech") and not copy_ev.get("is_callin") and not copy_ev.get("is_played_media")):
+                copy_ev["speaker_observed"] = False
+            out[str(cid)] = copy_ev
+        else:
+            out[str(cid)] = ev
+    return out
+
+
+def _scan_day_discover_voices(
+    task: Path,
+    date: str,
+) -> tuple[bool, dict[str, dict[str, int]], dict[str, int], dict[str, int]]:
+    """Scan segment-level `discover/<date>/<seg>/voiceprint/pred.json` for Step 4 parity with `discover_guests`."""
+    if not date:
+        return False, {}, {}, {}
+    day_dir = task / "discover" / date
+    if not day_dir.is_dir():
+        return False, {}, {}, {}
+    seg_dirs = sorted(p for p in day_dir.iterdir() if p.is_dir())
+    if not seg_dirs:
+        return False, {}, {}, {}
+    from . import discover_guests
+
+    cfg = rules("collab_guests")
+    min_prob = float(cfg["voice_min_prob"])
+    has_vp, seg_voices, seg_totals = discover_guests.scan_discover_voiceprints_with_totals(seg_dirs, min_prob)
+    if not has_vp:
+        return False, {}, {}, {}
+    raw_open_nonhost = discover_guests.scan_discover_open_nonhost_counts(seg_dirs)
+    seg_names = sorted(set(seg_totals) | set(seg_voices) | set(raw_open_nonhost))
+    seg_nonhost_counts: dict[str, int] = {
+        seg_name: max(
+            int(raw_open_nonhost.get(seg_name, 0)),
+            sum(int(v) for v in seg_voices.get(seg_name, {}).values()),
+        )
+        for seg_name in seg_names
+    }
+    return (
+        True,
+        {seg: dict(sv) for seg, sv in seg_voices.items()},
+        {seg: int(tot) for seg, tot in seg_totals.items()},
+        seg_nonhost_counts,
+    )
+
+
+def _shared_paths(
+    clips: Mapping[str, Mapping[str, Any]],
+    out: Sequence[str],
+    cfg: Mapping[str, Any],
+) -> list[list[str]]:
+    together: dict[tuple[str, str], int] = {}
+    min_chunks = int(cfg["shared_path_min_chunks"])
+    min_share = float(cfg["shared_path_min_share"])
+    for ev in clips.values():
+        pairs = set()
+        for path in ev.get("paths") or ():
+            on = sorted(((n, name) for name, n in path.items() if name in out), reverse=True)[:2]
+            if len(on) == 2 and on[1][0] >= min_chunks and on[1][0] >= min_share * sum(path.values()):
+                pairs.add(tuple(sorted((on[0][1], on[1][1]), key=out.index)))
+        for pair in pairs:
+            key = cast("tuple[str, str]", pair)
+            together[key] = together.get(key, 0) + 1
+    min_clips = int(cfg["shared_path_min_clips"])
+    return [list(pair) for pair, n in sorted(together.items()) if n >= min_clips]
+
+
+def decide(
+    clips: Mapping[str, Mapping[str, Any]],
+    chat: Sequence[str],
+    guests: Sequence[str] = (),
+    *,
+    links: Mapping[str, Sequence[str]] | None = None,
+    confirmed: Mapping[str, Any] | Sequence[str] = (),
+    callin_regime_veto: bool = False,
+) -> tuple[dict[str, dict[str, Any]], list[str], list[list[str]]]:
+    """Per-candidate locally independent confirmation lattice with scale-homogeneous voice thresholds and
+    non-voice hard veto (`collab_regime_core.confirm_candidate`)."""
     cfg = rules("collab_guests")
     links = links or {}
     chat_set = set(chat)
@@ -450,74 +929,116 @@ def decide(clips: Mapping[str, Mapping[str, Any]], chat: Sequence[str],
         return seen.setdefault(name, {CHAT: name in chat_set, LINKED: list(links.get(name) or []),
                                         VOICE: 0, SUBTITLES: [0, 0], PEERS: [], "routes": []})
 
-    classes = {name for ev in clips.values() for name in (ev.get(VOICE) or {})}
+    base_min_chunks = int(cfg["voice_min_chunks"])
     for ev in clips.values():
+        skip_voice = bool(ev.get("is_callin")) or bool(ev.get("is_played_media"))
+        thr = voice_min_chunks_for_window(int(ev.get("voice_total_chunks") or 0), bool(ev.get("is_segment")), base_min_chunks)
         for name, n in (ev.get(VOICE) or {}).items():
-            row(name)[VOICE] += n >= int(cfg["voice_min_chunks"])
+            row(name)[VOICE] += int((not skip_voice) and int(n) >= thr)
         for name, n in (ev.get(SUBTITLES) or {}).items():
-            row(name)[SUBTITLES] = [row(name)[SUBTITLES][0] + n, row(name)[SUBTITLES][1] + 1]
+            row(name)[SUBTITLES] = [row(name)[SUBTITLES][0] + int(n), row(name)[SUBTITLES][1] + 1]
         for bvid, video in (ev.get(PEERS) or {}).items():
             for name in video["names"]:
                 row(name)[PEERS] = sorted({*row(name)[PEERS], bvid})
-    for name in [*prior, *guests, *chat]:
+    for name in (*prior, *guests, *chat):
         row(name)
+
     need = int(cfg["routes_needed"])
+    voice_min_clips = int(cfg["voice_min_clips"])
+    answered_min = int(cfg["answered_min"])
+    answered_min_clips = int(cfg["answered_min_clips"])
+    peer_min_videos = int(cfg["peer_min_videos"])
 
-    def named(*, voice: bool) -> list[str]:
-        active = set(prior_set)
-        for name, got in seen.items():
-            is_chat = bool(got[CHAT])
-            got["routes"] = [route for route, rings in (
-                (LINKED, is_chat and bool(got[LINKED])),
-                (VOICE, voice and got[VOICE] >= (1 if is_chat else int(cfg["voice_min_clips"]))),
-                (SUBTITLES, got[SUBTITLES][0] >= int(cfg["answered_min"]) and got[SUBTITLES][1] >= int(cfg["answered_min_clips"])),
-                (PEERS, len(got[PEERS]) >= int(cfg["peer_min_videos"]))) if rings]
-            if len(got["routes"]) >= (1 if is_chat else need):
-                active.add(name)
-        ordered: list[str] = []
-        for n in (*prior, *guests, *chat, *sorted(active)):
-            if n in active and n not in ordered:
-                ordered.append(n)
-        return ordered
+    active: set[str] = set()
+    for name, got in seen.items():
+        is_chat = bool(got[CHAT])
+        has_linked = bool(got[LINKED])
+        sub_ok = got[SUBTITLES][0] >= answered_min and got[SUBTITLES][1] >= answered_min_clips
+        peers_ok = len(got[PEERS]) >= peer_min_videos
+        is_conf, _rc, voice_used = confirm_candidate(
+            in_prior_confirmed=(name in prior_set),
+            is_chat=is_chat,
+            has_linked=has_linked,
+            voice_clips_passed=int(got[VOICE]),
+            subtitles_passed=sub_ok,
+            peers_passed=peers_ok,
+            callin_regime_veto=callin_regime_veto,
+            routes_needed=need,
+            voice_min_clips=voice_min_clips,
+        )
+        got["routes"] = [
+            route
+            for route, rings in (
+                (LINKED, is_chat and has_linked),
+                (VOICE, voice_used),
+                (SUBTITLES, sub_ok),
+                (PEERS, peers_ok),
+            )
+            if rings
+        ]
+        if is_conf:
+            active.add(name)
 
-    out = named(voice=False)
-    if set(out) <= classes:       # everyone named without the voice is a class of the classifier: its classes count
-        out = named(voice=True)
-    together: dict[tuple[str, str], int] = {}
-    for ev in clips.values():
-        pairs = set()
-        for path in ev.get("paths") or ():
-            on = sorted(((n, name) for name, n in path.items() if name in out), reverse=True)[:2]
-            if (len(on) == 2 and on[1][0] >= int(cfg["shared_path_min_chunks"])
-                    and on[1][0] >= float(cfg["shared_path_min_share"]) * sum(path.values())):
-                pairs.add(tuple(sorted((on[0][1], on[1][1]), key=out.index)))
-        for pair in pairs:
-            together[cast("tuple[str, str]", pair)] = together.get(cast("tuple[str, str]", pair), 0) + 1
-    shared = [list(pair) for pair, n in sorted(together.items()) if n >= int(cfg["shared_path_min_clips"])]
+    out = list(dict.fromkeys(n for n in (*prior, *guests, *chat, *sorted(active)) if n in active))
+    shared = _shared_paths(clips, out, cfg)
     return {n: got for n, got in seen.items() if got[CHAT] or got["routes"] or n in out}, out, shared
 
 
 # ----- the day's record ---------------------------------------------------------------------------------------------
 
-def _chat_record(ctx: Ctx, date: str, known: dict[str, list[str]], ask: Callable[[str, str], dict[str, Any] | None]) -> dict[str, Any]:
+def _chat_record(
+    ctx: Ctx,
+    date: str,
+    known: dict[str, list[str]],
+    ask: Callable[[str, str], dict[str, Any] | None],
+    *,
+    masker_surfaces: Sequence[str] = (),
+) -> dict[str, Any]:
     """The judge's part of the day's record, asked once: the people the chat names often enough or who posted around
     the day, their lines and posts, one CPA call, and the guests whose quotes stand (`kept`)."""
-    chat = session_chat(ctx.clip_dir)
-    said = mentions(chat, known)
+    title, chat, _xml_ne = day_xml_context(ctx, date)
+    said = mentions(chat, known, masker_surfaces=masker_surfaces)
     named = {name: lines for name, lines in said.items() if len(lines) >= MIN_LINES}
     uids = accounts()
     uids = dict(sorted(uids.items(), key=lambda kv: -len(said.get(kv[0], [])))[:PEERS_READ])
     dynamics, unread = read_dynamics(uids)
-    title = room_title(ctx.clip_dir)
     links = linked(dynamics, date, title)
     for name, items in dynamics.items():
         if name != HOST and _around(items, date)[0]:
             named.setdefault(name, said.get(name, []))
     posted = {name: _around(dynamics.get(name, []), date)[0] for name in named}
     host_posted = _around(dynamics.get(HOST, []), date)[0]
+    signals = _extract_regime_signals(title, chat, host_posted, known, masker_surfaces=masker_surfaces)
+    for name, cues in _room_title_links(
+        title,
+        known,
+        title_collab_cue=bool(signals["title_collab_cue"]),
+        title_callin_cue=bool(signals["title_callin_cue"]),
+        masker_surfaces=masker_surfaces,
+    ).items():
+        links.setdefault(name, []).extend(c for c in cues if c not in links.get(name, []))
     seen = {"room_title": title, "host": host_posted, "accounts": {n: v for n, v in posted.items() if v}, "linked": links, "unread": unread}
+    has_vp, disc_voices, disc_totals, disc_nh = _scan_day_discover_voices(_task(ctx), date)
+    vp_fields: dict[str, Any] = (
+        {
+            "discover_voices": disc_voices,
+            "discover_voice_totals": disc_totals,
+            "discover_nonhost_counts": disc_nh,
+        }
+        if has_vp
+        else {}
+    )
     if not named:
-        return {"date": date, "candidates": {}, "dynamics": seen, "chat_guests": []}
+        return {
+            "date": date,
+            "xml_ingested": True,
+            "cpa_asked": False,
+            "candidates": {},
+            "dynamics": seen,
+            "chat_guests": [],
+            "regime_signals": signals,
+            **vp_fields,
+        }
     from .step_io import _render
 
     prompt = _render("collab_guests.md", room_title=title or "（没读到）",
@@ -527,8 +1048,17 @@ def _chat_record(ctx: Ctx, date: str, known: dict[str, list[str]], ask: Callable
     answer = ask("collab-guests", prompt)
     if answer is None:
         raise GuestsUnknown("CPA did not answer who is in the call (collab-guests)")
-    return {"date": date, "candidates": {n: len(v) for n, v in named.items()}, "dynamics": seen,
-            "answer": answer, "chat_guests": kept(answer, named, posted, links)}
+    return {
+        "date": date,
+        "xml_ingested": True,
+        "cpa_asked": True,
+        "candidates": {n: len(v) for n, v in named.items()},
+        "dynamics": seen,
+        "answer": answer,
+        "chat_guests": kept(answer, named, posted, links),
+        "regime_signals": signals,
+        **vp_fields,
+    }
 
 
 def _candidate_block(name: str, lines: Sequence[str], posted: Sequence[str], words: Sequence[str] | None) -> str:
@@ -569,25 +1099,70 @@ def _published_with(task: Path, date: str, names: Sequence[str]) -> list[str]:
     return _published_matching(task, date, lambda have: any(n in have for n in names))
 
 
+_DAY_LOCKS_GUARD = threading.Lock()
+_DAY_LOCKS: dict[Path, threading.RLock] = {}
+_DAY_LOCK_DEPTH = threading.local()
+
+
 @contextmanager
 def _day_lock(cache: Path) -> Iterator[None]:
-    """The day's lock: held by whoever reads or rewrites the day's record."""
+    """The day's lock: held by whoever reads or rewrites the day's record (in-process + cross-process)."""
     import fcntl
 
+    lock_path = cache.with_suffix(".lock").resolve()
+    depths: dict[Path, int] = getattr(_DAY_LOCK_DEPTH, "depths", None)
+    if depths is None:
+        depths = {}
+        _DAY_LOCK_DEPTH.depths = depths
+    if depths.get(lock_path, 0) > 0:
+        depths[lock_path] += 1
+        try:
+            yield
+        finally:
+            depths[lock_path] -= 1
+        return
+    with _DAY_LOCKS_GUARD:
+        tlock = _DAY_LOCKS.setdefault(lock_path, threading.RLock())
     cache.parent.mkdir(parents=True, exist_ok=True)
-    with open(cache.with_suffix(".lock"), "w") as lock:
+    with tlock, open(lock_path, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
+        depths[lock_path] = 1
+        try:
+            yield
+        finally:
+            depths[lock_path] = 0
+
+
+def _record_is_degraded(record: Mapping[str, Any], local_xml_nonempty: bool) -> bool:
+    dyn = record.get("dynamics") if isinstance(record.get("dynamics"), Mapping) else {}
+    has_cands_key = "candidates" in record and isinstance(record.get("candidates"), Mapping)
+    cands = record.get("candidates") if has_cands_key else {}
+    total_hits = sum(int(v) for v in cands.values() if isinstance(v, (int, float)))
+    if not has_cands_key:
+        chat_guests = record.get("chat_guests")
+        if isinstance(chat_guests, Sequence) and not isinstance(chat_guests, str):
+            total_hits += len(chat_guests)
+    confirmed = record.get("confirmed") if isinstance(record.get("confirmed"), Mapping) else {}
+    guests = record.get("guests") if isinstance(record.get("guests"), Sequence) and not isinstance(record.get("guests"), str) else ()
+    return is_degraded_record(
+        xml_ingested=bool(record.get("xml_ingested", False)),
+        room_title=str(dyn.get("room_title") or ""),
+        total_candidate_hits=total_hits,
+        confirmed_count=len(confirmed),
+        guest_count=len(guests),
+        local_xml_nonempty=local_xml_nonempty,
+    )
 
 
 def _recompute(record: dict[str, Any], task: Path, *, clip: str | None = None) -> bool:
-    """Recompute routes, confirmed guests, and shared_path on `record` under the current rule; returns whether changed."""
+    """Recompute routes, confirmed guests, shared_path, and interaction_regime on `record`; returns whether changed."""
     from .state import utc_now
     from .step_io import superseded
 
     before = [str(g) for g in record.get("guests") or []]
     had_chat = "chat_guests" in record
     had_confirmed = "confirmed" in record
+    had_regime = "interaction_regime" in record and "is_multi_state" in record
     chat = [str(g) for g in record.setdefault("chat_guests", before)]
     raw_confirmed = record.get("confirmed")
     confirmed: dict[str, dict[str, Any]] = (
@@ -595,8 +1170,100 @@ def _recompute(record: dict[str, Any], task: Path, *, clip: str | None = None) -
         if isinstance(raw_confirmed, Mapping) else {}
     )
     live = {c: ev for c, ev in (record.get("clips") or {}).items() if not superseded(task, c)}
-    links = (record.get("dynamics") or {}).get("linked") or {}
-    routes, guests, shared = decide(live, chat, before, links=links, confirmed=confirmed)
+    decide_clips: dict[str, Mapping[str, Any]] = dict(live)
+    raw_disc_v = record.get("discover_voices")
+    raw_disc_t = record.get("discover_voice_totals")
+    if isinstance(raw_disc_v, Mapping):
+        totals_map = raw_disc_t if isinstance(raw_disc_t, Mapping) else {}
+        for seg_name, sv in raw_disc_v.items():
+            if isinstance(sv, Mapping):
+                decide_clips[f"discover:{seg_name}"] = {
+                    VOICE: sv,
+                    SUBTITLES: {},
+                    PEERS: {},
+                    "paths": [],
+                    "is_segment": True,
+                    "voice_total_chunks": int(totals_map.get(seg_name) or 0),
+                }
+
+    dyn = record.get("dynamics") if isinstance(record.get("dynamics"), Mapping) else {}
+    links = dyn.get("linked") or {}
+    raw_sig = record.get("regime_signals") if isinstance(record.get("regime_signals"), Mapping) else {}
+    room_t = str(dyn.get("room_title") or "")
+    cfg = rules("collab_guests")
+    base_min_chunks = int(cfg["voice_min_chunks"])
+    callin_cues = tuple(cfg.get("title_callin_cues") or _DEFAULT_CALLIN_CUES)
+    title_callin_cue = bool(raw_sig.get("title_callin_cue")) if "title_callin_cue" in raw_sig else any(c in room_t for c in callin_cues)
+    title_collab_cue = (
+        (bool(raw_sig.get("title_collab_cue")) and (not room_t or _title_has_collab_cue(room_t, cfg)))
+        if "title_collab_cue" in raw_sig
+        else _title_has_collab_cue(room_t, cfg)
+    )
+    chat_callin_hits = int(raw_sig.get("chat_callin_hits") or 0)
+    chat_group_peer_hits = int(raw_sig.get("chat_group_peer_hits") or 0)
+    clip_callin_count = sum(1 for ev in live.values() if isinstance(ev, Mapping) and ev.get("is_callin"))
+    clip_live_multi_count = sum(
+        1 for ev in live.values()
+        if isinstance(ev, Mapping) and ev.get("live_multi_speech") and not ev.get("is_callin") and not ev.get("is_played_media")
+    )
+    callin_clips = max(clip_callin_count, int(raw_sig.get("callin_clips") or 0))
+
+    disc_v_map = raw_disc_v if isinstance(raw_disc_v, Mapping) else {}
+    disc_t_map = raw_disc_t if isinstance(raw_disc_t, Mapping) else {}
+    raw_disc_nh = record.get("discover_nonhost_counts")
+    disc_nh_map = raw_disc_nh if isinstance(raw_disc_nh, Mapping) else {}
+    has_seg_vp = bool(disc_t_map) or bool(disc_v_map) or bool(disc_nh_map)
+    seg_total_chunks = sum(int(v) for v in disc_t_map.values() if isinstance(v, (int, float)))
+    all_seg_names = set(disc_t_map) | set(disc_v_map) | set(disc_nh_map)
+    seg_nonhost_by_name = {
+        sn: max(
+            int(disc_nh_map.get(sn) or 0),
+            sum(int(x) for x in (disc_v_map.get(sn) or {}).values()) if isinstance(disc_v_map.get(sn), Mapping) else 0,
+        )
+        for sn in all_seg_names
+    }
+    seg_open_nonhost_chunks = sum(seg_nonhost_by_name.values())
+    callin_prelim = bool(title_callin_cue or (not title_collab_cue and chat_callin_hits >= 5))
+    day_open_ok = (
+        seg_total_chunks >= 20
+        and seg_open_nonhost_chunks >= open_nonhost_min_chunks(seg_total_chunks, base_min_chunks)
+    )
+    seg_open_multi_segs = (
+        0
+        if (callin_prelim or not day_open_ok)
+        else sum(
+            1
+            for sn, tot_raw in disc_t_map.items()
+            if isinstance(tot_raw, (int, float))
+            and int(tot_raw) >= 20
+            and seg_nonhost_by_name.get(sn, 0) >= open_nonhost_min_chunks(int(tot_raw), base_min_chunks)
+        )
+    )
+    seg_live_multi = (
+        seg_open_multi_segs
+        if (not _title_blocks_open_live_audio(room_t, cfg) and (title_collab_cue or chat_group_peer_hits >= 5))
+        else 0
+    )
+    stored_live_multi = int(raw_sig.get("nonmedia_live_multi_clips") or 0) if (not has_seg_vp and not live) else 0
+    nonmedia_live_multi_clips = max(clip_live_multi_count, seg_live_multi, stored_live_multi)
+    observed_clips = sum(1 for ev in live.values() if _clip_audio_observed(ev))
+    audio_support: AudioSupportState = classify_audio_support(
+        has_seg_vp=has_seg_vp,
+        seg_total_chunks=seg_total_chunks,
+        seg_open_nonhost_chunks=seg_open_nonhost_chunks,
+        seg_open_multi_segs=seg_open_multi_segs,
+        observed_clips=observed_clips,
+        nonmedia_live_multi_clips=nonmedia_live_multi_clips,
+        base_min_chunks=base_min_chunks,
+    )
+    callin_dominant = bool(
+        title_callin_cue
+        or (not title_collab_cue and (chat_callin_hits >= 5 or (callin_clips >= 1 and nonmedia_live_multi_clips == 0)))
+    )
+
+    routes, guests, shared = decide(
+        decide_clips, chat, before, links=links, confirmed=confirmed, callin_regime_veto=callin_dominant,
+    )
     new_confirmed = dict(confirmed)
     now: str | None = None
     for g in guests:
@@ -605,11 +1272,44 @@ def _recompute(record: dict[str, Any], task: Path, *, clip: str | None = None) -
                 now = utc_now()
             got = routes[g]
             new_confirmed[g] = {"by": [*([CHAT] if got[CHAT] else []), *got["routes"]], "at": now, "clip": clip}
-    changed = (not had_chat or not had_confirmed or record.get("confirmed") != new_confirmed
-               or record.get("routes") != routes or record.get("guests") != guests
-               or record.get("shared_path") != shared)
+
+    regime = classify_session_regime(
+        named_guest_count=len(guests),
+        title_collab_cue=title_collab_cue,
+        title_callin_cue=title_callin_cue,
+        chat_callin_hits=chat_callin_hits,
+        chat_group_peer_hits=chat_group_peer_hits,
+        nonmedia_live_multi_clips=nonmedia_live_multi_clips,
+        callin_clips=callin_clips,
+        audio_support=audio_support,
+    )
+    multi = is_multi_state(regime)
+    new_signals: dict[str, int | bool | str] = {
+        "title_collab_cue": title_collab_cue,
+        "title_callin_cue": title_callin_cue,
+        "chat_callin_hits": chat_callin_hits,
+        "chat_group_peer_hits": chat_group_peer_hits,
+        "nonmedia_live_multi_clips": nonmedia_live_multi_clips,
+        "callin_clips": callin_clips,
+        "audio_support": audio_support.value,
+    }
+    changed = (
+        not had_chat
+        or not had_confirmed
+        or not had_regime
+        or record.get("confirmed") != new_confirmed
+        or record.get("routes") != routes
+        or record.get("guests") != guests
+        or record.get("shared_path") != shared
+        or record.get("interaction_regime") != regime.value
+        or bool(record.get("is_multi_state")) != multi
+        or record.get("regime_signals") != new_signals
+    )
     record["confirmed"] = new_confirmed
     record["routes"], record["guests"], record["shared_path"] = routes, guests, shared
+    record["interaction_regime"] = regime.value
+    record["is_multi_state"] = multi
+    record["regime_signals"] = new_signals
     return changed
 
 
@@ -618,7 +1318,11 @@ def _read_record(task: Path, cache: Path, *, persist: bool = False, persist_migr
     from .step_io import _write_atomic
 
     with _day_lock(cache):
-        record = cast(dict[str, Any], json.loads(cache.read_text(encoding="utf-8")))
+        try:
+            loaded = json.loads(cache.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            loaded = {}
+        record = cast(dict[str, Any], loaded) if isinstance(loaded, dict) else {}
         migrating = "confirmed" not in record
         changed = _recompute(record, task)
         if changed and (persist or (persist_migration and migrating)):
@@ -635,35 +1339,108 @@ def migrate_day_record(task: Path, date: str) -> None:
         _read_record(task, cache, persist_migration=True)
 
 
-def _day_record(ctx: Ctx, cache: Path, date: str, ask: Callable[[str, str], dict[str, Any] | None]) -> dict[str, Any]:
-    """The day's record after this clip: read from the task directory (the judge asked first when there is none),
-    this clip's evidence put in place of what it gave before, and the guests decided again.  All of it while holding
-    the day's lock, so the clips of one day that arrive together wait for the first instead of sending the same
-    prompt side by side, and none loses another's evidence."""
+def _day_record(
+    ctx: Ctx,
+    cache: Path,
+    date: str,
+    ask: Callable[[str, str], dict[str, Any] | None],
+    *,
+    allow_ask: bool = True,
+) -> dict[str, Any]:
+    """The day's record after this clip: read from the task directory (healing degraded pre-XML shells when
+    `allow_ask=True`), update this clip's evidence, and recompute guests and interaction_regime under `_day_lock`."""
     from .state import utc_now
     from .step_io import _write_atomic
 
     with _day_lock(cache):
         existed = cache.exists()
         known = streamers(ctx)
-        record = (cast(dict[str, Any], json.loads(cache.read_text(encoding="utf-8"))) if existed
-                  else _chat_record(ctx, date, known, ask))
+        maskers = all_person_surfaces(ctx)
+        healed = False
+        is_deg_healed = False
+        if existed:
+            try:
+                loaded_rec = json.loads(cache.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                loaded_rec = None
+            if not isinstance(loaded_rec, dict):
+                existed = False
+            else:
+                record = cast(dict[str, Any], loaded_rec)
+        if existed:
+            _t, _c, xml_ne = day_xml_context(ctx, date)
+            is_deg = _record_is_degraded(record, xml_ne)
+            cpa_deferred = (
+                record.get("cpa_asked") is False
+                and "answer" not in record
+                and isinstance(record.get("candidates"), Mapping)
+                and bool(record.get("candidates"))
+                and normalize_regime_key(str(record.get("interaction_regime") or ""))
+                != SessionRegime.VIEWER_CALLIN.value
+            )
+            if allow_ask and (is_deg or cpa_deferred):
+                old_clips = record.get("clips") if isinstance(record.get("clips"), dict) else {}
+                old_disc_v = record.get("discover_voices") if isinstance(record.get("discover_voices"), dict) else None
+                old_disc_t = (
+                    record.get("discover_voice_totals")
+                    if isinstance(record.get("discover_voice_totals"), dict)
+                    else None
+                )
+                old_disc_nh = (
+                    record.get("discover_nonhost_counts")
+                    if isinstance(record.get("discover_nonhost_counts"), dict)
+                    else None
+                )
+                old_conf = (
+                    dict(record["confirmed"])
+                    if (not is_deg and isinstance(record.get("confirmed"), dict))
+                    else {}
+                )
+                record = _chat_record(ctx, date, known, ask, masker_surfaces=maskers)
+                record["clips"] = _sanitize_degraded_clips(old_clips) if is_deg else dict(old_clips)
+                record["confirmed"] = old_conf
+                if not is_deg and "discover_voices" not in record and old_disc_v is not None:
+                    record["discover_voices"] = dict(old_disc_v)
+                if not is_deg and "discover_voice_totals" not in record and old_disc_t is not None:
+                    record["discover_voice_totals"] = dict(old_disc_t)
+                if not is_deg and "discover_nonhost_counts" not in record and old_disc_nh is not None:
+                    record["discover_nonhost_counts"] = dict(old_disc_nh)
+                healed = True
+                is_deg_healed = is_deg
+        else:
+            record = _chat_record(ctx, date, known, ask, masker_surfaces=maskers)
         before = [str(g) for g in record.get("guests") or []]
         cid = str(ctx.state.data["clip"]["cid"])
-        if existed and "confirmed" not in record:
-            # a record kept before confirmations were recorded: who its own evidence confirms is settled first, from
-            # the record as it was read, before this clip's evidence (made under today's list) replaces what it held
+        if existed and not healed and "confirmed" not in record:
             _recompute(record, _task(ctx))
-        record.setdefault("clips", {})[cid] = clip_evidence(ctx, known)
+        new_ev = clip_evidence(ctx, known, masker_surfaces=maskers)
+        prev_ev = (record.get("clips") or {}).get(cid)
+        if (
+            not is_deg_healed
+            and not (ctx.clip_dir / "speaker/speaker.srt").is_file()
+            and not new_ev.get("is_played_media")
+            and not new_ev.get("is_callin")
+            and isinstance(prev_ev, Mapping)
+            and not prev_ev.get("is_played_media")
+            and not prev_ev.get("is_callin")
+            and prev_ev.get("live_multi_speech")
+        ):
+            # Step 4 unlinks speaker.srt on rewind/re-run before calling _name_guests(); retain prior
+            # speaker.srt-derived evidence until the rebuilt speaker.srt is read at Step 6 / behind().
+            if not new_ev.get(SUBTITLES) and isinstance(prev_ev.get(SUBTITLES), Mapping):
+                new_ev[SUBTITLES] = dict(prev_ev[SUBTITLES])
+            new_ev["live_multi_speech"] = True
+            new_ev["speaker_observed"] = bool(prev_ev.get("speaker_observed", True))
+        record.setdefault("clips", {})[cid] = new_ev
         _recompute(record, _task(ctx), clip=cid)
         added = [g for g in record["guests"] if g not in before]
         removed = [g for g in before if g not in record["guests"]]
-        if added and existed:      # the list grew after it was first kept: who was named without them
+        if added and existed and not healed:
             record.setdefault("added", []).append({
                 "at": utc_now(), "clip": cid, "guests": added, "by": {g: record["routes"][g]["routes"] for g in added},
                 "judge_said_not": [g for g in added if g in ((record.get("answer") or {}).get("not_in_call") or [])],
                 "published_without": _published_without(_task(ctx), date, added)})
-        if removed and existed:    # unconfirmed candidates came off the list on recompute
+        if removed and existed and not healed:
             record.setdefault("removed", []).append({
                 "at": utc_now(), "clip": cid, "guests": removed,
                 "published_with": _published_with(_task(ctx), date, removed)})
@@ -701,8 +1478,7 @@ def _evidence_by(g: str, routes: Mapping[str, Any] | None, confirmed: Mapping[st
 
 
 def _apply(ctx: Ctx, record: Mapping[str, Any], name: str) -> list[str]:
-    """Sync the clip's session with the day's confirmed guests (adding missing ones and dropping stale unconfirmed
-    ones) and shared sound paths; returns the guests added or removed."""
+    """Sync the clip's session with the day's confirmed guests, interaction_regime, and shared sound paths."""
     from .config import unknown_participant
 
     session = cast(dict[str, Any], ctx.session)
@@ -714,20 +1490,44 @@ def _apply(ctx: Ctx, record: Mapping[str, Any], name: str) -> list[str]:
     shared = [list(p) for p in record.get("shared_path") or []]
     routes = record.get("routes")
     confirmed = record.get("confirmed") if isinstance(record.get("confirmed"), Mapping) else {}
-    evidence = {"source": "collab_guests", "record": name, "guests": want,
-                "by": {g: _evidence_by(g, routes, confirmed) for g in want}}
+    regime_str = normalize_regime_key(str(record.get("interaction_regime") or (
+        SessionRegime.COLLEAGUE_COLLAB_NAMED.value if want else SessionRegime.SOLO.value
+    )))
+    multi = bool(record.get("is_multi_state")) if "is_multi_state" in record else is_multi_state(SessionRegime(regime_str))
+    if want:
+        multi = True
+        regime_str = SessionRegime.COLLEAGUE_COLLAB_NAMED.value
+    evidence: dict[str, Any] = {
+        "source": "collab_guests",
+        "record": name,
+        "guests": want,
+        "by": {g: _evidence_by(g, routes, confirmed) for g in want},
+        "interaction_regime": regime_str,
+        "is_multi_state": multi,
+    }
+    raw_sig = record.get("regime_signals")
+    if isinstance(raw_sig, Mapping):
+        aud_str = str(raw_sig.get("audio_support") or "")
+        if aud_str in VALID_AUDIO_SUPPORT_STATES:
+            evidence["audio_support"] = aud_str
     prev_groups = list(session.get("participants") or [])
     has_host = any(g and _is_host_group(g) for g in prev_groups)
     is_base = [not g or _is_host_group(g) or (not has_host and i == 0) or unknown_participant(str(g[0]))
                for i, g in enumerate(prev_groups)]
-    keep_base = [g for g, base in zip(prev_groups, is_base) if base]
-    by_name = {str(g[0]).strip(): g for g, base in zip(prev_groups, is_base) if not base}
+    keep_base = [g for g, base in zip(prev_groups, is_base, strict=True) if base]
+    by_name = {str(g[0]).strip(): g for g, base in zip(prev_groups, is_base, strict=True) if not base}
     new_participants = [*keep_base, *(by_name.get(g, [g]) for g in want)]
-    if (not changed and session.get("participants") == new_participants
-            and session.get("guest_evidence") == evidence and (session.get("shared_path") or []) == shared):
+    if (
+        not changed
+        and session.get("participants") == new_participants
+        and session.get("guest_evidence") == evidence
+        and bool(session.get("collab_multi_state")) == multi
+        and (session.get("shared_path") or []) == shared
+    ):
         return []
     session["participants"] = new_participants
     session["guest_evidence"] = evidence
+    session["collab_multi_state"] = multi
     if shared or "shared_path" in session:
         session["shared_path"] = shared
     ctx.state.save()
@@ -747,6 +1547,9 @@ def name_guests(ctx: Ctx, ask: Callable[[str, str], dict[str, Any] | None], *, h
     return _apply(ctx, _day_record(ctx, cache, date, ask), cache.name)
 
 
+MULTI_STATE_CHANGED = "场次多人联动状态变更"
+
+
 def process_line(ctx: Ctx, changed: Sequence[str]) -> str:
     """The PROCESS line of a clip whose session synced guests with the day's record: who was added or removed, by which
     routes, and what the record says of people sharing a sound path."""
@@ -754,8 +1557,9 @@ def process_line(ctx: Ctx, changed: Sequence[str]) -> str:
     said = {CHAT: "整场弹幕与动态的判断", LINKED: "动态或直播间标题关联", VOICE: "声纹分类",
             SUBTITLES: "字幕里主播点名后嘉宾接话", PEERS: "同场他人切片标题"}
     listed = set(evidence.get("guests") or ())
-    added = [g for g in changed if g in listed]
-    removed = [g for g in changed if g not in listed]
+    filtered = [g for g in changed if g != MULTI_STATE_CHANGED]
+    added = [g for g in filtered if g in listed]
+    removed = [g for g in filtered if g not in listed]
     parts = []
     if added:
         by = evidence.get("by") or {}
@@ -764,6 +1568,8 @@ def process_line(ctx: Ctx, changed: Sequence[str]) -> str:
         parts.append(f"写进 {who}")
     if removed:
         parts.append(f"移出未证实候选 {'、'.join(removed)}")
+    if MULTI_STATE_CHANGED in changed and not parts:
+        parts.append("更新场次多人联动状态")
     now = "、".join(evidence.get("guests") or ()) or "无"
     line = f"本场连线：本片场次{'、'.join(parts) or '未改'}；当天名单 {now}（{evidence.get('record', '')}）"
     shared = cast("dict[str, Any]", ctx.session).get("shared_path") or []
@@ -771,8 +1577,9 @@ def process_line(ctx: Ctx, changed: Sequence[str]) -> str:
 
 
 def lacking(ctx: Ctx) -> list[str]:
-    """Guests the day's confirmed record and the clip's session disagree on (guests to add first, then stale
-    never-confirmed guests to remove); [] for a clip that never asked the record, one whose people were written by hand,
+    """Guests (or open-set multi-state regime) the day's confirmed record and the clip's session disagree on (guests to
+    add first, then stale never-confirmed guests to remove; or `[MULTI_STATE_CHANGED]` when only open-set
+    `collab_multi_state` flipped); [] for a clip that never asked the record, one whose people were written by hand,
     and a day without a record.  Migrates a legacy record without `confirmed` on first read; otherwise read-only."""
     cache = _task(ctx) / CACHE.format(date=str(ctx.session.get("recording_date") or ""))
     if ctx.session.get("guest_evidence") is None or not cache.exists():
@@ -780,13 +1587,23 @@ def lacking(ctx: Ctx) -> list[str]:
     record = _read_record(_task(ctx), cache, persist_migration=True)
     have = _session_guests(ctx.session)
     want = [str(g) for g in record.get("guests") or []]
-    return [*(g for g in want if g not in have), *(g for g in have if g not in want)]
+    diff = [*(g for g in want if g not in have), *(g for g in have if g not in want)]
+    if diff:
+        return diff
+    ge = ctx.session.get("guest_evidence")
+    have_multi = bool(have) or bool(ctx.session.get("collab_multi_state")) or bool(
+        isinstance(ge, Mapping) and (ge.get("is_multi_state") or ge.get("collab_multi_state"))
+    )
+    want_multi = bool(record.get("is_multi_state")) if "is_multi_state" in record else bool(want)
+    if have_multi != want_multi:
+        return [MULTI_STATE_CHANGED]
+    return []
 
 
 def behind(ctx: Ctx) -> list[str]:
     """For a clip whose session was named from the day's record (its steps may all be done by now): put what its
     products show today into the record (or recompute and persist the stored record when subtitles are being remade),
-    and return the guests its session disagrees on (`lacking`).  Nobody is asked."""
+    and return the guests its session disagrees on (`lacking`).  Nobody is asked (strict 0-CPA contract B2)."""
     date = str(ctx.session.get("recording_date") or "")
     cache = _task(ctx) / CACHE.format(date=date)
     if ctx.session.get("guest_evidence") is None or not cache.exists():
@@ -795,7 +1612,7 @@ def behind(ctx: Ctx) -> list[str]:
     def not_asked(_call_id: str, _prompt: str) -> dict[str, Any] | None:
         raise AssertionError("the day's record exists: the judge is not asked again")
     if (ctx.clip_dir / "subs/final.srt").exists():
-        _day_record(ctx, cache, date, not_asked)
+        _day_record(ctx, cache, date, not_asked, allow_ask=False)
     else:
         _read_record(_task(ctx), cache, persist=True)
     return lacking(ctx)

@@ -44,7 +44,7 @@
 | 消费面 | 直接入口 | 主要活动资产 |
 | --- | --- | --- |
 | 选题 | `docs/pipeline/20-selection.md`、`src/autoslice/selection_scorecard.py` | `slice_selection_metric.md`、`selection_score_calibration.v1.json`、`talk_quota_policy_authority.v1.json`、`game_glossary.v1.json` |
-| 字幕与语义 | `src/autoslice/producer_text_pipeline.py`、40/41 步 | `glossary.txt`、实体/名单资产、`subtitle_correction_principles.md`、`subtitle_truth_ledger.v1.json`、timely term 资产 |
+| 字幕与语义 | `src/autoslice/manual_lane/step4_speaker.py`、40/41 步 | `glossary.txt`、实体/名单资产、`subtitle_correction_principles.md`、`subtitle_truth_ledger.v1.json`、timely term 资产 |
 | 标题与标签 | `docs/pipeline/60-title.md`、`src/autoslice/title_policy.py`、`src/autoslice/upload_tag_policy.py` | `title_style.md`、`title_policy.json`、`upload_tag_policy.json`、`manual_title_overrides.v1.json` |
 | 封面 | `docs/pipeline/70-cover.md` | `persona.md`、`cover_identity_prompt.txt`、`cover_art_direction.md`、`cover_reference_overrides.v1.json`、`emote_library.v1.json` |
 

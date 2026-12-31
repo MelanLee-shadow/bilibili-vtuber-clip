@@ -64,6 +64,32 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+def _oss_load_cjk_font(size: int):
+    import os as _os
+    from pathlib import Path as _Path
+    from PIL import ImageFont as _ImageFont
+    _repo = _Path(__file__).resolve().parents[3]
+    _candidates = [
+        _os.environ.get("MANUAL_LANE_COVER_FONT", "").strip(),
+        str(_repo / "assets/manual_lane/fonts/ResourceHanRoundedCN-Heavy.ttf"),
+        str(_repo / "assets/manual_lane/fonts/SourceHanSansSC-Heavy.otf"),
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+    ]
+    for _cand in _candidates:
+        if _cand and _os.path.exists(_cand):
+            try:
+                return _ImageFont.truetype(_cand, size)
+            except OSError:
+                continue
+    return _ImageFont.load_default()
+
+
 REAL = {'screenshot': 2, 'screenshot_collage': 2, 'emote': 2, 'cutout': 1, 'ai_sticker': 0}
 # Keyword rule for --suggest-emote. Same body as src/autoslice/cover_emote.py (emote_keywords / pick_emote_for_text);
 # the two copies are kept in step by hand because the skill cannot import the repo.
@@ -262,7 +288,7 @@ def main():
     if ok:
         print('选用：', ok[0]['name'])
     # comparison sheet
-    f = ImageFont.truetype('/System/Library/Fonts/Hiragino Sans GB.ttc', 22) if os.path.exists('/System/Library/Fonts/Hiragino Sans GB.ttc') else ImageFont.load_default()
+    f = _oss_load_cjk_font(22)
     cw, ch = 640, 360
     n = len(results)
     cols = 2

@@ -36,6 +36,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from typing import TYPE_CHECKING
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -46,31 +47,122 @@ sys.path.insert(0, os.environ.get("MANUAL_LANE_REMOTE_REPO") or os.path.abspath(
 from src.autoslice import provider_failure_class as pfc
 
 
+_LANE_RULES_MOD_NAME = "src.autoslice.manual_lane.lane_rules"
+_lane_rules_import_failed = False
+_orig_rules_fn = None
+_models_cache_key = None
+_models_cache_val = None
+_models_cache_at = 0.0
+
+
+def _load_lane_rules_module():
+    """Return the live `lane_rules` module via O(1) `sys.modules` lookup so monkeypatched `lane_rules.rules`
+    and `MANUAL_LANE_RULES` / `MANUAL_LANE_MODELS_FILE` edits are observed immediately without import lock overhead."""
+    global _lane_rules_import_failed, _orig_rules_fn
+    mod = sys.modules.get(_LANE_RULES_MOD_NAME)
+    if mod is not None:
+        _lane_rules_import_failed = False
+        if _orig_rules_fn is None:
+            _orig_rules_fn = getattr(mod, "rules", None)
+        return mod
+    if _lane_rules_import_failed:
+        return None
+    try:
+        from src.autoslice.manual_lane import lane_rules
+        if _orig_rules_fn is None:
+            _orig_rules_fn = getattr(lane_rules, "rules", None)
+        return lane_rules
+    except ImportError:
+        _lane_rules_import_failed = True
+        return None
+
+
+def _stat_sig(path_str):
+    if not path_str:
+        return None
+    try:
+        st = os.stat(path_str)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _rules_cache_sig(lr_mod):
+    load_cached = getattr(lr_mod, "_load_cached", None) if lr_mod is not None else None
+    if load_cached is not None and hasattr(load_cached, "cache_info"):
+        ci = load_cached.cache_info()
+        return (ci.misses, ci.currsize)
+    return None
+
+
+def _lookup_cached_models(env_vision, env_fallback, env_pg, env_rules, env_models, lr_mod, is_patched_rules, now):
+    """Return `(hit_value_or_None, cache_key_or_None)` for `_models()` with zero syscalls on default fast path."""
+    if is_patched_rules:
+        return None, None
+    cache_sig = _rules_cache_sig(lr_mod)
+    if (
+        not env_models
+        and not env_rules
+        and _models_cache_val is not None
+        and _models_cache_key == (env_vision, env_fallback, env_pg, "", None, "", None, cache_sig)
+        and (now - _models_cache_at) < 0.05
+    ):
+        return _models_cache_val, _models_cache_key
+    cache_key = (
+        env_vision,
+        env_fallback,
+        env_pg,
+        env_rules,
+        _stat_sig(env_rules),
+        env_models,
+        _stat_sig(env_models),
+        cache_sig,
+    )
+    if _models_cache_val is not None and _models_cache_key == cache_key and (
+        env_models or env_rules or (now - _models_cache_at) < 0.05
+    ):
+        return _models_cache_val, cache_key
+    return None, cache_key
+
+
 def _models():
     """(vision_model, fallback_model, fallback_low_effort, fallback_min_tokens) from lane_rules `cpa`."""
-    primary = os.environ.get("MANUAL_LANE_VISION_MODEL") or "gpt-6.2-sol"
-    fallback = os.environ.get("MANUAL_LANE_FALLBACK_MODEL")
+    global _models_cache_key, _models_cache_val, _models_cache_at
+    env_vision = os.environ.get("MANUAL_LANE_VISION_MODEL")
+    env_fallback = os.environ.get("MANUAL_LANE_FALLBACK_MODEL")
+    env_pg = os.environ.get("MANUAL_LANE_TITLE_PURE_GEMINI", "").strip().lower()
+    env_rules = os.environ.get("MANUAL_LANE_RULES", "")
+    env_models = os.environ.get("MANUAL_LANE_MODELS_FILE", "")
+    lr_mod = _load_lane_rules_module()
+    rules_fn = getattr(lr_mod, "rules", None) if lr_mod is not None else None
+    is_patched_rules = rules_fn is not None and _orig_rules_fn is not None and rules_fn is not _orig_rules_fn
+    now = time.monotonic()
+    hit, cache_key = _lookup_cached_models(
+        env_vision, env_fallback, env_pg, env_rules, env_models, lr_mod, is_patched_rules, now
+    )
+    if hit is not None:
+        return hit
+
+    primary = env_vision or "gpt-6.2-sol"
+    fallback = env_fallback
     effort, min_tokens = "low", 32768
     try:
-        from src.autoslice.manual_lane.lane_rules import rules
-        sec = rules("cpa")
-        tp = {}
+        if rules_fn is None:
+            raise ImportError("lane_rules unavailable")
+        sec = rules_fn("cpa")
         try:
-            tp = rules("title_pipeline")
+            tp = rules_fn("title_pipeline")
         except KeyError:
             tp = {}
-        env_pg = os.environ.get("MANUAL_LANE_TITLE_PURE_GEMINI", "").strip().lower()
         pg_on = True if env_pg in {"1", "true", "yes", "on"} else (False if env_pg in {"0", "false", "no", "off"} else bool(tp.get("pure_gemini")))
-        if "MANUAL_LANE_VISION_MODEL" not in os.environ:
-            if pg_on and tp.get("cover_vision_model"):
-                primary = str(tp["cover_vision_model"])
-            else:
-                primary = str(sec.get("vision_model") or sec.get("model") or primary)
+        if env_vision is None:
+            primary = str(tp["cover_vision_model"]) if (pg_on and tp.get("cover_vision_model")) else str(sec.get("vision_model") or sec.get("model") or primary)
         if fallback is None:
-            if pg_on and tp.get("cover_vision_fallback_model") and primary == tp.get("cover_vision_model"):
-                fallback = str(tp["cover_vision_fallback_model"])
-            else:
-                fallback = pfc.configured_fallback_model(primary, sec)
+            fallback = (
+                str(tp["cover_vision_fallback_model"])
+                if (pg_on and tp.get("cover_vision_fallback_model") and primary == tp.get("cover_vision_model"))
+                else pfc.configured_fallback_model(primary, sec)
+            )
         efforts = sec.get("fallback_efforts")
         if isinstance(efforts, dict):
             effort = str(efforts.get("low") or "low")
@@ -78,10 +170,42 @@ def _models():
     except (ImportError, KeyError, ValueError, OSError):
         if fallback is None:     # single source of truth via provider_failure_class reading lane_rules.json
             fallback = pfc.configured_fallback_model(primary)
-    return primary, (fallback if fallback != primary else ""), effort, min_tokens
+    result = (primary, (fallback if fallback != primary else ""), effort, min_tokens)
+    if not is_patched_rules and cache_key is not None:
+        _models_cache_key = (*cache_key[:-1], _rules_cache_sig(lr_mod))
+        _models_cache_val = result
+        _models_cache_at = now
+    return result
 
 
-MODEL, FALLBACK_MODEL, FALLBACK_EFFORT, FALLBACK_MIN_TOKENS = _models()
+if TYPE_CHECKING:
+    MODEL: str
+    FALLBACK_MODEL: str
+    FALLBACK_EFFORT: str
+    FALLBACK_MIN_TOKENS: int
+
+
+_DYN_SLOTS = {}
+_DYN_SLOTS.update(
+    pfc.install_dynamic_attrs(
+        {
+            "MODEL": lambda: _models()[0],
+            "FALLBACK_MODEL": lambda: _models()[1],
+            "FALLBACK_EFFORT": lambda: _models()[2],
+            "FALLBACK_MIN_TOKENS": lambda: _models()[3],
+        }
+    )
+)
+
+
+def _active_models():
+    live_m, live_fb, live_eff, live_min = _models()
+    return (
+        _DYN_SLOTS["MODEL"].override_value if _DYN_SLOTS["MODEL"].has_override else live_m,
+        _DYN_SLOTS["FALLBACK_MODEL"].override_value if _DYN_SLOTS["FALLBACK_MODEL"].has_override else live_fb,
+        _DYN_SLOTS["FALLBACK_EFFORT"].override_value if _DYN_SLOTS["FALLBACK_EFFORT"].has_override else live_eff,
+        _DYN_SLOTS["FALLBACK_MIN_TOKENS"].override_value if _DYN_SLOTS["FALLBACK_MIN_TOKENS"].has_override else live_min,
+    )
 
 
 def failure_kind(http, body=b"", seconds=None, text=""):
@@ -322,6 +446,9 @@ def to_source_box(box, src_w=BOX_VIEW_W, src_h=BOX_VIEW_H):
 
 
 def extract(cut, t, path):
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t:.3f}", "-i", cut,
                     "-frames:v", "1", "-vf", FRAME_SIZE_FILTER, "-q:v", "3", path], check=True)
     with open(path, "rb") as fh:
@@ -332,7 +459,7 @@ CALLS = []   # every paid vision request made, for the step's cost record (OUT.j
 
 
 def answered_model():
-    return CALLS[-1]["model"] if CALLS else MODEL
+    return CALLS[-1]["model"] if CALLS else _active_models()[0]
 
 
 def _load_agy_cli():
@@ -361,39 +488,100 @@ def _agy_ask(image_b64, question, model, effort, call):
     return str(text).strip()
 
 
+def _build_vision_body(ep, model, effort, image_b64, question, max_tokens):
+    if ep.protocol == "gemini_native":
+        return pfc.build_gemini_generate_body(
+            prompt=question,
+            max_tokens=max_tokens,
+            inline_parts=((image_b64, "image/jpeg"),),
+        )
+    if ep.protocol == "openai_chat":
+        return pfc.build_openai_chat_body(
+            model=ep.wire_model,
+            prompt=question,
+            max_tokens=max_tokens,
+            images=(("", image_b64),),
+        )
+    return {"model": model, "reasoning": {"effort": effort}, "max_output_tokens": max_tokens,
+            "input": [{"role": "user", "content": [
+                {"type": "input_text", "text": question},
+                {"type": "input_image", "image_url": "data:image/jpeg;base64," + image_b64}]}]}
+
+
+def _normalize_vision_reply(protocol, raw_payload):
+    if protocol == "gemini_native":
+        text, usage, finish, reported = pfc.extract_gemini_generate_reply(raw_payload)
+        ok = not raw_payload.get("error") and finish in ("", "STOP") and bool(text.strip())
+    elif protocol == "openai_chat":
+        text, usage, finish, reported = pfc.extract_openai_chat_reply(raw_payload)
+        ok = not raw_payload.get("error") and finish in ("", "stop") and bool(text.strip())
+    else:
+        return raw_payload
+    return {
+        "status": "completed" if ok else "incomplete",
+        "output_text": text,
+        "usage": usage,
+        "model": reported,
+        "error": raw_payload.get("error"),
+        "incomplete_details": {"reason": finish} if not ok and finish else None,
+    }
+
+
+def _protocol_transport(protocol):
+    return pfc.protocol_transport(protocol)
+
+
 def _send_vision(base, key, model, effort, image_b64, question, max_tokens, *, route_call=None, route_salt=None):
     window = pfc.channel_window("cpa", model)
     if window:       # refused earlier: not asked again until the window ends (2026-12-05: 444 repeats of a 403 in an hour)
         raise RuntimeError(f"CPA_QUOTA_REFUSED: channel window open ({window.get('kind')} {window.get('code') or '-'}), not asked")
-    body = {"model": model, "reasoning": {"effort": effort}, "max_output_tokens": max_tokens,
-            "input": [{"role": "user", "content": [
-                {"type": "input_text", "text": question},
-                {"type": "input_image", "image_url": "data:image/jpeg;base64," + image_b64}]}]}
-    req = urllib.request.Request(f"{base}/responses", data=json.dumps(body).encode(), method="POST", headers={
-        "Authorization": f"Bearer {key}", "Content-Type": "application/json",
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"})
+    ep = pfc.resolve_slot_endpoint(
+        model,
+        "vision",
+        base_url=base,
+        api_key=key,
+        user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+    )
+    resp_ep = pfc.should_probe_responses_before_chat(ep, base_url=base)
+    attempts = (resp_ep, ep) if resp_ep is not None else (ep,)
     capture = route_call is not None
     status = None
-    try:
-        with urllib.request.urlopen(req, timeout=240) as resp:
-            status = getattr(resp, 'status', None)
-            tag = pfc.route_tag(route_salt, getattr(resp, 'headers', {})) if capture else None
-            payload = json.loads(resp.read().decode("utf-8"))
-        if capture:
-            reported = payload.get('model') if isinstance(payload, dict) else None
-            if not isinstance(reported, str) or not re.fullmatch(r'[A-Za-z0-9_.:/-]{1,128}', reported):
-                reported = 'UNKNOWN'
-            route_call.setdefault('route_attempts', []).append({'model': model, 'route_tag': tag,
-                'http_status': status, 'reported_model': reported})
-        return payload
-    except Exception as exc:
-        if capture:
-            tag = 'UNKNOWN'
-            if isinstance(exc, urllib.error.HTTPError):
-                status, tag = exc.code, pfc.route_tag(route_salt, exc.headers or {})
-            route_call.setdefault('route_attempts', []).append({'model': model, 'route_tag': tag,
-                'http_status': status, 'error_type': type(exc).__name__})
-        raise
+    for idx, cur_ep in enumerate(attempts):
+        body = _build_vision_body(cur_ep, model, effort, image_b64, question, max_tokens)
+        req = urllib.request.Request(cur_ep.url, data=json.dumps(body).encode(), method="POST", headers=cur_ep.headers)
+        try:
+            with urllib.request.urlopen(req, timeout=240) as resp:
+                status = getattr(resp, 'status', None)
+                tag = pfc.route_tag(route_salt, getattr(resp, 'headers', {})) if capture else None
+                raw_payload = json.loads(resp.read().decode("utf-8"))
+            payload = _normalize_vision_reply(cur_ep.protocol, raw_payload)
+            if isinstance(payload, dict):
+                payload["_transport"] = _protocol_transport(cur_ep.protocol)
+            if capture:
+                route_call["transport"] = _protocol_transport(cur_ep.protocol)
+                reported = payload.get('model') if isinstance(payload, dict) else None
+                if not isinstance(reported, str) or not re.fullmatch(r'[A-Za-z0-9_.:/-]{1,128}', reported):
+                    reported = 'UNKNOWN'
+                route_call.setdefault('route_attempts', []).append({'model': model, 'route_tag': tag,
+                    'http_status': status, 'reported_model': reported})
+            return payload
+        except urllib.error.HTTPError as exc:
+            if exc.code in pfc.RESPONSES_FALLBACK_STATUSES and idx + 1 < len(attempts):
+                err_bytes = exc.read()
+                if pfc.is_endpoint_unsupported_status(exc.code, err_bytes):
+                    continue
+                exc = urllib.error.HTTPError(exc.url, exc.code, exc.msg, exc.hdrs, io.BytesIO(err_bytes))
+            if capture:
+                route_call["transport"] = _protocol_transport(cur_ep.protocol)
+                route_call.setdefault('route_attempts', []).append({'model': model, 'route_tag': pfc.route_tag(route_salt, exc.headers or {}),
+                    'http_status': exc.code, 'error_type': type(exc).__name__})
+            raise exc
+        except Exception as exc:
+            if capture:
+                route_call["transport"] = _protocol_transport(cur_ep.protocol)
+                route_call.setdefault('route_attempts', []).append({'model': model, 'route_tag': 'UNKNOWN',
+                    'http_status': status, 'error_type': type(exc).__name__})
+            raise
 
 
 def _extract_complete_text(payload, call):
@@ -411,26 +599,30 @@ def _extract_complete_text(payload, call):
     return text.strip()
 
 
-def primary_failure(exc):
+def primary_failure(exc, *, primary_model=None):
     """(reason, how the primary failed in Chinese, the exception to raise when there is no fallback model) for a vision
     request the primary model did not answer.  Any failure moves the call to the fallback model (lane_rules
     cpa._doc, REQUIREMENTS §8): a definite quota refusal, a non-quota HTTP error, an incomplete or empty answer, a
     timeout."""
+    active_model = primary_model or _active_models()[0]
     if isinstance(exc, urllib.error.HTTPError):
         body = exc.read()
         quota = _definite_quota_error(body)
         kind = failure_kind(exc.code, body)
         if quota or kind == pfc.BALANCE:
-            pfc.close_channel("cpa", MODEL, pfc.BALANCE if kind == pfc.BALANCE else kind, quota or "")
+            pfc.close_channel("cpa", active_model, pfc.BALANCE if kind == pfc.BALANCE else kind, quota or "")
             why = f"CPA_QUOTA_REFUSED: HTTP {exc.code} {quota or kind}"
             return why, "额度不足", RuntimeError(why)
-        again = urllib.error.HTTPError(exc.url, exc.code, exc.msg, exc.hdrs, io.BytesIO(body))
-        return f"HTTP {exc.code} {body[:120].decode('utf-8', 'replace')}", "没答成", again
+        safe_body = pfc.redact_secrets(body.decode("utf-8", "replace"))
+        again = urllib.error.HTTPError(exc.url, exc.code, exc.msg, exc.hdrs, io.BytesIO(safe_body.encode("utf-8")))
+        return f"HTTP {exc.code} {safe_body[:120]}", "没答成", again
     if isinstance(exc, RuntimeError) and str(exc).startswith("CPA_QUOTA_REFUSED"):
-        if not pfc.channel_window("cpa", MODEL):       # a 200 payload that carries a quota refusal: close the channel too
-            pfc.close_channel("cpa", MODEL, pfc.QUOTA, str(exc).rsplit(" ", 1)[-1])
-        return str(exc), "额度不足", exc
-    return f"{type(exc).__name__}: {str(exc)[:160]}", "没答成", exc
+        if not pfc.channel_window("cpa", active_model):       # a 200 payload that carries a quota refusal: close the channel too
+            pfc.close_channel("cpa", active_model, pfc.QUOTA, str(exc).rsplit(" ", 1)[-1])
+        safe_why = pfc.redact_secrets(str(exc))
+        return safe_why, "额度不足", RuntimeError(safe_why)
+    safe_msg = pfc.redact_secrets(str(exc))
+    return f"{type(exc).__name__}: {safe_msg[:160]}", "没答成", exc
 
 
 def fallback_failed(call, first, model, fb_exc):
@@ -439,19 +631,20 @@ def fallback_failed(call, first, model, fb_exc):
     one for the caller, which reads it as before."""
     if isinstance(fb_exc, urllib.error.HTTPError):
         fb_body = fb_exc.read()
-        fb_code = _definite_quota_error(fb_body) or f"HTTP {fb_exc.code}"
+        fb_code = pfc.redact_secrets(_definite_quota_error(fb_body) or f"HTTP {fb_exc.code}")
         if failure_kind(fb_exc.code, fb_body) == pfc.BALANCE:
             pfc.close_channel("cpa", model, pfc.BALANCE, _definite_quota_error(fb_body) or "")
         call["fallback_note"] = f"{first}，改用 {model} 仍失败（{fb_code}）"
         return RuntimeError(f"CPA_FALLBACK_FAILED: {first}；回退模型 {model} 也不可用（{fb_code}）")
-    fb_why = f"{type(fb_exc).__name__}: {str(fb_exc)[:120]}"
+    fb_why = f"{type(fb_exc).__name__}: {pfc.redact_secrets(str(fb_exc))[:120]}"
     call["fallback_note"] = f"{first}，改用 {model} 仍失败（{fb_why}）"
     kind = ValueError if isinstance(fb_exc, ValueError) else RuntimeError
     return kind(f"CPA_FALLBACK_FAILED: {first}；回退模型 {model} 也不可用（{fb_why}）")
 
 
 def ask(base, key, image_b64, question, max_tokens=64, kind="clean", t=None):
-    call = {"kind": kind, "t": t, "model": MODEL, "effort": "low", "rc": 1}
+    cur_model, cur_fallback, cur_fb_effort, cur_fb_min_tokens = _active_models()
+    call = {"kind": kind, "t": t, "model": cur_model, "effort": "low", "rc": 1}
     CALLS.append(call)
     salt = os.environ.get('MANUAL_LANE_ROUTE_SALT')      # hybrid_vision_command exports the clip's: as for cpa_text --route-salt, no salt records no route
     route_args = {'route_call': call, 'route_salt': salt} if salt else {}
@@ -461,7 +654,11 @@ def ask(base, key, image_b64, question, max_tokens=64, kind="clean", t=None):
         """One model's channels in the one order (pfc.agy_first): Antigravity, then CPA with the same model."""
         def cpa_leg():
             payload = _send_vision(base, key, model, effort, image_b64, question,
-                                   max(max_tokens, FALLBACK_MIN_TOKENS) if "gemini" in model.lower() else max_tokens, **route_args)
+                                   max(max_tokens, cur_fb_min_tokens) if "gemini" in model.lower() else max_tokens, **route_args)
+            if isinstance(payload, dict):
+                transport = payload.pop("_transport", None)
+                if transport:
+                    call["transport"] = transport
             quota = None if is_fallback else _definite_quota_error(payload.get("error")) if isinstance(payload, dict) else None
             if quota:
                 raise RuntimeError(f"CPA_QUOTA_REFUSED: 200 {quota}")
@@ -472,15 +669,15 @@ def ask(base, key, image_b64, question, max_tokens=64, kind="clean", t=None):
                              tag="AGY_VISION_FALLBACK_TO_CPA")
 
     def before_fallback(reason, first):
-        call.update(model=FALLBACK_MODEL, effort=FALLBACK_EFFORT, fallback_from=MODEL, fallback_reason=reason)
+        call.update(model=cur_fallback, effort=cur_fb_effort, fallback_from=cur_model, fallback_reason=reason)
 
     try:
         text, first = pfc.ask_with_fallback(
-            MODEL, FALLBACK_MODEL, lambda model, fb: ask_model(model, FALLBACK_EFFORT if fb else "low", fb),
-            primary_failure=primary_failure, before_fallback=before_fallback,
-            fallback_failure=lambda first, exc: fallback_failed(call, first, FALLBACK_MODEL, exc))
+            cur_model, cur_fallback, lambda model, fb: ask_model(model, cur_fb_effort if fb else "low", fb),
+            primary_failure=lambda exc: primary_failure(exc, primary_model=cur_model), before_fallback=before_fallback,
+            fallback_failure=lambda first, exc: fallback_failed(call, first, cur_fallback, exc))
         if first:
-            call["fallback_note"] = f"{first}，改用 {FALLBACK_MODEL}"
+            call["fallback_note"] = f"{first}，改用 {cur_fallback}"
         return text
     finally:
         call["elapsed_s"] = round(time.monotonic() - started, 1)
@@ -684,10 +881,9 @@ def main(argv):
         from PIL import Image
 
         frame_path, out_json = argv[2], argv[3]
-        base_url = os.environ.get("CPA_BASE_URL", "").rstrip("/")
-        key = os.environ.get("CPA_API_KEY", "")
+        base_url, key, _ = pfc.resolve_api_credentials()
         if not base_url or not key:
-            raise SystemExit("CPA_BASE_URL / CPA_API_KEY not set (load cpa.env first)")
+            raise SystemExit("CPA_BASE_URL / CPA_API_KEY (or GEMINI_API_KEY / OPENAI_API_KEY) not set (load cpa.env first)")
         with Image.open(frame_path) as im:
             frame_size = im.size
             rgb = fit_1920x1080(im)
@@ -715,10 +911,9 @@ def main(argv):
             avoid = json.load(fh)
     far_times = [float(x) for x in argv[6].split(",") if x] if len(argv) > 6 else None
     asked = list(times)          # the caller's frames: the key a later run reuses this reading by
-    base_url = os.environ.get("CPA_BASE_URL", "").rstrip("/")
-    key = os.environ.get("CPA_API_KEY", "")
+    base_url, key, _ = pfc.resolve_api_credentials()
     if not base_url or not key:
-        raise SystemExit("CPA_BASE_URL / CPA_API_KEY not set (load cpa.env first)")
+        raise SystemExit("CPA_BASE_URL / CPA_API_KEY (or GEMINI_API_KEY / OPENAI_API_KEY) not set (load cpa.env first)")
     os.makedirs(frame_dir, exist_ok=True)
     mood = avoid.pop("mood", "")
     try:
@@ -818,7 +1013,7 @@ def main(argv):
     with open(out_json, "w", encoding="utf-8") as fh:
         json.dump({"chosen": chosen, "checked": checked, "boxes": boxes, "frame_size": list(frame_size),
                    "calls": CALLS, "times": asked, "question": reading_key(mood),
-                   "model": CALLS[-1]["model"] if CALLS else MODEL,
+                   "model": answered_model(),
                    "action": action, **expression, "looked_at": times, "avoid": avoid, "base": base, **extra},
                   fh, ensure_ascii=False, indent=1)
     print(f"{out_json}: chosen={chosen} action={action.get('t')} checked={len(checked)} boxes={'yes' if boxes else 'no'}")

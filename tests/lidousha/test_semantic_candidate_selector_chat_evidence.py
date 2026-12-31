@@ -338,7 +338,7 @@ def test_scorecard_persists_chat_policy_and_evidence_fingerprints(tmp_path) -> N
                             "tier_reason": "候选窗内互动",
                             "tier_evidence_cues": [1, 2],
                             "dimensions": {
-                                "lidousha_centrality": 4,
+                                "host_centrality": 4,
                                 "stance_intensity": 2,
                                 "audience_salience": 2,
                                 "relationship_interaction": 3,

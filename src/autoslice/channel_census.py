@@ -131,8 +131,13 @@ ACTIVITY_LABELS_ZH: dict[HostActivity, str] = {
     "STREAM_OPERATIONS": "直播事务", "NO_SPEECH": "无话语或纯音乐",
     "OTHER": "其他活动", "UNSPECIFIED": "活动未标明",
 }
+_CANONICAL_CENTRALITY_DIM = "host_centrality"
+_LEGACY_CENTRALITY_DIM = "lidousha_centrality"
+_CANONICAL_CENTRALITY_CLUE_ID = "lookfor_host_centrality"
+_LEGACY_CENTRALITY_CLUE_ID = "lookfor_lidousha_centrality"
+
 CLUE_RENDER_ORDER = (
-    "cross_activity_embedded", "lookfor_stance_intensity", "lookfor_lidousha_centrality",
+    "cross_activity_embedded", "lookfor_stance_intensity", _CANONICAL_CENTRALITY_CLUE_ID,
     "lookfor_audience_salience", "entity_recognition", "lookfor_relationship_interaction",
     "lookfor_persona_reversal", "activity_coverage",
 )
@@ -140,7 +145,7 @@ CLUE_TEMPLATES: dict[str, str] = {'CROSS_ACTIVITY_EMBEDDED': '在{acts}中，人
  'stance_intensity': '主播讲经历、做选择或评论作品时，找主播明确喜欢、拒绝、坚持或改口的地方，并说清具体对象、理由或后果；一次清晰观点也可以兑现题目。情绪强或出现“我”不等于本人立场，朗读、引述和角色台词按原主语区分。',
  'audience_salience': '遇到{interests}相关内容时，找主播偏爱什么、为什么这样解释、怎样回应观众或当场对象，并分清看点来自作品设定、主播的观点还是本次互动；作品里的关系、假设的配对和亲昵称呼保持原语境，不写成现实中已经发生的事。',
  'relationship_interaction': '出现「{terms}」等称呼或来回互动时，看是谁提出、主播怎样接住或拒绝、之后有没有新的回应与收束；单个称呼、普通撒娇和只有口头动作不替代完整证据；若有反差，指出片内前后的依据。',
- 'lidousha_centrality': '找这一段里只有主播本人会这样做、这样说的选择和反应，以及它们对事件结果的作用；表层身份符号或自我玩梗本身不够。',
+ 'host_centrality': '找这一段里只有主播本人会这样做、这样说的选择和反应，以及它们对事件结果的作用；表层身份符号或自我玩梗本身不够。',
  'persona_reversal': '找主播前后表现或人设出现落差的地方，并指出片内前后的依据；普通可爱、一句惊讶或口头说法不算。',
  'ENTITY_RECOGNITION': '用当前输入里实际出现的人名和称呼辨认谁在对谁说什么，找具体的相处事件、误会、选择和回应；只读到名字或谢礼物不能补出关系链，同名、近音或称呼对应的身份未定就保留未知，理解主事件所需的身份和规则要在片内交代。',
  'ACTIVITY_COVERAGE': '{acts}里都出现过有兑现的段落：设备、排期、答谢、上下播等直播事务和日常里若有误会、立场、完整故事或有收束的互动，按实际事件判断；游戏里的失败、协作和结果同样看主播的具体选择与反应；没有人物、关系或题材信号的段落也有完整故事。活动类别本身不给价值结论。'}
@@ -732,9 +737,15 @@ def load_census_recall_input(
         raw_clues = row["clues"]
         if not isinstance(raw_clues, list):
             raise ValueError("INVALID_CLUES")
+        raw_clue_objects = [_json_object(raw_clue) for raw_clue in raw_clues]
+        raw_clue_ids = {_json_text(clue, "clue_id") for clue in raw_clue_objects}
+        if (
+            _CANONICAL_CENTRALITY_CLUE_ID in raw_clue_ids
+            and _LEGACY_CENTRALITY_CLUE_ID in raw_clue_ids
+        ):
+            raise ValueError("CONFLICTING_LEGACY_AND_CANONICAL_CLUE_ID")
         clues: list[CensusClue] = []
-        for raw_clue in raw_clues:
-            clue = _json_object(raw_clue)
+        for clue in raw_clue_objects:
             _clue_keys(clue, CensusClue)
             evidence = _json_object(clue["evidence"])
             _clue_keys(evidence, EvidenceRatio)
@@ -743,9 +754,22 @@ def load_census_recall_input(
                                   _json_text(evidence, "definition_zh"))
             if ratio.numerator > ratio.denominator:
                 raise ValueError("INVALID_CLUE_RATIO")
+            clue_id = _json_text(clue, "clue_id")
+            if clue_id == _LEGACY_CENTRALITY_CLUE_ID:
+                clue_id = _CANONICAL_CENTRALITY_CLUE_ID
+            raw_dim_pointers = _json_strings(clue, "dimension_pointers")
+            if (
+                _CANONICAL_CENTRALITY_DIM in raw_dim_pointers
+                and _LEGACY_CENTRALITY_DIM in raw_dim_pointers
+            ):
+                raise ValueError("CONFLICTING_LEGACY_AND_CANONICAL_DIMENSION_POINTER")
+            dim_pointers = tuple(
+                _CANONICAL_CENTRALITY_DIM if dim == _LEGACY_CENTRALITY_DIM else dim
+                for dim in raw_dim_pointers
+            )
             clues.append(CensusClue(
-                _json_text(clue, "clue_id"), cast(ClueKind, _json_text(clue, "kind")),
-                _json_strings(clue, "dimension_pointers"),
+                clue_id, cast(ClueKind, _json_text(clue, "kind")),
+                dim_pointers,
                 cast(tuple[HostActivity, ...], _json_strings(clue, "host_activities")),
                 _json_text(clue, "observation_question"), _json_strings(clue, "recognition_cues"),
                 ratio, _json_strings(clue, "example_window_ids"),

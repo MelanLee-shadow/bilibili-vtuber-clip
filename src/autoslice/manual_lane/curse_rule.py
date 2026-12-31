@@ -40,7 +40,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from . import syllable_count, text_overlap
+from . import channel as _channel, syllable_count, text_overlap
 from .lane_rules import rules
 
 if TYPE_CHECKING:
@@ -56,18 +56,79 @@ SOFT = "（?）"                                # the second candidate of a hold
 
 
 # ----- the channel's words -----------------------------------------------------------------------------------------------
-@lru_cache(maxsize=1)
-def _words() -> tuple[tuple[str, re.Pattern[str]], ...]:
-    from . import channel
-
-    return tuple((str(w["word"]), re.compile(str(w["pattern"]))) for w in channel.heavy_curse()["words"])
+_ORIG_HEAVY_CURSE = _channel.heavy_curse
+_ORIG_CHANNEL_TEXT = _channel.text
+_ORIG_CHANNEL_PROFILE = _channel.profile
 
 
-@lru_cache(maxsize=1)
-def _softened() -> dict[str, tuple[str, ...]]:
-    from . import channel
+def _channel_curse_uncached_words() -> tuple[tuple[str, re.Pattern[str]], ...]:
+    return tuple((str(w["word"]), re.compile(str(w["pattern"]))) for w in _channel.heavy_curse()["words"])
 
-    return {str(s["curse"]): tuple(str(f) for f in s["forms"]) for s in channel.heavy_curse()["softened"]}
+
+def _channel_curse_uncached_softened() -> dict[str, tuple[str, ...]]:
+    return {str(s["curse"]): tuple(str(f) for f in s["forms"]) for s in _channel.heavy_curse()["softened"]}
+
+
+def _channel_patched() -> bool:
+    return (
+        _channel.heavy_curse is not _ORIG_HEAVY_CURSE
+        or _channel.text is not _ORIG_CHANNEL_TEXT
+        or _channel.profile is not _ORIG_CHANNEL_PROFILE
+    )
+
+
+@lru_cache(maxsize=8)
+def _words_cached(_text_key: tuple[str, int, int]) -> tuple[tuple[str, re.Pattern[str]], ...]:
+    return _channel_curse_uncached_words()
+
+
+@lru_cache(maxsize=8)
+def _softened_cached(_text_key: tuple[str, int, int]) -> dict[str, tuple[str, ...]]:
+    return _channel_curse_uncached_softened()
+
+
+class _WordsLookup:
+    __name__ = "_words"
+    __qualname__ = "_words"
+    __wrapped__ = staticmethod(_channel_curse_uncached_words)
+
+    def __call__(self) -> tuple[tuple[str, re.Pattern[str]], ...]:
+        if _channel_patched():
+            return _channel_curse_uncached_words()
+        return _words_cached(_channel.text_cache_key())
+
+    def cache_clear(self) -> None:
+        _words_cached.cache_clear()
+
+    def cache_info(self) -> Any:
+        return _words_cached.cache_info()
+
+    def cache_parameters(self) -> dict[str, int | bool | None]:
+        return _channel.lru_cache_parameters(_words_cached)
+
+
+class _SoftenedLookup:
+    __name__ = "_softened"
+    __qualname__ = "_softened"
+    __wrapped__ = staticmethod(_channel_curse_uncached_softened)
+
+    def __call__(self) -> dict[str, tuple[str, ...]]:
+        if _channel_patched():
+            return _channel_curse_uncached_softened()
+        return _softened_cached(_channel.text_cache_key())
+
+    def cache_clear(self) -> None:
+        _softened_cached.cache_clear()
+
+    def cache_info(self) -> Any:
+        return _softened_cached.cache_info()
+
+    def cache_parameters(self) -> dict[str, int | bool | None]:
+        return _channel.lru_cache_parameters(_softened_cached)
+
+
+_words = _WordsLookup()
+_softened = _SoftenedLookup()
 
 
 def reset() -> None:

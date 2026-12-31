@@ -114,16 +114,14 @@ def _row_problem(rows, bcut):
 
 
 class _Agent:
-    def __init__(self, ctx, bcut, jianying, clip, cut_len, tag='', others=None, screen=(), screen_prompt='', observed=None):
+    def __init__(self, ctx, bcut, jianying, clip, cut_len, tag='', others=None, screen=(), screen_prompt='', observed=None, window_mai_plan=None):
         """`tag` names one of several independent runs on the same clip ('' for the first, then a letter): its trace
         and its CPA call ids carry the tag; what the runs hear is one table of the clip (listen_obs)."""
         self.ctx, self.bcut, self.jianying, self.clip, self.cut_len = ctx, bcut, jianying, clip, cut_len
         self.tag, self.observed = tag, observed      # observed: the task's names the run began with (step3_refused.FROZEN)
         self.others = others or {}          # whole-clip readings of the other recognisers: {'mai': [...], 'moss': [...]}
         self.started = time.monotonic()
-        self.calls = []
-        self.words = None
-        self.uploaded = False
+        self.calls, self.words, self.uploaded = [], None, False
         self.jy = evidence_attach.attach_asr(bcut, evidence_attach.segments_from_srt_cues(jianying), source='jianying')
         # every other recogniser's reading divided among the cues by the lane's one rule (evidence_attach.segment_slices)
         self.at_cue = {**({'jianying': self.jy} if jianying else {}),
@@ -151,6 +149,7 @@ class _Agent:
         if screen:
             self.trace['prelisten'] = screen
             self.trace['prelisten_prompt_chars'] = len(screen_prompt)
+        self.window_mai_plan = window_mai_plan if window_mai_plan is not None else playbook_listen.build_agent_window_mai_plan(self)
 
     def save(self):
         self.trace['wall_seconds'] = round(time.monotonic() - self.started, 3)
@@ -507,10 +506,10 @@ class _Agent:
         solo, turns = not linked_session(self.ctx.session), playbook_turns.splitter(self.ctx, self.bcut, self.jianying)   # a line never joins two voices (playbook_turns)
         if partitioned is None:
             return (*_u138(turns(decided_cues(self.bcut, final)[0]), solo), False)
-        spelt = normalize.numeral_cues(turns(partitioned))[0]    # as final.srt: a number spelt by U136 is no content change
-        whole = normalize.numeral_cues(turns(step3_text_classes.unsplit(partitioned, final)))[0]
+        p_cues, w_cues = turns(partitioned), turns(step3_text_classes.unsplit(partitioned, final))
+        spelt, whole = (normalize.numeral_cues(c, protected_spans=normalize.derive_protected_spans(self.ctx.clip_dir, c))[0] for c in (p_cues, w_cues))
         try:
-            shaped, lone = normalize.release_shape(spelt, one_speaker=solo)
+            shaped, lone = normalize.release_shape(spelt, one_speaker=solo, clip_dir=self.ctx.clip_dir)
             kept = _without_own_lone(normalize._sequence(spelt), [r for r in lone if r['action'] == 'dropped'], whole)
             if kept is not None and _content(''.join(c['text'] for c in kept)) == \
                     _content(''.join(c['text'] for c in shaped)):

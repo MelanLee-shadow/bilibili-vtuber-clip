@@ -8,6 +8,7 @@ import functools
 import importlib
 import inspect
 import json
+import math
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -133,6 +134,10 @@ class ListeningRules(_RuleMetadata, total=False):
     models: dict[str, list[str]]
     ladder: str
     whole_witness: str
+    window_mai_mode: Literal["all", "proper_noun_only", "off"]
+    window_mai_max_s: float
+    window_mai_margin_s: float
+    window_mai_merge_gap_s: float
     change_needs_listening: bool
     change_source: str
 
@@ -379,7 +384,7 @@ if TYPE_CHECKING:
 
 
 @lru_cache(maxsize=8)
-def _load_cached(path: str, ov_path: str, ov_mtime_ns: int) -> dict[str, JsonValue]:
+def _load_cached(path: str, ov_path: str, _ov_mtime_ns: int) -> dict[str, JsonValue]:
     from src.autoslice import provider_failure_class as pfc
 
     raw = cast("dict[str, JsonValue]", json.loads(Path(path).read_text(encoding="utf-8")))
@@ -502,6 +507,73 @@ def speaker_inclip_rules() -> SpeakerInclipRules | None:
     except KeyError:
         return None
     return config if config["enabled"] else None
+
+
+class SingleVodReviewRules(_RuleMetadata, total=False):
+    enabled: bool
+    model: str
+    effort: str
+    runs: int
+    max_lines: int
+    margin_long: float
+    margin_short: float
+    short_threshold_s: float
+    sound_share_min: float
+
+
+def single_vod_review_rules() -> SingleVodReviewRules:
+    """Single-VOD (N=1) S3-Wide selective Astra review settings with safe defaults."""
+    defaults: SingleVodReviewRules = {
+        "enabled": False,
+        "model": "gpt-6.3-astra",
+        "effort": "medium",
+        "runs": 2,
+        "max_lines": 24,
+        "margin_long": 0.75,
+        "margin_short": 0.85,
+        "short_threshold_s": 0.85,
+        "sound_share_min": 0.40,
+    }
+    try:
+        raw = rules("single_vod_review")
+    except KeyError:
+        return defaults
+    merged = dict(defaults)
+    merged.update(dict(raw))
+    return cast(SingleVodReviewRules, merged)
+
+
+WindowMaiMode = Literal["all", "proper_noun_only", "off"]
+VALID_WINDOW_MAI_MODES: frozenset[str] = frozenset({"all", "proper_noun_only", "off"})
+
+
+@dataclass(frozen=True)
+class WindowMaiConfig:
+    mode: WindowMaiMode
+    max_s: float
+    margin_s: float
+    merge_gap_s: float
+
+
+def window_mai_config() -> WindowMaiConfig:
+    """Resolve Step 3 window_mai gate parameters from lane_rules.listening + env overrides."""
+    try:
+        cfg = rules("listening")
+    except KeyError:
+        cfg = {}
+    raw_mode = os.environ.get("MANUAL_LANE_WINDOW_MAI_MODE")
+    mode_s = (raw_mode if raw_mode is not None and raw_mode.strip() else str(cfg.get("window_mai_mode") or "proper_noun_only")).strip().lower()
+    if mode_s not in VALID_WINDOW_MAI_MODES:
+        raise ValueError(f"window_mai_mode must be one of {sorted(VALID_WINDOW_MAI_MODES)}, got {mode_s!r}")
+    raw_max = os.environ.get("MANUAL_LANE_WINDOW_MAI_MAX_S")
+    max_val = float(raw_max.strip()) if (raw_max is not None and raw_max.strip()) else float(cfg.get("window_mai_max_s", 25.0))
+    margin_val = float(cfg.get("window_mai_margin_s", 1.5))
+    gap_val = float(cfg.get("window_mai_merge_gap_s", 1.0))
+    if not (math.isfinite(max_val) and max_val >= 0.0):
+        raise ValueError(f"window_mai_max_s must be finite and >= 0, got {max_val!r}")
+    if not (math.isfinite(margin_val) and margin_val >= 0.0 and math.isfinite(gap_val) and gap_val >= 0.0):
+        raise ValueError("window_mai_margin_s and window_mai_merge_gap_s must be finite and >= 0")
+    return WindowMaiConfig(cast(WindowMaiMode, mode_s), max_val, margin_val, gap_val)
 
 
 _DEFAULT_ASR_RULES: AsrRules = {

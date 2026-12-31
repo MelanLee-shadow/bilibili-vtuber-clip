@@ -11,6 +11,24 @@ variant_c (si.<name>) and the tests keep `stage_impl.<name>`.  New code imports 
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+from .. import provider_failure_class as pfc
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+if TYPE_CHECKING:
+    DANMAKU_XML_ROOT: str
+    SPEAKER_V8_ENV: str
+    COVER_FONT_REMOTE: str
+    COVER_REDRAW: Path
+    COVER_RENDERER: Path
+    REMOTE_FONTS: str
+    REMOTE_LANE_FONTS: str
+    ROOM_ID: int
+    HOST_LABEL: str
+
 from .srt_text import (
     _TS_RE as _TS_RE,
     _as_int as _as_int,
@@ -54,9 +72,9 @@ from .step3_doubts import (
     state_counts as state_counts,
     write_subtitles as write_subtitles,
 )
+from . import step3_evidence as _step3_evidence, step4_speaker as _step4_speaker, step6_cover as _step6_cover, step_io as _step_io
 from .step3_evidence import (
     ADJUDICATE_BATCH as ADJUDICATE_BATCH,
-    DANMAKU_XML_ROOT as DANMAKU_XML_ROOT,
     REVIEWER_SOURCE as REVIEWER_SOURCE,
     LAST_ASR_WINDOW_STATS as LAST_ASR_WINDOW_STATS,
     LAST_LISTEN_STATS as LAST_LISTEN_STATS,
@@ -102,7 +120,6 @@ from .step3_subtitles import (
 from .step4_speaker import (
     PERSONA as PERSONA,
     SPEAKER_CLUSTER_SCRIPT as SPEAKER_CLUSTER_SCRIPT,
-    SPEAKER_V8_ENV as SPEAKER_V8_ENV,
     SPEAKER_V8_SCRIPT as SPEAKER_V8_SCRIPT,
     _reviewer_speaker_rows as _reviewer_speaker_rows,
     _label_host_lines as _label_host_lines,
@@ -128,13 +145,10 @@ from .step6_cover import (
     COVER_DRAWN_ROUTES as COVER_DRAWN_ROUTES,
     COVER_FACE_BOX as COVER_FACE_BOX,
     COVER_FACE_FLOOR_PX as COVER_FACE_FLOOR_PX,
-    COVER_FONT_REMOTE as COVER_FONT_REMOTE,
     COVER_FRAME_H as COVER_FRAME_H,
     COVER_FRAME_W as COVER_FRAME_W,
     COVER_PERSON_FALLBACK as COVER_PERSON_FALLBACK,
     COVER_RECENT_STYLES as COVER_RECENT_STYLES,
-    COVER_REDRAW as COVER_REDRAW,
-    COVER_RENDERER as COVER_RENDERER,
     COVER_RETRIES as COVER_RETRIES,
     COVER_STYLES as COVER_STYLES,
     COVER_TEXT_TOO_LONG as COVER_TEXT_TOO_LONG,
@@ -198,13 +212,10 @@ from .step_import import (
     record_import as record_import,
 )
 from .step_io import (
-    HOST_LABEL as HOST_LABEL,
     PKG_ROOT as PKG_ROOT,
     PROMPTS as PROMPTS,
     PRONOUN_RULE as PRONOUN_RULE,
-    REMOTE_FONTS as REMOTE_FONTS,
     REMOTE_TOOLS as REMOTE_TOOLS,
-    ROOM_ID as ROOM_ID,
     TWO_SPEAKER_FIELDS as TWO_SPEAKER_FIELDS,
     TWO_SPEAKER_RULES as TWO_SPEAKER_RULES,
     _ask_cpa as _ask_cpa,
@@ -219,4 +230,18 @@ from .step_io import (
     _run_remote as _run_remote,
     linked_session as linked_session,
     two_speaker_doubts as two_speaker_doubts,
+)
+
+pfc.install_dynamic_aliases(
+    {
+        "DANMAKU_XML_ROOT": (_step3_evidence, "DANMAKU_XML_ROOT"),
+        "SPEAKER_V8_ENV": (_step4_speaker, "SPEAKER_V8_ENV"),
+        "COVER_FONT_REMOTE": (_step6_cover, "COVER_FONT_REMOTE"),
+        "COVER_REDRAW": (_step6_cover, "COVER_REDRAW"),
+        "COVER_RENDERER": (_step6_cover, "COVER_RENDERER"),
+        "REMOTE_FONTS": (_step_io, "REMOTE_FONTS"),
+        "REMOTE_LANE_FONTS": (_step_io, "REMOTE_LANE_FONTS"),
+        "ROOM_ID": (_step_io, "ROOM_ID"),
+        "HOST_LABEL": (_step_io, "HOST_LABEL"),
+    }
 )

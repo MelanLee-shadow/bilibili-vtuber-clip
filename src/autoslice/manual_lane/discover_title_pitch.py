@@ -34,6 +34,7 @@ from src.autoslice.base.cpa_gemini_client import JsonMap, JsonObject, JsonValue
 from src.autoslice.selection_scorecard import selection_scorecard_production_admission
 
 from . import channel, channel_facts, core_draws, discover_aids, discover_voices, gates
+from .compilation_coherence_gate import verify_tightened_conservation
 from .discover_media import write_json
 from .lane_rules import rules
 from .srt_text import SrtCue, _json_object_from_text, parse_srt
@@ -109,6 +110,11 @@ class PitchPromptItem(TypedDict, total=False):
     dur_s: float
     transcript: str
     raw_blob: str
+    hook: str
+    primary_peak_cue: int | None
+    primary_peak_quote: str
+    tier_evidence_cues: list[int]
+    beat_lines: list[str]
 
 
 class TitlePitchFileRecord(TypedDict):
@@ -267,6 +273,7 @@ def _valid_tightened(entry: JsonMap, min_seconds: float, result: JsonObject) -> 
 
 @require(lambda tight_start, tight_end, min_seconds: isinstance(tight_start, int) and not isinstance(tight_start, bool) and isinstance(tight_end, int) and not isinstance(tight_end, bool) and float(min_seconds) > 0.0)
 @ensure(lambda entry, min_seconds, result: _valid_tightened(entry, float(min_seconds), result))
+@ensure(lambda entry, cues_by_id, min_seconds, result: verify_tightened_conservation(entry, result, cues_by_id, min_seconds=float(min_seconds)).ok)
 def tighten_candidate_window(
     entry: JsonMap,
     cues_by_id: Mapping[str, SrtCue],
@@ -277,11 +284,13 @@ def tighten_candidate_window(
     peak_why: str = "",
     min_seconds: float = gates.CLIP_MIN_SECONDS,
 ) -> JsonObject:
-    """Project `entry` onto `[tight_start, tight_end]` when valid and >= `min_seconds`, keeping >= 1 in-window peak."""
+    """Project `entry` onto `[tight_start, tight_end]` when valid, >= `min_seconds`, and P3.1-conserved."""
+    del peak_cue, peak_why
     out: JsonObject = dict(entry)
     raw_ids = entry.get("cue_ids")
     if (
-        entry.get("topic_members")
+        entry.get("topic")
+        or entry.get("topic_members")
         or entry.get("lead_in")
         or entry.get("owner_mark")
         or not isinstance(raw_ids, Sequence)
@@ -298,41 +307,31 @@ def tighten_candidate_window(
     new_ids = [str(c) for c in orig_ids if tight_start <= c <= tight_end]
     if not new_ids:
         return out
-    start_ms = round(_float_of(cues_by_id[new_ids[0]]["start_s"]) * 1000)
-    end_ms = round(_float_of(cues_by_id[new_ids[-1]]["end_s"]) * 1000)
+    start_ms = max(_int_of(entry.get("start_ms")), round(_float_of(cues_by_id[new_ids[0]]["start_s"]) * 1000))
+    end_ms = min(_int_of(entry.get("end_ms")), round(_float_of(cues_by_id[new_ids[-1]]["end_s"]) * 1000))
     orig_start_ms, orig_end_ms = _int_of(entry.get("start_ms")), _int_of(entry.get("end_ms"))
-    start_ms = max(orig_start_ms, start_ms)
-    end_ms = min(orig_end_ms, end_ms)
     if (end_ms - start_ms) < round(float(min_seconds) * 1000) or (start_ms, end_ms) == (orig_start_ms, orig_end_ms):
         return out
 
+    new_id_ints = {int(c) for c in new_ids}
     raw_peaks = entry.get("peaks")
     orig_peaks: list[JsonValue] = list(raw_peaks) if isinstance(raw_peaks, list) else []
+    candidate_out: JsonObject = dict(entry)
     if orig_peaks:
         kept_peaks: list[JsonValue] = [
-            p for p in orig_peaks if isinstance(p, Mapping) and start_ms <= _int_of(p.get("at_ms"), -1) < end_ms
+            p for p in orig_peaks
+            if isinstance(p, Mapping)
+            and start_ms <= _int_of(p.get("at_ms"), -1) < end_ms
+            and (p.get("cue") is None or _int_of(p.get("cue"), -1) in new_id_ints)
         ]
-        if not kept_peaks:
-            if (
-                isinstance(peak_cue, int)
-                and not isinstance(peak_cue, bool)
-                and tight_start <= peak_cue <= tight_end
-                and str(peak_cue) in cues_by_id
-            ):
-                pc = cues_by_id[str(peak_cue)]
-                p_at = max(start_ms, min(end_ms - 1, round(_float_of(pc["start_s"]) * 1000)))
-                p_txt = " ".join(str(pc.get("text") or "").split())[:200]
-                if p_txt:
-                    kept_peaks = [{"quote": p_txt, "who": "", "at_ms": p_at, "why": peak_why[:200] or "预起标题核心钩子"}]
-            if not kept_peaks:
-                return out
-        out["peaks"] = kept_peaks
+        candidate_out["peaks"] = kept_peaks
 
     prior_orig = entry.get("original_window")
+    sc = entry.get("selection_scorecard")
     if isinstance(prior_orig, Mapping):
-        out["original_window"] = dict(prior_orig)
+        candidate_out["original_window"] = dict(prior_orig)
     else:
-        out["original_window"] = {
+        orig_rec: dict[str, Any] = {
             "start_cue": s0,
             "end_cue": e0,
             "cue_ids": [str(x) for x in orig_ids],
@@ -340,13 +339,24 @@ def tighten_candidate_window(
             "end_ms": orig_end_ms,
             "peaks": orig_peaks,
         }
-    out["cue_ids"] = list(new_ids)
-    out["start_ms"] = start_ms
-    out["end_ms"] = end_ms
-    sc = entry.get("selection_scorecard")
+        if isinstance(sc, Mapping):
+            orig_rec["selection_scorecard"] = dict(sc)
+        candidate_out["original_window"] = orig_rec
+    candidate_out["cue_ids"] = list(new_ids)
+    candidate_out["start_ms"] = start_ms
+    candidate_out["end_ms"] = end_ms
     if isinstance(sc, Mapping):
-        out["selection_scorecard"] = {**sc, "start_cue": int(new_ids[0]), "end_cue": int(new_ids[-1])}
-    return out
+        new_sc: dict[str, Any] = {**sc, "start_cue": int(new_ids[0]), "end_cue": int(new_ids[-1])}
+        cq = sc.get("candidate_quality")
+        if isinstance(cq, Mapping):
+            cq_ev = _cue_int_list(cq.get("evidence_cues"))
+            kept_cq = [c for c in cq_ev if c in new_id_ints]
+            if kept_cq:
+                new_sc["candidate_quality"] = {**cq, "evidence_cues": kept_cq}
+        candidate_out["selection_scorecard"] = new_sc
+    if not verify_tightened_conservation(entry, candidate_out, cues_by_id, min_seconds=float(min_seconds)).ok:
+        return out
+    return candidate_out
 
 
 @require(lambda expected_ids: len(expected_ids) == len(set(expected_ids)))
@@ -451,8 +461,9 @@ def _restore_original_window(entry: MutableMapping[str, Any]) -> None:
         entry["end_ms"] = int(orig["end_ms"])
     if isinstance(orig.get("peaks"), list):
         entry["peaks"] = list(orig["peaks"])
-    sc = entry.get("selection_scorecard")
-    if isinstance(sc, Mapping) and entry.get("cue_ids"):
+    if isinstance(orig.get("selection_scorecard"), Mapping):
+        entry["selection_scorecard"] = dict(orig["selection_scorecard"])
+    elif isinstance(sc := entry.get("selection_scorecard"), Mapping) and entry.get("cue_ids"):
         cids = _cue_int_list(entry["cue_ids"])
         if cids:
             entry["selection_scorecard"] = {**sc, "start_cue": cids[0], "end_cue": cids[-1]}
@@ -526,15 +537,63 @@ def _draws_summary() -> str:
     return "\n".join(f"- {d['name']}：{d['definition']}" for d in asset.get("draws") or [])
 
 
+def _primary_peak_anchor(entry: JsonMap, cues_by_id: Mapping[str, SrtCue], cids: Sequence[int]) -> tuple[int | None, str]:
+    peaks = [p for p in (entry.get("peaks") or []) if isinstance(p, Mapping)]
+    if not peaks:
+        return None, ""
+    p0 = peaks[0]
+    quote = " ".join(str(p0.get("quote") or "").split())[:120]
+    at_ms = _int_of(p0.get("at_ms"), -1)
+    if at_ms < 0 or not cids:
+        return None, quote
+    best_cid: int | None = None
+    best_dist: int | None = None
+    for cid in cids:
+        cue = cues_by_id.get(str(cid))
+        if cue is None:
+            continue
+        dist = abs(round(_float_of(cue["start_s"]) * 1000) - at_ms)
+        if best_dist is None or dist < best_dist:
+            best_cid, best_dist = cid, dist
+    return best_cid, quote
+
+
+def _beat_lines(entry: JsonMap) -> list[str]:
+    out: list[str] = []
+    for beat in entry.get("beats") or []:
+        if not isinstance(beat, Mapping):
+            continue
+        sm, em = _int_of(beat.get("start_ms"), -1), _int_of(beat.get("end_ms"), -1)
+        summary = " ".join(str(beat.get("summary") or beat.get("text") or beat.get("why") or "").split())[:100]
+        if summary:
+            span = f"[{sm // 1000}s-{em // 1000}s] " if sm >= 0 and em > sm else ""
+            out.append(f"{span}{summary}")
+    return out[:6]
+
+
 @require(lambda items: len(items) >= 1)
 @ensure(lambda items, result: "json" in result.lower() and all(str(it.get("anon_id") or "") in result for it in items))
 def pitch_prompt(items: Sequence[PitchPromptItem], *, reading_aids: str) -> str:
     blocks = []
     for it in items:
-        blocks.append(
-            f"=== 候选 {it['anon_id']}（原窗口 #{it['start_cue']}..#{it['end_cue']}，时长 {it['dur_s']:.1f}s）===\n"
-            f"{it['transcript']}"
-        )
+        header = [f"=== 候选 {it['anon_id']}（原窗口 #{it['start_cue']}..#{it['end_cue']}，时长 {it['dur_s']:.1f}s）==="]
+        hook = str(it.get("hook") or "").strip()
+        if hook:
+            header.append(f"选片看点承诺：{hook}")
+        p_cue, p_quote = it.get("primary_peak_cue"), str(it.get("primary_peak_quote") or "").strip()
+        ev_cues = it.get("tier_evidence_cues") or []
+        anchor_parts: list[str] = []
+        if p_cue is not None or p_quote:
+            anchor_parts.append(f"主落点 #{p_cue}「{p_quote}」" if p_cue is not None else f"主落点「{p_quote}」")
+        if ev_cues:
+            anchor_parts.append(f"准入证据句 {list(ev_cues)}")
+        if anchor_parts:
+            header.append("必保核心锚点：" + "；".join(anchor_parts))
+        beats = it.get("beat_lines") or []
+        if beats:
+            header.append("高光节拍线索：" + "；".join(beats))
+        header.append(str(it["transcript"]))
+        blocks.append("\n".join(header))
     tmpl = channel.fill(channel.prompt("discover_title_pitch.md"))
     aids = reading_aids or "（无额外同音提示）"
     return (
@@ -586,6 +645,9 @@ def assign(
         cids = _cue_int_list(entry.get("cue_ids")) or [1]
         dur_s = max(0.0, (_int_of(entry.get("end_ms")) - _int_of(entry.get("start_ms"))) / 1000.0)
         sort_hash = hashlib.sha256(cid.encode("utf-8")).hexdigest()[:12]
+        p_cue, p_quote = _primary_peak_anchor(cast(JsonMap, entry), cues_by_id, cids)
+        sc = entry.get("selection_scorecard")
+        ev_cues = [c for c in _cue_int_list(sc.get("tier_evidence_cues")) if c in set(cids)] if isinstance(sc, Mapping) else []
         prepared_items.append({
             "sort_hash": sort_hash,
             "cid": cid,
@@ -595,6 +657,11 @@ def assign(
             "dur_s": dur_s,
             "transcript": transcript,
             "raw_blob": raw_blob,
+            "hook": str(entry.get("hook") or "").strip(),
+            "primary_peak_cue": p_cue,
+            "primary_peak_quote": p_quote,
+            "tier_evidence_cues": ev_cues,
+            "beat_lines": _beat_lines(cast(JsonMap, entry)),
         })
 
     prepared_items.sort(key=lambda x: (str(x.get("sort_hash") or ""), str(x.get("cid") or "")))

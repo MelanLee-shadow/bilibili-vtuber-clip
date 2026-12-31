@@ -179,3 +179,23 @@ def test_neutral_profile_template_is_config_valid_but_runtime_incomplete():
     assert str(REPO_ROOT / "scripts/regenerate_channel_cover.py") not in blocked[
         "missing_runtime_paths"
     ]
+
+
+def test_manifest_history_allows_monotonic_prefix_extension_of_surface_table():
+    from src.autoslice.profile.profile_manifest_history import HISTORY, manifest_extension
+
+    current_bytes = (REPO_ROOT / "profiles/lidousha/profile.json").read_bytes()
+    archives = [
+        p
+        for p in sorted((REPO_ROOT / HISTORY).glob("*.json"))
+        if json.loads(p.read_text(encoding="utf-8")).get("profile_id") == "lidousha"
+    ]
+    assert archives
+    for archive in archives:
+        ext = manifest_extension(
+            REPO_ROOT,
+            old_sha256=archive.stem,
+            current_bytes=current_bytes,
+            profile_id="lidousha",
+        )
+        assert ext is None or ext.new_sha256

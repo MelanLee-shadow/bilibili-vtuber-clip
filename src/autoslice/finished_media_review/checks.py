@@ -164,13 +164,16 @@ def _visual_constants():
 
 
 def srt_shape_problems(path: Path, *, owner_cue_numbers: set[int] | None = None,
+                       context_verified_cue_numbers: set[int] | None = None,
                        media_duration_ms: int | None = None) -> list[str]:
     """Release validation plus the line/length/static-cue contract of the audit."""
     from src.autoslice.subtitle_validation import validate_srt_file
 
     audit = _visual_constants()
     problems: list[str] = []
-    verdict = validate_srt_file(path, owner_cue_numbers=owner_cue_numbers, media_duration_ms=media_duration_ms)
+    verdict = validate_srt_file(path, owner_cue_numbers=owner_cue_numbers,
+                                context_verified_cue_numbers=context_verified_cue_numbers,
+                                media_duration_ms=media_duration_ms)
     if verdict.get("status") != "PASS":
         codes = [str(err.get("code") or "SRT_RELEASE_VALIDATION_FAILED")
                  for err in verdict.get("errors") or [] if isinstance(err, dict)]
@@ -190,9 +193,10 @@ def a2_srt(ctx: Context) -> dict[str, Any]:
     from src.autoslice.subtitle_validation import validate_srt_file
 
     owned = set(ctx.member.get("owner_cue_numbers", []))
+    ctx_ver = set(ctx.member.get("context_verified_cue_numbers", [])) or None
     duration = ctx.member.get("subtitle_duration_ms")
-    problems = srt_shape_problems(ctx.files["srt"], owner_cue_numbers=owned, media_duration_ms=duration)
-    verdict = validate_srt_file(ctx.files["srt"], owner_cue_numbers=owned, media_duration_ms=duration)
+    problems = srt_shape_problems(ctx.files["srt"], owner_cue_numbers=owned, context_verified_cue_numbers=ctx_ver, media_duration_ms=duration)
+    verdict = validate_srt_file(ctx.files["srt"], owner_cue_numbers=owned, context_verified_cue_numbers=ctx_ver, media_duration_ms=duration)
     flags = verdict["warnings"]
     cues = srt_cues(ctx.text("srt"))
     return row("A2", FAIL if problems else FLAG if flags else PASS,

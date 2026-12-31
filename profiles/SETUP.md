@@ -2,63 +2,76 @@
 
 日常操作见 [操作说明](../docs/pipeline/manual-lane-supervision.md)。缺文件、服务或仍绑定示例频道时，请附出错步骤和原因提 issue。
 
-## 1. 两个角色：控制端和媒体主机
+## 1. 运行拓扑：默认单机本地运行（免 SSH / 免 `sudo` / 免 `rsync`）
 
-- **控制端**：运行 `scripts/manual_lane.py` 的仓库检出。
-- **媒体主机**：做剪辑、识别、烧录、看图的机器，控制端用 ssh 别名连它（`manual_lane.json` 的 `remote_host`）；
-  可以是同一台机器。加 `--on-media-host` 时两者都在媒体主机上跑。读取位置：`layout.py`、`adapters.py`。
+- **默认单机本地模式（推荐起步）**：新频道模板 `manual_lane.json` 默认 `remote_host: "local"`（也接受 `localhost`、`127.0.0.1`、`::1` 或空串），直接在当前机器就地读写仓库与本地目录，**不需要 SSH、不需要 `sudo`、不需要 `rsync` 同步副本**。`remote_user`、`autoslice_base`（默认 `<work_root>`）、`danmaku_host`、`danmaku_root` 均可留空。
+- **可选双机部署（控制端 + 媒体主机）**：需要在一台机器调度、另一台机器做剪辑/烧录时，将 `remote_host` 设为媒体主机的 SSH 别名；在媒体主机上直接运行时加 `--on-media-host`。读取位置：`layout.py`、`adapters.py`。
 
-## 2. 媒体主机上要有什么
+## 2. 运行目录与最小布置
 
-`manual_lane.json` 只写几个根，其他路径由它们推出：
+### 2.1 单机本地模式（推荐）
+
+`manual_lane.json` 只需填写两个本地目录根：`work_root`（工作目录）和 `archive_root`（录播目录），其余路径自动推出：
 
 | 位置 | 内容 |
 |---|---|
-| `<autoslice_base>/current/repo` | **和控制端内容相同的一份仓库**（主机端工具从这里读）。你的 profile 和资产是未提交的文件，所以用 `rsync -a --exclude=.venv --exclude=.git ./ <主机>:<autoslice_base>/current/repo/` 同步；每次改 profile、资产或代码后、拉了新版本后都重新同步（主机上这份没有 `.git`，不在主机上 `git pull`）。不要加 `--delete-excluded`：macOS 自带的 rsync 会报 `recv_rules` 错误断开 |
-| `<autoslice_base>/venv-main` | 装好 `requirements.txt` 的虚拟环境，主机端工具用它的 `bin/python` |
-| `<autoslice_base>/cpa.env` | 模型网关的地址和密钥：`CPA_BASE_URL`、`CPA_API_KEY`。文字、看图、复听用的音频模型都走这个网关（默认模型定义在 `assets/manual_lane/lane_rules.json`，按网关自定义模型名只需写 `config/models.json`，见下节 2.5）；流水线只读 `<autoslice_base>/` 下的这几个 `*.env`（支持指向当前用户私有 `0600` 凭据文件的软链），不读别处的 `.env`。整片识别用的 `mai.env`、`moss.env` 可选；详细说明见 [凭据说明](../docs/credentials.md) |
+| 仓库目录本身 | 单机模式直接就地使用当前检出的仓库（无需复制或 `rsync` 到 `<autoslice_base>/current/repo`） |
+| `.venv/bin/python` | 装好 `requirements.txt` 的本地虚拟环境（单机模式默认自动使用当前 Python 解释器） |
+| 模型凭据（环境变量或 `<autoslice_base>/cpa.env`） | 支持直连官方 Gemini（`GEMINI_API_KEY`）、直连标准 OpenAI（写入 `<autoslice_base>/cpa.env` 的 `OPENAI_API_KEY`，或导出 `CPA_BASE_URL=https://api.openai.com/v1` + `CPA_API_KEY`）、混合配置（OpenAI 文字/看图 + `GEMINI_API_KEY` 复听），或统一网关（`CPA_BASE_URL` + `CPA_API_KEY`）。若用 `*.env` 文件，须为当前用户私有 `0600` 权限且父目录非全局可写；详细说明见 [凭据说明](../docs/credentials.md) |
 | `<autoslice_base>/PUBLISH_PAUSED` | 无人值守自动投稿的暂停开关：新搭频道默认先建好它，成片未人工抽检稳定前不自动首发 |
 | `<work_root>` | 工作根：每个录像日一个目录，共用资产在 `<work_root>/assets` |
-| `assets/<id>/fonts/`、`<work_root>/assets/intro` | 封面字体和片头。初始化会为 `cover_font` 选随仓的资源圆体 Heavy，也可填写媒体主机上的绝对路径。没有片头时保留 `assets/<id>/intro/branding_intro.v1.json` 的 `enabled: false` |
+| `assets/<id>/fonts/`、`<work_root>/assets/intro` | 封面字体和片头。初始化会为 `cover_font` 选随仓的资源圆体 Heavy，也可填写本地绝对路径。没有片头时保留 `assets/<id>/intro/branding_intro.v1.json` 的 `enabled: false` |
 
-最小布置（`venv-main` 和各 `*.env` 可以是指向已有环境和凭据文件的软链）：
+单机最小布置（无需 `ssh`、`sudo` 或 `rsync`）：
 
 ```bash
-ssh <主机> 'mkdir -p <autoslice_base>/current/repo <work_root>/assets/fonts <work_root>/assets/intro <archive_root> && touch <autoslice_base>/PUBLISH_PAUSED'
-rsync -a --exclude=.venv --exclude=.git ./ <主机>:<autoslice_base>/current/repo/      # 先同步，cover_font 指向的字体才在主机上
+mkdir -p <work_root>/assets/fonts <work_root>/assets/intro <archive_root>
+touch <work_root>/PUBLISH_PAUSED
 ```
+
+### 2.2 可选双机部署补充
+
+仅当 `remote_host` 设为远端 SSH 别名时适用：
+- 媒体主机上需要 `<autoslice_base>/current/repo`（用 `rsync -a --exclude=.venv --exclude=.git ./ <主机>:<autoslice_base>/current/repo/` 同步；不要加 `--delete-excluded`）与 `<autoslice_base>/venv-main`。
+- 远端 `remote_user` 需要免密 `sudo -n`（先在主机上试 `sudo -n true`），凭据放在媒体主机 `<autoslice_base>/cpa.env`（以及可选的 `mai.env`、`moss.env`），由 root 子 shell 读取。
+
+### 2.3 共用基础依赖
 
 `mai.env`、`moss.env` 缺失时这两家识别记为不可用，流程照常往下走。
 
 另外需要：
 
 - 安装 `ffmpeg` 和 `ffprobe`。烧录默认用资源圆体 Heavy（84 号、6 描边），封面在资源圆体 Heavy 与思源黑体 Heavy 间轮换。四款 CJK 字体的授权见 [NOTICE](../NOTICE)。
-- 在媒体主机运行 `python3 scripts/setup_local_ocr.py`，准备用于读取画面内字幕的免费本地 RapidOCR（PP-OCRv6）。
+- 运行 `.venv/bin/python scripts/setup_local_ocr.py`，准备用于读取画面内字幕的免费本地 RapidOCR（PP-OCRv6）。
 - 将题封渲染工具装到 `manual_lane.json` 的 `cover_skill_scripts` 指定目录。
-- **`remote_user` 必须能免密 `sudo -n`。** 需要密钥的命令在 root 子 shell 里读 `*.env` 再运行，控制端从不读取或打印密钥；
-  没有免密 sudo 时第一次主机调用就会失败。先在主机上试 `sudo -n true`。
-- 声纹工作区（`manual_lane.json` 的 `speaker_v8`）按频道登记。**还没有就四项都留空**：默认不使用声纹证据，单人、看视频与联动切片照常按画面字幕、到达时间差与上下文继续制作；配好后自动启用声纹。
+- **普通非特权用户即可直接运行**（不再要求免密 `sudo -n`）。将 `<autoslice_base>/cpa.env` 权限设为 `chmod 600` 并由运行用户持有即可；仅多用户共享宿主机且把 `*.env` 设为 root 独享的托管部署才需要免密 `sudo -n`。
+- 声纹工作区（`manual_lane.json` 的 `speaker_v8`）按频道登记。**还没有就四项都留空**：默认不使用声纹证据，单人、看视频与联动切片照常按画面字幕、到达时间差与上下文继续制作；配好后自动启用声纹（须放在工作目录和临时目录之外的独立持久化路径）。
 
 
-### 2.5 探测网关可用模型并配置 `config/models.json`（Agent 先试再问用户）
+### 2.5 探测可用模型并配置 `config/models.json`（Agent 先试再问用户）
 
-仓库内置的一处真值规则表 `assets/manual_lane/lane_rules.json` 默认填写的是作者自用网关上的模型代号；接自己的网关或中转服务时，**不要直接手改 `lane_rules.json`**，而是通过随仓忽略密钥的 `config/models.json`（模板在 `config/models.example.json`）统一覆盖各步模型。
+仓库内置的一处真值规则表 `assets/manual_lane/lane_rules.json` 默认填写的是作者自用网关上的模型代号；接官方 API 或第三方网关时，**不要直接手改 `lane_rules.json`**，而是通过随仓忽略密钥的 `config/models.json`（模板在 `config/models.example.json`）统一覆盖各步模型。
 
-配好 `<autoslice_base>/cpa.env` 后，**配置 Agent 必须先自己运行探测脚本试一下网关，再拿着实测结果询问用户怎么配**：
+流水线原生支持三类协议（由 `provider_failure_class.resolve_slot_endpoint` 统一路由）：
+- **官方 Gemini 原生 API（`/v1beta/models/<model>:generateContent`）**：仅配 `GEMINI_API_KEY`（默认走 `https://generativelanguage.googleapis.com/v1beta`，请求头使用 `x-goog-api-key`，绝不拼进 URL），文字、看图与音频复听均可直接走 Gemini 模型（如 `gemini-2.5-flash`）。
+- **标准 OpenAI 兼容 API（`/v1/chat/completions`）**：在 `cpa.env` 中配置 `OPENAI_API_KEY`（或导出 `CPA_BASE_URL=https://api.openai.com/v1` + `CPA_API_KEY`），文字、看图与带 `input_audio` 的音频模型（如 `gpt-4o-audio-preview`）均原生支持；遇到仅开放 `/v1/responses` 的网关也能自动兼容。
+- **CPA `/v1/responses` 及混合配置**：保留作者网关 `/v1/responses` 路径；也支持用 OpenAI 跑文字/看图、同时配 `GEMINI_API_KEY` 跑局部音频复听的混合模式。
+
+配好环境变量或 `<autoslice_base>/cpa.env` 后，**配置 Agent 必须先自己运行探测脚本试一下接口，再拿着实测结果询问用户怎么配**：
 
 ```bash
-# 1. 列出网关模型并实测当前文字、看图、音频复听三项能力（可能计费）
-.venv/bin/python scripts/probe_models.py --env-file <autoslice_base>/cpa.env --probe
+# 1. 列出可用模型并实测文字、看图、音频复听三项能力（可能计费；若凭据已在环境变量中可省略 --env-file）
+.venv/bin/python scripts/probe_models.py --probe
 
 # 2. 向用户展示结果并确认选择。复测三项通过后才写入 config/models.json
-.venv/bin/python scripts/probe_models.py --env-file <autoslice_base>/cpa.env \
+.venv/bin/python scripts/probe_models.py \
   --text-model <文字主推理模型> --vision-model <看图模型> --listening-model <音频复听模型> \
   --listening-probe-model <轻量探针模型或空串""> --write --probe
 ```
 
-默认复听模型 `gpt-6.3-astra` 走 `/v1/responses` 的 `input_audio`。模型名以 `gemini-`、`gemma-` 或 `gemini `（末尾为空格）开头时，脚本改走 `/v1beta/models/<model>:generateContent`，匹配时忽略大小写。检查 `probes.listening`，确认一秒合成音的消耗检查和响应格式都通过。轻量探针只用于运行时排查故障。
+检查 `probes.listening`，确认一秒合成音的真实音频消耗检查（`audio_check.verdict == "consumed"`）和响应格式都通过。轻量探针只用于运行时排查故障。
 
-写好并确认 `ok: true` 后，照上文 `rsync` 命令把包含 `config/models.json` 的仓库同步到媒体主机 `<autoslice_base>/current/repo/`，控制端与媒体主机全部步骤即自动共用同一套模型名。
+单机本地模式下写好 `config/models.json` 即立刻生效；仅在双机部署时需要把仓库同步到媒体主机 `<autoslice_base>/current/repo/`。
 
 ## 3. 建频道
 
@@ -102,7 +115,7 @@ Agent 对照 `pre_recording_review` 逐项检查。标为 `verify_source` 的要
    标题前缀（`talk_prefix` 等）的【】里写主播全名（如【礼墨Sumi】），不写简称；`short_name` 是主播的简称（没有就写全名）；`self_reference_aliases` 只列她真的用来称呼自己的词。
    **每次改完都要登记**：`.venv/bin/python scripts/archive_channel_profile.py profiles/<id>/profile.json`（不登记，校验会报
    `manifest history not updated`；每次登记在 `profiles/manifest_history/` 多一条记录，这是预期的）。
-   `tools.cover_regenerator` 指向早先流水线的一个脚本，不在这一版里：照模板留着即可，校验不查它，做片不需要它。
+   `tools` 默认为空对象 `{}`（可选工具脚本登记表，普通新频道留空即可）。
 2. `profiles/<id>/manual_lane.json`：第 1、2 节的那些根，以及录像位置（第 4 节）。`_` 开头的键是说明。
 3. `profiles/<id>/manual_lane_channel.json`：流水线提示词里关于这个频道的几句话，每个字段在文件里有说明，
    写法可对照 `profiles/lidousha/manual_lane_channel.json`。拿不准的留空，不要编；粉丝名、自称以直播里实际说的为准，第一条片后对照字幕改。
@@ -124,7 +137,7 @@ Agent 对照 `pre_recording_review` 逐项检查。标为 `verify_source` 的要
      会按实际读法分列主播全名和简称，可用 `--short-name` 指定简称。同圈主播、作品等专名照这个格式追加，加完运行
      `AUTOSLICE_PROFILE=<id> .venv/bin/python -m src.autoslice.manual_lane.mishearing` 重新生成误听对照。
    - `slice_selection_metric.md`：必须换成自己频道的，是「## 优先级分层」里以「第一层」开头的那一条（这个频道什么题材最要紧）。
-     文中的 `lidousha_centrality` 是代码里的评分字段名，意思是“和主播本人有多相关”，不要改名。
+     文中的 `host_centrality` 是代码里的评分字段名，意思是“和主播本人有多相关”，不要改名。
    - `upload_description.json`（可选）：填写本频道的主页、直播间等简介内容，格式为 `{"lines": ["第一行", "第二行"]}`，
      并在 `profile.json` 的 `assets.files` 中登记 `"upload_description": "upload_description.json"`。
      新稿简介末尾默认附上本项目的 GitHub 链接作为出处；这是所有频道共用的默认设置，配置新频道时无需重复填写，也无需修改源码。
@@ -152,13 +165,13 @@ AUTOSLICE_PROFILE=<id> .venv/bin/python -m pytest -q tests/manual_lane/test_chan
 
 ## 4. 录像放在哪
 
-`manual_lane.json` 的 `archive_root` 是媒体主机上的录像根：`<archive_root>/<直播间号>/<YYYY-MM-DD>/` 下放当天的录像
+`manual_lane.json` 的 `archive_root` 是录像根目录：`<archive_root>/<直播间号>/<YYYY-MM-DD>/` 下放当天的录像
 （`.flv` / `.mp4`）和同名弹幕 `.xml`。`discover` 就看这里：这个房间还没有目录时，输出的 `deferred` 里有一条
 `NO_RECORDINGS_YET`，不算失败；`archive_root` 本身不存在则报 `ARCHIVE_ROOT_MISSING` 并停下——路径打错，或者录像器还没录过、
 还没把这个目录建出来（先 `mkdir -p` 建好它）。没有录像时整个流程就停在 `discover`，后面的步骤都要等第一场录像。
 
-`danmaku_host` / `danmaku_root` 是**控制端**取弹幕文件用的：一个从控制端能 ssh 到的别名，和那台机器上的同一个录像根。
-录像就在媒体主机上时，`danmaku_host` 填媒体主机的别名，`danmaku_root` 填和 `archive_root` 相同的路径。
+单机本地模式下直接从 `archive_root` 就地读取录像和同名 `.xml` 弹幕，**`danmaku_host` 与 `danmaku_root` 保持空串 `""` 即可**。
+仅在双机部署时才需要填写 `danmaku_host` / `danmaku_root`（控制端能 ssh 到的录像主机别名和该机上的录像根）。
 没有弹幕文件也能做，只是少了弹幕这类证据。
 
 ## 5. 做第一条片

@@ -84,7 +84,7 @@
 
 联动时保留同帧嘉宾。需要的人没有出现在镜头里，就从已核对来源的素材包取本人官方全身或半身立绘，靠两侧摆放。主播保留截图原貌；游戏底帧中主播模型很小或缺席时，圆头像样板（`collab-portraits`、`collab-stacked`）可兜底。按脸框安排前景位置，每个人从眉毛到下巴完整可见。说话人的文字靠近本人；归属不确定的嘉宾台词写字时舍去。
 
-先选能清楚呈现原话的免费候选。需要另做抠图或贴纸时，只做前景人物，背景仍取本片截图。用同一组封面字比较候选，查人物、可读性、表情与台词、来源、图层和近期变化；缩略图读得清才交付，记录留素材、评分与选用原因。手工用 `scripts/choose_cover.py` 时，评分表 `frame` 填截图路径，`live_faces` 填底帧可见脸框（无人填空数组），`emote_faces` 按编号给表情素材的实测脸框。渲染模板用 `--layouts` 读频道样板表。
+先选能清楚呈现原话的免费候选。需要另做抠图或贴纸时，只做前景人物，背景仍取本片截图。用同一组封面字比较候选，查人物、可读性、表情与台词、来源、图层和近期变化；缩略图读得清才交付，记录留素材、评分与选用原因。手工用 `skills/title-cover/scripts/choose_cover.py` 时，评分表 `frame` 填截图路径，`live_faces` 填底帧可见脸框（无人填空数组），`emote_faces` 按编号给表情素材的实测脸框。渲染模板用 `--layouts` 读频道样板表。
 
 ### 表情与嘉宾素材
 
@@ -101,11 +101,11 @@
 **量脸的位置**：先出一张带坐标格的图：
 
 ```bash
-python3 scripts/render_cover.py spec.json --grid --out-dir out/
+python3 skills/title-cover/scripts/render_cover.py spec.json --grid --out-dir out/
 ```
 
 - 图上每 100 像素一条格线，绿框是线式信息流安全区（260–1660；多块 `blocks` 版式使用横向 96–1824 并内置四角 UI 禁入框）。
-- 读出脸的范围，眉毛到下巴、左脸颊到右脸颊，填进 spec 的 `face: [x0, y0, x1, y1]`。脸只认 `scripts/face_zones.py` 一份定义：主角的眼睛和鼻子（脸框上 62%）任何版式都不压，先按整张脸不压排，不压会让字变小时才压嘴和下巴；嘉宾、背景人物的眼鼻也不压。
+- 读出脸的范围，眉毛到下巴、左脸颊到右脸颊，填进 spec 的 `face: [x0, y0, x1, y1]`。脸只认 `skills/title-cover/scripts/face_zones.py` 一份定义：主角的眼睛和鼻子（脸框上 62%）任何版式都不压，先按整张脸不压排，不压会让字变小时才压嘴和下巴；嘉宾、背景人物的眼鼻也不压。
 
 **构图与排字**
 
@@ -118,7 +118,7 @@ python3 scripts/render_cover.py spec.json --grid --out-dir out/
 **渲染**：
 
 ```bash
-python3 scripts/render_cover.py spec.json --styles <vtuber-slice>/assets/lidousha/cover_style_rotation.json --out-dir out/
+python3 skills/title-cover/scripts/render_cover.py spec.json --styles assets/<profile>/cover_style_rotation.json --out-dir out/
 ```
 
 spec 格式见脚本开头。看成品和手机卡片图，核对图层边缘、人脸、文字归属、可读性。
@@ -129,7 +129,7 @@ spec 格式见脚本开头。看成品和手机卡片图，核对图层边缘、
 
 1. **原话**：
    ```bash
-   python3 scripts/check_quotes.py --srt X.srt --speaker-srt X.speaker.srt --title "【主播名】…" --cover "第一行|第二行"
+   python3 skills/title-cover/scripts/check_quotes.py --srt X.srt --speaker-srt X.speaker.srt --title "【主播名】…" --cover "第一行|第二行"
    ```
    - 标题引号里的话是那个人说过的话：引号里的字按顺序都能在同一个人相邻的几句字幕里找到才算过（可以删字、把相邻几句并成一句，脚本标 CONDENSED；逐字的标 OK）。添了字、换了字、拼了两个人的话，或删掉了一个分句里的否定词（“不”“没”等）而留着它后面的字（「我不是说你是猪」剪成「我是猪」，意思反了），脚本以 1 退出，必须改到能过为止。
    - 封面行会标出 VERBATIM（逐字原话）或 PARAPHRASE（改写）。PARAPHRASE 只要意思没变就可以用，但要人工确认。

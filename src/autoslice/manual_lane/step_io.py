@@ -20,9 +20,9 @@ from src.autoslice.channel_profile import load_channel_profile
 from src.autoslice.knowledge_graph import NODES_FILE, load_graph
 from src.autoslice.principles_markers import strip_markers
 
-from . import channel, cpa_ledger, doubt_policy, entity_pronoun, fallback_trace, subtitle_models
+from . import adapters, channel, cpa_ledger, doubt_policy, entity_pronoun, fallback_trace, subtitle_models
 from .cpa_ask_support import _accepts_kwarg, _answer_problem, _names_kwarg, _outside_contract, ask_under_slot
-from .adapters import CPA_JUDGE_EFFORT, CPA_JUDGE_MODEL, CPA_TEXT_TRIES, REMOTE_REPO, RemoteResult
+from .adapters import CPA_JUDGE_EFFORT, CPA_JUDGE_MODEL, CPA_TEXT_TRIES, RemoteResult
 from .lane_rules import rules
 from .layout import layout
 from .reselect import load_cues
@@ -34,12 +34,40 @@ if TYPE_CHECKING:
     from .config import SpeakerPeople
     from .state import ClipInfo
 
+if TYPE_CHECKING:
+    REMOTE_FONTS: str
+    REMOTE_LANE_FONTS: str
+    ROOM_ID: int
+    HOST_LABEL: str
+
 PKG_ROOT = Path(__file__).resolve().parents[3]
 PROMPTS = PKG_ROOT / "assets" / "manual_lane" / "prompts"
 REMOTE_TOOLS = PKG_ROOT / "assets" / "manual_lane" / "remote"
-REMOTE_FONTS = f"{REMOTE_REPO}/{channel.ASSETS_REL}/fonts"
-REMOTE_LANE_FONTS = f"{REMOTE_REPO}/assets/manual_lane/fonts"   # fallback fonts of every channel (monochrome emoji)
-ROOM_ID = int(layout().room_id)   # the channel's live room (profile identity.room_id)
+
+
+_DYN_SLOTS: dict[str, pfc.DynamicAttrSlot] = {}
+_DYN_SLOTS.update(
+    pfc.install_dynamic_attrs(
+        {
+            "REMOTE_FONTS": lambda: f"{adapters.REMOTE_REPO}/{channel.ASSETS_REL}/fonts",
+            "REMOTE_LANE_FONTS": lambda: f"{adapters.REMOTE_REPO}/assets/manual_lane/fonts",
+            "ROOM_ID": lambda: int(layout().room_id),
+            "HOST_LABEL": lambda: channel.HOST_LABEL,
+        }
+    )
+)
+
+
+def current_remote_fonts() -> str:
+    return str(_DYN_SLOTS["REMOTE_FONTS"].get())
+
+
+def current_remote_lane_fonts() -> str:
+    return str(_DYN_SLOTS["REMOTE_LANE_FONTS"].get())
+
+
+def current_room_id() -> int:
+    return int(cast(int, _DYN_SLOTS["ROOM_ID"].get()))
 
 
 # ----- shared helpers ---------------------------------------------------------------------
@@ -626,7 +654,7 @@ def _fail(reason: str, note: str, *, cpa: Sequence[CpaEvent] = (), process: Sequ
     return StepOutcome(False, reason=reason, note=note, cpa=[_log(c) for c in cpa], process=list(process))
 
 
-HOST_LABEL = channel.HOST_LABEL   # the canonical host label (the channel profile's host_speaker_label); the lane's A3 check needs it
+# HOST_LABEL is installed dynamically above (`channel.HOST_LABEL`) so profile switches live-rebind it.
 
 
 # Word separation is available whenever existing evidence identifies two voices.  The optional extra per-speaker
@@ -645,10 +673,15 @@ def two_speaker_doubts() -> bool:
 
 
 def linked_session(session: SpeakerPeople) -> bool:
-    """U110: a session with two or more participants is a linked clip and always separates the speakers.  The one
-    predicate for step 3's chunk voiceprint, step 4 and the review prompt (session.speaker_mode is not consulted here:
-    the live states say uniform_host for these linked sessions)."""
-    return len(session.get("participants") or []) >= 2
+    """U110: a session with two or more participants or multi-person collab regime always separates the speakers.
+    The one predicate for step 3's chunk voiceprint, step 4 and the review prompt (session.speaker_mode is not
+    consulted here: the live states say uniform_host for these linked sessions)."""
+    if len(session.get("participants") or []) >= 2:
+        return True
+    if bool(session.get("collab_multi_state")):
+        return True
+    ge = session.get("guest_evidence")
+    return isinstance(ge, dict) and bool(ge.get("is_multi_state") or ge.get("collab_multi_state"))
 
 
 def superseded(task_dir: Path, cid: str) -> bool:

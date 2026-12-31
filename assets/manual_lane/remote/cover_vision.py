@@ -6,11 +6,12 @@ import io
 import json
 import os
 import time
+import urllib.error
 import urllib.request
 
 from PIL import Image
 
-from pick_frame import _definite_quota_error, fallback_failed, pfc, primary_failure
+from pick_frame import _definite_quota_error, _normalize_vision_reply, fallback_failed, pfc, primary_failure
 
 
 def sha(path):
@@ -50,14 +51,74 @@ def _read_cached_vision(raw_path, key_path, expected_key):
     return None
 
 
-def _send_vision_payload(base, api_key, model, effort, content, max_tokens=1600):
-    body = {"model": model, "reasoning": {"effort": effort}, "max_output_tokens": max_tokens,
+def _build_cover_vision_body(ep, model, effort, content, max_tokens):
+    if ep.protocol == "gemini_native":
+        texts = [str(p.get("text") or "") for p in content if isinstance(p, dict) and p.get("type") == "input_text"]
+        inline_parts = []
+        for p in content:
+            if isinstance(p, dict) and p.get("type") == "input_image":
+                url = str(p.get("image_url") or "")
+                if url.startswith("data:") and ";base64," in url:
+                    header, b64 = url.split(";base64,", 1)
+                    inline_parts.append((b64, header[5:] or "image/jpeg"))
+        return pfc.build_gemini_generate_body(prompt="\n".join(texts), max_tokens=max_tokens, inline_parts=inline_parts)
+    if ep.protocol == "openai_chat":
+        texts = [str(p.get("text") or "") for p in content if isinstance(p, dict) and p.get("type") == "input_text"]
+        images = [
+            ("", str(p.get("image_url") or ""))
+            for p in content
+            if isinstance(p, dict) and p.get("type") == "input_image" and p.get("image_url")
+        ]
+        return pfc.build_openai_chat_body(model=ep.wire_model, prompt="\n".join(texts), max_tokens=max_tokens, images=images)
+    return {"model": model, "reasoning": {"effort": effort}, "max_output_tokens": max_tokens,
             "input": [{"role": "user", "content": content}]}
-    req = urllib.request.Request(f"{base}/responses", data=json.dumps(body).encode(), method="POST", headers={
-        "Authorization": "Bearer " + api_key, "Content-Type": "application/json",
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"})
-    with urllib.request.urlopen(req, timeout=240) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+
+
+def _send_vision_payload(base, api_key, model, effort, content, max_tokens=1600):
+    ep = pfc.resolve_slot_endpoint(
+        model,
+        "vision",
+        base_url=base,
+        api_key=api_key,
+        user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+    )
+    resp_ep = pfc.should_probe_responses_before_chat(ep, base_url=base)
+    attempts = (resp_ep, ep) if resp_ep is not None else (ep,)
+    raw_payload = None
+    active_proto = ep.protocol
+    for idx, cur_ep in enumerate(attempts):
+        body = _build_cover_vision_body(cur_ep, model, effort, content, max_tokens)
+        req = urllib.request.Request(cur_ep.url, data=json.dumps(body).encode(), method="POST", headers=cur_ep.headers)
+        try:
+            with urllib.request.urlopen(req, timeout=240) as resp:
+                raw_payload = json.loads(resp.read().decode("utf-8"))
+                active_proto = cur_ep.protocol
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code in pfc.RESPONSES_FALLBACK_STATUSES and idx + 1 < len(attempts):
+                err_bytes = exc.read()
+                if pfc.is_endpoint_unsupported_status(exc.code, err_bytes):
+                    continue
+                err_exc = urllib.error.HTTPError(exc.url, exc.code, exc.msg, exc.hdrs, io.BytesIO(err_bytes))
+                err_exc._transport = pfc.protocol_transport(cur_ep.protocol)  # type: ignore[attr-defined]
+                raise err_exc from exc
+            exc._transport = pfc.protocol_transport(cur_ep.protocol)  # type: ignore[attr-defined]
+            raise
+        except Exception as exc:
+            exc._transport = pfc.protocol_transport(cur_ep.protocol)  # type: ignore[attr-defined]
+            raise
+    if (
+        isinstance(raw_payload, dict)
+        and "choices" not in raw_payload
+        and "candidates" not in raw_payload
+        and ("output_text" in raw_payload or "output" in raw_payload)
+    ):
+        result = dict(raw_payload)
+    else:
+        result = _normalize_vision_reply(active_proto, raw_payload)
+    if isinstance(result, dict):
+        result["_transport"] = pfc.protocol_transport(active_proto)
+    return result
 
 
 def _validate_vision_payload(payload, call):
@@ -94,6 +155,22 @@ def _agy_vision(question, images, model, effort, raw_path, key_path, key, calls,
                   "agy_model": agy_receipt.get("agy_model"), "usage": agy_receipt.get("usage") or {},
                   "elapsed_s": round(time.monotonic() - started, 1), **call_extra})
     return agy_text
+
+
+def _dispatch_cpa_vision(api_base, api_key, model, effort, content, max_tokens, call):
+    """Run `_send_vision_payload` and attach wire transport to `call` on both success and failure."""
+    try:
+        payload = _send_vision_payload(api_base, api_key, model, effort, content, max_tokens)
+    except Exception as exc:
+        err_transport = getattr(exc, "_transport", None)
+        if err_transport:
+            call["transport"] = err_transport
+        raise
+    if isinstance(payload, dict):
+        transport = payload.pop("_transport", None)
+        if transport:
+            call["transport"] = transport
+    return payload
 
 
 def vision(job, name, question, images, out_dir, *, calls):
@@ -141,8 +218,8 @@ def vision(job, name, question, images, out_dir, *, calls):
             content = [{"type": "input_text", "text": question}] + [
                 {"type": "input_image", "image_url": "data:image/jpeg;base64," + b64_jpeg(p, w)} for p, w in images]
             min_tokens = int(job.get("fallback_min_output_tokens") or 32768) if "gemini" in model.lower() else (0 if is_fallback else 1600)
-            payload = _send_vision_payload(os.environ.get("CPA_BASE_URL", "").strip().rstrip("/"),
-                                           os.environ.get("CPA_API_KEY", ""), model, effort, content, max(1600, min_tokens))
+            api_base, api_key, _ = pfc.resolve_api_credentials()
+            payload = _dispatch_cpa_vision(api_base, api_key, model, effort, content, max(1600, min_tokens), call)
             quota = None if is_fallback else _definite_quota_error(payload.get("error")) if isinstance(payload, dict) else None
             if quota:
                 raise RuntimeError(f"CPA_QUOTA_REFUSED: 200 {quota}")

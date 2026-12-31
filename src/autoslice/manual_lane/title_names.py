@@ -18,12 +18,12 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import TypedDict
+from pathlib import Path
+from typing import Any, TypedDict
 
 from src.autoslice.knowledge.knowledge_graph import Graph
 
-from . import graph_context
-from .name_match import PROPER_NOUNS
+from . import channel, graph_context, name_match
 
 NO_NAMES = "按字幕里的写法"
 
@@ -44,11 +44,43 @@ class NameEntry:
     others: tuple[str, ...]      # the other spellings of the name: "do not write it as"
 
 
-@lru_cache(maxsize=1)
-def _table() -> tuple[NameEntry, ...]:
-    rows = json.loads(PROPER_NOUNS.read_text(encoding="utf-8"))
+def _load_table_from_path(path: Any) -> tuple[NameEntry, ...]:
+    rows = json.loads(path.read_text(encoding="utf-8"))
     return tuple(NameEntry(str(r["canonical"]), tuple(str(v) for v in r.get("variants") or [] if v != r["canonical"]))
                  for r in rows)
+
+
+def _table_uncached() -> tuple[NameEntry, ...]:
+    return _load_table_from_path(name_match.PROPER_NOUNS)
+
+
+@lru_cache(maxsize=8)
+def _table_cached(path_str: str, _mtime_ns: int, _size: int) -> tuple[NameEntry, ...]:
+    return _load_table_from_path(Path(path_str))
+
+
+class _TitleTableLookup:
+    __name__ = "_table"
+    __qualname__ = "_table"
+    __wrapped__ = staticmethod(_table_uncached)
+
+    def __call__(self) -> tuple[NameEntry, ...]:
+        path = name_match.PROPER_NOUNS
+        if not isinstance(path, Path):
+            return _load_table_from_path(path)
+        return _table_cached(*channel.file_cache_key(path))
+
+    def cache_clear(self) -> None:
+        _table_cached.cache_clear()
+
+    def cache_info(self) -> Any:
+        return _table_cached.cache_info()
+
+    def cache_parameters(self) -> dict[str, int | bool | None]:
+        return channel.lru_cache_parameters(_table_cached)
+
+
+_table = _TitleTableLookup()
 
 
 def _ascii_edges(name: str) -> tuple[str, str]:
@@ -125,20 +157,122 @@ def canonical_names(subtitle_text: str, participants: Iterable[str]) -> Canonica
     return CanonicalNames(tuple(chosen))
 
 
-@lru_cache(maxsize=1)
-def channel_graph() -> Graph | None:
+_ORIG_LOAD_REPO = graph_context.load_repo
+_ORIG_LOAD_GRAPH = graph_context.load_graph
+_ORIG_LOAD_LAYERS = graph_context.load_layers
+_graph_generation = 0
+_GraphStamps = tuple[str, str, tuple[tuple[str, int, int], ...]]
+
+
+def _graph_file_stamps() -> _GraphStamps | None:
+    """Identity key for the active repository graph, so profile switches, file edits, or test monkeypatches never leak stale graphs."""
+    if (
+        graph_context.load_repo is not _ORIG_LOAD_REPO
+        or graph_context.load_graph is not _ORIG_LOAD_GRAPH
+        or graph_context.load_layers is not _ORIG_LOAD_LAYERS
+    ):
+        return None
+    try:
+        repo_root = graph_context.load_channel_profile(graph_context.REPO_ROOT).asset_root
+    except (OSError, ValueError, KeyError, AttributeError, RuntimeError):
+        return None
+    stamps: list[tuple[str, int, int]] = []
+    for base in (graph_context.SHARED_ROOT, repo_root):
+        for rel in (graph_context.NODES_FILE, graph_context.EDGES_FILE):
+            p = base / rel
+            try:
+                st = p.stat()
+                stamps.append((str(p), st.st_mtime_ns, st.st_size))
+            except OSError:
+                stamps.append((str(p), -1, -1))
+    return (str(graph_context.SHARED_ROOT), str(repo_root), tuple(stamps))
+
+
+def _channel_graph_uncached() -> Graph | None:
     """Only stable, repository names may identify people outside the clip's context."""
     return graph_context.load_repo().graph
 
 
-@lru_cache(maxsize=256)
-def spellings(name: str) -> tuple[str, ...]:
-    """The accepted names of a single person. Ambiguous nicknames do not identify them."""
+@lru_cache(maxsize=8)
+def _channel_graph_cached(
+    _profile_key: tuple[str | None, str | None, str | None, str | None],
+    _stamps: _GraphStamps,
+) -> Graph | None:
+    return _channel_graph_uncached()
+
+
+class _ChannelGraphLookup:
+    """Only stable, repository names may identify people outside the clip's context."""
+
+    __name__ = "channel_graph"
+    __qualname__ = "channel_graph"
+    __wrapped__ = staticmethod(_channel_graph_uncached)
+
+    def __call__(self) -> Graph | None:
+        stamps = _graph_file_stamps()
+        if stamps is None:
+            return graph_context.load_repo().graph
+        return _channel_graph_cached(channel.profile_cache_key(), stamps)
+
+    def cache_clear(self) -> None:
+        global _graph_generation
+        _graph_generation += 1
+        _channel_graph_cached.cache_clear()
+        _spellings_cached.cache_clear()
+
+    def cache_info(self) -> Any:
+        return _channel_graph_cached.cache_info()
+
+    def cache_parameters(self) -> dict[str, int | bool | None]:
+        return channel.lru_cache_parameters(_channel_graph_cached)
+
+
+channel_graph = _ChannelGraphLookup()
+_ORIG_CHANNEL_GRAPH = channel_graph
+
+
+def _spellings_uncached(name: str) -> tuple[str, ...]:
     graph = channel_graph()
     people = [n for n in graph.referents(name) if n.kind == "person"] if graph else []
     if graph is None or len(people) != 1:
         return (name,)
     return tuple(s for s in graph.names_of(people[0].id) if len(graph.referents(s)) == 1)
+
+
+@lru_cache(maxsize=256)
+def _spellings_cached(
+    _profile_key: tuple[str | None, str | None, str | None, str | None],
+    _stamps: _GraphStamps,
+    _generation: int,
+    name: str,
+) -> tuple[str, ...]:
+    return _spellings_uncached(name)
+
+
+class _SpellingsLookup:
+    """The accepted names of a single person. Ambiguous nicknames do not identify them."""
+
+    __name__ = "spellings"
+    __qualname__ = "spellings"
+    __wrapped__ = staticmethod(_spellings_uncached)
+
+    def __call__(self, name: str) -> tuple[str, ...]:
+        stamps = _graph_file_stamps()
+        if channel_graph is not _ORIG_CHANNEL_GRAPH or stamps is None:
+            return _spellings_uncached(name)
+        return _spellings_cached(channel.profile_cache_key(), stamps, _graph_generation, name)
+
+    def cache_clear(self) -> None:
+        _spellings_cached.cache_clear()
+
+    def cache_info(self) -> Any:
+        return _spellings_cached.cache_info()
+
+    def cache_parameters(self) -> dict[str, int | bool | None]:
+        return channel.lru_cache_parameters(_spellings_cached)
+
+
+spellings = _SpellingsLookup()
 
 
 def named_in(name: str, text: str) -> bool:

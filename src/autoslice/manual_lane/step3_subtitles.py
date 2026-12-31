@@ -210,11 +210,11 @@ def _asr_stamp_matches(clip_dir: Path, expected: dict[str, str | int]) -> bool |
 
 def _xasr_channel_hotwords() -> tuple[str, ...]:
     """Return channel hotwords for local_xasr if configured, or () when unavailable."""
-    from src.autoslice import mai_hotwords
+    from . import context_hotwords
 
     repo_root = Path(__file__).resolve().parents[3]
     try:
-        return mai_hotwords.channel_hotwords(repo_root)
+        return context_hotwords.channel_hotwords(repo_root)
     except (OSError, ValueError):
         return ()
 

@@ -14,7 +14,10 @@ import unicodedata
 from collections import Counter
 from collections.abc import Mapping, Sequence, Set
 from difflib import SequenceMatcher
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from .doubt_policy import DecisionView
 
 Row = dict[str, Any]
 MAX_PATCH = 12      # a longer difference is a sentence one run kept and another dropped, not a wording: left to the lead
@@ -280,14 +283,16 @@ def carry_conflicts(lead: Sequence[Row], merged: Sequence[Row]) -> list[Row]:
 
 
 def protect_review_edits(edited: dict, current: tuple, audio_ids: Set[str], skipped: list[str],
-                         decisions: object = None, heard: Set[str] = frozenset()) -> None:
+                         decisions: object = None, heard: Set[str] = frozenset()) -> set[str]:
     """Protect different-sounding conflicts and ambiguous legacy IDs from unbound review edits; and the words of a doubt
     the review closes with high confidence before it was heard (`unheard_closings`): the decision and the words go
-    together, so neither is written (the doubt stays held for the wide window)."""
+    together, so neither is written (the doubt stays held for the wide window).  Returns the doubt IDs whose subtitle
+    edits were blocked."""
     from .spelling_doubts import vote_needs_audio
 
     doubts, numbers = current
     unheard_closing = unheard_closings(decisions, doubts, heard)
+    blocked: set[str] = set()
     for doubt in doubts:
         did = str(doubt["id"])
         ambiguous = bool(doubt.get("vote_pending")) and sum(str(d["id"]) == did for d in doubts) != 1
@@ -295,10 +300,12 @@ def protect_review_edits(edited: dict, current: tuple, audio_ids: Set[str], skip
         if ambiguous or unheard or (vote_needs_audio(doubt) and did not in audio_ids):
             for number in numbers.get(str(doubt["id"]), []):
                 if edited.pop(number, None) is not None:
+                    blocked.add(did)
                     skipped.append(f"subtitle fix {number} " + (
                         "has an ambiguous vote conflict ID " if ambiguous else
                         "awaits wide-window listening, the review closes it with high confidence unheard " if unheard
                         else "awaits audio for vote conflict ") + did)
+    return blocked
 
 
 def audio_decisions(review: Mapping[str, Any], audio_ids: Set[str]) -> set[str]:
@@ -328,7 +335,10 @@ def unheard_closings(decisions: object, doubts: Sequence[Row], audio_ids: Set[st
     return {str(d["id"]) for d in doubts if str(d["id"]) in high and closes_unheard(d, str(d["id"]), "高", audio_ids)}
 
 
-def review_decision_allowed(row: Row, did: str, confidence: str, audio_ids: Set[str], skipped: list[str]) -> bool:
+def review_decision_allowed(row: Row, did: str, confidence: str, audio_ids: Set[str], skipped: list[str],
+                            *, affects_meaning: bool | None = None, edit_blocked: bool = False,
+                            selected_text: str | None = None) -> bool:
+    from .doubt_policy import is_dropped
     from .spelling_doubts import vote_needs_audio
 
     if vote_needs_audio(row) and did not in audio_ids:
@@ -337,7 +347,28 @@ def review_decision_allowed(row: Row, did: str, confidence: str, audio_ids: Set[
     if closes_unheard(row, did, confidence, audio_ids):
         skipped.append(f"doubt decision {did} awaits wide-window listening: no high-confidence close before it is heard")
         return False
-    if row.get("vote_pending") and (confidence == "高" or not vote_needs_audio(row)):
+    if edit_blocked:
+        skipped.append(f"doubt decision {did} not applied: proposed subtitle edit was blocked")
+        return False
+    effective_text = row.get("final_text") if selected_text is None else selected_text
+    if row.get("state") == "UNRESOLVED" and affects_meaning is False:
+        if confidence != "高":
+            skipped.append(f"doubt decision {did} not applied: UNRESOLVED doubt cannot clear via low-confidence non-meaning")
+            return False
+        if not str(effective_text or "").strip() and not is_dropped(cast("DecisionView", row)):
+            skipped.append(f"doubt decision {did} not applied: UNRESOLVED doubt without final subtitle text cannot clear")
+            return False
+    # After wide-window listening (`did in audio_ids` when `vote_needs_audio(row)`), an explicit
+    # `affects_meaning is False` verdict with a settled standing wording (or an intentionally dropped cue via
+    # `is_dropped(row)`, never `state == "UNRESOLVED"`) and no blocked text rewrite releases `vote_pending`
+    # per HOLD_RULE (e.g. gift-thanks nickname differences that do not change sentence meaning).
+    has_standing_text = bool(str(row.get("final_text") or "").strip()) or is_dropped(cast("DecisionView", row))
+    clear_non_meaning = (
+        affects_meaning is False
+        and row.get("state") != "UNRESOLVED"
+        and has_standing_text
+    )
+    if row.get("vote_pending") and (confidence == "高" or clear_non_meaning or not vote_needs_audio(row)):
         row["vote_pending"] = False
     return True
 

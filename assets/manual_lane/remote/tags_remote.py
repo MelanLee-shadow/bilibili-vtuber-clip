@@ -12,8 +12,9 @@ sys.dont_write_bytecode = True
 REPO_ENV = "MANUAL_LANE_REMOTE_REPO"   # the deployed repo, set by the lane (adapters.remote_python)
 sys.path.insert(0, os.environ[REPO_ENV])
 from scripts.suggest_upload_tags import (
-    CPA_COMMAND, LlmConfig, build_llm_call, cpa_call_timeout_seconds, generate_upload_tags,
+    LlmConfig, build_llm_call, cpa_call_timeout_seconds, cpa_command_template, generate_upload_tags,
 )
+from src.autoslice import provider_failure_class as pfc
 
 
 def local_tag_call():
@@ -22,10 +23,11 @@ def local_tag_call():
     # This process receives either same-user private credentials or credentials
     # already loaded by the user who invoked the lane on this host.
     child_env = os.environ.copy()
-    endpoint = child_env.get("CPA_BASE_URL", "").strip().rstrip("/")
-    if not endpoint or not child_env.get("CPA_API_KEY", "").strip():
-        raise SystemExit("local tag tool requires CPA_BASE_URL and CPA_API_KEY")
-    call = build_llm_call(LlmConfig(transport="command", command_template=CPA_COMMAND,
+    child_env.setdefault("AUTOSLICE_PYTHON", sys.executable)
+    endpoint, api_key, _cred_src = pfc.resolve_api_credentials(child_env)
+    if not endpoint or not api_key:
+        raise SystemExit("local tag tool requires CPA_BASE_URL/CPA_API_KEY, GEMINI_API_KEY, or OPENAI_API_KEY")
+    call = build_llm_call(LlmConfig(transport="command", command_template=cpa_command_template(),
                                    timeout_seconds=cpa_call_timeout_seconds(),
                                    runtime_root=child_env.get("AUTOSLICE_BASE") or None, command_child_env=child_env))
     call.provider_runtime_binding = {"provider_transport": "cpa_command",  # type: ignore[attr-defined]

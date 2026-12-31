@@ -52,6 +52,9 @@ class ReviewRecord(TypedDict):
     dissent: NotRequired[list[Dissent]]
     reach: NotRequired[dict[str, Any]]
     pending_rewind: NotRequired[list[str]]
+    story_or_compilation_intact: NotRequired[bool]
+    structural_fault_kind: NotRequired[str | None]
+    structural_reason: NotRequired[str | None]
 
 
 def record_notices_and_get_holds(ctx: Ctx, process: list[str], doubts: list[ReviewDoubt],

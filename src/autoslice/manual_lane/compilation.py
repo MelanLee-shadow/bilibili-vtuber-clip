@@ -36,6 +36,7 @@ from .srt_text import SrtCue, _json_from_text, format_srt, parse_srt
 from .state import SCHEMA as STATE_SCHEMA
 from .state import ClipData, ClipState
 from .step_io import _ask_cpa, _cpa_ok, _log, _render
+from .compilation_coherence_gate import (CoherencePieceSpec, PieceTrimSpec, SeamCoherenceSpec, evaluate_cross_time_coherence, validate_compilation_trim)  # noqa: F401
 
 if TYPE_CHECKING:
     from .config import SessionBlock, SessionConfig

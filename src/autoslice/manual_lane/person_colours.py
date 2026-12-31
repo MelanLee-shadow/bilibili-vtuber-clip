@@ -19,6 +19,7 @@ from typing import NotRequired, TypedDict, cast
 
 from src.autoslice.subtitle_rendering import PERSON_STYLE_PREFIX
 
+from .colour_metrics import OUTLINE_MIN_CONTRAST
 from .layout import REPO_ROOT, layout
 from .task_root import confine
 
@@ -107,7 +108,7 @@ def channel_guest_style() -> str:
 
 def save_auto_entries(entries: Sequence[PersonColourEntry], *, path: Path | None = None) -> Path:
     """Persist validated auto-resolved guest colours to the writable runtime cache under work_root."""
-    from .preflight import OUTLINE_MIN_CONTRAST, outline_contrast
+    from .preflight import outline_contrast
 
     target = path if path is not None else auto_registry_path()
     confine(target, "自动补色缓存")
@@ -176,7 +177,7 @@ def guest_style(name: str, guest: str, known: Mapping[str, PersonColourEntry]) -
     row = known.get(name)
     if row is None:
         return None
-    from .preflight import OUTLINE_MIN_CONTRAST, outline_contrast
+    from .preflight import outline_contrast
 
     fields = guest.split(",")
     fields[OUTLINE_FIELD] = ass_colour(str(row["outline"]))

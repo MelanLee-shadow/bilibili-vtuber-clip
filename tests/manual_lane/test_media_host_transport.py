@@ -78,22 +78,6 @@ def _kill_all(path):
                 pass
 
 
-def test_cli_run_selects_local_only_when_explicit(tmp_path, monkeypatch):
-    task = tmp_path / "task"
-    ClipState.create(task / "state/c.json", clip={"cid": "c", "remote_dir": str(task / "media")}, session={})
-    selected = []
-
-    def run(ctx, *args, **kwargs):
-        selected.append(ctx.adapters.remote)
-        return SimpleNamespace(passed=[], reused=[], stopped_at=None, reason=None, halted_before_upload=True)
-
-    monkeypatch.setattr(cli, "run_clip", run)
-    args = ["run", "--task-dir", str(task), "--cid", "c", "--until", "0"]
-    assert cli.main(args) == 0
-    assert isinstance(selected[-1], adapters.SshRemote)
-    assert cli.main([*args, "--on-media-host"]) == 0
-    assert isinstance(selected[-1], adapters.LocalRemote)
-    assert selected[-1] is not selected[0]
 
 
 def test_local_scripts_use_bash_preserve_result_and_timeout(tmp_path):

@@ -15,7 +15,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from .adapters import PROFILE_ENV, REMOTE_PY, REMOTE_REPO, root_script
+from . import adapters
+from .adapters import root_script
 from .layout import layout
 from .step10_route import COVER, FIRST, VIDEO
 
@@ -89,9 +90,9 @@ def _tool_at(
     extra_env: Sequence[str] = (),
 ) -> str:
     script, *lead = tool
-    env_prefix = " ".join([PROFILE_ENV, *extra_env]).strip()
-    cmd = (f"cd {_q(REMOTE_REPO)} && env {env_prefix} "
-           f"{shlex.join([REMOTE_PY, '-B', f'scripts/{script}', *lead, *map(str, args)])} {redirect}")
+    env_prefix = " ".join([adapters.PROFILE_ENV, *extra_env]).strip()
+    cmd = (f"cd {_q(adapters.REMOTE_REPO)} && env {env_prefix} "
+           f"{shlex.join([adapters.REMOTE_PY, '-B', f'scripts/{script}', *lead, *map(str, args)])} {redirect}")
     return root_script(cmd.replace("'", "'\\''"), env=(), owned=None if read_only else str(out), recursive=not read_only)
 
 

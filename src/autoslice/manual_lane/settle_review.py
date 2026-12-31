@@ -15,12 +15,13 @@ if TYPE_CHECKING:
 
 
 def settle_edits(ctx: Ctx, edited: dict[int, TrackCue], track: Sequence[TrackCue], changed: ReviewApplied,
-                 *, reviewed_cues: frozenset[int] = frozenset()) -> dict[int, TrackCue]:
+                 *, reviewed_cues: frozenset[int] = frozenset(),
+                 rejected_cues: set[int] | None = None) -> dict[int, TrackCue]:
     cleaned = {n: cast("TrackCue", {k: v for k, v in c.items() if k != "noun_questions"}) for n, c in edited.items()}
-    cleaned = listen_mark_entry.settle_edits(cleaned, track, changed["skipped"])
+    cleaned = listen_mark_entry.settle_edits(cleaned, track, changed["skipped"], rejected=rejected_cues)
     cleaned = writing_canon.settle_edits(ctx, cleaned, track, changed, reviewed_cues=reviewed_cues)
     settled = entity_settle.settle_edits(ctx, cleaned, track, changed, graph=knowledge_observe.graph(), lookup=entity_lookup.make(ctx))
-    settled = cast("dict[int, TrackCue]", gift_names.settle_edits(ctx, settled, track, changed["skipped"]))      # a gift name is the closed list's, in a rewrite too
-    shaped = writing_canon.refuse_unshapeable_edits(settled, track, reviewed_cues, changed["skipped"])   # last: the final texts
+    settled = cast("dict[int, TrackCue]", gift_names.settle_edits(ctx, settled, track, changed["skipped"], rejected=rejected_cues))      # a gift name is the closed list's, in a rewrite too
+    shaped = writing_canon.refuse_unshapeable_edits(settled, track, reviewed_cues, changed["skipped"], rejected=rejected_cues)   # last: the final texts
     semantic_challenge.attest_review_edits(ctx, shaped, track, cast("semantic_challenge.ReviewEditLog", changed))
     return shaped

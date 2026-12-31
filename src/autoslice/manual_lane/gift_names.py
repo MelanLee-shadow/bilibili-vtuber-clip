@@ -526,7 +526,8 @@ def mark(ctx: Ctx, doubts: Sequence[FinalDoubt]) -> list[tuple[Any, str, list[st
     return marked
 
 
-def settle_edits(ctx: Ctx, edited: dict[int, Any], track: Sequence[Mapping[str, Any]], skipped: list[str]) -> dict[int, Any]:
+def settle_edits(ctx: Ctx, edited: dict[int, Any], track: Sequence[Mapping[str, Any]], skipped: list[str],
+                 *, rejected: set[int] | None = None) -> dict[int, Any]:
     """Step 9's review rewrites (settle_review): a rewritten sentence gets the same rewrite of its gift place; one that
     would be held (a place near two names) is not applied, the sentence keeps the text it had."""
     evidence, recs, out = tiers(ctx.clip_dir), records(ctx.clip_dir), dict(edited)
@@ -537,6 +538,8 @@ def settle_edits(ctx: Ctx, edited: dict[int, Any], track: Sequence[Mapping[str, 
         found = scan(text, evidence, start_s=float(cue.get("start_s", track[n - 1]["start_s"])) if recs else None, recs=recs)
         if found.holds:
             out.pop(n)
+            if rejected is not None:
+                rejected.add(n)
             skipped.append(f"subtitle fix {n} not applied: its gift place is near more than one name of the closed gift list: {found.holds}"[:200])
         elif found.fixes:
             out[n] = dict(cue, text=rewritten(text, found.fixes))

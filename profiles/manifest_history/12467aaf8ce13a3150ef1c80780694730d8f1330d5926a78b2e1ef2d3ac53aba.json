@@ -1,37 +1,36 @@
 {
   "schema_version": "vtuber-slice.channel-profile.v1",
-  "profile_id": "sumire",
+  "profile_id": "sumi",
   "identity": {
-    "display_name": "枝堇Sumire",
-    "prompt_name": "枝堇Sumire",
-    "short_name": "枝堇",
+    "display_name": "礼墨",
+    "prompt_name": "Sumi",
+    "short_name": "礼墨",
     "self_reference_aliases": [
-      "枝堇Sumire",
-      "枝堇"
+      "礼墨",
+      "瓜咪"
     ],
     "speaker_identity_aliases": [
-      "枝堇Sumire",
-      "枝堇",
-      "sumire"
+      "礼墨",
+      "Sumi"
     ],
-    "room_id": "1727076670",
-    "output_directory": "sumire",
-    "host_speaker_label": "枝堇Sumire",
+    "room_id": "23222837",
+    "output_directory": "sumi",
+    "host_speaker_label": "礼墨",
     "guest_speaker_label": "嘉宾",
     "cover_identity": {
-      "gate_appearance_zh": "灰紫色（偏灰褐）长发，侧边盘发髻，蓝瞳，发间紫色花饰与银色叶片珠串，紫色丝带，白衬衫黑领（依据 2026-11-15 直播画面）",
-      "gate_rival_note_zh": "（暂无需排除的相似角色；同期 VR28 的小松绿、四时小路、灯羽啾可能同框，形象各不相同）",
-      "gate_imitation_zh": "给别的角色加上紫色藤蔓尾巴或浅紫发（暂无）",
-      "locator_zh": "画面右下角的小窗/立绘：灰紫发、侧发髻、蓝瞳、紫色花饰发饰",
-      "composition_decoys_zh": "同场联动的其他 VR 成员、游戏画面 UI",
-      "prompt_tag_en": "sumire-greylilac-bun-flower",
-      "feature_en": "grey-lilac hair in a side bun, blue eyes, purple flower hair ornament with silver leaf beads, purple ribbon",
-      "scene_prop_meme_note_zh": "“妈妈”“小姨”是弹幕称呼梗，应保持人物参考表达，不另画成实物道具",
+      "gate_appearance_zh": "以源图可见的实际造型为准；已核对的直播帧：黑色长直发齐刘海、金黄琥珀色瞳、黑框眼镜、头顶一对金黄色弯曲龙角、一侧垂细蓝挂绳（中国结挂饰）、身后大而蓬松的金黄色尾巴；服装每套新衣不同，不锁定",
+      "gate_rival_note_zh": "（画面右侧装饰用的小型全身立绘不是第二个人；同为龙娘的 psplive 同事伊索尔Sol 未核实其外貌，须按名牌和实际造型区分）",
+      "gate_imitation_zh": "给别的角色加上金黄色龙角、黑框眼镜或蓝挂绳",
+      "locator_zh": "按源图实际可见的黑色长直发、黑框眼镜、金黄色龙角、蓝挂绳、金黄色大尾巴和可见名牌定位；各件只在源图可见时采用",
+      "composition_decoys_zh": "画面角落的小型全身立绘、其他黑发角色、同为龙娘的角色或游戏 UI",
+      "prompt_tag_en": "source-visible-appearance",
+      "feature_en": "golden dragon antlers and glasses",
+      "scene_prop_meme_note_zh": "“西瓜龙”“瓜咪”是粉丝对她的外号（2023 年生日新衣剪影头部太圆被当成西瓜），不是实物道具，应保持人物参考表达而不另画西瓜",
       "emote_companion_lore_zh": "（暂无）"
     }
   },
   "assets": {
-    "root": "assets/sumire",
+    "root": "assets/sumi",
     "files": {
       "channel_census_config": "channel_census_config.v1.json",
       "selection_census_clues": "selection_census_clues.v1.json",
@@ -64,8 +63,6 @@
       "speech_memory_ledger": "speech_memory_ledger.v1.json",
       "subtitle_correction_principles": "subtitle_correction_principles.md",
       "subtitle_truth_ledger": "subtitle_truth_ledger.v1.json",
-      "subtitle_burn_style": "subtitle_burn_style.json",
-      "cover_layout_templates": "cover_layout_templates.json",
       "timely_term_seeds": "timely_term_seeds.json",
       "timely_term_sources": "timely_term_sources.json",
       "timely_terms": "timely_terms.json",
@@ -74,6 +71,8 @@
       "topic_entity_graph": "topic_entity_graph.json",
       "upload_tag_policy": "upload_tag_policy.json",
       "voiceprint_profile": "voiceprint_profile.v1.json",
+      "subtitle_burn_style": "subtitle_burn_style.json",
+      "cover_layout_templates": "cover_layout_templates.json",
       "season_routes": "season_routes.json",
       "upload_description": "upload_description.json"
     },
@@ -117,12 +116,12 @@
     ]
   },
   "runtime": {
-    "voiceprint_reference_subdirectory": "sumire"
+    "voiceprint_reference_subdirectory": "sumi"
   },
   "titles": {
-    "talk_prefix": "【枝堇Sumire】",
-    "song_prefix": "【枝堇Sumire】歌切，",
-    "song_plain_template": "【枝堇Sumire】歌切，《{song_title}》"
+    "talk_prefix": "【礼墨Sumi】",
+    "song_prefix": "【礼墨Sumi】歌切，",
+    "song_plain_template": "【礼墨Sumi】歌切，《{song_title}》"
   },
   "text_normalization": {
     "canonical_surfaces": []
@@ -135,6 +134,6 @@
     "lyric_vocal_subject": "HOST"
   },
   "tools": {
-    "cover_regenerator": "scripts/regenerate_channel_cover.py"
+    "cover_regenerator": "skills/title-cover/scripts/render_cover.py"
   }
 }

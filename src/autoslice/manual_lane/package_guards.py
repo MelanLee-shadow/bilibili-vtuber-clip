@@ -253,6 +253,44 @@ def _finished_video(ctx: Ctx) -> tuple[StepOutcome | None, list[str]]:
     return None, notes
 
 
+def _load_dictation_for_speech_guard(ctx: Ctx) -> tuple[StepOutcome | None, list[SrtCue], list[Gap], list[str]]:
+    """Load clip dictation (or inherited trim dictation + decided gaps) for the speech-without-subtitles guard."""
+    from .lane_rules import primary_asr_srt_path
+
+    dictation_file = primary_asr_srt_path(ctx.clip_dir)
+    if dictation_file.is_file():
+        return None, parse_srt(dictation_file.read_text(encoding="utf-8")), [], []
+    try:
+        got = inherited(ctx.clip_dir, ctx.state.data["clip"])
+    except (OSError, ValueError, KeyError) as exc:
+        return _fail(SPEECH_CHECK_INPUT_MISSING, f"没有机器听写（asr/bcut.srt），继承原片识别稿失败：{exc!s:.300}"), [], [], []
+    if got is None:
+        return (
+            _fail(
+                SPEECH_CHECK_INPUT_MISSING,
+                "没有机器听写（asr/bcut.srt），也不是能继承原片识别稿的片中剪除后继片，做不了有声无字幕检查",
+            ),
+            [],
+            [],
+            [],
+        )
+    note = (
+        f"有声无字幕检查：片中剪除的后继片，用原片 {got.origin} 的识别稿按保留区间映射（{len(got.dictation)} 句）"
+        + (f"，原片已决定不出字幕的 {len(got.decided)} 段同样映射" if got.decided else "")
+    )
+    return None, got.dictation, got.decided, [note]
+
+
+def _check_compliance_guard(ctx: Ctx, notes: list[str]) -> tuple[StepOutcome | None, list[str]]:
+    """Run the Step 8 read-only orthogonal compliance guard and merge its PROCESS notes."""
+    from . import compliance_gate
+
+    comp_refused, comp_notes = compliance_gate.run_step8_compliance_guard(ctx)
+    if comp_refused is not None:
+        return comp_refused, []
+    return None, [*notes, *comp_notes]
+
+
 def check(ctx: Ctx, old_package: Path) -> tuple[StepOutcome | None, list[str]]:
     """(the failure that stops step 8, or None; PROCESS lines to add to the step's own).  `old_package`: where the lane
     will build this clip's package, which step 8 deletes first when it is there."""
@@ -282,23 +320,10 @@ def check(ctx: Ctx, old_package: Path) -> tuple[StepOutcome | None, list[str]]:
 
     if why := entity_settle.unsettled(ctx):
         return _fail(entity_settle.UNSETTLED, why), []
-    from .lane_rules import primary_asr_srt_path
-
-    dictation_file = primary_asr_srt_path(ctx.clip_dir)
-    decided: list[Gap] = []
-    if dictation_file.is_file():
-        dictation = parse_srt(dictation_file.read_text(encoding="utf-8"))
-    else:
-        try:
-            got = inherited(ctx.clip_dir, ctx.state.data["clip"])
-        except (OSError, ValueError, KeyError) as exc:
-            return _fail(SPEECH_CHECK_INPUT_MISSING, f"没有机器听写（asr/bcut.srt），继承原片识别稿失败：{exc!s:.300}"), []
-        if got is None:
-            return _fail(SPEECH_CHECK_INPUT_MISSING, "没有机器听写（asr/bcut.srt），也不是能继承原片识别稿的片中剪除后继片，"
-                         "做不了有声无字幕检查"), []
-        dictation, decided = got.dictation, got.decided
-        notes = [*notes, f"有声无字幕检查：片中剪除的后继片，用原片 {got.origin} 的识别稿按保留区间映射（{len(dictation)} 句）"
-                 + (f"，原片已决定不出字幕的 {len(decided)} 段同样映射" if decided else "")]
+    refused, dictation, decided, inherit_notes = _load_dictation_for_speech_guard(ctx)
+    if refused is not None:
+        return refused, []
+    notes = [*notes, *inherit_notes]
     final = subtitle_track.parse_blocks((ctx.clip_dir / "subs/final.srt").read_text(encoding="utf-8"))
     try:                                                    # the subtitle as it will be burnt: no internal or editorial text
         assert_subtitle_cues(c["text"] for c in final)
@@ -311,4 +336,4 @@ def check(ctx: Ctx, old_package: Path) -> tuple[StepOutcome | None, list[str]]:
     if gaps:
         return _fail(SPEECH_WITHOUT_SUBTITLES, f"两句字幕之间空了 {GAP_S:g} 秒以上而有实际说话内容，共 {len(gaps)} 段："
                      + "；".join(f"{g['start_s']:.1f}-{g['end_s']:.1f}s「{g['text']}」" for g in gaps)), []
-    return None, notes
+    return _check_compliance_guard(ctx, notes)

@@ -383,9 +383,39 @@ def identify(ctx: Ctx, track: Sequence[TrackCue], ask: Callable[[str, str], dict
     arrived = arrival_lines(ctx, track, guests)
     among = arrival_among(ctx, track)
     # the arrival's name over the voiceprint's, a successor's names from its predecessor over both
-    voice = {**voiceprint_lines(ctx, track, guests, among), **arrived, **carried_lines(ctx, track, guests)}
-    preds_path = ctx.clip_dir / VOICE_PREDS
-    voice_file = hashlib.sha256(preds_path.read_bytes()).hexdigest() if preds_path.exists() else None
+    from . import step4_single_vod
+    from .single_vod_types import CueInput
+    sv_cues: list[CueInput] = [
+        {"start_s": c["start_s"], "end_s": c["end_s"], "text": c["text"], "speaker": str(c.get("speaker") or "")}
+        for c in track
+    ]
+    sv_result_path = ctx.clip_dir / "speaker" / step4_single_vod.RESULT_FILENAME
+    sv_doc = optional_json(sv_result_path, f"单路 N=1 说话人结果 speaker/{step4_single_vod.RESULT_FILENAME}")
+    has_sv_result = sv_doc is not None
+    sv_raw = step4_single_vod.named_guest_lines(
+        ctx.clip_dir, sv_cues, host=HOST, guests=guests, guest_label=GUEST_LABEL, among=among
+    ) if has_sv_result else {}
+    changed_to_guest = _inclip_guest_spans(ctx)
+    sv_named = {
+        i: n for i, n in sv_raw.items()
+        if track[i - 1].get("speaker") == GUEST_LABEL
+        and n in among.get(i, guests)
+        and not any(
+            _is_part_of(float(track[i - 1]["start_s"]) * 1000, float(track[i - 1]["end_s"]) * 1000, st, en)
+            for st, en in changed_to_guest
+        )
+    }
+    legacy_voice = {} if has_sv_result else voiceprint_lines(ctx, track, guests, among)
+    voice = {**legacy_voice, **sv_named, **arrived, **carried_lines(ctx, track, guests)}
+    voice = {
+        i: n for i, n in voice.items()
+        if track[i - 1].get("speaker") == GUEST_LABEL and n in among.get(i, guests)
+    }
+    if has_sv_result:
+        voice_file: str | None = hashlib.sha256(sv_result_path.read_bytes()).hexdigest()
+    else:
+        preds_path = ctx.clip_dir / VOICE_PREDS
+        voice_file = hashlib.sha256(preds_path.read_bytes()).hexdigest() if preds_path.exists() else None
     groups = _groups(ctx, track)
     lines_text = _prompt_lines(track, groups)
     key = hashlib.sha256(json.dumps([lines_text, guests, groups, sorted(owner.items()), voice_file, sorted(voice.items()),

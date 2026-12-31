@@ -135,6 +135,20 @@ def _no_persona_observation_by_default(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_compliance_gate_by_default(request, monkeypatch):
+    """Step 8 runs the orthogonal compliance gate (`compliance_gate.run_step8_compliance_guard`, a model call)
+    and Step 10 checks `step10_check.compliance_verified`; legacy tests that script a fixed CPA queue or synthetic
+    step-10 package without compliance fixtures bypass it here, while compliance test modules exercise the real gate."""
+    if "compliance" in request.module.__name__:
+        return
+    from src.autoslice.manual_lane import compliance_gate, step10_check, step10_run
+
+    monkeypatch.setattr(compliance_gate, "run_step8_compliance_guard", lambda _ctx, **_kw: (None, []))
+    monkeypatch.setattr(step10_check, "compliance_verified", lambda _ctx, _pkg: None)
+    monkeypatch.setattr(step10_run, "compliance_verified", lambda _ctx, _pkg: None)
+
+
+@pytest.fixture(autouse=True)
 def _reference_seeds_in_a_temporary_place(_new_isolated_dir, monkeypatch):
     """The lane leaves what its clips looked up for the news crawler in a file of the media host's shared assets
     (references.seeds_path); no test writes there."""

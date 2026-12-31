@@ -131,7 +131,5 @@
     "host_not_singing_reason": "SONG_NOT_HOST_SINGING",
     "lyric_vocal_subject": "HOST"
   },
-  "tools": {
-    "cover_regenerator": "scripts/regenerate_channel_cover.py"
-  }
+  "tools": {}
 }

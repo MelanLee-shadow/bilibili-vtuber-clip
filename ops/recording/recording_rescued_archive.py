@@ -92,10 +92,10 @@ def _adopt(mover: Mover, target: Path, item: dict[str, Any], place: dict[str, An
                  adopted={"finished_observed_at_epoch": observed, "sha256_checked_at_epoch": time.time()})
 
 
-def _receipt(root: Path, names: list[str], row: dict[str, Any]) -> None:
+def _receipt(root: Path, relative: str, names: list[str], row: dict[str, Any]) -> None:
     """Write the receipt naming each file's size, SHA-256 and cloud path beside the video, for the lane to read.  The mover does not remove the
     copy itself: it is the lane's own, and the lane may still be cutting clips from it."""
-    stem = names[0][:-4]
+    stem = relative[:-4]
     target = root / (stem + identity.RECEIPT_SUFFIX)
     part = target.with_name(f".{target.name}.part")
     part.write_text(json.dumps(
@@ -103,13 +103,13 @@ def _receipt(root: Path, names: list[str], row: dict[str, Any]) -> None:
          "files": {n: {k: row["files"][n][k] for k in ("size", "sha256", "cloud_path")} for n in names}}, sort_keys=True), encoding="utf-8")
     os.chmod(part, 0o644)
     if os.geteuid() == 0:           # the mover runs as root, the lane as its own user: the receipt belongs to whoever owns the video
-        owner = (root / names[0]).stat()
+        owner = (root / relative).stat()
         os.chown(part, owner.st_uid, owner.st_gid)
     os.replace(part, target)
     identity.fsync_dir(target.parent)
 
 
-def _release(mover: Mover, state: dict[str, Any], root: Path, row: dict[str, Any], rechecked: bool) -> None:
+def _release(mover: Mover, state: dict[str, Any], root: Path, relative: str, row: dict[str, Any], rechecked: bool) -> None:
     """The sealed pass's steps, for the files of a recording 115 holds that the lane still has: 123 is copied once no 115 upload is in flight
     (never inside a refusal window; that is logged once), its verification is tried, and the receipt is written when every file passes
     `Mover.may_leave`: 123 proven, or waived by `backup_wait_waived` (refusal window, stall re-uploads used up, spool disk low).  What 123 still
@@ -143,7 +143,7 @@ def _release(mover: Mover, state: dict[str, Any], root: Path, row: dict[str, Any
             mover.verify_file(row["files"][name])
     for name in live:
         mover.mark_backup_pending(name, row["files"][name])
-    _receipt(root, names, row)
+    _receipt(root, relative, names, row)
     mover.save()
 
 
@@ -208,9 +208,9 @@ def archive(mover: Mover, state: dict[str, Any], supplied_now: float | None = No
                 mover.save()
             elif _handed_over(mover, root, row):
                 mover.save()
-            video = row["files"][names[0]]
-            if not video.get("deleted") and not (root / (names[0][:-4] + identity.RECEIPT_SUFFIX)).exists():
-                _release(mover, state, root, row, rechecked=not archived)      # the receipt is what the lane waits for (written again if lost)
+            video = row["files"][relative]
+            if not video.get("deleted") and not (root / (relative[:-4] + identity.RECEIPT_SUFFIX)).exists():
+                _release(mover, state, root, relative, row, rechecked=not archived)      # the receipt is what the lane waits for (written again if lost)
             if _settled(row):
                 mover.save()
         except Exception as exc:       # noqa: BLE001 - per-row boundary

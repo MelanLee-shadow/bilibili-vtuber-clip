@@ -13,6 +13,12 @@ set -eu
 # The service/timer are installation examples; exporting never schedules a job.
 # Review a normal plan before enabling apply in a deployment's private policy.
 # Use --help on the installed scripts/runtime_gc.py to verify its actual contract.
-exec nice -n 19 ionice -c 3 "$AUTOSLICE_GC_PYTHON" -B \
-  "$AUTOSLICE_GC_SCRIPTS/runtime_gc.py" --base "$AUTOSLICE_BASE" \
-  --home "$AUTOSLICE_GC_HOME" --scheduled
+if command -v ionice >/dev/null 2>&1; then
+  exec nice -n 19 ionice -c 3 "$AUTOSLICE_GC_PYTHON" -B \
+    "$AUTOSLICE_GC_SCRIPTS/runtime_gc.py" --base "$AUTOSLICE_BASE" \
+    --home "$AUTOSLICE_GC_HOME" --scheduled
+else
+  exec nice -n 19 "$AUTOSLICE_GC_PYTHON" -B \
+    "$AUTOSLICE_GC_SCRIPTS/runtime_gc.py" --base "$AUTOSLICE_BASE" \
+    --home "$AUTOSLICE_GC_HOME" --scheduled
+fi

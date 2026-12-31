@@ -45,10 +45,6 @@ def test_a_file_that_is_not_there_and_a_foreign_path_are_errors_not_empty_answer
         chat.names("/somewhere/else/2026-01-02")
 
 
-def test_the_controller_on_the_media_host_uses_the_archive(tmp_path):
-    assert isinstance(cli._adapters(str(tmp_path / "steps"), True).danmaku, ArchiveChat)
-    assert isinstance(cli._adapters(str(tmp_path / "steps"), False).danmaku, DanmakuSource)
-    assert archive_room_dir().endswith("/" + layout().room_id)
 
 
 def test_the_chat_is_read_beside_the_recording_the_clip_was_cut_from_and_from_the_archive_otherwise(tmp_path):

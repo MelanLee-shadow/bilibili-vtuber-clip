@@ -28,6 +28,8 @@ GUESTS_BEHIND = "UPLOAD_GUESTS_BEHIND"
 DOUBTS_HELD = "UPLOAD_DOUBTS_HELD"
 AUDIO_UNVERIFIED = "UPLOAD_AUDIO_UNVERIFIED"
 AUDIO_TIMING_BLOCKED = "UPLOAD_AUDIO_TIMING_BLOCKED"
+COMPLIANCE_BLOCKED = "UPLOAD_COMPLIANCE_BLOCKED"
+COMPLIANCE_UNVERIFIED = "UPLOAD_COMPLIANCE_UNVERIFIED"
 
 
 class Stop(Exception):
@@ -75,6 +77,13 @@ def sealed(ctx: Ctx, package: Path) -> str:
         stop(NOT_SEALED, f"第 9 步没有封存这个包（review 步骤未完成或没有 {seal}）：不发")
     doubts_clear(ctx)
     return sha(seal)
+
+
+def compliance_verified(ctx: Ctx, package: Path) -> None:
+    """Verify the clip's orthogonal compliance receipt and source/package parity before upload."""
+    from . import compliance_gate
+
+    compliance_gate.check_step10_compliance(ctx, package)
 
 
 def audio_verified(ctx: Ctx, package: Path) -> bool:
@@ -141,13 +150,16 @@ def guests_current(ctx: Ctx) -> None:
     before = set(participant_names(ctx.session))
     if changed := collab_guests.lacking(ctx):
         cid = ctx.state.data["clip"]["cid"]
-        added = [g for g in changed if g not in before]
-        removed = [g for g in changed if g in before]
-        if added and not removed:
-            what = f"后来补进了 {'、'.join(added)}"
+        if changed == [collab_guests.MULTI_STATE_CHANGED]:
+            what = "多人联动状态已变更"
         else:
-            parts = ([f"补进了 {'、'.join(added)}"] if added else []) + ([f"移出了未证实候选 {'、'.join(removed)}"] if removed else [])
-            what = "、".join(parts)
+            added = [g for g in changed if g not in before]
+            removed = [g for g in changed if g in before]
+            if added and not removed:
+                what = f"后来补进了 {'、'.join(added)}"
+            else:
+                parts = ([f"补进了 {'、'.join(added)}"] if added else []) + ([f"移出了未证实候选 {'、'.join(removed)}"] if removed else [])
+                what = "、".join(parts)
         stop(GUESTS_BEHIND, f"当天连线名单{what}，本片的场次、说话人、标题前缀和封面是按之前的名单做的："
                             f"不发；先 `run --refresh-guests {cid}` 从说话人一步起重做")
 

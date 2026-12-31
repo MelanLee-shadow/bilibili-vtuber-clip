@@ -57,3 +57,12 @@ def test_another_channel_without_its_own_files_has_no_collection_and_no_lines(mo
     assert upload_description._channel_lines() == []
 
 
+def test_the_host_under_any_of_her_names_is_never_a_partner():
+    """sumi: prefix 【礼墨Sumi】, prompts call her 礼墨; the model listed 礼墨 on stage -> 【礼墨Sumi×礼墨】 ."""
+    probe = ("import json; from src.autoslice import channel_envelope as e; from src.autoslice.manual_lane import step6_title as s;"
+             "ok = 0\ntry:\n e.render_talk_title_prefix(['礼墨'])\nexcept e.EnvelopeError as x:\n ok = str(x)\n"
+             "print(json.dumps([sorted(e.HOST_NAMES), ok, e.render_talk_title('正文', [n for n in ['礼墨', '礼墨Sumi'] if n not in e.HOST_NAMES])], ensure_ascii=False))")
+    env = {**os.environ, "AUTOSLICE_PROFILE": "sumi"}
+    out = subprocess.run([sys.executable, "-c", probe], cwd=ROOT, env=env, capture_output=True, text=True, check=True)
+    names, refused, title = json.loads(out.stdout)
+    assert {"礼墨", "礼墨Sumi"} <= set(names) and refused == "TALK_PARTNER_IS_HOST" and title == "【礼墨Sumi】正文"

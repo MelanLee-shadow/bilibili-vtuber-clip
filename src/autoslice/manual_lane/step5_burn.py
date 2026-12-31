@@ -26,6 +26,7 @@ from . import (
     reply_cards,
     speaker_v8,
     spoken_time,
+    step_io,
 )
 from .adapters import RemoteResult, remote_python
 from .intro_attestation import IntroNotAttested
@@ -34,7 +35,8 @@ from .layout import layout
 from .package_frame import FINAL_NOT_LANDSCAPE, STAGE_FAILED, check_video_command
 from .runner import Ctx, StepOutcome
 from .srt_text import format_srt, parse_srt
-from .step_io import REMOTE_FONTS, REMOTE_LANE_FONTS, REMOTE_TOOLS, _fail, _local, _run_remote, _write_atomic
+from .step_io import REMOTE_TOOLS, _fail, _local, _run_remote, _write_atomic
+from .subtitle_visual_ass import short_pill_name
 from .watch_speaker_display import confirmed_solo
 
 
@@ -163,103 +165,192 @@ def _burned_lines(ctx: Ctx, *, rule: dict[str, Any] | None = None) -> Path:
     return out
 
 
-def short_pill_name(full_name: str) -> str:
-    cleaned = full_name.strip()
-    stripped = re.sub(r"[A-Za-z0-9_.\-\s]+$", "", cleaned).strip()
-    return stripped or cleaned
-
-
 def _person_styles(ctx: Ctx, burned: Path) -> tuple[Path | None, str]:
-    """burn/speaker.persons.json for render_ass.py: the guests step 4 named (speaker/persons.json) in their own colours
-    (person_colours; owner), each burned guest line taking the person of the named line of the same label it
-    overlaps most (a line step 9 rewrote keeps the name of the line it was).  (path, PROCESS line); no path when no
-    guest line is named or no named guest has a colour."""
-    from . import guest_identity, person_colour_auto, person_colours
+    """Build burn/speaker.persons.json with per-piece pill spans, sanitized LIVE_CALLIN labels, and colleague colours."""
+    from . import collab_guests, guest_identity, person_colour_auto, person_colours, presence
     from .step4_speaker import PERSONS
 
     out = _local(ctx, "burn/speaker.persons.json")
     out.unlink(missing_ok=True)
-    if not (ctx.clip_dir / PERSONS).exists():
-        return None, ""
-    rows = guest_identity.named_rows(ctx.clip_dir)
-    known, guest = person_colours.people(), person_colours.channel_guest_style()
-    missing_guests = list(dict.fromkeys(
-        str(r["person"]) for r in rows
-        if r.get("person") and str(r.get("speaker")) == speaker_v8.GUEST_LABEL
-        and str(r["person"]) != speaker_v8.HOST and str(r["person"]) not in known
-    ))
-    auto_notes: list[str] = []
-    if missing_guests:
-        resolved_auto, auto_notes = person_colour_auto.ensure_guest_colours(
-            missing_guests,
-            known=known,
-            lookup=getattr(getattr(ctx, "adapters", None), "lookup", None),
-            host_outline=person_colours.outline_hex(person_colours.channel_host_style()),
-            guest_outline=person_colours.outline_hex(guest),
-            clip_people=sorted({str(r["person"]) for r in rows if r.get("person")}),
+    burned_cues = parse_srt(burned.read_text(encoding="utf-8"))
+    has_persons_file = (ctx.clip_dir / PERSONS).exists()
+    p_doc = presence._read(ctx.clip_dir, presence.PATH)
+    raw_segs = p_doc.get("segments") if isinstance(p_doc, dict) and isinstance(p_doc.get("segments"), list) else []
+    has_presence_doc = isinstance(p_doc, dict)
+
+    host_short = short_pill_name(channel.HOST) or channel.HOST
+    prof = channel.profile()
+    host_names = {channel.HOST, host_short, prof.display_name, *prof.self_reference_aliases, *prof.speaker_identity_aliases}
+    peer_names = set(collab_guests._session_guests(ctx.session))
+
+    piece_spans: list[dict[str, Any]] = []
+    if raw_segs:
+        for seg in raw_segs:
+            if not isinstance(seg, dict):
+                continue
+            a_s, b_s = float(seg.get("start_s", 0.0)), float(seg.get("end_s", 0.0))
+            reg = str(seg.get("regime") or "HOST_ONLY")
+            piece_has_guest = any(
+                c["text"].startswith(f"[{speaker_v8.GUEST_LABEL}]")
+                and float(c["end_s"]) > a_s and float(c["start_s"]) < b_s
+                for c in burned_cues
+            )
+            pills_on = reg in ("LIVE_CALLIN", "LINKED_COLLAB") and piece_has_guest
+            default_gn = "连线" if reg == "LIVE_CALLIN" else "嘉宾"
+            piece_spans.append({
+                "start_ms": int(round(a_s * 1000.0)), "end_ms": int(round(b_s * 1000.0)),
+                "regime": reg, "pill_badges": pills_on, "default_guest_name": default_gn,
+            })
+    elif has_presence_doc:
+        end_s = max((float(c["end_s"]) for c in burned_cues), default=0.0)
+        reg = presence.regime_at(ctx.clip_dir, 0.0, max(end_s, 1.0)) or "HOST_ONLY"
+        piece_has_guest = any(c["text"].startswith(f"[{speaker_v8.GUEST_LABEL}]") for c in burned_cues)
+        pills_on = reg in ("LIVE_CALLIN", "LINKED_COLLAB") and piece_has_guest
+        piece_spans.append({
+            "start_ms": 0, "end_ms": int(round(end_s * 1000.0)), "regime": reg,
+            "pill_badges": pills_on, "default_guest_name": "连线" if reg == "LIVE_CALLIN" else "嘉宾",
+        })
+
+    has_live_callin = any(ps["regime"] == "LIVE_CALLIN" for ps in piece_spans)
+    has_linked_collab = any(ps["regime"] == "LINKED_COLLAB" for ps in piece_spans)
+    any_inactive_with_guest = any(
+        not ps["pill_badges"] and any(
+            c["text"].startswith(f"[{speaker_v8.GUEST_LABEL}]")
+            and int(round(float(c["end_s"]) * 1000.0)) > ps["start_ms"]
+            and int(round(float(c["start_s"]) * 1000.0)) < ps["end_ms"]
+            for c in burned_cues
         )
-        known.update(resolved_auto)
+        for ps in piece_spans
+    )
+
+    if not has_persons_file and not has_live_callin and len(piece_spans) <= 1 and not any_inactive_with_guest:
+        return None, ""
+
+    rows = guest_identity.named_rows(ctx.clip_dir) if has_persons_file else []
+    known, guest = person_colours.people(), person_colours.channel_guest_style()
+    static_peers = set(known)
+    spans_s = [(ps["start_ms"] / 1000.0, ps["end_ms"] / 1000.0) for ps in piece_spans]
+
+    def _is_live_callin_span(s_s: float, e_s: float) -> bool:
+        return bool(spans_s) and piece_spans[presence._owner_piece_idx(s_s, e_s, spans_s)]["regime"] == "LIVE_CALLIN"
+
     styles: dict[str, str] = {}
-    names: dict[str, str] = {"LDS": short_pill_name(channel.HOST) or channel.HOST}
+    names: dict[str, str] = {"LDS": host_short}
     cues: list[str | None] = []
+    cue_pill_labels: list[str | None] = []
+    cue_pill_spans: list[dict[str, Any]] = []
     who: dict[str, int] = {}
-    unnamed = 0
-    unknown_person = 0
+    unnamed = unknown_person = 0
     has_guest_cue = False
-    for cue in parse_srt(burned.read_text(encoding="utf-8")):
-        if not cue["text"].startswith(f"[{speaker_v8.GUEST_LABEL}]"):
+    auto_notes: list[str] = []
+
+    if has_persons_file and not (has_live_callin and not has_linked_collab):
+        missing_guests = list(dict.fromkeys(
+            str(r["person"]) for r in rows
+            if r.get("person") and str(r.get("speaker")) == speaker_v8.GUEST_LABEL
+            and str(r["person"]) != speaker_v8.HOST and str(r["person"]) not in known
+            and not _is_live_callin_span(float(r["start_s"]), float(r["end_s"]))
+        ))
+        if missing_guests:
+            resolved_auto, auto_notes = person_colour_auto.ensure_guest_colours(
+                missing_guests,
+                known=known,
+                lookup=getattr(getattr(ctx, "adapters", None), "lookup", None),
+                host_outline=person_colours.outline_hex(person_colours.channel_host_style()),
+                guest_outline=person_colours.outline_hex(guest),
+                clip_people=sorted({str(r["person"]) for r in rows if r.get("person")
+                                    and not _is_live_callin_span(float(r["start_s"]), float(r["end_s"]))}),
+            )
+            known.update(resolved_auto)
+
+    # Pre-verify unique nickname per LIVE_CALLIN piece when persons.json does not supply one
+    all_peer_names = peer_names | static_peers
+    verified_piece_nick: dict[int, str | None] = {}
+    for p_idx, ps in enumerate(piece_spans):
+        if ps["regime"] == "LIVE_CALLIN" and ps["pill_badges"]:
+            verified_piece_nick[p_idx] = presence.verify_callin_nickname(
+                ctx.clip_dir, (ps["start_ms"] / 1000.0, ps["end_ms"] / 1000.0), burned_cues, host_names, all_peer_names,
+            )
+
+    for cue in burned_cues:
+        c_start_ms = int(round(float(cue["start_s"]) * 1000.0))
+        c_end_ms = int(round(float(cue["end_s"]) * 1000.0))
+        p_idx = presence._owner_piece_idx(float(cue["start_s"]), float(cue["end_s"]), spans_s) if spans_s else -1
+        ps_cur = piece_spans[p_idx] if 0 <= p_idx < len(piece_spans) else None
+        is_guest = cue["text"].startswith(f"[{speaker_v8.GUEST_LABEL}]")
+        if not is_guest:
+            lbl = host_short if (ps_cur is None or ps_cur["pill_badges"]) else ""
             cues.append(None)
+            cue_pill_labels.append(lbl)
+            cue_pill_spans.append({"start_ms": c_start_ms, "end_ms": c_end_ms, "style_is_guest": False, "label": lbl})
             continue
         has_guest_cue = True
-        person = guest_identity.person_at(rows, float(cue["start_s"]), float(cue["end_s"]))
+        if ps_cur is not None and not ps_cur["pill_badges"]:
+            cues.append(None)
+            cue_pill_labels.append("")
+            cue_pill_spans.append({"start_ms": c_start_ms, "end_ms": c_end_ms, "style_is_guest": True, "label": ""})
+            continue
+        if ps_cur is not None and ps_cur["regime"] == "LIVE_CALLIN":
+            raw_p = guest_identity.person_at(rows, float(cue["start_s"]), float(cue["end_s"])) if rows else None
+            lbl = presence.sanitize_callin_pill(raw_p, host_names, all_peer_names) if raw_p else (verified_piece_nick.get(p_idx) or "连线")
+            cues.append(None)
+            cue_pill_labels.append(lbl)
+            cue_pill_spans.append({"start_ms": c_start_ms, "end_ms": c_end_ms, "style_is_guest": True, "label": lbl})
+            continue
+        person = guest_identity.person_at(rows, float(cue["start_s"]), float(cue["end_s"])) if rows else None
         if person is None:
             unknown_person += 1
         style = person_colours.guest_style(person, guest, known) if person else None
         if person is None or style is None:
             unnamed += 1
+            lbl = short_pill_name(person) if person else "嘉宾"
             cues.append(None)
+            cue_pill_labels.append(lbl)
+            cue_pill_spans.append({"start_ms": c_start_ms, "end_ms": c_end_ms, "style_is_guest": True, "label": lbl})
             continue
         styles[style[0]] = style[1]
         names[style[0]] = short_pill_name(person)
         who[person] = who.get(person, 0) + 1
+        lbl = short_pill_name(person)
         cues.append(style[0])
-    named_people = sorted({str(r["person"]) for r in rows})
+        cue_pill_labels.append(lbl)
+        cue_pill_spans.append({"start_ms": c_start_ms, "end_ms": c_end_ms, "style_is_guest": True, "label": lbl})
+
+    default_guest_name = "连线" if (has_live_callin and not has_linked_collab) else "嘉宾"
+    named_people = sorted({str(r["person"]) for r in rows if r.get("person") and not _is_live_callin_span(float(r["start_s"]), float(r["end_s"]))})
     missing = [p for p in named_people if p not in known]
-    if len(missing) == 1 and unknown_person == 0:
+    if has_live_callin and not has_linked_collab:
+        live_labels = [lbl for lbl, c in zip(cue_pill_labels, burned_cues, strict=True)
+                       if lbl and c["text"].startswith(f"[{speaker_v8.GUEST_LABEL}]")]
+        uniq_live = set(live_labels)
+        names["GUEST"] = next(iter(uniq_live)) if len(uniq_live) == 1 else "连线"
+    elif len(missing) == 1 and unknown_person == 0:
         names["GUEST"] = short_pill_name(missing[0])
     else:
-        names["GUEST"] = "嘉宾"
+        names["GUEST"] = default_guest_name
+
+    all_inactive = bool(piece_spans) and all(not ps["pill_badges"] for ps in piece_spans)
+    payload: dict[str, Any] = {
+        "styles": styles, "cues": cues, "names": names, "host_name": names["LDS"],
+        "default_guest_name": default_guest_name,
+        **({"pill_badges": False} if all_inactive else {}),
+        **({"piece_spans": piece_spans} if piece_spans else {}),
+        **({"cue_pill_labels": cue_pill_labels} if piece_spans else {}),
+        **({"cue_pill_spans": cue_pill_spans} if piece_spans else {}),
+    }
     auto_suffix = f"；自动补色：{'、'.join(auto_notes)}" if auto_notes else ""
     if not styles:
-        if has_guest_cue and names["GUEST"] != "嘉宾":
-            out.write_text(
-                json.dumps(
-                    {"styles": styles, "cues": cues, "names": names, "host_name": names["LDS"]},
-                    ensure_ascii=False,
-                    indent=1,
-                )
-                + "\n",
-                encoding="utf-8",
-            )
+        if has_live_callin or len(piece_spans) > 1 or all_inactive or (has_guest_cue and names["GUEST"] != "嘉宾"):
+            out.write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
             return out, (
                 f"嘉宾颜色：定到人的嘉宾（{'、'.join(named_people)}）在 person_colours 里都没有登记颜色，按通用嘉宾样式"
-                if named_people
-                else ""
+                if (named_people and not has_live_callin) else ""
             )
         return None, (
             f"嘉宾颜色：定到人的嘉宾（{'、'.join(named_people)}）在 person_colours 里都没有登记颜色，按通用嘉宾样式"
-            if named_people
-            else ""
+            if named_people else ""
         )
-    out.write_text(
-        json.dumps(
-            {"styles": styles, "cues": cues, "names": names, "host_name": names["LDS"]},
-            ensure_ascii=False,
-            indent=1,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
+    out.write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return out, ("嘉宾颜色（各用 person_colours 给她登记的颜色）：" + "、".join(f"{p} {n} 句 {known[p]['outline']}" for p, n in who.items())
                  + (f"；{'、'.join(missing)} 没有登记颜色" if missing else "")
                  + (f"；{unnamed} 句嘉宾句按通用嘉宾样式（没定到人或没有颜色）" if unnamed else "")
@@ -333,21 +424,23 @@ def step5_burn(ctx: Ctx) -> StepOutcome:
     ctx.adapters.remote.put(REMOTE_TOOLS / "cover_stage.py", f"{rd}/tools/cover_stage.py")
     # libass finds a glyph the style's font lacks only through fontconfig, so the lane's fallback fonts (a monochrome
     # emoji font: 🥺 is newer than the host's Symbola) join the host's fonts there, for this step only.
+    remote_fonts = step_io.current_remote_fonts()
+    remote_lane_fonts = step_io.current_remote_lane_fonts()
     burned = '"$SRC"'      # the video burned: cut.mp4, or its 1920x1080 staging when the cut is narrower than 16:9 (cover_stage.py --video)
     body = (f"mkdir -p {rd}/burn {rd}/tools\n"
             f"printf '%s\\n' '<?xml version=\"1.0\"?><fontconfig><include ignore_missing=\"yes\">/etc/fonts/fonts.conf</include>' "
-            f"'<dir>{REMOTE_LANE_FONTS}</dir><dir>{REMOTE_FONTS}</dir><cachedir>{rd}/burn/fontcache</cachedir></fontconfig>' > {rd}/burn/fonts.conf\n"
+            f"'<dir>{remote_lane_fonts}</dir><dir>{remote_fonts}</dir><cachedir>{rd}/burn/fontcache</cachedir></fontconfig>' > {rd}/burn/fonts.conf\n"
             f"export FONTCONFIG_FILE={rd}/burn/fonts.conf\n"
             f"if [ -f {rd}/burn/final.ass ]; then cp -f {rd}/burn/final.ass {rd}/burn/.prev.ass; else rm -f {rd}/burn/.prev.ass; fi\n"
             f"if [ -f {rd}/burn/final.burn.ass ]; then cp -f {rd}/burn/final.burn.ass {rd}/burn/.prev.burn.ass; else rm -f {rd}/burn/.prev.burn.ass; fi\n"
-            f"{remote_python(f'{rd}/tools/render_ass.py {rd}/burn/speaker.srt {rd}/burn/final.ass {REMOTE_FONTS}' + (f' {rd}/burn/speaker.persons.json' if persons else ''))} || exit 11\n"
+            f"{remote_python(f'{rd}/tools/render_ass.py {rd}/burn/speaker.srt {rd}/burn/final.ass {remote_fonts}' + (f' {rd}/burn/speaker.persons.json' if persons else ''))} || exit 11\n"
             # A frame narrower than 16:9 (a phone stream) is staged as 1920x1080 before the subtitles are burned (they are laid out for
             # 1920x1080); a 16:9 or wider cut is burned as it is (SRC is cut.mp4 itself).
             f"SRC=$({remote_python(f'{rd}/tools/cover_stage.py --video {rd}/cut/cut.mp4 {rd}/burn/stage.mp4')}) || exit 14\n"
-            f"if ! {remote_python(f'{rd}/tools/burn_subtitles.py {burned} {rd}/burn/final.ass {REMOTE_LANE_FONTS} {rd}/burn/main_burned.mp4 {rd}/burn/.prev.ass')}; then "
+            f"if ! {remote_python(f'{rd}/tools/burn_subtitles.py {burned} {rd}/burn/final.ass {remote_lane_fonts} {rd}/burn/main_burned.mp4 {rd}/burn/.prev.ass')}; then "
             f"BURN_ASS={rd}/burn/final.ass; [ -f {rd}/burn/final.burn.ass ] && BURN_ASS={rd}/burn/final.burn.ass; "
             f"ffmpeg -hide_banner -loglevel error -y -i {burned} "
-            f"-vf \"subtitles='$BURN_ASS':fontsdir='{REMOTE_LANE_FONTS}'\" "
+            f"-vf \"subtitles='$BURN_ASS':fontsdir='{remote_lane_fonts}'\" "
             f"-c:v libx264 -preset veryfast -crf 20 -g 120 -x264-params stitchable=1 -c:a copy -movflags +faststart {rd}/burn/main_burned.mp4 || exit 12; "
             f"{remote_python(f'{rd}/tools/burn_subtitles.py --stamp {burned} {rd}/burn/final.ass {rd}/burn/main_burned.mp4')} || exit 12; "
             f"fi\n"

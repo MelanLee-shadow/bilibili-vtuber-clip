@@ -17,11 +17,20 @@ import hashlib
 import json
 import os
 import re
+import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterable, Mapping
+import types
+import urllib.parse
+import weakref
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING, ClassVar, cast
+
+if TYPE_CHECKING:
+    from typing import Literal, TypeAlias
 
 # The bridge (scripts/llm_via_cpa.sh) emits one of these per attempt; the legacy
 # curl surface (`curl: (22) The requested URL returned error: 503`) is still
@@ -250,12 +259,531 @@ def classify_text(text: str, *, seconds: float | None = None, has_text: bool = F
     return classify_failure(_telling_status(statuses), seconds, has_text, (), text, stall_after_s=stall_after_s)
 
 
-# ----- whether a call consumed the audio it was sent (Gemini /v1beta & OpenAI /responses) -----------------------------------------
-# Relays can drop inline audio and still return 200. Check intake via Gemini AUDIO (~30 tok/s), /responses input_tokens (~20.2 tok/s), or ASR duration.
+# ----- whether a call consumed the audio it was sent (Gemini /v1beta, OpenAI /chat/completions & /responses) ---------------------
+# Relays can drop inline audio and still return 200. Check intake via Gemini AUDIO (~30 tok/s), /responses or /chat/completions
+# input/prompt tokens (~20 tok/s), or ASR duration.
 AUDIO_NOT_CONSUMED = "AUDIO_NOT_CONSUMED"
 CONSUMED, NOT_CONSUMED, UNDETERMINED = "consumed", "not_consumed", "undetermined"
 GEMINI_AUDIO_TOKENS_PER_S, RESPONSES_AUDIO_TOKENS_PER_S = 32.0, 20.0
+CHAT_AUDIO_TOKENS_PER_S = 20.0
 MIN_HEARD_FRACTION, TOTAL_MIN_SECONDS = 0.25, 3.0
+
+if TYPE_CHECKING:
+    ProtocolId: TypeAlias = Literal["gemini_native", "openai_chat", "cpa_responses"]
+    SlotKind: TypeAlias = Literal["text", "vision", "listening"]
+    AuthMode: TypeAlias = Literal["x_goog_api_key", "bearer"]
+    JsonScalar: TypeAlias = str | int | float | bool | None
+    JsonVal: TypeAlias = JsonScalar | list["JsonVal"] | dict[str, "JsonVal"]
+    JsonDict: TypeAlias = dict[str, JsonVal]
+
+OFFICIAL_GOOGLE_GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta"
+OFFICIAL_GOOGLE_HOST = "generativelanguage.googleapis.com"
+OFFICIAL_OPENAI_BASE = "https://api.openai.com/v1"
+RESPONSES_FALLBACK_STATUSES: frozenset[int] = frozenset({404, 405, 501})
+_SECRET_ENV_KEYS = ("CPA_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY", "MAI_API_KEY", "MOSS_API_KEY")
+_BEARER_TOKEN_RX = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-+/=]{8,}")
+_GOOG_KEY_RX = re.compile(r"(?i)(x-goog-api-key\s*[:=]\s*|\bkey=)[A-Za-z0-9._\-+/=]{8,}")
+_KEY_PREFIX_TOKEN_RX = re.compile(r"\b(?:sk-[A-Za-z0-9._\-]{8,}|AIza[A-Za-z0-9_\-]{12,})")
+
+
+def redact_secrets(
+    text: str,
+    *secrets: str,
+    environ: Mapping[str, str] | None = None,
+) -> str:
+    """Scrub explicit secrets, configured API key env vars, and header/key tokens from diagnostic text."""
+    if not text:
+        return ""
+    out = str(text)
+    env = os.environ if environ is None else environ
+    candidates: set[str] = {s.strip() for s in secrets if isinstance(s, str) and s.strip()}
+    for env_k in _SECRET_ENV_KEYS:
+        val = str(env.get(env_k) or "").strip()
+        if val:
+            candidates.add(val)
+    for sec in sorted(candidates, key=len, reverse=True):
+        out = out.replace(sec, "[REDACTED]")
+    out = _BEARER_TOKEN_RX.sub("Bearer [REDACTED]", out)
+    out = _GOOG_KEY_RX.sub(r"\1[REDACTED]", out)
+    out = _KEY_PREFIX_TOKEN_RX.sub("[REDACTED]", out)
+    return out
+
+
+@dataclass(frozen=True)
+class ResolvedEndpoint:
+    protocol: ProtocolId
+    url: str
+    headers: dict[str, str]
+    wire_model: str
+    auth_mode: AuthMode
+
+
+def is_official_google_host(base_url: str) -> bool:
+    """True when `base_url` points to Google's official `googleapis.com` API host or subdomain."""
+    parsed = urllib.parse.urlsplit((base_url or "").strip())
+    host = (parsed.hostname or "").lower().rstrip(".")
+    return host == "googleapis.com" or host.endswith(".googleapis.com")
+
+
+def is_gemini_model(model: str) -> bool:
+    """True for Gemini/Gemma model names (display or slug form)."""
+    return (model or "").strip().lower().startswith(("gemini-", "gemma-", "gemini "))
+
+
+def is_cpa_proprietary_model(model: str) -> bool:
+    """True for CPA-gateway proprietary /v1/responses models (e.g. gpt-6.2-sol, gpt-6.3-astra, gpt-6.1-terra)."""
+    low = (model or "").strip().lower()
+    return bool(re.search(r"(?:^gpt-6\.|[-_](?:sol|astra|terra)(?:$|[-_ (]))", low))
+
+
+def _is_cpa_internal_gemini_alias(model: str) -> bool:
+    """True for author CPA-internal Gemini proxy aliases routed over `/v1/responses` on CPA `/v1`."""
+    low = (model or "").strip().lower()
+    return bool(re.match(r"^gemini-4-(?:neon|hydrogen|carbon|helium)(?:$|[-_ (])", low))
+
+
+def gemini_wire_model(model: str) -> str:
+    """Translate Gemini display name to wire slug without changing model generation."""
+    display = re.fullmatch(
+        r"Gemini (\d+(?:\.\d+)?) (Flash|Hydrogen)(?: \((High|Medium|Low)\))?", model, re.IGNORECASE
+    )
+    value = f"gemini-{display[1]}-{display[2].lower()}" if display else model.strip()
+    if re.fullmatch(r"gemini-[0-9.]+-(?:flash|hydrogen)(?:-(?:high|medium|low))?", value, re.IGNORECASE):
+        value = value.lower()
+    value = re.sub(r"^(gemini-[0-9.]+-(?:flash|hydrogen))-(?:high|medium|low)$", r"\1", value)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", value):
+        raise ValueError("CPA_GEMINI_MODEL_INVALID")
+    return value
+
+
+def gemini_auth_headers(
+    base_url: str,
+    api_key: str,
+    *,
+    user_agent: str = "Mozilla/5.0 autoslice-cpa-gemini",
+    include_goog_key_on_relay: bool = False,
+) -> dict[str, str]:
+    """Build auth headers for Gemini native calls: official Google uses x-goog-api-key only; CPA uses Bearer; explicit Gemini relays get both."""
+    headers = {"Content-Type": "application/json", "User-Agent": user_agent}
+    if is_official_google_host(base_url):
+        headers["x-goog-api-key"] = api_key
+    else:
+        headers["Authorization"] = f"Bearer {api_key}"
+        if include_goog_key_on_relay:
+            headers["x-goog-api-key"] = api_key
+    return headers
+
+
+def protocol_transport(protocol: str) -> str:
+    """Map an internal slot protocol identifier to the canonical receipt `transport` string."""
+    if protocol == "gemini_native":
+        return "cpa_gemini_native"
+    if protocol == "openai_chat":
+        return "openai_chat"
+    return "cpa_responses"
+
+
+AMBIENT_CREDENTIAL_KEYS: tuple[str, ...] = (
+    "CPA_BASE_URL",
+    "CPA_API_KEY",
+    "CPA_RESPONSES_URL",
+    "CPA_PROTOCOL",
+    "GEMINI_BASE_URL",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "OPENAI_BASE_URL",
+    "OPENAI_API_KEY",
+)
+
+
+def is_cpa_key_missing(environ: Mapping[str, str] | None = None) -> bool:
+    """True when `CPA_BASE_URL` is explicitly configured without `CPA_API_KEY` (CE-B15 fail-closed)."""
+    env = os.environ if environ is None else environ
+    return bool(str(env.get("CPA_BASE_URL") or "").strip()) and not bool(str(env.get("CPA_API_KEY") or "").strip())
+
+
+def resolve_api_credentials(environ: Mapping[str, str] | None = None) -> tuple[str, str, str]:
+    """Resolve (base_url, api_key, source) from CPA_*, OPENAI_API_KEY, or GEMINI_API_KEY.
+
+    When `CPA_BASE_URL` is explicitly set without `CPA_API_KEY`, fails closed (`missing`) so ambient keys
+    are never hijacked (`CE-B15`). When both `OPENAI_API_KEY` and `GEMINI_API_KEY` are configured without
+    `CPA_BASE_URL` (Morphology C hybrid), OpenAI is returned as the default non-Gemini provider while
+    `resolve_slot_endpoint` routes Gemini slots to `GEMINI_*` and non-Gemini slots to `OPENAI_*`.
+    """
+    env = os.environ if environ is None else environ
+    cpa_base = str(env.get("CPA_BASE_URL") or "").strip().rstrip("/")
+    cpa_key = str(env.get("CPA_API_KEY") or "").strip()
+    if cpa_base and cpa_key:
+        return cpa_base, cpa_key, "cpa"
+    if cpa_base:
+        return cpa_base, "", "missing"
+    oai_key = str(env.get("OPENAI_API_KEY") or "").strip()
+    if oai_key:
+        oai_base = str(env.get("OPENAI_BASE_URL") or OFFICIAL_OPENAI_BASE).strip().rstrip("/")
+        return oai_base, oai_key, "openai"
+    gem_key = str(env.get("GEMINI_API_KEY") or "").strip()
+    if gem_key:
+        gem_base = str(env.get("GEMINI_BASE_URL") or OFFICIAL_GOOGLE_GEMINI_BASE).strip().rstrip("/")
+        return gem_base, gem_key, "gemini"
+    return cpa_base, cpa_key, "missing"
+
+
+def _select_slot_protocol(
+    model: str,
+    slot: SlotKind,
+    *,
+    base: str,
+    proto_override: str,
+    raw_resp_url: str,
+    has_gemini_override: bool,
+    openai_only: bool = False,
+) -> ProtocolId:
+    if proto_override in ("gemini_native", "gemini"):
+        return "gemini_native"
+    if proto_override in ("openai_chat", "chat", "chat_completions"):
+        return "openai_chat"
+    if proto_override in ("cpa_responses", "responses"):
+        return "cpa_responses"
+    if base.endswith("/chat/completions"):
+        return "openai_chat"
+    if is_official_google_host(base) or base.endswith("/v1beta") or base.endswith(":generateContent"):
+        return "gemini_native"
+    if is_gemini_model(model):
+        if openai_only and not has_gemini_override:
+            return "openai_chat"
+        if slot != "listening" and not has_gemini_override and base.endswith("/v1") and _is_cpa_internal_gemini_alias(model):
+            return "cpa_responses"
+        return "gemini_native"
+    if raw_resp_url or base.endswith("/responses") or is_cpa_proprietary_model(model):
+        return "cpa_responses"
+    return "openai_chat"
+
+
+def resolve_slot_endpoint(
+    model: str,
+    slot: SlotKind,
+    *,
+    base_url: str,
+    api_key: str,
+    environ: Mapping[str, str] | None = None,
+    user_agent: str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+) -> ResolvedEndpoint:
+    """Route (model, slot) to one of three protocols: gemini_native, openai_chat, or cpa_responses."""
+    env = os.environ if environ is None else environ
+    base = (base_url or "").strip().rstrip("/")
+    proto_override = str(env.get("CPA_PROTOCOL") or "").strip().lower()
+    raw_resp_url = str(env.get("CPA_RESPONSES_URL") or "").strip()
+    cpa_base_env = str(env.get("CPA_BASE_URL") or "").strip().rstrip("/")
+    cpa_key_env = str(env.get("CPA_API_KEY") or "").strip()
+    cpa_incomplete = bool(cpa_base_env and not cpa_key_env and not api_key)
+    gem_base_env = "" if cpa_incomplete else str(env.get("GEMINI_BASE_URL") or "").strip().rstrip("/")
+    gem_key_env = "" if cpa_incomplete else str(env.get("GEMINI_API_KEY") or "").strip()
+    oai_base_env = "" if cpa_incomplete else str(env.get("OPENAI_BASE_URL") or "").strip().rstrip("/")
+    oai_key_env = "" if cpa_incomplete else str(env.get("OPENAI_API_KEY") or "").strip()
+    resolved_gem_base = gem_base_env or (OFFICIAL_GOOGLE_GEMINI_BASE if gem_key_env else "")
+
+    has_gemini_override = bool(gem_base_env or gem_key_env)
+    openai_only = (
+        not cpa_base_env
+        and not cpa_key_env
+        and not has_gemini_override
+        and bool(oai_key_env or oai_base_env)
+        and (
+            not base
+            or base == oai_base_env
+            or base == OFFICIAL_OPENAI_BASE
+        )
+    )
+
+    eff_non_gem_base = base
+    eff_non_gem_key = api_key
+    if (
+        not cpa_base_env
+        and proto_override not in ("gemini_native", "gemini")
+        and bool(oai_key_env or oai_base_env)
+        and (
+            (
+                not is_gemini_model(model)
+                and (
+                    not base
+                    or not api_key
+                    or is_official_google_host(base)
+                    or (bool(resolved_gem_base) and base == resolved_gem_base)
+                    or (bool(gem_key_env) and api_key == gem_key_env)
+                )
+            )
+            or (openai_only and (not base or not api_key))
+        )
+    ):
+        eff_non_gem_base = oai_base_env or (OFFICIAL_OPENAI_BASE if oai_key_env else base)
+        eff_non_gem_key = oai_key_env or api_key
+
+    protocol = _select_slot_protocol(
+        model,
+        slot,
+        base=eff_non_gem_base,
+        proto_override=proto_override,
+        raw_resp_url=raw_resp_url,
+        has_gemini_override=has_gemini_override,
+        openai_only=openai_only,
+    )
+
+    if protocol == "gemini_native":
+        eff_base = gem_base_env or (OFFICIAL_GOOGLE_GEMINI_BASE if gem_key_env else base)
+        eff_key = gem_key_env or api_key
+        wire = gemini_wire_model(model)
+        root = eff_base[:-3] if eff_base.endswith("/v1") else eff_base
+        native_base = root if root.endswith("/v1beta") else f"{root}/v1beta"
+        url = eff_base if eff_base.endswith(":generateContent") else f"{native_base}/models/{urllib.parse.quote(wire, safe='')}:generateContent"
+        headers = gemini_auth_headers(
+            eff_base,
+            eff_key,
+            user_agent=user_agent,
+            include_goog_key_on_relay=bool(gem_base_env or gem_key_env),
+        )
+        auth_mode: AuthMode = "x_goog_api_key" if is_official_google_host(eff_base) else "bearer"
+        return ResolvedEndpoint(protocol=protocol, url=url, headers=headers, wire_model=wire, auth_mode=auth_mode)
+
+    if protocol == "cpa_responses":
+        wire = model.strip()
+        if raw_resp_url:
+            url = raw_resp_url
+        elif eff_non_gem_base.endswith("/responses"):
+            url = eff_non_gem_base
+        else:
+            url = f"{eff_non_gem_base}/responses" if eff_non_gem_base.endswith("/v1") else f"{eff_non_gem_base}/v1/responses"
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {eff_non_gem_key}", "User-Agent": user_agent}
+        return ResolvedEndpoint(protocol=protocol, url=url, headers=headers, wire_model=wire, auth_mode="bearer")
+
+    wire = model.strip()
+    if eff_non_gem_base.endswith("/chat/completions"):
+        url = eff_non_gem_base
+    else:
+        v1_base = eff_non_gem_base if eff_non_gem_base.endswith("/v1") else f"{eff_non_gem_base}/v1"
+        url = f"{v1_base}/chat/completions"
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {eff_non_gem_key}", "User-Agent": user_agent}
+    return ResolvedEndpoint(protocol="openai_chat", url=url, headers=headers, wire_model=wire, auth_mode="bearer")
+
+
+def should_probe_responses_before_chat(
+    ep: ResolvedEndpoint,
+    *,
+    base_url: str,
+    environ: Mapping[str, str] | None = None,
+) -> ResolvedEndpoint | None:
+    """For auto-routed `openai_chat` text/vision endpoints, return a companion `/v1/responses` endpoint to try first
+    before falling back to `ep` strictly on HTTP 404/405/501 (never on 401/403/429/500)."""
+    if ep.protocol != "openai_chat":
+        return None
+    env = os.environ if environ is None else environ
+    if str(env.get("CPA_PROTOCOL") or "").strip():
+        return None
+    base = (base_url or "").strip().rstrip("/")
+    oai_base = str(env.get("OPENAI_BASE_URL") or "").strip().rstrip("/")
+    if (base.endswith("/chat/completions") and ep.url == base) or (
+        oai_base.endswith("/chat/completions") and ep.url == oai_base
+    ):
+        return None
+    if ep.url.endswith("/chat/completions"):
+        resp_url = ep.url[: -len("/chat/completions")] + "/responses"
+    elif base.endswith("/responses"):
+        resp_url = base
+    else:
+        resp_url = f"{base}/responses" if base.endswith("/v1") else f"{base}/v1/responses"
+    return ResolvedEndpoint(
+        protocol="cpa_responses",
+        url=resp_url,
+        headers=dict(ep.headers),
+        wire_model=ep.wire_model,
+        auth_mode=ep.auth_mode,
+    )
+
+
+_ROUTE_404_CODES: frozenset[str] = frozenset({
+    "",
+    "404",
+    "not_found",
+    "route_not_found",
+    "endpoint_not_found",
+    "path_not_found",
+    "method_not_found",
+    "unknown_route",
+    "unknown_url",
+    "invalid_url",
+    "unsupported_endpoint",
+    "endpoint_unsupported",
+})
+_GENERIC_404_MESSAGES: frozenset[str] = frozenset({
+    "not found",
+    "404",
+    "404 not found",
+    "page not found",
+    "404 page not found",
+})
+_ROUTE_UNSUPPORTED_RX = re.compile(
+    r"(?:/responses\b|\bresponses\s+(?:api|endpoint|route)\b|"
+    r"\b(?:unknown\s+(?:route|endpoint|path|url)|invalid\s+(?:url|route|endpoint|path)|"
+    r"cannot\s+post|no\s+(?:such\s+)?(?:route|endpoint|path)|"
+    r"(?:page|endpoint|route|path|url)\s+not\s+found|"
+    r"(?:route|endpoint|path|api)\s+(?:is\s+)?(?:not\s+supported|unsupported|disabled|not\s+implemented)|"
+    r"404\s+(?:page\s+)?not\s+found)\b)",
+    re.IGNORECASE,
+)
+
+
+def is_endpoint_unsupported_status(http_code: int, body: bytes | str = b"") -> bool:
+    """True when an HTTP error from `/v1/responses` indicates the endpoint/route itself is unsupported
+    (405/501, non-JSON proxy 404, or a route-missing JSON 404) rather than a deterministic domain/model 404."""
+    if http_code in (405, 501):
+        return True
+    if http_code != 404:
+        return False
+    text = body.decode("utf-8", errors="replace") if isinstance(body, (bytes, bytearray)) else str(body or "")
+    stripped = text.strip()
+    if not stripped:
+        return True
+    try:
+        parsed = json.loads(stripped)
+    except ValueError:
+        return True
+    if not isinstance(parsed, dict):
+        return True
+    err_obj = parsed.get("error")
+    err_dict = err_obj if isinstance(err_obj, dict) else {}
+    raw_code = err_dict.get("code")
+    if raw_code is None:
+        raw_code = parsed.get("code")
+    code = "" if raw_code is None else str(raw_code).strip().lower()
+    if code not in _ROUTE_404_CODES:
+        return False
+    msg_parts = [
+        err_obj.strip() if isinstance(err_obj, str) else "",
+        str(err_dict.get("message") or "").strip(),
+        str(parsed.get("message") or "").strip(),
+        str(parsed.get("detail") or "").strip(),
+    ]
+    combined = " ".join(part for part in msg_parts if part)
+    if _ROUTE_UNSUPPORTED_RX.search(combined):
+        return True
+    if combined.lower().strip(" .!:") in _GENERIC_404_MESSAGES:
+        return True
+    return False
+
+
+def build_openai_chat_body(
+    *,
+    model: str,
+    prompt: str,
+    max_tokens: int = 16000,
+    instructions: str = "",
+    images: Sequence[tuple[str, str]] = (),
+    audio_parts: Sequence[tuple[str, str]] = (),
+    response_format: JsonDict | None = None,
+    stream: bool = False,
+) -> JsonDict:
+    """Build a standard OpenAI `/v1/chat/completions` request body for text, vision, or `input_audio`."""
+    messages: list[JsonVal] = []
+    if instructions.strip():
+        messages.append({"role": "system", "content": instructions})
+    if images or audio_parts:
+        content: list[JsonVal] = [{"type": "text", "text": prompt}]
+        for label, b64_or_url in images:
+            if label:
+                content.append({"type": "text", "text": f"[附图：{label}]"})
+            img_url = b64_or_url if b64_or_url.startswith("data:") else f"data:image/jpeg;base64,{b64_or_url}"
+            content.append({"type": "image_url", "image_url": {"url": img_url}})
+        for b64_data, fmt in audio_parts:
+            content.append({"type": "input_audio", "input_audio": {"data": b64_data, "format": fmt}})
+        messages.append({"role": "user", "content": content})
+    else:
+        messages.append({"role": "user", "content": prompt})
+    body: JsonDict = {"model": model, "messages": messages, "max_tokens": max_tokens}
+    if response_format:
+        rf_type = response_format.get("type")
+        if rf_type == "json_schema" and "json_schema" not in response_format:
+            schema_obj: JsonDict = {k: v for k, v in response_format.items() if k != "type"}
+            body["response_format"] = {"type": "json_schema", "json_schema": schema_obj}
+        else:
+            body["response_format"] = dict(response_format)
+    if stream:
+        body["stream"] = True
+        body["stream_options"] = {"include_usage": True}
+    return body
+
+
+def extract_openai_chat_reply(payload: Mapping[str, JsonVal]) -> tuple[str, JsonDict, str, str]:
+    """Extract (text, usage, finish_reason, reported_model) from a `/v1/chat/completions` JSON response."""
+    choices = payload.get("choices")
+    text = ""
+    finish = ""
+    if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+        first = choices[0]
+        finish = str(first.get("finish_reason") or "")
+        msg = first.get("message")
+        if isinstance(msg, dict):
+            content = msg.get("content")
+            if isinstance(content, str):
+                text = content
+            elif isinstance(content, list):
+                chunks: list[str] = []
+                for part in content:
+                    if isinstance(part, dict):
+                        part_text = part.get("text")
+                        if isinstance(part_text, str):
+                            chunks.append(part_text)
+                text = "".join(chunks)
+    raw_usage = payload.get("usage")
+    usage: JsonDict = dict(raw_usage) if isinstance(raw_usage, dict) else {}
+    raw_model = payload.get("model")
+    reported = raw_model if isinstance(raw_model, str) and raw_model.strip() else "UNKNOWN"
+    return text, usage, finish, reported
+
+
+def build_gemini_generate_body(
+    *,
+    prompt: str,
+    max_tokens: int = 16000,
+    instructions: str = "",
+    inline_parts: Sequence[tuple[str, str]] = (),
+    response_mime_type: str = "",
+) -> JsonDict:
+    """Build a Gemini native `:generateContent` request body for text, vision, or audio."""
+    parts: list[JsonVal] = [{"text": prompt}]
+    for b64_data, mime in inline_parts:
+        parts.append({"inline_data": {"mime_type": mime, "data": b64_data}})
+    gen_cfg: JsonDict = {"maxOutputTokens": max_tokens}
+    if response_mime_type:
+        gen_cfg["responseMimeType"] = response_mime_type
+    body: JsonDict = {"contents": [{"parts": parts}], "generationConfig": gen_cfg}
+    if instructions.strip():
+        body["systemInstruction"] = {"parts": [{"text": instructions}]}
+    return body
+
+
+def extract_gemini_generate_reply(payload: Mapping[str, JsonVal]) -> tuple[str, JsonDict, str, str]:
+    """Extract (text, usage_metadata, finish_reason, reported_model) from a Gemini `:generateContent` JSON response."""
+    candidates = payload.get("candidates")
+    text = ""
+    finish = ""
+    if isinstance(candidates, list) and candidates and isinstance(candidates[0], dict):
+        first = candidates[0]
+        finish = str(first.get("finishReason") or "")
+        content = first.get("content")
+        if isinstance(content, dict):
+            raw_parts = content.get("parts")
+            if isinstance(raw_parts, list):
+                chunks: list[str] = []
+                for part in raw_parts:
+                    if isinstance(part, dict) and not part.get("thought"):
+                        part_text = part.get("text")
+                        if isinstance(part_text, str):
+                            chunks.append(part_text)
+                text = "".join(chunks)
+    raw_usage = payload.get("usageMetadata")
+    usage: JsonDict = dict(raw_usage) if isinstance(raw_usage, dict) else {}
+    raw_model = payload.get("modelVersion")
+    reported = raw_model if isinstance(raw_model, str) and raw_model.strip() else "UNKNOWN"
+    return text, usage, finish, reported
 
 # The ASR clients refuse what they were handed (audio type, size, duration) before reading a key or opening a connection: that is our
 # hand-over being wrong, not a recogniser that heard nothing (witness_windows prints LOCAL_HANDOFF_MARKER, exits non-zero, the step stops).
@@ -299,7 +827,7 @@ def gemini_audio_check(usage: object, *, seconds: float | None = None, prompt_te
         return _audio_verdict(float(by.get("AUDIO", 0)), need, "modality", seconds)
     total = usage.get("promptTokenCount") if isinstance(usage, dict) else None
     check = _audio_verdict(None if type(total) is not int else total - text_tokens_upper(prompt_text), need, "total", seconds)
-    if check["verdict"] == NOT_CONSUMED and float(seconds or 0) < TOTAL_MIN_SECONDS:
+    if check["verdict"] == NOT_CONSUMED and type(total) is int and total > 0 and float(seconds or 0) < TOTAL_MIN_SECONDS:
         check["verdict"] = UNDETERMINED
     return check
 
@@ -312,9 +840,37 @@ def responses_audio_check(usage: object, *, seconds: float | None = None, prompt
         return _audio_verdict(float(details["audio_tokens"]), need, "modality", seconds)
     total = usage.get("input_tokens") if isinstance(usage, dict) else None
     check = _audio_verdict(None if type(total) is not int else total - text_tokens_upper(prompt_text), need, "total", seconds)
-    if check["verdict"] == NOT_CONSUMED and float(seconds or 0) < TOTAL_MIN_SECONDS:
+    if check["verdict"] == NOT_CONSUMED and type(total) is int and total > 0 and float(seconds or 0) < TOTAL_MIN_SECONDS:
         check["verdict"] = UNDETERMINED
     return check
+
+
+def chat_completions_audio_check(usage: object, *, seconds: float | None = None, prompt_text: str = "") -> JsonDict:
+    """Whether an OpenAI `/v1/chat/completions` `input_audio` call consumed its audio.
+
+    Checks `prompt_tokens_details.audio_tokens` first, then `prompt_tokens - text_tokens_upper(prompt_text)`.
+    """
+    need = None if seconds is None else MIN_HEARD_FRACTION * CHAT_AUDIO_TOKENS_PER_S * float(seconds)
+    details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else None
+    if isinstance(details, dict) and type(details.get("audio_tokens")) is int:
+        return _audio_verdict(float(details["audio_tokens"]), need, "modality", seconds)  # type: ignore[return-value]
+    total = usage.get("prompt_tokens") if isinstance(usage, dict) else None
+    check = _audio_verdict(None if type(total) is not int else total - text_tokens_upper(prompt_text), need, "total", seconds)
+    if check["verdict"] == NOT_CONSUMED and type(total) is int and total > 0 and float(seconds or 0) < TOTAL_MIN_SECONDS:
+        check["verdict"] = UNDETERMINED
+    return check  # type: ignore[return-value]
+
+
+def is_audio_receipt_acceptable(check: Mapping[str, JsonVal], *, seconds: float | None) -> bool:
+    """Anti-hollowing audio receipt gate: reject NOT_CONSUMED, empty/zero usage, and >=TOTAL_MIN_SECONDS UNDETERMINED."""
+    verdict = check.get("verdict")
+    if verdict == CONSUMED:
+        return True
+    if verdict == NOT_CONSUMED:
+        return False
+    if seconds is None or seconds <= 0 or seconds >= TOTAL_MIN_SECONDS:
+        return False
+    return check.get("basis") == "total" and check.get("heard") is not None
 
 
 def asr_audio_check(provider: str, raw: object, *, seconds: float | None) -> dict[str, object]:
@@ -333,14 +889,24 @@ def asr_audio_check(provider: str, raw: object, *, seconds: float | None) -> dic
     return _audio_verdict(heard, None if not seconds else MIN_HEARD_FRACTION * float(seconds), "billed", seconds)
 
 
+_CHAT_COMPLETIONS_TRANSPORTS = (
+    "openai_chat",
+    "openai_chat_completions",
+    "cpa_chat_completions",
+    "chat_completions",
+)
+
+
 def receipt_audio_check(receipt: object, *, seconds: float | None, prompt_text: str = "") -> dict[str, object]:
-    """The audio check of a stored call receipt (cpa_gemini_native or cpa_responses); agy/legacy receipts are UNDETERMINED."""
-    if not isinstance(receipt, dict) or receipt.get("transport") not in ("cpa_gemini_native", "cpa_responses"):
+    """The audio check of a stored call receipt (cpa_gemini_native, cpa_responses, or chat_completions); agy/legacy receipts are UNDETERMINED."""
+    if not isinstance(receipt, dict) or receipt.get("transport") not in ("cpa_gemini_native", "cpa_responses", *_CHAT_COMPLETIONS_TRANSPORTS):
         return {"verdict": UNDETERMINED, "basis": "none", "seconds": seconds}
     if isinstance(receipt.get("audio_check"), dict):
         return receipt["audio_check"]
     if receipt.get("transport") == "cpa_responses":
         return responses_audio_check(receipt.get("usage") or {}, seconds=seconds, prompt_text=prompt_text)
+    if receipt.get("transport") in _CHAT_COMPLETIONS_TRANSPORTS:
+        return chat_completions_audio_check(receipt.get("usage") or {}, seconds=seconds, prompt_text=prompt_text)  # type: ignore[return-value]
     by = receipt.get("prompt_tokens_by_modality")
     return gemini_audio_check(receipt.get("usage") or {}, seconds=seconds, prompt_text=prompt_text,
                               modalities=by if isinstance(by, dict) else None)
@@ -758,11 +1324,18 @@ def apply_models_override(
         models_map = dict(listening["models"]) if isinstance(listening.get("models"), Mapping) else {}
         models_map["38m"] = lm_list
         listening["models"] = models_map
-        if isinstance(out.get("subtitle_models"), Mapping):
-            sm = dict(out["subtitle_models"])  # type: ignore[arg-type]
-            if isinstance(sm.get("hybrid"), Mapping):
-                sm["hybrid"] = {**sm["hybrid"], "relisten_model": lm_list[0]}  # type: ignore[dict-item]
+        raw_sm = out.get("subtitle_models")
+        if isinstance(raw_sm, Mapping):
+            sm = dict(raw_sm)
+            raw_hyb = sm.get("hybrid")
+            if isinstance(raw_hyb, Mapping):
+                sm["hybrid"] = {**raw_hyb, "relisten_model": lm_list[0]}
             out["subtitle_models"] = sm
+        raw_svr = out.get("single_vod_review")
+        if isinstance(raw_svr, Mapping):
+            svr = dict(raw_svr)
+            svr["model"] = lm_list[0]
+            out["single_vod_review"] = svr
     if "listening_probe_model" in ov:
         listening["probe_model"] = str(ov["listening_probe_model"]).strip()
     if listening:
@@ -797,3 +1370,278 @@ def configured_fallback_model(primary_model: str, cpa_rules: Mapping[str, object
     else:
         fb = str(sec.get("fallback_model") or "").strip()
     return "" if fb == primary else fb
+
+
+# ----- dynamic module attributes with exact override/undo tracking ----------------------------
+
+
+def _active_patcher_call() -> tuple[str, str, object | None]:
+    """Identify the nearest active `pytest.MonkeyPatch` or `unittest.mock._patch` caller frame, if any."""
+    getframe = getattr(sys, "_getframe", None)
+    if getframe is None:
+        return "", "", None
+    frame = getframe(1)
+    for _ in range(12):
+        if frame is None:
+            return "", "", None
+        code = frame.f_code
+        self_obj = frame.f_locals.get("self")
+        if self_obj is not None:
+            cls = type(self_obj)
+            mod_name = cls.__module__ or ""
+            if cls.__name__ == "MonkeyPatch" and "monkeypatch" in mod_name and code.co_name in ("setattr", "delattr", "undo"):
+                return "monkeypatch", code.co_name, self_obj
+            if cls.__name__ == "_patch" and "mock" in mod_name and code.co_name in ("__enter__", "__exit__"):
+                return "mock", code.co_name, self_obj
+        frame = frame.f_back
+    return "", "", None
+
+
+_DIRECT_OVERRIDE_TOKEN = object()
+_DELETED_OVERRIDE_VALUE = object()
+
+
+def _patch_token(patcher: object) -> object:
+    try:
+        return weakref.ref(patcher)
+    except TypeError:
+        return patcher
+
+
+@dataclass
+class DynamicAttrSlot:
+    """One live-evaluated module attribute with thread-safe MonkeyPatch, unittest.mock, and direct override/undo semantics."""
+
+    getter: Callable[[], object]
+    owner: types.ModuleType | None = None
+    attr_name: str = ""
+    has_override: bool = False
+    override_value: object = None
+    _stack: list[tuple[object, object]] = field(
+        default_factory=list, repr=False, compare=False
+    )
+    _lock: threading.RLock = field(
+        default_factory=threading.RLock, repr=False, compare=False
+    )
+
+    def _apply_override(self, value: object) -> None:
+        self.override_value = value
+        self.has_override = True
+        if self.owner is not None and self.attr_name:
+            self.owner.__dict__[self.attr_name] = value
+
+    def _clear_override(self) -> None:
+        self.has_override = False
+        self.override_value = None
+        if self.owner is not None and self.attr_name:
+            self.owner.__dict__.pop(self.attr_name, None)
+
+    def _has_active_patcher(self) -> bool:
+        return any(tok is not _DIRECT_OVERRIDE_TOKEN for tok, _val in self._stack)
+
+    def _sync_from_stack(self) -> None:
+        if (
+            self._stack
+            and self._stack[-1] == (_DIRECT_OVERRIDE_TOKEN, _DELETED_OVERRIDE_VALUE)
+            and not self._has_active_patcher()
+        ):
+            self._stack.clear()
+        if self._stack and self._stack[-1][1] is not _DELETED_OVERRIDE_VALUE:
+            self._apply_override(self._stack[-1][1])
+        else:
+            self._clear_override()
+
+    def _pop_patcher(self, patcher: object) -> bool:
+        token = _patch_token(patcher)
+        for idx in range(len(self._stack) - 1, -1, -1):
+            if self._stack[idx][0] == token:
+                has_newer_patcher = any(
+                    entry_tok is not _DIRECT_OVERRIDE_TOKEN
+                    for entry_tok, _val in self._stack[idx + 1 :]
+                )
+                if has_newer_patcher:
+                    del self._stack[idx]
+                else:
+                    del self._stack[idx:]
+                return True
+        return False
+
+    def get(self) -> object:
+        with self._lock:
+            if self.has_override:
+                return self.override_value
+        return self.getter()
+
+    def set(self, value: object) -> None:
+        kind, method, patcher = _active_patcher_call()
+        with self._lock:
+            if kind == "monkeypatch" and patcher is not None:
+                if method == "setattr":
+                    self._stack.append((_patch_token(patcher), value))
+                    self._sync_from_stack()
+                    return
+                if method == "undo":
+                    self._pop_patcher(patcher)
+                    self._sync_from_stack()
+                    return
+            if kind == "mock" and patcher is not None:
+                if method == "__enter__":
+                    self._stack.append((_patch_token(patcher), value))
+                    self._sync_from_stack()
+                    return
+                if method == "__exit__":
+                    self._pop_patcher(patcher)
+                    self._sync_from_stack()
+                    return
+            if self._stack and self._stack[-1][0] is _DIRECT_OVERRIDE_TOKEN:
+                self._stack[-1] = (_DIRECT_OVERRIDE_TOKEN, value)
+            else:
+                self._stack.append((_DIRECT_OVERRIDE_TOKEN, value))
+            self._sync_from_stack()
+
+    def delete(self) -> None:
+        kind, method, patcher = _active_patcher_call()
+        with self._lock:
+            if kind == "monkeypatch" and patcher is not None:
+                if method == "delattr":
+                    self._stack.append((_patch_token(patcher), _DELETED_OVERRIDE_VALUE))
+                    self._sync_from_stack()
+                    return
+                if method == "undo":
+                    self._pop_patcher(patcher)
+                    self._sync_from_stack()
+                    return
+            if kind == "mock" and patcher is not None and method == "__exit__":
+                self._pop_patcher(patcher)
+                self._sync_from_stack()
+                return
+            if self._has_active_patcher():
+                if self._stack and self._stack[-1][0] is _DIRECT_OVERRIDE_TOKEN:
+                    self._stack[-1] = (_DIRECT_OVERRIDE_TOKEN, _DELETED_OVERRIDE_VALUE)
+                else:
+                    self._stack.append((_DIRECT_OVERRIDE_TOKEN, _DELETED_OVERRIDE_VALUE))
+            else:
+                self._stack.clear()
+            self._sync_from_stack()
+
+
+class _DynamicAttrModule(types.ModuleType):
+    """ModuleType subclass hosting live-evaluated descriptor properties with standard `__dir__` visibility."""
+
+    _dynamic_attr_names: ClassVar[frozenset[str]] = frozenset()
+
+    def __dir__(self) -> list[str]:
+        return sorted(set(self.__dict__) | set(type(self)._dynamic_attr_names))
+
+
+def _find_module_object(module_globals: object) -> types.ModuleType | None:
+    if not isinstance(module_globals, dict):
+        return None
+    mod_name = module_globals.get("__name__")
+    if isinstance(mod_name, str):
+        candidate = sys.modules.get(mod_name)
+        if isinstance(candidate, types.ModuleType) and candidate.__dict__ is module_globals:
+            return candidate
+    for candidate in tuple(sys.modules.values()):
+        if isinstance(candidate, types.ModuleType) and candidate.__dict__ is module_globals:
+            return candidate
+    getframe = getattr(sys, "_getframe", None)
+    if getframe is not None:
+        frame = getframe(1)
+        for _ in range(8):
+            if frame is None:
+                break
+            for val in frame.f_locals.values():
+                if isinstance(val, types.ModuleType) and val.__dict__ is module_globals:
+                    return val
+            frame = frame.f_back
+    return None
+
+
+def _make_slot_property(slot: DynamicAttrSlot) -> property:
+    def _get(_self: types.ModuleType) -> object:
+        return slot.get()
+
+    def _set(_self: types.ModuleType, value: object) -> None:
+        slot.set(value)
+
+    def _delete(_self: types.ModuleType) -> None:
+        slot.delete()
+
+    return property(_get, _set, _delete)
+
+
+def _make_alias_property(owner: types.ModuleType, attr: str) -> property:
+    def _get(_self: types.ModuleType) -> object:
+        return getattr(owner, attr)
+
+    def _set(_self: types.ModuleType, value: object) -> None:
+        setattr(owner, attr, value)
+
+    def _delete(_self: types.ModuleType) -> None:
+        delattr(owner, attr)
+
+    return property(_get, _set, _delete)
+
+
+def _attach_dynamic_properties(module: types.ModuleType, props: Mapping[str, property]) -> None:
+    merged: dict[str, property] = {}
+    if isinstance(module, _DynamicAttrModule):
+        for attr_name in type(module)._dynamic_attr_names:
+            existing = getattr(type(module), attr_name, None)
+            if isinstance(existing, property):
+                merged[attr_name] = existing
+    merged.update(props)
+    cls_name = f"_{module.__name__.rsplit('.', 1)[-1]}DynamicModule"
+    dyn_cls = cast(
+        "type[types.ModuleType]",
+        type(cls_name, (_DynamicAttrModule,), {**merged, "_dynamic_attr_names": frozenset(merged)}),
+    )
+    module.__class__ = dyn_cls
+
+
+def install_dynamic_attrs(
+    getters: Mapping[str, Callable[[], object]],
+    *,
+    module: types.ModuleType | None = None,
+) -> dict[str, DynamicAttrSlot]:
+    """Attach live-evaluated descriptor properties to the calling (or specified) module.
+
+    Unlike PEP 562 `__getattr__`, descriptor properties intercept `pytest.MonkeyPatch` and `unittest.mock.patch`
+    without freezing stale snapshots after undo, track per-patcher override state directly without value heuristics,
+    preserve `dir()`/`inspect.getmembers()` introspection, and keep MRO depth constant across `importlib.reload`.
+    """
+    target = module
+    if target is None:
+        getframe = getattr(sys, "_getframe", None)
+        if getframe is not None:
+            target = _find_module_object(getframe(1).f_globals)
+    slots = {
+        name: DynamicAttrSlot(getter=getter, owner=target, attr_name=name)
+        for name, getter in getters.items()
+    }
+    if target is not None:
+        for name in slots:
+            target.__dict__.pop(name, None)
+        _attach_dynamic_properties(target, {name: _make_slot_property(slot) for name, slot in slots.items()})
+    return slots
+
+
+def install_dynamic_aliases(
+    aliases: Mapping[str, tuple[types.ModuleType, str]],
+    *,
+    module: types.ModuleType | None = None,
+) -> None:
+    """Attach forwarding descriptor properties on a re-exporting module (e.g. `stage_impl`)."""
+    target = module
+    if target is None:
+        getframe = getattr(sys, "_getframe", None)
+        if getframe is not None:
+            target = _find_module_object(getframe(1).f_globals)
+    if target is not None:
+        for name in aliases:
+            target.__dict__.pop(name, None)
+        _attach_dynamic_properties(
+            target,
+            {name: _make_alias_property(owner, attr) for name, (owner, attr) in aliases.items()},
+        )

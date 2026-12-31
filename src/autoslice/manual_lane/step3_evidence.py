@@ -27,7 +27,7 @@ from . import (
 from .adapters import remote_python, root_script
 from .gates import AnchorLabel
 from .lane_rules import rules
-from .layout import layout
+from .layout import effective_mai_gate_dir, layout
 from .runner import Ctx
 from . import session_events
 from .chat_archive import session_chat
@@ -84,9 +84,20 @@ def listening_models() -> tuple[ListeningModel, ...]:
 M38 = _level("38m")
 LISTEN_MODELS: tuple[ListeningModel, ...] = (M38,)
 LISTEN_MARGIN_S = 1.5   # at most this much audio before/after a cue; never past the neighbour's gap midpoint (U111)
-DANMAKU_XML_ROOT = layout().danmaku_dir   # <recordings root>/<room id> on the recording archive
 REVIEWER_SOURCE = "REVIEWER_LISTENED"
 ADJUDICATE_BATCH = 10   # smaller batches: a 25-doubt batch with full readings hit upstream 524 (10-31 diagnosis)
+
+
+if TYPE_CHECKING:
+    DANMAKU_XML_ROOT: str
+
+
+_DYN_SLOTS: dict[str, pfc.DynamicAttrSlot] = {}
+_DYN_SLOTS.update(pfc.install_dynamic_attrs({"DANMAKU_XML_ROOT": lambda: layout().danmaku_dir}))
+
+
+def current_danmaku_xml_root() -> str:
+    return str(_DYN_SLOTS["DANMAKU_XML_ROOT"].get())
 
 
 class ListeningWindow(evidence_attach.AudioWindow):
@@ -628,6 +639,8 @@ def _asr_witnesses(ctx: Ctx) -> tuple[dict[str, list[evidence_attach.WitnessLine
             status.update({n: {"status": "NOT_USED", "reason_code": "ONLY_HOST_HEARD", "message": heard["basis"]} for n in names})
             names = []
     if not names:
+        if "mai" in status and status["mai"].get("status") == "NOT_USED":
+            _local(ctx, "witness/mai.json").write_text(json.dumps(status["mai"], ensure_ascii=False, indent=1), encoding="utf-8")
         return lines, status
     ctx.adapters.remote.put(REMOTE_TOOLS / "witness_asr.py", f"{rd}/witness/witness_asr.py")
     body = (f"mkdir -p {rd}/witness/out\n"
@@ -637,6 +650,8 @@ def _asr_witnesses(ctx: Ctx) -> tuple[dict[str, list[evidence_attach.WitnessLine
     res = _run_remote(ctx, "s3-witness", body, timeout=3600)
     if res.rc != 0 and (found := recogniser_health.find_handoff(res.stdout)):
         raise RecogniserHandoffError("whole-clip ASR witnesses", found)
+    from ..base import mai_gate_runtime as _mgr
+    details: dict[str, Mapping[str, object] | None] = {}
     for name in names:
         try:
             local = _local(ctx, f"witness/{name}.json")
@@ -655,7 +670,10 @@ def _asr_witnesses(ctx: Ctx) -> tuple[dict[str, list[evidence_attach.WitnessLine
         else:
             status[name] = {"status": "UNAVAILABLE", "reason_code": doc.get("reason_code"),
                             "message": str(doc.get("message", ""))[:160]}
-    note_recognisers(ctx, ((n, status[n]["status"], status[n].get("reason_code")) for n in names))
+            details[name] = doc
+            if name == "mai":
+                _mgr.mirror_quota_snapshot_from_record(doc, gate_dir=effective_mai_gate_dir())
+    note_recognisers(ctx, ((n, status[n]["status"], status[n].get("reason_code"), details.get(n)) for n in names))
     return lines, status
 
 
@@ -731,7 +749,11 @@ def _asr_window_pass(ctx: Ctx, label: str, windows: Sequence[ListeningWindow], p
     local = _local(ctx, f"witness/result-windows-{label}.json")
     ctx.adapters.remote.get(f"{rd}/witness/win/result-windows-{label}.json", local)
     records = cast(list[WindowAsrRecord], json.loads(local.read_text(encoding="utf-8")))
-    note_recognisers(ctx, ((r["provider"], r["status"], r.get("reason_code")) for r in records))
+    from ..base import mai_gate_runtime as _mgr
+    for r in records:
+        if r.get("provider") == "mai":
+            _mgr.mirror_quota_snapshot_from_record(r, gate_dir=effective_mai_gate_dir())
+    note_recognisers(ctx, ((r["provider"], r["status"], r.get("reason_code"), r) for r in records))
     return records
 
 

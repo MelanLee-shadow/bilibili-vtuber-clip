@@ -83,6 +83,7 @@ def validate_srt_text(
     min_cue_ms: int = 300,
     media_tail_tolerance_ms: int = 100,
     owner_cue_numbers: set[int] | None = None,
+    context_verified_cue_numbers: set[int] | None = None,
 ) -> dict[str, Any]:
     """Return a deterministic release verdict without silently skipping blocks."""
 
@@ -214,6 +215,8 @@ def validate_srt_text(
         cue["index"]: position for position, cue in enumerate(parsed)
     }
     for block_number, char in single_cjk_blocks:
+        if context_verified_cue_numbers is not None and block_number in context_verified_cue_numbers:
+            continue
         position = index_by_block.get(block_number)
         echoed = False
         if position is not None:

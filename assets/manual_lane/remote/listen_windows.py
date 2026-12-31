@@ -341,7 +341,7 @@ def _cpa_responses_audio(*, prompt: str, model: str, audio_path: Path, purpose: 
                 row["status"] = "RESPONDED"
                 check = pfc.responses_audio_check(usage, seconds=audio_seconds, prompt_text=prompt)
                 row["audio_check"] = check
-                if check["verdict"] == pfc.NOT_CONSUMED or (audio_seconds is None and check["verdict"] != pfc.CONSUMED):
+                if not pfc.is_audio_receipt_acceptable(check, seconds=audio_seconds):
                     row["status"] = pfc.AUDIO_NOT_CONSUMED
                     _emit_qf("failed", "audio_not_delivered", audio_ok=False, mode=str(check.get("basis") or "unverified"))
                     said = (f"{check.get('basis')} audio count {check.get('heard')} for {check.get('seconds')} s sent, "
@@ -374,7 +374,7 @@ def _cpa_responses_audio(*, prompt: str, model: str, audio_path: Path, purpose: 
             retry_hdr = exc.headers.get("Retry-After", "") if exc.headers else ""
             delay = int(retry_hdr) if retry_hdr.isdigit() else None
             try:
-                said = cg._said(exc.read(4096), key)
+                said = pfc.redact_secrets(cg._said(exc.read(4096), key), key)
             except Exception:  # noqa: BLE001
                 said = ""
             if exc.code == 400 and any(h in said for h in _NO_AUDIO_POOL_HINTS) and pool_try < 4:
@@ -385,10 +385,116 @@ def _cpa_responses_audio(*, prompt: str, model: str, audio_path: Path, purpose: 
             raise CpaResponsesAudioError(exc.code, "CPA_RESPONSES_HTTP_ERROR", delay, said) from None
 
 
+def _openai_chat_audio(*, prompt: str, model: str, audio_path: Path, purpose: str, timeout_seconds: float,
+                       audio_seconds: float | None = None, route_salt: str | None = None,
+                       environment=None, opener=None) -> tuple[str, dict, dict]:
+    """Send one blind audio dictation request over standard OpenAI chat-completions (`input_audio`)."""
+    from src.autoslice import cpa_gemini_client as cg
+    env = os.environ if environment is None else environment
+    base, key, _src = pfc.resolve_api_credentials(env)
+    parsed = urllib.parse.urlsplit(base)
+    if (parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username
+            or parsed.password or parsed.query or parsed.fragment):
+        raise ValueError("OPENAI_CHAT_BASE_URL_INVALID")
+    if not key:
+        raise ValueError("OPENAI_CHAT_KEY_MISSING")
+    ep = pfc.resolve_slot_endpoint(
+        model,
+        "listening",
+        base_url=base,
+        api_key=key,
+        environ=env,
+        user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) autoslice-chat-listen",
+    )
+    fmt = "mp3" if audio_path.suffix.lower() == ".mp3" else "wav"
+    mime = "audio/mpeg" if fmt == "mp3" else (mimetypes.guess_type(audio_path.name)[0] or "audio/wav")
+    data, _ = cg.file_part(audio_path, mime)
+    b64 = base64.b64encode(data).decode("ascii")
+    wire_body = pfc.build_openai_chat_body(
+        model=ep.wire_model,
+        prompt=prompt,
+        max_tokens=RESPONSES_MAX_OUTPUT_TOKENS,
+        instructions=RESPONSES_AUDIO_INSTRUCTIONS,
+        audio_parts=((b64, fmt),),
+    )
+    request_record = {
+        "model": ep.wire_model,
+        "max_tokens": RESPONSES_MAX_OUTPUT_TOKENS,
+        "messages": [
+            {"role": "system", "content": RESPONSES_AUDIO_INSTRUCTIONS},
+            {"role": "user", "content": [
+                {"type": "text", "text": prompt},
+                {"type": "input_audio", "format": fmt, "bytes": len(data)},
+            ]},
+        ],
+    }
+    request_bytes = json.dumps(wire_body, ensure_ascii=False).encode("utf-8")
+    req_sha = hashlib.sha256(request_bytes).hexdigest()
+    started = time.monotonic()
+    req = urllib.request.Request(ep.url, data=request_bytes, method="POST", headers=ep.headers)
+    open_fn = opener or _responses_open
+    row = {
+        "schema_version": "openai-chat-listen.v1",
+        "request_id": uuid.uuid4().hex,
+        "recorded_at": datetime.now(timezone.utc).isoformat(),
+        "purpose": purpose,
+        "identity_model": model,
+        "wire_model": ep.wire_model,
+        "transport": "openai_chat",
+        "request_sha256": req_sha,
+        "request_bytes": len(request_bytes),
+        "key_tier": "UNKNOWN",
+        "status": "DISPATCH_RESERVED",
+    }
+    try:
+        with open_fn(req, timeout=timeout_seconds) as resp:
+            row["http_status"] = getattr(resp, "status", 200)
+            if route_salt is not None:
+                row["route_tag"] = pfc.route_tag(route_salt, getattr(resp, "headers", {}))
+            raw = resp.read(cg.MAX_RESPONSE_BYTES + 1)
+            if len(raw) > cg.MAX_RESPONSE_BYTES:
+                raise ValueError("OPENAI_CHAT_TOO_LARGE")
+            payload = json.loads(raw)
+            if not isinstance(payload, dict):
+                raise ValueError("OPENAI_CHAT_INVALID")
+            row["response_sha256"] = hashlib.sha256(raw).hexdigest()
+            text, usage, finish, reported = pfc.extract_openai_chat_reply(payload)
+            row["response_model"] = reported
+            row["usage"] = usage
+            row["elapsed_seconds"] = round(time.monotonic() - started, 3)
+            if payload.get("error"):
+                said = cg._said(json.dumps(payload["error"], ensure_ascii=False).encode("utf-8"), key)
+                row["status"] = "PROVIDER_ERROR"
+                raise CpaResponsesAudioError(503, "OPENAI_CHAT_PROVIDER_ERROR", said=said, receipt=row)
+            if finish and finish not in ("stop",):
+                row["status"] = "INCOMPLETE"
+                raise CpaResponsesAudioError(200, "OPENAI_CHAT_INCOMPLETE", said=f"finish_reason={finish}", receipt=row)
+            if not text.strip():
+                row["status"] = "EMPTY_RESPONSE"
+                raise CpaResponsesAudioError(200, "OPENAI_CHAT_EMPTY_RESPONSE", receipt=row)
+            row["text_sha256"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            row["status"] = "RESPONDED"
+            check = pfc.chat_completions_audio_check(usage, seconds=audio_seconds, prompt_text=prompt)
+            row["audio_check"] = check
+            if not pfc.is_audio_receipt_acceptable(check, seconds=audio_seconds):
+                row["status"] = pfc.AUDIO_NOT_CONSUMED
+                said = (f"{check.get('basis')} audio count {check.get('heard')} for {check.get('seconds')} s sent, "
+                        f"at least {check.get('need')} needed")
+                raise CpaResponsesAudioError(200, pfc.AUDIO_NOT_CONSUMED, said="answered without the audio: " + said, receipt=row)
+            return text, row, request_record
+    except urllib.error.HTTPError as exc:
+        retry_hdr = exc.headers.get("Retry-After", "") if exc.headers else ""
+        delay = int(retry_hdr) if retry_hdr.isdigit() else None
+        try:
+            said = pfc.redact_secrets(cg._said(exc.read(4096), key), key, environ=env)
+        except Exception:  # noqa: BLE001
+            said = ""
+        raise CpaResponsesAudioError(exc.code, "OPENAI_CHAT_HTTP_ERROR", delay, said) from None
+
+
 def _cpa_generate(prompt, model_name, mp3, timeout=CALL_MAX_S, audio_seconds=None, route_salt=None):
-    """Official `agy` CLI first (when enabled and model supported) -> production CPA fallback (which tries its own
-    credentials in priority order).   Gemini models use `/v1beta/...:generateContent`; GPT/Astra models use `/v1/responses`
-    with `input_audio`.  `audio_seconds` gates receipts via AUDIO_NOT_CONSUMED; `route_salt` records salted `route_tag`."""
+    """Official `agy` CLI first (when enabled and model supported) -> API fallback across Gemini native,
+    standard OpenAI chat-completions `input_audio`, and CPA `/v1/responses` `input_audio`."""
     deadline = time.monotonic() + timeout
     prefix = Path(mp3).with_suffix('')
     suffix = hashlib.sha256(model_name.encode()).hexdigest()[:12]
@@ -407,9 +513,12 @@ def _cpa_generate(prompt, model_name, mp3, timeout=CALL_MAX_S, audio_seconds=Non
         if window:      # this model's CPA channel refused for a window (BALANCE): not asked again until it ends
             raise WindowOpen(window)
         request_path = prefix.with_name(prefix.name + f'.{suffix}.request.json')
-        if not _is_gemini_model(model_name):
+        base, key, _ = pfc.resolve_api_credentials()
+        ep = pfc.resolve_slot_endpoint(model_name, "listening", base_url=base, api_key=key)
+        if ep.protocol in ("cpa_responses", "openai_chat"):
+            audio_fn = _openai_chat_audio if ep.protocol == "openai_chat" else _cpa_responses_audio
             try:
-                text, receipt, req_rec = _cpa_responses_audio(
+                text, receipt, req_rec = audio_fn(
                     prompt=prompt, model=model_name, audio_path=Path(mp3), purpose="manual_lane_subtitle_listen",
                     timeout_seconds=max(MIN_CALL_S, deadline - time.monotonic()),
                     audio_seconds=audio_seconds, route_salt=route_salt,
@@ -442,16 +551,37 @@ def _cpa_generate(prompt, model_name, mp3, timeout=CALL_MAX_S, audio_seconds=Non
 def _probe_generate(model_name):
     """One one-line text request (the probe, see PROBE)."""
     from src.autoslice import cpa_gemini_client as cg      # the repo went on the path once, at import (_failure_class)
-    if _is_gemini_model(model_name):
+    base, key, _ = pfc.resolve_api_credentials()
+    ep = pfc.resolve_slot_endpoint(
+        model_name,
+        "text",
+        base_url=base,
+        api_key=key,
+        user_agent="Mozilla/5.0 autoslice-cpa-listen-probe",
+    )
+    if ep.protocol == "gemini_native":
         return cg.generate(prompt=PROBE_PROMPT, model=model_name, purpose="manual_lane_listen_probe",
                            generation_config={"maxOutputTokens": 16}, timeout_seconds=PROBE_TIMEOUT_S).text
-    endpoint, key, _tiers = _responses_endpoint_and_key()
+    if ep.protocol == "openai_chat":
+        body = json.dumps(pfc.build_openai_chat_body(model=ep.wire_model, prompt=PROBE_PROMPT, max_tokens=32)).encode("utf-8")
+        req = urllib.request.Request(ep.url, data=body, method="POST", headers=ep.headers)
+        try:
+            with _responses_open(req, timeout=PROBE_TIMEOUT_S) as resp:
+                payload = json.loads(resp.read(cg.MAX_RESPONSE_BYTES))
+            text, _u, _f, _r = pfc.extract_openai_chat_reply(payload) if isinstance(payload, dict) else ("", {}, "", "UNKNOWN")
+            if not text.strip():
+                raise CpaResponsesAudioError(200, "OPENAI_CHAT_EMPTY_RESPONSE")
+            return text
+        except urllib.error.HTTPError as exc:
+            try:
+                said = pfc.redact_secrets(cg._said(exc.read(4096), key), key)
+            except Exception:  # noqa: BLE001
+                said = ""
+            raise CpaResponsesAudioError(exc.code, "OPENAI_CHAT_HTTP_ERROR", said=said) from None
     wire, _effort = _responses_wire_and_effort(model_name)
     body = json.dumps({"model": wire, "input": PROBE_PROMPT, "reasoning": {"effort": "low"},
                        "max_output_tokens": 32, "store": False}).encode("utf-8")
-    req = urllib.request.Request(endpoint, data=body, method="POST", headers={
-        "Content-Type": "application/json", "Authorization": "Bearer " + key,
-        "User-Agent": "Mozilla/5.0 autoslice-cpa-listen-probe"})
+    req = urllib.request.Request(ep.url, data=body, method="POST", headers=ep.headers)
     try:
         with _responses_open(req, timeout=PROBE_TIMEOUT_S) as resp:
             payload = json.loads(resp.read(cg.MAX_RESPONSE_BYTES))
@@ -461,7 +591,7 @@ def _probe_generate(model_name):
         return text
     except urllib.error.HTTPError as exc:
         try:
-            said = cg._said(exc.read(4096), key)
+            said = pfc.redact_secrets(cg._said(exc.read(4096), key), key)
         except Exception:  # noqa: BLE001
             said = ""
         raise CpaResponsesAudioError(exc.code, "CPA_RESPONSES_HTTP_ERROR", said=said) from None
@@ -647,6 +777,23 @@ def _request_prompt_text(request: dict) -> str:
         return "".join(part["text"] for item in inp if isinstance(item, dict)
                        for part in item.get("content") or []
                        if isinstance(part, dict) and part.get("type") in ("input_text", "text") and isinstance(part.get("text"), str))
+    msgs = request.get("messages")
+    if isinstance(msgs, list):
+        parts: list[str] = []
+        for msg in msgs:
+            if not isinstance(msg, dict):
+                continue
+            content = msg.get("content")
+            if isinstance(content, str):
+                parts.append(content)
+            elif isinstance(content, list):
+                parts.extend(
+                    item["text"]
+                    for item in content
+                    if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str)
+                )
+        if parts:
+            return "".join(parts)
     return ""
 
 

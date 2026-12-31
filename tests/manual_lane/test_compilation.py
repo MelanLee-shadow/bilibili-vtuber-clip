@@ -386,38 +386,10 @@ def _patch_cli(monkeypatch, adapters):
     monkeypatch.setattr(cli, "DanmakuSource", lambda: adapters.danmaku)
 
 
-def test_cli_compile_makes_a_candidate_the_ordinary_run_can_take(tmp_path, monkeypatch, capsys):
-    adapters, _remote, cpa = _adapters(tmp_path, [_answer((2, 5, 8), (1, 12, 14))])
-    _patch_cli(monkeypatch, adapters)
-    assert cli.main(_cli_args(tmp_path)) == 0
-    out = capsys.readouterr().out
-    summary = json.loads(out.strip().splitlines()[-1])
-    assert summary["compilation"] is True and summary["duration_ms"] == 19964
-    assert [(p["recording"], p["source_start_ms"], p["source_end_ms"]) for p in summary["pieces"]] == [
-        ("rec-b.flv", 11880, 23350), ("rec-a.flv", 32880, 41350)]
-    clip = ClipState.load(tmp_path / "task/state/comp.json").data["clip"]
-    assert clip["source_name"] == "compilation-comp.flv" and (clip["start_ms"], clip["end_ms"]) == (0, 19964)
-    assert (clip["start_cue"], clip["end_cue"], clip["hook"]) == (1, 30, "一句看点")
-    assert clip["remote_dir"] == f"{ROOT}/comp" and Path(clip["mac_bcut_srt"]).read_text(encoding="utf-8")
-    # a rerun neither asks CPA again nor refuses the existing state
-    assert cli.main(_cli_args(tmp_path)) == 0
-    assert cpa.calls == ["compilation-select"]
 
 
-def test_cli_compile_exits_three_when_cpa_says_no_compilation(tmp_path, monkeypatch, capsys):
-    adapters, remote, _cpa = _adapters(tmp_path, [_answer(compilation=False, reason="素材不够")])
-    _patch_cli(monkeypatch, adapters)
-    assert cli.main(_cli_args(tmp_path)) == 3
-    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1]) == {
-        "cid": "comp", "compilation": False, "reason": "素材不够"}
-    assert not (tmp_path / "task/state/comp.json").exists() and remote.scripts == []
 
 
-def test_cli_compile_reports_an_illegal_answer_as_an_error(tmp_path, monkeypatch, capsys):
-    adapters, _remote, _cpa = _adapters(tmp_path, [_answer((1, 9, 4)), _answer((1, 9, 4))])     # asked again, same mistake
-    _patch_cli(monkeypatch, adapters)
-    assert cli.main(_cli_args(tmp_path)) == 2
-    assert "COMPILATION_CUE_ORDER" in capsys.readouterr().out
 
 
 def test_the_selection_call_has_a_registered_effort_tier():

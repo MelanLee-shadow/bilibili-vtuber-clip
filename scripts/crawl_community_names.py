@@ -11,16 +11,18 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+from typing import TYPE_CHECKING
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from src.autoslice import provider_failure_class as pfc
 from src.autoslice.cpa_model_ladder import TOP_CPA_MODEL, cpa_call_timeout_seconds
 from src.autoslice.net import crawl_degradation
 from src.autoslice.bilibili_search_router import router_search
 from src.autoslice.net.public_bilibili_search import search_for
-from src.autoslice.profile.channel_profile import load_channel_profile
+from src.autoslice.profile.channel_profile import ChannelProfile, load_channel_profile
 from src.autoslice import community_collab_members
 from src.autoslice.community_name_crawler import (
     CommunityNameError,
@@ -40,18 +42,39 @@ from src.autoslice.timely_term_crawler import (
 )
 
 
-PROFILE = load_channel_profile(ROOT)
-DEFAULT_LLM_COMMAND = (
-    "bash scripts/llm_via_cpa.sh {prompt_file} {completion_file} "
-    f"'{TOP_CPA_MODEL}' medium 1"
+if TYPE_CHECKING:
+    PROFILE: ChannelProfile
+    DEFAULT_LLM_COMMAND: str
+
+
+def _default_llm_command() -> str:
+    sec = pfc.cpa_fallback_section()
+    model = str(sec.get("model") or TOP_CPA_MODEL).strip() or TOP_CPA_MODEL
+    return f"bash scripts/llm_via_cpa.sh {{prompt_file}} {{completion_file}} '{model}' medium 1"
+
+
+_DYN_SLOTS: dict[str, pfc.DynamicAttrSlot] = {}
+_DYN_SLOTS.update(
+    pfc.install_dynamic_attrs(
+        {
+            "PROFILE": lambda: load_channel_profile(ROOT),
+            "DEFAULT_LLM_COMMAND": _default_llm_command,
+        }
+    )
 )
+
+
+def _current_profile() -> ChannelProfile:
+    prof = _DYN_SLOTS["PROFILE"].get()
+    assert isinstance(prof, ChannelProfile)
+    return prof
 
 
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description=__doc__)
     result.add_argument("--registry", type=Path, required=False)
     result.add_argument(
-        "--config", type=Path, default=PROFILE.asset_file("community_name_sources")
+        "--config", type=Path, default=_current_profile().asset_file("community_name_sources")
     )
     result.add_argument(
         "--cache-dir", type=Path, default=ROOT / ".cache/community-name-crawler"
@@ -61,7 +84,7 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--entity", action="append", default=[])
     result.add_argument("--collab-seeds", type=Path, help="the lane's crawler seeds file whose collaborators are crawled too (default: references.seeds_path)")
     result.add_argument("--now")
-    result.add_argument("--llm-command", default=DEFAULT_LLM_COMMAND)
+    result.add_argument("--llm-command", default=str(_DYN_SLOTS["DEFAULT_LLM_COMMAND"].get()))
     result.add_argument("--no-llm", action="store_true")
     result.add_argument("--request-interval-seconds", type=float)
     result.add_argument("--max-runtime-seconds", type=int)
@@ -169,8 +192,9 @@ def _with_own_uploads(config: dict) -> dict:
 def _collaborators(seeds: Path | None, registry: dict, config: dict) -> list[dict]:
     """Collaborators from outside the roster whom the lane offered (community_collab_members); none when the lane's layout is not on this host."""
     room = int(config["max_registry_members"]) - len(registry["members"])
+    prof = _current_profile()
     try:
-        return community_collab_members.for_host(seeds, registry["members"], PROFILE.display_name, PROFILE.asset_root,
+        return community_collab_members.for_host(seeds, registry["members"], prof.display_name, prof.asset_root,
                                                  limit=min(room, community_collab_members.MAX_COLLABORATORS))
     except Exception as exc:  # noqa: BLE001 - the roster is still crawled; the log says the collaborators were not read
         print(f"collaborators unavailable: {type(exc).__name__}: {str(exc)[:200]}", file=sys.stderr)
@@ -184,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.now
         else dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
     )
-    registry_path = args.registry or PROFILE.asset_file("streamer_registry")
+    registry_path = args.registry or _current_profile().asset_file("streamer_registry")
     try:
         registry = _load_registry(registry_path, now)
     except _RegistryUnavailable as exc:

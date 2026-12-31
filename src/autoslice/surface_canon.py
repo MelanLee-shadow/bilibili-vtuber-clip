@@ -7,10 +7,9 @@ declare fixed final spellings and run after every mutable text stage.
 
 from __future__ import annotations
 
-
 from src.autoslice.term_authority import expected_value_surface_rules
 
-from .text.surface_canon import CHANNEL_PROFILE as CHANNEL_PROFILE, _canonicalize_expected_value_surfaces_with_rules as _canonicalize_expected_value_surfaces_with_rules, canonicalize_hard_meme_surfaces as canonicalize_hard_meme_surfaces, canonicalize_caption_display_surfaces as canonicalize_caption_display_surfaces  # noqa: F401
+from .text.surface_canon import CHANNEL_PROFILE as CHANNEL_PROFILE, _canonicalize_expected_value_surfaces_with_rules as _canonicalize_expected_value_surfaces_with_rules, _canonicalize_surface_rules as _canonicalize_surface_rules, canonicalize_hard_meme_surfaces as canonicalize_hard_meme_surfaces, canonicalize_caption_display_surfaces as canonicalize_caption_display_surfaces  # noqa: F401
 
 
 def _partition_expected_value_surface_rules():

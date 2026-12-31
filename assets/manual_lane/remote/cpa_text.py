@@ -131,10 +131,7 @@ def build_body(prompt, model="gpt-6.2-sol", effort="medium", max_tokens=16000, s
     return body
 
 
-def collect_stream_text(lines, *, include_model=False):
-    """Aggregate a /responses SSE stream.  Returns (text, usage, completion); `completion` is the provider's word on
-    the end of the answer (completion_of).  The text is the deltas, or the terminal response's text when no delta came."""
-    buf, done_text, terminal, items = "", None, None, []
+def _iter_sse_events(lines):
     for raw in lines:
         line = raw.decode("utf-8", "replace").strip() if isinstance(raw, bytes) else str(raw).strip()
         if not line.startswith("data:"):
@@ -143,9 +140,16 @@ def collect_stream_text(lines, *, include_model=False):
         if not data or data == "[DONE]":
             continue
         try:
-            event = json.loads(data)
+            yield json.loads(data)
         except ValueError:
             continue
+
+
+def collect_stream_text(lines, *, include_model=False):
+    """Aggregate a /responses SSE stream.  Returns (text, usage, completion); `completion` is the provider's word on
+    the end of the answer (completion_of).  The text is the deltas, or the terminal response's text when no delta came."""
+    buf, done_text, terminal, items = "", None, None, []
+    for event in _iter_sse_events(lines):
         kind = event.get("type")
         if kind == "response.output_text.delta":
             buf += event.get("delta", "")
@@ -376,6 +380,51 @@ def archive_output(path, journal_dir):
             archived.write_bytes(old)
 
 
+def _collect_openai_chat_stream(lines, *, include_model=False):
+    """Aggregate an OpenAI chat-completions SSE stream into (text, usage, completion)."""
+    buf, usage, finish, reported = "", None, None, "UNKNOWN"
+    for event in _iter_sse_events(lines):
+        if isinstance(event.get("model"), str) and event["model"].strip():
+            reported = event["model"].strip()
+        if isinstance(event.get("usage"), dict):
+            usage = event["usage"]
+        choices = event.get("choices") or []
+        if choices and isinstance(choices[0], dict):
+            delta = choices[0].get("delta") or {}
+            if isinstance(delta, dict) and isinstance(delta.get("content"), str):
+                buf += delta["content"]
+            if choices[0].get("finish_reason"):
+                finish = str(choices[0]["finish_reason"])
+    ok = finish in ("stop", None) and bool(buf.strip()) and finish == "stop"
+    reason = None if ok else (f"FINISH_REASON {finish}" if finish and finish != "stop" else ("EMPTY_ANSWER" if not buf.strip() else "NO_TERMINAL_EVENT"))
+    completion = {"complete": ok, "reason": reason, "terminal": finish, "status": "completed" if ok else "incomplete",
+                  "incomplete_details": {"reason": finish} if not ok and finish else None, "error": None, "item_statuses": []}
+    if include_model:
+        completion["reported_model"] = reported
+    return buf, usage, completion
+
+
+def _completion_from_protocol_reply(payload, extractor, ok_finish, *, include_model=False):
+    text, usage, finish, reported = extractor(payload)
+    err = payload.get("error") if isinstance(payload, dict) else None
+    ok = not err and finish in ("", ok_finish) and bool(text.strip())
+    reason = None if ok else (
+        f"ERROR {err}" if err else (f"FINISH_REASON {finish}" if finish and finish != ok_finish else "EMPTY_ANSWER")
+    )
+    completion = {
+        "complete": ok,
+        "reason": reason,
+        "terminal": finish or ok_finish,
+        "status": "completed" if ok else "incomplete",
+        "incomplete_details": {"reason": finish} if not ok and finish else None,
+        "error": err,
+        "item_statuses": [],
+    }
+    if include_model:
+        completion["reported_model"] = reported
+    return text, usage or None, completion
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("prompt_file")
@@ -397,10 +446,9 @@ def main(argv=None):
         raise SystemExit("--route-salt must not be empty")
     if not 1 <= a.tries <= 10:
         raise SystemExit("tries must be between 1 and 10")
-    base = os.environ.get("CPA_BASE_URL", "").rstrip("/")
-    key = os.environ.get("CPA_API_KEY", "")
+    base, key, _cred_src = pfc.resolve_api_credentials()
     if not base or not key:
-        raise SystemExit("CPA_BASE_URL / CPA_API_KEY not set (load cpa.env first)")
+        raise SystemExit("CPA_BASE_URL / CPA_API_KEY (or GEMINI_API_KEY / OPENAI_API_KEY) not set (load cpa.env first)")
     if a.response_format is not None and not (isinstance(a.response_format, dict) and a.response_format.get("type")):
         raise SystemExit("--response-format must be a JSON object with a type")
     prompt = Path(a.prompt_file).read_text(encoding="utf-8")
@@ -409,13 +457,43 @@ def main(argv=None):
         for item in json.loads(Path(a.images_json).read_text(encoding="utf-8")):
             b64 = base64.b64encode(Path(item["path"]).read_bytes()).decode("ascii")
             loaded_images.append((str(item.get("label") or ""), b64))
-    payload = build_body(prompt, a.model, a.effort, a.max_tokens, a.stream, a.cache_key, a.response_format, images=loaded_images)
+    ep = pfc.resolve_slot_endpoint(
+        a.model,
+        "vision" if loaded_images else "text",
+        base_url=base,
+        api_key=key,
+        user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+    )
+    fallback_chat = None
+    if ep.protocol == "gemini_native":
+        inline_parts = [(b64, "image/jpeg") for _label, b64 in loaded_images]
+        resp_mime = "application/json" if a.response_format else ""
+        payload = pfc.build_gemini_generate_body(prompt=prompt, max_tokens=a.max_tokens, inline_parts=inline_parts, response_mime_type=resp_mime)
+    elif ep.protocol == "openai_chat":
+        chat_payload = pfc.build_openai_chat_body(
+            model=ep.wire_model,
+            prompt=prompt,
+            max_tokens=a.max_tokens,
+            images=loaded_images,
+            response_format=a.response_format,
+            stream=a.stream,
+        )
+        resp_ep = pfc.should_probe_responses_before_chat(ep, base_url=base)
+        if resp_ep is not None:
+            fallback_chat = (ep, json.dumps(chat_payload).encode())
+            ep = resp_ep
+            payload = build_body(prompt, a.model, a.effort, a.max_tokens, a.stream, a.cache_key, a.response_format, images=loaded_images)
+        else:
+            payload = chat_payload
+    else:
+        payload = build_body(prompt, a.model, a.effort, a.max_tokens, a.stream, a.cache_key, a.response_format, images=loaded_images)
     body = json.dumps(payload).encode()
     request_key = a.logical_id
     if not request_key:
         # The route may change while the same answer and retry journal remain valid.
-        payload.pop("prompt_cache_key", None)
-        request_key = hashlib.sha256(Path(a.out_json).name.encode() + b"\0" + json.dumps(payload).encode()).hexdigest()
+        key_payload = dict(payload)
+        key_payload.pop("prompt_cache_key", None)
+        request_key = hashlib.sha256(Path(a.out_json).name.encode() + b"\0" + json.dumps(key_payload).encode()).hexdigest()
     if len(request_key) != 64 or any(c not in "0123456789abcdef" for c in request_key):
         raise SystemExit("invalid logical request id")
     if a.journal_dir:
@@ -429,10 +507,168 @@ def main(argv=None):
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise SystemExit("CPA_REQUEST_IN_FLIGHT")
-        return dispatch(a, prompt, body, request_key, base, key)
+        return dispatch(a, prompt, body, request_key, base, key, endpoint=ep, fallback_chat=fallback_chat)
 
 
-def dispatch(a, prompt, body, request_key, base, key):
+def _read_protocol_response(ep, resp, *, stream, record_route):
+    if ep.protocol == "gemini_native":
+        payload = json.loads(resp.read().decode("utf-8"))
+        return _completion_from_protocol_reply(payload, pfc.extract_gemini_generate_reply, "STOP", include_model=record_route)
+    if ep.protocol == "openai_chat":
+        if stream:
+            return _collect_openai_chat_stream(resp, include_model=record_route)
+        payload = json.loads(resp.read().decode("utf-8"))
+        return _completion_from_protocol_reply(payload, pfc.extract_openai_chat_reply, "stop", include_model=record_route)
+    if stream:
+        return collect_stream_text(resp, include_model=record_route)
+    payload = json.loads(resp.read().decode("utf-8"))
+    completion = completion_of(payload)
+    if record_route:
+        completion["reported_model"] = reported_model(payload)
+    return text_from_payload(payload), payload.get("usage"), completion
+
+
+def _emit_dispatch_feedback(a, prompt, source, *, headers, http_status, complete, error_code, elapsed_s, usage, attempt):
+    if quality_feedback is None:
+        return
+    quality_feedback.emit_text_event(
+        headers=headers, model=a.model, effort=a.effort, http_status=http_status,
+        complete=complete, error_code=error_code,
+        latency_ms=round(elapsed_s * 1000), sent_chars=len(prompt), has_images=bool(a.images_json),
+        usage=usage, attempt_index=attempt, stage=str((source.get("source") or {}).get("task") or "cpa_text"),
+        work_ref=a.route_salt,
+    )
+
+
+def _handle_http_error(exc, *, a, prompt, source, log, ledger, journal_path, began, attempt, secret="", body_bytes=None):
+    log[-1].update(route_fields(a, exc.headers or {}))
+    raw_bytes = exc.read() if body_bytes is None else body_bytes
+    body_text = raw_bytes.decode("utf-8", "replace")
+    safe_body = pfc.redact_secrets(body_text, secret)
+    elapsed_s = round(time.time() - began, 1)
+    log[-1].update(status="FINISHED", http=exc.code, body=safe_body[:300], seconds=elapsed_s)
+    _emit_dispatch_feedback(
+        a, prompt, source, headers=exc.headers or {}, http_status=exc.code,
+        complete=False, error_code=f"http_{exc.code}", elapsed_s=elapsed_s, usage=None, attempt=attempt,
+    )
+    with contextlib.suppress(ValueError):
+        error = json.loads(body_text)
+        error = error.get("error", error) if isinstance(error, dict) else None
+        if isinstance(error, dict):
+            log[-1]["provider_error"] = {k: error.get(k) for k in ("code", "type")}
+    completion = {"complete": False, "reason": f"HTTP {exc.code}"}
+    kind = row_kind(log[-1])
+    retry = kind in (pfc.UPSTREAM_BUSY, pfc.STALL) or (kind == pfc.QUOTA and not definite_quota_failure(log[-1]))
+    if _fast_break_quota(log, ledger, journal_path, a.model) or not retry:
+        return completion, None, True
+    return completion, wait_seconds(attempt, exc.code, exc.headers.get("Retry-After")), False
+
+
+def _run_dispatch_attempt(ep, body, fallback_chat, *, a, prompt, request_key, source, log, ledger, journal_path, began, attempt, record_route, busy, secret=""):
+    text, usage, completion, wait = "", None, None, None
+    while True:
+        req_headers = dict(ep.headers)
+        if ep.protocol == "cpa_responses":
+            req_headers.update({
+                "Idempotency-Key": request_key,
+                "X-Client-Request-Id": request_key[:32],
+                **({"Session-Id": a.cache_key} if a.cache_key else {}),
+            })
+        req = urllib.request.Request(ep.url, data=body, method="POST", headers=req_headers)
+        try:
+            with urllib.request.urlopen(req, timeout=IDLE_TIMEOUT_SECONDS) as resp:
+                resp_headers = getattr(resp, "headers", {})
+                log[-1].update(route_fields(a, resp_headers))
+                text, usage, completion = _read_protocol_response(ep, resp, stream=a.stream, record_route=record_route)
+            if record_route:
+                log[-1]["reported_model"] = completion.get("reported_model", "UNKNOWN")
+            elapsed_s = round(time.time() - began, 1)
+            log[-1].update(status="FINISHED", http=200, chars=len(text), complete=completion["complete"],
+                           reason=completion["reason"], seconds=elapsed_s)
+            _emit_dispatch_feedback(
+                a, prompt, source, headers=resp_headers, http_status=200,
+                complete=bool(completion["complete"]),
+                error_code=None if completion["complete"] else str(completion.get("reason") or "incomplete")[:48],
+                elapsed_s=elapsed_s, usage=usage, attempt=attempt,
+            )
+            if isinstance(completion.get("error"), dict):
+                log[-1]["provider_error"] = {k: completion["error"].get(k) for k in ("code", "type")}
+            if completion["complete"]:
+                busy.answered()
+            if completion["complete"] or _fast_break_quota(log, ledger, journal_path, a.model):
+                return ep, body, fallback_chat, text, usage, completion, None, True
+            if held_back_streak(log) >= FILTER_STREAK:
+                ledger["next_not_before"] = 0
+                return ep, body, fallback_chat, text, usage, completion, None, True
+            return ep, body, fallback_chat, text, usage, completion, wait_seconds(attempt), False
+        except urllib.error.HTTPError as exc:
+            err_bytes = None
+            if exc.code in pfc.RESPONSES_FALLBACK_STATUSES and fallback_chat is not None:
+                err_bytes = exc.read()
+                if pfc.is_endpoint_unsupported_status(exc.code, err_bytes):
+                    ep, body = fallback_chat
+                    fallback_chat = None
+                    log[-1]["wire_sha256"] = hashlib.sha256(body).hexdigest()
+                    continue
+            completion, wait, break_outer = _handle_http_error(
+                exc, a=a, prompt=prompt, source=source, log=log, ledger=ledger,
+                journal_path=journal_path, began=began, attempt=attempt, secret=secret, body_bytes=err_bytes,
+            )
+            return ep, body, fallback_chat, text, usage, completion, wait, break_outer
+        except (OSError, http.client.HTTPException, ValueError) as exc:  # network, timeout, cut or garbled stream
+            log[-1].update(status="OUTCOME_UNKNOWN", error=pfc.redact_secrets(repr(exc), secret)[:200], seconds=round(time.time() - began, 1))
+            completion = {"complete": False, "reason": f"ERROR {type(exc).__name__}"}
+            return ep, body, fallback_chat, text, usage, completion, wait_seconds(attempt), False
+
+
+def _protocol_transport(protocol: str) -> str:
+    if protocol == "gemini_native":
+        return "cpa_gemini_native"
+    if protocol == "openai_chat":
+        return "openai_chat"
+    return "cpa_responses"
+
+
+def _finalize_dispatch(a, prompt, t0, log, ledger, journal_path, terminal_path, source, text, usage, completion, busy, *, transport="cpa_responses"):
+    complete = bool(completion and completion["complete"])
+    for row in log:
+        row["quota_refusal"] = quota_refusal(row)
+    budget_attempts = sum(not quota_refusal(row) for row in log)
+    reason = (completion or {}).get("reason") or "CPA_TEXT_RETRY_EXHAUSTED"
+    if not complete and log and definite_quota_failure(log[-1]) and not reason.startswith("CPA_QUOTA_REFUSED"):
+        reason = "CPA_QUOTA_REFUSED: " + reason
+    out = {"model": a.model, "effort": a.effort, "max_output_tokens": a.max_tokens, "stream": a.stream,
+           "transport": transport,
+           "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(), "complete": complete,
+           "reason": None if complete else reason,
+           "completion": completion, "text": text if complete else "", "partial_chars": 0 if complete else len(text),
+           "usage": usage, "attempts": len(log), "budget_attempts": budget_attempts,
+           "elapsed_seconds": round(time.time() - t0, 1), "http_log": log, **source}
+    if not complete and (streak := held_back_streak(log)) >= FILTER_STREAK:
+        out["filtered_streak"] = streak
+    if record := busy.record():
+        out["busy_window"] = record
+    with contextlib.suppress(OSError, ValueError):
+        out["agy_failure"] = json.loads(Path(f"{a.out_json}.agy-failure.json").read_text(encoding="utf-8"))
+    if terminal_path and complete:
+        write_json(terminal_path, out)
+    archive_output(a.out_json, a.journal_dir)
+    write_json(a.out_json, out)
+    if journal_path:
+        write_json(journal_path, ledger)
+    print(f"{a.out_json}: {'OK' if complete else 'FAILED ' + str(out['reason'])} attempts={len(log)} "
+          f"{out['elapsed_seconds']}s")
+    return 0 if complete else 1
+
+
+def dispatch(a, prompt, body, request_key, base, key, endpoint=None, fallback_chat=None):
+    ep = endpoint or pfc.resolve_slot_endpoint(
+        a.model,
+        "vision" if getattr(a, "images_json", None) else "text",
+        base_url=base,
+        api_key=key,
+        user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+    )
     record_route = a.route_salt is not None      # the reported model is not credential-derived
     t0 = time.time()
     previous = previous_output(a.out_json, prompt, a) if a.journal_dir else None
@@ -477,76 +713,13 @@ def dispatch(a, prompt, body, request_key, base, key):
                     "wire_sha256": hashlib.sha256(body).hexdigest()})
         if journal_path:
             write_json(journal_path, ledger)
-        req = urllib.request.Request(f"{base}/responses", data=body, method="POST", headers={
-            "Authorization": f"Bearer {key}", "Content-Type": "application/json",
-            "Idempotency-Key": request_key, "X-Client-Request-Id": request_key[:32],
-            **({"Session-Id": a.cache_key} if a.cache_key else {}),
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"})
-        wait = None
-        try:
-            with urllib.request.urlopen(req, timeout=IDLE_TIMEOUT_SECONDS) as resp:
-                resp_headers = getattr(resp, 'headers', {})
-                log[-1].update(route_fields(a, resp_headers))
-                if a.stream:
-                    text, usage, completion = collect_stream_text(resp, include_model=record_route)
-                else:
-                    payload = json.loads(resp.read().decode("utf-8"))
-                    text, usage, completion = text_from_payload(payload), payload.get("usage"), completion_of(payload)
-                    if record_route:
-                        completion['reported_model'] = reported_model(payload)
-            if record_route:
-                log[-1]['reported_model'] = completion.get('reported_model', 'UNKNOWN')
-            elapsed_s = round(time.time() - began, 1)
-            log[-1].update(status="FINISHED", http=200, chars=len(text), complete=completion["complete"],
-                           reason=completion["reason"], seconds=elapsed_s)
-            if quality_feedback is not None:
-                quality_feedback.emit_text_event(
-                    headers=resp_headers, model=a.model, effort=a.effort, http_status=200,
-                    complete=bool(completion["complete"]), error_code=None if completion["complete"] else str(completion.get("reason") or "incomplete")[:48],
-                    latency_ms=round(elapsed_s * 1000), sent_chars=len(prompt), has_images=bool(a.images_json),
-                    usage=usage, attempt_index=attempt, stage=str((source.get("source") or {}).get("task") or "cpa_text"),
-                    work_ref=a.route_salt,
-                )
-            if isinstance(completion.get("error"), dict):
-                log[-1]["provider_error"] = {k: completion["error"].get(k) for k in ("code", "type")}
-            if completion["complete"]:
-                busy.answered()
-            if completion["complete"] or _fast_break_quota(log, ledger, journal_path, a.model):
-                break
-            if held_back_streak(log) >= FILTER_STREAK:
-                ledger["next_not_before"] = 0
-                break
-            wait = wait_seconds(attempt)
-        except urllib.error.HTTPError as exc:
-            log[-1].update(route_fields(a, exc.headers or {}))
-            body_text = exc.read().decode("utf-8", "replace")
-            msg = body_text[:300]
-            elapsed_s = round(time.time() - began, 1)
-            log[-1].update(status="FINISHED", http=exc.code, body=msg, seconds=elapsed_s)
-            if quality_feedback is not None:
-                quality_feedback.emit_text_event(
-                    headers=exc.headers or {}, model=a.model, effort=a.effort, http_status=exc.code,
-                    complete=False, error_code=f"http_{exc.code}", latency_ms=round(elapsed_s * 1000),
-                    sent_chars=len(prompt), has_images=bool(a.images_json), usage=None, attempt_index=attempt,
-                    stage=str((source.get("source") or {}).get("task") or "cpa_text"), work_ref=a.route_salt,
-                )
-            try:
-                error = json.loads(body_text)
-                error = error.get("error", error) if isinstance(error, dict) else None
-                if isinstance(error, dict):
-                    log[-1]["provider_error"] = {k: error.get(k) for k in ("code", "type")}
-            except ValueError:
-                pass
-            completion = {"complete": False, "reason": f"HTTP {exc.code}"}
-            kind = row_kind(log[-1])
-            retry = kind in (pfc.UPSTREAM_BUSY, pfc.STALL) or (kind == pfc.QUOTA and not definite_quota_failure(log[-1]))
-            if _fast_break_quota(log, ledger, journal_path, a.model) or not retry:
-                break
-            wait = wait_seconds(attempt, exc.code, exc.headers.get("Retry-After"))
-        except (OSError, http.client.HTTPException, ValueError) as exc:  # network, timeout, cut or garbled stream
-            log[-1].update(status="OUTCOME_UNKNOWN", error=repr(exc)[:200], seconds=round(time.time() - began, 1))
-            completion = {"complete": False, "reason": f"ERROR {type(exc).__name__}"}
-            wait = wait_seconds(attempt)
+        ep, body, fallback_chat, text, usage, completion, wait, break_outer = _run_dispatch_attempt(
+            ep, body, fallback_chat, a=a, prompt=prompt, request_key=request_key, source=source,
+            log=log, ledger=ledger, journal_path=journal_path, began=began, attempt=attempt,
+            record_route=record_route, busy=busy, secret=key,
+        )
+        if break_outer:
+            break
         log[-1]["quota_refusal"] = quota_refusal(log[-1])
         last_busy = busy_window.is_busy_result(log[-1], row_kind(log[-1]), pfc)
         if last_busy:        # CPA has retried it inside already: remembered for the model, not for this call alone
@@ -555,36 +728,8 @@ def dispatch(a, prompt, body, request_key, base, key):
         ledger["next_not_before"] = time.time() + (wait or 0) if run_attempt < a.tries else 0
         if journal_path:
             write_json(journal_path, ledger)
-    complete = bool(completion and completion["complete"])
-    for row in log:
-        row["quota_refusal"] = quota_refusal(row)
-    budget_attempts = sum(not quota_refusal(row) for row in log)
-    reason = (completion or {}).get("reason") or "CPA_TEXT_RETRY_EXHAUSTED"
-    if not complete and log and definite_quota_failure(log[-1]) and not reason.startswith("CPA_QUOTA_REFUSED"):
-        reason = "CPA_QUOTA_REFUSED: " + reason
-    out = {"model": a.model, "effort": a.effort, "max_output_tokens": a.max_tokens, "stream": a.stream,
-           "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(), "complete": complete,
-           "reason": None if complete else reason,
-           "completion": completion, "text": text if complete else "", "partial_chars": 0 if complete else len(text),
-           "usage": usage, "attempts": len(log), "budget_attempts": budget_attempts,
-           "elapsed_seconds": round(time.time() - t0, 1), "http_log": log, **source}
-    if not complete and (streak := held_back_streak(log)) >= FILTER_STREAK:
-        out["filtered_streak"] = streak
-    if record := busy.record():
-        out["busy_window"] = record
-    try:        # why Antigravity (tried first) gave nothing: agy_cli.py left it beside the answer
-        out["agy_failure"] = json.loads(Path(f"{a.out_json}.agy-failure.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        pass
-    if terminal_path and complete:
-        write_json(terminal_path, out)
-    archive_output(a.out_json, a.journal_dir)
-    write_json(a.out_json, out)
-    if journal_path:
-        write_json(journal_path, ledger)
-    print(f"{a.out_json}: {'OK' if complete else 'FAILED ' + str(out['reason'])} attempts={len(log)} "
-          f"{out['elapsed_seconds']}s")
-    return 0 if complete else 1
+    return _finalize_dispatch(a, prompt, t0, log, ledger, journal_path, terminal_path, source, text, usage, completion, busy,
+                              transport=_protocol_transport(ep.protocol))
 
 
 if __name__ == "__main__":

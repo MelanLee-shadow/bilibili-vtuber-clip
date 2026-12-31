@@ -45,11 +45,23 @@ class ArchiveChat:
         return proc.stdout
 
     def fetch(self, remote_path: str) -> bytes:
-        return self._read(["cat", self._here(remote_path)], "danmaku fetch")
+        here = self._here(remote_path)
+        if not self.reader:
+            try:
+                return Path(here).read_bytes()
+            except OSError as exc:
+                raise RuntimeError(f"danmaku fetch failed in the archive: {exc}") from exc
+        return self._read(["cat", here], "danmaku fetch")
 
     def names(self, remote_dir: str) -> list[str]:
         """The XML files of one recording date (one live session), by name."""
-        listing = self._read(["ls", "-1", self._here(remote_dir)], "danmaku listing")
+        here = self._here(remote_dir)
+        if not self.reader:
+            try:
+                return sorted(p.name for p in Path(here).iterdir() if p.name.endswith(".xml"))
+            except OSError as exc:
+                raise RuntimeError(f"danmaku listing failed in the archive: {exc}") from exc
+        listing = self._read(["ls", "-1", here], "danmaku listing")
         return [n for n in listing.decode("utf-8").splitlines() if n.endswith(".xml")]
 
 

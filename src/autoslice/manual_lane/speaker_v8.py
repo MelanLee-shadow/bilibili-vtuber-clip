@@ -77,6 +77,7 @@ class SpeakerDecision(MillisecondSpan, AcousticRow, total=False):
     speaker_cpa_refused: str
     split: list[SpeakerPart]
     split_refused: str
+    s3_wide_verdict: str         # S3-Wide audio review verdict (e.g. "ADOPT_SPEAKER"): protects from in-clip MOSS override
     inclip_previous: dict[str, str | None]      # what the in-clip layer replaced (speaker, label_from, speaker_confidence)
     presence_previous: dict[str, str | None]    # what presence.json's revert to the host replaced (speaker, label_from, speaker_confidence)
     screen_subtitles: list[str]

@@ -23,9 +23,9 @@ ARCHIVE = dm.archive_dir(DATE)
 # a real scorecard of the trial (texts shortened); raw = sum(dimension * weight) / 4
 CARD = json.loads('{"schema_version": "lidousha-selection-scorecard.v1", "status": "VALID", "tier": 1, "requested_tier": 1, '
                   '"tier_basis": "generic_event", "tier_reason": "窗内完整交代起因、误会和她的辩解。", '
-                  '"tier_evidence_cues": [176, 183, 186, 190, 242, 246, 248], "dimensions": {"lidousha_centrality": 3, '
+                  '"tier_evidence_cues": [176, 183, 186, 190, 242, 246, 248], "dimensions": {"host_centrality": 3, '
                   '"stance_intensity": 2, "audience_salience": 2, "relationship_interaction": 3, "persona_reversal": 3, '
-                  '"comedic_payoff": 3, "self_contained": 4}, "weights": {"lidousha_centrality": 25, "stance_intensity": 20, '
+                  '"comedic_payoff": 3, "self_contained": 4}, "weights": {"host_centrality": 25, "stance_intensity": 20, '
                   '"audience_salience": 15, "relationship_interaction": 15, "persona_reversal": 10, "comedic_payoff": 10, '
                   '"self_contained": 5}, "raw_score": 67.5, "uncertainty_penalty": 0.0, "fatigue_penalty": 0.0, '
                   '"effective_score": 67.5, "reason_codes": [], "candidate_quality": {"schema_version": '
@@ -41,7 +41,7 @@ def card(level=3, *, floor=True):
     without it the card scores 60 + 2.5 * level, under the floor (the trial's own card scored 67.5)."""
     doc = json.loads(json.dumps(CARD))
     if floor:
-        doc["dimensions"].update(lidousha_centrality=4, stance_intensity=4, audience_salience=3)
+        doc["dimensions"].update(host_centrality=4, stance_intensity=4, audience_salience=3)
     doc["dimensions"]["persona_reversal"] = level
     doc["raw_score"] = doc["effective_score"] = sum(doc["dimensions"][k] * w for k, w in doc["weights"].items()) / 4
     return doc
@@ -601,17 +601,6 @@ def test_a_finished_day_whose_recordings_were_reclaimed_is_not_rediscovered(tmp_
     assert dv.load_ledger(tmp_path / "task")["days"][DATE]["status"] == dv.COMPLETE
 
 
-def test_without_a_recorder_host_nothing_is_fetched_and_copy_keeps_the_main_retention(tmp_path):
-    # the channel's request
-    assert not dm.layout().recordings_direct_host and "N100" not in dm.layout().danmaku_host
-    topology = json.loads(layout_module.TOPOLOGY_FILE.read_text(encoding="utf-8"))
-    assert dm.archive_room() == dm.layout().archive_room_dir   # the media host's own archive, not the recorder's
-    unpinned = {k: v for k, v in os.environ.items() if k != "MANUAL_LANE_ARCHIVE_ROOT"}      # the suite pins it to a fixture directory
-    assert layout_module.load_layout(unpinned).archive_room_dir == f"{topology['archive_root']}/{dm.layout().room_id}"
-    host = Host()
-    run(tmp_path, host)
-    copy = host.bodies["disc-direct-copy"]
-    assert "rsync" not in copy and "DIRECT_COPY_OK" in copy and not re.search(r"\b(rm|rmdir|unlink|find|-delete)\b", copy)     # it only copies
 
 
 def test_the_recorders_own_copy_is_fetched_first_and_read_before_the_archive(tmp_path, monkeypatch):

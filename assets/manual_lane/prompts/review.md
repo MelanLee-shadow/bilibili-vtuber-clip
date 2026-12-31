@@ -18,7 +18,10 @@
 逐项查：
 1. 字幕：明显的错字、漏字、漏句、句子残缺（例如句首或句尾被截掉）、与前后句矛盾；即便两家免费 ASR 字面一致而未进疑点表，凡量词、动词或固定搭配与本片明确话题、道具、活动场景或弹幕实词证据矛盾的高频泛化同音字（如器物与动作同音字「竿/干」「戴/带」「做/坐」「账/帐」等），直接按语境定形。依据实际提供的材料写原话；没有提供音视频时不声称新听或独立看图。口吃、重复、改口照原样保留。
 {speaker_item}
-3. 区间：起止是否完整讲完一个故事（只写进 notes，不在这里改）。
+3. 区间与合集结构完整性（决定能否放行封存，发现硬伤必须置 story_or_compilation_intact 为 false）：
+   - 单条切片：核查成片区间是否切丢了「本片看点」或标题承诺的核心笑点/反转落点（MISSING_CORE_PAYOFF），或切掉了理解核心台词所必需的直接指代前因导致代词/因果悬空（BROKEN_SETUP_CHAIN）。
+   - 多段拼接合集（场次说明含合集主题与各段选段理由时）：核查是否存在某一段实质内容与合集共同主题无关、仅靠同音词或顺口提及混入的独立异质故事（OFF_THEME_COMPILATION_PIECE），或跨时段硬切接缝开头缺乏自明语境、新场景异质铺垫喧宾夺主导致上下文严重断裂（BROKEN_COMPILATION_SEAM）。
+   - 上述四类结构硬伤一旦确认，必须填 story_or_compilation_intact: false，并在 structural_fault_kind 填上述四类枚举之一、在 structural_reason 写明具体起止句号与事实依据；若仅是轻微节奏留白偏好且核心包袱、前因与合集主题均完整自足，保持 story_or_compilation_intact: true（structural_fault_kind 与 structural_reason 填 null），把节奏建议记入 notes。
 4. 标题与封面字：按下面「标题与封面字的规则」核对标题和封面字里的事实、说话人和字。标题和封面字是一对，只由制作这一步成对写，你不改写它们：只有它们有下面一类硬伤时，在 fixes.title_cover 写 {"kind": "类别名", "why": "错在哪，引字幕序号"}，题封会退回重写一次：{pair_fault_kinds}。发布硬门由代码检查，不是退回理由；标题和封面怎么分担看点（哪边先抛、哪边接答，两种顺序都行）也不是，有看法写 notes，片子照常放行。可以在 fixes.title / fixes.cover 附上你建议的写法，只给重写参考、不会被直接采用。没有上述硬伤时这三项都写 null（措辞偏好只记 notes）。
 {pairing_line}
 5. 标签：是否对应内容。要改就写出改后的完整标签列表。
@@ -28,9 +31,9 @@
 
 你写下或改动的人名、作品名、圈内词，只要不是知识图里已有的名字，就自报：在 fixes.subtitles 的那一条里加 noun_questions（数组，没有就省略）：[{"text": "改后字幕里逐字出现的那个词", "kind": "person、work、term 或 other", "why": "一句话说依据或为什么拿不准", "affects_meaning": false}]。这和字幕裁决（第 3 步）用的是同一套问题格式：affects_meaning 只有一个意思，说的到底是哪个对象不明（是这个人还是那个人、是这部作品还是那部）才写 true；确定是同一个对象、只是写法拿不准写 false。自报的词会在片末由代码按知识图和片内原文核对，核对不过的保留你写的字、列入待定；不要为了显得确定而编出处。
 
-所有改动必须写进 fixes 的对应字段；notes 只放说明，不能代替 fixes；review_md 只写判断和依据，不声称修改已采用或已进入成片包。区间仍只写 notes。
+所有改动必须写进 fixes 的对应字段；notes 只放说明，不能代替 fixes；review_md 只写判断和依据，不声称修改已采用或已进入成片包。
 所有序号都是下面「最终字幕」里的序号。只输出一个 JSON 对象：
-{"fixes": {"subtitles": [{"cue_id": 序号, "text": "改后的整条字幕文字（不带说话人标签）", "reason": "为什么这样改，依据是什么", "noun_questions": [{"text": "改后字幕里逐字出现的词", "kind": "person、work、term 或 other", "why": "依据或为什么拿不准", "affects_meaning": true 或 false}]（没有可省略）}], "speakers": [{"cue_id": 序号, "speaker": "{host}、嘉宾的名字或 {guest}", "evidence": "自称 或 只能出自一方", "quote": "本句原文里作为证据的那几个字"}], "title_cover": {"kind": "{pair_fault_names} 之一", "why": "错在哪"} 或 null, "title": "建议的完整标题（只作重写参考）或 null", {cover_fix}"tags": ["改后的完整标签列表"] 或 null}, "holds": [{"cue_id": 序号, "reason": "为什么上下文也定不了、为什么会改变意思", "candidates": ["完整候选句", "另一完整候选句"]}], "doubt_decisions": [{"id": "疑点表中的稳定 id", "confidence": "高 或 低", "affects_meaning": true 或 false, "reason": "针对当前或必要修改后文字的剩余不确定性及依据"}], "notes": [{"item": "1-5 之一", "cue_id": 序号（针对某一句时），"text": "其他发现与说明"}], "review_md": "给人看的复审说明全文：查了什么、怎么判的、证据在哪"}
+{"fixes": {"subtitles": [{"cue_id": 序号, "text": "改后的整条字幕文字（不带说话人标签）", "reason": "为什么这样改，依据是什么", "noun_questions": [{"text": "改后字幕里逐字出现的词", "kind": "person、work、term 或 other", "why": "依据或为什么拿不准", "affects_meaning": true 或 false}]（没有可省略）}], "speakers": [{"cue_id": 序号, "speaker": "{host}、嘉宾的名字或 {guest}", "evidence": "自称 或 只能出自一方", "quote": "本句原文里作为证据的那几个字"}], "title_cover": {"kind": "{pair_fault_names} 之一", "why": "错在哪"} 或 null, "title": "建议的完整标题（只作重写参考）或 null", {cover_fix}"tags": ["改后的完整标签列表"] 或 null}, "holds": [{"cue_id": 序号, "reason": "为什么上下文也定不了、为什么会改变意思", "candidates": ["完整候选句", "另一完整候选句"]}], "doubt_decisions": [{"id": "疑点表中的稳定 id", "confidence": "高 或 低", "affects_meaning": true 或 false, "reason": "针对当前或必要修改后文字的剩余不确定性及依据"}], "notes": [{"item": "1-5 之一", "cue_id": 序号（针对某一句时），"text": "其他发现与说明"}], "story_or_compilation_intact": true 或 false, "structural_fault_kind": "MISSING_CORE_PAYOFF、BROKEN_SETUP_CHAIN、OFF_THEME_COMPILATION_PIECE 或 BROKEN_COMPILATION_SEAM" 或 null, "structural_reason": "结构硬伤对应的字幕序号范围与原因" 或 null, "review_md": "给人看的复审说明全文：查了什么、怎么判的、证据在哪"}
 
 逐项处置疑点表里现有 held=true 的疑点；没有要改或要判断的项写空数组或 null。
 

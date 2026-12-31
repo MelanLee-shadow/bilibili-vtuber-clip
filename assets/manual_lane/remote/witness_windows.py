@@ -126,18 +126,48 @@ def _recogniser_health():
     return recogniser_health
 
 
+def _mai_gate():
+    _repo_on_path()
+    return importlib.import_module("src.autoslice.base.mai_gate")
+
+
+def _mai_gate_runtime():
+    _repo_on_path()
+    return importlib.import_module("src.autoslice.base.mai_gate_runtime")
+
+
 def call(name, mp3, duration_ms, hotwords):
     fn = _provider_fn(name)
     started = time.monotonic()
     try:
-        meta = fn(Path(mp3), duration_ms=duration_ms, **_mai_hotwords().hotword_kwargs(name, hotwords))
+        kwargs = _mai_hotwords().hotword_kwargs(name, hotwords)
+        if name == "mai" and getattr(fn, "__module__", "") == "src.autoslice.mai_transcription":
+            mai_mod = importlib.import_module("src.autoslice.mai_transcription")
+            if duration_ms is not None and (isinstance(duration_ms, bool) or not isinstance(duration_ms, int) or duration_ms < 0):
+                raise mai_mod._error("MAI_DURATION_INVALID", "duration_ms must be a non-negative integer")
+            mai_mod._read_audio(Path(mp3))
+            mgr = _mai_gate_runtime()
+            pfc_mod = _pfc()
+            host = mai_mod.resolve_endpoint_host()
+            meta = mgr.run_mai_gated(
+                lambda: fn(Path(mp3), duration_ms=duration_ms, **kwargs),
+                duration_s=duration_ms / 1000.0,
+                endpoint_host=host,
+                error_cls=mai_mod.MaiTranscriptionError,
+                audio_check=lambda raw, sec: pfc_mod.asr_audio_check("mai", raw, seconds=sec),
+                not_consumed_verdict=pfc_mod.NOT_CONSUMED,
+                local_handoff_reasons=pfc_mod.LOCAL_HANDOFF_REASONS,
+            )
+        else:
+            meta = fn(Path(mp3), duration_ms=duration_ms, **kwargs)
     except Exception as exc:  # noqa: BLE001 - the module's own error type carries reason_code
         meta = getattr(exc, "metadata", None) or {}
-        return {"status": "ERROR", "reason_code": getattr(exc, "reason_code", None) or type(exc).__name__,
-                "message": str(exc)[:200], "elapsed_s": round(time.monotonic() - started, 2),
-                "billed": billed(name, meta.get("raw_response")), "http_status": meta.get("http_status"),
-                **({"local_fault": True} if _recogniser_health().ours(exc) else {})}
-    check = _pfc().asr_audio_check(name, meta.get("raw_response"), seconds=duration_ms / 1000)
+        rec = {"status": "ERROR", "reason_code": getattr(exc, "reason_code", None) or type(exc).__name__,
+               "message": str(exc)[:200], "elapsed_s": round(time.monotonic() - started, 2),
+               "billed": billed(name, meta.get("raw_response")), "http_status": meta.get("http_status"),
+               **({"local_fault": True} if _recogniser_health().ours(exc) else {})}
+        return _mai_gate_runtime().attach_diagnostics(rec, meta)
+    check = meta.get("_mai_audio_check") or _pfc().asr_audio_check(name, meta.get("raw_response"), seconds=duration_ms / 1000)
     if check["verdict"] == _pfc().NOT_CONSUMED:
         return {"status": _pfc().AUDIO_NOT_CONSUMED, "reason_code": _pfc().AUDIO_NOT_CONSUMED, "audio_check": check,
                 "elapsed_s": round(time.monotonic() - started, 2), "billed": billed(name, meta.get("raw_response")),
@@ -167,9 +197,8 @@ def run_one(win, name, cut, out, reuse_only, hotwords):
     if reuse_only:
         return dict(base, status="MISSING", reused=False)
     rec = call(name, mp3, dur_ms, hotwords)
-    # a provider that answered (HTTP 200) with a response the evidence parser rejects (MOSS zero-length segment) would
-    # answer the same bytes the same way and bill again: that answer is kept too; transport failures are retried
-    if rec["status"] != "AUDIO_NOT_CONSUMED" and (rec["status"] in ("OK", "NO_SPEECH") or rec.get("http_status") == 200):
+    # a provider that answered (HTTP 2xx) with a terminal result is kept; transport/429/5xx failures are retried
+    if _mai_gate().is_terminal_window_asr_record(rec):
         cache.write_text(json.dumps({**rec, "hotwords_sha256": identity}, ensure_ascii=False), encoding="utf-8")
     return dict(base, **rec, reused=False)
 

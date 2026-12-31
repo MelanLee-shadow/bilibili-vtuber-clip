@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import tempfile
 import time
 from typing import Any, Callable, Mapping, Sequence, cast
 import urllib.error
@@ -25,7 +26,7 @@ import urllib.request
 import uuid
 
 from src.autoslice import provider_failure_class as pfc
-from src.autoslice.base_default import default_base
+from src.autoslice.base_default import DEFAULT_BASE_ENV, PRODUCTION_BASE, default_base
 
 from .base.cpa_gemini_client import JsonValue as JsonValue, JsonObject as JsonObject, JsonMap as JsonMap
 
@@ -123,6 +124,73 @@ def _said(raw: bytes, key: str) -> str:
         text = text.replace(key, "***")
     text = re.sub(r"[A-Za-z0-9_\-+/=]{24,}", "***", text)
     return re.sub(r"\s+", " ", text).strip()[:240]
+
+
+def _dir_writable_for_user(path: Path) -> bool:
+    """Return True when `path` (or its nearest existing ancestor) is a writable directory for the current user."""
+    cur = path
+    while True:
+        try:
+            st = os.stat(cur)
+        except OSError:
+            parent = cur.parent
+            if parent == cur:
+                return False
+            cur = parent
+            continue
+        return stat.S_ISDIR(st.st_mode) and os.access(cur, os.W_OK | os.X_OK)
+
+
+def _private_temp_state_root(env: Mapping[str, str]) -> Path:
+    base_tmp = Path(env.get("TMPDIR") or tempfile.gettempdir())
+    root = base_tmp / f"autoslice-state-{os.geteuid()}"
+    try:
+        st = os.lstat(root)
+    except FileNotFoundError:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(root, 0o700)
+        return root
+    if (
+        stat.S_ISLNK(st.st_mode)
+        or not stat.S_ISDIR(st.st_mode)
+        or st.st_uid != os.geteuid()
+        or (stat.S_IMODE(st.st_mode) & 0o077) != 0
+    ):
+        raise PermissionError(f"CPA_GEMINI_TEMP_STATE_UNSAFE: {root}")
+    return root
+
+
+def _resolve_ledger_path(env: Mapping[str, str]) -> Path:
+    """Resolve the Gemini ledger path.
+
+    Explicit `AUTOSLICE_CPA_GEMINI_LEDGER`, `AUTOSLICE_BASE`, and `AUTOSLICE_DEFAULT_BASE` are always honored
+    strictly (fail-closed if unwritable). Only when none of those are configured and the implicit `/opt/bilive`
+    production base is unwritable for a non-root user does the ledger fall back to a writable user state directory.
+    """
+    explicit_ledger = env.get("AUTOSLICE_CPA_GEMINI_LEDGER", "").strip()
+    if explicit_ledger:
+        return Path(explicit_ledger)
+    explicit_base = env.get("AUTOSLICE_BASE", "").strip()
+    if explicit_base:
+        return Path(explicit_base) / "state/cpa-gemini/requests.jsonl"
+    explicit_default = env.get(DEFAULT_BASE_ENV, "").strip()
+    if explicit_default:
+        return Path(explicit_default) / "state/cpa-gemini/requests.jsonl"
+    base_dir = default_base()
+    candidate = Path(base_dir) / "state/cpa-gemini/requests.jsonl"
+    if base_dir != PRODUCTION_BASE or os.geteuid() == 0 or _dir_writable_for_user(candidate.parent):
+        return candidate
+    xdg_state = env.get("XDG_STATE_HOME", "").strip()
+    if xdg_state and Path(xdg_state).is_absolute():
+        xdg_ledger = Path(xdg_state) / "autoslice/state/cpa-gemini/requests.jsonl"
+        if _dir_writable_for_user(xdg_ledger.parent):
+            return xdg_ledger
+    home_raw = env.get("HOME", "").strip() or os.environ.get("HOME", "").strip()
+    if home_raw and Path(home_raw).is_absolute():
+        home_ledger = Path(home_raw) / ".local/state/autoslice/state/cpa-gemini/requests.jsonl"
+        if _dir_writable_for_user(home_ledger.parent):
+            return home_ledger
+    return _private_temp_state_root(env) / "state/cpa-gemini/requests.jsonl"
 
 
 def _append(path: Path, row: JsonMap) -> None:
@@ -227,14 +295,21 @@ def generate_native(*, model: str, body: JsonMap, purpose: str,
     env = os.environ if environment is None else environment
     if not enabled(env):
         raise ValueError("CPA_GEMINI_SWITCH_DISABLED")
-    base = env.get("CPA_BASE_URL", "").rstrip("/")
+    if pfc.is_cpa_key_missing(env):
+        raise ValueError("CPA_GEMINI_KEY_MISSING")
+    gem_base = env.get("GEMINI_BASE_URL", "").strip().rstrip("/")
+    gem_key = env.get("GEMINI_API_KEY", "").strip()
+    if gem_base or gem_key:
+        base = gem_base or pfc.OFFICIAL_GOOGLE_GEMINI_BASE
+        key = gem_key or env.get("CPA_API_KEY", "").strip()
+    else:
+        base, key, _cred_src = pfc.resolve_api_credentials(env)
     parsed = urllib.parse.urlsplit(base)
     if (parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username
             or parsed.password or parsed.query or parsed.fragment):
         raise ValueError("CPA_GEMINI_BASE_URL_INVALID")
     if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
         raise ValueError("CPA_GEMINI_TIMEOUT_INVALID")
-    key = env.get("CPA_API_KEY", "")
     if not key:
         raise ValueError("CPA_GEMINI_KEY_MISSING")
     actual_model = wire_model(model)
@@ -245,16 +320,16 @@ def generate_native(*, model: str, body: JsonMap, purpose: str,
     request_bytes = json.dumps(body, ensure_ascii=False).encode("utf-8")
     if len(request_bytes) > MAX_REQUEST_BYTES:
         raise ValueError("CPA_GEMINI_REQUEST_TOO_LARGE")
-    # Accept the root or an explicitly bound /v1beta native API base.
-    if parsed.path.rstrip('/').endswith('/v1'):
-        base = base[:-3]
-    native_base = base if base.endswith("/v1beta") else base + "/v1beta"
-    request = urllib.request.Request(
-        native_base + "/models/" + urllib.parse.quote(actual_model, safe="") + ":generateContent",
-        data=request_bytes, headers={"Content-Type": "application/json",
-            "Authorization": "Bearer " + key, "User-Agent": "Mozilla/5.0 autoslice-cpa-gemini"})
-    ledger = Path(env.get("AUTOSLICE_CPA_GEMINI_LEDGER") or
-                  str(Path(env.get("AUTOSLICE_BASE", default_base())) / "state/cpa-gemini/requests.jsonl"))
+    resolved = pfc.resolve_slot_endpoint(
+        actual_model,
+        "listening",
+        base_url=base,
+        api_key=key,
+        environ={**env, "CPA_PROTOCOL": "gemini_native"},
+        user_agent="Mozilla/5.0 autoslice-cpa-gemini",
+    )
+    request = urllib.request.Request(resolved.url, data=request_bytes, headers=resolved.headers)
+    ledger = _resolve_ledger_path(env)
     row: JsonObject = {"schema_version": "cpa-gemini-attempt.v1", "request_id": uuid.uuid4().hex,
         "recorded_at": datetime.now(timezone.utc).isoformat(), "purpose": purpose,
         "identity_model": model, "wire_model": actual_model, "transport": "cpa_gemini_native",

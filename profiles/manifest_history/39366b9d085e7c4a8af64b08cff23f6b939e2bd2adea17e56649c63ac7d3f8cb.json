@@ -1,36 +1,37 @@
 {
   "schema_version": "vtuber-slice.channel-profile.v1",
-  "profile_id": "replace_me",
+  "profile_id": "sumire",
   "identity": {
-    "display_name": "替换为主播名",
-    "prompt_name": "Replace With Host Name",
-    "short_name": "主播",
+    "display_name": "枝堇Sumire",
+    "prompt_name": "枝堇Sumire",
+    "short_name": "枝堇",
     "self_reference_aliases": [
-      "替换为主播名",
-      "主播"
+      "枝堇Sumire",
+      "枝堇"
     ],
     "speaker_identity_aliases": [
-      "替换为主播名",
-      "replace_me"
+      "枝堇Sumire",
+      "枝堇",
+      "sumire"
     ],
-    "room_id": "000000",
-    "output_directory": "replace_me",
-    "host_speaker_label": "主播",
+    "room_id": "1727076670",
+    "output_directory": "sumire",
+    "host_speaker_label": "枝堇Sumire",
     "guest_speaker_label": "嘉宾",
     "cover_identity": {
-      "gate_appearance_zh": "描述主播外貌供封面终检定位（示例频道：白发、蓝白熊猫帽/熊猫耳）",
-      "gate_rival_note_zh": "（列出容易和主播混淆的相似角色及其可区分特征，供终检排除误认；无则填“（暂无需排除的相似角色）”）",
-      "gate_imitation_zh": "给别的角色加上主播标志特征的做法（如“加XX耳”）",
-      "locator_zh": "描述终检/构图判断用来先定位主播的可见特征（如标志装饰、发色、可见名牌）",
-      "composition_decoys_zh": "容易被误认成主播的相似角色或画面元素（如同发色角色、游戏 UI）",
-      "prompt_tag_en": "replace-with-identity-tag",
-      "feature_en": "replace-with-signature-feature",
-      "scene_prop_meme_note_zh": "描述本频道容易被误画成实物道具的自身形象梗（如虚拟形象故障/外号），说明它应保持人物参考表达而非另画实物",
-      "emote_companion_lore_zh": "描述表情包与人物同框（companion 模式）允许的强理由梗（如分身梗、代画粉丝昵称等）"
+      "gate_appearance_zh": "灰紫色（偏灰褐）长发，侧边盘发髻，蓝瞳，发间紫色花饰与银色叶片珠串，紫色丝带，白衬衫黑领（依据 2026-11-15 直播画面）",
+      "gate_rival_note_zh": "（暂无需排除的相似角色；同期 VR28 的小松绿、四时小路、灯羽啾可能同框，形象各不相同）",
+      "gate_imitation_zh": "给别的角色加上紫色藤蔓尾巴或浅紫发（暂无）",
+      "locator_zh": "画面右下角的小窗/立绘：灰紫发、侧发髻、蓝瞳、紫色花饰发饰",
+      "composition_decoys_zh": "同场联动的其他 VR 成员、游戏画面 UI",
+      "prompt_tag_en": "sumire-greylilac-bun-flower",
+      "feature_en": "grey-lilac hair in a side bun, blue eyes, purple flower hair ornament with silver leaf beads, purple ribbon",
+      "scene_prop_meme_note_zh": "“妈妈”“小姨”是弹幕称呼梗，应保持人物参考表达，不另画成实物道具",
+      "emote_companion_lore_zh": "（暂无）"
     }
   },
   "assets": {
-    "root": "assets/replace_me",
+    "root": "assets/sumire",
     "files": {
       "channel_census_config": "channel_census_config.v1.json",
       "selection_census_clues": "selection_census_clues.v1.json",
@@ -72,7 +73,9 @@
       "title_style": "title_style.md",
       "topic_entity_graph": "topic_entity_graph.json",
       "upload_tag_policy": "upload_tag_policy.json",
-      "voiceprint_profile": "voiceprint_profile.v1.json"
+      "voiceprint_profile": "voiceprint_profile.v1.json",
+      "season_routes": "season_routes.json",
+      "upload_description": "upload_description.json"
     },
     "directories": {
       "fonts": "fonts",
@@ -114,12 +117,12 @@
     ]
   },
   "runtime": {
-    "voiceprint_reference_subdirectory": "replace_me"
+    "voiceprint_reference_subdirectory": "sumire"
   },
   "titles": {
-    "talk_prefix": "【替换为主播名】",
-    "song_prefix": "【替换为主播名】歌切，",
-    "song_plain_template": "【替换为主播名】歌切，《{song_title}》"
+    "talk_prefix": "【枝堇Sumire】",
+    "song_prefix": "【枝堇Sumire】歌切，",
+    "song_plain_template": "【枝堇Sumire】歌切，《{song_title}》"
   },
   "text_normalization": {
     "canonical_surfaces": []
@@ -132,6 +135,6 @@
     "lyric_vocal_subject": "HOST"
   },
   "tools": {
-    "cover_regenerator": "scripts/regenerate_channel_cover.py"
+    "cover_regenerator": "skills/title-cover/scripts/render_cover.py"
   }
 }

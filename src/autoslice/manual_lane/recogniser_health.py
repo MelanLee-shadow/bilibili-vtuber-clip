@@ -10,10 +10,12 @@ monitor (`monitor_problems`), which reads the production task directory's record
 This module imports only the standard library and provider_failure_class: the media-host tools import it from the deployed repo."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import http.client
 import json
+import math
 from collections.abc import Iterable, Mapping
-from typing import NotRequired, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from .. import provider_failure_class as pfc
 
@@ -44,6 +46,10 @@ class Health(TypedDict):
     requested: int
     ok: int
     reasons: dict[str, int]
+    last_error_code: NotRequired[str]
+    last_error_message: NotRequired[str]
+    cooldown_until_utc: NotRequired[float]
+    last_http_status: NotRequired[int]
 
 
 class Entry(Health):
@@ -84,7 +90,14 @@ def find_handoff(stdout: str) -> Handoff | None:
     return Handoff(reason_code=found["reason_code"], message=found["message"], records=found["records"], wins=found["wins"])
 
 
-def tally(health: dict[str, Health], provider: str, status: str, reason: str | None) -> None:
+def tally(
+    health: dict[str, Health],
+    provider: str,
+    status: str,
+    reason: str | None,
+    *,
+    detail: Mapping[str, Any] | None = None,
+) -> None:
     """Count one call into `health`: asked unless it never left (no key, empty cut), heard if OK or NO_SPEECH."""
     if status in NOT_ASKED or reason in NOT_ASKED:
         return
@@ -95,6 +108,34 @@ def tally(health: dict[str, Health], provider: str, status: str, reason: str | N
     else:
         key = str(reason or status)
         row["reasons"][key] = row["reasons"].get(key, 0) + 1
+        if isinstance(detail, Mapping):
+            code = detail.get("provider_error_code")
+            if isinstance(code, str) and code.strip():
+                row["last_error_code"] = code.strip()[:128]
+            msg = detail.get("provider_error_message")
+            if isinstance(msg, str) and msg.strip():
+                row["last_error_message"] = msg.strip()[:512]
+            until = detail.get("cooldown_until_utc")
+            if isinstance(until, (int, float)) and not isinstance(until, bool) and math.isfinite(until) and float(until) > 0.0:
+                row["cooldown_until_utc"] = float(until)
+            http_st = detail.get("http_status")
+            if isinstance(http_st, int) and not isinstance(http_st, bool):
+                row["last_http_status"] = http_st
+
+
+def _format_detail_suffix(row: Mapping[str, Any]) -> str:
+    parts: list[str] = []
+    code = row.get("last_error_code")
+    msg = row.get("last_error_message")
+    if isinstance(code, str) and code:
+        parts.append(f"错误码 {code}")
+    if isinstance(msg, str) and msg:
+        parts.append(f"详情「{msg[:180]}」")
+    until = row.get("cooldown_until_utc")
+    if isinstance(until, (int, float)) and not isinstance(until, bool) and math.isfinite(until) and float(until) > 0.0:
+        iso = datetime.fromtimestamp(float(until), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        parts.append(f"冷却至 {iso}")
+    return ("（" + "；".join(parts) + "）") if parts else ""
 
 
 def silent(health: Mapping[str, Health]) -> dict[str, Health]:
@@ -107,13 +148,14 @@ def process_line(health: Mapping[str, Health]) -> str | None:
     if not quiet:
         return None
     return "识别来源整片没有一次成功（配置了 key、请求过、没有一次 OK 或 NO_SPEECH；这条片少了这一路证据）：" + "；".join(
-        f"{name.upper()} 请求 {row['requested']} 次，原因码 {row['reasons']}" for name, row in sorted(quiet.items()))
+        f"{name.upper()} 请求 {row['requested']} 次，原因码 {row['reasons']}{_format_detail_suffix(row)}"
+        for name, row in sorted(quiet.items()))
 
 
 def monitor_problems(reports: Mapping[str, Entry]) -> list[dict[str, str]]:
     """One DEGRADED problem for each source whose latest clip asked it and never heard it: which source, which clip, which codes."""
     return [{"id": f"recogniser_{name}_silent", "sev": "DEGRADED",
-             "msg": f"识别来源 {name.upper()} 在最近一条请求过它的片 {row['cid']} 里请求 {row['requested']} 次、一次 OK 或 NO_SPEECH 都没有，原因码 {row['reasons']}。",
+             "msg": f"识别来源 {name.upper()} 在最近一条请求过它的片 {row['cid']} 里请求 {row['requested']} 次、一次 OK 或 NO_SPEECH 都没有，原因码 {row['reasons']}{_format_detail_suffix(row)}。",
              "fix": f"看该片 clips/{row['cid']}/PROCESS.md 第 3 步与 subs/recogniser-health.json；原因码是服务端报错/超时/401/额度就查提供方与 key，"
                     "不是配置问题的话下一条片出现一次 OK 即自动转绿。"}
             for name, row in sorted(reports.items()) if row["requested"] and not row["ok"]]

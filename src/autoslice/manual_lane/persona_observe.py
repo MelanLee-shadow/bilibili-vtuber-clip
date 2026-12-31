@@ -153,8 +153,18 @@ def _kept(answer: object, own: str, known: str) -> list[dict[str, Any]]:
 
 def after_run(ctx: Ctx) -> str:
     """Read the sealed clip once.  Returns a line for the run's output ("" when there was nothing to do)."""
+    from collections.abc import Mapping
+
+    from . import compilation_coherence_gate as ccg
+    from . import wide_held
+
     mark = ctx.clip_dir / MARK
     if ctx.state.step("review").get("status") != "DONE" or mark.is_file():
+        return ""
+    if not wide_held._is_clip_sealed(ctx.clip_dir, ctx.state):
+        return ""
+    rev = ctx.state.data.get("review")
+    if isinstance(rev, Mapping) and not ccg.structural_seal_gate(rev).ok:
         return ""
     try:
         text, own = host_text(ctx)

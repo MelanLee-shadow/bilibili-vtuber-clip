@@ -183,3 +183,13 @@ def test_involved_accepts_a_registered_nickname_but_the_prefix_still_needs_a_ful
     names = ["李豆沙", "礼墨Sumi"]
     assert "involved_named" not in si.title_checks(cand, names, srt(3))["failed"]
     assert "prefix_names" in si.title_checks(dict(cand, on_stage=names), names, srt(3))["failed"]
+
+
+def test_title_names_graph_cache_does_not_leak_across_channel_profile_changes(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from src.autoslice.manual_lane import graph_context, title_names
+
+    monkeypatch.setattr(graph_context, "load_channel_profile", lambda _root: SimpleNamespace(asset_root=tmp_path / "empty"))
+    assert title_names.spellings("礼墨Sumi") == ("礼墨Sumi",)
+    monkeypatch.undo()
+    assert "瓜咪" in title_names.spellings("礼墨Sumi")

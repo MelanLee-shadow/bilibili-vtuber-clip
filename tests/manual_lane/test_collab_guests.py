@@ -276,9 +276,11 @@ def test_a_watched_videos_voices_and_lines_are_nobody_in_the_call(tmp_path):
     known = {"礼墨Sumi": ["礼墨"], "安晚awa": ["安晚"]}
     assert collab_guests.clip_evidence(ctx, known)["voice"]["礼墨Sumi"] == 9
     (ctx.clip_dir / "speaker/decision.json").write_text(json.dumps({"mode": "other_voices_video"}), encoding="utf-8")
-    assert collab_guests.clip_evidence(ctx, known) == {
+    ev_watched = collab_guests.clip_evidence(ctx, known)
+    assert {k: ev_watched[k] for k in ("voice", "subtitles", "paths", "peers")} == {
         "voice": {"礼墨Sumi": 0, "安晚awa": 0}, "subtitles": {}, "paths": [],
         "peers": {"BV0": {"title": PEER_TITLE, "names": ["安晚awa", "礼墨Sumi"]}}}
+    assert ev_watched["is_played_media"] is True
 
 
 def _ev(voice=None, answered=None, peers=None, paths=()):
@@ -310,10 +312,14 @@ def test_a_person_two_routes_name_joins_the_days_guests_and_one_route_names_nobo
 
 
 def test_the_classifiers_classes_do_not_count_on_a_day_with_a_guest_it_does_not_know():
-    # its classes are a closed set: with 雾深Girimi confirmed in the call (dynamics tie) her voice is counted as one of them
+    # Per-candidate local independence (P3/P4): an un-enrolled guest (雾深Girimi) does not veto a co-present
+    # enrolled guest who has independent non-voice evidence (answered subtitles), while voice-only without
+    # non-voice evidence is still strictly vetoed.
     clips = {c: _ev(voice={"安晚awa": 9}, answered={"安晚awa": 2}) for c in "ab"}
     assert collab_guests.decide(clips, [], [])[1] == ["安晚awa"]
-    assert collab_guests.decide(clips, ["雾深Girimi"], [], links={"雾深Girimi": ["联动"]})[1] == ["雾深Girimi"]
+    assert set(collab_guests.decide(clips, ["雾深Girimi"], [], links={"雾深Girimi": ["联动"]})[1]) == {"雾深Girimi", "安晚awa"}
+    voice_only = {c: _ev(voice={"安晚awa": 9}) for c in "ab"}
+    assert collab_guests.decide(voice_only, ["雾深Girimi"], [], links={"雾深Girimi": ["联动"]})[1] == ["雾深Girimi"]
 
 
 def test_two_guests_on_one_sound_path_in_two_clips_share_it():
@@ -537,9 +543,9 @@ def test_first_clip_of_real_collab_day_with_strong_voice_confirms_judge_guest(tm
     assert collab_guests.name_guests(c1, lambda *a: {"in_call": [{"name": "安晚awa", "quotes": ["假面安晚睡的香"]}]}, heard=True) == ["安晚awa"]
     assert [g[0] for g in c1.session["participants"]] == ["李豆沙", "安晚awa"]
     assert c1.session["guest_evidence"]["by"] == {"安晚awa": ["chat", "voice"]}
-    # Contrast: 3 chunks (< voice_min_chunks = 4) is NOT confirmed on Clip #1
+    # Contrast: 2 chunks (< scale-homogeneous short-clip floor 3) is NOT confirmed on Clip #1
     c_weak, _ = _collab(tmp_path / "weak", "first_weak")
-    _voice(c_weak, 安晚awa=3)
+    _voice(c_weak, 安晚awa=2)
     assert collab_guests.name_guests(c_weak, lambda *a: {"in_call": [{"name": "安晚awa", "quotes": ["假面安晚睡的香"]}]}, heard=True) == []
     assert [g[0] for g in c_weak.session["participants"]] == ["李豆沙"]
 

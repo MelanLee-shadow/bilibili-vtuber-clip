@@ -11,20 +11,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, cast
 
-from . import channel
+from .. import provider_failure_class as pfc
 from . import (
-    arrival,
-    channel_facts,
-    collab_guests, curse_rule,
-    gates,
-    lane_rules,
-    normalize,
-    presence,
-    session_voices,
-    speaker_inclip,
-    speaker_v8,
-    step4_other_voices as ov,
-    step4_presence, voice_kind, writing_canon,
+    adapters, arrival, channel, channel_facts, collab_guests, curse_rule, gates, lane_rules, normalize, presence,
+    session_voices, speaker_inclip, speaker_v8, step4_other_voices as ov, step4_presence,
+    step4_single_vod_wiring as sv_wiring, step_io, voice_kind, writing_canon,
 )
 from .input_guard import optional_json
 from .lane_rules import rules
@@ -42,7 +33,6 @@ from .srt_text import SrtCue, _as_int, _json_from_text, parse_srt
 from .step3_adjudicate import PROPER_NOUNS, lone_char_line, record_lone
 from .step_import import ImportRecord, imported
 from .step_io import (
-    HOST_LABEL,
     REMOTE_TOOLS,
     _ask_cpa,
     _cpa_ok,
@@ -59,12 +49,22 @@ if TYPE_CHECKING:
     from .state import CpaEvent
     from .subtitle_track import TrackCue
 
+from .step4_single_vod_wiring import _chunks_feat_stale, _classifier_sha256 as _classifier_sha256, _sv_feature_paths as _sv_feature_paths, _sv_process_lines
+
+
+def _chunks_env_key(ctx: Ctx, env: str) -> str:
+    return sv_wiring._chunks_env_key(ctx, env, sha_fn=_classifier_sha256)
+
+
+def _try_single_vod_infer(ctx: Ctx, decided: Sequence[speaker_v8.SpeakerDecision], final_cues: Sequence[SrtCue], cl: object) -> tuple[list[speaker_v8.SpeakerDecision] | None, list[CpaEvent]]:
+    return sv_wiring._try_single_vod_infer(ctx, decided, final_cues, cl, run_remote=_run_remote, feat_paths_fn=_sv_feature_paths)
+
 # ----- step 4: speaker (uniform host; colour only with a recorded enablement) --------------------
 
 
 def _label_host_lines(final_srt: Path) -> str:
     """Apply the canonical host label to every cue in uniform-host mode."""
-    return _label_speakers(final_srt, [HOST_LABEL] * len(re.split(r"\n[ \t]*\n", final_srt.read_text(encoding="utf-8").strip())))
+    return _label_speakers(final_srt, [step_io.HOST_LABEL] * len(re.split(r"\n[ \t]*\n", final_srt.read_text(encoding="utf-8").strip())))
 
 
 def _reviewer_speaker_rows(ctx: Ctx) -> list[speaker_v8.MaintainerSpeakerLabel]:
@@ -81,9 +81,45 @@ def _reviewer_speaker_rows(ctx: Ctx) -> list[speaker_v8.MaintainerSpeakerLabel]:
 
 # the frozen v8 workspace (code, classifier, CAM++ venv and model, scorer), handed to the shell tools by name; a linked
 # clip's voiceprint runs take session_voices.v8_env instead (the frozen v8, or its session's classifier)
-SPEAKER_V8_ENV = session_voices.env_line(layout().speaker_v8)
 CHUNKS_ENV = "speaker/chunks-env.txt"        # the SPEAKER_V8_* settings the chunk run was made with
 SPEAKER_V8_SCRIPT = REMOTE_TOOLS / "speaker_v8_run.sh"
+
+
+if TYPE_CHECKING:
+    SPEAKER_V8_ENV: str
+    OTHER_VOICES_RULE: str
+
+
+def _other_voices_rule() -> str:
+    return (
+        f"v8: host iff top={channel.HOST} and p>=two_person_host_min (host and everyone else = two people, lane_rules speaker); "
+        "picture: frames inside each cue are read by CPA vision for the watched video's own subtitle, the system only "
+        "computes how much of the cue's text it contains; one CPA review (effort.purposes.speaker-video) decides every "
+        "cue from the voiceprint and the picture; it may overturn v8 only on a voiceprint tie, with a screen subtitle "
+        "it quotes from this cue's frames (guest only), or with explicit content evidence (speaker_v8.content_evidence); "
+        "there is no within-cue switch; the solo-watch burn uses guest colour only for attributed video speech "
+        "with verified absent captions, host colour for verified speech or excerpts, and default for retained "
+        "uncertainty. Already displayed dialogue is left out of the burn."
+    )
+
+
+_DYN_SLOTS: dict[str, pfc.DynamicAttrSlot] = {}
+_DYN_SLOTS.update(
+    pfc.install_dynamic_attrs(
+        {
+            "SPEAKER_V8_ENV": lambda: session_voices.env_line(layout().speaker_v8),
+            "OTHER_VOICES_RULE": _other_voices_rule,
+        }
+    )
+)
+
+
+def current_speaker_v8_env() -> str:
+    return str(_DYN_SLOTS["SPEAKER_V8_ENV"].get())
+
+
+def current_other_voices_rule() -> str:
+    return str(_DYN_SLOTS["OTHER_VOICES_RULE"].get())
 
 
 def _label_speakers(final_srt: Path, labels: Sequence[str]) -> str:
@@ -108,7 +144,8 @@ def _speaker_chunks(ctx: Ctx, bcut: Sequence[SrtCue]) -> tuple[dict[int, list[sp
     return voice_chunks(ctx, bcut)
 
 
-def voice_chunks(ctx: Ctx, bcut: Sequence[SrtCue]) -> tuple[dict[int, list[speaker_v8.ChunkPrediction]], str]:
+def voice_chunks(ctx: Ctx, bcut: Sequence[SrtCue], *, _env: str | None = None, _env_key: str | None = None,
+                 ) -> tuple[dict[int, list[speaker_v8.ChunkPrediction]], str]:
     """The voiceprint's reading of ~1.2 s chunks of the given cues, whoever the clip belongs to: ({cue id: [{s, e,"""
     if not _v8_configured():
         return {}, speaker_v8.NO_WORKSPACE
@@ -117,31 +154,22 @@ def voice_chunks(ctx: Ctx, bcut: Sequence[SrtCue]) -> tuple[dict[int, list[speak
                                                              round(c["end_s"] * 1000), cid)]
     units_doc = {"units": [dict(u, seg=cid) for u in units]}
     try:
-        env = session_voices.v8_env(ctx)
+        env = session_voices.v8_env(ctx) if _env is None else _env
     except session_voices.SessionVoicesError as exc:
         return {}, f"本场分类器训练失败（不影响本步）：{exc}"
+    env_key = _chunks_env_key(ctx, env) if _env_key is None else _env_key
     units_local, pred_local = _local(ctx, "speaker/chunks-units.json"), _local(ctx, "speaker/chunks-pred.json")
+    feat_local = _local(ctx, "speaker/chunks-raw_features.npz")
     same = units_local.exists() and json.loads(units_local.read_text(encoding="utf-8")) == units_doc
-    if not (same and pred_local.exists() and chunks_env(ctx) == env):
-        rd = ctx.remote_dir
+    if not (same and pred_local.exists() and chunks_env(ctx) == env_key and not _chunks_feat_stale(feat_local, env_key)):
         pred_local.unlink(missing_ok=True)      # never paired with other chunks: a failed run below leaves no reading
-        units_local.write_text(json.dumps(units_doc, ensure_ascii=False), encoding="utf-8")
-        ctx.adapters.remote.put(units_local, f"{rd}/speaker/chunks-units.json")
-        ctx.adapters.remote.put(SPEAKER_V8_SCRIPT, f"{rd}/speaker/speaker_v8_run.sh")
-        workdir = f"{layout().speaker_v8_root}/{cid}-chunks"
-        res = _run_remote(ctx, "s3-speaker-chunks",
-                          f"{env}bash {rd}/speaker/speaker_v8_run.sh {cid} {rd}/cut/cut.mp4 "
-                          f"{workdir} {rd}/speaker/chunks-units.json\n", timeout=3600)
-        if "SPEAKER_V8_DONE" not in res.stdout:
-            return {}, f"声纹分段失败（不影响本步）：rc={res.rc} {res.stdout[-120:]} {res.stderr[-120:]}"
-        try:
-            ctx.adapters.remote.get(f"{workdir}/out/pred.json", pred_local)
-        except RuntimeError as exc:
-            return {}, f"声纹分段结果取回失败（不影响本步）：{exc}"
-        _local(ctx, CHUNKS_ENV).write_text(env, encoding="utf-8")
-    pred_rows = cast("list[speaker_v8.PredictionWithId]",
-                     json.loads(pred_local.read_text(encoding="utf-8")).get("predictions", []))
-    preds = {str(r["id"]): r for r in pred_rows}
+        feat_local.unlink(missing_ok=True)
+        err = sv_wiring.run_v8_chunks(ctx, cid, env, SPEAKER_V8_SCRIPT, json.dumps(units_doc, ensure_ascii=False),
+                                      units_local, pred_local, feat_local, run_remote=_run_remote)
+        if err:
+            return {}, err
+        _local(ctx, CHUNKS_ENV).write_text(env_key, encoding="utf-8")
+    preds = sv_wiring.read_preds(pred_local, required=False)
     out: dict[int, list[speaker_v8.ChunkPrediction]] = {}
     for u in units:
         p = preds.get(u["id"])
@@ -154,7 +182,7 @@ def voice_chunks(ctx: Ctx, bcut: Sequence[SrtCue]) -> tuple[dict[int, list[speak
 def chunks_env(ctx: Ctx) -> str:
     """The SPEAKER_V8_* settings the clip's chunk run was made with; a run from before they were recorded was the"""
     path = _local(ctx, CHUNKS_ENV)
-    return path.read_text(encoding="utf-8") if path.is_file() else SPEAKER_V8_ENV
+    return path.read_text(encoding="utf-8") if path.is_file() else current_speaker_v8_env()
 
 
 def _mixed_by_cue(chunks: Mapping[int, Sequence[speaker_v8.ChunkPrediction]]) -> dict[int, speaker_v8.MixedSpeakers]:
@@ -179,41 +207,33 @@ def _v8_predictions(ctx: Ctx) -> tuple[Sequence[speaker_v8.SpeakerChunk], Mappin
     """Read v8 predictions, reusing step 3's chunk run when available."""
     if not _v8_configured():
         return [], {}, speaker_v8.NO_WORKSPACE
-    rd = ctx.remote_dir
     cid = ctx.state.data["clip"]["cid"]
     bcut = parse_srt(lane_rules.primary_asr_srt_path(ctx.clip_dir).read_text(encoding="utf-8"))
     try:
         env = session_voices.v8_env(ctx)     # the frozen v8, or the session's classifier (switch rule)
     except session_voices.SessionVoicesError as exc:
         return _fail("SESSION_VOICES_FAILED", str(exc))
+    env_key = _chunks_env_key(ctx, env)
     chunk_units, chunk_preds = _local(ctx, "speaker/chunks-units.json"), _local(ctx, "speaker/chunks-pred.json")
-    if chunk_units.exists() and chunk_preds.exists() and chunks_env(ctx) != env:
-        _chunks, err = voice_chunks(ctx, bcut)    # made with another classifier: again with this one
+    chunks_feat = _local(ctx, "speaker/chunks-raw_features.npz")
+    if chunk_units.exists() and chunk_preds.exists() and (chunks_env(ctx) != env_key or _chunks_feat_stale(chunks_feat, env_key)):
+        _chunks, err = voice_chunks(ctx, bcut, _env=env, _env_key=env_key)    # made with another classifier: again with this one
         if err:
             return _fail("SPEAKER_V8_FAILED", err)
     if chunk_units.exists() and chunk_preds.exists():
         # Reuse the overlapping ~1.2 s chunks so a separated interjection gets its own speaker (U129).
+        if not chunks_feat.is_file():
+            sv_wiring.fetch_raw_features(ctx, f"{layout().speaker_v8_root}/{cid}-chunks/out/raw_features.npz", chunks_feat)
         units = cast("list[speaker_v8.SpeakerChunk]", json.loads(chunk_units.read_text(encoding="utf-8"))["units"])
-        pred_rows = cast("list[speaker_v8.PredictionWithId]", json.loads(chunk_preds.read_text(encoding="utf-8"))["predictions"])
-        return units, {str(r["id"]): r for r in pred_rows}, "约 1.2 秒分段（第 3 步已算）"
+        return units, sv_wiring.read_preds(chunk_preds), "约 1.2 秒分段（第 3 步已算）"
     units = [
         {"id": f"{cid}-{round(c['start_s'] * 1000)}", "seg": cid, "s": round(c["start_s"] * 1000),
          "e": round(c["end_s"] * 1000), "lw": round(c["end_s"] * 1000)} for c in bcut]
-    units_local = _local(ctx, "speaker/units.json")
-    units_local.parent.mkdir(parents=True, exist_ok=True)
-    units_local.write_text(json.dumps({"units": units}, ensure_ascii=False), encoding="utf-8")
-    ctx.adapters.remote.put(units_local, f"{rd}/speaker/units.json")
-    ctx.adapters.remote.put(SPEAKER_V8_SCRIPT, f"{rd}/speaker/speaker_v8_run.sh")
-    workdir = f"{layout().speaker_v8_root}/{cid}"
-    body = (f"{env}bash {rd}/speaker/speaker_v8_run.sh {cid} {rd}/cut/cut.mp4 {workdir} "
-            f"{rd}/speaker/units.json\n")
-    res = _run_remote(ctx, "s4-speaker-v8", body, timeout=3600)
-    if "SPEAKER_V8_DONE" not in res.stdout:
-        return _fail("SPEAKER_V8_FAILED", f"rc={res.rc} stdout={res.stdout[-200:]} stderr={res.stderr[-300:]}")
     pred_path = _local(ctx, "speaker/pred.json")
-    ctx.adapters.remote.get(f"{workdir}/out/pred.json", pred_path)
-    pred_rows = cast("list[speaker_v8.PredictionWithId]", json.loads(pred_path.read_text(encoding="utf-8"))["predictions"])
-    return units, {str(r["id"]): r for r in pred_rows}, "每句一个单元"
+    err = sv_wiring.run_v8_cues(ctx, cid, env, SPEAKER_V8_SCRIPT, json.dumps({"units": units}, ensure_ascii=False), pred_path, run_remote=_run_remote)
+    if err:
+        return _fail("SPEAKER_V8_FAILED", err)
+    return units, sv_wiring.read_preds(pred_path), "每句一个单元"
 
 
 INCLIP_LABEL_FROM = "inclip"     # `label_from` of a row the in-clip layer changed (its old values: `inclip_previous`)
@@ -222,11 +242,32 @@ INCLIP_LABEL_FROM = "inclip"     # `label_from` of a row the in-clip layer chang
 def _inclip_audio_sha(ctx: Ctx) -> str | None:
     """Hash the same MP3 extraction as the whole-clip witness, from the current cut on the media host."""
     cut = shlex.quote(f"{ctx.remote_dir}/cut/cut.mp4")
-    pattern = shlex.quote(f"{ctx.remote_dir}/witness/inclip-check-XXXXXX.mp3")
-    body = (f"audio=$(mktemp {pattern}) || exit 1\n"
-            "trap 'rm -f \"$audio\"' EXIT\n"
+    witness_dir = shlex.quote(f"{ctx.remote_dir}/witness")
+    pattern = shlex.quote(f"{ctx.remote_dir}/witness/inclip-check-XXXXXX")
+    remote = getattr(getattr(ctx, "adapters", None), "remote", None)
+    is_local = isinstance(remote, adapters.LocalRemote) and not remote.uses_sudo()
+    local_hint: bool | None = (
+        True if is_local else (False if isinstance(remote, adapters.SshRemote) else None)
+    )
+    py = shlex.quote(adapters.host_system_python(local=local_hint))
+    py_hash = (
+        f"{py} -c 'import hashlib,sys; from pathlib import Path; "
+        "print(hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest(), sys.argv[1])' \"$audio\""
+    )
+    if is_local:
+        hash_cmd = py_hash
+    else:
+        hash_cmd = (
+            "if command -v sha256sum >/dev/null 2>&1; then sha256sum \"$audio\"; "
+            "elif command -v shasum >/dev/null 2>&1; then shasum -a 256 \"$audio\"; "
+            f"else {py_hash}; fi"
+        )
+    body = (f"mkdir -p {witness_dir} || exit 1\n"
+            f"audio_tmp=$(mktemp {pattern}) || exit 1\n"
+            "audio=\"${audio_tmp}.mp3\"\n"
+            "trap 'rm -f \"$audio_tmp\" \"$audio\"' EXIT\n"
             f"ffmpeg -hide_banner -loglevel error -y -i {cut} -vn -ac 1 -ar 16000 -b:a 64k \"$audio\" || exit $?\n"
-            "sha256sum \"$audio\"\n")
+            f"{hash_cmd}\n")
     try:
         res = _run_remote(ctx, "s4-inclip-audio-check", body, timeout=180)
     except (OSError, RuntimeError, subprocess.TimeoutExpired):
@@ -252,10 +293,18 @@ def _inclip_witness(ctx: Ctx) -> tuple[speaker_inclip.AnonymousTrack | None, str
         raw_segments = doc["segments"]
         if not isinstance(raw_segments, list) or any(not isinstance(s, dict) for s in raw_segments):
             return None, "invalid MOSS witness intervals"
-        spans = [(int(s["start_ms"]), int(s["end_ms"]), str(s["speaker"]))
-                 for s in raw_segments if s.get("speaker") is not None and str(s["speaker"]) != ""]
+        spans: list[tuple[int, int, str]] = []
+        for s in raw_segments:
+            if s.get("speaker") is None or str(s["speaker"]) == "":
+                continue
+            start_ms = int(s["start_ms"]) if "start_ms" in s else round(float(s["start_s"]) * 1000)
+            end_ms = int(s["end_ms"]) if "end_ms" in s else round(float(s["end_s"]) * 1000)
+            spans.append((start_ms, end_ms, str(s["speaker"])))
         clip = ctx.state.data["clip"]
-        duration = int(clip["end_ms"]) - int(clip["start_ms"])
+        if "start_ms" in clip and "end_ms" in clip:
+            duration = int(clip["end_ms"]) - int(clip["start_ms"])
+        else:
+            duration = max((e for _, e, _ in spans), default=0)
     except (KeyError, TypeError, ValueError):
         return None, "invalid MOSS witness intervals or clip clock"
     return {"duration_ms": duration, "spans": spans}, None
@@ -301,6 +350,8 @@ def _inclip_after_fused(ctx: Ctx, final_cues: Sequence[SrtCue], cues: Sequence[s
             protected[i] = "existing_split"
         elif decision.get("video_subtitled"):
             protected[i] = "screen_subtitles"
+        elif decision.get("s3_wide_verdict") == "ADOPT_SPEAKER":
+            protected[i] = "s3_wide_audio"
         rows.append({"i": i, "a": cue["start_ms"], "b": cue["end_ms"], "text": plain_text_of(final["text"]),
                      "p": decision.get("host_prob"), "threshold": host_min, "words": timing})
         if decision.get("split"):
@@ -394,8 +445,8 @@ def _speaker_from_preds(ctx: Ctx, units: Sequence[speaker_v8.SpeakerChunk],
                       "anchor_count": 0, "anchors": [], "votes": {}, "names": {}, "clusters": {}, "changes": []}
             inclip_line = f"片内 MOSS：回退 layer_error（{type(exc).__name__}: {str(exc)[:120]}）"
         cluster_process.append(inclip_line)
-    has_audio_media = video is not None or bool(voice_kind.step3_sung_or_video_cues(ctx.clip_dir, final_cues))
-    fused, presence_line = step4_presence.settle_rows(ctx, final_cues, fused, video=has_audio_media)
+    screen_video = video is not None and (not hasattr(video, "screen") or ov.video_playing(video.screen.frames))
+    fused, presence_line = step4_presence.settle_rows(ctx, final_cues, fused, video=screen_video)
     cluster_process.append(presence_line)
     decided = fused
     labels = [d["speaker"] for d in decided]
@@ -450,7 +501,7 @@ def _speaker_from_preds(ctx: Ctx, units: Sequence[speaker_v8.SpeakerChunk],
     decision.write_text(json.dumps({"mode": mode, **({voice_kind.FIELD: ov_kind} if ov_kind else {}), **({"heard": dict(heard)} if heard is not None else {}),
                                     "rule": "Screen subtitles and content review, with host as the default without v8."
                                             if screen_only else "Available speaker evidence and CPA review of unresolved cues."
-                                            if no_v8 else OTHER_VOICES_RULE if video is not None else f"v8: host iff top={channel.HOST} and p>={host_min} ({n_people} people, lane_rules speaker); uncertain or no unit = guest; mid band -> CPA review; "
+                                            if no_v8 else current_other_voices_rule() if video is not None else f"v8: host iff top={channel.HOST} and p>={host_min} ({n_people} people, lane_rules speaker); uncertain or no unit = guest; mid band -> CPA review; "
                                             "8c1: MOSS clusters named by the host voiceprint give the label (v8 without them, or when v8 outside its mid band and MAI both oppose it); flagged cues read by CPA, which changes a label only on an acoustic tie or with explicit content evidence (speaker_v8.adopt_review); a cut only at the label engine switch, parts labelled by it",
                                     "cues": decided, "lone_chars": lone,
                                     **({"inclip": inclip} if inclip is not None else {}),
@@ -539,7 +590,7 @@ def _moss_voiceprint_names(ctx: Ctx, segs: Sequence[speaker_v8.EngineSegment]) -
             ctx.adapters.remote.put(local, f"{rd}/speaker/{name}")
         workdir = f"{layout().speaker_v8_root}/{cid}-moss"
         res = _run_remote(ctx, "s4-moss-voiceprint",
-                          f"{SPEAKER_V8_ENV}bash {rd}/speaker/speaker_cluster_cos.sh {cid} {rd}/cut/cut.mp4 "
+                          f"{current_speaker_v8_env()}bash {rd}/speaker/speaker_cluster_cos.sh {cid} {rd}/cut/cut.mp4 "
                           f"{workdir} {rd}/speaker/moss-units.json {rd}/speaker/moss-index.json\n", timeout=3600)
         if "CLUSTER_COS_DONE" not in res.stdout:
             return None
@@ -852,7 +903,12 @@ def _speaker_clusters(ctx: Ctx, final_cues: Sequence[SrtCue], cues: Sequence[spe
     维护者's labels win. CPA resolves ties and can override an acoustic majority with explicit content
     evidence (TASK-18). Cuts use the label engine's switch. A failed CPA call returns no rows.
     """
+    sv_wiring.clear_result(ctx)
     cl = _witness_clusters(ctx, final_cues, cues, decided)
+    if arrival.ENGINE not in cl.engines:
+        sv_fused, sv_calls = _try_single_vod_infer(ctx, decided, final_cues, cl)
+        if sv_fused is not None:
+            return sv_fused, sv_calls, _sv_process_lines(ctx, cl.arrival_line)
     if not cl.engines:
         fused = _v8_mid_rows(decided)
         low = [i for i, r in enumerate(fused) if r["speaker_confidence"] == "低"]
@@ -918,14 +974,7 @@ def _v8_mid_rows(decided: Sequence[speaker_v8.SpeakerDecision]) -> list[speaker_
 OTHER_VOICES_PEOPLE = 2          # the host and "everyone else": the two-person thresholds and mid band of lane_rules speaker
 OTHER_VOICES_MODE = "other_voices_video"
 OTHER_VOICES_ROUTE = "other_voices"
-OTHER_VOICES_RULE = (f"v8: host iff top={channel.HOST} and p>=two_person_host_min (host and everyone else = two people, lane_rules speaker); "
-                     "picture: frames inside each cue are read by CPA vision for the watched video's own subtitle, the system only "
-                     "computes how much of the cue's text it contains; one CPA review (effort.purposes.speaker-video) decides every "
-                     "cue from the voiceprint and the picture; it may overturn v8 only on a voiceprint tie, with a screen subtitle "
-                     "it quotes from this cue's frames (guest only), or with explicit content evidence (speaker_v8.content_evidence); "
-                     "there is no within-cue switch; the solo-watch burn uses guest colour only for attributed video speech "
-                     "with verified absent captions, host colour for verified speech or excerpts, and default for retained "
-                     "uncertainty. Already displayed dialogue is left out of the burn.")
+# OTHER_VOICES_RULE is installed dynamically above (`_other_voices_rule`) so profile switches live-rebind it.
 
 
 def _flat(text: str) -> str:
@@ -1124,6 +1173,9 @@ def _name_persons(ctx: Ctx) -> tuple[list[CpaEvent], str] | StepOutcome:
 
 def step4_speaker(ctx: Ctx) -> StepOutcome:
     _local(ctx, presence.PATH).unlink(missing_ok=True)
+    _local(ctx, "speaker/speaker.srt").unlink(missing_ok=True)
+    _local(ctx, "speaker/decision.json").unlink(missing_ok=True)
+    sv_wiring.clear_result(ctx)
     out = _step4_labels(ctx)
     if not out.ok:
         _local(ctx, PERSONS).unlink(missing_ok=True)
@@ -1145,8 +1197,29 @@ def _step4_labels(ctx: Ctx) -> StepOutcome:
         outcome = _speaker_import(ctx, rec)
         if outcome is not None:
             return outcome
+    prior_guest_calls: list[CpaEvent] = []
+    prior_guest_process: list[str] = []
+    named_synced = False
     if linked_session(ctx.session):   # U110: a linked clip always separates the speakers
-        return _speaker_v8(ctx)
+        if collab_guests.needed(ctx, heard=True):
+            named = _name_guests(ctx)
+            if isinstance(named, StepOutcome):
+                return named
+            guests, prior_guest_calls = named
+            named_synced = True
+            if guests:
+                prior_guest_process.append(collab_guests.process_line(ctx, guests))
+        if linked_session(ctx.session):
+            out = _speaker_v8(ctx)
+            return StepOutcome(
+                out.ok,
+                reason=out.reason,
+                products=out.products,
+                note=out.note,
+                cpa=[*prior_guest_calls, *out.cpa],
+                rewind=out.rewind,
+                process=[*prior_guest_process, *out.process],
+            )
     verdict = gates.speaker_mode_gate(cast(gates.SpeakerSession, ctx.session))
     decision = _local(ctx, "speaker/decision.json")
     decision.write_text(json.dumps({"speaker_mode": ctx.session.get("speaker_mode"),
@@ -1154,26 +1227,28 @@ def _step4_labels(ctx: Ctx) -> StepOutcome:
                                     "rule": ctx.session.get("speaker_rule")}, ensure_ascii=False, indent=2),
                         encoding="utf-8")
     if not verdict.ok:
-        return _fail(verdict.reason_code, verdict.detail)
+        return _fail(verdict.reason_code, verdict.detail, cpa=prior_guest_calls, process=prior_guest_process)
     screen_frames = ov.screen_requests(parse_srt((ctx.clip_dir / "subs/final.srt").read_text(encoding="utf-8")))
     screen = ov.read_frames(ctx, "screen", screen_frames) if screen_frames else ov.Readings()
     if screen.error:
-        return _fail("SPEAKER_SCREEN_FAILED", screen.error, cpa=screen.calls, process=[screen.line])
+        return _fail("SPEAKER_SCREEN_FAILED", screen.error, cpa=[*prior_guest_calls, *screen.calls],
+                     process=[*prior_guest_process, screen.line])
     if ov.video_playing(screen.frames):
         return _speaker_other_voices(ctx, screen)
     if (heard := guests_heard(ctx)) is None and (audio_vid := voice_kind.audio_only_video_evidence(ctx, screen)) is not None:
         got = _v8_predictions(ctx) if _v8_configured() else ([], {}, speaker_v8.NO_WORKSPACE)
         return got if isinstance(got, StepOutcome) else _speaker_from_preds(ctx, got[0], got[1], unit_kind=got[2], video=audio_vid)
     if heard is not None:   # nobody named a guest, but the voiceprint hears others talk
-        named = ([], []) if voice_kind.precheck_solo_played_media(ctx) else _name_guests(ctx)
+        named = ([], []) if (named_synced or voice_kind.precheck_solo_played_media(ctx)) else _name_guests(ctx)
         if isinstance(named, StepOutcome):
             return named
         guests, guest_calls = named
-        if guests:                       # a linked clip from here on: the people count, the thresholds and the arrival evidence are its own
+        all_guest_calls = [*prior_guest_calls, *guest_calls]
+        if guests or linked_session(ctx.session):   # a linked clip from here on: the people count, the thresholds and the arrival evidence are its own
             out = _speaker_v8(ctx)
             return StepOutcome(out.ok, reason=out.reason, products=out.products, note=out.note,
-                               cpa=[*screen.calls, *guest_calls, *out.cpa],
-                               process=[*([screen.line] if screen.frames else []), collab_guests.process_line(ctx, guests), *out.process])
+                               cpa=[*screen.calls, *all_guest_calls, *out.cpa],
+                               process=[*prior_guest_process, *([screen.line] if screen.frames else []), collab_guests.process_line(ctx, guests), *out.process])
         # host and the others, two people
         got = _v8_predictions(ctx)
         if isinstance(got, StepOutcome):
@@ -1181,7 +1256,8 @@ def _step4_labels(ctx: Ctx) -> StepOutcome:
         units, preds, unit_kind = got
         out = _speaker_from_preds(ctx, units, preds, unit_kind=unit_kind, heard=heard)
         return StepOutcome(out.ok, reason=out.reason, products=out.products, note=out.note,
-                           cpa=[*screen.calls, *guest_calls, *out.cpa], process=[*([screen.line] if screen.frames else []), *out.process])
+                           cpa=[*screen.calls, *all_guest_calls, *out.cpa],
+                           process=[*prior_guest_process, *([screen.line] if screen.frames else []), *out.process])
     speaker = _local(ctx, "speaker/speaker.srt")
     speaker.write_text(_label_host_lines(ctx.clip_dir / "subs/final.srt"), encoding="utf-8")
     return StepOutcome(True, products={"speaker_srt": str(speaker), "decision": str(decision)},

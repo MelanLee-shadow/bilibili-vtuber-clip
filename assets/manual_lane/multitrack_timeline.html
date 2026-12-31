@@ -1,0 +1,1802 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__PAGE_TITLE__</title>
+<style>
+:root{
+  --bg:#f4f6f7; --panel:#ffffff; --panel-2:#fafcfd; --ruler:#edf2f4;
+  --text:#1b323c; --muted:#59717c; --line:#d6dfe3; --line-soft:#e1e7e8;
+  --accent:#103b48; --accent-fg:#ffffff; --accent-soft:#e5f4ef; --accent-ink:#0c6359;
+  --done-bg:#def3ec; --done-fg:#10634e;
+  --edited:#de8d19; --changed-bg:#fffaee; --alert:#aa4711; --needle:#e33d41;
+  --zone-shade:rgba(59,78,93,.09); --grid-line:rgba(168,185,194,.45);
+  --tip-bg:#113846; --tip-fg:#ffffff;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#12161a; --panel:#1a2026; --panel-2:#151a1f; --ruler:#222a32;
+    --text:#e6edf2; --muted:#97a7b5; --line:#313b45; --line-soft:#262f38;
+    --accent:#3b82f6; --accent-fg:#ffffff; --accent-soft:#19342d; --accent-ink:#6ee7b7;
+    --done-bg:#163529; --done-fg:#6ee7b7;
+    --edited:#f59e0b; --changed-bg:#2d2514; --alert:#fb923c; --needle:#f87171;
+    --zone-shade:rgba(0,0,0,.32); --grid-line:rgba(148,163,184,.2);
+    --tip-bg:#0b1319; --tip-fg:#f1f5f9;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#12161a; --panel:#1a2026; --panel-2:#151a1f; --ruler:#222a32;
+  --text:#e6edf2; --muted:#97a7b5; --line:#313b45; --line-soft:#262f38;
+  --accent:#3b82f6; --accent-fg:#ffffff; --accent-soft:#19342d; --accent-ink:#6ee7b7;
+  --done-bg:#163529; --done-fg:#6ee7b7;
+  --edited:#f59e0b; --changed-bg:#2d2514; --alert:#fb923c; --needle:#f87171;
+  --zone-shade:rgba(0,0,0,.32); --grid-line:rgba(148,163,184,.2);
+  --tip-bg:#0b1319; --tip-fg:#f1f5f9;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif}
+main{max-width:1550px;margin:auto;padding:14px clamp(12px,3vw,42px) 30px}
+header,.row,.group,footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,.row{justify-content:space-between}
+header{margin-bottom:12px}
+small,summary,#count,.hint{color:var(--muted);font-size:13px}
+h1{font-size:22px;margin:0}
+button,input,select,textarea{font:inherit;color:inherit;accent-color:var(--accent)}
+button,select{border:1px solid var(--line);border-radius:7px;background:var(--panel);cursor:pointer;font-weight:530;font-size:14px;padding:6px 11px}
+button:hover{border-color:var(--accent);filter:brightness(.97)}
+button:disabled{opacity:.42;cursor:default}
+button.primary,nav .here{color:var(--accent-fg);background:var(--accent);border-color:var(--accent)}
+nav{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:6px;margin-bottom:10px}
+nav button{padding:5px 0;color:var(--muted);font-variant-numeric:tabular-nums}
+nav button.done:not(.here){background:var(--done-bg);color:var(--done-fg)}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.transport,.hint{padding:9px 13px}
+.transport button,.transport select{padding:5px 9px}
+time{font:600 16px ui-monospace,SFMono-Regular,Menlo,monospace;min-width:86px}
+label{font-size:14px;white-space:nowrap}
+input[type=checkbox]{width:15px;height:15px;vertical-align:-2px;cursor:pointer}
+.timeline{display:grid;grid-template-columns:112px minmax(0,1fr);background:var(--panel-2);border-block:1px solid var(--line-soft);--mix:48px;--height:92px;--wave:34px}
+#heads{border-right:1px solid var(--line);background:var(--panel);z-index:3}
+#heads button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;width:100%;text-align:left;color:var(--ink);background:var(--panel);border:none;border-left:4px solid var(--tone);border-bottom:1px solid var(--line-soft);border-radius:0;padding:0 9px;overflow:hidden}
+#heads button.on{background:var(--tint)}
+#heads small{font-size:11px;color:inherit;opacity:.84}
+.ruler{height:28px;background:var(--ruler);color:var(--muted);position:relative;font:12px/28px ui-monospace,SFMono-Regular,Menlo,monospace;user-select:none;padding-left:10px}
+#ticks{padding:0}
+#ticks span{position:absolute;border-left:1px solid var(--line);padding-left:4px;bottom:0;line-height:20px}
+#scroll{overflow:auto;scrollbar-width:thin;overscroll-behavior-x:contain}
+#board{position:relative;isolation:isolate;user-select:none;overflow:hidden}
+#ticks,canvas{touch-action:none;cursor:crosshair}
+canvas{width:100%;height:var(--wave);display:block}
+.lane{position:relative;height:var(--height);border-bottom:1px solid var(--line-soft);background-image:linear-gradient(to right,var(--grid-line) 1px,transparent 1px);background-size:var(--sec,90px) 100%}
+.mix,.mix canvas{height:var(--mix)}
+.mix{overflow:hidden}
+.lane .waves{display:flex;position:relative}
+.lane canvas{flex:none}
+#board .lane:not(.mix){cursor:crosshair;touch-action:none}
+#zone{position:absolute;top:0;bottom:0;pointer-events:none;box-shadow:0 0 0 50000px var(--zone-shade);border-inline:1px dashed var(--muted);z-index:1}
+#needle{position:absolute;pointer-events:none;top:0;bottom:0;z-index:4;width:2px;background:var(--needle)}
+#needle:before{content:'';position:absolute;top:0;left:-5px;width:12px;height:12px;background:var(--needle);clip-path:polygon(0 0,100% 0,100% 60%,50% 100%,0 60%)}
+.block{position:absolute;top:var(--wave);height:calc(100% - var(--wave) - 5px);border:1px solid var(--tone);border-radius:5px;display:flex;align-items:center;text-align:left;padding:1px 4px;font-size:13px;font-weight:520;line-height:1.22;background:var(--tint);color:var(--ink);overflow:hidden;touch-action:none;cursor:grab}
+.block span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all}
+.block.compact{padding:0 1px}
+.block.focus{outline:2px solid var(--ink);outline-offset:-2px;z-index:2}
+.block.sounding{background:var(--tone);color:#ffffff}
+.block.edited{border-bottom:4px solid var(--edited)}
+.block.cut{opacity:.48;text-decoration:line-through;border-style:dashed}
+.block:hover{z-index:3}
+.block:not(.cut)::before,.block:not(.cut)::after{content:"";pointer-events:none;position:absolute;top:23%;bottom:23%;width:3px;opacity:0;background:currentColor;border-radius:3px}
+.block::before{left:2px}
+.block::after{right:2px}
+.block.focus:not(.cut)::before,.block.focus:not(.cut)::after,.block:hover:not(.cut)::before,.block:hover:not(.cut)::after{opacity:.62}
+.block.focus:not(.compact) span{padding-inline:3px}
+#ghost{position:absolute;z-index:6;pointer-events:none;background:color-mix(in srgb,var(--tone) 26%,transparent);outline:2px solid var(--tone);border-inline:2px solid var(--tone);border-radius:4px}
+#tip{pointer-events:none;position:fixed;z-index:8;background:var(--tip-bg);color:var(--tip-fg);border-radius:6px;padding:6px 9px;font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
+.hint button{padding:4px 9px;color:var(--accent-ink)}
+.editor{margin-top:10px;padding:12px 14px}
+.editor button{padding:4px 9px;font-size:13px}
+#which{font-size:13px;font-variant-numeric:tabular-nums}
+#voices{flex-wrap:wrap}
+#voices button{color:var(--ink);border-color:var(--line)}
+#voices .listening{background:var(--tint);border-color:var(--tone)}
+.line{display:grid;grid-template-columns:130px minmax(0,1fr) auto auto auto;gap:10px;align-items:center;margin-top:10px}
+.line select{color:var(--ink);border-color:var(--tone);background:var(--tint)}
+textarea,#remark{width:100%;min-width:0;resize:vertical;border:1px solid var(--line);border-radius:7px;padding:7px 11px;font-size:16px;background:var(--panel-2)}
+#detail,#remark{margin-top:8px}
+.line.cut textarea{text-decoration:line-through}
+.line.changed textarea{background:var(--changed-bg)}
+#timing{margin-top:8px;gap:8px;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+#timing[hidden],#mergeRow[hidden]{display:none}
+#timing input{width:92px;font:14px ui-monospace,SFMono-Regular,Menlo,monospace;padding:4px;border-radius:5px;border:1px solid var(--line);background:var(--panel-2)}
+#timing label{font-size:13px}
+#timing button{padding:4px 8px}
+#applyTime{background:var(--accent-soft);color:var(--accent-ink);border-color:var(--accent-ink)}
+#duration{min-width:98px}
+#mergeRow{margin-top:8px;flex-wrap:wrap}
+#merge,#split,#cutLine{white-space:nowrap}
+#candidate{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;max-width:420px}
+#splitTarget{max-width:140px;padding:4px 7px;font-size:13px}
+#cutAssign{white-space:nowrap;background:var(--accent-soft);color:var(--accent-ink);border-color:var(--accent-ink)}
+.mode-badge{display:inline-block;margin-right:6px;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;vertical-align:1px}
+.mode-badge.sep{background:var(--done-bg);color:var(--done-fg)}
+.mode-badge.mix{background:var(--changed-bg);color:var(--alert);border:1px solid var(--edited)}
+.timeline.shared-mix .mix,.timeline.shared-mix .mix canvas{height:58px}
+.timeline.shared-mix .lane:not(.mix){--wave:6px;--height:64px}
+.block .doubt-dot{position:absolute;top:2px;right:3px;font-style:normal;font-size:10px;line-height:1;padding:1px 4px;border-radius:4px;background:var(--edited);color:#fff;pointer-events:none}
+#doubtBox{margin-top:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2);font-size:13px}
+#doubtBox[hidden]{display:none}
+#doubtCands{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+#doubtCands button{padding:4px 9px;font-size:13px;border-color:var(--edited);background:var(--panel)}
+#doubtCands button.active{background:var(--accent-soft);border-color:var(--accent-ink);color:var(--accent-ink)}
+#doubtMeta{margin-top:6px;color:var(--muted);font-size:12px;display:flex;flex-direction:column;gap:3px}
+#alert{color:var(--alert);margin-top:6px;font-size:13.5px}
+footer{padding:12px 0}
+summary{cursor:pointer}
+@media(max-height:820px){
+  .timeline{--height:80px;--wave:28px;--mix:36px}
+  header{margin-bottom:6px}
+  main{padding-top:10px}
+  .hint,.transport,.editor{padding:7px 10px}
+  .editor{margin-top:7px}
+  .line{margin-top:6px}
+  footer{padding:7px 0}
+  .block{font-size:12px}
+}
+@media(max-width:820px){
+  .timeline{grid-template-columns:82px minmax(0,1fr);--height:78px;--wave:26px;--mix:40px}
+  #heads button{font-size:12px;padding:0 5px}
+  #heads small{font-size:10px}
+  .line{grid-template-columns:1fr auto auto auto;gap:5px}
+  .line textarea{grid-column:1/-1;grid-row:1}
+  .group{gap:4px}
+  button,.editor button,.transport button,select,.transport select{padding:5px 6px;font-size:12px}
+  label{font-size:12px}
+  h1{font-size:19px}
+  main{padding:9px}
+  .block{font-size:12px}
+  time{font-size:13px;min-width:64px}
+}
+</style>
+</head>
+<body>
+<div id="audio-pool" hidden>
+<!--__AUDIO_POOL__-->
+</div>
+<main>
+<header>
+  <div>
+    <div><span id="modeBadge" class="mode-badge"></span><small id="subtitle"></small></div>
+    <h1 id="pageTitle">__PAGE_TITLE__</h1>
+  </div>
+  <div class="group">
+    <span id="count"></span>
+    <button id="themeBtn" title="切换浅色 / 深色 / 跟随系统">主题：自动</button>
+    <button id="load">导入继续</button>
+    <input type="file" id="file" accept=".json" hidden>
+    <button id="copy">复制结果</button>
+    <button id="save" class="primary">导出审校 JSON</button>
+  </div>
+</header>
+<nav id="segNav" aria-label="分段导航"></nav>
+<section>
+  <div class="row transport">
+    <div class="group">
+      <button id="play" class="primary">▶ 播放</button>
+      <time id="progress">00:00.0</time>
+      <button id="restart">从段首听</button>
+      <button id="context">前后各 2 秒</button>
+    </div>
+    <div class="group">
+      <label><input type="checkbox" id="loop"> 循环</label>
+      <label><input type="checkbox" id="continuous"> 跨段连播</label>
+      <select id="rate" aria-label="播放速度">
+        <option value="0.65">0.65×</option>
+        <option value="0.8">0.8×</option>
+        <option value="1" selected>1×</option>
+        <option value="1.25">1.25×</option>
+        <option value="1.5">1.5×</option>
+        <option value="2">2×</option>
+      </select>
+      <button id="minus" aria-label="缩小">−</button>
+      <button id="fit" title="回到本段">还原</button>
+      <button id="plus" aria-label="放大">＋</button>
+    </div>
+  </div>
+  <div class="timeline">
+    <div id="heads"><div class="ruler">音轨</div></div>
+    <div id="scroll">
+      <div id="board">
+        <div class="ruler" id="ticks"></div>
+        <div id="zone"></div>
+        <div id="needle"></div>
+      </div>
+    </div>
+  </div>
+  <div class="row hint">
+    <span id="guide"></span>
+    <div class="group">
+      <button id="cancel" hidden>取消起点</button>
+      <button id="add">＋ 在播放处补一句</button>
+    </div>
+  </div>
+</section>
+<div id="alert" role="alert"></div>
+<section class="editor">
+  <div class="row">
+    <div class="group">
+      <button id="back" aria-label="上一句">‹</button>
+      <b id="which"></b>
+      <button id="forward" aria-label="下一句">›</button>
+      <div id="voices" class="group"></div>
+    </div>
+    <div class="group">
+      <button id="undo" disabled>撤销</button>
+      <button id="memo">备注</button>
+      <button id="base">原稿</button>
+    </div>
+  </div>
+  <div id="lines"></div>
+  <div id="doubtBox" hidden>
+    <div class="group"><b id="doubtTitle">第 3 步字词疑点候选（点击直接替换，Z 可撤销）</b></div>
+    <div id="doubtCands"></div>
+    <div id="doubtMeta"></div>
+  </div>
+  <div id="timing" class="group">
+    <label>起点 <input id="startAt" type="number" step="0.01" min="0" aria-label="起点秒数"></label>
+    <label>终点 <input id="endAt" type="number" step="0.01" min="0" aria-label="终点秒数"></label>
+    <span id="duration"></span>
+    <button id="applyTime">应用时间</button>
+    <button id="exact">▶ 只听选区</button>
+    <button id="originalTime">还原时间</button>
+  </div>
+  <div id="mergeRow" class="group">
+    <button id="merge">合并同轨下一句</button>
+    <button id="split" hidden title="恢复合并前的文字和时间，可撤销">拆回合并前</button>
+    <button id="cutLine" title="按当前播放指针或中点将本句拆成两句">拆行</button>
+    <select id="splitTarget" aria-label="拆出后半句给谁"></select>
+    <button id="cutAssign" title="在播放指针或光标处拆成两句，并把后半句直接转给所选人物">✂ 拆句并转给</button>
+    <span id="candidate"></span>
+  </div>
+  <div id="detail" hidden>
+    <span id="before"></span>
+    <button id="restore">还原这句</button>
+  </div>
+  <input id="remark" hidden placeholder="给这句话写备注" aria-label="本句备注">
+</section>
+<footer class="row">
+  <div><b id="countRows"></b>　<small id="status" role="status"></small></div>
+  <div class="group">
+    <button id="prev">← 上一段</button>
+    <button id="next">跳过这段 →</button>
+    <button id="ok" class="primary">确认并听下一段 →</button>
+  </div>
+</footer>
+<details>
+  <summary>操作与快捷键</summary>
+  <p>在各说话人轨道的波形下方可直接编辑字幕：空白处左键拖出范围，或左键定起点、右键定终点；拖动字幕中间平移，拖动左右两端微调时长；点击波形听音，拖动波形定位，点击轨头切换单听/混音。</p>
+  <p id="shortcutHint"></p>
+  <p><label><input id="auto" type="checkbox"> 换人后自动听下一句</label>　浏览器按 storage_key 自动保存，支持导出 JSON 与导入继续。</p>
+</details>
+</main>
+<script>
+(() => {
+const DATA = /*__PAYLOAD_JSON__*/null;
+if (!DATA || !Array.isArray(DATA.tracks) || DATA.tracks.length < 2) return;
+
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const clone = (x) => JSON.parse(JSON.stringify(x));
+const ts = (t) => {
+  const s = Math.max(0, Math.floor(t));
+  return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+};
+const precise = (t) => ts(t) + '.' + Math.floor((Math.max(0, t) * 10 + 1e-6) % 10);
+const msText = (ms) => ts(ms / 1000) + '.' + String(Math.max(0, Math.round(ms)) % 1000).padStart(3, '0');
+const spanText = (a, b) => msText(a) + ' – ' + msText(b) + '　' + ((b - a) / 1000).toFixed(3) + ' 秒';
+
+const hasMix = Boolean(DATA.mix_track);
+const speakerTracks = DATA.tracks;
+const audioSourceMode = DATA.audio_source_mode || (speakerTracks.every((t) => Boolean(t.audio_src)) ? 'separated' : 'shared_mix');
+const isSharedMix = audioSourceMode === 'shared_mix';
+const audioMeta = hasMix ? [DATA.mix_track, ...speakerTracks] : [...speakerTracks];
+const speakerOffset = hasMix ? 1 : 0;
+const trackIndexById = new Map(speakerTracks.map((t, i) => [t.id, i]));
+const trackNameById = new Map(speakerTracks.map((t) => [t.id, t.name]));
+
+const segLen = Math.max(1, Number(DATA.segment_s) || 15);
+const totalDuration = Math.max(segLen, Number(DATA.duration_s) || segLen);
+const totalMs = Math.round(totalDuration * 1000);
+const segCount = Math.max(1, Math.ceil(totalDuration / segLen));
+const peaksPerSec = Number(DATA.peaks_per_sec) || 160;
+const storageKey = String(DATA.storage_key || 'multitrack-timeline-v1');
+
+$('pageTitle').textContent = DATA.title || '多轨字幕审校';
+$('subtitle').textContent = DATA.subtitle || (speakerTracks.length + ' 轨波形时间轴审校');
+const badgeEl = $('modeBadge');
+if (badgeEl) {
+  badgeEl.textContent = isSharedMix ? '单录播共享混音' : '多录播分轨优先';
+  badgeEl.className = 'mode-badge ' + (isSharedMix ? 'mix' : 'sep');
+}
+const tlEl = document.querySelector('.timeline');
+if (tlEl && isSharedMix) tlEl.classList.add('shared-mix');
+$('startAt').max = String(totalDuration);
+$('endAt').max = String(totalDuration);
+
+const keyList = speakerTracks.map((t, i) => (i + 1) + ' ' + t.name).join('、');
+$('shortcutHint').textContent =
+  '空格 播放/暂停，↑ ↓ 选句，P 从选中句连播，' + keyList +
+  ' 切换归属轨道，E 改字，M 合并同轨下一句，N 备注，Z 撤销，Shift+Enter 换行，[ / ] 切换段落。';
+
+const playableMeta = audioMeta.filter((m) => Boolean(m && m.audio_src));
+const audioEls = playableMeta.map((_, idx) => $('aud-' + idx));
+const laneToAudioIdx = audioMeta.map((m) => {
+  const idx = playableMeta.indexOf(m);
+  return idx >= 0 ? idx : 0;
+});
+let activeSpeakerLane = speakerOffset;
+const audioPeaks = audioMeta.map((m) => {
+  if (!m || !m.peaks_b64) return new Uint8Array(0);
+  const bin = atob(m.peaks_b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+});
+
+function paint(el, audioIdx) {
+  const color = (audioMeta[audioIdx] && audioMeta[audioIdx].color) || '#1d5ec4';
+  el.style.setProperty('--tone', color);
+  el.style.setProperty('--ink', 'color-mix(in srgb, ' + color + ' 76%, var(--text))');
+  el.style.setProperty('--tint', 'color-mix(in srgb, ' + color + ' 16%, var(--panel))');
+}
+
+const themeKey = 'multitrack-theme-pref';
+const themeModes = ['auto', 'light', 'dark'];
+const themeLabels = { auto: '主题：自动', light: '主题：浅色', dark: '主题：深色' };
+let themeMode = 'auto';
+try {
+  const savedTheme = localStorage.getItem(themeKey);
+  if (themeModes.includes(savedTheme)) themeMode = savedTheme;
+} catch {}
+function applyTheme() {
+  if (themeMode === 'auto') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.setAttribute('data-theme', themeMode);
+  $('themeBtn').textContent = themeLabels[themeMode];
+}
+applyTheme();
+$('themeBtn').onclick = () => {
+  themeMode = themeModes[(themeModes.indexOf(themeMode) + 1) % themeModes.length];
+  try { localStorage.setItem(themeKey, themeMode); } catch {}
+  applyTheme();
+};
+
+const origById = new Map();
+const origRows = (DATA.cues || []).map((c, idx) => {
+  const start_ms = clamp(Math.round(Number(c.start_s) * 1000), 0, Math.max(0, totalMs - 1));
+  const end_ms = clamp(Math.round(Number(c.end_s) * 1000), start_ms + 1, totalMs);
+  const row = {
+    id: String(c.id || ('cue-' + (idx + 1))),
+    orig_id: String(c.id || ('cue-' + (idx + 1))),
+    track_id: trackIndexById.has(c.track_id) ? c.track_id : speakerTracks[0].id,
+    start_ms,
+    end_ms,
+    text: String(c.text || '').replace(/\r\n/g, '\n'),
+    deleted: Boolean(c.deleted),
+    overlap: Boolean(c.overlap),
+    unclear: Boolean(c.unclear),
+    note: String(c.note || ''),
+    candidates: Array.isArray(c.candidates) ? clone(c.candidates) : [],
+    readings: c.readings && typeof c.readings === 'object' ? clone(c.readings) : {},
+    danmaku: Array.isArray(c.danmaku) ? c.danmaku.map((d) => String(d)) : [],
+    doubt_id: c.doubt_id ? String(c.doubt_id) : null,
+  };
+  origById.set(row.orig_id, clone(row));
+  return row;
+});
+
+const part = (sec) => clamp(Math.floor(sec / segLen), 0, segCount - 1);
+const segStart = (idx) => idx * segLen;
+const segEnd = (idx) => Math.min(totalDuration, (idx + 1) * segLen);
+
+let nextCustomSeq = 1;
+function makeNewId() {
+  return 'added-' + Date.now().toString(36) + '-' + (nextCustomSeq++);
+}
+
+function buildBlankSegments() {
+  return Array.from({ length: segCount }, (_, i) => ({
+    index: i,
+    start_s: round3(segStart(i)),
+    end_s: round3(segEnd(i)),
+    rows: origRows.filter((r) => part(r.start_ms / 1000) === i).map((r) => clone(r)),
+    complete: false,
+    touched: false,
+  }));
+}
+
+function round3(v) {
+  return Math.round(v * 1000) / 1000;
+}
+
+function validRow(r, segIdx) {
+  if (!r || typeof r !== 'object') return false;
+  if (typeof r.id !== 'string' || !r.id) return false;
+  if (!trackIndexById.has(r.track_id)) return false;
+  if (typeof r.text !== 'string') return false;
+  if (!Number.isInteger(r.start_ms) || !Number.isInteger(r.end_ms)) return false;
+  if (r.start_ms < 0 || r.end_ms <= r.start_ms || r.end_ms > totalMs) return false;
+  if (segIdx !== null && part(r.start_ms / 1000) !== segIdx) return false;
+  if (typeof r.deleted !== 'boolean' || typeof r.overlap !== 'boolean' || typeof r.unclear !== 'boolean') return false;
+  if (r.parts !== undefined && r.parts !== null) {
+    if (!Array.isArray(r.parts) || r.parts.length < 2) return false;
+    if (!r.parts.every((p) => validRow(p, null))) return false;
+  }
+  return true;
+}
+
+function validSegments(arr) {
+  return (
+    Array.isArray(arr) &&
+    arr.length === segCount &&
+    arr.every((s, i) => (
+      s && typeof s.complete === 'boolean' && typeof s.touched === 'boolean' &&
+      Array.isArray(s.rows) && s.rows.every((r) => validRow(r, i))
+    ))
+  );
+}
+
+let answers = buildBlankSegments();
+let n = 0;
+let k = 0;
+let paused = true;
+let at = 0;
+let mode = 'segment';
+let from = 0;
+let to = segEnd(0);
+let excerpt = null;
+let selected = 0;
+let historyStack = [];
+let typing = null;
+let scale = 1;
+let pps = 90;
+let drag = null;
+let anchor = null;
+
+try {
+  const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+  if (saved && validSegments(saved)) answers = saved;
+} catch {}
+
+const view = $('scroll');
+const board = $('board');
+const blocks = new Map();
+const lanes = [];
+const solos = [];
+
+const cur = () => (answers[n] && answers[n].rows[selected]) || null;
+const stopTyping = () => Boolean(document.activeElement && document.activeElement.matches('textarea, #remark, .line select, #timing input'));
+const pointerTime = (e) => (e.clientX - board.getBoundingClientRect().left) / pps;
+const msAt = (e) => clamp(Math.round(pointerTime(e) * 1000), 0, totalMs);
+
+const ghost = document.createElement('div');
+ghost.id = 'ghost';
+ghost.hidden = true;
+board.append(ghost);
+
+const tip = document.createElement('output');
+tip.id = 'tip';
+tip.hidden = true;
+document.body.append(tip);
+
+function button(title, op) {
+  const b = document.createElement('button');
+  b.textContent = title;
+  b.onclick = op;
+  return b;
+}
+
+function store() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(answers));
+    $('status').textContent = '已自动保存到本浏览器';
+  } catch {
+    $('status').textContent = '浏览器存储不可用，请及时导出 JSON';
+  }
+  bar();
+}
+
+function bar() {
+  document.querySelectorAll('#segNav button').forEach((b, i) => {
+    b.className = (i === n ? 'here ' : '') + (answers[i].complete ? 'done' : '');
+    b.textContent = String(i + 1).padStart(2, '0') + (answers[i].complete ? ' ✓' : answers[i].touched ? ' ·' : '');
+  });
+  $('count').textContent = answers.filter((x) => x.complete).length + ' / ' + segCount + ' 已确认';
+  $('ok').textContent = n === segCount - 1 ? '确认并导出 JSON' : '确认并听下一段 →';
+  $('prev').disabled = n === 0;
+  $('next').disabled = n === segCount - 1;
+  const activeCount = answers[n].rows.filter((r) => !r.deleted).length;
+  $('countRows').textContent =
+    ts(segStart(n)) + ' – ' + ts(segEnd(n)) + '　' + activeCount + ' 行' +
+    (answers[n].complete ? '　✓ 已确认' : '');
+  $('zone').style.left = (segStart(n) * pps) + 'px';
+  $('zone').style.width = ((segEnd(n) - segStart(n)) * pps) + 'px';
+}
+
+function mark() {
+  answers[n].touched = true;
+  answers[n].complete = false;
+  store();
+}
+
+function remember(field = null, dest = n) {
+  if (field && typing === field) return;
+  typing = field;
+  historyStack.push([n, selected, clone(answers[n]), dest, dest === n ? null : clone(answers[dest]), null]);
+  if (historyStack.length > 120) historyStack.shift();
+  $('undo').disabled = false;
+}
+
+function makeTracks() {
+  const nav = $('segNav');
+  for (let i = 0; i < segCount; i++) {
+    const b = button('', () => show(i));
+    b.title = ts(segStart(i)) + ' – ' + ts(segEnd(i));
+    nav.append(b);
+  }
+  audioMeta.forEach((meta, i) => {
+    const isMix = hasMix && i === 0;
+    const hasOwnWave = !isSharedMix || isMix;
+    const b = button(meta.name, () => {
+      if (isSharedMix && !isMix) {
+        activeSpeakerLane = i;
+        solos.forEach((btn, j) => {
+          if (j === 0) return;
+          btn.classList.toggle('on', j === activeSpeakerLane);
+          btn.lastChild.textContent = j === activeSpeakerLane ? '● 默认补句轨' : '字幕轨';
+        });
+        return;
+      }
+      switchTo(laneToAudioIdx[i]);
+    });
+    b.append(document.createElement('small'));
+    b.title = isSharedMix && !isMix
+      ? ('选中 ' + meta.name + ' 作为默认补句字幕轨')
+      : ('切换至 ' + meta.name + '，保持当前播放位置');
+    b.className = 'lane' + (isMix ? ' mix' : '');
+    paint(b, i);
+    $('heads').append(b);
+    solos.push(b);
+
+    const lane = document.createElement('div');
+    lane.className = b.className;
+    paint(lane, i);
+    lanes.push(lane);
+    board.append(lane);
+
+    if (hasOwnWave) {
+      const waves = document.createElement('div');
+      waves.className = 'waves';
+      lane.append(waves);
+      for (let j = 0; j < segCount; j++) {
+        const cv = document.createElement('canvas');
+        waves.append(cv);
+      }
+    }
+
+    if (!isSharedMix) {
+      const voiceBtn = button('▶ ' + meta.name, () => hear(cur(), laneToAudioIdx[i]));
+      paint(voiceBtn, i);
+      $('voices').append(voiceBtn);
+    }
+  });
+  if (isSharedMix && audioMeta.length > 0) {
+    const voiceBtn = button('▶ 听本句（共享混音）', () => hear(cur(), 0));
+    paint(voiceBtn, 0);
+    $('voices').append(voiceBtn);
+  }
+}
+
+function drawWaveform(audioIdx) {
+  const data = audioPeaks[audioIdx];
+  const canvases = lanes[audioIdx].querySelectorAll('canvas');
+  if (!canvases.length) return;
+  const height = canvases[0].clientHeight || 32;
+  const ratio = Math.min(2, window.devicePixelRatio || 1);
+  const color = audioMeta[audioIdx].color || '#1d5ec4';
+  canvases.forEach((cv, segIdx) => {
+    const s0 = segStart(segIdx);
+    const s1 = segEnd(segIdx);
+    const segDur = Math.max(0.1, s1 - s0);
+    const width = Math.max(1, Math.ceil(pps * segDur));
+    cv.style.width = (pps * segDur) + 'px';
+    cv.width = Math.round(width * ratio);
+    cv.height = Math.round(height * ratio);
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = color;
+    const basePeak = Math.floor(s0 * peaksPerSec);
+    const segPeaks = Math.max(1, Math.round(segDur * peaksPerSec));
+    for (let x = 0; x < width; x += 2) {
+      const a = basePeak + Math.floor((x * segPeaks) / width);
+      const b = Math.min(data.length, basePeak + Math.ceil(((x + 2) * segPeaks) / width));
+      let peak = 0;
+      for (let p = a; p < b; p++) {
+        if (data[p] > peak) peak = data[p];
+      }
+      const h = Math.max(1, (peak / 255) * (height - 2));
+      ctx.fillRect(x, (height - h) / 2, 1.5, h);
+    }
+  });
+}
+
+function isRowEdited(r) {
+  const o = r.orig_id ? origById.get(r.orig_id) : null;
+  if (!o) return true;
+  return r.start_ms !== o.start_ms || r.end_ms !== o.end_ms || r.text !== o.text || r.track_id !== o.track_id;
+}
+
+function hasDoubtMeta(r) {
+  return Boolean(
+    r && (
+      r.doubt_id ||
+      (Array.isArray(r.candidates) && r.candidates.length > 0) ||
+      (r.readings && Object.keys(r.readings).length > 0)
+    )
+  );
+}
+
+function styleBlock(r, b) {
+  if (!b) return;
+  b.classList.toggle('cut', r.deleted);
+  b.classList.toggle('edited', isRowEdited(r));
+  b.classList.toggle('focus', r === cur());
+  const doubt = hasDoubtMeta(r) && !r.deleted;
+  b.classList.toggle('has-doubt', doubt);
+  const prefix = r.unclear ? '? ' : (r.overlap ? '≋ ' : '');
+  b.firstChild.textContent = prefix + (r.text || '（补话）');
+  let dot = b.querySelector('.doubt-dot');
+  if (doubt && !dot) {
+    dot = document.createElement('i');
+    dot.className = 'doubt-dot';
+    dot.textContent = '疑';
+    b.append(dot);
+  } else if (!doubt && dot) {
+    dot.remove();
+  }
+  const spName = trackNameById.get(r.track_id) || r.track_id;
+  b.title = precise(r.start_ms / 1000) + ' ' + spName + '　' + r.text + (r.note ? '　' + r.note : '');
+  b.setAttribute('aria-label', b.title);
+}
+
+function makeBlocks() {
+  blocks.forEach((b) => b.remove());
+  blocks.clear();
+  const last = Array.from({ length: audioMeta.length }, () => []);
+  const levels = Array.from({ length: audioMeta.length }, () => 0);
+  for (let i = speakerOffset; i < audioMeta.length; i++) {
+    lanes[i].style.height = '';
+    solos[i].style.height = '';
+  }
+  for (const seg of answers) {
+    for (const r of seg.rows) {
+      const spIdx = trackIndexById.get(r.track_id);
+      if (spIdx === undefined) continue;
+      const laneIdx = speakerOffset + spIdx;
+      const b = button('', () => hear(r, k));
+      b.record = r;
+      b.className = 'block';
+      b.append(document.createElement('span'));
+      b.ondblclick = () => { stop(); editText(); };
+      const w = ((r.end_ms - r.start_ms) * pps) / 1000;
+      b.style.left = ((r.start_ms * pps) / 1000) + 'px';
+      b.style.width = Math.max(4, w - 1) + 'px';
+      if (w < 45) b.classList.add('compact');
+      const conflict = last[laneIdx].filter((v) => v.r.end_ms > r.start_ms);
+      let slot = 0;
+      while (conflict.some((v) => v.slot === slot)) slot++;
+      if (slot) b.style.top = 'calc(var(--wave) + ' + (slot * 48) + 'px)';
+      levels[laneIdx] = Math.max(levels[laneIdx], slot);
+      last[laneIdx] = [...conflict, { r, slot }];
+      styleBlock(r, b);
+      lanes[laneIdx].append(b);
+      blocks.set(r, b);
+    }
+  }
+  for (let i = speakerOffset; i < audioMeta.length; i++) {
+    if (levels[i]) {
+      const h = 'calc(var(--wave) + ' + (48 * (1 + levels[i]) + 4) + 'px)';
+      lanes[i].style.height = h;
+      solos[i].style.height = h;
+      lanes[i].querySelectorAll('.block').forEach((b) => { b.style.height = '45px'; });
+    }
+  }
+  stamp();
+}
+
+function layout() {
+  const minPps = Math.max(60, view.clientWidth / segLen);
+  pps = minPps * scale;
+  board.style.width = (pps * totalDuration) + 'px';
+  board.style.setProperty('--sec', pps + 'px');
+  const ticks = $('ticks');
+  ticks.replaceChildren();
+  const step = pps < 48 ? 2 : 1;
+  for (let t = 0; t < totalDuration; t += step) {
+    const s = document.createElement('span');
+    s.style.left = (t * pps) + 'px';
+    s.textContent = ts(t);
+    ticks.append(s);
+  }
+  lanes.forEach((_, i) => drawWaveform(i));
+  makeBlocks();
+  bar();
+  $('minus').disabled = scale <= 0.5;
+  $('plus').disabled = scale >= 4;
+  $('fit').textContent = (view.clientWidth / pps).toFixed(1).replace(/\.0$/, '') + ' 秒';
+}
+
+function reveal(t) {
+  const x = t * pps - view.scrollLeft;
+  if (x < -0.6 || x > view.clientWidth - 1) {
+    view.scrollLeft = Math.max(0, t * pps - view.clientWidth * 0.18);
+  }
+}
+
+function zoom(v) {
+  const point = (view.scrollLeft + view.clientWidth * 0.5) / pps;
+  scale = clamp(v, 0.5, 4);
+  layout();
+  view.scrollLeft = point * pps - view.clientWidth * 0.5;
+}
+
+$('minus').onclick = () => zoom(scale / 1.5);
+$('plus').onclick = () => zoom(scale * 1.5);
+$('fit').onclick = () => {
+  scale = 1;
+  layout();
+  view.scrollLeft = segStart(n) * pps;
+};
+
+function stamp() {
+  $('needle').style.left = clamp(at * pps, 1, totalDuration * pps - 2) + 'px';
+  $('progress').textContent = precise(at);
+  $('play').textContent = paused ? '▶ 播放' : 'Ⅱ 暂停';
+  for (const [r, b] of blocks) {
+    const active = !paused && at * 1000 >= r.start_ms && at * 1000 < r.end_ms;
+    if (active !== b.classList.contains('sounding')) b.classList.toggle('sounding', active);
+  }
+  Array.from($('voices').children).forEach((b, i) => {
+    b.classList.toggle('listening', i === k && !paused && excerpt !== null);
+  });
+}
+
+function stop() {
+  paused = true;
+  audioEls.forEach((a) => { if (a) a.pause(); });
+  stamp();
+}
+
+function start() {
+  const a = audioEls[k];
+  if (!a) return;
+  $('alert').textContent = '';
+  try { a.currentTime = at; } catch {}
+  a.playbackRate = Number($('rate').value) || 1;
+  paused = false;
+  stamp();
+  const p = a.play();
+  if (p && typeof p.catch === 'function') {
+    p.catch((e) => {
+      if (a === audioEls[k] && e.name !== 'AbortError') {
+        stop();
+        $('alert').textContent = '音频未能播放，请确认 audio/ 目录完整并在浏览器中打开。';
+      }
+    });
+  }
+}
+
+function switchTo(i) {
+  const playing = !paused;
+  if (playing && audioEls[k]) at = audioEls[k].currentTime;
+  stop();
+  k = clamp(i, 0, Math.max(0, audioEls.length - 1));
+  solos.forEach((b, j) => {
+    const isMix = hasMix && j === 0;
+    if (isSharedMix) {
+      if (isMix) {
+        b.classList.add('on');
+        b.lastChild.textContent = '● 共享混音';
+      } else {
+        b.classList.toggle('on', j === activeSpeakerLane);
+        b.lastChild.textContent = j === activeSpeakerLane ? '● 默认补句轨' : '字幕轨';
+      }
+      return;
+    }
+    const active = k === laneToAudioIdx[j];
+    b.classList.toggle('on', active);
+    b.lastChild.textContent = active ? '● 正在听' : (isMix ? '混音' : '单听');
+  });
+  if (playing) start();
+}
+
+function setRange(m) {
+  mode = m;
+  excerpt = null;
+  from = segStart(n);
+  to = segEnd(n);
+  if (m === 'run') to = totalDuration;
+  if (m === 'context') {
+    from = Math.max(0, from - 2);
+    to = Math.min(totalDuration, to + 2);
+  }
+}
+
+function hear(r, i) {
+  if (!r) return;
+  stop();
+  choose(r);
+  switchTo(i);
+  mode = 'clip';
+  from = Math.max(0, r.start_ms / 1000 - 0.35);
+  to = excerpt = Math.min(totalDuration, r.end_ms / 1000 + 0.4);
+  at = from;
+  reveal(r.start_ms / 1000);
+  start();
+}
+
+function playPause() {
+  if (!paused) { stop(); return; }
+  if (mode === 'segment') setRange($('continuous').checked ? 'run' : 'segment');
+  if (at >= to || at < from) at = from;
+  reveal(at);
+  start();
+}
+
+function follow() {
+  if (paused || !audioEls[k]) return;
+  at = audioEls[k].currentTime;
+  if (at >= to || audioEls[k].ended) {
+    stop();
+    at = from;
+    if ($('loop').checked) { reveal(at); start(); }
+    else if (mode === 'clip' || mode === 'context') {
+      const c = cur();
+      at = mode === 'clip' && c ? c.start_ms / 1000 : segStart(n);
+      setRange('segment');
+    } else if (mode === 'run') {
+      at = segStart(n);
+      setRange('segment');
+    }
+    stamp();
+    return;
+  }
+  if (mode === 'run' && part(at) !== n && !stopTyping()) focusRow(0, part(at));
+  if ((mode === 'segment' || mode === 'run') && !stopTyping()) {
+    const rows = answers[n].rows;
+    let idx = -1;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (!rows[i].deleted && rows[i].start_ms <= at * 1000 && at * 1000 < rows[i].end_ms) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx >= 0 && idx !== selected) focusRow(idx);
+  }
+  if (!drag && !stopTyping()) reveal(at);
+  stamp();
+}
+setInterval(follow, 35);
+
+function seek(t) {
+  at = clamp(t, 0, Math.max(0, totalDuration - 0.001));
+  const segIdx = part(at);
+  const rows = answers[segIdx].rows;
+  let idx = -1;
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (rows[i].start_ms <= at * 1000) { idx = i; break; }
+  }
+  focusRow(Math.max(0, idx), segIdx);
+  setRange($('continuous').checked ? 'run' : 'segment');
+  stamp();
+}
+
+function clearGesture() {
+  anchor = null;
+  drag = null;
+  ghost.hidden = true;
+  tip.hidden = true;
+  $('cancel').hidden = true;
+  $('guide').textContent = '在说话人轨道空白处左键拖出一句，或左键定起点、右键定终点。拖字幕块可平移或拉长缩短。';
+}
+
+function preview(laneIdx, a, b, e, block = null) {
+  const lane = lanes[laneIdx];
+  const cv = lane.querySelector('canvas');
+  const wave = cv ? (cv.clientHeight || 32) : 6;
+  ghost.hidden = false;
+  paint(ghost, laneIdx);
+  Object.assign(ghost.style, {
+    left: ((a * pps) / 1000) + 'px',
+    width: Math.max(2, ((b - a) * pps) / 1000) + 'px',
+    top: (lane.offsetTop + (block ? block.offsetTop : wave)) + 'px',
+    height: (block ? block.offsetHeight : (lane.clientHeight - wave - 4)) + 'px',
+  });
+  tip.hidden = false;
+  tip.textContent = spanText(a, b);
+  tip.style.left = clamp(e.clientX - 104, 5, window.innerWidth - tip.offsetWidth - 5) + 'px';
+  tip.style.top = Math.max(5, e.clientY - 61) + 'px';
+}
+
+function finishEdit(r) {
+  const rows = answers[n].rows;
+  rows.sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms);
+  selected = Math.max(0, rows.indexOf(r));
+  at = r.start_ms / 1000;
+  setRange('segment');
+  mark();
+  makeBlocks();
+  draw();
+  reveal(at);
+  $('alert').textContent = '';
+}
+
+function createCue(laneIdx, a, b) {
+  clearGesture();
+  stop();
+  if (b <= a) return;
+  const spIdx = clamp(laneIdx - speakerOffset, 0, speakerTracks.length - 1);
+  const seg = part(a / 1000);
+  if (seg !== n) focusRow(0, seg);
+  const r = {
+    id: makeNewId(),
+    orig_id: null,
+    track_id: speakerTracks[spIdx].id,
+    start_ms: a,
+    end_ms: b,
+    text: '',
+    deleted: false,
+    overlap: false,
+    unclear: false,
+    note: '',
+  };
+  remember();
+  answers[n].rows.push(r);
+  finishEdit(r);
+  editText();
+}
+
+function changeTime(r, a, b) {
+  if (!r || r.deleted || !Number.isInteger(a) || !Number.isInteger(b) || a < 0 || a >= b || b > totalMs) {
+    $('alert').textContent = '请把起止点放在 0 到 ' + totalDuration.toFixed(1) + ' 秒内，且终点晚于起点。';
+    return;
+  }
+  if (a === r.start_ms && b === r.end_ms) return;
+  clearGesture();
+  stop();
+  choose(r);
+  const nextSeg = part(a / 1000);
+  remember(null, nextSeg);
+  if (nextSeg !== n) {
+    const q = answers[n];
+    q.rows.splice(selected, 1);
+    q.complete = false;
+    q.touched = true;
+    n = nextSeg;
+    answers[n].rows.push(r);
+  }
+  const source = r.orig_id ? origById.get(r.orig_id) : null;
+  if (source) r.original_ms = [source.start_ms, source.end_ms];
+  r.start_ms = a;
+  r.end_ms = b;
+  finishEdit(r);
+}
+
+function applyNumbers() {
+  const a = $('startAt').valueAsNumber;
+  const b = $('endAt').valueAsNumber;
+  changeTime(cur(), Math.round(a * 1000), Math.round(b * 1000));
+}
+
+$('applyTime').onclick = applyNumbers;
+$('timing').onkeydown = (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); applyNumbers(); }
+};
+$('exact').onclick = () => {
+  const r = cur();
+  if (!r) return;
+  stop();
+  mode = 'clip';
+  from = at = r.start_ms / 1000;
+  to = excerpt = r.end_ms / 1000;
+  reveal(at);
+  start();
+};
+$('originalTime').onclick = () => {
+  const r = cur();
+  const o = r && r.orig_id ? origById.get(r.orig_id) : null;
+  if (o) changeTime(r, o.start_ms, o.end_ms);
+};
+
+function updateTime(r) {
+  $('timing').hidden = !r;
+  if (!r) return;
+  $('startAt').value = (r.start_ms / 1000).toFixed(3);
+  $('endAt').value = (r.end_ms / 1000).toFixed(3);
+  $('duration').textContent = '时长 ' + ((r.end_ms - r.start_ms) / 1000).toFixed(3) + ' 秒';
+  ['applyTime', 'startAt', 'endAt'].forEach((id) => { $(id).disabled = r.deleted; });
+  const o = r.orig_id ? origById.get(r.orig_id) : null;
+  $('originalTime').disabled = r.deleted || !o || (r.start_ms === o.start_ms && r.end_ms === o.end_ms);
+}
+
+function rangeFor(d, e) {
+  const t = msAt(e);
+  if (d.type === 'left') return [Math.min(t, d.r.end_ms - 1), d.r.end_ms];
+  if (d.type === 'right') return [d.r.start_ms, Math.max(t, d.r.start_ms + 1)];
+  if (d.type === 'move') {
+    const len = d.r.end_ms - d.r.start_ms;
+    const a = clamp(d.r.start_ms + t - d.t, 0, totalMs - len);
+    return [a, a + len];
+  }
+  return [Math.min(d.t, t), Math.max(d.t, t)];
+}
+
+function edgeAt(el, e) {
+  const rect = el.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const w = Math.min(rect.width * 0.29, e.pointerType === 'touch' ? 13 : 8);
+  return x < w ? 'left' : x > rect.width - w ? 'right' : 'move';
+}
+
+function finishAnchor(e) {
+  const end = msAt(e);
+  if (end <= anchor.t) {
+    $('guide').textContent = '终点要在起点右边。请重新右键选终点，或按 Esc 取消。';
+    return;
+  }
+  createCue(anchor.i, anchor.t, end);
+}
+
+board.oncontextmenu = (e) => {
+  if (anchor || e.target.closest('.lane') || drag) {
+    e.preventDefault();
+    if (anchor) finishAnchor(e);
+  }
+};
+board.onpointerdown = (e) => {
+  if (drag) return;
+  if ((e.button === 2 || (e.button === 0 && e.ctrlKey)) && anchor) {
+    e.preventDefault();
+    finishAnchor(e);
+    return;
+  }
+  if (e.button !== 0 || e.ctrlKey) return;
+  const el = e.target.closest('.block');
+  const laneEl = e.target.closest('.lane');
+  const i = lanes.indexOf(laneEl);
+  const t = msAt(e);
+  const id = e.pointerId;
+  const x = e.clientX;
+  clearGesture();
+  $('alert').textContent = '';
+  if (el) {
+    const r = el.record;
+    if (r.deleted) return;
+    drag = { type: edgeAt(el, e), id, x, t, r, i, el };
+    el.setPointerCapture(id);
+    return;
+  }
+  e.preventDefault();
+  if (document.activeElement) document.activeElement.blur();
+  const canCreate = i >= speakerOffset && e.target.tagName !== 'CANVAS';
+  drag = { type: canCreate ? 'create' : 'seek', id, x, t, i, play: !paused || e.target.tagName === 'CANVAS' };
+  board.setPointerCapture(id);
+  stop();
+  if (canCreate) { at = t / 1000; stamp(); preview(i, t, t, e); }
+  else seek(pointerTime(e));
+};
+board.onpointermove = (e) => {
+  if (!drag) {
+    const el = e.target.closest('.block');
+    if (el && !el.record.deleted) el.style.cursor = edgeAt(el, e) === 'move' ? 'grab' : 'ew-resize';
+    if (anchor) preview(anchor.i, anchor.t, Math.max(anchor.t, msAt(e)), e);
+    return;
+  }
+  const d = drag;
+  if (d.id !== e.pointerId) return;
+  if (!d.moved && Math.abs(e.clientX - d.x) > 2) {
+    d.moved = true;
+    board.setPointerCapture(d.id);
+    stop();
+  }
+  if (d.type === 'seek') { seek(pointerTime(e)); return; }
+  if (d.moved) {
+    const [a, b] = rangeFor(d, e);
+    preview(d.i, a, b, e, d.el);
+  }
+};
+board.onpointerup = (e) => {
+  const d = drag;
+  if (!d || d.id !== e.pointerId) return;
+  drag = null;
+  ghost.hidden = true;
+  tip.hidden = true;
+  if (d.type === 'seek') { if (d.play && !d.moved) start(); return; }
+  if (d.moved) {
+    const [a, b] = rangeFor(d, e);
+    if (d.r) changeTime(d.r, a, b);
+    else createCue(d.i, a, b);
+  } else if (!d.r) {
+    anchor = d;
+    preview(d.i, d.t, d.t, e);
+    tip.hidden = true;
+    $('cancel').hidden = false;
+    $('guide').textContent =
+      audioMeta[d.i].name + '　起点 ' + msText(d.t) + '，在终点按右键，或按 Esc 取消。';
+  }
+};
+board.onpointercancel = clearGesture;
+window.addEventListener('pointerup', () => { if (drag) clearGesture(); });
+window.addEventListener('blur', clearGesture);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') clearGesture(); }, true);
+document.addEventListener('pointerdown', (e) => { if (anchor && !board.contains(e.target)) clearGesture(); }, true);
+$('cancel').onclick = clearGesture;
+clearGesture();
+
+function components(r) {
+  return r.parts ? r.parts.flatMap(components) : [r];
+}
+
+function sameTrackNext() {
+  const r = cur();
+  if (!r || r.deleted) return null;
+  const allRows = answers.flatMap((q) => q.rows);
+  const idx = allRows.indexOf(r);
+  if (idx < 0) return null;
+  return allRows.slice(idx + 1).find((z) => !z.deleted && z.track_id === r.track_id) || null;
+}
+
+function showMerge() {
+  const r = cur();
+  const next = sameTrackNext();
+  $('merge').disabled = !next;
+  $('split').hidden = !(r && r.parts);
+  $('split').disabled = Boolean(r && r.deleted);
+  const canSplit = Boolean(r && !r.deleted && (r.end_ms - r.start_ms) >= 200);
+  $('cutLine').disabled = !canSplit;
+  const sel = $('splitTarget');
+  const prevChoice = sel.value;
+  sel.replaceChildren();
+  const others = r ? speakerTracks.filter((tr) => tr.id !== r.track_id) : [];
+  others.forEach((tr) => sel.add(new Option(tr.name, tr.id)));
+  if (others.some((tr) => tr.id === prevChoice)) sel.value = prevChoice;
+  else if (others.length) sel.value = others[0].id;
+  sel.disabled = !canSplit || !others.length;
+  $('cutAssign').disabled = !canSplit || !others.length;
+  const label = next ? (msText(next.start_ms) + '　' + next.text.replace(/\s+/g, ' ')) : '该轨道后面没有字幕';
+  $('candidate').textContent = label;
+  $('candidate').title = label;
+  $('mergeRow').hidden = !r || r.deleted;
+}
+
+function replaceRows(before, after) {
+  clearGesture();
+  stop();
+  historyStack.push([n, selected, null, null, null, clone(answers)]);
+  if (historyStack.length > 120) historyStack.shift();
+  typing = null;
+  $('undo').disabled = false;
+  for (const r of before) {
+    const q = answers[part(r.start_ms / 1000)];
+    const idx = q.rows.indexOf(r);
+    if (idx >= 0) q.rows.splice(idx, 1);
+    q.touched = true;
+    q.complete = false;
+  }
+  for (const r of after) {
+    const q = answers[part(r.start_ms / 1000)];
+    q.rows.push(r);
+    q.rows.sort((a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms);
+    q.touched = true;
+    q.complete = false;
+  }
+  n = part(after[0].start_ms / 1000);
+  $('remark').hidden = true;
+  $('detail').hidden = true;
+  finishEdit(after[0]);
+}
+
+$('merge').onclick = () => {
+  const a = cur();
+  const b = sameTrackNext();
+  if (!a || !b) return;
+  const left = a.text.trimEnd();
+  const right = b.text.trimStart();
+  const joiner = /[a-zA-Z]$/.test(left) && /^[a-zA-Z]/.test(right) ? ' ' : '';
+  const merged = {
+    id: makeNewId(),
+    orig_id: null,
+    parts: [clone(a), clone(b)],
+    track_id: a.track_id,
+    start_ms: a.start_ms,
+    end_ms: Math.max(a.end_ms, b.end_ms),
+    text: left + joiner + right,
+    note: [a.note, b.note].filter(Boolean).join(' / '),
+    deleted: false,
+    overlap: a.overlap || b.overlap,
+    unclear: a.unclear || b.unclear,
+  };
+  replaceRows([a, b], [merged]);
+  $('status').textContent = '已合并 ' + components(merged).length + ' 句，原稿已保留';
+};
+
+$('split').onclick = () => {
+  const r = cur();
+  if (!r || !r.parts || r.deleted) return;
+  replaceRows([r], r.parts.map((p) => clone(p)));
+  $('status').textContent = '已拆回合并前的原文和时间，按 Z 可撤销';
+};
+
+function splitCueAtCurrent(r, secondTrackId) {
+  if (!r || r.deleted || (r.end_ms - r.start_ms) < 200) return;
+  const playMs = Math.round(at * 1000);
+  const splitMs = (playMs > r.start_ms + 80 && playMs < r.end_ms - 80)
+    ? playMs
+    : Math.round((r.start_ms + r.end_ms) / 2);
+  const ta = $('lines').querySelector('textarea');
+  let leftText = r.text;
+  let rightText = '';
+  if (ta && ta.selectionStart > 0 && ta.selectionStart < r.text.length) {
+    leftText = r.text.slice(0, ta.selectionStart).trim();
+    rightText = r.text.slice(ta.selectionStart).trim();
+  } else if (r.text.includes('\n')) {
+    const idx = r.text.indexOf('\n');
+    leftText = r.text.slice(0, idx).trim();
+    rightText = r.text.slice(idx + 1).trim();
+  } else if (r.text.length >= 2) {
+    const mid = Math.ceil(r.text.length / 2);
+    leftText = r.text.slice(0, mid).trim();
+    rightText = r.text.slice(mid).trim();
+  }
+  const first = { ...clone(r), id: makeNewId(), orig_id: null, parts: undefined, end_ms: splitMs, text: leftText };
+  const second = {
+    ...clone(r),
+    id: makeNewId(),
+    orig_id: null,
+    parts: undefined,
+    track_id: secondTrackId || r.track_id,
+    start_ms: splitMs,
+    text: rightText,
+  };
+  delete first.parts;
+  delete second.parts;
+  replaceRows([r], [first, second]);
+  if (secondTrackId && secondTrackId !== r.track_id) {
+    choose(second);
+    $('status').textContent = '已拆句并将后半句转给 ' + (trackNameById.get(secondTrackId) || secondTrackId) + '，按 Z 可撤销';
+  } else {
+    $('status').textContent = '已拆为两句，按 Z 可撤销';
+  }
+}
+
+$('cutLine').onclick = () => {
+  const r = cur();
+  if (r) splitCueAtCurrent(r, r.track_id);
+};
+
+$('cutAssign').onclick = () => {
+  const r = cur();
+  const targetId = $('splitTarget').value;
+  if (r && targetId) splitCueAtCurrent(r, targetId);
+};
+
+function focusRow(i, seg = n) {
+  if (!answers[seg]) return;
+  const old = cur();
+  n = seg;
+  selected = answers[seg].rows.length ? clamp(i, 0, answers[seg].rows.length - 1) : 0;
+  if (old !== cur()) {
+    typing = null;
+    $('remark').hidden = true;
+  }
+  if (old && blocks.get(old)) blocks.get(old).classList.remove('focus');
+  if (cur() && blocks.get(cur())) blocks.get(cur()).classList.add('focus');
+  draw();
+}
+
+function choose(r) {
+  const segIdx = part(r.start_ms / 1000);
+  focusRow(answers[segIdx].rows.indexOf(r), segIdx);
+}
+
+function renderDoubtBox(r) {
+  const box = $('doubtBox');
+  const candsEl = $('doubtCands');
+  const metaEl = $('doubtMeta');
+  candsEl.replaceChildren();
+  metaEl.replaceChildren();
+  const cands = r && !r.deleted && Array.isArray(r.candidates) ? r.candidates : [];
+  const readings = r && !r.deleted && r.readings && typeof r.readings === 'object' ? Object.entries(r.readings) : [];
+  const danmaku = r && !r.deleted && Array.isArray(r.danmaku) ? r.danmaku : [];
+  if (!cands.length && !readings.length && !danmaku.length) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  $('doubtTitle').textContent = (r.doubt_id ? ('[' + r.doubt_id + '] ') : '') + '第 3 步字词疑点候选（点击直接替换，Z 可撤销）';
+  cands.forEach((cand) => {
+    const txt = String((cand && cand.text) || '').trim();
+    if (!txt) return;
+    const srcs = Array.isArray(cand.sources) && cand.sources.length ? ('（' + cand.sources.join('/') + '）') : '';
+    const btn = button(txt + srcs, () => {
+      remember();
+      r.text = txt;
+      mark();
+      styleBlock(r, blocks.get(r));
+      draw();
+      $('status').textContent = '已套用候选字词，按 Z 可撤销';
+    });
+    if (r.text.trim() === txt) btn.className = 'active';
+    candsEl.append(btn);
+  });
+  if (readings.length) {
+    const line = document.createElement('div');
+    line.textContent = '各识别器原读法：' + readings.map(([src, val]) => src + '「' + val + '」').join('　');
+    metaEl.append(line);
+  }
+  if (danmaku.length) {
+    const line = document.createElement('div');
+    line.textContent = '周边弹幕：' + danmaku.join(' ｜ ');
+    metaEl.append(line);
+  }
+}
+
+function draw() {
+  const r = cur();
+  updateTime(r);
+  showMerge();
+  renderDoubtBox(r);
+  document.querySelectorAll('#voices button,#base,#memo').forEach((el) => { el.disabled = !r; });
+  if (!r) {
+    $('which').textContent = '本段没有字幕';
+    $('lines').replaceChildren();
+    $('detail').hidden = true;
+    $('remark').hidden = true;
+    $('back').disabled = n === 0;
+    $('forward').disabled = n === segCount - 1;
+    bar();
+    return;
+  }
+  const b = r.orig_id ? origById.get(r.orig_id) : null;
+  $('which').textContent = precise(r.start_ms / 1000) + ' – ' + precise(r.end_ms / 1000);
+  $('before').textContent = r.parts
+    ? '合并来源　' + components(r).map((v) => msText(v.start_ms) + ' ' + v.text).join(' ／ ')
+    : b
+      ? '原稿　' + (trackNameById.get(b.track_id) || b.track_id) + '　' + b.text
+      : '这是新补的句子';
+  $('restore').disabled = !b;
+  $('back').disabled = n === 0 && selected === 0;
+  $('forward').disabled = n === segCount - 1 && selected === answers[n].rows.length - 1;
+  $('remark').value = r.note || '';
+  $('memo').textContent = r.note ? '备注 •' : '备注';
+
+  const row = document.createElement('div');
+  row.className = 'line';
+  row.classList.toggle('cut', r.deleted);
+
+  const trackSel = document.createElement('select');
+  trackSel.setAttribute('aria-label', '归属轨道');
+  speakerTracks.forEach((tr) => trackSel.add(new Option(tr.name, tr.id)));
+  trackSel.value = r.track_id;
+
+  const input = document.createElement('textarea');
+  input.rows = 1;
+  input.setAttribute('aria-label', '字幕');
+  input.value = r.text;
+  input.placeholder = '在这里输入或修订字幕';
+
+  function look() {
+    const spIdx = trackIndexById.get(r.track_id) || 0;
+    paint(row, speakerOffset + spIdx);
+    row.classList.toggle('changed', !r.deleted && isRowEdited(r));
+  }
+
+  trackSel.onchange = () => {
+    remember();
+    r.track_id = trackSel.value;
+    look();
+    showMerge();
+    mark();
+    makeBlocks();
+    trackSel.blur();
+  };
+
+  const fit = () => {
+    input.style.height = 'auto';
+    input.style.height = (input.scrollHeight + 2) + 'px';
+  };
+  input.onfocus = () => { if (!paused) stop(); };
+  input.onblur = () => { typing = null; };
+  input.oninput = () => {
+    remember(input);
+    fit();
+    r.text = input.value;
+    look();
+    mark();
+    styleBlock(r, blocks.get(r));
+  };
+
+  row.append(trackSel, input);
+  [['overlap', '叠话'], ['unclear', '听不清']].forEach(([prop, text]) => {
+    const label = document.createElement('label');
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.checked = Boolean(r[prop]);
+    check.onchange = () => {
+      remember();
+      r[prop] = check.checked;
+      mark();
+      styleBlock(r, blocks.get(r));
+      check.blur();
+    };
+    label.append(check, ' ' + text);
+    row.append(label);
+  });
+  if (r.deleted) row.querySelectorAll('input,textarea,select').forEach((e) => { e.disabled = true; });
+  row.append(button(r.deleted ? '恢复' : '删除', () => {
+    remember();
+    r.deleted = !r.deleted;
+    mark();
+    draw();
+    styleBlock(r, blocks.get(r));
+  }));
+  look();
+  $('lines').replaceChildren(row);
+  fit();
+  bar();
+}
+
+function editText() {
+  stop();
+  const ta = $('lines').querySelector('textarea');
+  if (ta && !ta.disabled) ta.focus();
+}
+
+function show(i) {
+  if (i < 0 || i >= segCount) return;
+  stop();
+  focusRow(0, i);
+  setRange('segment');
+  at = from;
+  view.scrollLeft = at * pps;
+  $('alert').textContent = '';
+  stamp();
+}
+
+function selectNear(d) {
+  stop();
+  let i = selected + d;
+  let j = n;
+  while (i < 0 && j > 0) { j--; i = answers[j].rows.length - 1; }
+  while (i >= answers[j].rows.length && j < segCount - 1) { j++; i = 0; }
+  focusRow(Math.max(0, i), j);
+  setRange('segment');
+  const c = cur();
+  at = c ? c.start_ms / 1000 : segStart(n);
+  reveal(at);
+  stamp();
+}
+
+$('play').onclick = playPause;
+$('restart').onclick = () => {
+  stop();
+  setRange($('continuous').checked ? 'run' : 'segment');
+  at = from;
+  reveal(at);
+  start();
+};
+$('context').onclick = () => {
+  stop();
+  setRange('context');
+  at = from;
+  reveal(at);
+  start();
+};
+$('rate').onchange = () => {
+  if (audioEls[k]) audioEls[k].playbackRate = Number($('rate').value) || 1;
+};
+$('continuous').onchange = () => {
+  if (mode === 'segment' || mode === 'run') setRange($('continuous').checked ? 'run' : 'segment');
+  $('continuous').blur();
+};
+$('prev').onclick = () => show(n - 1);
+$('next').onclick = () => show(n + 1);
+$('back').onclick = () => selectNear(-1);
+$('forward').onclick = () => selectNear(1);
+$('add').onclick = () => {
+  const a = clamp(Math.round(at * 1000), 0, Math.max(0, totalMs - 1));
+  const laneIdx = isSharedMix
+    ? clamp(activeSpeakerLane, speakerOffset, audioMeta.length - 1)
+    : (k >= speakerOffset ? k : speakerOffset);
+  createCue(laneIdx, a, Math.min(a + 1200, totalMs));
+};
+$('ok').onclick = () => {
+  const bad = answers[n].rows.findIndex((r) => !r.deleted && !r.text.trim() && !r.unclear);
+  if (bad >= 0) {
+    focusRow(bad);
+    editText();
+    $('status').textContent = '空行请填写、删除或勾选听不清。';
+    return;
+  }
+  answers[n].complete = true;
+  answers[n].touched = true;
+  store();
+  if (n === segCount - 1) {
+    stop();
+    $('save').click();
+    return;
+  }
+  show(n + 1);
+  switchTo(0);
+  $('restart').click();
+};
+$('base').onclick = () => { $('detail').hidden = !$('detail').hidden; };
+$('memo').onclick = () => {
+  stop();
+  $('remark').hidden = !$('remark').hidden;
+  if (!$('remark').hidden) $('remark').focus();
+};
+$('remark').oninput = (e) => {
+  const r = cur();
+  if (!r) return;
+  remember(e.target);
+  r.note = e.target.value;
+  styleBlock(r, blocks.get(r));
+  $('memo').textContent = r.note ? '备注 •' : '备注';
+  mark();
+};
+$('remark').onblur = () => { typing = null; };
+$('restore').onclick = () => {
+  const r = cur();
+  const b = r && r.orig_id ? origById.get(r.orig_id) : null;
+  if (!b) return;
+  remember();
+  Object.assign(r, { text: b.text, track_id: b.track_id, deleted: false });
+  mark();
+  makeBlocks();
+  draw();
+};
+$('undo').onclick = () => {
+  if (!historyStack.length) return;
+  const [i, j, q, dest, other, all] = historyStack.pop();
+  clearGesture();
+  stop();
+  typing = null;
+  n = i;
+  selected = j;
+  if (all) answers = all;
+  else {
+    if (other) answers[dest] = other;
+    answers[n] = q;
+  }
+  setRange('segment');
+  const c = cur();
+  at = c ? c.start_ms / 1000 : segStart(n);
+  makeBlocks();
+  draw();
+  reveal(at);
+  store();
+  $('undo').disabled = !historyStack.length;
+};
+
+function serializeRow(r) {
+  const obj = {
+    id: r.id,
+    orig_id: r.orig_id || null,
+    track_id: r.track_id,
+    track_name: trackNameById.get(r.track_id) || r.track_id,
+    start_s: round3(r.start_ms / 1000),
+    end_s: round3(r.end_ms / 1000),
+    text: r.text,
+    deleted: Boolean(r.deleted),
+    overlap: Boolean(r.overlap),
+    unclear: Boolean(r.unclear),
+    note: String(r.note || ''),
+  };
+  if (r.parts && r.parts.length >= 2) obj.parts = r.parts.map(serializeRow);
+  return obj;
+}
+
+function buildExportPayload() {
+  const rows = [];
+  const segments = answers.map((seg, i) => {
+    seg.rows.forEach((r) => rows.push(serializeRow(r)));
+    return {
+      index: i,
+      start_s: round3(segStart(i)),
+      end_s: round3(segEnd(i)),
+      complete: Boolean(seg.complete),
+      touched: Boolean(seg.touched),
+    };
+  });
+  return {
+    schema: 'multitrack-timeline-v1',
+    audio_source_mode: audioSourceMode,
+    title: DATA.title,
+    storage_key: storageKey,
+    content_hash: DATA.content_hash,
+    segment_s: segLen,
+    duration_s: totalDuration,
+    offset_s: Number(DATA.offset_s) || 0,
+    exported_at: new Date().toISOString(),
+    tracks: speakerTracks.map((t) => ({ id: t.id, name: t.name })),
+    segments,
+    rows,
+  };
+}
+
+function parseImportRow(r) {
+  const start_ms = clamp(Math.round(Number(r.start_s) * 1000), 0, Math.max(0, totalMs - 1));
+  const end_ms = clamp(Math.round(Number(r.end_s) * 1000), start_ms + 1, totalMs);
+  const out = {
+    id: String(r.id || makeNewId()),
+    orig_id: r.orig_id ? String(r.orig_id) : null,
+    track_id: r.track_id,
+    start_ms,
+    end_ms,
+    text: String(r.text || ''),
+    deleted: Boolean(r.deleted),
+    overlap: Boolean(r.overlap),
+    unclear: Boolean(r.unclear),
+    note: String(r.note || ''),
+  };
+  if (Array.isArray(r.parts) && r.parts.length >= 2) {
+    out.parts = r.parts.map(parseImportRow);
+  }
+  return out;
+}
+
+function outJson() {
+  return JSON.stringify(buildExportPayload(), null, 2);
+}
+
+$('save').onclick = () => {
+  store();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([outJson()], { type: 'application/json' }));
+  const safeName = (DATA.title || 'multitrack-review').replace(/[\\/:*?"<>|\s]+/g, '-');
+  a.download = safeName + '-review.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+};
+
+$('copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(outJson());
+    $('status').textContent = '已复制审校 JSON。';
+    $('copy').textContent = '已复制';
+  } catch {
+    $('save').click();
+    $('copy').textContent = '已导出';
+  }
+  setTimeout(() => { $('copy').textContent = '复制结果'; }, 1600);
+};
+
+$('load').onclick = () => $('file').click();
+$('file').onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const parsed = JSON.parse(await f.text());
+    if (
+      !parsed || parsed.schema !== 'multitrack-timeline-v1' ||
+      parsed.storage_key !== storageKey ||
+      !Array.isArray(parsed.segments) || parsed.segments.length !== segCount ||
+      !Array.isArray(parsed.rows)
+    ) throw new Error('schema mismatch');
+    const incoming = Array.from({ length: segCount }, (_, i) => ({
+      index: i,
+      start_s: round3(segStart(i)),
+      end_s: round3(segEnd(i)),
+      rows: [],
+      complete: Boolean(parsed.segments[i].complete),
+      touched: Boolean(parsed.segments[i].touched),
+    }));
+    for (const rawRow of parsed.rows) {
+      const converted = parseImportRow(rawRow);
+      incoming[part(converted.start_ms / 1000)].rows.push(converted);
+    }
+    incoming.forEach((s) => s.rows.sort((a, b) => a.start_ms - b.start_ms));
+    if (!validSegments(incoming)) throw new Error('invalid rows');
+    answers = answers.map((q, i) => (q.touched || q.complete ? q : incoming[i]));
+    historyStack = [];
+    $('undo').disabled = true;
+    makeBlocks();
+    show(n);
+    store();
+    $('status').textContent = '已导入未修改段落的审校进度';
+  } catch {
+    $('alert').textContent = '无法导入，请选择本页导出的 multitrack-timeline-v1 JSON 文件。';
+  }
+  e.target.value = '';
+};
+
+document.onkeydown = (e) => {
+  if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+  const key = e.key.toLowerCase();
+  if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) {
+    if ((key === 'escape' || key === 'enter') && !e.shiftKey) {
+      e.preventDefault();
+      e.target.blur();
+    }
+    return;
+  }
+  if (!cur()) {
+    if (key === 'z') $('undo').click();
+    return;
+  }
+  if (key === 'arrowup' || key === 'arrowdown') {
+    e.preventDefault();
+    selectNear(key === 'arrowup' ? -1 : 1);
+  } else if (key === 'p' || (key === ' ' && e.shiftKey)) {
+    e.preventDefault();
+    stop();
+    switchTo(0);
+    setRange('run');
+    const c = cur();
+    at = c ? c.start_ms / 1000 : segStart(n);
+    start();
+  } else if (key === ' ') {
+    e.preventDefault();
+    playPause();
+  } else if (/^[1-5]$/.test(key) && !cur().deleted) {
+    const idx = Number(key) - 1;
+    if (idx < speakerTracks.length) {
+      const sel = $('lines').querySelector('select');
+      if (sel) {
+        sel.value = speakerTracks[idx].id;
+        sel.onchange();
+        if (paused && selected + 1 < answers[n].rows.length) {
+          selectNear(1);
+          if ($('auto').checked) hear(cur(), 0);
+        }
+      }
+    }
+  } else if (key === 'e') {
+    e.preventDefault();
+    editText();
+  } else if (key === 'm') {
+    $('merge').click();
+  } else if (key === 'n') {
+    $('memo').click();
+  } else if (key === 'z') {
+    $('undo').click();
+  } else if (key === 'arrowleft' || key === '[') {
+    show(n - 1);
+  } else if (key === 'arrowright' || key === ']') {
+    show(n + 1);
+  }
+};
+
+makeTracks();
+layout();
+show(Math.max(0, answers.findIndex((a) => !a.complete)));
+switchTo(0);
+
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    layout();
+    reveal(at);
+    const ta = $('lines').querySelector('textarea');
+    if (ta) {
+      ta.style.height = 'auto';
+      ta.style.height = (ta.scrollHeight + 2) + 'px';
+    }
+  }, 120);
+});
+})();
+</script>
+</body>
+</html>

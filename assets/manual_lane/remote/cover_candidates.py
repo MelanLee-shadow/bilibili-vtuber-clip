@@ -86,10 +86,10 @@ def generate(job, kind, prompt, reference, out_path, canvas=None):
     if job["repo"] not in sys.path:     # once per process, not once per call
         sys.path.insert(0, job["repo"])
     from pathlib import Path
+    from src.autoslice import provider_failure_class as pfc
     from src.autoslice.cover_generation import _call_cpa_image_edit
 
-    base = os.environ.get("CPA_BASE_URL", "").strip().rstrip("/")
-    api_key = os.environ.get("CPA_API_KEY", "")
+    base, api_key, _cred_src = pfc.resolve_api_credentials()
     call = {"kind": "image_edit", "candidate": kind, "rc": 1}
     CALLS.append(call)
     started = time.monotonic()

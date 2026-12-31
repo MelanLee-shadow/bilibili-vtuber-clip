@@ -20,13 +20,44 @@ its points only there too: the game three colleagues play is not lifted over the
 
 from __future__ import annotations
 
+import functools
+import importlib
+import inspect
 import json
-from collections.abc import Callable, Mapping, Sequence
+import math
+import re
+from collections.abc import Callable, Collection, Mapping, Sequence
 from functools import lru_cache
-from typing import Any, Protocol
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
 from . import channel, discover_voices
 from .srt_text import _json_object_from_text
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+if TYPE_CHECKING:  # pragma: no cover
+    class _IC:
+        @staticmethod
+        def ensure(pred: Callable[..., Any], *_a: Any, **_k: Any) -> Callable[[_F], _F]: ...
+    ensure = _IC.ensure
+else:
+    try:  # pragma: no cover
+        ensure = importlib.import_module("icontract").ensure
+    except ImportError:  # pragma: no cover
+        def ensure(pred: Callable[..., Any], *_a: Any, **_k: Any) -> Callable[[_F], _F]:
+            def _dec(fn: _F) -> _F:
+                sig, pnames = inspect.signature(fn), set(inspect.signature(pred).parameters)
+                @functools.wraps(fn)
+                def _wrap(*a: Any, **k: Any) -> Any:
+                    bound = sig.bind(*a, **k)
+                    bound.apply_defaults()
+                    res = fn(*a, **k)
+                    env = {**bound.arguments, "result": res}
+                    if not pred(**{x: env[x] for x in pnames if x in env}):
+                        raise AssertionError(f"postcondition failed in {fn.__name__}")
+                    return res
+                return _wrap  # type: ignore[return-value]
+            return _dec
 
 ASSET = "core_draws.json"
 SCHEMA = "core-draws.v1"
@@ -47,9 +78,10 @@ class DrawsError(RuntimeError):
     """The labelling answer is not usable (the recording is left for the next run, like a failed recall call)."""
 
 
-@lru_cache(maxsize=1)
-def load() -> dict[str, Any] | None:
-    path = channel.asset(ASSET)
+_DrawsDoc = dict[str, Any]
+
+
+def _load_from_path(path: Path) -> _DrawsDoc | None:
     if not path.exists():
         return None
     doc = json.loads(path.read_text(encoding="utf-8"))
@@ -101,6 +133,39 @@ def load() -> dict[str, Any] | None:
     return doc
 
 
+def _load_uncached() -> _DrawsDoc | None:
+    return _load_from_path(channel.asset(ASSET))
+
+
+@lru_cache(maxsize=8)
+def _load_cached(path_str: str, _mtime_ns: int, _size: int) -> _DrawsDoc | None:
+    return _load_from_path(Path(path_str))
+
+
+class _CoreDrawsLoad:
+    __name__ = "load"
+    __qualname__ = "load"
+    __wrapped__ = staticmethod(_load_uncached)
+
+    def __call__(self) -> _DrawsDoc | None:
+        path = channel.asset(ASSET)
+        if not isinstance(path, Path):
+            return _load_from_path(path)
+        return _load_cached(*channel.file_cache_key(path))
+
+    def cache_clear(self) -> None:
+        _load_cached.cache_clear()
+
+    def cache_info(self) -> Any:
+        return _load_cached.cache_info()
+
+    def cache_parameters(self) -> dict[str, int | bool | None]:
+        return channel.lru_cache_parameters(_load_cached)
+
+
+load = _CoreDrawsLoad()
+
+
 def beat_asset() -> dict[str, Any] | None:
     """The channel's optional short-exchange detection rules."""
     asset = load()
@@ -113,21 +178,106 @@ def has_stories(asset: Mapping[str, Any] | None = None) -> bool:
     return asset is not None and "stories" in asset
 
 
-def points(entry: Mapping[str, Any], asset: Mapping[str, Any] | None = None) -> float:
+def _peer_tokens(peer_guests: Collection[str]) -> tuple[set[str], set[str]]:
+    """Return (non_ascii_tokens, word_bounded_ascii_tokens) for confirmed colleague peer matching."""
+    non_ascii: set[str] = set()
+    ascii_words: set[str] = set()
+    for raw in peer_guests:
+        s = str(raw or "").strip()
+        if not s:
+            continue
+        if s.isascii():
+            if len(s) >= 2:
+                ascii_words.add(s.lower())
+            continue
+        non_ascii.add(s.lower())
+        short = re.sub(r"[A-Za-z0-9_.\-\s]+$", "", s).strip()
+        if len(short) >= 2:
+            non_ascii.add(short.lower())
+        for latin in re.findall(r"[A-Za-z]{4,}", s):
+            ascii_words.add(latin.lower())
+    return non_ascii, ascii_words
+
+
+def _collab_peer_active(
+    entry: Mapping[str, Any],
+    peer_guests: Collection[str] | None,
+    *,
+    is_multi_state: bool = False,
+) -> bool:
+    """When day-level `peer_guests` or `is_multi_state` is supplied, `collab` applies only on multi-person collab days."""
+    if is_multi_state and not peer_guests:
+        return entry.get("has_nonhost_voice") is not False
+    if peer_guests is None:
+        return True
+    non_ascii, ascii_words = _peer_tokens(peer_guests)
+    if not non_ascii and not ascii_words:
+        return False
+    nh = entry.get("has_nonhost_voice")
+    if nh is None or nh is True:
+        return True
+    parts = [str(entry.get("hook") or ""), str(entry.get("text") or "")]
+    cd = entry.get("core_draws")
+    if isinstance(cd, Mapping):
+        parts.append(str(cd.get("why") or ""))
+    for pk in entry.get("peaks") or ():
+        if isinstance(pk, Mapping):
+            parts.extend((str(pk.get("who") or ""), str(pk.get("quote") or ""), str(pk.get("why") or "")))
+    haystack = " ".join(parts).lower()
+    if any(tok in haystack for tok in non_ascii):
+        return True
+    return any(re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", haystack) for tok in ascii_words)
+
+
+def _effective_draws(
+    entry: Mapping[str, Any],
+    peer_guests: Collection[str] | None,
+    *,
+    is_multi_state: bool = False,
+) -> list[str]:
+    label = entry.get("core_draws")
+    if not isinstance(label, Mapping):
+        return []
+    raw = [str(k) for k in label.get("draws", [])]
+    if (peer_guests is not None or is_multi_state) and not _collab_peer_active(
+        entry, peer_guests, is_multi_state=is_multi_state
+    ):
+        return [k for k in raw if k != "collab"]
+    return raw
+
+
+@ensure(lambda result: isinstance(result, (int, float)) and not isinstance(result, bool) and math.isfinite(result) and result >= 0.0)
+def points(
+    entry: Mapping[str, Any],
+    asset: Mapping[str, Any] | None = None,
+    *,
+    peer_guests: Collection[str] | None = None,
+    is_multi_state: bool = False,
+) -> float:
     """The draw points of a labelled candidate, at most the asset's `max_points` (draws stacked on one clip do not keep
     adding views); 0 when the channel has no draws or the candidate is not labelled."""
     asset = load() if asset is None else asset
     label = entry.get("core_draws")
     if asset is None or not isinstance(label, Mapping):
         return 0.0
-    # `points_when`: the draw counts only on a candidate whose story and role are among the listed ones (the game three
-    # colleagues play is no matter between her and one of them: it passes the content floor like any other game, or not)
     table = {d["key"]: float(d["points"]) for d in asset["draws"]
-             if all(label[field] in allowed for field, allowed in d.get("points_when", {}).items())}
-    return round(min(float(asset["max_points"]), sum(table.get(key, 0.0) for key in label.get("draws", []))), 2)
+             if all(label.get(field) in allowed for field, allowed in d.get("points_when", {}).items())}
+    return round(
+        min(
+            float(asset["max_points"]),
+            sum(table.get(key, 0.0) for key in _effective_draws(entry, peer_guests, is_multi_state=is_multi_state)),
+        ),
+        2,
+    )
 
 
-def content(entry: Mapping[str, Any], asset: Mapping[str, Any] | None = None) -> float:
+def content(
+    entry: Mapping[str, Any],
+    asset: Mapping[str, Any] | None = None,
+    *,
+    peer_guests: Collection[str] | None = None,
+    is_multi_state: bool = False,
+) -> float:
     """What orders the candidates that passed the quality gate (the channel's request): the draw points plus the scorecard's audience-interest level times the asset's points per level -- the
     only one of the seven dimensions the views of the published clips reward.  0 when the channel has no draws asset."""
     asset = load() if asset is None else asset
@@ -137,7 +287,11 @@ def content(entry: Mapping[str, Any], asset: Mapping[str, Any] | None = None) ->
     dims = card.get("dimensions") if isinstance(card, Mapping) else None
     level = dims.get("audience_salience", 0) if isinstance(dims, Mapping) else 0
     per = float(asset.get("audience_points_per_level", 0))
-    return round(points(entry, asset) + per * float(level if isinstance(level, (int, float)) else 0), 2)
+    return round(
+        points(entry, asset, peer_guests=peer_guests, is_multi_state=is_multi_state)
+        + per * float(level if isinstance(level, (int, float)) else 0),
+        2,
+    )
 
 
 def burst_points(entry: Mapping[str, Any], asset: Mapping[str, Any] | None = None) -> float:
@@ -156,25 +310,39 @@ def floor(asset: Mapping[str, Any] | None = None) -> float | None:
     return None if asset is None or "min_content" not in asset else float(asset["min_content"])
 
 
-def must_cut(entry: Mapping[str, Any], asset: Mapping[str, Any] | None = None) -> list[str]:
+@ensure(
+    lambda peer_guests, is_multi_state, result: (
+        not (not is_multi_state and peer_guests is not None and len(peer_guests) == 0) or "collab" not in result
+    )
+)
+def must_cut(
+    entry: Mapping[str, Any],
+    asset: Mapping[str, Any] | None = None,
+    *,
+    peer_guests: Collection[str] | None = None,
+    is_multi_state: bool = False,
+) -> list[str]:
     """The candidate's draws the channel makes whenever the quality gate passes (the channel's request); empty when none, or the channel has no draws asset."""
     asset = load() if asset is None else asset
     label = entry.get("core_draws")
     if asset is None or not isinstance(label, Mapping):
         return []
-    # `must_cut_when`: the draw is must-cut only on a candidate whose story and role are among the listed ones (a collab
-    # is must-cut where something happens between her and a colleague and she is a party to it; the game the three of them
-    # play queues like any other candidate)
     keys = {d["key"] for d in asset["draws"] if d.get("must_cut")
             and all(label.get(field) in allowed for field, allowed in d.get("must_cut_when", {}).items())}
-    return [k for k in label.get("draws", []) if k in keys]
+    return [k for k in _effective_draws(entry, peer_guests, is_multi_state=is_multi_state) if k in keys]
 
 
-def takes_seat(entry: Mapping[str, Any], asset: Mapping[str, Any] | None = None) -> bool:
+def takes_seat(
+    entry: Mapping[str, Any],
+    asset: Mapping[str, Any] | None = None,
+    *,
+    peer_guests: Collection[str] | None = None,
+    is_multi_state: bool = False,
+) -> bool:
     """Whether a must-cut candidate takes one of the day's seats (撒娇也计入每日条数: a seat of the day, three since): yes when every
     must-cut draw on it is marked `takes_seat`; a candidate with any seat-free must-cut draw (a collab) takes none."""
     asset = load() if asset is None else asset
-    keys = must_cut(entry, asset)
+    keys = must_cut(entry, asset, peer_guests=peer_guests, is_multi_state=is_multi_state)
     if asset is None or not keys:
         return False
     seat = {d["key"] for d in asset["draws"] if d.get("takes_seat")}
@@ -230,16 +398,26 @@ def _numbered(entry: Mapping[str, Any], cues: Cues, voices: Voices | None) -> st
 
 
 def prompt(entries: Sequence[Mapping[str, Any]], asset: Mapping[str, Any], text_limit: int = TEXT_LIMIT, *,
-           cues: Cues | None = None, voices: Voices | None = None, vote: int = 1) -> str:
+           cues: Cues | None = None, voices: Voices | None = None, vote: int = 1,
+           peer_guests: Collection[str] | None = None, is_multi_state: bool = False) -> str:
     """The labelling prompt.  With `cues` (the recording's subtitles) and an asset with stories it also asks for the story, the
     role, whether the clip can be followed, who a host-only draw happened to, and the peaks; the subtitles are then given
     whole, one numbered line per cue, each marked with what the host's voiceprint heard when `voices` is given.
     Without `cues` it asks for the draws alone (clip_performance labels published
     clips from their title and description).  `vote` > 1 is a further, independent asking of the same question (`label`)."""
     lines = [f"- {d['key']}（{d['name']}）：{d['definition']}" for d in asset["draws"]]
+    peer_note = ""
+    if peer_guests is not None or is_multi_state:
+        peers = sorted({str(g).strip() for g in (peer_guests or ()) if str(g).strip()})
+        if peers:
+            peer_note = f"\n本场已核实同场同行嘉宾：{'、'.join(peers)}（仅与所列同行嘉宾的当场互动可标 collab；普通观众连麦不标 collab）。"
+        elif is_multi_state:
+            peer_note = "\n本场已核实为同行多人联动/同场合作（同场同行可能未在已知名单中；与同场同行嘉宾的互动可标 collab；普通观众连麦不标 collab）。"
+        else:
+            peer_note = "\n本场已核实无任何同行主播或熟人嘉宾同场（标〔别人〕的仅为普通连麦观众或媒体声源，严禁标 collab）。"
     head = ("下面是一场直播里召回的切片候选（每条给了选片理由和字幕）。请判断每条的主线落在哪些看点上。\n"
             "只算主线：片子大部分在讲它、或它就是片子的笑点/落点；只顺带提一句、或只出现一个名字的不算。一条可以没有看点，也可以有几个。\n"
-            "看点（key：定义）：\n" + "\n".join(lines))
+            "看点（key：定义）：\n" + "\n".join(lines) + peer_note)
     if cues is None or not has_stories(asset):
         items = [{"id": e["candidate_id"], "hook": str(e.get("hook", "")), "text": str(e.get("text", ""))[:text_limit]} for e in entries]
         return (head + "\n\n候选：\n" + json.dumps(items, ensure_ascii=False, indent=1) +
@@ -395,13 +573,39 @@ def _combine(answers: Sequence[Mapping[str, dict[str, Any]]], asset: Mapping[str
     return out
 
 
-def pending(pool: Sequence[Mapping[str, Any]]) -> bool:
+def _entry_pending(
+    entry: Mapping[str, Any],
+    version: str,
+    sorted_peers: list[str] | None,
+    is_multi_state: bool = False,
+) -> bool:
+    found = entry.get("core_draws")
+    if not isinstance(found, Mapping) or found.get("version") != version:
+        return True
+    eff_multi = bool(is_multi_state or (sorted_peers is not None and len(sorted_peers) > 0))
+    if sorted_peers is not None:
+        if found.get("peer_guests") != sorted_peers:
+            return True
+        return bool(found.get("is_multi_state", bool(sorted_peers))) != eff_multi
+    if is_multi_state:
+        return not bool(found.get("is_multi_state", False))
+    return False
+
+
+def pending(
+    pool: Sequence[Mapping[str, Any]],
+    *,
+    peer_guests: Collection[str] | None = None,
+    is_multi_state: bool = False,
+) -> bool:
     """Whether any candidate of `pool` has no label of the asset's version (a channel without the asset: never)."""
     asset = load()
-    return asset is not None and any((e.get("core_draws") or {}).get("version") != asset["version"] for e in pool)
+    sorted_peers = sorted({str(g).strip() for g in peer_guests if str(g).strip()}) if peer_guests is not None else None
+    return asset is not None and any(_entry_pending(e, asset["version"], sorted_peers, is_multi_state) for e in pool)
 
 
-def label(pool: list[dict[str, Any]], ask: Ask, cues: Cues | None = None, voices: Voices | None = None) -> bool:
+def label(pool: list[dict[str, Any]], ask: Ask, cues: Cues | None = None, voices: Voices | None = None, *,
+          peer_guests: Collection[str] | None = None, is_multi_state: bool = False) -> bool:
     """Label, in place, the candidates of `pool` that have no label of the asset's version.  Returns whether any changed.
     The candidates of a channel with stories are labelled from the recording's subtitles (`cues`, required then); their peaks are
     written on the candidate itself (`peaks`), the key the title step reads.  `voices` (cue id -> host voiceprint
@@ -409,15 +613,15 @@ def label(pool: list[dict[str, Any]], ask: Ask, cues: Cues | None = None, voices
     asset = load()
     if asset is None:
         return False
-    todo = [e for e in pool if (e.get("core_draws") or {}).get("version") != asset["version"]]
+    sorted_peers = sorted({str(g).strip() for g in peer_guests if str(g).strip()}) if peer_guests is not None else None
+    eff_multi = bool(is_multi_state or (sorted_peers is not None and len(sorted_peers) > 0))
+    todo = [e for e in pool if _entry_pending(e, asset["version"], sorted_peers, is_multi_state)]
     if not todo:
         return False
     if has_stories(asset) and cues is None:
         raise DrawsError("a channel with stories labels its candidates from the recording's subtitles: no cues given")
     ids, entries = [e["candidate_id"] for e in todo], {e["candidate_id"]: e for e in todo}
 
-    # an answer `parse` turns down (11-25 replays: the story key gag written among the draws, 7 of 97) is no answer: the
-    # call asks again rather than keep it, so a cached bad answer cannot fail the recording on every run
     def usable(value: Any) -> str:
         try:
             parse(json.dumps(value, ensure_ascii=False), ids, asset, entries=entries, cues=cues, voices=voices)
@@ -428,17 +632,27 @@ def label(pool: list[dict[str, Any]], ask: Ask, cues: Cues | None = None, voices
     def asked(text: str) -> dict[str, dict[str, Any]]:
         return parse(ask(text, accepts=usable), ids, asset, entries=entries, cues=cues, voices=voices)
 
-    labels = asked(prompt(todo, asset, cues=cues, voices=voices))
-    # a seat that turns on one reading of the story and the role is not left to one answer: the same question is asked
-    # `votes` times in all and the answers are combined (_combine).  Asked once, 11-23 20:11 was labelled 「其他完整的事」
-    # in one replay of fifteen, and the collab's points, and the clip, were gone.
+    labels = asked(prompt(todo, asset, cues=cues, voices=voices, peer_guests=peer_guests, is_multi_state=eff_multi))
     votes = int(asset.get("votes", 1)) if has_stories(asset) and cues is not None else 1
     if votes > 1 and any(_conditional(found, asset) for found in labels.values()):
-        answers = [labels] + [asked(prompt(todo, asset, cues=cues, voices=voices, vote=n)) for n in range(2, votes + 1)]
+        answers = [labels] + [
+            asked(prompt(todo, asset, cues=cues, voices=voices, vote=n, peer_guests=peer_guests, is_multi_state=eff_multi))
+            for n in range(2, votes + 1)
+        ]
         labels = _combine(answers, asset)
     for entry in todo:
         found = labels[entry["candidate_id"]]
         if "peaks" in found:
             entry["peaks"] = found.pop("peaks")
+        if voices is not None:
+            matched = [voices[str(c)] for c in (entry.get("cue_ids") or ()) if str(c) in voices]
+            if matched:
+                entry["has_nonhost_voice"] = any(discover_voices.mark(p) == "别人" for p in matched)
+        if sorted_peers is not None or is_multi_state:
+            if sorted_peers is not None:
+                found["peer_guests"] = sorted_peers
+            found["is_multi_state"] = eff_multi
+            if not _collab_peer_active({**entry, "core_draws": found}, sorted_peers, is_multi_state=eff_multi):
+                found["draws"] = [d for d in found["draws"] if d != "collab"]
         entry["core_draws"] = found
     return True

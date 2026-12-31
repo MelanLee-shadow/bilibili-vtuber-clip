@@ -21,13 +21,14 @@ from . import (
     name_unsplit,
     normalize,
     parallel,
+    step_io,
     work_lookup,
 )
 from .runner import Ctx, StepOutcome
 from .config import participant_description, unknown_participant
 from .srt_text import SrtCue, _json_from_text
 from .step3_evidence import ADJUDICATE_BATCH
-from .step_io import HOST_LABEL, _ask_cpa, _cpa_ok, _fail, _render
+from .step_io import _ask_cpa, _cpa_ok, _fail, _render
 
 if TYPE_CHECKING:
     from .lane_lines import LinePlan
@@ -63,7 +64,7 @@ PROPER_NOUNS = channel.name_table("proper_nouns.json")
 
 def _participant_line(ctx: Ctx) -> str:
     """The names on stage for this session, from the session's own participant groups (first name = canonical)."""
-    return participant_description(ctx.session, deduplicate=True) or HOST_LABEL
+    return participant_description(ctx.session, deduplicate=True) or step_io.HOST_LABEL
 
 
 def render_proper_nouns() -> str:
@@ -274,7 +275,7 @@ def _corrected_cues(bcut: Sequence[SrtCue], doubts: Sequence[doubt_policy.FinalD
 
 
 def _final_cues(bcut: Sequence[SrtCue], doubts: Sequence[doubt_policy.FinalDoubt], *, one_speaker: bool = False,
-                lines: LinePlan | None = None) -> tuple[list[TrackCue], NormalizeLog]:
+                lines: LinePlan | None = None, clip_dir: Path | None = None) -> tuple[list[TrackCue], NormalizeLog]:
     """final.srt cues: BCUT cues with every ADOPT / FIT_CONTEXT text applied, （笑） removed, empty cues dropped (U112),
     then the shape and canon rules (normalize.normalize_cues).  `lines` (lane_lines.LinePlan, TASK-28): a planned cue is
     cut at jianying's boundaries (unless it carries the other person's words) and jianying's orphan lines are added."""
@@ -329,7 +330,7 @@ def _final_cues(bcut: Sequence[SrtCue], doubts: Sequence[doubt_policy.FinalDoubt
                     for o in lines.orphan_lines)
         cues = [c for c in cues if str(c["text"]).strip()]
         cues.sort(key=lambda c: float(c["start_s"]))   # stable: a line before its sentence stays before it
-    return normalize.normalize_cues(cues, one_speaker=one_speaker)
+    return normalize.normalize_cues(cues, one_speaker=one_speaker, clip_dir=clip_dir)
 
 
 

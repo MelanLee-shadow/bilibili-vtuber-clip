@@ -19,18 +19,21 @@ from typing import TYPE_CHECKING
 
 # Defined in provider_failure_class so the lane reads it without the LLM client.  scripts/llm_via_cpa.sh also runs
 # this file directly (no package; its own directory is on sys.path), so both import forms are needed.
-if __package__:
-    from .provider_failure_class import QUOTA_REFUSAL_CODES, cpa_fallback_section, configured_fallback_model
-else:
-    from provider_failure_class import QUOTA_REFUSAL_CODES, cpa_fallback_section, configured_fallback_model
-
 if TYPE_CHECKING:
+    from . import provider_failure_class as _pfc
     from .llm_client import LlmCall, LlmCallError, LlmConfig
+    from .provider_failure_class import QUOTA_REFUSAL_CODES, configured_fallback_model, cpa_fallback_section
+
+    CPA_QUOTA_FALLBACK_MODEL: str
+elif __package__:
+    from . import provider_failure_class as _pfc
+    from .provider_failure_class import QUOTA_REFUSAL_CODES, configured_fallback_model, cpa_fallback_section
+else:
+    import provider_failure_class as _pfc
+    from provider_failure_class import QUOTA_REFUSAL_CODES, configured_fallback_model, cpa_fallback_section
 
 CPA_MODEL_LADDER = ("gpt-6.2-sol", "gpt-6.1-sol")
 TOP_CPA_MODEL = CPA_MODEL_LADDER[0]
-_INITIAL_QUOTA_FALLBACK = configured_fallback_model(TOP_CPA_MODEL)
-CPA_QUOTA_FALLBACK_MODEL = _INITIAL_QUOTA_FALLBACK
 CPA_QUOTA_FALLBACK_MIN_OUTPUT_TOKENS = 32768
 CPA_DEFER_QUOTA_FALLBACK_ENV = "AUTOSLICE_CPA_DEFER_QUOTA_FALLBACK"
 _DEFER_QUOTA_FALLBACK: contextvars.ContextVar[bool] = contextvars.ContextVar("cpa_defer_quota_fallback", default=False)
@@ -40,10 +43,17 @@ ASTRA_MODEL = "gpt-6-astra"
 ASTRA_PREVIEW_MODEL = "gpt-6.1-astra"
 
 
+_DYN_SLOTS: dict[str, _pfc.DynamicAttrSlot] = {}
+_DYN_SLOTS.update(
+    _pfc.install_dynamic_attrs({"CPA_QUOTA_FALLBACK_MODEL": lambda: configured_fallback_model(TOP_CPA_MODEL)})
+)
+
+
 def quota_fallback_model(primary_model: str = TOP_CPA_MODEL) -> str:
     """Single-authority definite-quota fallback model from `lane_rules.json` `cpa` (`""` when disabled)."""
-    if CPA_QUOTA_FALLBACK_MODEL != _INITIAL_QUOTA_FALLBACK:
-        return "" if CPA_QUOTA_FALLBACK_MODEL == primary_model else CPA_QUOTA_FALLBACK_MODEL
+    slot = _DYN_SLOTS["CPA_QUOTA_FALLBACK_MODEL"]
+    if slot.has_override and isinstance(slot.override_value, str):
+        return "" if slot.override_value == primary_model else slot.override_value
     return configured_fallback_model(primary_model)
 
 
@@ -53,7 +63,7 @@ def quota_fallback_min_output_tokens() -> int:
 
 
 RAW_AV_UNSUPPORTED_MODELS = frozenset(
-    m for m in (*CPA_MODEL_LADDER, "gpt-6-sol", CPA_QUOTA_FALLBACK_MODEL, ASTRA_MODEL, ASTRA_PREVIEW_MODEL) if m
+    m for m in (*CPA_MODEL_LADDER, "gpt-6-sol", configured_fallback_model(TOP_CPA_MODEL), ASTRA_MODEL, ASTRA_PREVIEW_MODEL) if m
 )
 DEFAULT_CPA_ATTEMPT_TIMEOUT_SECONDS = 150
 
@@ -113,10 +123,11 @@ def model_ladder(model: str | None = None) -> tuple[str, ...]:
 
 
 def resolve_models(value: str | None = None, *, exact_model: bool = False) -> tuple[str, ...]:
-    selected = (value or TOP_CPA_MODEL).split()
+    default_model = str(cpa_fallback_section().get("model") or TOP_CPA_MODEL).strip() or TOP_CPA_MODEL
+    selected = (value or default_model).split()
     if exact_model:
         fb = quota_fallback_model()
-        allowed = (*CPA_MODEL_LADDER, *((fb,) if fb else ()))
+        allowed = (*CPA_MODEL_LADDER, default_model, *((fb,) if fb else ()))
         if not value or len(selected) != 1 or selected[0] not in allowed:
             raise ValueError('CPA_EXACT_MODEL_REQUIRES_ONE_CANONICAL_MODEL')
         return tuple(selected)

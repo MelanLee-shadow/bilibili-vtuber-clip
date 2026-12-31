@@ -9,4 +9,4 @@ publication registry, receipts and lock files)."""
 from __future__ import annotations
 
 
-from .base.base_default import PRODUCTION_BASE as PRODUCTION_BASE, default_base as default_base  # noqa: F401
+from .base.base_default import DEFAULT_BASE_ENV as DEFAULT_BASE_ENV, PRODUCTION_BASE as PRODUCTION_BASE, default_base as default_base

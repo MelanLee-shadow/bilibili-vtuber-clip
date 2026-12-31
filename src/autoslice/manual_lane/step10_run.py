@@ -41,6 +41,7 @@ from .step10_check import (
     PLAN_MISMATCH,
     Stop,
     audio_verified,
+    compliance_verified,
     cover_material,
     guests_current,
     held,
@@ -298,6 +299,7 @@ class _Run:
                     self.ctx.state.data = current.data
                     stop("UPLOAD_SUPERSEDED", "这条片已被替代，没有发出上传命令")
             held(self.ctx)
+            compliance_verified(self.ctx, self.package)
             state["upload_started_at"] = stamp()
             self._save()
             expected = self.manifest_sha256 if job.upload_tool[:1] == (RESUMING_TOOL,) else None
@@ -546,6 +548,7 @@ class _Run:
             stop(RULES_UNSET, str(exc))
         held(self.ctx)
         seal_digest = sealed(self.ctx, self.package)
+        compliance_verified(self.ctx, self.package)
         audio_ok = audio_verified(self.ctx, self.package)
         route = self._prepare(seal_digest)
         if self.ctx.continue_released and route.kind != FIRST:

@@ -22,7 +22,7 @@ METERED = "metered"
 FREE = "free"
 
 # Providers that are one class whatever model they are asked for.
-_PROVIDER_CLASS = {"agy": SUBSCRIPTION, "gemini": METERED, "gemini_api": METERED, "lookup": FREE}
+_PROVIDER_CLASS = {"agy": SUBSCRIPTION, "gemini": METERED, "gemini_api": METERED, "mai": METERED, "lookup": FREE}
 
 
 def _is_cpa(provider: str) -> bool:

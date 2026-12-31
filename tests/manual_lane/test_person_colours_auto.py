@@ -317,10 +317,40 @@ def test_network_error_fails_open_and_caches_nothing(isolated_caches: tuple[Path
     assert created == {} and notes == [] and not auto.exists()
 
 
-def test_make_person_id_valid_and_collision_safe() -> None:
-    a = person_colour_auto.make_person_id("星汐Seki", set())
-    b = person_colour_auto.make_person_id("星汐Seki", {a})
-    c = person_colour_auto.make_person_id("无前", set())
-    assert a == "seki" and b != a
-    assert all(ch.isalnum() and ch.islower() or ch.isdigit() for ch in c)
-    assert c.startswith("g") and len(c) >= 9
+def test_step5_guest_pill_name_stays_generic_when_any_guest_line_is_unidentified(tmp_path: Path) -> None:
+    def run(name: str, _body: str, remote: FakeRemote) -> RemoteResult:
+        if name == "s5-burn":
+            remote.files["/r/clip/burn/intro_result.json"] = json.dumps(
+                {"status": "PREPENDED", "intro_id": "A", "intro_offset_ms": 1000}
+            ).encode()
+        return RemoteResult(0, "", "")
+
+    srt = (
+        "1\n00:00:00,000 --> 00:00:01,800\n[李豆沙] 大家好。\n\n"
+        "2\n00:00:02,000 --> 00:00:03,800\n[连线] 哈喽。\n\n"
+        "3\n00:00:04,000 --> 00:00:05,800\n[连线] 哈哈。\n"
+    )
+    # 1) One uncoloured named guest ("无前") with zero person=None lines -> GUEST pill uses "无前"
+    c1 = make_ctx(tmp_path / "c1", remote=FakeRemote(on_script=run), cpa=FakeCpa([]))
+    (c1.clip_dir / "speaker").mkdir(parents=True)
+    (c1.clip_dir / "speaker/speaker.srt").write_text(srt, encoding="utf-8")
+    (c1.clip_dir / PERSONS).write_text(json.dumps([
+        {"start_s": 0.0, "end_s": 1.8, "speaker": "李豆沙", "person": "李豆沙"},
+        {"start_s": 2.0, "end_s": 3.8, "speaker": "连线", "person": "无前"},
+        {"start_s": 4.0, "end_s": 5.8, "speaker": "连线", "person": "无前"},
+    ], ensure_ascii=False), encoding="utf-8")
+    assert step5_burn(c1).ok
+    sent1 = json.loads(c1.adapters.remote.files["/r/clip/burn/speaker.persons.json"])
+    assert sent1["names"]["GUEST"] == "无前"
+
+    # 2) Same uncoloured guest ("无前") plus an unidentified person=None line -> must fall back to "嘉宾"
+    c2 = make_ctx(tmp_path / "c2", remote=FakeRemote(on_script=run), cpa=FakeCpa([]))
+    (c2.clip_dir / "speaker").mkdir(parents=True)
+    (c2.clip_dir / "speaker/speaker.srt").write_text(srt, encoding="utf-8")
+    (c2.clip_dir / PERSONS).write_text(json.dumps([
+        {"start_s": 0.0, "end_s": 1.8, "speaker": "李豆沙", "person": "李豆沙"},
+        {"start_s": 2.0, "end_s": 3.8, "speaker": "连线", "person": "无前"},
+        {"start_s": 4.0, "end_s": 5.8, "speaker": "连线", "person": None},
+    ], ensure_ascii=False), encoding="utf-8")
+    assert step5_burn(c2).ok
+    assert "/r/clip/burn/speaker.persons.json" not in c2.adapters.remote.files

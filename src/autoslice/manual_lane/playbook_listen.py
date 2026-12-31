@@ -13,15 +13,80 @@ A window whose model answered without its audio (provider_failure_class AUDIO_NO
 (`audio_not_consumed`: window -> such tries), which the step's PROCESS.md accounting line shows."""
 from __future__ import annotations
 
+import contextlib
+import functools
 import hashlib
+import importlib
+import inspect
 import json
+import math
+import re
+import time
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any, TypedDict, TypeVar, cast
 
 from src.autoslice import provider_failure_class as pfc
+from src.autoslice.base import mai_gate_runtime as _mai_gate_rt
+from src.autoslice.base.cpa_gemini_client import JsonMap, JsonObject
+from src.autoslice.base.mai_gate import should_short_circuit_window_mai as should_short_circuit_window_mai
 
 from . import listen_obs
-from .lane_rules import rules
+from .lane_rules import rules, window_mai_config
+from .layout import effective_mai_gate_dir
 from .step3_evidence import m38_model
 from .step_io import _local, linked_session
+
+_F = TypeVar("_F", bound=Callable[..., object])
+require: Callable[..., Callable[[_F], _F]]
+ensure: Callable[..., Callable[[_F], _F]]
+try:
+    _icontract = importlib.import_module("icontract")
+    ensure, require = cast("Callable[..., Callable[[_F], _F]]", _icontract.ensure), cast("Callable[..., Callable[[_F], _F]]", _icontract.require)
+except ImportError:
+    def _mk_contract(pred: Callable[..., bool], check_result: bool) -> Callable[[_F], _F]:
+        def _dec(fn: _F) -> _F:
+            sig, pnames = inspect.signature(fn), set(inspect.signature(pred).parameters)
+
+            @functools.wraps(fn)
+            def _wrap(*a: object, **k: object) -> object:
+                bound = sig.bind(*a, **k)
+                bound.apply_defaults()
+                if not check_result and not pred(**{x: bound.arguments[x] for x in pnames if x in bound.arguments}):
+                    raise AssertionError(f"precondition failed in {fn.__name__}")
+                res = fn(*a, **k)
+                if check_result:
+                    env = {**bound.arguments, "result": res}
+                    if not pred(**{x: env[x] for x in pnames if x in env}):
+                        raise AssertionError(f"postcondition failed in {fn.__name__}")
+                return res
+            return cast(_F, _wrap)
+        return _dec
+
+    def require(pred: Callable[..., bool], *_a: object, **_k: object) -> Callable[[_F], _F]:
+        return _mk_contract(pred, False)
+
+    def ensure(pred: Callable[..., bool], *_a: object, **_k: object) -> Callable[[_F], _F]:
+        return _mk_contract(pred, True)
+
+
+class SubWindowItem(TypedDict):
+    start_ms: int
+    end_ms: int
+    weight: int
+    cue_ids: list[int]
+
+
+class SubWindowCandidate(SubWindowItem, total=False):
+    _block_key: tuple[int, ...]
+
+
+class PlannedSubWindow(TypedDict):
+    win: str
+    audio: list[float]
+    core: list[float]
+    cue_ids: list[int]
+    weight: int
 
 PENDING_SETTLED = ('你此前请求的听音里有「待听」的窗，终审前已用同一模型补听（结果见上面最新的 listen_result）。'
                    '按补听结果核对这些窗涉及的句，必要时修订，再给出 final；补听仍是「听音缺失」的，按全片上下文定字。')
@@ -212,25 +277,410 @@ def settle_pending(agent):
 
 
 
-def window_mai(agent, window) -> list[dict]:
+_HAN_RUN = re.compile(r"[\u4e00-\u9fff]+")
+
+
+def cue_signal_tier(chat_or_cross_lingual: bool, near_or_mishearing: bool, asym_or_latin_unknown: bool) -> int:
+    """Mechanical proper-noun signal tier w(i) in {0, 1, 2, 3}."""
+    if chat_or_cross_lingual:
+        return 3
+    if near_or_mishearing:
+        return 2
+    if asym_or_latin_unknown:
+        return 1
+    return 0
+
+
+def merge_sub_windows(
+    block_start_ms: int,
+    block_end_ms: int,
+    cues: Sequence[tuple[int, int, int, int]],
+    margin_ms: int,
+    merge_gap_ms: int,
+) -> list[SubWindowItem]:
+    """Expand tier>0 cues by +/-margin_ms inside [block_start_ms, block_end_ms] and merge gaps <= merge_gap_ms."""
+    expanded: list[SubWindowItem] = []
+    for cid, start_ms, end_ms, tier in cues:
+        if tier <= 0:
+            continue
+        lo = max(block_start_ms, start_ms - margin_ms)
+        hi = min(block_end_ms, end_ms + margin_ms)
+        if hi > lo:
+            expanded.append({"start_ms": lo, "end_ms": hi, "weight": 10 * tier + 1, "cue_ids": [cid]})
+    expanded.sort(key=lambda w: (w["start_ms"], w["end_ms"], tuple(w["cue_ids"])))
+    merged: list[SubWindowItem] = []
+    for item in expanded:
+        if merged and item["start_ms"] - merged[-1]["end_ms"] <= merge_gap_ms:
+            prev = merged[-1]
+            prev["end_ms"] = max(prev["end_ms"], item["end_ms"])
+            prev["weight"] += item["weight"]
+            prev["cue_ids"] = sorted(set(prev["cue_ids"]) | set(item["cue_ids"]))
+        else:
+            merged.append({"start_ms": item["start_ms"], "end_ms": item["end_ms"], "weight": item["weight"], "cue_ids": list(item["cue_ids"])})
+    return merged
+
+
+def _better_dp(a: tuple[int, int, tuple[int, ...], tuple[SubWindowCandidate, ...]],
+               b: tuple[int, int, tuple[int, ...], tuple[SubWindowCandidate, ...]]) -> bool:
+    if a[0] != b[0]:
+        return a[0] > b[0]
+    if a[1] != b[1]:
+        return a[1] < b[1]
+    return a[2] < b[2]
+
+
+def select_window_mai_knapsack(candidates: Sequence[SubWindowCandidate], max_s: float) -> list[SubWindowCandidate]:
+    """Exact 0-1 knapsack DP on 0.1s grid maximizing (total_value, -total_duration_ms, -lex_cue_ids)."""
+    cap_ds = int(math.floor(float(max_s) * 10.0 + 1e-9))
+    if cap_ds <= 0 or not candidates:
+        return []
+    ordered: list[SubWindowCandidate] = sorted(
+        (cast(SubWindowCandidate, dict(c)) for c in candidates if int(c["end_ms"]) > int(c["start_ms"]) and int(c["weight"]) > 0),
+        key=lambda w: (int(w["start_ms"]), int(w["end_ms"]), tuple(int(i) for i in w["cue_ids"])),
+    )
+    dp: list[tuple[int, int, tuple[int, ...], tuple[SubWindowCandidate, ...]] | None] = [None] * (cap_ds + 1)
+    dp[0] = (0, 0, (), ())
+    for sw in ordered:
+        dur_ms = int(sw["end_ms"]) - int(sw["start_ms"])
+        cost_ds = max(1, (dur_ms + 99) // 100)
+        if cost_ds > cap_ds:
+            continue
+        weight = int(sw["weight"])
+        cids = tuple(int(i) for i in sw["cue_ids"])
+        for c in range(cap_ds, cost_ds - 1, -1):
+            prev = dp[c - cost_ds]
+            if prev is None:
+                continue
+            cand = (prev[0] + weight, prev[1] + dur_ms, prev[2] + cids, (*prev[3], sw))
+            cur = dp[c]
+            if cur is None or _better_dp(cand, cur):
+                dp[c] = cand
+    best: tuple[int, int, tuple[int, ...], tuple[SubWindowCandidate, ...]] | None = None
+    for st in dp:
+        if st is not None and (best is None or _better_dp(st, best)):
+            best = st
+    if best is None:
+        return []
+    return sorted(best[3], key=lambda w: (int(w["start_ms"]), int(w["end_ms"]), tuple(int(i) for i in w["cue_ids"])))
+
+
+@require(lambda max_s: isinstance(max_s, (int, float)) and not isinstance(max_s, bool) and math.isfinite(max_s) and max_s >= 0.0)
+@require(lambda mode: mode in ("all", "proper_noun_only", "off"))
+@ensure(lambda max_s, result: sum(w["audio"][1] - w["audio"][0] for ws in result.values() for w in ws) <= float(max_s) + 1e-6)
+@ensure(lambda mode, result: mode != "off" or all(len(ws) == 0 for ws in result.values()))
+def plan_clip_window_mai(
+    blocks: Sequence[Any],
+    cues: Sequence[JsonMap],
+    max_s: float,
+    mode: str = "proper_noun_only",
+    *,
+    margin_s: float = 1.5,
+    merge_gap_s: float = 1.0,
+    signals: Mapping[int, int] | None = None,
+) -> dict[tuple[int, ...], list[PlannedSubWindow]]:
+    """Deterministic clip-level 0-1 knapsack pre-allocation of approved window_mai sub-windows (order-invariant)."""
+    by_id = {int(cast(int, c["id"])): c for c in cues}
+    norm_blocks: list[tuple[int, int, tuple[int, ...]]] = []
+    for blk in blocks:
+        if isinstance(blk, Mapping):
+            cids = tuple(int(i) for i in blk.get("cue_ids") or ())
+            audio = blk.get("audio")
+            if isinstance(audio, (list, tuple)) and len(audio) == 2:
+                lo_ms, hi_ms = int(round(float(audio[0]) * 1000)), int(round(float(audio[1]) * 1000))
+            else:
+                present = [by_id[i] for i in cids if i in by_id]
+                if not present:
+                    continue
+                lo_ms = max(0, int(round(min(float(cast(float, c["start_s"])) for c in present) * 1000)))
+                hi_ms = int(round(max(float(cast(float, c["end_s"])) for c in present) * 1000))
+        else:
+            cids = tuple(int(i) for i in blk)
+            present = [by_id[i] for i in cids if i in by_id]
+            if not present:
+                continue
+            lo_ms = max(0, int(round(min(float(cast(float, c["start_s"])) for c in present) * 1000)))
+            hi_ms = int(round(max(float(cast(float, c["end_s"])) for c in present) * 1000))
+        norm_blocks.append((lo_ms, hi_ms, cids))
+    norm_blocks.sort(key=lambda b: (b[0], b[1], b[2]))
+    plan: dict[tuple[int, ...], list[PlannedSubWindow]] = {b[2]: [] for b in norm_blocks}
+    if mode == "off" or float(max_s) <= 0.0:
+        return plan
+
+    margin_ms = max(0, int(round(float(margin_s) * 1000)))
+    gap_ms = max(0, int(round(float(merge_gap_s) * 1000)))
+    candidates: list[SubWindowCandidate] = []
+    for lo_ms, hi_ms, cids in norm_blocks:
+        if hi_ms <= lo_ms:
+            continue
+        if mode == "all":
+            candidates.append({
+                "start_ms": lo_ms, "end_ms": hi_ms, "weight": max(1, len(cids)),
+                "cue_ids": sorted(set(cids)), "_block_key": cids,
+            })
+            continue
+        active: list[tuple[int, int, int, int]] = []
+        for cid in cids:
+            cue = by_id.get(cid)
+            if cue is None:
+                continue
+            tier = int(signals.get(cid, 0)) if signals is not None else int(cast(int, cue.get("tier", 0)))
+            if tier > 0:
+                s_ms = max(0, int(round(float(cast(float, cue["start_s"])) * 1000)))
+                e_ms = int(round(float(cast(float, cue["end_s"])) * 1000))
+                active.append((cid, s_ms, e_ms, tier))
+        candidates.extend(
+            cast(SubWindowCandidate, {**sw, "_block_key": cids})
+            for sw in merge_sub_windows(lo_ms, hi_ms, active, margin_ms, gap_ms)
+        )
+
+    picked = select_window_mai_knapsack(candidates, float(max_s))
+    for sw in picked:
+        lo_ms, hi_ms = int(sw["start_ms"]), int(sw["end_ms"])
+        entry: PlannedSubWindow = {
+            "win": f"AGMAI-{lo_ms:09d}-{hi_ms:09d}",
+            "audio": [round(lo_ms / 1000.0, 3), round(hi_ms / 1000.0, 3)],
+            "core": [round(lo_ms / 1000.0, 3), round(hi_ms / 1000.0, 3)],
+            "cue_ids": list(sw["cue_ids"]),
+            "weight": int(sw["weight"]),
+        }
+        bkey = sw.get("_block_key", ())
+        if bkey in plan:
+            plan[bkey].append(entry)
+    return plan
+
+
+def _han_hotword_near_hit(readings: Sequence[str], hotword_keys: Sequence[tuple[str, tuple[str, ...]]]) -> bool:
+    """True when a >=3-syllable pure-Han hotword is Hamming distance 1 in sound_key space (not both identical)."""
+    from . import name_match
+
+    if len(readings) >= 2 and len({"".join(_HAN_RUN.findall(r)) for r in readings}) == 1:
+        return False
+    for hw, hw_key in hotword_keys:
+        if len(readings) >= 2 and all(hw in r for r in readings):
+            continue
+        klen = len(hw_key)
+        for text in readings:
+            if hw in text:
+                continue
+            for run in _HAN_RUN.findall(text):
+                if len(run) < klen:
+                    continue
+                for i in range(len(run) - klen + 1):
+                    sub = run[i:i + klen]
+                    if sub == hw or name_match._is_common_word_span(sub):
+                        continue
+                    if len(readings) >= 2 and all(sub in r for r in readings):
+                        continue
+                    sk = name_match.sound_key(sub)
+                    if sk is not None and len(sk) == klen and sum(a != b for a, b in zip(sk, hw_key, strict=True)) == 1:
+                        return True
+    return False
+
+
+def _collect_proper_noun_entries(
+    ctx: Any, session: JsonMap, work: JsonMap,
+) -> tuple[Any, list[tuple[str, tuple[str, ...]]], set[str], list[Any]]:
+    from . import candidate_recall, context_hotwords, mishearing, name_match, playbook_evidence as pe
+
+    extra_weak = candidate_recall.step3_graph_entries(ctx) if ctx is not None else ()
+    participants = cast("Sequence[Any]", session.get("participants") or ())
+    names = name_match.entries(participants, extra_weak=extra_weak)
+    known = {n for n, _ in names}
+    work_terms = [t for x in cast("Sequence[object]", work.get("names") or ()) if (t := str(x or "").strip())]
+    names += [(t, ()) for t in dict.fromkeys(work_terms) if t not in known]
+
+    repo_root = Path(__file__).resolve().parents[3]
+    mai_terms: list[str] = []
+    with contextlib.suppress(Exception):
+        mai_terms.extend(str(x or "").strip() for x in context_hotwords.channel_hotwords(repo_root))
+    if ctx is not None and hasattr(ctx, "clip_dir"):
+        with contextlib.suppress(Exception):
+            mai_terms.extend(str(x or "").strip() for x in context_hotwords.dynamic_mai_hotwords(ctx))
+    mai_hotword_list = [t for t in dict.fromkeys(mai_terms) if t]
+
+    strong_spellings: set[str] = {s for n, al in names.primary_rows for s in (n, *al) if len(s) >= 2}
+    strong_spellings.update(t for t in work_terms if len(t) >= 2)
+    strong_spellings.update(t for t in mai_hotword_list if len(t) >= 2)
+
+    han_hotwords: list[tuple[str, tuple[str, ...]]] = []
+    seen_han: set[str] = set()
+    for s in (*(s for n, al in names.primary_rows for s in (n, *al)), *mai_hotword_list):
+        if s not in seen_han and len(s) >= 3 and _HAN_RUN.fullmatch(s):
+            seen_han.add(s)
+            sk = name_match.sound_key(s)
+            if sk is not None and len(sk) >= 3:
+                han_hotwords.append((s, sk))
+    task_dir = ctx.clip_dir.parent.parent if (ctx is not None and hasattr(ctx, "clip_dir")) else None
+    pairs: list[Any] = list(mishearing.load_pairs())
+    if task_dir is not None:
+        with contextlib.suppress(Exception):
+            pairs.extend(pe.observed_mishearings(task_dir))
+    return names, han_hotwords, strong_spellings, pairs
+
+
+def extract_clip_proper_noun_signals(agent: Any) -> dict[int, int]:
+    """Mechanical Tier 1-3 proper-noun signal predicate over frozen pre-Step-3 inputs."""
+    from . import mishearing, name_match, playbook_evidence as pe
+
+    bcut = list(getattr(agent, "bcut", None) or ())
+    if not bcut:
+        return {}
+    ctx = getattr(agent, "ctx", None)
+    jy = getattr(agent, "jy", None)
+    work = getattr(agent, "work", None) or {}
+    session = getattr(ctx, "session", None) or {}
+    rows: list[Any] = []
+    if hasattr(agent, "chat"):
+        with contextlib.suppress(Exception):
+            rows, _unknown = agent.chat()
+    names, han_hotwords, strong_spellings, pairs = _collect_proper_noun_entries(ctx, session, work)
+    spellings = {n: [n, *al] for n, al in names}
+    heard = {int(c["id"]): [t for t in (str(c.get("text") or ""), str(jy.text(c["id"]) if jy else "")) if t] for c in bcut}
+    order = [int(c["id"]) for c in bcut]
+    all_hits = {int(c["id"]): pe.readout_matches(c, heard[int(c["id"])], rows) for c in bcut}
+    thanked = pe.senders_read_next(bcut, all_hits, heard)
+    heads = pe.misheard_heads(pairs)
+    begun = pe.begun_mishearings(heard, heads)
+    echoes = pe.extra_echo_hints(heard, order, rows, names, heads, cues=bcut)
+    ascii_patterns = [
+        (s.casefold(), re.compile(rf"(?<![A-Za-z0-9]){re.escape(s)}(?![A-Za-z0-9])", re.IGNORECASE))
+        for s in sorted(strong_spellings) if s.isascii()
+    ]
+    non_ascii_spellings = [s for s in sorted(strong_spellings) if not s.isascii()]
+
+    tiers: dict[int, int] = {}
+    for cue in bcut:
+        cid = int(cue["id"])
+        readings = heard[cid]
+        if not readings:
+            tiers[cid] = 0
+            continue
+        near = list(dict.fromkeys(
+            n for t in readings for n in (*name_match.near_names(t, names), *name_match.near_full_names(t, names))
+        ))
+        agreed_near = {n for n in near if len(readings) >= 2 and all(any(sp in r for sp in spellings[n]) for r in readings)}
+        open_near = [n for n in near if n not in agreed_near]
+        near_in_chat = any(bool(pe.said_in_chat_around(spellings[n], cue, rows)) for n in open_near)
+        xl_hits = name_match.cross_lingual_matches(readings, names)
+        echo_row = echoes.get(cid) or {}
+        echo_strong = bool(echo_row.get("chat_confirmed_noun_echo")) or any(
+            bool(row.get("phonetic_candidates")) for row in (echo_row.get("shared_skeleton") or ()) if isinstance(row, Mapping)
+        )
+        t3 = near_in_chat or bool(xl_hits) or echo_strong or (cid in thanked)
+        t2 = (
+            bool(open_near)
+            or _han_hotword_near_hit(readings, han_hotwords)
+            or bool(mishearing.relevant_pairs(pairs, readings))
+            or bool(pe.combined_mishearings(readings, pairs))
+            or (cid in begun)
+        )
+        asym_pn = False
+        if len(readings) >= 2 and readings[0] != readings[1]:
+            in0 = {k for k, pat in ascii_patterns if pat.search(readings[0])} | {
+                s for s in non_ascii_spellings if s in readings[0]
+            }
+            in1 = {k for k, pat in ascii_patterns if pat.search(readings[1])} | {
+                s for s in non_ascii_spellings if s in readings[1]
+            }
+            asym_pn = bool(in0 ^ in1)
+        latin_sets = [set(name_match.unknown_latin(t, names)) for t in readings]
+        latin_union = latin_sets[0].union(*latin_sets[1:]) if latin_sets else set()
+        latin_inter = latin_sets[0].intersection(*latin_sets[1:]) if len(latin_sets) >= 2 else set()
+        latin_unk = bool(latin_union - latin_inter)
+        t1 = asym_pn or latin_unk
+        tiers[cid] = cue_signal_tier(t3, t2, t1)
+    return tiers
+
+
+def build_agent_window_mai_plan(agent: Any) -> dict[tuple[int, ...], list[PlannedSubWindow]]:
+    """Compute the frozen clip-level window_mai plan once before any agent requests listening windows."""
+    cfg = window_mai_config()
+    bcut = list(getattr(agent, "bcut", None) or ())
+    cut_len = float(getattr(agent, "cut_len", 0.0) or 0.0)
+    if not bcut or cut_len <= 0.0:
+        return {}
+    obs_rule = cast("Mapping[str, object]", rules("listen_obs"))
+    cap = cast("Mapping[str, float]", obs_rule["blocks"])
+    block_ids = listen_obs.blocks_of(bcut, cut_len, float(cap["cap_s"]), float(cap["min_s"]))
+    blocks = [{"cue_ids": list(b), **listen_obs.window_of(b, bcut, cut_len, cast(Any, obs_rule))} for b in block_ids]
+    signals = extract_clip_proper_noun_signals(agent) if cfg.mode == "proper_noun_only" else None
+    return plan_clip_window_mai(
+        blocks, bcut, cfg.max_s, cfg.mode,
+        margin_s=cfg.margin_s, merge_gap_s=cfg.merge_gap_s, signals=signals,
+    )
+
+
+def window_mai(agent: Any, window: Any) -> list[JsonObject]:
     """MAI-2.5 (with channel + session/danmaku dynamic hotwords) as a co-listener on Step 3 re-listen windows when
-    whole-clip MAI is not already in `agent.others`."""
+    whole-clip MAI is not already in `agent.others`.  Executes pure set intersection against the frozen clip plan."""
     if 'mai' in (getattr(agent, 'others', None) or {}):
         return []
     if hasattr(agent, 'window_mai_recogniser'):
-        return agent.window_mai_recogniser(window)
+        return cast("list[JsonObject]", agent.window_mai_recogniser(window))
+    cfg = window_mai_config()
+    if cfg.mode == 'off':
+        return []
     ctx = getattr(agent, 'ctx', None)
     if ctx is None or not hasattr(agent, 'other_recognisers'):
         return []
+    plan = getattr(agent, 'window_mai_plan', None)
+    if plan is None and getattr(agent, 'bcut', None) is not None:
+        plan = build_agent_window_mai_plan(agent)
+    if plan is not None:
+        win_lo, win_hi = float(window['audio'][0]), float(window['audio'][1])
+        seen: set[str] = set()
+        selected: list[PlannedSubWindow] = []
+        for ws in plan.values():
+            for sw in ws:
+                if sw['win'] not in seen and sw['audio'][0] >= win_lo - 1e-6 and sw['audio'][1] <= win_hi + 1e-6:
+                    seen.add(sw['win'])
+                    selected.append(sw)
+        selected.sort(key=lambda w: (w['audio'][0], w['audio'][1], w['win']))
+        if not selected:
+            return []
+        pass_label = f"{window['win']}-mai"
+        pass_windows: Any = selected
+    else:
+        pass_windows, pass_label = [window], window['win']
+    whole_mai: Mapping[str, Any] | None = None
+    whole_path = ctx.clip_dir / "witness/mai.json"
+    if whole_path.is_file():
+        with contextlib.suppress(OSError, ValueError):
+            parsed = json.loads(whole_path.read_text(encoding="utf-8"))
+            if isinstance(parsed, Mapping):
+                whole_mai = parsed
+    gate_snap = _mai_gate_rt.peek_mai_gate_snapshot(gate_dir=effective_mai_gate_dir())
+    if should_short_circuit_window_mai(getattr(agent, 'others', None) or {}, whole_mai, gate_snap, now_utc=time.time()):
+        from . import recogniser_witness
+        health_path = ctx.clip_dir / "subs/recogniser-health.json"
+        existing_req = 0
+        if health_path.is_file():
+            with contextlib.suppress(OSError, ValueError):
+                existing_req = int((json.loads(health_path.read_text(encoding="utf-8")).get("mai") or {}).get("requested", 0))
+        if existing_req == 0:
+            src = gate_snap if isinstance(gate_snap, Mapping) and gate_snap.get("state") == "QUOTA_EXHAUSTED" else (whole_mai or {})
+            detail = {
+                "http_status": src.get("last_http_status") or src.get("http_status") or 429,
+                "provider_error_code": src.get("provider_error_code"),
+                "provider_error_message": src.get("provider_error_message"),
+                "cooldown_until_utc": src.get("until_utc") or src.get("cooldown_until_utc"),
+            }
+            recogniser_witness.note(ctx, [("mai", "UNAVAILABLE", "MAI_QUOTA_COOLDOWN_SKIPPED", detail)])
+        return []
     from . import playbook_step3 as pb
     with pb._clip_lock(ctx, 'witness'):
-        records = pb._asr_window_pass(ctx, window['win'], [window], ('mai',), stats_out={})
+        records = pb._asr_window_pass(ctx, pass_label, pass_windows, ('mai',), stats_out={})
+    for r in records:
+        if r.get('provider') == 'mai':
+            _mai_gate_rt.mirror_quota_snapshot_from_record(r, gate_dir=effective_mai_gate_dir())
+    audio_by_win = {w['win']: w.get('audio') for w in pass_windows}
     return [{'recogniser': 'mai', 'status': 'OK',
+             **({'audio': audio_by_win[r['win']]} if r.get('win') in audio_by_win and audio_by_win[r['win']] else {}),
              'text': ''.join(str(seg.get('text') or '') for seg in r.get('segments') or [])}
             for r in records if r.get('provider') == 'mai' and r.get('status') == 'OK']
 
 
-def cue_readings(agent) -> dict[int, dict[str, str]]:
+def cue_readings(agent: Any) -> dict[int, dict[str, str]]:
     """Attach `listen/obs`, `listen/out`, and trace blind-listen records to `agent.bcut` via `evidence_attach`."""
     from . import evidence_attach
 

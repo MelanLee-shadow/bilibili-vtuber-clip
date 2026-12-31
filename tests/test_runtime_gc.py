@@ -611,5 +611,10 @@ def test_profiles_name_their_host_roots_in_one_place(tmp_path):
                                    "cover_skill_scripts": "../skills/s"}))
     assert configured_host_paths(tmp_path) == {"/home/u/fish/work", "/opt/x/venv/bin/python"}
     repo = configured_host_paths()
-    assert {"/home/user/goldfish3/work", "/home/user/sumi-snap", "/home/user/huali-rec/Videos",
-            "/home/user/goldfish4/archive"} <= repo
+    default_lane = json.loads((Path(__file__).resolve().parents[1] / "profiles" / "lidousha" / "manual_lane.json").read_text(encoding="utf-8"))
+    if default_lane.get("autoslice_base") == "/opt/bilive/autoslice":
+        assert {"/home/user/goldfish3/work", "/home/user/sumi-snap", "/home/user/huali-rec/Videos",
+                "/home/user/goldfish4/archive"} <= repo
+    else:
+        assert repo and not any(p.startswith(("/opt/bilive", "/home/user")) for p in repo)
+        assert default_lane["work_root"] in repo

@@ -7,10 +7,11 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, macos-latest]
         python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
@@ -18,11 +19,40 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - name: System deps (ffmpeg for media tests)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: System deps on Linux (ffmpeg + CJK font)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk
+      - name: System deps on macOS (ffmpeg)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
       - name: Install torch CPU wheel first (keeps CI off the CUDA bundle)
+        if: runner.os == 'Linux'
         run: pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Install requirements
         run: pip install -r requirements.txt
+      - name: Clean-env smoke checks (profiles, CLI help, runtime GC)
+        run: |
+          python scripts/validate_channel_profile.py --config-only
+          for p in lidousha huali sumi sumire; do
+            python scripts/validate_channel_profile.py --profile "$p" --config-only
+          done
+          python scripts/manual_lane.py --help >/dev/null
+          python scripts/fetch_replay.py --help >/dev/null
+          python ops/recording/sealed_archive_intake.py --help >/dev/null
+          python - <<'PY'
+          import json, subprocess, sys, tempfile
+          from pathlib import Path
+          with tempfile.TemporaryDirectory() as td:
+              base = Path(td) / "base"
+              home = Path(td) / "home"
+              base.mkdir(); home.mkdir()
+              (base / "runtime-gc.json").write_text(json.dumps({
+                  "schema_version": "autoslice-runtime-gc.v1",
+                  "preserve": [],
+                  "retention_days": {"staging": 3, "scratch": 7, "tasks": 30},
+              }))
+              subprocess.run([sys.executable, "scripts/runtime_gc.py", "--base", str(base), "--home", str(home)], check=True)
+              subprocess.run([sys.executable, "scripts/runtime_gc.py", "--base", str(base), "--home", str(home), "--report"], check=True)
+          PY
       - name: Test suite (hermetic — no credentials, no network)
         run: python -m pytest -q

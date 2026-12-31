@@ -20,13 +20,11 @@ Consumers must treat spans as positive evidence only; absence of a span is
 never sufficient to delete a subtitle cue.
 """
 
+import argparse
 import json
 import os
 import sys
 import wave
-
-import numpy as np
-import onnxruntime
 
 
 def _default_model_path() -> str:
@@ -54,8 +52,17 @@ MIN_SILENCE_MS = 400
 PAD_MS = 120
 
 
-def main() -> int:
-    wav_path = sys.argv[1]
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Silero VAD (onnxruntime) -> speech spans JSON.")
+    parser.add_argument("wav_path", help="Path to 16kHz mono s16le WAV file")
+    args = parser.parse_args(argv)
+    try:
+        import numpy as np
+        import onnxruntime
+    except ImportError as exc:
+        print(f"Missing VAD dependency ({exc.name}); install with: pip install -r requirements.txt", file=sys.stderr)
+        return 2
+    wav_path = args.wav_path
     with wave.open(wav_path, "rb") as handle:
         assert handle.getframerate() == SR and handle.getnchannels() == 1, "need 16k mono wav"
         pcm = np.frombuffer(handle.readframes(handle.getnframes()), dtype=np.int16)

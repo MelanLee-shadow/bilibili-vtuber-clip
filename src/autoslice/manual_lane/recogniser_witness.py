@@ -11,8 +11,9 @@ from __future__ import annotations
 import json
 import os
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import Any
 
 from . import recogniser_health as rh
 from .runner import Ctx, StepStopped
@@ -52,12 +53,14 @@ def _write(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-def note(ctx: Ctx, rows: Iterable[tuple[str, str, str | None]]) -> None:
-    """Tally calls (provider, status, reason_code) into the clip's file."""
+def note(ctx: Ctx, rows: Iterable[tuple[str, str, str | None] | tuple[str, str, str | None, Mapping[str, Any] | None]]) -> None:
+    """Tally calls (provider, status, reason_code[, detail]) into the clip's file."""
     with _LOCK:
         health = _read(ctx)
-        for provider, status, reason in rows:
-            rh.tally(health, provider, status, reason)
+        for item in rows:
+            provider, status, reason = item[0], item[1], item[2]
+            detail = item[3] if len(item) >= 4 else None
+            rh.tally(health, provider, status, reason, detail=detail)
         _path(ctx).parent.mkdir(parents=True, exist_ok=True)
         _write(_path(ctx), json.dumps(health, ensure_ascii=False, indent=1))
 

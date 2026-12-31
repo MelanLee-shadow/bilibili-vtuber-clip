@@ -21,7 +21,7 @@ import shlex
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
-from .adapters import REMOTE_SYSTEM_PY, Remote, root_script
+from .adapters import Remote, host_system_python, root_script
 from .discover_media import DiscoverError, archive_dir, archive_probe
 from .replay_job import FAILED, REFUSED, SOURCE_MISSING, SOURCE_UNREADABLE, STAGE_DIR, WAITING_SPACE, Job, Rec, read_back
 from .source_read import SourceMissing, archive_copy, find_recording
@@ -90,7 +90,8 @@ def _on_archive(path: str) -> bool:
 
 
 def _root(remote: Remote, name: str, command: str, work_dir: str, *, timeout: int, dirs: tuple[str, ...] = ()):
-    body = root_script(command.replace("'", "'\\''"), env=(), owned=work_dir, recursive=True, local_dirs=(work_dir, *dirs))
+    body = root_script(command.replace("'", "'\\''"), env=(), owned=work_dir, recursive=True,
+                       local_dirs=(work_dir,), local_read_dirs=dirs)
     return remote.run_script(name=name, body=body, timeout=timeout)
 
 
@@ -126,7 +127,7 @@ def stage_sources(remote: Remote, task: Path, job: Job) -> Job:
         raise SourcesUnavailable(FAILED, SOURCE_UNREADABLE, f"the work directory could not be made: rc={made.rc}", final=False, words=made.stderr)
     staged = {rec.name: f"{stage}/{PurePosixPath(rec.path).name}" for rec, _ in copies}
     spec = {"dir": stage, "minimum": int(job.rules.stage_free_floor_bytes), "files": [[source, staged[rec.name]] for rec, source in copies]}
-    command = shlex.join([REMOTE_SYSTEM_PY, "-I", "-c", _STAGE, json.dumps(spec)])
+    command = shlex.join([host_system_python(), "-I", "-c", _STAGE, json.dumps(spec)])
     done = _root(remote, f"rescue-stage-{job.job_id}", command, job.work_dir, timeout=STAGE_TIMEOUT_S, dirs=(str(PurePosixPath(copies[0][1]).parent),))
     said = done.stdout.strip().splitlines()
     if done.rc == 5:

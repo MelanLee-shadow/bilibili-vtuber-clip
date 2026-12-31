@@ -22,6 +22,10 @@ LIDOUSHA_GUEST = ("Resource Han Rounded CN Heavy,84,&H00FFFFFF,&H000000FF,&H0020
 SRT = "1\n00:00:01,000 --> 00:00:02,000\n你好\n"
 
 
+def test_the_default_channel_keeps_its_approved_styles_byte_for_byte():
+    assert overrides.CHANNEL_PROFILE.profile_id == "lidousha"
+    assert overrides.channel_burn_styles() == {"host": LIDOUSHA_HOST, "guest": LIDOUSHA_GUEST}
+    assert overrides.LDS_SAPPHIRE_STYLE == LIDOUSHA_HOST and overrides.GUEST_WHITE_STYLE == LIDOUSHA_GUEST
 
 
 def _profile_with(tmp_path: Path, document: object | None):

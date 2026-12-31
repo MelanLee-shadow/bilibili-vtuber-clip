@@ -78,19 +78,6 @@ def read_leases(base: Path, *, now: float | None = None) -> Leases:
     return leases
 
 
-class LeaseIndex:
-    """Lexical ancestor lookup; GC never walks symlinks. No per-media stat/hash."""
-
-    def __init__(self, leases: Leases) -> None:
-        self.by_path: dict[Path, list[str]] = {}
-        for key, lease in leases.items():
-            self.by_path.setdefault(Path(os.path.abspath(lease['path'])), []).append(key)
-
-    def covering(self, path: Path) -> list[str]:
-        path = Path(os.path.abspath(path))
-        return [key for ancestor in (path, *path.parents) for key in self.by_path.get(ancestor, ())]
-
-
 class SnapshotGuard:
     """Revalidate before every unlink without rereading N leases N times.
 

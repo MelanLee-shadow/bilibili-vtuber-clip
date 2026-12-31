@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 from pathlib import Path
 
@@ -42,7 +43,14 @@ def credential_probe(path: str, *, python: str, local: bool) -> str:
 
 def credential_loaded(name: str) -> str:
     if name == "cpa":
-        return '[ -n "${CPA_BASE_URL:-}" ] && [ -n "${CPA_API_KEY:-}" ]'
+        return (
+            '([ -n "${CPA_BASE_URL:-}" ] && [ -n "${CPA_API_KEY:-}" ]) '
+            '|| ([ -z "${CPA_BASE_URL:-}" ] && ([ -n "${GEMINI_API_KEY:-}" ] || [ -n "${OPENAI_API_KEY:-}" ]))'
+        )
+    if name == "mai":
+        return '[ -n "${MAI_API_KEY:-}" ]'
+    if name == "moss":
+        return '[ -n "${MOSS_API_KEY:-}" ]'
     return "false"
 
 
@@ -55,19 +63,37 @@ def root_owned(path: str) -> bool:
         return root_owned(str(Path(path).parent))
 
 
-def local_directory_probe(path: str, *, python: str, missing_ok: bool = False) -> str:
+def archive_needs_sudo(path: str) -> bool:
+    """Whether reading `path` requires root escalation (root-owned and unreadable by the effective user)."""
+    p = Path(path)
+    try:
+        info = p.lstat()
+    except FileNotFoundError:
+        return False
+    except PermissionError:
+        return root_owned(str(p.parent))
+    return info.st_uid == 0 and not os.access(p, os.R_OK | os.X_OK)
+
+
+def local_directory_probe(path: str, *, python: str, missing_ok: bool = False, writable: bool = True) -> str:
     code = '''
 import os, stat, sys
 from pathlib import Path
 p = Path(sys.argv[1])
+optional = sys.argv[2] == 'optional'
+require_owner = sys.argv[3] == 'owner'
 try:
     info = p.stat()
 except FileNotFoundError:
-    if sys.argv[2] == 'optional' and not p.is_symlink():
+    if optional and not p.is_symlink():
         sys.exit(0)
 else:
-    if stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and os.access(p, os.R_OK | os.X_OK):
+    owner_ok = (info.st_uid == os.geteuid()) if require_owner else True
+    perm = (os.R_OK | os.W_OK | os.X_OK) if require_owner else (os.R_OK | os.X_OK)
+    if stat.S_ISDIR(info.st_mode) and owner_ok and os.access(p, perm):
         sys.exit(0)
-sys.exit(f'expected a readable directory owned by the effective user: {p}')
+msg = 'expected a writable directory owned by the effective user' if require_owner else 'expected a readable directory'
+sys.exit(f'{msg}: {p}')
 '''
-    return shlex.join([python, "-I", "-c", code, path, "optional" if missing_ok else "required"])
+    return shlex.join([python, "-I", "-c", code, path, "optional" if missing_ok else "required",
+                       "owner" if writable else "readable"])

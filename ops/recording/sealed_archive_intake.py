@@ -17,8 +17,13 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import sys
 from typing import Any, Sequence
 import uuid
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 from ops.recording import bililive_recorder_adapter as adapter
 from ops.recording import current_seal_recovery

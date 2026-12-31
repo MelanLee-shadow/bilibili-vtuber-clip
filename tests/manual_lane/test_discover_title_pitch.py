@@ -17,16 +17,65 @@ import tempfile
 from typing import Any
 
 from fakes import FakeCpa, FakeRemote, make_ctx, srt
-from test_core_draws import _drawn
-from test_discover import DATE
 
 from src.autoslice.manual_lane import (
     clip_init,
+    core_draws as _cd,
+    discover_media as _dm,
     discover_select as ds,
     discover_title_pitch as dtp,
     stage_impl as si,
     title_understanding,
 )
+
+DATE = "2026-11-09"
+_ARCHIVE = _dm.archive_dir(DATE)
+_CARD = json.loads(
+    '{"schema_version": "lidousha-selection-scorecard.v1", "status": "VALID", "tier": 1, "requested_tier": 1, '
+    '"tier_basis": "generic_event", "tier_reason": "窗内完整交代起因、误会和她的辩解。", '
+    '"tier_evidence_cues": [176, 183, 186, 190, 242, 246, 248], "dimensions": {"lidousha_centrality": 3, '
+    '"stance_intensity": 2, "audience_salience": 2, "relationship_interaction": 3, "persona_reversal": 3, '
+    '"comedic_payoff": 3, "self_contained": 4}, "weights": {"lidousha_centrality": 25, "stance_intensity": 20, '
+    '"audience_salience": 15, "relationship_interaction": 15, "persona_reversal": 10, "comedic_payoff": 10, '
+    '"self_contained": 5}, "raw_score": 67.5, "uncertainty_penalty": 0.0, "fatigue_penalty": 0.0, '
+    '"effective_score": 67.5, "reason_codes": [], "candidate_quality": {"schema_version": '
+    '"candidate-selection-quality.v1", "watchability": "STRONG", "differentiation": "DISTINCTIVE", '
+    '"production_disposition": "PRODUCTION", "reason": "面向路人也能理解的故事，主事件成立。", '
+    '"evidence_cues": [176, 179, 181, 183]}, "admission_policy": "selection-scorecard-admission.v4", '
+    '"start_cue": 2, "end_cue": 4}'
+)
+
+
+def _drawn(
+    cid: str,
+    segment: str,
+    start: int,
+    end: int,
+    draws: list[str],
+    *,
+    story: str = "self",
+    role: str = "party",
+    understood: bool = True,
+    peaks: bool = True,
+    confidence: float = 0.9,
+    kind: str = "talk",
+    level: int = 3,
+    floor: bool = True,
+) -> dict[str, Any]:
+    sc = json.loads(json.dumps(_CARD))
+    if floor:
+        sc["dimensions"].update(lidousha_centrality=4, stance_intensity=4, audience_salience=3)
+    sc["dimensions"]["persona_reversal"] = level
+    sc["raw_score"] = sc["effective_score"] = sum(sc["dimensions"][k] * w for k, w in sc["weights"].items()) / 4
+    clip: dict[str, Any] = {
+        "cid": cid, "candidate_id": cid, "kind": kind, "start_ms": start, "end_ms": end,
+        "confidence": confidence, "hook": cid, "selection_scorecard": sc,
+        "source": {"name": segment, "path": f"{_ARCHIVE}/{segment}.flv"},
+        "core_draws": {"version": _cd.load()["version"], "draws": draws, "why": "主线", "story": story, "role": role,
+                       "her_line": "", "understood": understood, "missing": "" if understood else "前因在片外", "dropped": []},
+        "peaks": [{"quote": "那你晕吧", "who": "李豆沙", "at_ms": start, "why": "反转"}] if peaks else [],
+    }
+    return clip
 
 try:
     from hypothesis import given, settings, strategies as st
@@ -178,7 +227,11 @@ def test_assign_tightens_window_caches_and_propagates_to_boundary_and_step6(tmp_
     cand = _drawn("semantictalk_0_120000_12192130", seg_name, 0, 120_000, ["mishap"], story="self", level=4)
     cand["source"]["directory"] = str(seg_dir)
     cand["cue_ids"] = [str(i) for i in range(1, 31)]
-    cand["peaks"] = [{"quote": "句子29", "who": "李豆沙", "at_ms": 112_000, "why": "旧尾巴"}]
+    cand["peaks"] = [
+        {"quote": "句子12", "who": "李豆沙", "at_ms": 44_000, "why": "主峰钩子"},
+        {"quote": "句子29", "who": "李豆沙", "at_ms": 112_000, "why": "次要尾巴"},
+    ]
+    orig_cand = json.loads(json.dumps(cand, ensure_ascii=False))
     pool = [cand]
 
     calls: list[str] = []
@@ -222,6 +275,14 @@ def test_assign_tightens_window_caches_and_propagates_to_boundary_and_step6(tmp_
     assert updated["start_ms"] == 8_000 and updated["end_ms"] == 80_000
     assert updated["original_window"]["end_cue"] == 30
     assert len(updated["peaks"]) == 1 and updated["peaks"][0]["at_ms"] == 44_000
+
+    # P3.1a conservation: when the sole primary peak lies outside [3..20] (at 112_000ms), shrinking is refused.
+    cues_30 = _make_cues_map(30, step_s=4.0)
+    tail_only = dict(orig_cand)
+    tail_only["peaks"] = [{"quote": "句子29", "who": "李豆沙", "at_ms": 112_000, "why": "唯一主峰"}]
+    refused = dtp.tighten_candidate_window(tail_only, cues_30, tight_start=3, tight_end=20, peak_cue=12, min_seconds=60.0)
+    assert (refused["cue_ids"][0], refused["cue_ids"][-1]) == ("1", "30")
+    assert refused["peaks"] == tail_only["peaks"]
 
     sel_file = tmp_path / "entry.json"
     sel_file.write_text(json.dumps({"input_pool": [updated]}, ensure_ascii=False), encoding="utf-8")

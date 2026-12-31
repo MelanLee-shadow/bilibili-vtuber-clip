@@ -101,7 +101,7 @@ _REQUIRED_ASSET_DIRECTORIES = frozenset(
 )
 
 
-_REQUIRED_TOOLS = frozenset({"cover_regenerator"})
+_REQUIRED_TOOLS: frozenset[str] = frozenset()
 
 
 class ChannelProfileError(ValueError):
@@ -320,8 +320,8 @@ class ChannelProfile:
     def missing_runtime_paths(self) -> tuple[Path, ...]:
         """Asset files and directories the pipeline reads that are not there.
 
-        `tools` is not in it: the one tool slot (`cover_regenerator`) names a script of the earlier pipeline, which
-        nothing runs any more; the slot stays in the manifest because every recorded manifest carries it.
+        `tools` is not in it: optional legacy or custom tool slots in the manifest are not
+        required to exist on disk for runtime execution.
         """
         optional = {"channel_census_config", "selection_census_clues"}
         required = [path for key, path in self.asset_files.items() if key not in optional]

@@ -213,6 +213,8 @@ def pending(task: Path, ledger: dict[str, Any], *, upload: bool, version: str | 
             continue                                  # an answer, not unfinished and not stuck (terminal.py): superseded, 「定不下」, or judged not to be made (他人已切)
         if terminal.held(task / "clips" / cid):
             continue                                  # kept back by someone: not run on (clips held mid-way kept using models)
+        if state.step("review").get("status") == "DONE" and (state.data.get("review") or {}).get("story_or_compilation_intact") is False:
+            continue                                  # step 9 structural hold (P3.4): do not push into step 10 or release recordings
         if stopped_at(state) in (("boundary", BOUNDARY_SHORT_QUEUED), ("burn", TRIM_SHORT_QUEUED)):
             continue                                  # a short clip waits in the compilation queue (short_queue), not stuck
         if suspend.waiting_until(state) is not None:

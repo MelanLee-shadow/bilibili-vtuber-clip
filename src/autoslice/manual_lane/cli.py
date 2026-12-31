@@ -53,7 +53,7 @@ from .compilation import RecordingInput, compile_session
 from . import dissent_register, gates, knowledge_observe, persona_observe, terminal, title_acceptance, undecidable
 from .config import load_session_config
 from .discover_args import add_discover_arguments
-from .layout import bind_task_work_root, layout
+from .layout import LayoutError, bind_task_work_root, layout
 from .listen import ListenError, clip_queue, import_labels, write_queue
 from .reselect import SUPERSEDED, load_cues, reselect_from_counter, supersede_candidate
 from .multi_run import Progress, clip_ids, run_many, say
@@ -129,12 +129,22 @@ def cmd_compile(args: argparse.Namespace) -> int:
     return 0
 
 
+def _use_local_host(on_media_host: bool) -> bool:
+    """True when `--on-media-host` was passed or the active layout targets this machine (`remote_host` is local)."""
+    return on_media_host or layout().is_local_topology
+
+
 def _adapters(scripts_dir: str, on_media_host: bool) -> Adapters:
-    """The lane's real adapters.  On the media host the controller's scripts run there and the chat is read from the
-    recorder's archive mount there (chat_archive); otherwise both go over ssh."""
-    remote: Remote = LocalRemote(scripts_dir=scripts_dir) if on_media_host else SshRemote(scripts_dir=scripts_dir)
-    return Adapters(remote=remote, cpa=SshCpaJudge(remote), danmaku=ArchiveChat() if on_media_host else DanmakuSource(),
-                    lookup=WebLookup())
+    """The lane's real adapters.  On the media host (or in single-host local topology) scripts run directly here and
+    chat is read from the archive (without sudo when the archive is readable by the current user); otherwise both go over ssh."""
+    if _use_local_host(on_media_host):
+        local_remote = LocalRemote(scripts_dir=scripts_dir)
+        remote: Remote = local_remote
+        danmaku: Any = ArchiveChat(reader=() if not local_remote.uses_sudo() else ("sudo", "-n"))
+    else:
+        remote = SshRemote(scripts_dir=scripts_dir)
+        danmaku = DanmakuSource()
+    return Adapters(remote=remote, cpa=SshCpaJudge(remote), danmaku=danmaku, lookup=WebLookup())
 
 
 def _ctx(task: Path, cid: str, *, on_media_host: bool = False, source_dir: str | None = None) -> Ctx:
@@ -239,13 +249,16 @@ def _refresh_guests(args: argparse.Namespace, task: Path, cid: str) -> None:
     changed = collab_guests.behind(ctx0)      # adds this clip's evidence and recomputes the day's record
     if not changed:
         return
-    added = [g for g in changed if g not in before]
-    removed = [g for g in changed if g in before]
-    if added and not removed:
-        what, how = f"后来补进了 {'、'.join(added)}", "补人之前的名单"
+    if changed == [collab_guests.MULTI_STATE_CHANGED]:
+        what, how = "多人联动状态已更新", "更新前的场次状态"
     else:
-        parts = ([f"补进了 {'、'.join(added)}"] if added else []) + ([f"移出了未证实候选 {'、'.join(removed)}"] if removed else [])
-        what, how = "、".join(parts), "更正之前的名单"
+        added = [g for g in changed if g not in before]
+        removed = [g for g in changed if g in before]
+        if added and not removed:
+            what, how = f"后来补进了 {'、'.join(added)}", "补人之前的名单"
+        else:
+            parts = ([f"补进了 {'、'.join(added)}"] if added else []) + ([f"移出了未证实候选 {'、'.join(removed)}"] if removed else [])
+            what, how = "、".join(parts), "更正之前的名单"
     try:
         redo_clip(task=task, cid=cid, start="speaker", adapters_for=_adapters_for(args.on_media_host))
     except StateError as exc:
@@ -473,8 +486,22 @@ def cmd_preflight(args: argparse.Namespace) -> int:
     """Everything the steps will read, checked once before the first clip (preflight.py)."""
     from .preflight import preflight
 
-    remote = None if args.local_only else _adapters(f"{layout().work_root}/preflight", args.on_media_host).remote
+    remote: Remote | None = None
+    host_layout_error: LayoutError | None = None
+    if not args.local_only:
+        try:
+            scripts_dir = f"{layout().work_root}/preflight"
+        except LayoutError as exc:
+            host_layout_error = exc
+        else:
+            remote = (
+                LocalRemote(scripts_dir=scripts_dir)
+                if _use_local_host(args.on_media_host)
+                else SshRemote(scripts_dir=scripts_dir)
+            )
     report = preflight(remote)
+    if host_layout_error is not None:
+        report.problem(f"未执行媒体主机探针（manual_lane.json 配置未就绪）：{str(host_layout_error)[:240]}")
     print("\n".join(report.lines))
     print(f"问题 {report.problems} 处" + ("" if report.problems else "：可以开始 discover"))
     return 2 if report.problems else 0
@@ -673,7 +700,7 @@ def cmd_retitle(args: argparse.Namespace) -> int:
     if not args.title.strip() or not args.by.strip() or not args.reason.strip():
         raise StateError("retitle needs a non-empty title, reviewer and reason")
     if args.published:
-        if not args.on_media_host:
+        if not _use_local_host(args.on_media_host):
             raise StateError("已发布稿件改题须在发布主机使用 --on-media-host")
         from .published_retitle import run as published_retitle
 

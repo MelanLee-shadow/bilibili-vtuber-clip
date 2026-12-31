@@ -19,6 +19,10 @@ import urllib.request
 from typing import Any, Callable, Mapping, Sequence
 
 from src.autoslice import mai_instant_punctuation
+from src.autoslice.base import _contracts as _mai_contracts, mai_gate, mai_gate_runtime
+from src.autoslice.base.mai_gate import (
+    MaiErrorDiagnostics, compute_mai_quota_reset_utc, mai_gate_acquire, mai_gate_complete, parse_mai_http_error,
+)
 from src.autoslice.mai_instant_punctuation import fold_instant_punctuation_phrase, is_instant_punctuation
 from src.autoslice.native_audio_runtime import (
     NativeAudioRuntimeError,
@@ -26,7 +30,7 @@ from src.autoslice.native_audio_runtime import (
 )
 
 MAI_MODEL = "MAI-Transcribe-2.5"  # the model every new call and every cache key uses
-ADAPTER_SOURCES = (__file__, mai_instant_punctuation.__file__)  # every file whose change can alter how a reply parses
+ADAPTER_SOURCES = (__file__, mai_instant_punctuation.__file__, _mai_contracts.__file__, mai_gate.__file__, mai_gate_runtime.__file__)
 MAI_PREVIOUS_MODELS = frozenset({"MAI-Transcribe-2"})  # real receipts we still hold: validate and replay, never call
 MAI_API_VERSION = "2025-10-15"
 MAI_TIMEOUT_SECONDS = 300
@@ -614,15 +618,9 @@ def _request_once(
         if isinstance(status, bool) or not isinstance(status, int):
             raise _error("MAI_TRANSPORT_ERROR", "MAI response status is invalid")
         if 300 <= status < 400:
-            raise _error(
-                "MAI_REDIRECT", "MAI endpoint returned a redirect",
-                metadata={"http_status": status},
-            )
+            raise _error("MAI_REDIRECT", "MAI endpoint returned a redirect", metadata=mai_gate_runtime.non2xx_response_metadata(status, response, api_key))
         if status < 200 or status >= 300:
-            raise _error(
-                "MAI_HTTP_ERROR", "MAI endpoint returned an HTTP error",
-                metadata={"http_status": status},
-            )
+            raise _error("MAI_HTTP_ERROR", "MAI endpoint returned an HTTP error", metadata=mai_gate_runtime.non2xx_response_metadata(status, response, api_key))
         response_body = response.read()
         if not isinstance(response_body, bytes):
             raise _error("MAI_RESPONSE_INVALID", "MAI response body is invalid")
@@ -632,17 +630,10 @@ def _request_once(
     except MaiTranscriptionError:
         raise
     except urllib.error.HTTPError as exc:
-        status = exc.code if type(exc.code) is int else None
-        metadata = {"http_status": status} if status is not None else None
+        status, metadata = mai_gate_runtime.http_error_diagnostics(exc, api_key)
         if status is not None and 300 <= status < 400:
-            raise _error(
-                "MAI_REDIRECT", "MAI endpoint returned a redirect",
-                metadata=metadata,
-            ) from None
-        raise _error(
-            "MAI_HTTP_ERROR", "MAI endpoint returned an HTTP error",
-            metadata=metadata,
-        ) from None
+            raise _error("MAI_REDIRECT", "MAI endpoint returned a redirect", metadata=metadata) from None
+        raise _error("MAI_HTTP_ERROR", "MAI endpoint returned an HTTP error", metadata=metadata) from None
     except TimeoutError:
         raise _error("MAI_TIMEOUT", "MAI request timed out") from None
     except urllib.error.URLError:
@@ -672,7 +663,13 @@ def _fetch_payload(
     if before_request is not None:
         before_request()
     started = time.monotonic()
-    http_status, response_body = _request_once(audio, filename, mime, endpoint, api_key, hotwords)
+    try:
+        http_status, response_body = _request_once(audio, filename, mime, endpoint, api_key, hotwords)
+    except MaiTranscriptionError as exc:
+        meta = dict(exc.metadata) if isinstance(exc.metadata, Mapping) else {}
+        exc.metadata = {"provider": "mai", "model": MAI_MODEL, "input_audio_sha256": input_audio_sha256,
+                        "elapsed_seconds": max(0.0, time.monotonic() - started), **meta}
+        raise
     response_sha256 = hashlib.sha256(response_body).hexdigest()
     metadata: dict[str, Any] = {
         "provider": "mai",
@@ -688,6 +685,13 @@ def _fetch_payload(
         raise _error("MAI_RESPONSE_NOT_JSON", "MAI response is not JSON", metadata=metadata) from None
     metadata["raw_response"] = payload
     return metadata, payload
+
+
+def resolve_endpoint_host(environ: Mapping[str, str] | None = None) -> str:
+    env = _runtime_environment(environ)
+    endpoint = _endpoint_url(env)
+    _read_api_key(env)
+    return mai_gate._canonical_endpoint_host(endpoint)
 
 
 def transcribe_mai(
@@ -786,10 +790,7 @@ def transcribe_mai_evidence(
 
 
 __all__ = [
-    "MAI_API_VERSION",
-    "MAI_MODEL",
-    "MAI_TIMEOUT_SECONDS",
-    "MaiTranscriptionError",
-    "transcribe_mai",
-    "transcribe_mai_evidence",
+    "MAI_API_VERSION", "MAI_MODEL", "MAI_TIMEOUT_SECONDS", "MaiErrorDiagnostics", "MaiTranscriptionError",
+    "compute_mai_quota_reset_utc", "mai_gate_acquire", "mai_gate_complete", "parse_mai_http_error",
+    "transcribe_mai", "transcribe_mai_evidence",
 ]
